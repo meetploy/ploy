@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createTursoDatabase,
 	ensureTursoDatabase,
+	resetTursoDatabaseReadiness,
 	getTursoPitrOldestTimestamp,
 	getTursoPitrRetentionDays,
 	getTursoPitrRetentionDaysForPlan,
@@ -54,6 +55,7 @@ describe("turso database creation conflict handling", () => {
 	}
 
 	beforeEach(() => {
+		resetTursoDatabaseReadiness();
 		process.env = { ...originalEnv };
 		process.env.TURSO_API_TOKEN = "test-token";
 		process.env.TURSO_GROUP_AUTH_TOKEN = "group-token";
@@ -193,6 +195,7 @@ describe("new database readiness", () => {
 	}
 
 	beforeEach(() => {
+		resetTursoDatabaseReadiness();
 		vi.useFakeTimers();
 		process.env = { ...originalEnv };
 		process.env.TURSO_API_TOKEN = "test-token";
@@ -221,10 +224,42 @@ describe("new database readiness", () => {
 		expect(events).toEqual(["create", "probe 404", "probe 404", "probe 200"]);
 	});
 
-	it("does not probe a database that already existed", async () => {
-		const events = mockTurso({ exists: true, probeStatuses: [404] });
+	it("waits for an existing database once per process", async () => {
+		// Another process may have created it moments ago, or the request that
+		// created it may have died before the database answered.
+		const events = mockTurso({ exists: true, probeStatuses: [404, 200] });
 
+		const ensured = ensureTursoDatabase({ name: "ploy-new" });
+		const assertion = expect(ensured).resolves.toBeUndefined();
+		await vi.runAllTimersAsync();
+		await assertion;
 		await ensureTursoDatabase({ name: "ploy-new" });
+
+		expect(events).toEqual(["probe 404", "probe 200"]);
+	});
+
+	it("shares one wait between concurrent first queries", async () => {
+		const events = mockTurso({ probeStatuses: [404, 200] });
+
+		const first = ensureTursoDatabase({ name: "ploy-new" });
+		const second = ensureTursoDatabase({ name: "ploy-new" });
+		const assertion = expect(Promise.all([first, second])).resolves.toEqual([
+			undefined,
+			undefined,
+		]);
+		await vi.runAllTimersAsync();
+		await assertion;
+
+		expect(events).toEqual(["create", "probe 404", "probe 200"]);
+	});
+
+	it("needs the group token before creating a database", async () => {
+		const events = mockTurso({ probeStatuses: [200] });
+		delete process.env.TURSO_GROUP_AUTH_TOKEN;
+
+		await expect(ensureTursoDatabase({ name: "ploy-new" })).rejects.toThrow(
+			"TURSO_GROUP_AUTH_TOKEN",
+		);
 
 		expect(events).toEqual([]);
 	});

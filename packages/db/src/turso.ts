@@ -1,3 +1,5 @@
+import { logger } from "@meetploy/logger";
+
 const DEFAULT_TURSO_API_URL = "https://api.turso.tech";
 const DEFAULT_TURSO_GROUP_NAME = "default";
 const DEFAULT_TURSO_DATABASE_PREFIX = "ploy";
@@ -349,6 +351,16 @@ export interface TursoDatabaseReadinessOptions {
 
 class TursoDatabaseProbeError extends Error {}
 
+// Databases this process has seen answer queries, and the waits in flight.
+const readyDatabases = new Set<string>();
+const pendingDatabases = new Map<string, Promise<void>>();
+
+/** Forgets which databases this process has seen ready (for tests). */
+export function resetTursoDatabaseReadiness(): void {
+	readyDatabases.clear();
+	pendingDatabases.clear();
+}
+
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => {
 		setTimeout(resolve, ms);
@@ -371,7 +383,8 @@ export async function waitForTursoDatabaseReady(
 	const timeoutMs = options.timeoutMs ?? TURSO_DATABASE_READY_TIMEOUT_MS;
 	const url = `${getTursoDatabaseHttpUrl(databaseName)}/v2/pipeline`;
 	const authToken = getTursoGroupAuthToken();
-	const deadline = Date.now() + timeoutMs;
+	const startedAt = Date.now();
+	const deadline = startedAt + timeoutMs;
 	let lastFailure = "no response";
 
 	for (let attempt = 0; ; attempt++) {
@@ -388,15 +401,28 @@ export async function waitForTursoDatabaseReady(
 						{ type: "close" },
 					],
 				}),
-				signal: AbortSignal.timeout(DATABASE_READY_PROBE_TIMEOUT_MS),
+				// Never let one probe run past the overall deadline.
+				signal: AbortSignal.timeout(
+					Math.max(
+						1_000,
+						Math.min(DATABASE_READY_PROBE_TIMEOUT_MS, deadline - Date.now()),
+					),
+				),
 			});
 			const responseText = await readResponseText(response);
 			if (response.ok) {
+				if (attempt > 0) {
+					logger.info("Turso database became reachable", {
+						databaseName,
+						attempts: attempt + 1,
+						waitedMs: Date.now() - startedAt,
+					});
+				}
 				return;
 			}
 			if (!DATABASE_NOT_READY_STATUSES.has(response.status)) {
 				throw new TursoDatabaseProbeError(
-					`Turso database ${databaseName} rejected its readiness probe: ${response.status} ${responseText}`,
+					`Turso database ${databaseName} rejected its readiness probe: ${response.status} ${responseText.slice(0, 500)}`,
 				);
 			}
 			lastFailure = `HTTP ${response.status}`;
@@ -410,11 +436,22 @@ export async function waitForTursoDatabaseReady(
 		}
 
 		if (Date.now() >= deadline) {
+			logger.warn("Turso database did not become reachable", {
+				databaseName,
+				attempts: attempt + 1,
+				lastFailure,
+			});
 			throw new Error(
 				`Turso database ${databaseName} was created but did not become reachable within ${Math.round(timeoutMs / 1000)}s (last probe: ${lastFailure})`,
 			);
 		}
-		await sleep(Math.min(250 * 2 ** attempt, DATABASE_READY_MAX_DELAY_MS));
+		await sleep(
+			Math.min(
+				250 * 2 ** attempt,
+				DATABASE_READY_MAX_DELAY_MS,
+				Math.max(0, deadline - Date.now()),
+			),
+		);
 	}
 }
 
@@ -423,19 +460,37 @@ export async function ensureTursoDatabase(options: {
 	seed?: TursoDatabaseSeed;
 	readiness?: TursoDatabaseReadinessOptions;
 }): Promise<void> {
-	if (await tursoDatabaseExists(options.name)) {
+	if (readyDatabases.has(options.name)) {
 		return;
 	}
+	// Probing needs the group token; fail before creating anything without it.
+	getTursoGroupAuthToken();
 
-	// A 409 here means a concurrent (or prior) request already created the
-	// database, which is exactly the state we want — treat it as success.
-	await createTursoDatabase({ ...options, allowConflict: true });
-	// The database may not serve queries yet; the first deploy migrates it
-	// right away, so return only once it answers.
-	await waitForTursoDatabaseReady(options.name, options.readiness);
+	// One wait per database and process: concurrent first queries share it.
+	let pending = pendingDatabases.get(options.name);
+	if (!pending) {
+		pending = (async () => {
+			if (!(await tursoDatabaseExists(options.name))) {
+				// A 409 here means a concurrent (or prior) request already created
+				// the database, which is exactly the state we want.
+				await createTursoDatabase({ ...options, allowConflict: true });
+			}
+			// A database another process just created, or one whose creating
+			// request died before it answered, may not serve queries yet either.
+			// The first deploy migrates it right away, so return only once it
+			// answers; afterwards this process skips the probe.
+			await waitForTursoDatabaseReady(options.name, options.readiness);
+			readyDatabases.add(options.name);
+		})().finally(() => {
+			pendingDatabases.delete(options.name);
+		});
+		pendingDatabases.set(options.name, pending);
+	}
+	await pending;
 }
 
 export async function deleteTursoDatabase(databaseName: string): Promise<void> {
+	readyDatabases.delete(databaseName);
 	const organizationSlug = encodeURIComponent(getTursoOrganizationSlug());
 	const encodedDatabaseName = encodeURIComponent(databaseName);
 
