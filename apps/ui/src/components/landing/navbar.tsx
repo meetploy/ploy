@@ -76,13 +76,14 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 
 	const menuItems = [
 		{ name: "Features", href: "/features", external: false },
-		{ name: "Pricing", href: "/#pricing", external: false },
+		{ name: "Pricing", href: "/pricing", external: false },
 		{ name: "Docs", href: config.docsUrl ?? "", external: true },
 		{ name: "Blog", href: "/blog", external: false },
 	];
 
 	const resourcesItems = [
 		{ name: "Compare", href: "/compare" },
+		{ name: "Alternatives", href: "/alternatives" },
 		{ name: "Changelog", href: "/changelog" },
 		{ name: "Docs", href: config.docsUrl ?? "", external: true },
 		{ name: "GitHub", href: config.githubUrl ?? "", external: true },
@@ -111,7 +112,14 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 		{
 			title: "Compare",
 			href: "/compare",
-			description: "Ploy vs Vercel, Netlify, and Lovable, feature by feature.",
+			description:
+				"Ploy vs Vercel, Netlify, Railway, Render, and more, feature by feature.",
+		},
+		{
+			title: "Alternatives",
+			href: "/alternatives",
+			description:
+				"Honest lists of alternatives to Vercel, Netlify, Heroku, Supabase, and others.",
 		},
 		{
 			title: "Changelog",

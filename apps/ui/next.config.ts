@@ -21,6 +21,38 @@ const nextConfig: NextConfig = {
 		}
 		return config;
 	},
+	async headers() {
+		// Marketing pages are rendered per request because the app reads its
+		// configuration from the runtime environment, but their HTML is the same
+		// for every visitor. Without this header Next.js marks them
+		// `private, no-store`, so no CDN or shared cache can ever hold them.
+		const cacheControl = {
+			key: "Cache-Control",
+			value: "public, max-age=0, s-maxage=300, stale-while-revalidate=3600",
+		};
+
+		return [
+			"/",
+			"/pricing",
+			"/about",
+			"/features/:path*",
+			"/compare/:path*",
+			"/alternatives/:path*",
+			"/blog/:path*",
+			"/changelog/:path*",
+			"/legal/:path*",
+		].map((source) => ({ source, headers: [cacheControl] }));
+	},
+	async rewrites() {
+		// Markdown mirrors for AI agents: /features/database.md and friends are
+		// served by one route handler, listed in /llms.txt.
+		return [
+			{
+				source: "/:section(features|compare|alternatives)/:slug.md",
+				destination: "/md/:section/:slug",
+			},
+		];
+	},
 	async redirects() {
 		return [
 			{

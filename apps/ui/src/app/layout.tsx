@@ -5,7 +5,7 @@ import "./globals.css";
 
 import { Providers } from "@/components/providers";
 import { getConfig } from "@/lib/config-server";
-import { SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE } from "@/lib/seo";
+import { SITE_DESCRIPTION, SITE_TITLE } from "@/lib/seo";
 
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
@@ -18,7 +18,7 @@ const inter = Inter({
 
 export const dynamic = "force-dynamic";
 
-const title = `${SITE_NAME} — ${SITE_TAGLINE}`;
+const title = SITE_TITLE;
 const description = SITE_DESCRIPTION;
 
 export const metadata: Metadata = {

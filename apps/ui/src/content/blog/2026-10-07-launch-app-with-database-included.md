@@ -2,6 +2,7 @@
 id: "9"
 slug: "launch-app-with-database-included"
 date: "2026-10-07"
+updated: "2026-11-18"
 title: "Launch an app with a serverless SQLite database included"
 summary: "How to launch an app on Ploy with a serverless SQLite database: one line in ploy.yaml, plain .sql migrations applied on deploy, typed queries with Drizzle, and a local emulator that mirrors production."
 categories: ["Guides"]
@@ -148,6 +149,18 @@ ploy dev
 ```
 
 The emulator applies your migrations on startup and keeps data in `.ploy/` between restarts. The dashboard at `http://localhost:4000` lets you browse tables, run SQL, and inspect the schema. Statement limits (100 KB of SQL and 100 bound parameters per statement, 100 statements per `batch()`) are enforced locally too, so an oversized query fails on your machine, not in production.
+
+## How to create a website with a database
+
+A website with a database has three parts: pages the visitor sees, server-side code that reads and writes data, and the database itself. On most hosts those are three services to set up. Here they are one project:
+
+1. **Create the site.** Any Vite, Next.js, or TanStack Start app works, or a plain worker that returns HTML.
+2. **Declare the database.** Add `db:` with a binding name to `ploy.yaml`, as shown above.
+3. **Create a table.** Commit a `.sql` file in `migrations/` with a `CREATE TABLE` statement. It is applied on the next production deploy.
+4. **Read and write from server code.** A route handler calls `env.DB.prepare("INSERT ...").bind(...).run()` to save a form submission and `env.DB.prepare("SELECT ...").all()` to list rows.
+5. **Push.** Ploy builds the site, runs the migration, and gives you a URL. Every other branch gets a preview URL of its own.
+
+There is no database server to rent, no connection string to copy, and nothing running while the site has no visitors. The [database feature page](/features/database) lists the limits, and [Ploy pricing](/pricing) covers what the Free plan includes.
 
 ## Frequently Asked Questions
 

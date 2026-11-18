@@ -15,8 +15,14 @@ const AI_CITATION_AGENTS = [
 	"ClaudeBot",
 	"Claude-User",
 	"anthropic-ai",
+	"Perplexity-User",
 	"Google-Extended",
 	"Applebot-Extended",
+	"meta-externalagent",
+	"Amazonbot",
+	"DuckAssistBot",
+	"MistralAI-User",
+	"CCBot",
 ];
 
 export default function robots(): MetadataRoute.Robots {

@@ -5,8 +5,19 @@ import { HeroCompare } from "@/components/compare/hero-compare";
 import Footer from "@/components/landing/footer";
 import { JsonLd } from "@/components/seo/json-ld";
 import { TrackEvent } from "@/components/shared/track-event";
-import { comparisonBySlug, comparisons } from "@/lib/comparisons";
-import { canonical, SITE_DESCRIPTION, SITE_NAME } from "@/lib/seo";
+import { alternativesBySlug } from "@/lib/alternatives";
+import {
+	comparisonBySlug,
+	comparisons,
+	COMPARISONS_REVIEWED,
+} from "@/lib/comparisons";
+import {
+	breadcrumbList,
+	canonical,
+	faqPage,
+	SITE_DESCRIPTION,
+	SITE_NAME,
+} from "@/lib/seo";
 
 import type { Metadata } from "next";
 
@@ -32,7 +43,7 @@ export async function generateMetadata({
 	}
 
 	const title = `${comparison.metaTitle} | ${SITE_NAME}`;
-	const ogTitle = `Ploy vs ${comparison.competitor} - Feature Comparison`;
+	const ogTitle = `Ploy vs ${comparison.competitor}: feature comparison`;
 
 	return {
 		title,
@@ -67,30 +78,10 @@ export default async function ComparePage({ params }: ComparePageProps) {
 			<TrackEvent event="comparison_viewed" properties={{ competitor: slug }} />
 			<JsonLd
 				id="ld-compare-breadcrumb"
-				data={{
-					"@context": "https://schema.org",
-					"@type": "BreadcrumbList",
-					itemListElement: [
-						{
-							"@type": "ListItem",
-							position: 1,
-							name: SITE_NAME,
-							item: canonical("/"),
-						},
-						{
-							"@type": "ListItem",
-							position: 2,
-							name: "Compare",
-							item: canonical("/compare"),
-						},
-						{
-							"@type": "ListItem",
-							position: 3,
-							name,
-							item: canonical(`/compare/${slug}`),
-						},
-					],
-				}}
+				data={breadcrumbList([
+					{ name: "Compare", path: "/compare" },
+					{ name, path: `/compare/${slug}` },
+				])}
 			/>
 			<JsonLd
 				id="ld-compare-list"
@@ -98,6 +89,7 @@ export default async function ComparePage({ params }: ComparePageProps) {
 					"@context": "https://schema.org",
 					"@type": "ItemList",
 					name,
+					dateModified: COMPARISONS_REVIEWED,
 					description: `Comparison of Ploy, the open serverless cloud, and ${comparison.competitor}.`,
 					itemListElement: [
 						{
@@ -128,18 +120,7 @@ export default async function ComparePage({ params }: ComparePageProps) {
 				}}
 			/>
 			{comparison.faq.length > 0 && (
-				<JsonLd
-					id="ld-compare-faq"
-					data={{
-						"@context": "https://schema.org",
-						"@type": "FAQPage",
-						mainEntity: comparison.faq.map((item) => ({
-							"@type": "Question",
-							name: item.question,
-							acceptedAnswer: { "@type": "Answer", text: item.answer },
-						})),
-					}}
-				/>
+				<JsonLd id="ld-compare-faq" data={faqPage(comparison.faq)} />
 			)}
 			<main>
 				<HeroCompare
@@ -160,7 +141,13 @@ export default async function ComparePage({ params }: ComparePageProps) {
 						},
 					}}
 				/>
-				<ComparisonTable comparison={comparison} />
+				<ComparisonTable
+					comparison={comparison}
+					reviewed={COMPARISONS_REVIEWED}
+					alternativesHref={
+						alternativesBySlug[slug] ? `/alternatives/${slug}` : undefined
+					}
+				/>
 			</main>
 			<Footer />
 		</div>
