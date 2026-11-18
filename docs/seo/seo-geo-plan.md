@@ -237,12 +237,25 @@ Targets, not forecasts. Benchmarked against dokploy.com and coolify.io.
 - **Use the existing skills** (`blog`, `changelog`, `knowledge-base`) for format and screenshots, and validate with `turbo run build --filter=ui`.
 - **No thin pages.** A template, subpage or glossary entry that cannot carry 400 unique words and one original artifact does not ship.
 
-## 10. Decisions needed
+## 10. Decisions
 
-1. **Cloudflare as a named competitor.** `vercel vs cloudflare` (650/mo), `cloudflare workers pricing` (880), `cloudflare durable objects` (880) and `cloudflare workers alternative` are attractive, and feature copy already says "D1-Compatible" and "KV-Compatible". Comparing against Cloudflare products is different from naming a dependency, but it sits close to the public content rule. The backlog marks these items "needs decision".
-2. **URL taxonomy** in section 5: `/alternatives`, `/use-cases`, `/deploy`, `/learn`, `/templates`, `/tools`.
-3. **Stretch-fit alternatives pages.** Replit and OpenRouter have the highest volume (1,600 to 1,760/mo each) but Ploy is only a partial substitute (hosting for what Replit builds; model access bound to a deployment rather than a standalone API). Included in wave 3 with an honest angle; drop them if that feels off-brand.
-4. **Static marketing routes.** Fix 3 changes the root layout; confirm nothing on marketing pages depends on per-request config.
+Recorded 2026-11-18.
+
+1. **Cloudflare as a named competitor: yes.** `vercel vs cloudflare`, `cloudflare workers pricing`, `/compare/cloudflare` and Cloudflare entries on alternatives pages are in scope. The public content rule still applies: Cloudflare is named as a competitor and a migration source, never as something Ploy is built on.
+2. **URL taxonomy** in section 5: adopted as written. `/alternatives` shipped in wave 1; `/use-cases`, `/deploy`, `/learn`, `/templates` and `/tools` follow in waves 2 and 3.
+3. **Stretch-fit alternatives pages: yes, with an honest angle.** Replit and OpenRouter stay in wave 3. Replit is framed as where to host what was built there; OpenRouter must say plainly that Ploy's model access is bound to a deployment rather than a standalone API.
+4. **Static marketing routes: not done as static.** The UI image is built without runtime configuration and reads docs, GitHub and analytics settings from the environment when it starts, so prerendering marketing pages would bake build-time defaults into them. Fix 3 was implemented as cacheable response headers on marketing routes instead (`public, s-maxage=300, stale-while-revalidate=3600` in `next.config.ts`). It only reduces time to first byte once a CDN or shared cache sits in front of the UI; true static rendering needs configuration to move to build time first.
+
+## 10a. Implementation status
+
+| Wave | Status                         | Notes                                                                                                                                                                                                                    |
+| ---- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0    | Shipped in code, except fix 14 | Search Console and Bing Webmaster Tools verification needs an account owner. Blog posts support a named author, but none is set yet: the schema falls back to the organization until we decide whose name goes on posts. |
+| 1    | Shipped in code                | Six alternatives pages, five comparisons, four pricing posts, all fourteen feature pages, U1 to U5. The pricing posts have no hero image yet.                                                                            |
+| 2    | Not started                    |                                                                                                                                                                                                                          |
+| 3    | Not started                    |                                                                                                                                                                                                                          |
+
+Every competitor fact added in waves 0 and 1 was read from the competitor's own pages on 2026-11-18. The review dates live in code (`COMPARISONS_REVIEWED`, `ALTERNATIVES_REVIEWED`, `FEATURES_REVIEWED`, `PRICING_REVIEWED`) and in each pricing post's `updated` field; the next review is due 2027-02-18.
 
 ## 11. Later: off-site extension
 

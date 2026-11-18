@@ -8,9 +8,13 @@ Each item names the feature pages it must link to. Each item needs one original 
 
 ## Wave 0, week 1: foundation
 
+Status: shipped in code, except Search Console and Bing verification (fix 14).
+
 No content. The fourteen technical fixes in section 6 of the plan, including the new `/pricing` and `/about` pages.
 
 ## Wave 1, weeks 2 to 4: easiest commercial pages
+
+Status: shipped in code (A1 to A6, C1 to C5, P1 to P4, U1 to U5).
 
 ### Alternatives pages (new section `/alternatives`)
 
@@ -164,7 +168,7 @@ The topic is the reader's problem, not Ploy. Ploy appears as the implementation 
 | B7  | `self-hosted-ai-agents`             | self-hosted ai agents    |  3,600 | n/a    | self-hosting, S7                     |
 | H6  | `vite-vs-nextjs`                    | vite vs nextjs           |    880 | n/a    | F1, F2                               |
 | H7  | `coolify-vs-dokploy`                | coolify vs dokploy       |    280 | n/a    | self-hosting, A1                     |
-| H8  | `vercel-vs-cloudflare`              | vercel vs cloudflare     |    650 | n/a    | Needs decision 1 in the plan         |
+| H8  | `vercel-vs-cloudflare`              | vercel vs cloudflare     |    650 | n/a    | Approved (decision 1)                |
 
 ### Glossary, second batch
 
@@ -185,23 +189,23 @@ L11, L12, L15 and L18 are hard terms scheduled late on purpose: they are the hub
 
 ### Remaining alternatives, comparisons, use cases, subpages
 
-| ID  | URL                        | Primary keyword        | Volume | KD  | Fit              |
-| --- | -------------------------- | ---------------------- | -----: | --- | ---------------- |
-| A7  | `/alternatives/lovable`    | lovable alternative    |    590 | n/a | Medium           |
-| A8  | `/alternatives/render`     | render alternatives    |    220 | n/a | Medium           |
-| A9  | `/alternatives/replit`     | replit alternative     |  1,600 | n/a | Stretch          |
-| A10 | `/alternatives/openrouter` | openrouter alternative |  1,760 | n/a | Stretch          |
-| C6  | `/compare/fly-io`          | ploy vs fly.io         |    n/a | n/a | Medium           |
-| C7  | `/compare/coolify`         | ploy vs coolify        |    n/a | n/a | Strong           |
-| C8  | `/compare/dokploy`         | ploy vs dokploy        |    n/a | n/a | Strong           |
-| C9  | `/compare/cloudflare`      | ploy vs cloudflare     |    n/a | n/a | Needs decision 1 |
-| S9  | `/use-cases/cron-jobs`     | cron job hosting       |    n/a | n/a | Strong           |
-| S10 | `/use-cases/webhooks`      | webhook handler        |    n/a | n/a | Strong           |
-| F5  | `/deploy/vue`              | vue hosting            |    n/a | n/a | Medium           |
+| ID  | URL                        | Primary keyword        | Volume | KD  | Fit                   |
+| --- | -------------------------- | ---------------------- | -----: | --- | --------------------- |
+| A7  | `/alternatives/lovable`    | lovable alternative    |    590 | n/a | Medium                |
+| A8  | `/alternatives/render`     | render alternatives    |    220 | n/a | Medium                |
+| A9  | `/alternatives/replit`     | replit alternative     |  1,600 | n/a | Stretch               |
+| A10 | `/alternatives/openrouter` | openrouter alternative |  1,760 | n/a | Stretch               |
+| C6  | `/compare/fly-io`          | ploy vs fly.io         |    n/a | n/a | Medium                |
+| C7  | `/compare/coolify`         | ploy vs coolify        |    n/a | n/a | Strong                |
+| C8  | `/compare/dokploy`         | ploy vs dokploy        |    n/a | n/a | Strong                |
+| C9  | `/compare/cloudflare`      | ploy vs cloudflare     |    n/a | n/a | Approved (decision 1) |
+| S9  | `/use-cases/cron-jobs`     | cron job hosting       |    n/a | n/a | Strong                |
+| S10 | `/use-cases/webhooks`      | webhook handler        |    n/a | n/a | Strong                |
+| F5  | `/deploy/vue`              | vue hosting            |    n/a | n/a | Medium                |
 
 Subpages N13 to N18: `/features/auth/passkeys`, `/features/auth/social-login`, `/features/auth/hosted-pages`, `/features/queues/retries-and-dead-letters`, `/features/workflows/step-retries`, `/features/static-sites/custom-domains`.
 
-A9 and A10 are decision 3 in the plan. A9 would be framed as "where to host what you built on Replit"; A10 only makes sense if model access is usable outside a deployment.
+A9 and A10 are approved (decision 3 in the plan), with an honest angle. A9 is framed as "where to host what you built on Replit"; A10 must state plainly that model access is bound to a deployment rather than offered as a standalone API.
 
 ## Parked
 
