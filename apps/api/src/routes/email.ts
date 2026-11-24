@@ -10,6 +10,7 @@ import {
 	EmailDomainKind,
 	EmailDomainStatus,
 	EmailInboundStatus,
+	EmailSuppressionReason,
 	OrganizationStatus,
 	tables,
 } from "@meetploy/db";
@@ -18,7 +19,9 @@ import {
 	emailDomainDnsRecords,
 	EmailError,
 	findManagedDnsDomain,
+	getEmailReputation,
 	isReceivingDomain,
+	listBlockedAddresses,
 	normalizeDomain,
 	refreshEmailDomain,
 	removeEmailDomain,
@@ -226,6 +229,59 @@ email.openapi(getEmailRoute, async (c) => {
 		},
 		200,
 	);
+});
+
+const deliverabilityRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/email/deliverability",
+	request: { params: z.object({ orgId: z.string() }) },
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						reputation: z.object({
+							since: z.date(),
+							windowDays: z.number(),
+							sent: z.number(),
+							bounced: z.number(),
+							complained: z.number(),
+							bounceRate: z.number().nullable(),
+							complaintRate: z.number().nullable(),
+							maxBounceRate: z.number(),
+							maxComplaintRate: z.number(),
+							minSendsForBounceRate: z.number(),
+						}),
+						blocked: z.object({
+							total: z.number(),
+							addresses: z.array(
+								z.object({
+									email: z.string(),
+									reason: z.nativeEnum(EmailSuppressionReason),
+									detail: z.string().nullable(),
+									createdAt: z.date(),
+								}),
+							),
+						}),
+					}),
+				},
+			},
+			description:
+				"Bounce and spam-complaint rates sending is paused on, and the addresses Ploy no longer sends the organization's email to.",
+		},
+	},
+});
+
+email.openapi(deliverabilityRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	await assertMember(user.id, orgId);
+
+	const [reputation, blocked] = await Promise.all([
+		getEmailReputation(orgId),
+		listBlockedAddresses(orgId),
+	]);
+	return c.json({ reputation, blocked }, 200);
 });
 
 const requestAccessRoute = createRoute({

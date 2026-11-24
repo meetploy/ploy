@@ -1,29 +1,19 @@
 import { queueOwnerFailure, queueSenderFailure } from "@/delivery-failures.js";
+import { enforceReputation } from "@/reputation.js";
 
 import {
 	and,
 	db,
-	EmailAccessStatus,
 	EmailInboundStatus,
 	EmailMessageStatus,
 	EmailSuppressionReason,
 	eq,
-	gte,
-	sql,
 	tables,
 	inArray,
 	or,
 	ne,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-
-/** Rates above these pause an organization until someone reviews it. */
-export const MAX_BOUNCE_RATE = 0.02;
-export const MAX_COMPLAINT_RATE = 0.0005;
-/** Too few sends make a rate meaningless; below this only counts matter. */
-const MIN_SENDS_FOR_BOUNCE_RATE = 50;
-const MIN_COMPLAINTS = 2;
-const RATE_WINDOW_DAYS = 7;
 
 /** The parts of an SES event-publishing record Ploy reads. */
 export interface SesEvent {
@@ -91,65 +81,6 @@ async function suppress(
 			})),
 		)
 		.onConflictDoNothing();
-}
-
-/**
- * Pauses an organization whose bounce or complaint rate over the last week
- * puts the shared SES account at risk. An admin re-approves it after review.
- */
-async function enforceReputation(organizationId: string): Promise<void> {
-	const since = new Date(Date.now() - RATE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-	const [stats] = await db
-		.select({
-			total: sql<number>`count(*)::int`,
-			bounced: sql<number>`count(*) filter (where ${tables.emailMessage.status} = ${EmailMessageStatus.BOUNCED})::int`,
-			complained: sql<number>`count(*) filter (where ${tables.emailMessage.status} = ${EmailMessageStatus.COMPLAINED})::int`,
-		})
-		.from(tables.emailMessage)
-		.where(
-			and(
-				eq(tables.emailMessage.organizationId, organizationId),
-				gte(tables.emailMessage.createdAt, since),
-			),
-		);
-	if (!stats || stats.total === 0) {
-		return;
-	}
-
-	const bounceRate = stats.bounced / stats.total;
-	const complaintRate = stats.complained / stats.total;
-	const reason =
-		stats.total >= MIN_SENDS_FOR_BOUNCE_RATE && bounceRate > MAX_BOUNCE_RATE
-			? `bounce rate ${(bounceRate * 100).toFixed(1)}%`
-			: stats.complained >= MIN_COMPLAINTS && complaintRate > MAX_COMPLAINT_RATE
-				? `complaint rate ${(complaintRate * 100).toFixed(2)}%`
-				: null;
-	if (!reason) {
-		return;
-	}
-
-	const paused = await db
-		.update(tables.emailAccess)
-		.set({
-			status: EmailAccessStatus.SUSPENDED,
-			reviewNote: `Paused automatically: ${reason} over the last ${RATE_WINDOW_DAYS} days. Contact support to resume sending.`,
-			reviewedAt: new Date(),
-			reviewedByUserId: null,
-		})
-		.where(
-			and(
-				eq(tables.emailAccess.organizationId, organizationId),
-				eq(tables.emailAccess.status, EmailAccessStatus.APPROVED),
-			),
-		)
-		.returning({ id: tables.emailAccess.id });
-	if (paused.length > 0) {
-		logger.warn("Paused email sending for organization", {
-			organizationId,
-			reason,
-			...stats,
-		});
-	}
 }
 
 /** Applies one SES delivery event: message status, suppression and reputation. */

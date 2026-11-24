@@ -8,6 +8,7 @@ import {
 	EmailDomainStatus,
 	EmailMessageStatus,
 	EmailPurpose,
+	EmailSuppressionReason,
 	eq,
 	like,
 	tables,
@@ -15,6 +16,7 @@ import {
 
 import { provisionPlatformDomain } from "./domains.js";
 import { handleSesEvent } from "./events.js";
+import { getEmailReputation, listBlockedAddresses } from "./reputation.js";
 import { sendEmail } from "./send.js";
 
 import type { EmailError } from "./errors.js";
@@ -260,6 +262,70 @@ describe("sendEmail", () => {
 		expect(await errorCode(send("user@example.com"))).toBe(
 			"access_not_approved",
 		);
+
+		const reputation = await getEmailReputation(organizationId);
+		expect(reputation.bounced).toBeGreaterThanOrEqual(2);
+		expect(reputation.bounceRate).toBeGreaterThan(reputation.maxBounceRate);
+		const blocked = await listBlockedAddresses(organizationId);
+		expect(blocked.total).toBe(blocked.addresses.length);
+		expect(blocked.addresses).toEqual(
+			expect.arrayContaining(
+				[0, 1].map((index) =>
+					expect.objectContaining({
+						email: `bulk-${index}-${suffix}@example.com`,
+						reason: EmailSuppressionReason.BOUNCE,
+					}),
+				),
+			),
+		);
+		expect(await errorCode(send(`bulk-0-${suffix}@example.com`))).toBe(
+			"access_not_approved",
+		);
+	});
+
+	test("does not pause again for bounces reviewed before a resume", async () => {
+		const [admin] = await db
+			.insert(tables.user)
+			.values({
+				name: "Admin",
+				email: `admin-${suffix}@example.com`,
+				emailVerified: true,
+			})
+			.returning();
+		try {
+			await db
+				.update(tables.emailAccess)
+				.set({
+					status: EmailAccessStatus.APPROVED,
+					reviewNote: null,
+					reviewedAt: new Date(),
+					reviewedByUserId: admin.id,
+				})
+				.where(eq(tables.emailAccess.organizationId, organizationId));
+			expect(await getEmailReputation(organizationId)).toMatchObject({
+				sent: 0,
+				bounced: 0,
+			});
+
+			// A permanently bounced address stays blocked after the resume.
+			expect(await errorCode(send(`bulk-1-${suffix}@example.com`))).toBe(
+				"recipient_suppressed",
+			);
+
+			const late = await send(`late-${suffix}@example.com`);
+			await bounce(late.providerMessageId, `late-${suffix}@example.com`);
+			const access = await db.query.emailAccess.findFirst({
+				where: { organizationId: { eq: organizationId } },
+			});
+			// One bounce among fewer than 50 sends is too few to judge.
+			expect(access?.status).toBe(EmailAccessStatus.APPROVED);
+		} finally {
+			await db
+				.update(tables.emailAccess)
+				.set({ reviewedByUserId: null })
+				.where(eq(tables.emailAccess.organizationId, organizationId));
+			await db.delete(tables.user).where(eq(tables.user.id, admin.id));
+		}
 	});
 });
 
