@@ -170,21 +170,8 @@ export async function authenticateCompose(
 	});
 	// A fixed trusted format binds interpretation independently of unsigned MIME metadata.
 	const fixedFormat = config.format === "plain-utf8-quoted-printable";
-	if (
-		fixedFormat &&
-		(!/^text\/plain;\s*charset="?utf-8"?$/i.test(
-			headers.get("content-type") ?? "",
-		) ||
-			headers.get("content-transfer-encoding")?.toLowerCase() !==
-				"quoted-printable" ||
-			headers.get("mime-version") !== "1.0")
-	) {
-		throw new Error(
-			"This compose mailbox accepts only UTF-8 quoted-printable plain text.",
-		);
-	}
 	if (fixedFormat) {
-		canonicalPlainBody(raw);
+		canonicalPlainBody(raw, fixedPlainEncoding(headers));
 	}
 	const required = [
 		...REQUIRED_SIGNED_HEADERS,
@@ -232,12 +219,17 @@ export function buildComposedMessage(
 		`Subject: ${input.subject}`,
 		`Date: ${new Date().toUTCString()}`,
 	];
-	if (config.format === "plain-utf8-quoted-printable") {
-		// Deliberately ignore every input MIME header: these constants, not sender-controlled metadata, determine decoding.
+	const fixedEncoding =
+		config.format === "plain-utf8-quoted-printable"
+			? fixedPlainEncoding(input.headers)
+			: null;
+	if (fixedEncoding) {
+		// Never copy input MIME headers: constants determine decoding, and both
+		// encodings decode an accepted body to the same signed text.
 		lines.push(
 			"MIME-Version: 1.0",
 			"Content-Type: text/plain; charset=utf-8",
-			"Content-Transfer-Encoding: quoted-printable",
+			`Content-Transfer-Encoding: ${fixedEncoding}`,
 		);
 	} else {
 		for (const name of MIME_HEADERS) {
@@ -248,8 +240,8 @@ export function buildComposedMessage(
 	}
 	return Buffer.concat([
 		Buffer.from(lines.join("\r\n"), "latin1"),
-		config.format === "plain-utf8-quoted-printable"
-			? canonicalPlainBody(raw)
+		fixedEncoding
+			? canonicalPlainBody(raw, fixedEncoding)
 			: splitMessage(raw).body,
 	]);
 }
@@ -363,9 +355,57 @@ export async function composeInboundEmail(
 		};
 	}
 }
+/**
+ * The fixed plain profile accepts what common clients send for plain text:
+ * Proton's UTF-8 quoted-printable and Apple Mail's `us-ascii` 7bit, whose
+ * MIME-Version carries an RFC 5322 comment. Unsigned MIME metadata may only
+ * choose between readings that decode an accepted body to the same text.
+ */
+function fixedPlainEncoding(
+	headers: Map<string, string>,
+): "quoted-printable" | "7bit" {
+	const encoding = (
+		headers.get("content-transfer-encoding") ?? "7bit"
+	).toLowerCase();
+	if (
+		!/^text\/plain;\s*charset="?(?:utf-8|us-ascii)"?$/i.test(
+			headers.get("content-type") ?? "",
+		) ||
+		!/^1\.0(?:\s*\((?:[^()\\]|\\.)*\))?$/.test(
+			headers.get("mime-version") ?? "",
+		) ||
+		(encoding !== "quoted-printable" && encoding !== "7bit")
+	) {
+		throw new Error(
+			"This compose mailbox accepts only plain text (UTF-8 quoted-printable or ASCII).",
+		);
+	}
+	return encoding;
+}
 /** Signed compose To/Subject bind intent; trusted project config fixes decoding, not unsigned MIME. */
-function canonicalPlainBody(raw: Uint8Array): Uint8Array {
+function canonicalPlainBody(
+	raw: Uint8Array,
+	encoding: "quoted-printable" | "7bit",
+): Uint8Array {
 	const body = Buffer.from(splitMessage(raw).body).toString("latin1");
+	if (encoding === "7bit") {
+		const content = body.slice(4);
+		// Without "=" a 7bit body reads identically as quoted-printable, so an
+		// unsigned Content-Transfer-Encoding cannot change what is delivered.
+		if (
+			content.length === 0 ||
+			/[^\t\r\n\x20-\x7e]/.test(content) ||
+			content.includes("=") ||
+			/[^\r]\n|\r[^\n]/.test(content) ||
+			content.split("\r\n").some((line) => line.length > 998)
+		) {
+			throw new Error("Invalid 7bit plain text.");
+		}
+		return Buffer.concat([
+			Buffer.from("\r\n\r\n"),
+			Buffer.from(content, "latin1"),
+		]);
+	}
 	const prefix = "\r\n\r\nPloy-Compose: plain-utf8-quoted-printable\r\n\r\n";
 	// Accept the old signed prelude for existing clients, but normal plain text needs none.
 	const content = body.startsWith(prefix)
