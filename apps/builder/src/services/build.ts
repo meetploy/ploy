@@ -16,6 +16,10 @@ import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
 import { buildStaticProject } from "./build-static.js";
 import { buildViteCloudflareProject } from "./build-vite-cloudflare.js";
 import { buildSimpleWorker, setupSimpleWorkerProject } from "./build-worker.js";
+import {
+	formatRedirectErrorWarning,
+	scanWorkerBundleForRedirectError,
+} from "./fetch-compat.js";
 import { migrationsLocation } from "./migration-source.js";
 import {
 	normalizePloyConfig,
@@ -265,6 +269,39 @@ export async function buildFromDirectory(
 	}
 }
 
+/**
+ * Warns in the build log when the worker bundle uses a fetch option that
+ * Ploy's runtime rejects. The scan never fails the build: a failure to read
+ * the bundle is logged and skipped.
+ */
+async function warnOnUnsupportedFetchOptions(
+	outputDir: string,
+	assetsDir: string | undefined,
+	deploymentId: string | undefined,
+): Promise<void> {
+	try {
+		const findings = await scanWorkerBundleForRedirectError(outputDir, [
+			assetsDir,
+		]);
+		if (findings.length === 0) {
+			return;
+		}
+		const message = formatRedirectErrorWarning(findings);
+		logger.warn("Worker bundle uses unsupported fetch redirect option", {
+			outputDir,
+			files: findings.map((finding) => finding.file),
+		});
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.WARNING, message);
+		}
+	} catch (error) {
+		logger.warn("Failed to scan worker bundle for fetch options", {
+			outputDir,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
 interface RunBuildOptions {
 	workingDir: string;
 	buildCommandDir: string;
@@ -464,6 +501,10 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			environmentVariables,
 			deploymentId,
 		});
+	}
+
+	if (isDynamic) {
+		await warnOnUnsupportedFetchOptions(outputDir, assetsDir, deploymentId);
 	}
 
 	const workingDirContents = await readdir(workingDir);

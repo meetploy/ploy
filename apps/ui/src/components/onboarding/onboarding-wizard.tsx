@@ -18,6 +18,7 @@ import { GitHubConnectStep } from "./github-connect-step";
 import { PloyRepositoryStep } from "./ploy-repository-step";
 import { RepositorySelectStep } from "./repository-select-step";
 import { SourceSelectStep } from "./source-select-step";
+import { TrialStep } from "./trial-step";
 import { WelcomeStep } from "./welcome-step";
 
 import type { CreatedPloyProject } from "@/components/repository/ploy-project-creator";
@@ -45,6 +46,7 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 		codeStorageEnabled: config.codeStorageEnabled,
 		source,
 		intent,
+		paymentMethodRequired: !!user?.paymentMethodRequired,
 	});
 	const currentStepId = STEPS[activeStep]?.id;
 	const firstStepId = STEPS[0]?.id ?? "welcome";
@@ -106,6 +108,8 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 
 	const renderCurrentStep = () => {
 		switch (currentStepId) {
+			case "billing":
+				return <TrialStep />;
 			case "welcome":
 				return <WelcomeStep value={intent} onChange={setIntent} />;
 			case "source":
@@ -141,6 +145,19 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 				return null;
 		}
 	};
+
+	// A locked account only sees the trial step: no stepper, nothing to skip.
+	if (currentStepId === "billing") {
+		return (
+			<div className="container mx-auto max-w-3xl py-10">
+				<Card>
+					<CardContent className="p-6 sm:p-8">
+						<TrialStep />
+					</CardContent>
+				</Card>
+			</div>
+		);
+	}
 
 	return (
 		<div className="container mx-auto max-w-3xl py-10">

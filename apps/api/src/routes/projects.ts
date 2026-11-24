@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
 	attributionSchema,
@@ -1706,6 +1707,8 @@ projects.openapi(deployProject, async (c) => {
 			message: error instanceof Error ? error.message : "Failed to resolve ref",
 		});
 	}
+
+	await assertProjectOrganizationActive(project.id);
 
 	// Check if a deployment already exists for this commit+branch
 	const existingDeployment = await db.query.deployment.findFirst({

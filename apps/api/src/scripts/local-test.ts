@@ -113,13 +113,12 @@ async function seedRepository(): Promise<void> {
 	);
 }
 
-async function invite(printLink = true): Promise<string> {
+async function invite(): Promise<void> {
 	const code = `local-${randomBytes(12).toString("hex")}`;
 	await db.insert(tables.inviteCode).values({ code });
-	if (printLink) {
-		console.log(`Fresh one-use signup link: ${uiUrl}/signup?code=${code}`);
-	}
-	return code;
+	console.log(
+		`Fresh one-use invite code: ${code} (enter it on the Start trial onboarding step to skip the card)`,
+	);
 }
 
 async function check(): Promise<void> {
@@ -160,16 +159,8 @@ async function check(): Promise<void> {
 		name: "Local signup check",
 		password: "ploy-local-password",
 	};
-	assert.equal(
-		(await request("/auth/sign-up/email", signup)).status,
-		403,
-		"Signup without an invite must still be blocked",
-	);
-	const code = await invite(false);
-	const created = await request("/auth/sign-up/email", signup, {
-		cookie: `ploy_invite_code=${code}`,
-	});
-	assert.equal(created.status, 200, "Signup with a fresh invite failed");
+	const created = await request("/auth/sign-up/email", signup);
+	assert.equal(created.status, 200, "Open signup failed");
 	const createdUser = await db.query.user.findFirst({
 		where: { email: signup.email },
 	});
@@ -178,17 +169,6 @@ async function check(): Promise<void> {
 		await db.query.userOrganization.findFirst({
 			where: { userId: createdUser.id },
 		}),
-	);
-	assert.equal(
-		(
-			await request(
-				"/auth/sign-up/email",
-				{ ...signup, email: `other-${signup.email}` },
-				{ cookie: `ploy_invite_code=${code}` },
-			)
-		).status,
-		403,
-		"Invites must remain one-use",
 	);
 	const backend = getPloyGitBackend();
 	assert.equal(backend.kind, "local");
@@ -215,7 +195,7 @@ async function check(): Promise<void> {
 	const ui = await fetch(`${uiUrl}/login`);
 	assert.equal(ui.status, 200, "UI login page must load");
 	console.log(
-		"PASS: seeded login, session, organization, fresh signup, one-use invites, Ploy Git source, and UI login page",
+		"PASS: seeded login, session, organization, open signup, Ploy Git source, and UI login page",
 	);
 }
 

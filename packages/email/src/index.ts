@@ -4,6 +4,8 @@ export * from "./dns-check.js";
 export * from "./domains.js";
 export * from "./errors.js";
 export * from "./events.js";
+export * from "./reputation.js";
+export * from "./suspension-notifications.js";
 export * from "./providers/index.js";
 export * from "./providers/types.js";
 export * from "./records.js";

@@ -12,15 +12,15 @@ You can use the `commit` command to commit changes to the repository. Always com
 
 Skills live in `.agents/skills/` and are symlinked into `.claude/skills/`. Add new ones in `.agents/skills/` and symlink them, so every agent runtime picks them up. Use them instead of improvising the workflow, and read the whole `SKILL.md` — never truncate it with `head`, `grep`, or a partial read:
 
-| Skill                    | Use it for                                                                                     |
-| ------------------------ | ---------------------------------------------------------------------------------------------- |
-| `local-test-environment` | Isolated UI/API, seeded password login, fresh signup invites, local Ploy Git and MinIO storage |
-| `migrations`             | Generating, editing, applying, or de-conflicting Drizzle migrations                            |
-| `pull-request`           | Opening/updating PRs, syncing with main, screenshots, auto-merge through production rollout    |
-| `changelog`              | Writing a public changelog entry under `apps/ui/src/content/changelog`                         |
-| `blog`                   | Writing a blog post under `apps/ui/src/content/blog`                                           |
-| `knowledge-base`         | Writing a docs page with light/dark dashboard screenshots                                      |
-| `core-web-vitals`        | Diagnosing and fixing LCP/CLS/INP regressions in the Next.js apps                              |
+| Skill                    | Use it for                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------- |
+| `local-test-environment` | Isolated UI/API, seeded password login, open signup, local Ploy Git and MinIO storage       |
+| `migrations`             | Generating, editing, applying, or de-conflicting Drizzle migrations                         |
+| `pull-request`           | Opening/updating PRs, syncing with main, screenshots, auto-merge through production rollout |
+| `changelog`              | Writing a public changelog entry under `apps/ui/src/content/changelog`                      |
+| `blog`                   | Writing a blog post under `apps/ui/src/content/blog`                                        |
+| `knowledge-base`         | Writing a docs page with light/dark dashboard screenshots                                   |
+| `core-web-vitals`        | Diagnosing and fixing LCP/CLS/INP regressions in the Next.js apps                           |
 
 ### Ignore directories
 

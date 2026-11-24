@@ -26,12 +26,11 @@ import { emailEvents } from "./routes/email-events.js";
 import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
-import { inviteCodesPublic } from "./routes/invite-codes-public.js";
 import { localGit } from "./routes/local-git.js";
 import { oauth } from "./routes/oauth.js";
 import { productAnalyticsIngest } from "./routes/product-analytics.js";
 import { storageWebhook } from "./routes/storage-webhook.js";
-import { whitelistPublic } from "./routes/whitelist-public.js";
+import { stripeWebhook } from "./routes/stripe-webhook.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -208,16 +207,13 @@ app.openapi(root, async (c) => {
 
 app.route("/github", githubWebhook);
 app.route("/storage", storageWebhook);
+app.route("/stripe", stripeWebhook);
 app.route("/email", emailEvents);
 app.route("/git", localGit);
 
 app.route("/", beacon);
 
-app.route("/invite-codes", inviteCodesPublic);
-
 app.route("/invitations", invitationsPublic);
-
-app.route("/whitelist", whitelistPublic);
 
 app.route("/oauth", oauth);
 app.route("/ai", aiRoutes);

@@ -9,16 +9,11 @@ import { Redis } from "ioredis";
 
 import { authSecret } from "@/lib/secrets.js";
 import { hasAdminFullAccess } from "@/middleware/admin.js";
+import { ensureDefaultOrganization } from "@/utils/default-organization.js";
 import { sendPasswordReset, sendVerificationEmail } from "@/utils/email.js";
 import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 
-import {
-	db,
-	eq,
-	InvitationStatus,
-	OrganizationRole,
-	tables,
-} from "@meetploy/db";
+import { db, eq, InvitationStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { getClientIp, getTrustedClientIpHeader } from "@meetploy/shared";
 
@@ -554,8 +549,6 @@ export const apiAuth = betterAuth({
 			},
 	hooks: {
 		before: createAuthMiddleware(async (ctx) => {
-			// Only check invite code for email/password signups, not OAuth
-			// OAuth users will be redirected to /invite page if they don't have an org
 			if (ctx.path.startsWith("/sign-up/email")) {
 				const ipAddress =
 					(ctx.headers && getClientIp(ctx.headers, process.env)) ?? "unknown";
@@ -595,115 +588,6 @@ export const apiAuth = betterAuth({
 							headers: {
 								"Content-Type": "application/json",
 								"Retry-After": retryAfterSeconds.toString(),
-							},
-						},
-					);
-				}
-
-				// Check for org invitation token (bypasses platform invite code)
-				const cookieHeader = ctx.headers?.get("cookie");
-				const orgInvitationToken = cookieHeader
-					?.split(";")
-					.map((c) => c.trim())
-					.find((c) => c.startsWith("ploy_org_invitation="))
-					?.split("=")[1];
-
-				if (orgInvitationToken) {
-					// Validate org invitation token
-					const orgInvitation = await db.query.organizationInvitation.findFirst(
-						{
-							where: {
-								token: orgInvitationToken,
-								status: InvitationStatus.PENDING,
-							},
-						},
-					);
-
-					if (orgInvitation && orgInvitation.expiresAt > new Date()) {
-						logger.info(
-							"Signup with org invitation token - bypassing platform invite code",
-							{
-								ip: ipAddress,
-								invitationId: orgInvitation.id,
-							},
-						);
-						// Valid org invitation - allow signup without platform invite code
-						return;
-					}
-				}
-
-				// Check for platform invite code cookie
-				const inviteCode = cookieHeader
-					?.split(";")
-					.map((c) => c.trim())
-					.find((c) => c.startsWith("ploy_invite_code="))
-					?.split("=")[1];
-
-				if (!inviteCode) {
-					logger.warn("Signup attempt without invite code", {
-						ip: ipAddress,
-					});
-
-					return new Response(
-						JSON.stringify({
-							error: "invite_code_required",
-							message:
-								"An invite code is required to sign up. Please enter a valid invite code.",
-						}),
-						{
-							status: 403,
-							headers: {
-								"Content-Type": "application/json",
-							},
-						},
-					);
-				}
-
-				// Validate the invite code
-				const inviteCodeRecord = await db.query.inviteCode.findFirst({
-					where: {
-						code: inviteCode,
-					},
-				});
-
-				if (!inviteCodeRecord) {
-					logger.warn("Signup attempt with invalid invite code", {
-						ip: ipAddress,
-						code: inviteCode,
-					});
-
-					return new Response(
-						JSON.stringify({
-							error: "invalid_invite_code",
-							message:
-								"The invite code is invalid. Please check and try again.",
-						}),
-						{
-							status: 403,
-							headers: {
-								"Content-Type": "application/json",
-							},
-						},
-					);
-				}
-
-				// Check if invite code has already been used
-				const usage = await db.query.inviteCodeUsage.findFirst({
-					where: {
-						inviteCodeId: inviteCodeRecord.id,
-					},
-				});
-
-				if (usage) {
-					return new Response(
-						JSON.stringify({
-							error: "invite_code_used",
-							message: "This invite code has already been used.",
-						}),
-						{
-							status: 403,
-							headers: {
-								"Content-Type": "application/json",
 							},
 						},
 					);
@@ -765,130 +649,37 @@ export const apiAuth = betterAuth({
 								organizationId: orgInvitation.organizationId,
 							});
 						}
-						// User already handled via org invitation, skip platform invite code logic
 						return;
 					}
 				}
 
-				// Check if user already has any organizations
 				const existingOrgs = await db.query.userOrganization.findFirst({
-					where: {
-						userId,
-					},
+					where: { userId },
+					columns: { id: true },
 				});
+				if (existingOrgs) {
+					return;
+				}
 
-				// Only process if user has no organizations
-				if (!existingOrgs) {
-					// Check for platform invite code
-					const inviteCode = cookieHeader
-						?.split(";")
-						.map((c) => c.trim())
-						.find((c) => c.startsWith("ploy_invite_code="))
-						?.split("=")[1];
-
-					// Only create organization if there's a valid invite code
-					if (inviteCode) {
-						const inviteCodeRecord = await db.query.inviteCode.findFirst({
-							where: {
-								code: inviteCode,
-							},
-						});
-
-						// Check if invite code exists and hasn't been used
-						const usage = inviteCodeRecord
-							? await db.query.inviteCodeUsage.findFirst({
-									where: {
-										inviteCodeId: inviteCodeRecord.id,
-									},
-								})
-							: null;
-
-						const isValidCode = inviteCodeRecord && !usage;
-
-						if (isValidCode) {
-							// Perform all DB operations in a single transaction for atomicity
-							await db.transaction(async (tx) => {
-								// Self-hosted installs often have no mailer, so a redeemed
-								// invite code verifies the email. The code does not prove
-								// the signer controls that inbox, so an address that would
-								// gain access by being verified (an instance admin, or one
-								// with pending organization invitations) stays unverified
-								// until it is proven another way.
-								if (
-									!isHosted &&
-									!(await emailCarriesPrivileges(newSession.user.email))
-								) {
-									await tx
-										.update(tables.user)
-										.set({ emailVerified: true })
-										.where(eq(tables.user.id, userId));
-
-									logger.info(
-										"Automatically verified email for self-hosted user",
-										{
-											userId,
-										},
-									);
-								} else if (!isHosted) {
-									logger.warn(
-										"Not auto-verifying a privileged email redeemed with an invite code",
-										{ userId },
-									);
-								}
-
-								// Create a default organization
-								const [organization] = await tx
-									.insert(tables.organization)
-									.values({
-										name: "Default Organization",
-									})
-									.returning();
-
-								// Link user to organization
-								await tx.insert(tables.userOrganization).values({
-									userId,
-									organizationId: organization.id,
-									role: OrganizationRole.OWNER,
-								});
-
-								logger.info("Created default organization for new user", {
-									userId,
-									organizationId: organization.id,
-								});
-
-								// Consume the code. This only runs for a user with no
-								// organization redeeming a code that has no usage row, so
-								// there is nothing left to check. Gating it on
-								// `ctx.context.newUser` skipped it every time: better-auth
-								// leaves that field undefined here, which made every code
-								// infinitely reusable.
-								await tx.insert(tables.inviteCodeUsage).values({
-									inviteCodeId: inviteCodeRecord.id,
-									userId,
-								});
-
-								logger.info("Invite code consumed", {
-									userId,
-									inviteCodeId: inviteCodeRecord.id,
-									code: inviteCode,
-								});
-							});
-						} else {
-							logger.info(
-								"User created but no organization - invalid/missing invite code",
-								{
-									userId,
-									hasCode: !!inviteCode,
-									codeValid: isValidCode,
-								},
-							);
-						}
-					} else {
-						logger.info("User created but no organization - no invite code", {
+				// Self-hosted installs often have no mailer, so the first sign-in
+				// verifies the email. Signing up does not prove the signer controls
+				// that inbox, so an address that would gain access by being verified
+				// (an instance admin, or one with pending organization invitations)
+				// stays unverified until it is proven another way.
+				if (!isHosted && !newSession.user.emailVerified) {
+					if (await emailCarriesPrivileges(newSession.user.email)) {
+						logger.warn("Not auto-verifying a privileged email on signup", {
 							userId,
 						});
+					} else {
+						await db
+							.update(tables.user)
+							.set({ emailVerified: true })
+							.where(eq(tables.user.id, userId));
 					}
 				}
+
+				await ensureDefaultOrganization(userId);
 			}
 		}),
 	},

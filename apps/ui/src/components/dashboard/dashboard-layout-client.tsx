@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 
 import { DashboardSidebar } from "@/components/dashboard/dashboard-sidebar";
+import { InactiveOrganizationBanner } from "@/components/dashboard/inactive-organization-banner";
 import { MobileHeader } from "@/components/dashboard/mobile-header";
 import { TopBar } from "@/components/dashboard/top-bar";
 import { EmailVerificationBanner } from "@/components/email-verification-banner";
@@ -68,6 +69,7 @@ export function DashboardLayoutClient({
 							onProjectCreated={handleProjectCreated}
 						/>
 						<EmailVerificationBanner />
+						<InactiveOrganizationBanner />
 						<main className="bg-background w-full flex-1 overflow-y-auto pt-10 pb-4 px-4 md:p-6 lg:p-8 min-w-0">
 							{children}
 						</main>

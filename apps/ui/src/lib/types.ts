@@ -35,12 +35,21 @@ type Serialize<T> = T extends Date
 		? { [K in keyof T]: Serialize<T[K]> }
 		: SerializeEnum<T>;
 
-// Monthly usage accounting stays internal to billing, and the log retention
-// override is set by platform admins; the API never returns either.
+// Monthly usage accounting stays internal to billing, the log retention
+// override is set by platform admins, and subscription state comes from
+// GET /billing/{orgId}; the organization endpoints return none of them.
 export type Organization = Serialize<
 	Omit<
 		DbOrganization,
-		"usageCpuMs" | "usagePeriodStart" | "usageLimitedAt" | "logRetentionDays"
+		| "usageCpuMs"
+		| "usagePeriodStart"
+		| "usageLimitedAt"
+		| "logRetentionDays"
+		| "stripeCustomerId"
+		| "stripeSubscriptionId"
+		| "subscriptionStatus"
+		| "trialEndsAt"
+		| "activatedAt"
 	>
 > & {
 	userRole: `${OrganizationRole}`;
@@ -49,5 +58,6 @@ export type Project = Serialize<DbProject>;
 export type Repository = Serialize<DbRepository>;
 export type User = Serialize<DbUser> & {
 	hasOrganization: boolean;
+	paymentMethodRequired: boolean;
 	hasGitHubAccount: boolean;
 };

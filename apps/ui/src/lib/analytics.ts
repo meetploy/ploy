@@ -261,7 +261,17 @@ export interface AnalyticsEventMap {
 	checkout_started: {
 		plan: string;
 		billing_cycle: BillingCycle;
-		location: "pricing" | "billing_settings";
+		location: "pricing" | "billing_settings" | "onboarding";
+		trial?: boolean;
+	};
+	/** An invite code waived the card requirement during onboarding. */
+	invite_code_redeemed: {
+		location: "onboarding";
+	};
+	/** Checkout completed and the free trial started. */
+	trial_started: {
+		plan: string;
+		location: "onboarding";
 	};
 	checkout_failed: {
 		plan: string;
