@@ -197,6 +197,10 @@ const resolveDeploymentRoute = createRoute({
 							})
 							.optional(),
 						usageLimited: z.boolean().optional(),
+						// The host requires a Ploy sign-in before it serves anything.
+						accessProtection: z
+							.object({ signInUrl: z.string().url() })
+							.optional(),
 						// Enabled browser web analytics for the project.
 						webAnalytics: z
 							.object({ siteToken: z.string(), autoInject: z.boolean() })
@@ -244,6 +248,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		cpuLimitMs: result.cpuLimitMs,
 		jobCpuLimitsMs: result.jobCpuLimitsMs,
 		usageLimited: result.usageLimited,
+		accessProtection: result.accessProtection,
 		webAnalytics,
 	});
 });
