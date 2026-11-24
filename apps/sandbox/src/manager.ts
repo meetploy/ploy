@@ -1,9 +1,13 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { eq } from "drizzle-orm";
 
-import { eq, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-postgres";
-
-import { db, SandboxStatus, tables, pool, relations } from "@meetploy/db";
+import {
+	acquireLock,
+	db,
+	releaseLock,
+	renewLock,
+	SandboxStatus,
+	tables,
+} from "@meetploy/db";
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
@@ -79,10 +83,10 @@ const AI_TOKEN_TTL_MS = Number(
 const aiTokenIssuedAt = new Map<string, number>();
 
 type SandboxRow = typeof tables.sandbox.$inferSelect;
-type SandboxDatabase = Omit<typeof db, "$client">;
-// Lifecycle queries share the lock's connection instead of acquiring a second one.
-const lifecycleDatabase = new AsyncLocalStorage<SandboxDatabase>();
-const database = () => lifecycleDatabase.getStore() ?? db;
+// Lifecycle work spans provider round-trips that can take minutes, so it is
+// fenced by a renewed lease row rather than a session lock that would pin a
+// pooled connection for the whole operation.
+const LIFECYCLE_LEASE_MS = 60_000;
 
 function toRecord(row: SandboxRow): SandboxRecord {
 	return {
@@ -108,44 +112,35 @@ function toRecord(row: SandboxRow): SandboxRecord {
 export const dbStore: SandboxStore = {
 	async withLifecycleLock(scope, run) {
 		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
-		if (lifecycleDatabase.getStore()) {
-			throw new Error("Nested sandbox lifecycle locks are not supported");
+		const owner = await acquireLock(key, LIFECYCLE_LEASE_MS / 60_000);
+		if (!owner) {
+			throw new Error("Sandbox lifecycle operation in progress; retry later");
 		}
-		const client = await pool.connect();
-		let locked = false;
-		let discard = true;
-		try {
-			const scoped = drizzle({ client, relations });
-			const result = await scoped.execute<{ locked: boolean }>(
-				sql`select pg_try_advisory_lock(hashtextextended(${key}, 0)) as locked`,
+		const renewal = setInterval(() => {
+			renewLock(key, owner).then(
+				(held) => {
+					if (!held) {
+						logger.warn("Sandbox lifecycle lease lost", {
+							projectId: scope.projectId,
+						});
+					}
+				},
+				(err: unknown) => {
+					logger.warn("Sandbox lifecycle lease renewal failed", { err });
+				},
 			);
-			const acquired = result.rows[0]?.locked;
-			if (typeof acquired !== "boolean") {
-				throw new Error("Sandbox lifecycle lock unavailable");
-			}
-			locked = acquired;
-			discard = false;
-			if (!locked) {
-				throw new Error("Sandbox lifecycle operation in progress; retry later");
-			}
-			return await lifecycleDatabase.run(scoped, run);
+		}, LIFECYCLE_LEASE_MS / 3);
+		try {
+			return await run();
 		} finally {
-			if (locked) {
-				try {
-					const result = await client.query<{ unlocked: boolean }>(
-						"select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked",
-						[key],
-					);
-					discard = !result.rows[0]?.unlocked;
-				} catch {
-					discard = true;
-				}
-			}
-			client.release(discard);
+			clearInterval(renewal);
+			await releaseLock(key, owner).catch((err: unknown) => {
+				logger.warn("Sandbox lifecycle lease release failed", { err });
+			});
 		}
 	},
 	async find(scope) {
-		const row = await database().query.sandbox.findFirst({
+		const row = await db.query.sandbox.findFirst({
 			where: {
 				projectId: { eq: scope.projectId },
 				externalId: { eq: scope.externalId },
@@ -154,7 +149,7 @@ export const dbStore: SandboxStore = {
 		return row ? toRecord(row) : null;
 	},
 	async create(scope, init) {
-		const [row] = await database()
+		const [row] = await db
 			.insert(tables.sandbox)
 			.values({
 				organizationId: scope.organizationId,
@@ -196,7 +191,7 @@ export const dbStore: SandboxStore = {
 		if (patch.keepAlive !== undefined) {
 			set.keepAlive = patch.keepAlive;
 		}
-		const [row] = await database()
+		const [row] = await db
 			.update(tables.sandbox)
 			.set(set)
 			.where(eq(tables.sandbox.id, id))
@@ -204,7 +199,7 @@ export const dbStore: SandboxStore = {
 		return toRecord(row);
 	},
 	async touch(id) {
-		await database()
+		await db
 			.update(tables.sandbox)
 			.set({ lastActiveAt: new Date() })
 			.where(eq(tables.sandbox.id, id));
@@ -213,7 +208,7 @@ export const dbStore: SandboxStore = {
 		// The number of running sandboxes is bounded, so fetch them and apply the
 		// per-sandbox `sleepAfterS` cutoff in JS rather than a column-expression
 		// SQL comparison. keepAlive sandboxes are never suspended.
-		const rows = await database().query.sandbox.findMany({
+		const rows = await db.query.sandbox.findMany({
 			where: {
 				status: { eq: SandboxStatus.RUNNING },
 				keepAlive: false,
@@ -302,7 +297,7 @@ async function mintAiToken(
 	) {
 		return undefined;
 	}
-	const project = await database().query.project.findFirst({
+	const project = await db.query.project.findFirst({
 		where: { id: { eq: scope.projectId } },
 		columns: { ai: true },
 	});
@@ -326,7 +321,7 @@ export async function refreshAiTokens(): Promise<number> {
 	if (!process.env.SANDBOX_AI_URL) {
 		return 0;
 	}
-	const rows = await database().query.sandbox.findMany({
+	const rows = await db.query.sandbox.findMany({
 		where: { status: { eq: SandboxStatus.RUNNING } },
 	});
 	let refreshed = 0;
@@ -432,7 +427,7 @@ async function hasProjectSandboxPolicy(
 	scope: Pick<SandboxScope, "projectId" | "organizationId">,
 ): Promise<boolean> {
 	const configured = projectSandboxPolicy(scope);
-	const stored = await database().query.sandboxProjectPolicy.findFirst({
+	const stored = await db.query.sandboxProjectPolicy.findFirst({
 		where: { projectId: scope.projectId },
 	});
 	if (stored && stored.organizationId !== scope.organizationId) {
@@ -448,7 +443,7 @@ export async function resolveBaseProjectLaunch(
 	if (scope.externalId.startsWith("ploy-build:")) {
 		return launch;
 	}
-	const stored = await database().query.sandboxProjectPolicy.findFirst({
+	const stored = await db.query.sandboxProjectPolicy.findFirst({
 		where: { projectId: scope.projectId },
 	});
 	if (stored?.provider === "boat") {
@@ -463,7 +458,7 @@ export async function resolveBaseProjectLaunch(
 			existing,
 			runtime.name,
 			stored,
-			database(),
+			db,
 		);
 	}
 	if (stored && (!stored.image || stored.provider !== "docker")) {

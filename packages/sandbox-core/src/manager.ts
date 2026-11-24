@@ -241,6 +241,10 @@ interface SessionState {
 	env: Record<string, string>;
 }
 
+function lifecycleKey(scope: SandboxScope): string {
+	return JSON.stringify([scope.projectId, scope.externalId]);
+}
+
 /**
  * Docker-backed sandbox manager. The persistence/scoping is delegated to a
  * SandboxStore so the same logic powers the DB-backed control plane and the
@@ -307,17 +311,51 @@ export class SandboxManager {
 
 	/**
 	 * Resolve a sandbox by scope, launching or resuming the container as needed.
-	 * Serialized per scope so two concurrent first-uses of the same id don't both
-	 * race the create (which would 500 on the unique index) or both run a
-	 * container with the same name.
+	 * Launches are serialized per scope so two concurrent first-uses of the same
+	 * id don't both race the create (which would 500 on the unique index) or
+	 * both run a container with the same name. Every command and file operation
+	 * passes through here, so a healthy running sandbox is reused without the
+	 * lifecycle lock; anything else takes the lock and re-checks under it.
 	 */
 	async ensureRunning(
 		scope: SandboxScope,
 		launch?: SandboxLaunchOptions,
 	): Promise<SandboxRecord> {
-		return await this.withLifecycleLock(scope, () =>
-			this.doEnsureRunning(scope, launch),
+		return (
+			(await this.reuseRunning(scope, launch)) ??
+			(await this.withLifecycleLock(scope, () =>
+				this.doEnsureRunning(scope, launch),
+			))
 		);
+	}
+
+	private async reuseRunning(
+		scope: SandboxScope,
+		launch: SandboxLaunchOptions | undefined,
+	): Promise<SandboxRecord | null> {
+		assertGenericExecutionScope(scope);
+		if (this.lifecycleLocks.has(lifecycleKey(scope))) {
+			return null;
+		}
+		const existing = await this.store.find(scope);
+		if (
+			existing?.status !== "running" ||
+			!existing.containerId ||
+			existing.creationAttempt?.allocatedHandle === null
+		) {
+			return null;
+		}
+		if (this.resolveLaunch) {
+			await this.resolveLaunch(scope, launch, existing);
+		}
+		if (
+			(await this.runtime.state(existing.containerId)) !== "running" ||
+			((await this.isStale(existing.containerId)) && !this.isBusy(existing.id))
+		) {
+			return null;
+		}
+		await this.store.touch(existing.id);
+		return existing;
 	}
 
 	private async withLifecycleLock<T>(
@@ -325,7 +363,7 @@ export class SandboxManager {
 		task: () => Promise<T>,
 	): Promise<T> {
 		assertGenericExecutionScope(scope);
-		const key = JSON.stringify([scope.projectId, scope.externalId]);
+		const key = lifecycleKey(scope);
 		let prior = this.lifecycleLocks.get(key);
 		while (prior) {
 			await prior.catch(() => undefined);
