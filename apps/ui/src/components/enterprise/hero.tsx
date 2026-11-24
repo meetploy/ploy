@@ -11,7 +11,7 @@ import { DeploymentBoundary } from "./deployment-boundary";
 const stats = [
 	{ value: "AGPLv3", label: "Open source, every line reviewable" },
 	{ value: "3", label: "Deployment models, one codebase" },
-	{ value: "1 year", label: "Data retention, configurable" },
+	{ value: "Unlimited", label: "Retention when self-hosted, custom on cloud" },
 	{ value: "24/7", label: "Premium support" },
 ];
 

@@ -75,6 +75,6 @@ export const enterpriseFaqItems: FaqItem[] = [
 	{
 		question: "What support do Enterprise customers get?",
 		answer:
-			"Enterprise includes 24/7 premium support, onboarding assistance for your first projects, custom integrations, and and 1-year data retention, configurable to your policy.",
+			"Enterprise includes 24/7 premium support, onboarding assistance for your first projects, and custom integrations. Data retention is custom on our cloud, and unlimited when you self-host: keep logs and data for as long as you need them.",
 	},
 ];

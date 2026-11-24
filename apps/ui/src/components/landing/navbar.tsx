@@ -128,7 +128,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 		},
 		{
 			title: "Contact sales",
-			href: "/enterprise#contact",
+			href: "/enterprise",
 			description: "Dedicated infrastructure, security review, and SLAs.",
 		},
 	];

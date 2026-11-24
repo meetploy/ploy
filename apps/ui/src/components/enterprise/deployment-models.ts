@@ -34,6 +34,7 @@ export const DEPLOYMENT_MODELS: DeploymentModel[] = [
 		points: [
 			"Infrastructure reserved for your organization",
 			"Service-level agreement and volume pricing",
+			"Custom data retention to match your policy",
 			"Isolation without running the platform yourself",
 		],
 	},
@@ -47,6 +48,7 @@ export const DEPLOYMENT_MODELS: DeploymentModel[] = [
 		points: [
 			"Bare metal, AWS, GCP, Azure, or any container host",
 			"Code, environment variables, databases, and logs stay with you",
+			"Unlimited data retention: keep everything as long as you need",
 			"Installation and upgrade support from our engineers",
 		],
 	},

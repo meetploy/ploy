@@ -4,7 +4,7 @@ import { Check, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
 
-import { ENTERPRISE_CONTACT_HREF } from "@/components/enterprise/book-call-button";
+import { ENTERPRISE_HREF } from "@/components/enterprise/book-call-button";
 import { useToast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { useAnalytics } from "@/lib/analytics";
@@ -245,9 +245,9 @@ export function PricingPlans() {
 					cta_id: "book_a_call",
 					cta_text: "Book a call",
 					location: "pricing",
-					destination: ENTERPRISE_CONTACT_HREF,
+					destination: ENTERPRISE_HREF,
 				});
-				router.push(ENTERPRISE_CONTACT_HREF);
+				router.push(ENTERPRISE_HREF);
 				return;
 			case "Pro":
 				void handleCreateProSubscription();
