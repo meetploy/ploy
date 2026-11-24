@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, CreditCard, Loader2 } from "lucide-react";
+import { Check, CreditCard, Loader2, Mail } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
@@ -102,6 +102,92 @@ function InviteCodeForm() {
 	);
 }
 
+/**
+ * Joining a team that already pays needs no card of your own, so a locked
+ * account can accept its pending invitations right from the trial step.
+ */
+function PendingInvitations() {
+	const api = useApi();
+	const router = useRouter();
+	const queryClient = useQueryClient();
+	const { capture } = useAnalytics();
+	const { data } = api.useQuery("get", "/user/invitations");
+	const accept = api.useMutation(
+		"post",
+		"/user/invitations/{invitationId}/accept",
+	);
+	const invitations = data?.invitations ?? [];
+
+	if (invitations.length === 0) {
+		return null;
+	}
+
+	const join = async (invitation: (typeof invitations)[number]) => {
+		try {
+			const result = await accept.mutateAsync({
+				params: { path: { invitationId: invitation.id } },
+			});
+			capture("team_invite_accepted", { role: invitation.role });
+			toast({
+				title: "Invitation accepted",
+				description: `You are now a member of ${invitation.organization.name}`,
+			});
+			await Promise.all(
+				[
+					api.queryOptions("get", "/user/me").queryKey,
+					api.queryOptions("get", "/orgs").queryKey,
+					api.queryOptions("get", "/user/invitations").queryKey,
+				].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+			);
+			router.push(
+				`/onboarding?callbackUrl=${encodeURIComponent(`/dashboard/${result.organizationId}`)}`,
+			);
+		} catch {
+			// The global mutation error handler shows the API's message.
+		}
+	};
+
+	return (
+		<div className="space-y-3">
+			<p className="text-center text-sm text-muted-foreground">
+				Joining a team instead? Its subscription covers you, no card needed.
+			</p>
+			{invitations.map((invitation) => (
+				<div
+					key={invitation.id}
+					className="flex items-center gap-3 rounded-lg border p-4"
+				>
+					<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted">
+						<Mail className="h-5 w-5 text-muted-foreground" />
+					</div>
+					<div className="min-w-0 flex-1">
+						<p className="truncate text-sm font-semibold">
+							{invitation.organization.name}
+						</p>
+						<p className="truncate text-xs text-muted-foreground">
+							Invited by{" "}
+							{invitation.invitedBy.name || invitation.invitedBy.email} as{" "}
+							<span className="capitalize">{invitation.role}</span>
+						</p>
+					</div>
+					<Button
+						variant="outline"
+						size="sm"
+						disabled={accept.isPending}
+						onClick={() => void join(invitation)}
+					>
+						{accept.isPending &&
+							accept.variables?.params.path.invitationId === invitation.id && (
+								<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+							)}
+						Join
+					</Button>
+				</div>
+			))}
+		</div>
+	);
+}
+
 function SignedInAs() {
 	const router = useRouter();
 	const queryClient = useQueryClient();
@@ -199,6 +285,8 @@ export function TrialStep() {
 						before then.
 					</p>
 				</div>
+
+				<PendingInvitations />
 
 				{canceled && (
 					<Alert>

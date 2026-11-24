@@ -94,6 +94,10 @@ describe("path helpers", () => {
 		expect(isAllowedForInactiveAccount("POST", "/billing/o/checkout")).toBe(
 			true,
 		);
+		expect(isAllowedForInactiveAccount("GET", "/user/invitations")).toBe(true);
+		expect(
+			isAllowedForInactiveAccount("POST", "/user/invitations/i/accept"),
+		).toBe(true);
 		expect(isAllowedForInactiveAccount("GET", "/orgs")).toBe(true);
 		expect(isAllowedForInactiveAccount("GET", "/orgs/o")).toBe(true);
 		expect(isAllowedForInactiveAccount("POST", "/orgs")).toBe(false);
