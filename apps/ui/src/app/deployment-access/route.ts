@@ -6,10 +6,7 @@ import { createServerApiClient } from "@/lib/server-api";
 // member of the project's organization goes straight back with a single-use
 // code; anyone else signs in first or is told they have no access.
 export async function GET(request: Request) {
-	const uiUrl = (process.env.UI_URL || "http://localhost:3002").replace(
-		/\/$/,
-		"",
-	);
+	const uiUrl = new URL(request.url).origin;
 	const params = new URL(request.url).searchParams;
 	const projectId = params.get("project");
 	const origin = params.get("origin");
