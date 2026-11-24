@@ -7,6 +7,7 @@
 
 import { encodeDbParams } from "./db-params.js";
 import { createDevCache } from "./dev-cache.js";
+import { installFetchRuntimeParity } from "./dev-fetch.js";
 import { createEmailError } from "./email-inbound-runtime.js";
 import { initializeFileStorage } from "./fs-binding-runtime.js";
 import { ensurePloyHandlerRoute } from "./handler-route.js";
@@ -1288,6 +1289,8 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		return;
 	}
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
+
+	installFetchRuntimeParity();
 
 	const apiUrl =
 		config?.apiUrl ??

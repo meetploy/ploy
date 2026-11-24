@@ -316,7 +316,10 @@ export class AnalyticsTransport {
 							signal: controller.signal,
 							credentials: "omit",
 							referrerPolicy: "no-referrer",
-							redirect: "error",
+							// Server workers reject redirect: "error". With "manual" a
+							// redirect is a 3xx status (or 0 in browsers), which drain()
+							// already treats as a failed delivery.
+							redirect: "manual",
 						});
 					})
 					.then((response) => {
