@@ -1,10 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "e001cf71-31f1-4012-9493-0facdf76bbcf",
+  "id": "16ae86f5-e997-4ccf-a3f7-41fa41b907a1",
   "prevIds": [
-    "1b492fa5-3328-4ed6-a087-544c37e9092f",
-    "290df936-a3ff-4e18-9593-0165ba59f72b"
+    "20344553-3ee4-4bdf-b05a-539f9cf1d3de"
   ],
   "ddl": [
     {
@@ -1153,12 +1152,6 @@
     {
       "isRlsEnabled": false,
       "name": "web_analytics_site",
-      "entityType": "tables",
-      "schema": "public"
-    },
-    {
-      "isRlsEnabled": false,
-      "name": "whitelist",
       "entityType": "tables",
       "schema": "public"
     },
@@ -7916,6 +7909,71 @@
       "generated": null,
       "identity": null,
       "name": "log_retention_days",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "stripe_customer_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "stripe_subscription_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "subscription_status",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "trial_ends_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "activated_at",
       "entityType": "columns",
       "schema": "public",
       "table": "organization"
@@ -17473,45 +17531,6 @@
       "name": "id",
       "entityType": "columns",
       "schema": "public",
-      "table": "whitelist"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "whitelist"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "email",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "whitelist"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
       "table": "workflow"
     },
     {
@@ -23480,27 +23499,6 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "email",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "whitelist_email_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "whitelist"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
           "value": "organization_id",
           "isExpression": false,
           "asc": true,
@@ -27514,16 +27512,6 @@
         "id"
       ],
       "nameExplicit": false,
-      "name": "whitelist_pkey",
-      "schema": "public",
-      "table": "whitelist",
-      "entityType": "pks"
-    },
-    {
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
       "name": "workflow_pkey",
       "schema": "public",
       "table": "workflow",
@@ -28188,17 +28176,6 @@
       "name": "web_analytics_site_site_token_key",
       "schema": "public",
       "table": "web_analytics_site",
-      "entityType": "uniques"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        "email"
-      ],
-      "nullsNotDistinct": false,
-      "name": "whitelist_email_unique",
-      "schema": "public",
-      "table": "whitelist",
       "entityType": "uniques"
     },
     {
