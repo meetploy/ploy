@@ -215,19 +215,22 @@ function AccessSection({
 
 	if (access?.status === "suspended") {
 		return (
-			<Alert variant="destructive">
-				<PauseCircle />
-				<AlertTitle>Email sending is paused</AlertTitle>
-				<AlertDescription>
-					{access.reviewNote && (
-						<p className="whitespace-pre-wrap">{access.reviewNote}</p>
-					)}
-					<p>
-						Your projects cannot send email right now. Contact support to resume
-						sending.
-					</p>
-				</AlertDescription>
-			</Alert>
+			<>
+				<Alert variant="destructive">
+					<PauseCircle />
+					<AlertTitle>Email sending is paused</AlertTitle>
+					<AlertDescription>
+						{access.reviewNote && (
+							<p className="whitespace-pre-wrap">{access.reviewNote}</p>
+						)}
+						<p>
+							Your projects cannot send email right now. Fix the cause below,
+							then contact support to resume sending.
+						</p>
+					</AlertDescription>
+				</Alert>
+				<DeliverabilitySection orgId={orgId} />
+			</>
 		);
 	}
 
@@ -388,6 +391,8 @@ function ApprovedSection({
 				</CardHeader>
 			</Card>
 
+			<DeliverabilitySection orgId={orgId} />
+
 			<div className="flex flex-col md:flex-row md:items-center justify-between gap-2 pt-2">
 				<div>
 					<h2 className="text-xl font-semibold tracking-tight">
@@ -449,6 +454,199 @@ function ApprovedSection({
 					/>
 				))
 			)}
+		</>
+	);
+}
+
+type Deliverability =
+	paths["/orgs/{orgId}/email/deliverability"]["get"]["responses"][200]["content"]["application/json"];
+
+function formatRate(rate: number | null, digits: number) {
+	return rate === null ? "–" : `${(rate * 100).toFixed(digits)}%`;
+}
+
+const BLOCK_REASONS: Record<
+	Deliverability["blocked"]["addresses"][number]["reason"],
+	string
+> = {
+	bounce: "Bounced",
+	complaint: "Marked as spam",
+	manual: "Blocked",
+};
+
+function RateStat({
+	label,
+	rate,
+	count,
+	limit,
+	digits,
+	measured,
+}: {
+	label: string;
+	rate: number | null;
+	count: number;
+	limit: number;
+	digits: number;
+	measured: boolean;
+}) {
+	// Red only when this rate would pause sending; amber when it is close, or
+	// above the limit with too few emails to count yet.
+	const over = measured && rate !== null && rate > limit;
+	const near = rate !== null && !over && rate > limit / 2;
+	return (
+		<div className="rounded-md border p-4">
+			<p className="text-sm text-muted-foreground">{label}</p>
+			<p
+				className={`mt-1 text-2xl font-semibold tabular-nums ${over ? "text-destructive" : near ? "text-amber-600 dark:text-amber-400" : ""}`}
+			>
+				{formatRate(rate, digits)}
+			</p>
+			<p className="mt-1 text-xs text-muted-foreground">
+				{numberFormatter.format(count)} {count === 1 ? "email" : "emails"} ·
+				pauses above {formatRate(limit, digits)}
+			</p>
+		</div>
+	);
+}
+
+function DeliverabilitySection({ orgId }: { orgId: string }) {
+	const api = useApi();
+	const { data, isLoading, isError, refetch } = api.useQuery(
+		"get",
+		"/orgs/{orgId}/email/deliverability",
+		{ params: { path: { orgId } } },
+	);
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Deliverability</CardTitle>
+				<CardDescription>
+					Sending pauses automatically when too many of your emails bounce or
+					are marked as spam. Addresses that bounced permanently or reported
+					spam are blocked, and every later email to them is refused before it
+					is sent.
+				</CardDescription>
+			</CardHeader>
+			<CardContent className="space-y-4">
+				{isLoading ? (
+					<div
+						role="status"
+						className="flex items-center gap-2 text-sm text-muted-foreground"
+					>
+						<Loader2 className="h-5 w-5 animate-spin" />
+						Loading deliverability…
+					</div>
+				) : isError || !data ? (
+					<Alert variant="destructive">
+						<AlertCircle />
+						<AlertTitle>Unable to load deliverability</AlertTitle>
+						<AlertDescription>
+							<Button
+								size="sm"
+								variant="outline"
+								onClick={() => void refetch()}
+							>
+								Try again
+							</Button>
+						</AlertDescription>
+					</Alert>
+				) : (
+					<DeliverabilityDetails data={data} />
+				)}
+			</CardContent>
+		</Card>
+	);
+}
+
+function DeliverabilityDetails({ data }: { data: Deliverability }) {
+	const { reputation, blocked } = data;
+	const measured = reputation.sent >= reputation.minSendsForBounceRate;
+	return (
+		<>
+			<div className="grid gap-4 sm:grid-cols-3">
+				<div className="rounded-md border p-4">
+					<p className="text-sm text-muted-foreground">Sent</p>
+					<p className="mt-1 text-2xl font-semibold tabular-nums">
+						{numberFormatter.format(reputation.sent)}
+					</p>
+					<p className="mt-1 text-xs text-muted-foreground">
+						Since {formatDateTime(reputation.since)}
+					</p>
+				</div>
+				<RateStat
+					label="Bounce rate"
+					rate={reputation.bounceRate}
+					count={reputation.bounced}
+					limit={reputation.maxBounceRate}
+					digits={1}
+					measured={measured}
+				/>
+				<RateStat
+					label="Spam rate"
+					rate={reputation.complaintRate}
+					count={reputation.complained}
+					limit={reputation.maxComplaintRate}
+					digits={2}
+					measured={reputation.complained > 1}
+				/>
+			</div>
+			<p className="text-xs text-muted-foreground">
+				Rates cover the last {reputation.windowDays} days, or the time since
+				sending was last approved. The bounce rate counts once at least{" "}
+				{numberFormatter.format(reputation.minSendsForBounceRate)} emails were
+				sent. Mistyped or invented addresses in sign-up forms are the most
+				common cause of bounces.
+			</p>
+			<div className="space-y-2">
+				<h3 className="text-sm font-medium">
+					Blocked addresses ({numberFormatter.format(blocked.total)})
+				</h3>
+				{blocked.addresses.length === 0 ? (
+					<p className="text-sm text-muted-foreground">
+						No address is blocked. Addresses appear here after an email to them
+						bounces permanently or is marked as spam.
+					</p>
+				) : (
+					<div className="overflow-x-auto rounded-md border">
+						<Table>
+							<TableHeader>
+								<TableRow>
+									<TableHead>Address</TableHead>
+									<TableHead>Reason</TableHead>
+									<TableHead>Since</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{blocked.addresses.map((address) => (
+									<TableRow key={`${address.email}:${address.reason}`}>
+										<TableCell className="font-mono text-sm break-all">
+											{address.email}
+											{address.detail && (
+												<p className="font-sans text-xs text-muted-foreground">
+													{address.detail}
+												</p>
+											)}
+										</TableCell>
+										<TableCell className="text-sm whitespace-nowrap">
+											{BLOCK_REASONS[address.reason]}
+										</TableCell>
+										<TableCell className="text-sm text-muted-foreground whitespace-nowrap">
+											{formatDateTime(address.createdAt)}
+										</TableCell>
+									</TableRow>
+								))}
+							</TableBody>
+						</Table>
+					</div>
+				)}
+				{blocked.total > blocked.addresses.length && (
+					<p className="text-xs text-muted-foreground">
+						Showing the {numberFormatter.format(blocked.addresses.length)} most
+						recent.
+					</p>
+				)}
+			</div>
 		</>
 	);
 }

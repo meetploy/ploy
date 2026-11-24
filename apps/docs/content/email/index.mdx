@@ -97,10 +97,18 @@ support and we can raise it.
 
 ## Bounces and complaints
 
-When a message bounces permanently or a recipient marks it as spam, Ploy adds
-the address to a suppression list and stops sending to it, which protects your
-domain's reputation.
+When a message bounces permanently, for example because the address does not
+exist, or a recipient marks it as spam, Ploy blocks the address. Every later
+email to it, from any project, is refused with `recipient_suppressed` before it
+is sent, which protects your domain's reputation.
 
-If bounce or complaint rates get too high, Ploy can pause sending for the
-organization. The **Email** page then explains why sending is paused; contact
-support to resume it.
+The **Deliverability** card on the **Email** page shows your bounce and spam
+rates and the addresses your email got blocked. Rates cover the last 7 days, or
+the time since sending was last approved if that is shorter.
+
+Ploy pauses sending for the organization automatically when more than 2% of
+its emails bounce (once at least 50 were sent) or more than 0.05% are marked as
+spam. While paused, every send is refused with `access_not_approved` and nothing
+is queued. Organization owners and admins get an email about the pause, and the
+**Email** page explains why. Fix the cause, such as sign-up forms that accept
+mistyped or invented addresses, then contact support to resume sending.

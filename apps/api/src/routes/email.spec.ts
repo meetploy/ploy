@@ -1,7 +1,16 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
-import { db, eq, OrganizationRole, tables } from "@meetploy/db";
+import {
+	db,
+	EmailMessageStatus,
+	EmailPurpose,
+	EmailSuppressionReason,
+	eq,
+	inArray,
+	OrganizationRole,
+	tables,
+} from "@meetploy/db";
 import { EmailError } from "@meetploy/email";
 
 import adminEmail from "./admin-email.js";
@@ -350,6 +359,83 @@ describe("email access", () => {
 				},
 			],
 		});
+	});
+
+	test("members see the bounce rate and only addresses their own email made blocked", async () => {
+		const [bounced, foreign] = [
+			`bounced-${key}@example.com`,
+			`foreign-${key}@example.com`,
+		];
+		const [other] = await db
+			.insert(tables.organization)
+			.values({ name: `Email Other ${key}` })
+			.returning();
+		try {
+			await db.insert(tables.emailMessage).values(
+				[
+					{ to: bounced, status: EmailMessageStatus.BOUNCED },
+					{ to: `ok-${key}@example.com`, status: EmailMessageStatus.DELIVERED },
+				].map(({ to, status }) => ({
+					organizationId,
+					purpose: EmailPurpose.AUTH,
+					fromAddress: `noreply@routes-${key}.ploy.email`,
+					toAddress: to,
+					subject: "Verify your email",
+					status,
+				})),
+			);
+			await db.insert(tables.emailMessage).values({
+				organizationId: other.id,
+				purpose: EmailPurpose.AUTH,
+				fromAddress: "noreply@other.example",
+				toAddress: foreign,
+				subject: "Hi",
+				status: EmailMessageStatus.BOUNCED,
+			});
+			await db.insert(tables.emailSuppression).values(
+				[bounced, foreign].map((address) => ({
+					email: address,
+					organizationId: null,
+					reason: EmailSuppressionReason.BOUNCE,
+					detail: "550 5.1.1 user unknown",
+				})),
+			);
+
+			const response = await call(
+				viewerId,
+				"GET",
+				`/orgs/${organizationId}/email/deliverability`,
+			);
+			expect(response.status).toBe(200);
+			const body = await response.json();
+			expect(body).toMatchObject({
+				reputation: {
+					sent: 2,
+					bounced: 1,
+					bounceRate: 0.5,
+					maxBounceRate: 0.02,
+				},
+				blocked: {
+					total: 1,
+					addresses: [{ email: bounced, reason: "bounce" }],
+				},
+			});
+			expect(JSON.stringify(body)).not.toContain(foreign);
+
+			const outsider = await call(
+				platformAdminId,
+				"GET",
+				`/orgs/${organizationId}/email/deliverability`,
+			);
+			expect(outsider.status).toBe(404);
+		} finally {
+			await db
+				.delete(tables.emailSuppression)
+				.where(inArray(tables.emailSuppression.email, [bounced, foreign]));
+			await db
+				.delete(tables.organization)
+				.where(eq(tables.organization.id, other.id));
+		}
 	});
 });
 
