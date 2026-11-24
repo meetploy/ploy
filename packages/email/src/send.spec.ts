@@ -247,9 +247,9 @@ describe("sendEmail", () => {
 			.where(eq(tables.emailAccess.organizationId, organizationId));
 	});
 
-	test("warns at 2% and 5% and pauses above 10% bounces", async () => {
+	test("warns at 1% and 2% and pauses above 5% bounces", async () => {
 		const sent: Awaited<ReturnType<typeof send>>[] = [];
-		for (let index = 0; index < 100; index++) {
+		for (let index = 0; index < 200; index++) {
 			sent.push(await send(`bulk-${index}-${suffix}@example.com`));
 		}
 		const accessRow = () =>
@@ -270,17 +270,17 @@ describe("sendEmail", () => {
 			}
 		};
 
+		await bounceAbove(0.01);
+		expect(await accessRow()).toMatchObject({
+			status: EmailAccessStatus.APPROVED,
+			bounceWarningPercent: 1,
+		});
 		await bounceAbove(0.02);
 		expect(await accessRow()).toMatchObject({
 			status: EmailAccessStatus.APPROVED,
 			bounceWarningPercent: 2,
 		});
 		await bounceAbove(0.05);
-		expect(await accessRow()).toMatchObject({
-			status: EmailAccessStatus.APPROVED,
-			bounceWarningPercent: 5,
-		});
-		await bounceAbove(0.1);
 
 		const access = await accessRow();
 		expect(access?.status).toBe(EmailAccessStatus.SUSPENDED);

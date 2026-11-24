@@ -24,16 +24,16 @@ import { logger } from "@meetploy/logger";
 import type { EmailSuppressionReason } from "@meetploy/db";
 
 /** Rates above these pause an organization until someone reviews it. */
-export const MAX_BOUNCE_RATE = 0.1;
+export const MAX_BOUNCE_RATE = 0.05;
 export const MAX_COMPLAINT_RATE = 0.0005;
 /**
  * Bounce rates that email the organization's owners and Ploy's admins a
  * warning before sending is paused, lowest first. Each is sent once per
  * approval, and again only after the rate dropped back below the lowest.
  */
-export const BOUNCE_WARNING_RATES = [0.02, 0.05] as const;
+export const BOUNCE_WARNING_RATES = [0.01, 0.02] as const;
 /**
- * Too few sends make a rate meaningless: one bounce among ten emails is 10%.
+ * Too few sends make a rate meaningless: one bounce among twenty emails is 5%.
  * Below this the bounce rate is measured over the longer window instead, and
  * when even that has too few sends, it is not judged at all.
  */

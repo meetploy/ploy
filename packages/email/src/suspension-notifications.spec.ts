@@ -46,7 +46,7 @@ const reputation: EmailReputation = {
 	complained: 0,
 	bounceRate: 5 / 140,
 	complaintRate: 0,
-	maxBounceRate: 0.1,
+	maxBounceRate: 0.05,
 	maxComplaintRate: 0.0005,
 	minSendsForBounceRate: 50,
 };
@@ -94,7 +94,7 @@ test("tells the organization's owners and Ploy's admins in separate emails", asy
 		subject: "[Ploy admin] Email paused for Acme: bounce rate 3.6%",
 	});
 	expect(admin.text).toContain("org-1");
-	expect(admin.text).toContain("5 bounced (3.6%, limit 10%)");
+	expect(admin.text).toContain("5 bounced (3.6%, limit 5%)");
 	expect(admin.text).toContain("https://admin.ploy.example/email");
 });
 
@@ -129,7 +129,7 @@ test("warns owners and admins that sending still works below the pause", async (
 	});
 	expect(owner.text).toContain("More than 2% of the emails");
 	expect(owner.text).toContain("still being sent");
-	expect(owner.text).toContain("more than 10% of emails bounce");
+	expect(owner.text).toContain("more than 5% of emails bounce");
 	expect(owner.text).not.toContain("admin.ploy.example");
 	expect(admin.subject).toBe("[Ploy admin] Email bounce rate 3.6% for Acme");
 	expect(admin.text).toContain("https://admin.ploy.example/email");

@@ -24,15 +24,13 @@ function reputation(sent: number, bounced: number): EmailReputation {
 }
 
 describe("bounce rate levels", () => {
-	test("warns above 2% and 5% and pauses only above 10%", () => {
-		expect(bounceWarningRate(reputation(100, 2))).toBe(0);
+	test("warns above 1% and 2% and pauses only above 5%", () => {
+		expect(bounceWarningRate(reputation(100, 1))).toBe(0);
+		expect(bounceWarningRate(reputation(100, 2))).toBe(0.01);
 		expect(bounceWarningRate(reputation(100, 3))).toBe(0.02);
-		expect(bounceWarningRate(reputation(100, 6))).toBe(0.05);
-		expect(reputationPauseReason(reputation(100, 6))).toBeNull();
-		expect(reputationPauseReason(reputation(100, 10))).toBeNull();
-		expect(reputationPauseReason(reputation(100, 11))).toBe(
-			"bounce rate 11.0%",
-		);
+		expect(reputationPauseReason(reputation(100, 3))).toBeNull();
+		expect(reputationPauseReason(reputation(100, 5))).toBeNull();
+		expect(reputationPauseReason(reputation(100, 6))).toBe("bounce rate 6.0%");
 	});
 
 	test("ignores the rate while too few emails were sent", () => {
