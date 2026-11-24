@@ -1,0 +1,1 @@
+ALTER TABLE "email_access" ADD COLUMN "bounce_warning_percent" integer;

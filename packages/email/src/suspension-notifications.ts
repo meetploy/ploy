@@ -57,6 +57,70 @@ async function deliver(
 	});
 }
 
+interface Notice {
+	audience: "owners" | "admins";
+	recipients: () => Promise<string[]>;
+	subject: string;
+	text: string;
+}
+
+function ownerRecipients(organizationId: string): Promise<string[]> {
+	return organizationNotificationRecipients(organizationId, [
+		OrganizationRole.OWNER,
+		OrganizationRole.ADMIN,
+	]).then((recipients) =>
+		unsuppressedEmailRecipients(organizationId, recipients),
+	);
+}
+
+async function organizationName(organizationId: string): Promise<string> {
+	const organization = await db.query.organization
+		.findFirst({
+			where: { id: organizationId },
+			columns: { name: true },
+		})
+		.catch(() => undefined);
+	return organization?.name ?? organizationId;
+}
+
+function reputationCounts(reputation: EmailReputation): string {
+	return `Since ${reputation.since.toISOString()}: ${reputation.sent} sent, ${reputation.bounced} bounced (${percent(reputation.bounceRate, 1)}, limit ${percent(reputation.maxBounceRate, 0)}), ${reputation.complained} marked as spam (${percent(reputation.complaintRate, 2)}, limit ${percent(reputation.maxComplaintRate, 2)}).`;
+}
+
+function dashboardUrl(organizationId: string): URL {
+	return new URL(
+		`/dashboard/${encodeURIComponent(organizationId)}/email`,
+		process.env.UI_URL ?? "https://meetploy.com",
+	);
+}
+
+function adminUrl(): URL {
+	return new URL(
+		"/email",
+		process.env.ADMIN_URL ?? "https://admin.meetploy.com",
+	);
+}
+
+/** Sends each notice on its own, so one audience failing never blocks the other. */
+async function deliverNotices(
+	organizationId: string,
+	notices: Notice[],
+): Promise<void> {
+	await Promise.all(
+		notices.map(async ({ audience, recipients, subject, text }) => {
+			try {
+				await deliver(organizationId, await recipients(), subject, text);
+			} catch {
+				// Never log addresses or customer content.
+				logger.warn("Could not send email reputation notice", {
+					organizationId,
+					audience,
+				});
+			}
+		}),
+	);
+}
+
 /**
  * Tells the organization's owners and admins, and Ploy's admins, that its
  * email sending was paused automatically. Called once per pause, by the
@@ -68,19 +132,10 @@ export async function notifyEmailAccessSuspended(
 	reason: string,
 	reputation: EmailReputation,
 ): Promise<void> {
-	const organization = await db.query.organization
-		.findFirst({
-			where: { id: organizationId },
-			columns: { name: true },
-		})
-		.catch(() => undefined);
-	const name = organization?.name ?? organizationId;
-	const counts = `Since ${reputation.since.toISOString()}: ${reputation.sent} sent, ${reputation.bounced} bounced (${percent(reputation.bounceRate, 1)}, limit ${percent(reputation.maxBounceRate, 0)}), ${reputation.complained} marked as spam (${percent(reputation.complaintRate, 2)}, limit ${percent(reputation.maxComplaintRate, 2)}).`;
+	const name = await organizationName(organizationId);
+	const counts = reputationCounts(reputation);
 
-	const dashboard = new URL(
-		`/dashboard/${encodeURIComponent(organizationId)}/email`,
-		process.env.UI_URL ?? "https://meetploy.com",
-	);
+	const dashboard = dashboardUrl(organizationId);
 	const ownerText = [
 		`Ploy paused email sending for your organization "${name}": ${reason} over the last ${reputation.windowDays} days.`,
 		`Sending pauses automatically when more than ${percent(reputation.maxBounceRate, 0)} of emails bounce or more than ${percent(reputation.maxComplaintRate, 2)} are marked as spam, so that email from Ploy keeps reaching inboxes.`,
@@ -93,27 +148,18 @@ export async function notifyEmailAccessSuspended(
 		`Email settings: ${dashboard}`,
 	].join("\n\n");
 
-	const admin = new URL(
-		"/email",
-		process.env.ADMIN_URL ?? "https://admin.meetploy.com",
-	);
+	const admin = adminUrl();
 	const adminText = [
 		`Ploy Email was paused automatically for "${name}" (${organizationId}): ${reason} over the last ${reputation.windowDays} days.`,
 		counts,
-		"The organization's owners and admins were told. Resuming it measures the rates from the moment of approval, so bounces that were already reviewed do not pause it again.",
+		"The organization's owners and admins were told. Resuming it measures the rates from the moment of approval, so bounces that were already reviewed do not pause it again, and nothing warns or pauses it automatically for 7 days after.",
 		`Review and resume: ${admin}`,
 	].join("\n\n");
 
-	const notices = [
+	const notices: Notice[] = [
 		{
 			audience: "owners",
-			recipients: () =>
-				organizationNotificationRecipients(organizationId, [
-					OrganizationRole.OWNER,
-					OrganizationRole.ADMIN,
-				]).then((recipients) =>
-					unsuppressedEmailRecipients(organizationId, recipients),
-				),
+			recipients: () => ownerRecipients(organizationId),
 			subject: `Email sending is paused for ${name}`,
 			text: ownerText,
 		},
@@ -124,17 +170,49 @@ export async function notifyEmailAccessSuspended(
 			text: adminText,
 		},
 	];
-	await Promise.all(
-		notices.map(async ({ audience, recipients, subject, text }) => {
-			try {
-				await deliver(organizationId, await recipients(), subject, text);
-			} catch {
-				// Never log addresses or customer content.
-				logger.warn("Could not send email suspension notice", {
-					organizationId,
-					audience,
-				});
-			}
-		}),
-	);
+	await deliverNotices(organizationId, notices);
+}
+
+/**
+ * Warns the organization's owners and admins, and Ploy's admins, that its
+ * bounce rate passed a warning level while sending still works. Called once
+ * per level, by the request that raised it. Never throws.
+ */
+export async function notifyEmailBounceWarning(
+	organizationId: string,
+	level: number,
+	reputation: EmailReputation,
+): Promise<void> {
+	const name = await organizationName(organizationId);
+	const rate = percent(reputation.bounceRate, 1);
+	const counts = reputationCounts(reputation);
+	const ownerText = [
+		`More than ${percent(level, 0)} of the emails your organization "${name}" sent over the last ${reputation.windowDays} days bounced (${rate}).`,
+		`Your email is still being sent. Ploy pauses sending automatically once more than ${percent(reputation.maxBounceRate, 0)} of emails bounce, so that email from Ploy keeps reaching inboxes. While paused, every email your projects send is refused.`,
+		counts,
+		"What to do:",
+		"- Review your bounce rate and the addresses Ploy no longer sends to.",
+		"- Send only to addresses people entered and confirmed. Mistyped or invented addresses in sign-up forms are the most common cause of bounces.",
+		`Email settings: ${dashboardUrl(organizationId)}`,
+	].join("\n\n");
+	const adminText = [
+		`Ploy Email bounce rate for "${name}" (${organizationId}) passed the ${percent(level, 0)} warning level: ${rate} over the last ${reputation.windowDays} days. Sending pauses automatically above ${percent(reputation.maxBounceRate, 0)}.`,
+		counts,
+		"The organization's owners and admins were warned.",
+		`Review: ${adminUrl()}`,
+	].join("\n\n");
+	await deliverNotices(organizationId, [
+		{
+			audience: "owners",
+			recipients: () => ownerRecipients(organizationId),
+			subject: `Email bounce rate warning for ${name}: ${rate}`,
+			text: ownerText,
+		},
+		{
+			audience: "admins",
+			recipients: async () => platformAdminRecipients(),
+			subject: `[Ploy admin] Email bounce rate ${rate} for ${name}`,
+			text: adminText,
+		},
+	]);
 }

@@ -523,9 +523,9 @@ function DeliverabilitySection({ orgId }: { orgId: string }) {
 				<CardTitle>Deliverability</CardTitle>
 				<CardDescription>
 					Sending pauses automatically when too many of your emails bounce or
-					are marked as spam. Addresses that bounced permanently or reported
-					spam are blocked, and every later email to them is refused before it
-					is sent.
+					are marked as spam, and owners and admins get a warning email before
+					that happens. Addresses that bounced permanently or reported spam are
+					blocked, and every later email to them is refused before it is sent.
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-4">
@@ -595,8 +595,9 @@ function DeliverabilityDetails({ data }: { data: Deliverability }) {
 				Rates cover the last {reputation.windowDays} days, or the time since
 				sending was last approved. The bounce rate counts once at least{" "}
 				{numberFormatter.format(reputation.minSendsForBounceRate)} emails were
-				sent. Mistyped or invented addresses in sign-up forms are the most
-				common cause of bounces.
+				sent; a week with fewer is measured over the last 30 days. Mistyped or
+				invented addresses in sign-up forms are the most common cause of
+				bounces.
 			</p>
 			<div className="space-y-2">
 				<h3 className="text-sm font-medium">

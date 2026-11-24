@@ -198,6 +198,8 @@ adminEmail.openapi(approveRoute, async (c) => {
 			reviewNote: null,
 			reviewedAt: new Date(),
 			reviewedByUserId: admin?.id ?? null,
+			// A fresh window starts at approval, so warnings start over too.
+			bounceWarningPercent: null,
 			...(projectDailyLimit ? { projectDailyLimit } : {}),
 		})
 		.where(eq(tables.emailAccess.organizationId, organizationId));

@@ -413,7 +413,7 @@ describe("email access", () => {
 					sent: 2,
 					bounced: 1,
 					bounceRate: 0.5,
-					maxBounceRate: 0.02,
+					maxBounceRate: 0.05,
 				},
 				blocked: {
 					total: 1,
