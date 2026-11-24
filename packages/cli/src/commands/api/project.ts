@@ -10,6 +10,7 @@ import { Command, Option } from "commander";
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
 import { printDeploymentUrls } from "./deployment.js";
+import { createErrorAlertsCommand } from "./error-alerts.js";
 import { createLogsCommand } from "./logs.js";
 import { fetchOrganizations } from "./org.js";
 import { createSandboxPolicyCommand } from "./sandbox-policy.js";
@@ -219,6 +220,7 @@ export function createProjectCommand(): Command {
 		});
 
 	project.addCommand(createLogsCommand());
+	project.addCommand(createErrorAlertsCommand());
 	project.addCommand(createSandboxPolicyCommand());
 	project.addCommand(createSandboxRecipeCommand());
 	project.addCommand(createSandboxCommand());

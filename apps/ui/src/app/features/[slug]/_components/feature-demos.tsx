@@ -1928,3 +1928,98 @@ $ docker compose up -d
 		</div>
 	);
 }
+
+export function ErrorAlertsDemo() {
+	const detected = [
+		{
+			title: "TypeError: Cannot read properties of undefined (reading 'id')",
+			culprit: "readUser (src/user.ts:42)",
+			status: "sent",
+			when: "2 minutes ago",
+		},
+		{
+			title: "PaymentDeclinedError: card_declined",
+			culprit: "checkout (src/checkout.ts:118)",
+			status: "sent",
+			when: "2 minutes ago",
+		},
+		{
+			title: "Error: ResizeObserver loop limit exceeded",
+			culprit: "/dashboard",
+			status: "ignored",
+			when: "1 hour ago",
+		},
+		{
+			title: "RangeError: Invalid time value",
+			culprit: "formatDate (src/dates.ts:7)",
+			status: "limited",
+			when: "yesterday",
+		},
+	];
+
+	return (
+		<div className="space-y-6">
+			<Card>
+				<CardHeader>
+					<CardTitle>[shop] 2 new errors</CardTitle>
+					<CardDescription>
+						One email for everything a deploy broke
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<pre className="bg-muted/50 overflow-x-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">{`shop started throwing 2 new errors:
+
+- TypeError: Cannot read properties of undefined (reading 'id')
+  at readUser (src/user.ts:42)
+  path /api/account
+
+- PaymentDeclinedError: card_declined
+  at checkout (src/checkout.ts:118)
+  path /api/checkout
+
+Each error is reported once.`}</pre>
+				</CardContent>
+			</Card>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>Detected Errors</CardTitle>
+					<CardDescription>
+						Every new error, including the ones that were not emailed
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="p-0">
+					<ul className="divide-y">
+						{detected.map((issue) => (
+							<li
+								key={issue.title}
+								className="flex flex-col gap-2 px-6 py-3 sm:flex-row sm:items-center sm:justify-between"
+							>
+								<div className="min-w-0">
+									<p className="truncate text-sm font-medium">{issue.title}</p>
+									<p className="text-muted-foreground truncate font-mono text-xs">
+										{issue.culprit} · {issue.when}
+									</p>
+								</div>
+								{issue.status === "sent" ? (
+									<Tag
+										variant="success"
+										icon={<CheckCircle2 className="h-3 w-3" />}
+									>
+										Emailed
+									</Tag>
+								) : issue.status === "ignored" ? (
+									<Tag icon={<Ban className="h-3 w-3" />}>Ignored</Tag>
+								) : (
+									<Tag variant="warning" icon={<Clock className="h-3 w-3" />}>
+										Daily limit reached
+									</Tag>
+								)}
+							</li>
+						))}
+					</ul>
+				</CardContent>
+			</Card>
+		</div>
+	);
+}

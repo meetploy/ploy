@@ -37,6 +37,11 @@ import {
 
 import type {
 	AuthEmailTemplates,
+	EmailAlertChannelConfig,
+	ErrorAlertChannelType,
+	ErrorAlertIgnoreRule,
+	ErrorAlertStatus,
+	ErrorMechanism,
 	RequestAttribution,
 	DiagnosticEvent,
 	WorkerJobKind,
@@ -4383,5 +4388,174 @@ export const emailSuppression = snakeCase.table(
 		unique("email_suppression_email_org_unique")
 			.on(table.email, table.organizationId)
 			.nullsNotDistinct(),
+	],
+);
+
+// Error alerts (see error-alerts.ts in @meetploy/shared). Settings per project;
+// alerts are evaluated by the worker's error-alerts job, never at ingest.
+export const projectErrorAlertSettings = snakeCase.table(
+	"project_error_alert_settings",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.unique()
+			.references(() => project.id, { onDelete: "cascade" }),
+		enabled: boolean().notNull().default(false),
+		// Notifications each channel sends per UTC day, at most 10.
+		dailyLimit: integer().notNull().default(5),
+		ignoreRules: jsonb()
+			.$type<ErrorAlertIgnoreRule[]>()
+			.notNull()
+			.default(sql`'[]'::jsonb`),
+		// When the issues that already existed were recorded as known. Null until
+		// the first scan after alerts are turned on, so old errors never alert.
+		baselinedAt: timestamp(),
+		// Error logs at or after this timestamp have not been scanned yet.
+		scanCursor: timestamp(),
+	},
+	(table) => [
+		index("project_error_alert_settings_enabled_idx")
+			.on(table.enabled)
+			.where(sql`${table.enabled}`),
+		check(
+			"project_error_alert_settings_daily_limit_check",
+			sql`${table.dailyLimit} between 1 and 10`,
+		),
+	],
+);
+
+// Where a project's alerts go. One email channel per project today; other
+// channel types (Slack, Discord, webhooks) are new `type` values.
+export const projectAlertChannel = snakeCase.table(
+	"project_alert_channel",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		type: text().$type<ErrorAlertChannelType>().notNull(),
+		enabled: boolean().notNull().default(true),
+		config: jsonb().$type<EmailAlertChannelConfig>().notNull(),
+		// The last notification the channel delivered.
+		lastNotifiedAt: timestamp(),
+	},
+	(table) => [
+		index("project_alert_channel_project_id_idx").on(table.projectId),
+	],
+);
+
+// Every distinct error a project with alerts turned on has thrown, keyed by
+// the same fingerprint the Issues tab groups by.
+export const projectErrorIssue = snakeCase.table(
+	"project_error_issue",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		// When alerts detected the issue.
+		createdAt: timestamp().notNull().defaultNow(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		fingerprint: text().notNull(),
+		type: text(),
+		value: text().notNull(),
+		context: text(),
+		culprit: text(),
+		mechanism: text().$type<ErrorMechanism>().notNull(),
+		path: text(),
+		stack: text(),
+		deploymentId: cText(),
+		traceId: text(),
+		firstSeenAt: timestamp().notNull(),
+		lastSeenAt: timestamp().notNull(),
+		// Already present when alerts were turned on, so never alerted.
+		baseline: boolean().notNull().default(false),
+		// The ignore rule's pattern that suppressed the alert, if any.
+		ignoredBy: text(),
+	},
+	(table) => [
+		unique("project_error_issue_project_fingerprint_unique").on(
+			table.projectId,
+			table.fingerprint,
+		),
+		index("project_error_issue_project_id_created_at_idx").on(
+			table.projectId,
+			table.createdAt,
+		),
+	],
+);
+
+// One alert per issue and channel; the unique key is what makes overlapping
+// or retried runs unable to notify twice.
+export const projectErrorAlert = snakeCase.table(
+	"project_error_alert",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		issueId: cText()
+			.notNull()
+			.references(() => projectErrorIssue.id, { onDelete: "cascade" }),
+		channelId: cText()
+			.notNull()
+			.references(() => projectAlertChannel.id, { onDelete: "cascade" }),
+		status: text().$type<ErrorAlertStatus>().notNull().default("pending"),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp().notNull().defaultNow(),
+		claimedAt: timestamp(),
+		sentAt: timestamp(),
+		lastError: text(),
+	},
+	(table) => [
+		unique("project_error_alert_issue_channel_unique").on(
+			table.issueId,
+			table.channelId,
+		),
+		index("project_error_alert_channel_status_idx").on(
+			table.channelId,
+			table.status,
+			table.nextAttemptAt,
+		),
+	],
+);
+
+// Notifications a channel sent per UTC day, incremented atomically before
+// each send and given back when the send definitely failed.
+export const projectAlertUsage = snakeCase.table(
+	"project_alert_usage",
+	{
+		channelId: cText()
+			.notNull()
+			.references(() => projectAlertChannel.id, { onDelete: "cascade" }),
+		// `YYYY-MM-DD`, UTC.
+		day: text().notNull(),
+		sent: integer().notNull().default(0),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		primaryKey({ columns: [table.channelId, table.day] }),
+		check(
+			"project_alert_usage_sent_check",
+			sql`${table.sent} between 0 and 10`,
+		),
 	],
 );

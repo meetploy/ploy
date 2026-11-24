@@ -10,6 +10,7 @@
 		"skew-protection",
 		"web-analytics",
 		"product-analytics",
+		"error-alerts",
 		"monorepos",
 		"deploy-to-ploy"
 	]

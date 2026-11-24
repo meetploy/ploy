@@ -1,6 +1,7 @@
 import {
 	BarChart3,
 	Bell,
+	BellRing,
 	Bot,
 	Box,
 	CheckCircle2,
@@ -859,6 +860,58 @@ ploy push --project proj_123
 # Or keep a long-lived remote
 ploy git remote --project proj_123 --ttl 30d --add
 git push -u ploy main`,
+		},
+	},
+	"error-alerts": {
+		slug: "error-alerts",
+		title: "Error Alerts",
+		tagline: "Know when a deploy breaks something",
+		summary:
+			"Get one email the first time your project throws a new error, with a daily limit and ignore rules so alerts stay worth reading.",
+		description:
+			"Ploy groups your project's errors by where they came from and emails you the first time a new one appears, so a bug introduced by a deploy reaches you without watching the logs. Each error is reported once, several new errors arrive together in one email, and a daily limit keeps a bad deploy from flooding your inbox. Error alerts are in beta and off until you turn them on.",
+		demoTitle: "New Errors, Once",
+		icon: BellRing,
+		color: "text-rose-500",
+		hex: "#f43f5e",
+		category: "platform",
+		docsPath: "/platform/error-alerts",
+		highlights: [
+			{
+				icon: <BellRing className="h-5 w-5 text-rose-500" />,
+				title: "Only New Errors",
+				description:
+					"An error alerts the first time it appears. The same error recurring a thousand times sends nothing more.",
+			},
+			{
+				icon: <Layers className="h-5 w-5 text-rose-500" />,
+				title: "One Digest per Deploy",
+				description:
+					"New errors that appear together are sent as one email that lists them all.",
+			},
+			{
+				icon: <Timer className="h-5 w-5 text-rose-500" />,
+				title: "Daily Limit",
+				description:
+					"Choose up to 10 alert emails per day. Errors past the limit are still listed in the dashboard.",
+			},
+			{
+				icon: <ShieldCheck className="h-5 w-5 text-rose-500" />,
+				title: "Ignore Rules",
+				description:
+					"Keep noisy errors out of alerts with patterns on the message, stack trace or request path.",
+			},
+		],
+		codeExample: {
+			title: "From the CLI",
+			description:
+				"Turn alerts on, set the daily limit and ignore a noisy error, then send a test alert.",
+			filename: "terminal",
+			code: `ploy api project error-alerts set <projectId> \\
+  --enable --daily-limit 5 \\
+  --ignore 'message:ResizeObserver loop*'
+
+ploy api project error-alerts test <projectId>`,
 		},
 	},
 	"self-hosting": {
