@@ -86,6 +86,13 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "error-alerts",
+		label: "Error alerts",
+		description:
+			"Detects new error issues in projects with alerts enabled and sends rate-limited alert emails.",
+		kind: "job",
+	},
+	{
 		id: "log-retention",
 		label: "Log retention",
 		description: "Deletes logs that fall outside the configured retention.",

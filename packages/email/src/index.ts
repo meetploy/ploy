@@ -18,3 +18,4 @@ export * from "./worker-inbound.js";
 export * from "./worker-send.js";
 export * from "./delivery-failures.js";
 export * from "./compose.js";
+export * from "./error-alerts.js";

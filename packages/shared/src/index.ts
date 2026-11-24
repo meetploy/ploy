@@ -24,6 +24,7 @@ export * from "./email.js";
 export * from "./email-inbound-runtime.js";
 export * from "./email-runtime.js";
 export * from "./error.js";
+export * from "./error-alerts.js";
 export * from "./error-issues.js";
 export * from "./fs-binding-runtime.js";
 export * from "./fs-runtime.js";
