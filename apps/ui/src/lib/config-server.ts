@@ -1,5 +1,6 @@
 export interface AppConfig {
 	hosted: boolean;
+	signupPaymentRequired: boolean;
 	codeStorageEnabled: boolean;
 	apiUrl: string;
 	apiBackendUrl: string;
@@ -25,6 +26,8 @@ export function getConfig(): AppConfig {
 
 	return {
 		hosted: process.env.HOSTED === "true",
+		signupPaymentRequired:
+			(process.env.SIGNUP_PAYMENT_REQUIRED ?? process.env.HOSTED) === "true",
 		codeStorageEnabled: process.env.CODE_STORAGE_ENABLED === "true",
 		apiUrl,
 		apiBackendUrl: normalizeUrl(process.env.API_BACKEND_URL || apiUrl),

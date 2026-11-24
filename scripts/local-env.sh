@@ -36,6 +36,7 @@ compose() {
 local_env() {
   env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" \
     NODE_ENV=development HOSTED=false DOTENV_CONFIG_PATH=/dev/null \
+    SIGNUP_PAYMENT_REQUIRED="${SIGNUP_PAYMENT_REQUIRED:-false}" \
     DATABASE_URL="postgres://postgres:pw@127.0.0.1:$PLOY_LOCAL_DB_PORT/ploy" \
     REDIS_HOST=127.0.0.1 REDIS_PORT="$PLOY_LOCAL_REDIS_PORT" \
     API_URL="http://localhost:$api_port" API_BACKEND_URL="http://localhost:$api_port" \
@@ -62,7 +63,6 @@ case "${1:-}" in
     local_env pnpm migrate
     local_env pnpm seed
     fixtures seed
-    fixtures invite
     ;;
   dev)
     if [[ -e apps/ui/.env || -e apps/ui/.env.local || -e apps/ui/.env.development || -e apps/ui/.env.development.local ]]; then
@@ -82,7 +82,7 @@ case "${1:-}" in
   test)
     test_database="postgres://postgres:pw@127.0.0.1:$PLOY_LOCAL_DB_PORT/ploytest"
     local_env env DATABASE_URL="$test_database" pnpm migrate
-    local_env env NODE_ENV=test DATABASE_URL="$test_database" pnpm test:unit packages/db/src/seed.spec.ts packages/db/src/seed-environment.spec.ts apps/api/src/auth/config.spec.ts packages/source/src/local-git.spec.ts
+    local_env env NODE_ENV=test DATABASE_URL="$test_database" pnpm test:unit packages/db/src/seed.spec.ts packages/db/src/seed-environment.spec.ts apps/api/src/auth/config.spec.ts apps/api/src/lib/billing.spec.ts apps/api/src/middleware/activation.spec.ts apps/api/src/routes/user-password.spec.ts packages/source/src/local-git.spec.ts
     ;;
   stop) compose stop ;;
   down) compose down ;;

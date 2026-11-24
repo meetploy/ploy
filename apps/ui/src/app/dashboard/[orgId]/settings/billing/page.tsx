@@ -2,7 +2,10 @@
 
 import { CreditCard, Check, Loader2 } from "lucide-react";
 
+import { toast } from "@/components/ui/use-toast";
+import { useCheckoutReturn } from "@/hooks/useCheckoutReturn";
 import { useAnalytics } from "@/lib/analytics";
+import { formatTrialEnd, PRO_FEATURES, PRO_MONTHLY_PRICE } from "@/lib/billing";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -16,21 +19,50 @@ import {
 	CardTitle,
 } from "@meetploy/storybook";
 
-const PRO_FEATURES = [
-	"Custom domains",
-	"Unlimited deployments",
-	"Priority support",
-	"Advanced analytics",
-	"Team collaboration",
-];
+function subscriptionNote(
+	status: string | null | undefined,
+	trialEndsAt: string | null | undefined,
+): string | null {
+	switch (status) {
+		case "trialing":
+			return trialEndsAt
+				? `Free trial until ${formatTrialEnd(trialEndsAt)}. Your card is charged ${PRO_MONTHLY_PRICE} per month after that unless you cancel.`
+				: "Free trial";
+		case "past_due":
+			return "Your last payment failed. Update your card to keep Pro.";
+		case "unpaid":
+		case "canceled":
+		case "incomplete_expired":
+			return "Your subscription has ended.";
+		default:
+			return null;
+	}
+}
 
 export default function BillingPage() {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
 	const { capture } = useAnalytics();
 
-	const isPro = selectedOrganization?.plan === "pro";
-	const isFree = selectedOrganization?.plan === "free";
+	const orgId = selectedOrganization?.id ?? "";
+	const { data: billingData } = api.useQuery(
+		"get",
+		"/billing/{orgId}",
+		{ params: { path: { orgId } } },
+		{ enabled: !!orgId },
+	);
+	const billing = billingData?.billing;
+	const plan = billing?.plan ?? selectedOrganization?.plan;
+	const isPro = plan === "pro";
+	const isFree = plan === "free";
+	const note = subscriptionNote(
+		billing?.subscriptionStatus,
+		billing?.trialEndsAt,
+	);
+
+	useCheckoutReturn(selectedOrganization?.id, () => {
+		toast({ title: "Your organization is now on Pro" });
+	});
 	const canManageBilling = canManageOrganization(
 		selectedOrganization?.userRole,
 	);
@@ -150,8 +182,11 @@ export default function BillingPage() {
 								<div>
 									<p className="text-sm text-muted-foreground">Plan</p>
 									<p className="text-2xl font-bold capitalize mt-1">
-										{selectedOrganization?.plan ?? "Free"}
+										{plan ?? "Free"}
 									</p>
+									{note && (
+										<p className="text-sm text-muted-foreground mt-2">{note}</p>
+									)}
 								</div>
 								{isPro && canManageBilling && (
 									<Button
@@ -181,7 +216,7 @@ export default function BillingPage() {
 							<CardContent>
 								<div className="space-y-4">
 									<div>
-										<p className="text-3xl font-bold">$10</p>
+										<p className="text-3xl font-bold">{PRO_MONTHLY_PRICE}</p>
 										<p className="text-sm text-muted-foreground">per month</p>
 									</div>
 									<ul className="space-y-2">

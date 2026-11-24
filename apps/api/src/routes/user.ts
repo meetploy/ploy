@@ -3,12 +3,18 @@ import { APIError } from "better-auth/api";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { apiAuth as auth } from "@/auth/config.js";
+import {
+	apiAuth as auth,
+	checkExponentialRateLimit,
+	resetExponentialRateLimit,
+} from "@/auth/config.js";
+import { redeemInviteCode, userNeedsPaymentMethod } from "@/lib/billing.js";
 import { hasAdminFullAccess } from "@/middleware/admin.js";
 import {
 	requestEmailChange,
 	verifyEmailChange,
 } from "@/services/email-change.js";
+import { ensureDefaultOrganization } from "@/utils/default-organization.js";
 
 import { db, eq, and, inArray, OrganizationStatus, tables } from "@meetploy/db";
 
@@ -25,6 +31,10 @@ const publicUserSchema = z.object({
 	onboardingCompleted: z.boolean(),
 	emailVerified: z.boolean(),
 	hasOrganization: z.boolean(),
+	paymentMethodRequired: z.boolean().openapi({
+		description:
+			"Whether the user must add a card and start the free trial before finishing onboarding.",
+	}),
 	hasGitHubAccount: z.boolean(),
 	isAdmin: z.boolean(),
 	createdAt: z.date(),
@@ -93,6 +103,7 @@ user.openapi(get, async (c) => {
 			onboardingCompleted: user.onboardingCompleted,
 			emailVerified: user.emailVerified,
 			hasOrganization: !!userOrg,
+			paymentMethodRequired: await userNeedsPaymentMethod(user),
 			hasGitHubAccount: !!githubAccount,
 			isAdmin: hasAdminFullAccess(user),
 			createdAt: user.createdAt,
@@ -275,6 +286,7 @@ user.openapi(updateUser, async (c) => {
 			onboardingCompleted: updatedUser.onboardingCompleted,
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
+			paymentMethodRequired: await userNeedsPaymentMethod(updatedUser),
 			hasGitHubAccount: !!githubAccount,
 			isAdmin: hasAdminFullAccess(updatedUser),
 			createdAt: updatedUser.createdAt,
@@ -505,6 +517,136 @@ user.openapi(deleteUser, async (c) => {
 	});
 });
 
+const ensureOrganization = createRoute({
+	method: "post",
+	path: "/me/organization",
+	request: {},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						organizationId: z.string(),
+					}),
+				},
+			},
+			description:
+				"The user's first organization, created as their own default organization when they had none.",
+		},
+	},
+});
+
+user.openapi(ensureOrganization, async (c) => {
+	const authUser = c.get("user");
+
+	if (!authUser) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	return c.json({
+		organizationId: await ensureDefaultOrganization(authUser.id),
+	});
+});
+
+// Codes are short, so failed guesses back off exponentially per user.
+const INVITE_CODE_RATE_LIMIT = {
+	keyPrefix: "invite_code_redeem",
+	baseDelayMs: 2_000,
+	maxDelayMs: 60 * 60 * 1000,
+};
+
+const redeemInviteCodeRoute = createRoute({
+	method: "post",
+	path: "/me/invite-code",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						code: z.string().trim().min(1).max(100),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description:
+				"The invite code was redeemed; the user no longer needs a card to finish onboarding.",
+		},
+		400: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "The invite code does not exist or was already used.",
+		},
+		429: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Too many attempts; try again later.",
+		},
+	},
+});
+
+user.openapi(redeemInviteCodeRoute, async (c) => {
+	const authUser = c.get("user");
+
+	if (!authUser) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const limit = await checkExponentialRateLimit(
+		authUser.id,
+		INVITE_CODE_RATE_LIMIT,
+	);
+	if (!limit.allowed) {
+		const retryAfter = Math.max(
+			1,
+			Math.ceil((limit.resetTime - Date.now()) / 1000),
+		);
+		c.header("Retry-After", String(retryAfter));
+		return c.json(
+			{
+				message: `Too many attempts. Try again in ${retryAfter} seconds.`,
+			},
+			429,
+		);
+	}
+
+	const { code } = c.req.valid("json");
+	const result = await redeemInviteCode(authUser.id, code);
+
+	if (result === "invalid") {
+		return c.json({ message: "Invalid invite code" }, 400);
+	}
+	if (result === "used") {
+		return c.json({ message: "This invite code has already been used" }, 400);
+	}
+
+	await resetExponentialRateLimit(authUser.id, INVITE_CODE_RATE_LIMIT);
+	return c.json({ message: "Invite code applied" }, 200);
+});
+
 const completeOnboarding = createRoute({
 	method: "post",
 	path: "/me/complete-onboarding",
@@ -538,6 +680,16 @@ const completeOnboarding = createRoute({
 				},
 			},
 			description: "Unauthorized.",
+		},
+		402: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "A payment method is required before onboarding can finish.",
 		},
 		404: {
 			content: {
@@ -573,6 +725,12 @@ user.openapi(completeOnboarding, async (c) => {
 		});
 	}
 
+	if (await userNeedsPaymentMethod(userRecord)) {
+		throw new HTTPException(402, {
+			message: "Add a payment method to start your free trial first",
+		});
+	}
+
 	const [updatedUser] = await db
 		.update(tables.user)
 		.set({
@@ -605,6 +763,7 @@ user.openapi(completeOnboarding, async (c) => {
 			onboardingCompleted: updatedUser.onboardingCompleted,
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
+			paymentMethodRequired: await userNeedsPaymentMethod(updatedUser),
 			hasGitHubAccount: !!githubAccount,
 			isAdmin: hasAdminFullAccess(updatedUser),
 			createdAt: updatedUser.createdAt,

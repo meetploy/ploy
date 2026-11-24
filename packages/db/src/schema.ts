@@ -906,6 +906,15 @@ export const organization = snakeCase.table(
 		buildMachineType: buildMachineTypeEnum(),
 		// Log and analytics retention in days; null uses the plan default.
 		logRetentionDays: integer(),
+		stripeCustomerId: text(),
+		stripeSubscriptionId: text(),
+		// Stripe subscription status: trialing, active, past_due, canceled, ...
+		subscriptionStatus: text(),
+		trialEndsAt: timestamp(),
+		// First time the organization was paid for or redeemed an invite code.
+		// When signup requires payment, an organization without it and without
+		// a paid plan cannot create anything.
+		activatedAt: timestamp(),
 	},
 	(table) => [
 		// The builder scans for soft-deleted organizations once a second.
@@ -3662,17 +3671,6 @@ export const dnsRecord = snakeCase.table(
 		index("dns_record_name_type_idx").on(table.name, table.type),
 		index("dns_record_ploy_routing_idx").on(table.ployRouting),
 	],
-);
-
-// Whitelist for invite code requests
-export const whitelist = snakeCase.table(
-	"whitelist",
-	{
-		id: cText().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		email: text().notNull().unique(),
-	},
-	(table) => [index("whitelist_email_idx").on(table.email)],
 );
 
 // Project analytics aggregated hourly

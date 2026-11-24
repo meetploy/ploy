@@ -1,4 +1,5 @@
 import { apiAuth as auth } from "@/auth/config.js";
+import { requireActiveAccount } from "@/middleware/activation.js";
 import { createExecutionInitialGateway } from "@/services/execution-initial.js";
 import { executionRegistrationGateway } from "@/services/execution-registration.js";
 import { relayPrivateProfiles } from "@/services/private-profiles.js";
@@ -114,6 +115,8 @@ routes.use("/*", async (c, next) => {
 	await next();
 	return undefined;
 });
+
+routes.use("/*", requireActiveAccount());
 
 routes.route("/user", user);
 routes.route("/user", userInvitations);

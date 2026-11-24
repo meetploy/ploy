@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { activatedAtForNewOrganization } from "@/lib/billing.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
 import {
@@ -513,6 +514,7 @@ organization.openapi(createOrganization, async (c) => {
 		.insert(tables.organization)
 		.values({
 			name,
+			activatedAt: await activatedAtForNewOrganization(user.id),
 		})
 		.returning();
 
