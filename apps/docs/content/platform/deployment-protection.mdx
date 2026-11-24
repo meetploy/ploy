@@ -50,7 +50,10 @@ within a minute, even on a browser that already signed in.
 Requests that are not page navigations (`fetch`, API clients, `curl`) get
 `401` instead of a redirect.
 
-To sign out of one deployment, open `/_ploy/access/sign-out` on it.
+`/_ploy/access/sign-out` ends the session for that one host and nothing else.
+It does not sign you out of Ploy, so the next visit while you are still signed
+in to the dashboard signs you straight back in. To end someone's access, remove
+them from the organization; to end your own, sign out of the Ploy dashboard.
 
 ## What your code sees
 
