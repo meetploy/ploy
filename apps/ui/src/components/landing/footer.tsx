@@ -19,6 +19,7 @@ export default function Footer() {
 			links: [
 				{ label: "Features", href: "/features" },
 				{ label: "Pricing", href: "/#pricing" },
+				{ label: "Enterprise", href: "/enterprise" },
 				{ label: "Changelog", href: "/changelog" },
 				{ label: "Blog", href: "/blog" },
 				{ label: "Self-hosting", href: "/features/self-hosting" },

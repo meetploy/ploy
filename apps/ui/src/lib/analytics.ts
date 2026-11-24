@@ -24,6 +24,7 @@ export type CtaLocation =
 	| "pricing"
 	| "comparison"
 	| "features"
+	| "enterprise"
 	| "blog"
 	| "changelog";
 

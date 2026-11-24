@@ -8,6 +8,7 @@ export interface AppConfig {
 	discordUrl: string;
 	twitterUrl: string;
 	docsUrl: string;
+	bookCallUrl: string;
 	authCallbackUrl: string;
 	customDomain: string;
 	posthogKey?: string;
@@ -32,6 +33,9 @@ export function getConfig(): AppConfig {
 		discordUrl: process.env.DISCORD_URL || "https://discord.gg/gcqcZeYWEz",
 		twitterUrl: process.env.TWITTER_URL || "https://x.com/ploy",
 		docsUrl: normalizeUrl(process.env.DOCS_URL || "http://localhost:3005"),
+		bookCallUrl:
+			process.env.BOOK_CALL_URL ||
+			"mailto:contact@meetploy.com?subject=Ploy%20Enterprise",
 		authCallbackUrl: process.env.AUTH_CALLBACK_URL || `${uiUrl}/dashboard`,
 		customDomain: process.env.CUSTOM_DOMAIN || "ploy.localtest.me",
 		posthogKey: process.env.POSTHOG_KEY,

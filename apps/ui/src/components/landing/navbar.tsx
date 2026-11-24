@@ -3,6 +3,7 @@ import { Menu, X, Github, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { BookCallButton } from "@/components/enterprise/book-call-button";
 import { AuthLink } from "@/components/shared/auth-link";
 import { useAppConfig } from "@/lib/config";
 import Logo from "@/lib/icons/Logo";
@@ -77,6 +78,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 	const menuItems = [
 		{ name: "Features", href: "/features", external: false },
 		{ name: "Pricing", href: "/#pricing", external: false },
+		{ name: "Enterprise", href: "/enterprise", external: false },
 		{ name: "Docs", href: config.docsUrl ?? "", external: true },
 		{ name: "Blog", href: "/blog", external: false },
 	];
@@ -126,7 +128,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 		},
 		{
 			title: "Contact sales",
-			href: "mailto:contact@meetploy.com",
+			href: "/enterprise#contact",
 			description: "Dedicated infrastructure, security review, and SLAs.",
 		},
 	];
@@ -138,6 +140,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 		const handleScroll = () => {
 			setIsScrolled(window.scrollY > 50);
 		};
+		handleScroll();
 		window.addEventListener("scroll", handleScroll);
 		return () => {
 			window.removeEventListener("scroll", handleScroll);
@@ -152,7 +155,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 			>
 				<div
 					className={cn(
-						"mx-auto mt-2 max-w-6xl px-6 transition-all duration-300 lg:px-12",
+						"mx-auto mt-2 max-w-6xl px-6 transition-all duration-300 lg:px-8",
 						isScrolled &&
 							"bg-background/80 max-w-6xl rounded-none border backdrop-blur-lg lg:px-5",
 					)}
@@ -186,7 +189,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 
 						<div className="m-auto hidden size-fit lg:block">
 							<NavigationMenu>
-								<NavigationMenuList className="flex gap-2 text-sm">
+								<NavigationMenuList className="flex gap-0 text-sm">
 									{menuItems.map((item) => (
 										<NavigationMenuItem key={item.name}>
 											{item.external ? (
@@ -196,7 +199,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 															href={item.href}
 															target="_blank"
 															rel="noopener noreferrer"
-															className="text-muted-foreground hover:text-accent-foreground block duration-150 px-4 py-2"
+															className="text-muted-foreground hover:text-accent-foreground block duration-150 px-3 py-2 whitespace-nowrap"
 														/>
 													}
 												>
@@ -207,7 +210,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 													render={
 														<Link
 															href={item.href}
-															className="text-muted-foreground hover:text-accent-foreground block duration-150 px-4 py-2"
+															className="text-muted-foreground hover:text-accent-foreground block duration-150 px-3 py-2 whitespace-nowrap"
 															prefetch={true}
 														/>
 													}
@@ -219,7 +222,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 									))}
 
 									<NavigationMenuItem>
-										<NavigationMenuTrigger className="text-muted-foreground hover:text-accent-foreground px-4 py-2">
+										<NavigationMenuTrigger className="text-muted-foreground hover:text-accent-foreground px-3 py-2">
 											Resources
 										</NavigationMenuTrigger>
 										<NavigationMenuContent className="p-0">
@@ -354,12 +357,12 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 
 							<div className="flex w-full flex-col space-y-3 sm:flex-row sm:gap-3 sm:space-y-0 md:w-fit items-center">
 								{children}
-								<div className="flex items-center gap-2 lg:order-first lg:mr-4">
+								<div className="flex items-center gap-1 lg:order-first">
 									<a
 										href={config.githubUrl}
 										target="_blank"
 										rel="noopener noreferrer"
-										className="text-muted-foreground hover:text-accent-foreground p-2 rounded-md transition-colors hidden lg:block"
+										className="text-muted-foreground hover:text-accent-foreground p-2 rounded-md transition-colors hidden xl:block"
 										aria-label="GitHub"
 									>
 										<Github className="h-5 w-5" />
@@ -368,7 +371,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 										href={config.discordUrl}
 										target="_blank"
 										rel="noopener noreferrer"
-										className="text-muted-foreground hover:text-accent-foreground p-2 rounded-md transition-colors hidden lg:block"
+										className="text-muted-foreground hover:text-accent-foreground p-2 rounded-md transition-colors hidden xl:block"
 										aria-label="Discord"
 									>
 										<svg
@@ -381,6 +384,14 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 									</a>
 								</div>
 
+								<BookCallButton
+									variant="outline"
+									location="navbar"
+									className="w-full md:w-fit lg:hidden xl:inline-flex"
+									onClick={() => {
+										setMenuState(false);
+									}}
+								/>
 								<Button
 									className={cn("w-full md:w-fit")}
 									render={<AuthLink href="/signup" />}
