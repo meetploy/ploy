@@ -69,6 +69,7 @@ beforeAll(async () => {
 	await db.insert(tables.emailAccess).values({
 		organizationId,
 		useCase: "Verification emails for our storefront.",
+		organizationDailyLimit: 1000,
 	});
 });
 
@@ -246,17 +247,42 @@ describe("sendEmail", () => {
 			.where(eq(tables.emailAccess.organizationId, organizationId));
 	});
 
-	test("pauses the organization when its bounce rate gets too high", async () => {
-		const sent = [];
-		for (let index = 0; index < 60; index++) {
+	test("warns at 2% and 5% and pauses above 10% bounces", async () => {
+		const sent: Awaited<ReturnType<typeof send>>[] = [];
+		for (let index = 0; index < 100; index++) {
 			sent.push(await send(`bulk-${index}-${suffix}@example.com`));
 		}
-		await bounce(sent[0].providerMessageId, `bulk-0-${suffix}@example.com`);
-		await bounce(sent[1].providerMessageId, `bulk-1-${suffix}@example.com`);
+		const accessRow = () =>
+			db.query.emailAccess.findFirst({
+				where: { organizationId: { eq: organizationId } },
+			});
+		// Earlier tests already bounced a few, so bounce until each level is crossed.
+		let next = 0;
+		const bounceAbove = async (rate: number) => {
+			while (
+				((await getEmailReputation(organizationId)).bounceRate ?? 0) <= rate
+			) {
+				await bounce(
+					sent[next].providerMessageId,
+					`bulk-${next}-${suffix}@example.com`,
+				);
+				next++;
+			}
+		};
 
-		const access = await db.query.emailAccess.findFirst({
-			where: { organizationId: { eq: organizationId } },
+		await bounceAbove(0.02);
+		expect(await accessRow()).toMatchObject({
+			status: EmailAccessStatus.APPROVED,
+			bounceWarningPercent: 2,
 		});
+		await bounceAbove(0.05);
+		expect(await accessRow()).toMatchObject({
+			status: EmailAccessStatus.APPROVED,
+			bounceWarningPercent: 5,
+		});
+		await bounceAbove(0.1);
+
+		const access = await accessRow();
 		expect(access?.status).toBe(EmailAccessStatus.SUSPENDED);
 		expect(access?.reviewNote).toContain("bounce rate");
 		expect(await errorCode(send("user@example.com"))).toBe(
@@ -300,6 +326,7 @@ describe("sendEmail", () => {
 					reviewNote: null,
 					reviewedAt: new Date(),
 					reviewedByUserId: admin.id,
+					bounceWarningPercent: null,
 				})
 				.where(eq(tables.emailAccess.organizationId, organizationId));
 			expect(await getEmailReputation(organizationId)).toMatchObject({
@@ -319,6 +346,43 @@ describe("sendEmail", () => {
 			});
 			// One bounce among fewer than 50 sends is too few to judge.
 			expect(access?.status).toBe(EmailAccessStatus.APPROVED);
+
+			// Within a week of the resume, even a high rate neither warns nor pauses.
+			const cooldown: Awaited<ReturnType<typeof send>>[] = [];
+			for (let index = 0; index < 60; index++) {
+				cooldown.push(await send(`cooldown-${index}-${suffix}@example.com`));
+			}
+			for (let index = 0; index < 10; index++) {
+				await bounce(
+					cooldown[index].providerMessageId,
+					`cooldown-${index}-${suffix}@example.com`,
+				);
+			}
+			expect(
+				await db.query.emailAccess.findFirst({
+					where: { organizationId: { eq: organizationId } },
+				}),
+			).toMatchObject({
+				status: EmailAccessStatus.APPROVED,
+				bounceWarningPercent: null,
+			});
+
+			// Once the cooldown is over, the bounces since the resume count.
+			await db
+				.update(tables.emailAccess)
+				.set({ reviewedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) })
+				.where(eq(tables.emailAccess.organizationId, organizationId));
+			await bounce(
+				cooldown[10].providerMessageId,
+				`cooldown-10-${suffix}@example.com`,
+			);
+			expect(
+				(
+					await db.query.emailAccess.findFirst({
+						where: { organizationId: { eq: organizationId } },
+					})
+				)?.status,
+			).toBe(EmailAccessStatus.SUSPENDED);
 		} finally {
 			await db
 				.update(tables.emailAccess)

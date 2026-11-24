@@ -4073,6 +4073,9 @@ export const emailAccess = snakeCase.table(
 		projectDailyLimit: integer().notNull().default(500),
 		// Shared across every project and email purpose; raised only by platform admins.
 		organizationDailyLimit: integer().notNull().default(100),
+		// Highest bounce-rate warning (in percent) already sent since the last
+		// approval, so each warning level is emailed once. Null: none sent.
+		bounceWarningPercent: integer(),
 	},
 	(table) => [index("email_access_status_idx").on(table.status)],
 );
