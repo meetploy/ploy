@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { drainSWRCache, getSWRCache } from "@meetploy/cache";
 import {
 	db,
+	DeploymentProtection,
 	DeploymentStatus,
 	DnsManagementMode,
 	eq,
@@ -134,6 +135,9 @@ interface ResolvedResult {
 	// The organization is over its monthly allowance and limits are enforced:
 	// the handler answers 402 instead of running the deployment.
 	usageLimited?: boolean;
+	// Set when this host requires a Ploy sign-in; the handler sends visitors
+	// without an access session to `signInUrl`.
+	accessProtection?: { signInUrl: string };
 }
 
 interface ResolvedTarget {
@@ -144,8 +148,13 @@ interface ResolvedTarget {
 		deploymentUrl: string;
 		ai: boolean | null;
 		logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
+		// Absent on targets cached before the column existed.
+		deploymentProtection?: DeploymentProtection;
 	};
 	deploymentId: string;
+	// The host is a production surface (the production URL or a domain), as
+	// opposed to a branch or commit preview URL.
+	production?: boolean;
 	customDomainId?: string;
 	customDomain?: string;
 	// True when the host already pins an exact deployment (a SHA/commit URL).
@@ -843,6 +852,7 @@ async function resolveViaOrganizationDomain(
 			project,
 			deploymentId,
 			customDomain: url,
+			production: true,
 			logContext: {
 				via: "organization domain",
 				domain: url,
@@ -1046,6 +1056,7 @@ async function resolveDeploymentTargetUncached(
 			deploymentId,
 			customDomainId: customDomainRecord.id,
 			customDomain: customDomainRecord.domain,
+			production: true,
 			logContext: { via: "custom domain", domain: url },
 		};
 	}
@@ -1107,6 +1118,7 @@ async function resolveDeploymentTargetUncached(
 			project,
 			deploymentId: deployment.id,
 			customDomain: branchCustomDomain?.domain,
+			production: false,
 			logContext: { via: "branch URL" },
 		};
 	} else if (url.includes("--")) {
@@ -1154,6 +1166,7 @@ async function resolveDeploymentTargetUncached(
 			deploymentId: deployment.id,
 			customDomain: shaCustomDomain?.domain,
 			immutable: true,
+			production: false,
 			logContext: { via: "SHA URL" },
 		};
 	} else {
@@ -1183,6 +1196,7 @@ async function resolveDeploymentTargetUncached(
 			project,
 			deploymentId,
 			customDomain: prodCustomDomain?.domain,
+			production: true,
 			logContext: { via: "production URL", hostname: url },
 		};
 	}
@@ -1394,11 +1408,14 @@ export async function resolveDeployment(
 			return buildBuildingResult(resolved);
 		}
 		const target = await applySkewPin(resolved, pin);
-		return await resolveProjectBindings(target.project, target.deploymentId, {
-			customDomainId: target.customDomainId,
-			customDomain: target.customDomain,
-			logContext: target.logContext,
-		});
+		return withAccessProtection(
+			target,
+			await resolveProjectBindings(target.project, target.deploymentId, {
+				customDomainId: target.customDomainId,
+				customDomain: target.customDomain,
+				logContext: target.logContext,
+			}),
+		);
 	}
 
 	const normalizedUrl = url.toLowerCase();
@@ -1421,16 +1438,50 @@ export async function resolveDeployment(
 	// deployment id below.
 	const target = await applySkewPin(resolved, pin);
 
-	return await resolveCachedProjectBindings(
-		target.project,
-		target.deploymentId,
-		{
-			customDomainId: target.customDomainId,
-			customDomain: target.customDomain,
-			logContext: target.logContext,
-		},
-		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
+	return withAccessProtection(
+		target,
+		await resolveCachedProjectBindings(
+			target.project,
+			target.deploymentId,
+			{
+				customDomainId: target.customDomainId,
+				customDomain: target.customDomain,
+				logContext: target.logContext,
+			},
+			`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
+		),
 	);
+}
+
+/** Whether a host of this project requires signing in with Ploy. */
+export function requiresDeploymentAccess(
+	protection: DeploymentProtection | undefined,
+	production: boolean | undefined,
+): boolean {
+	return (
+		protection === DeploymentProtection.ALL ||
+		(protection === DeploymentProtection.PREVIEWS && !production)
+	);
+}
+
+// Applied outside the bindings cache, which is keyed by deployment and would
+// otherwise keep a changed protection setting until the next deploy.
+function withAccessProtection(
+	target: ResolvedTarget,
+	result: ResolvedResult,
+): ResolvedResult {
+	if (
+		!requiresDeploymentAccess(
+			target.project.deploymentProtection,
+			target.production,
+		)
+	) {
+		return result;
+	}
+	return {
+		...result,
+		accessProtection: { signInUrl: `${getUiUrl()}/deployment-access` },
+	};
 }
 type ProjectServiceBindingRows = NonNullable<
 	Awaited<ReturnType<typeof getProjectWithBindings>>

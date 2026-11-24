@@ -14,6 +14,7 @@ import { DeleteProjectSettingsRsc } from "./_components/archive-project-rsc";
 import { BaseDirectorySettingsRsc } from "./_components/base-directory-settings-rsc";
 import { BuildCommandSettingsRsc } from "./_components/build-command-settings-rsc";
 import { DeployRulesSettingsRsc } from "./_components/deploy-rules-settings-rsc";
+import { DeploymentProtectionSettingsRsc } from "./_components/deployment-protection-settings-rsc";
 import { DeploymentUrlSettingsRsc } from "./_components/deployment-url-settings-rsc";
 import { MoveProjectSettingsRsc } from "./_components/move-project-rsc";
 import { ProjectKindSettingsRsc } from "./_components/project-kind-settings-rsc";
@@ -58,6 +59,21 @@ export default async function PreferencesPage({
 							<CardContent>
 								<Suspense fallback={<div>Loading...</div>}>
 									<DeploymentUrlSettingsRsc projectId={projectId} />
+								</Suspense>
+							</CardContent>
+						</Card>
+
+						<Card>
+							<CardHeader>
+								<CardTitle>Deployment Protection</CardTitle>
+								<CardDescription>
+									Require signing in with Ploy to open this project&apos;s
+									deployments
+								</CardDescription>
+							</CardHeader>
+							<CardContent>
+								<Suspense fallback={<div>Loading...</div>}>
+									<DeploymentProtectionSettingsRsc projectId={projectId} />
 								</Suspense>
 							</CardContent>
 						</Card>

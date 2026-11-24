@@ -108,6 +108,10 @@ gets its own request ID, even when the caller forwards its incoming request.
 - **The call is internal.** Traffic is routed inside the platform rather than
   over the target's public URL. The target's public URL keeps working; the
   binding is an additional, internal way in.
+- **The target can be internal-only.** Set the target's
+  [deployment protection](/platform/deployment-protection) to **Private** and
+  its public URLs require a Ploy sign-in, while calls through bindings keep
+  working.
 
 <Callout type="info">
 	A new deployment of the target project is picked up automatically, usually

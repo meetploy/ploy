@@ -110,6 +110,7 @@ const projectSchema = z.object({
 	ployConfigPath: z.string().nullable(),
 	deployIgnoredBranches: z.string().nullable(),
 	deploySkipMarkers: z.array(z.string()),
+	deploymentProtection: z.enum(["none", "previews", "all"]),
 	latestDeployment: z
 		.object({
 			id: z.string(),

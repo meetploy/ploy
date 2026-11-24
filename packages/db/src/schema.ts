@@ -370,6 +370,25 @@ export enum ProjectVisibility {
 	PRIVATE = "private",
 }
 
+/**
+ * Which of a project's deployment URLs require signing in with a Ploy account
+ * that belongs to the project's organization.
+ */
+export enum DeploymentProtection {
+	NONE = "none",
+	/** Branch and commit URLs; the production URL and domains stay public. */
+	PREVIEWS = "previews",
+	/** Every URL, including production and custom domains. */
+	ALL = "all",
+}
+
+export enum DeploymentAccessTokenKind {
+	/** Single-use code handed to the deployment host after sign-in. */
+	CODE = "code",
+	/** Session the deployment host keeps in its access cookie. */
+	SESSION = "session",
+}
+
 export enum AuthProvider {
 	GOOGLE = "google",
 	APPLE = "apple",
@@ -639,6 +658,14 @@ export const projectStatusEnum = pgEnum(
 export const projectKindEnum = pgEnum(
 	"project_kind",
 	enumToPgEnum(ProjectKind),
+);
+export const deploymentProtectionEnum = pgEnum(
+	"deployment_protection",
+	enumToPgEnum(DeploymentProtection),
+);
+export const deploymentAccessTokenKindEnum = pgEnum(
+	"deployment_access_token_kind",
+	enumToPgEnum(DeploymentAccessTokenKind),
 );
 export const buildMachineTypeEnum = pgEnum(
 	"build_machine_type",
@@ -998,6 +1025,9 @@ export const project = snakeCase.table(
 		// Commit message markers that skip a deployment, on top of the
 		// built-in [skip deploy], [skip ci] and [skip].
 		deploySkipMarkers: text().array().notNull().default([]),
+		deploymentProtection: deploymentProtectionEnum()
+			.notNull()
+			.default(DeploymentProtection.NONE),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -2684,6 +2714,30 @@ export const nativeOauthConsent = snakeCase.table(
 		createdAt: timestamp().notNull().defaultNow(),
 	},
 	(table) => [index("native_oauth_consent_client_id_idx").on(table.clientId)],
+);
+
+// Sign-ins to protected deployments. Only the SHA-256 of a token is stored:
+// the code travels in a redirect URL and the session in a host-only cookie.
+export const deploymentAccessToken = snakeCase.table(
+	"deployment_access_token",
+	{
+		tokenHash: text().primaryKey(),
+		kind: deploymentAccessTokenKindEnum().notNull(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		host: text().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("deployment_access_token_project_id_idx").on(table.projectId),
+		index("deployment_access_token_user_id_idx").on(table.userId),
+		index("deployment_access_token_expires_at_idx").on(table.expiresAt),
+	],
 );
 
 export const aiDelegation = snakeCase.table("ai_delegation", {
