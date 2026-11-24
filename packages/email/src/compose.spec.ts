@@ -450,6 +450,133 @@ test("fixed plain preserves old signed prelude compatibility", async () => {
 	).toBe("\r\n\r\nHello =C3=A9.\r\n");
 });
 
+const appleHeaders =
+	"from:content-type:mime-version:subject:message-id:date:to";
+const appleMime = {
+	"MIME-Version": "1.0 (Mac OS X Mail 16.0 \\(3864.600.51.1.1\\))",
+	"Content-Type": "text/plain;\r\n\tcharset=us-ascii",
+	"Content-Transfer-Encoding": "7bit",
+};
+const appleLine =
+	"Sorry for the late reply on your inquiry. We generally accept resellers, as long as you abide by our terms.";
+
+test("fixed plain accepts Apple Mail ASCII 7bit plain text with a commented MIME-Version", async () => {
+	const raw = await signed(
+		fixedOriginal(appleMime, appleLine + "\r\n\r\nCheers\r\n"),
+		appleHeaders,
+	);
+	const input = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	const output = buildComposedMessage(raw, fixedConfig, input);
+	expect(messageHeader(output, "mime-version")).toBe("1.0");
+	expect(messageHeader(output, "content-type")).toBe(
+		"text/plain; charset=utf-8",
+	);
+	expect(messageHeader(output, "content-transfer-encoding")).toBe("7bit");
+	expect(Buffer.from(splitMessage(output).body).toString()).toBe(
+		"\r\n\r\n" + appleLine + "\r\n\r\nCheers\r\n",
+	);
+});
+
+test("fixed plain accepts Apple Mail UTF-8 quoted-printable with a commented MIME-Version", async () => {
+	const raw = await signed(
+		fixedOriginal({
+			"MIME-Version": appleMime["MIME-Version"],
+			"Content-Type": "text/plain; charset=utf-8",
+		}),
+		appleHeaders,
+	);
+	const input = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	expect(
+		Buffer.from(
+			splitMessage(buildComposedMessage(raw, fixedConfig, input)).body,
+		).toString(),
+	).toBe("\r\n\r\nHello =C3=A9.\r\n");
+});
+
+for (const [name, content] of [
+	["an equals sign", "Price =3D 5\r\n"],
+	["non-ASCII bytes", "Caf\u00e9\r\n"],
+	["a bare LF", "Hello\ncustomer\r\n"],
+	["a line over 998 characters", "x".repeat(999) + "\r\n"],
+]) {
+	test("fixed plain refuses 7bit with " + name, async () => {
+		await expect(
+			authenticateCompose(
+				await signed(fixedOriginal(appleMime, content), appleHeaders),
+				fixedConfig,
+				Date.now(),
+				resolver,
+			),
+		).rejects.toThrow();
+	});
+}
+
+test("fixed plain treats a missing transfer encoding as 7bit", async () => {
+	const raw = await signed(
+		Buffer.from(
+			fixedOriginal(appleMime, "Hello.\r\n")
+				.toString()
+				.replace("Content-Transfer-Encoding: 7bit\r\n", ""),
+		),
+		appleHeaders,
+	);
+	const input = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	expect(
+		messageHeader(
+			buildComposedMessage(raw, fixedConfig, input),
+			"content-transfer-encoding",
+		),
+	).toBe("7bit");
+});
+
+test("unsigned transfer encoding cannot reinterpret an accepted 7bit body", async () => {
+	const raw = await signed(
+		fixedOriginal(appleMime, appleLine + "\r\n"),
+		appleHeaders,
+	);
+	const asQuotedPrintable = Buffer.from(
+		raw
+			.toString("latin1")
+			.replace(
+				"Content-Transfer-Encoding: 7bit",
+				"Content-Transfer-Encoding: quoted-printable",
+			),
+		"latin1",
+	);
+	// The long line is not valid quoted-printable, so the flip is refused
+	// rather than decoded differently.
+	await expect(
+		authenticateCompose(asQuotedPrintable, fixedConfig, Date.now(), resolver),
+	).rejects.toThrow();
+	const asBase64 = Buffer.from(
+		raw
+			.toString("latin1")
+			.replace(
+				"Content-Transfer-Encoding: 7bit",
+				"Content-Transfer-Encoding: base64",
+			),
+		"latin1",
+	);
+	await expect(
+		authenticateCompose(asBase64, fixedConfig, Date.now(), resolver),
+	).rejects.toThrow();
+});
+
 test("unsigned MIME cannot reinterpret authenticated markerless bytes as HTML or attachments", async () => {
 	const content =
 		"<b>Literal text</b> =C3=A9\r\n--boundary\r\nContent-Type: text/html\r\n\r\n";
