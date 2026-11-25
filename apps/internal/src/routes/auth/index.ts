@@ -16,11 +16,11 @@ import {
 import { EmailError, sendEmail } from "@meetploy/email";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { AUTH_HOOK_HEADER, AUTH_HOOK_PATH } from "@meetploy/shared";
 import {
-	canonicalHandlerHost,
-	handlerInternalFetch,
+	deploymentAuthHookCall,
 	projectCookieDomainError,
+	sendAuthAfterHook,
+	type AuthHookTarget,
 } from "@meetploy/tools";
 import {
 	createAuthHooks,
@@ -200,29 +200,12 @@ function logEmailError(projectId: string) {
 }
 
 /**
- * Calls the deployment's `auth` hooks on the handler's trusted internal path,
- * pinned to the deployment that serves this auth request.
+ * Runs the deployment's `auth` hooks. Before hooks are called while the user
+ * waits; after hooks are stored first and retried for about two days.
  */
-export function deploymentAuthHooks(target: {
-	projectId: string;
-	deploymentId: string;
-	host: string;
-}): AuthHooksRuntime {
-	const host = canonicalHandlerHost(target.host);
-	return createAuthHooks({
-		call: (name, event, signal) =>
-			handlerInternalFetch(host, AUTH_HOOK_PATH, {
-				method: "POST",
-				headers: {
-					[AUTH_HOOK_HEADER]: name,
-					"X-Ploy-Host": host,
-					"X-Ploy-Project-Id": target.projectId,
-					"X-Ploy-Deployment-Id": target.deploymentId,
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({ event }),
-				signal,
-			}),
+export function deploymentAuthHooks(target: AuthHookTarget): AuthHooksRuntime {
+	const hooks = createAuthHooks({
+		call: deploymentAuthHookCall(target),
 		onError: (error, attempt) => {
 			logger.warn("Auth hook failed", {
 				projectId: target.projectId,
@@ -233,6 +216,10 @@ export function deploymentAuthHooks(target: {
 			});
 		},
 	});
+	return {
+		before: hooks.before,
+		after: (name, event) => sendAuthAfterHook(target, name, event),
+	};
 }
 
 async function resolveRuntime(c: Context): Promise<AuthRuntime> {

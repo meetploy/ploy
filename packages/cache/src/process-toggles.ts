@@ -79,6 +79,13 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "auth-hooks",
+		label: "Auth hook delivery",
+		description:
+			"Retries Ploy Auth after hooks that could not be delivered, for up to about two days.",
+		kind: "job",
+	},
+	{
 		id: "email-inbound",
 		label: "Inbound email delivery",
 		description:

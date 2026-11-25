@@ -4,6 +4,7 @@ import { runEdgeCertificateSync } from "@/edge-tls/sync.js";
 
 import { processEmailDeliveryNotifications } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
+import { processAuthHookDeliveries } from "@meetploy/tools";
 
 import { processAnalyticsAggregationJob } from "./analytics-aggregator.js";
 import { processBillingJob } from "./billing.js";
@@ -62,6 +63,12 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:email-delivery-notifications:lock",
 		intervalMs: 1000,
 		execute: processEmailDeliveryNotifications,
+	},
+	{
+		name: "auth-hooks",
+		lockKey: "worker:auth-hooks:lock",
+		intervalMs: 5000,
+		execute: processAuthHookDeliveries,
 	},
 	{
 		name: "email-inbound",

@@ -174,6 +174,19 @@ async function invoke(
 	}
 }
 
+/**
+ * One delivery attempt of an after hook. Rejects with an AuthHookFailedError
+ * when the hook throws, times out or cannot be reached.
+ */
+export async function callAuthAfterHook(
+	call: AuthHookCall,
+	name: AuthAfterHookName,
+	event: object,
+	timeoutMs = AUTH_AFTER_HOOK_TIMEOUT_MS,
+): Promise<void> {
+	await invoke(call, name, event, timeoutMs);
+}
+
 export function createAuthHooks(
 	options: CreateAuthHooksOptions,
 ): AuthHooksRuntime {
