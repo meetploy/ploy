@@ -2,16 +2,23 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
+import {
+	assertOrganizationManager,
+	requireOrgRoleForMutations,
+} from "@/middleware/organization-role.js";
 
 import {
+	and,
 	db,
 	EmailAccessStatus,
 	EmailDomainKind,
 	EmailDomainStatus,
 	EmailInboundStatus,
 	EmailSuppressionReason,
+	eq,
+	isNotNull,
 	OrganizationStatus,
+	sql,
 	tables,
 } from "@meetploy/db";
 import {
@@ -20,6 +27,7 @@ import {
 	EmailError,
 	findManagedDnsDomain,
 	getEmailReputation,
+	inboundRetryState,
 	isReceivingDomain,
 	listBlockedAddresses,
 	normalizeDomain,
@@ -28,6 +36,7 @@ import {
 	setEmailDomainReceiving,
 	storedRecordChecks,
 } from "@meetploy/email";
+import { EMAIL_INBOUND_MANUAL_RETRIES } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 import type { EmailDomainRow } from "@meetploy/email";
@@ -95,10 +104,39 @@ const emailInboundSchema = z.object({
 	subject: z.string(),
 	status: z.nativeEnum(EmailInboundStatus),
 	attempts: z.number(),
+	/** When delivery is attempted next, e.g. after a sending limit resets. */
+	nextAttemptAt: z.date().nullable(),
 	rejectReason: z.string().nullable(),
 	error: z.string().nullable(),
 	deliveredAt: z.date().nullable(),
+	/** Delivery failed and the stored copy can still be delivered again. */
+	retryable: z.boolean(),
+	manualRetriesRemaining: z.number(),
 });
+
+type EmailInboundRow = typeof tables.emailInbound.$inferSelect;
+
+function serializeInbound(
+	message: EmailInboundRow,
+	projectName: string | null,
+): z.infer<typeof emailInboundSchema> {
+	return {
+		id: message.id,
+		createdAt: message.createdAt,
+		projectId: message.projectId,
+		projectName,
+		recipient: message.recipient,
+		from: message.fromAddress ?? message.envelopeFrom,
+		subject: message.subject,
+		status: message.status,
+		attempts: message.attempts,
+		nextAttemptAt: message.nextAttemptAt,
+		rejectReason: message.rejectReason,
+		error: message.error,
+		deliveredAt: message.deliveredAt,
+		...inboundRetryState(message),
+	};
+}
 
 const projectFilterQuerySchema = z.object({
 	projectId: z.string().min(1).optional(),
@@ -602,21 +640,88 @@ email.openapi(listInboundRoute, async (c) => {
 	});
 	return c.json(
 		{
-			messages: messages.map((message) => ({
-				id: message.id,
-				createdAt: message.createdAt,
-				projectId: message.projectId,
-				projectName: message.project?.name ?? null,
-				recipient: message.recipient,
-				from: message.fromAddress ?? message.envelopeFrom,
-				subject: message.subject,
-				status: message.status,
-				attempts: message.attempts,
-				rejectReason: message.rejectReason,
-				error: message.error,
-				deliveredAt: message.deliveredAt,
-			})),
+			messages: messages.map((message) =>
+				serializeInbound(message, message.project?.name ?? null),
+			),
 		},
+		200,
+	);
+});
+
+const retryInboundRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/email/inbound/{id}/retry",
+	request: { params: z.object({ orgId: z.string(), id: z.string() }) },
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: emailInboundSchema }),
+				},
+			},
+			description:
+				"Queues a failed received email for delivery to the project's email() handler again. Organization owners and admins only; at most three times per email, while its stored copy has not expired.",
+		},
+	},
+});
+
+email.openapi(retryInboundRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId, id } = c.req.valid("param");
+	await assertOrganizationManager(user.id, orgId);
+
+	const message = await db.query.emailInbound.findFirst({
+		where: { id: { eq: id }, organizationId: { eq: orgId } },
+	});
+	if (!message) {
+		throw new HTTPException(404, { message: "Received email not found" });
+	}
+	const { retryable, manualRetriesRemaining } = inboundRetryState(message);
+	if (!retryable) {
+		throw new HTTPException(409, {
+			message:
+				message.status !== EmailInboundStatus.FAILED
+					? "Only an email whose delivery failed can be retried."
+					: manualRetriesRemaining === 0
+						? `This email has already been retried ${String(EMAIL_INBOUND_MANUAL_RETRIES)} times.`
+						: "The stored copy of this email has expired, so it can no longer be delivered.",
+		});
+	}
+
+	const [queued] = await db
+		.update(tables.emailInbound)
+		.set({
+			status: EmailInboundStatus.RECEIVED,
+			attempts: 0,
+			limitDeferrals: 0,
+			manualRetries: sql`${tables.emailInbound.manualRetries} + 1`,
+			nextAttemptAt: new Date(),
+			error: null,
+			rejectReason: null,
+			deliveredAt: null,
+		})
+		.where(
+			and(
+				eq(tables.emailInbound.id, message.id),
+				eq(tables.emailInbound.status, EmailInboundStatus.FAILED),
+				eq(tables.emailInbound.manualRetries, message.manualRetries),
+				isNotNull(tables.emailInbound.s3Key),
+			),
+		)
+		.returning();
+	if (!queued) {
+		throw new HTTPException(409, {
+			message: "This email changed while it was being retried.",
+		});
+	}
+	const project = queued.projectId
+		? await db.query.project.findFirst({
+				where: { id: { eq: queued.projectId } },
+				columns: { name: true },
+			})
+		: undefined;
+	return c.json(
+		{ message: serializeInbound(queued, project?.name ?? null) },
 		200,
 	);
 });

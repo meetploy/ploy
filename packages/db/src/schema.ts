@@ -4329,6 +4329,10 @@ export const emailInbound = snakeCase.table(
 			.default(EmailInboundStatus.RECEIVED),
 		attempts: integer().notNull().default(0),
 		nextAttemptAt: timestamp(),
+		// Attempts postponed until a sending limit resets; they do not count as attempts.
+		limitDeferrals: integer().notNull().default(0),
+		// Redeliveries of a failed message requested by the organization.
+		manualRetries: integer().notNull().default(0),
 		rejectReason: text(),
 		error: text(),
 		deliveredAt: timestamp(),

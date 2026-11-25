@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
 import {
 	db,
+	EmailInboundStatus,
 	EmailMessageStatus,
 	EmailPurpose,
 	EmailSuppressionReason,
@@ -436,6 +437,182 @@ describe("email access", () => {
 				.delete(tables.organization)
 				.where(eq(tables.organization.id, other.id));
 		}
+	});
+});
+
+describe("inbound email retry", () => {
+	const retryKey = crypto.randomUUID().slice(0, 8);
+	const emails = ["owner", "member", "outsider"].map(
+		(role) => `email-retry-${role}-${retryKey}@example.com`,
+	);
+	let ownerId: string;
+	let memberId: string;
+	let outsiderId: string;
+	let organizationId: string;
+	let otherOrganizationId: string;
+	let projectId: string;
+
+	beforeAll(async () => {
+		const users = await db
+			.insert(tables.user)
+			.values(emails.map((address) => ({ email: address })))
+			.returning();
+		[ownerId, memberId, outsiderId] = users.map((user) => user.id);
+		const [org, otherOrg] = await db
+			.insert(tables.organization)
+			.values([
+				{ name: `Email Retry ${retryKey}` },
+				{ name: `Email Retry Other ${retryKey}` },
+			])
+			.returning();
+		organizationId = org.id;
+		otherOrganizationId = otherOrg.id;
+		await db.insert(tables.userOrganization).values([
+			{ userId: ownerId, organizationId, role: OrganizationRole.OWNER },
+			{ userId: memberId, organizationId, role: OrganizationRole.DEVELOPER },
+			{
+				userId: outsiderId,
+				organizationId: otherOrganizationId,
+				role: OrganizationRole.OWNER,
+			},
+		]);
+		const [project] = await db
+			.insert(tables.project)
+			.values({
+				name: `retry-${retryKey}`,
+				organizationId,
+				deploymentUrl: `retry-${retryKey}.example.test`,
+			})
+			.returning();
+		projectId = project.id;
+	});
+
+	afterAll(async () => {
+		await db
+			.delete(tables.organization)
+			.where(
+				inArray(tables.organization.id, [organizationId, otherOrganizationId]),
+			);
+		await db.delete(tables.user).where(inArray(tables.user.email, emails));
+	});
+
+	async function seedInbound(
+		overrides: Partial<typeof tables.emailInbound.$inferInsert> = {},
+	) {
+		const [row] = await db
+			.insert(tables.emailInbound)
+			.values({
+				organizationId,
+				projectId,
+				sesMessageId: `ses-retry-${crypto.randomUUID()}`,
+				recipient: `support@retry-${retryKey}.ploy.email`,
+				envelopeFrom: "bounce@example.com",
+				subject: "Help",
+				s3Bucket: "bucket",
+				s3Key: "inbound/key",
+				status: EmailInboundStatus.FAILED,
+				attempts: 4,
+				error: "EmailError: The daily email limit has been reached.",
+				...overrides,
+			})
+			.returning();
+		return row;
+	}
+
+	function retry(userId: string, id: string, orgId = organizationId) {
+		return call(userId, "POST", `/orgs/${orgId}/email/inbound/${id}/retry`);
+	}
+
+	test("an owner queues a failed email for delivery again, at most three times", async () => {
+		const row = await seedInbound();
+
+		const listed = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/inbound`,
+		);
+		expect(await listed.json()).toMatchObject({
+			messages: [{ id: row.id, retryable: true, manualRetriesRemaining: 3 }],
+		});
+
+		const before = Date.now();
+		const response = await retry(ownerId, row.id);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			message: {
+				id: row.id,
+				status: "received",
+				attempts: 0,
+				error: null,
+				projectName: `retry-${retryKey}`,
+				retryable: false,
+				manualRetriesRemaining: 2,
+			},
+		});
+		const queued = await db.query.emailInbound.findFirst({
+			where: { id: { eq: row.id } },
+		});
+		expect(queued).toMatchObject({
+			status: EmailInboundStatus.RECEIVED,
+			attempts: 0,
+			limitDeferrals: 0,
+			manualRetries: 1,
+		});
+		expect(queued!.nextAttemptAt!.getTime()).toBeLessThanOrEqual(Date.now());
+		expect(queued!.nextAttemptAt!.getTime()).toBeGreaterThanOrEqual(
+			before - 1000,
+		);
+
+		expect((await retry(ownerId, row.id)).status).toBe(409);
+
+		await db
+			.update(tables.emailInbound)
+			.set({ status: EmailInboundStatus.FAILED, manualRetries: 3 })
+			.where(eq(tables.emailInbound.id, row.id));
+		const exhausted = await retry(ownerId, row.id);
+		expect(exhausted.status).toBe(409);
+		expect(await exhausted.json()).toEqual({
+			message: "This email has already been retried 3 times.",
+		});
+	});
+
+	test("refuses emails whose stored copy expired or that did not fail", async () => {
+		const expired = await seedInbound({ s3Key: null });
+		const old = await seedInbound({
+			createdAt: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000),
+		});
+		const delivered = await seedInbound({
+			status: EmailInboundStatus.DELIVERED,
+			error: null,
+		});
+		for (const row of [expired, old]) {
+			const response = await retry(ownerId, row.id);
+			expect(response.status).toBe(409);
+			expect(await response.json()).toEqual({
+				message:
+					"The stored copy of this email has expired, so it can no longer be delivered.",
+			});
+		}
+		const response = await retry(ownerId, delivered.id);
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({
+			message: "Only an email whose delivery failed can be retried.",
+		});
+	});
+
+	test("only the organization's owners and admins can retry", async () => {
+		const row = await seedInbound();
+		expect((await retry(memberId, row.id)).status).toBe(403);
+		expect((await retry(outsiderId, row.id)).status).toBe(404);
+		expect((await retry(outsiderId, row.id, otherOrganizationId)).status).toBe(
+			404,
+		);
+		expect(
+			await db.query.emailInbound.findFirst({
+				where: { id: { eq: row.id } },
+				columns: { status: true, manualRetries: true },
+			}),
+		).toEqual({ status: EmailInboundStatus.FAILED, manualRetries: 0 });
 	});
 });
 

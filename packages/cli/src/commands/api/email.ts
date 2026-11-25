@@ -17,6 +17,11 @@ type EmailAccessResponse =
 	paths["/orgs/{orgId}/email/access"]["post"]["responses"]["200"]["content"]["application/json"];
 type EmailDomainResponse =
 	paths["/orgs/{orgId}/email/domains"]["post"]["responses"]["201"]["content"]["application/json"];
+type EmailInboundList =
+	paths["/orgs/{orgId}/email/inbound"]["get"]["responses"]["200"]["content"]["application/json"];
+export type EmailInbound = EmailInboundList["messages"][number];
+type EmailInboundRetryResponse =
+	paths["/orgs/{orgId}/email/inbound/{id}/retry"]["post"]["responses"]["200"]["content"]["application/json"];
 
 export interface EmailOrgOptions {
 	org: string;
@@ -29,6 +34,10 @@ export interface EmailRequestAccessOptions extends EmailOrgOptions {
 
 export interface EmailRemoveDomainOptions extends EmailOrgOptions {
 	yes?: boolean;
+}
+
+export interface EmailInboundListOptions extends EmailOrgOptions {
+	project?: string;
 }
 
 const ACCESS_HINTS = {
@@ -143,6 +152,49 @@ export function createEmailCommand(): Command {
 			await removeEmailDomain(ref, options);
 		});
 
+	const inbound = email
+		.command("inbound")
+		.description("List received email and retry failed deliveries");
+
+	inbound
+		.command("list")
+		.alias("ls")
+		.description("List the organization's latest 100 received emails")
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--project <id>", "Only emails received by this project")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api email inbound list --org org123",
+				"  ploy api email inbound list --org org123 --project prj123 --json",
+			].join("\n"),
+		)
+		.action(async (options: EmailInboundListOptions) => {
+			await listInboundEmail(options);
+		});
+
+	inbound
+		.command("retry <id>")
+		.description(
+			"Deliver a failed received email to its project's email() handler again (owners and admins, up to 3 times while the stored copy is kept)",
+		)
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Example:",
+				"  ploy api email inbound retry inb123 --org org123",
+			].join("\n"),
+		)
+		.action(async (id: string, options: EmailOrgOptions) => {
+			await retryInboundEmail(id, options);
+		});
+
 	email.addHelpText(
 		"after",
 		["", "<domain> is a domain name (mail.example.com) or a domain ID."].join(
@@ -151,6 +203,92 @@ export function createEmailCommand(): Command {
 	);
 
 	return email;
+}
+
+const INBOUND_HINTS = {
+	...ACCESS_HINTS,
+	403: "Only organization owners and admins can retry received email.",
+	404: "The email was not found. Run 'ploy api email inbound list --org <id>' to list received email.",
+};
+
+function printInbound(message: EmailInbound): void {
+	console.log(
+		`${message.id}  ${message.status}  ${message.createdAt}  ${message.projectName ?? "no project"}`,
+	);
+	console.log(`  ${message.from} -> ${message.recipient}`);
+	console.log(`  Subject: ${message.subject || "(none)"}`);
+	const detail = message.rejectReason ?? message.error;
+	if (detail) {
+		console.log(`  ${message.rejectReason ? "Rejected" : "Error"}: ${detail}`);
+	}
+	if (message.status === "received" && message.nextAttemptAt) {
+		console.log(`  Next attempt: ${message.nextAttemptAt}`);
+	}
+	if (message.status === "failed") {
+		console.log(
+			message.retryable
+				? `  Retryable: yes (${String(message.manualRetriesRemaining)} left)`
+				: "  Retryable: no",
+		);
+	}
+}
+
+export async function listInboundEmail(
+	options: EmailInboundListOptions,
+): Promise<void> {
+	try {
+		const client = await getApiClient();
+		const { messages } = await requireData<EmailInboundList>(
+			client.GET("/orgs/{orgId}/email/inbound", {
+				params: {
+					path: { orgId: options.org },
+					query: options.project ? { projectId: options.project } : {},
+				},
+			}),
+			"Failed to list received email",
+		);
+		if (options.json) {
+			console.log(JSON.stringify(messages, null, 2));
+			return;
+		}
+		if (messages.length === 0) {
+			console.log("No email received yet.");
+			return;
+		}
+		for (const message of messages) {
+			printInbound(message);
+			console.log("");
+		}
+	} catch (error) {
+		exitOnApiError(error, INBOUND_HINTS);
+	}
+}
+
+export async function retryInboundEmail(
+	id: string,
+	options: EmailOrgOptions,
+): Promise<void> {
+	try {
+		const client = await getApiClient();
+		const { message } = await requireData<EmailInboundRetryResponse>(
+			client.POST("/orgs/{orgId}/email/inbound/{id}/retry", {
+				params: { path: { orgId: options.org, id } },
+			}),
+			"Failed to retry the email",
+		);
+		if (options.json) {
+			console.log(JSON.stringify(message, null, 2));
+			return;
+		}
+		console.log(
+			`Queued ${message.id} for delivery again (${String(message.manualRetriesRemaining)} manual ${message.manualRetriesRemaining === 1 ? "retry" : "retries"} left).`,
+		);
+		console.log(
+			`Check the result with 'ploy api email inbound list --org ${options.org}'.`,
+		);
+	} catch (error) {
+		exitOnApiError(error, INBOUND_HINTS);
+	}
 }
 
 export async function fetchEmailOverview(

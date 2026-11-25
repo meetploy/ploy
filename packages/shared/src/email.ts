@@ -131,6 +131,8 @@ export function matchEmailRoute<T extends { pattern: string }>(
 export const MAX_WORKER_EMAIL_RECIPIENTS = 50;
 /** Largest raw message a worker may forward. */
 export const MAX_FORWARD_EMAIL_BYTES = 10 * 1024 * 1024;
+/** Redeliveries of one failed received email an organization may request. */
+export const EMAIL_INBOUND_MANUAL_RETRIES = 3;
 const MAX_SUBJECT_LENGTH = 998;
 const MAX_BODY_LENGTH = 5 * 1024 * 1024;
 const MAX_CUSTOM_HEADERS = 20;
