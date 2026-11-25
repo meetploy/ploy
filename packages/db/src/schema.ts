@@ -4292,6 +4292,35 @@ export const emailRoute = snakeCase.table(
 	],
 );
 
+// Ploy Auth after-hook events, stored before the first delivery attempt so
+// neither a restart nor an unreachable deployment loses them. Deleted once
+// delivered; failed ones are kept for a week.
+export const authHookDelivery = snakeCase.table(
+	"auth_hook_delivery",
+	{
+		// The event id the hook receives as `event.id`.
+		id: cText().primaryKey(),
+		createdAt: timestamp().notNull().defaultNow(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		deploymentId: text().notNull(),
+		host: text().notNull(),
+		hook: text().notNull(),
+		event: jsonb().$type<object>().notNull(),
+		attempts: integer().notNull().default(0),
+		// Null once delivery has failed for good.
+		nextAttemptAt: timestamp(),
+		failedAt: timestamp(),
+		error: text(),
+	},
+	(table) => [
+		index("auth_hook_delivery_project_id_idx").on(table.projectId),
+		index("auth_hook_delivery_next_attempt_idx").on(table.nextAttemptAt),
+		index("auth_hook_delivery_failed_at_idx").on(table.failedAt),
+	],
+);
+
 // One row per received message and recipient. History table: keep reads
 // indexed.
 export const emailInbound = snakeCase.table(
