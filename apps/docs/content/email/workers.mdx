@@ -368,6 +368,38 @@ as spam or containing a virus, and email to addresses no project receives at,
 is not delivered. The **Email** page in the dashboard lists received emails
 from the last 30 days with their status.
 
+When the handler fails because a sending [limit](/email#limits) refused one of
+its emails, Ploy waits for the limit instead of using up these attempts:
+
+- `quota_exceeded`: the daily limit was reached, so delivery is tried again
+  shortly after the next 00:00 UTC reset.
+- `recipient_rate_limited`: the hourly per-address limit was reached, so
+  delivery is tried again about an hour later.
+
+Ploy waits like this up to three times per email, and only while the stored
+copy of the message is kept (14 days). While it waits, the email shows as
+**Delivering** with its next attempt, and neither you nor the sender is told
+that delivery failed. After that, a failure follows the normal retries above.
+The error code is read from the `EmailError` your handler throws, or from a
+refused `reply()` or `forward()` of the message, so rethrowing your own error
+still counts.
+
+### Retrying a failed email
+
+Organization owners and admins can deliver a failed email to the handler again
+with **Retry delivery** on the **Email** page, for example after fixing a bug
+or once a limit was raised:
+
+```bash
+ploy api email inbound list --org <org-id>
+ploy api email inbound retry <email-id> --org <org-id>
+```
+
+The email then goes through delivery again, including the automatic retries.
+Each email can be retried up to three times, and only within 14 days of being
+received: after that its stored copy has expired. A retry that fails again
+does not send its sender a second failure report.
+
 ### Delivery failures
 
 With the SES provider, Ploy queues a standard delivery-failure report when an

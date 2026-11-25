@@ -91,9 +91,17 @@ send from it.
 
 ## Limits
 
-Each project has a daily limit on the number of emails it can send. The current
-limit is shown on the **Email** page. If you need a higher limit, contact
-support and we can raise it.
+Each project has a daily limit on the number of emails it can send, and the
+organization has one across all its projects. The current limits are shown on
+the **Email** page. Both count recipients per UTC day and reset at 00:00 UTC.
+Past a limit, `send()`, `reply()` and `forward()` fail with `quota_exceeded`.
+Separately, one organization can send at most 10 emails per hour to the same
+address; more fail with `recipient_rate_limited`. If you need a higher limit,
+contact support and we can raise it.
+
+When a received email's [`email()` handler](/email/workers#delivery) fails
+because it hit one of these limits, for example while forwarding, Ploy delivers
+it again after the limit resets instead of failing it.
 
 ## Bounces and complaints
 

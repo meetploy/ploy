@@ -210,6 +210,65 @@ describe("email command", () => {
 		);
 	});
 
+	const failedInbound = {
+		id: "inb1",
+		createdAt: "2026-11-24T16:48:00.000Z",
+		projectId: "prj1",
+		projectName: "support",
+		recipient: "support@example.com",
+		from: "Jane <jane@example.org>",
+		subject: "Partnership",
+		status: "failed",
+		attempts: 4,
+		nextAttemptAt: null,
+		rejectReason: null,
+		error: "EmailError: The daily email limit has been reached.",
+		deliveredAt: null,
+		retryable: true,
+		manualRetriesRemaining: 3,
+	};
+
+	it("lists received email with its retry state", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok({ messages: [failedInbound] }));
+
+		await runEmail(["inbound", "list", "--org", "org1", "--project", "prj1"]);
+
+		expect(mockClient.GET).toHaveBeenCalledWith("/orgs/{orgId}/email/inbound", {
+			params: { path: { orgId: "org1" }, query: { projectId: "prj1" } },
+		});
+		const text = output.join("\n");
+		expect(text).toContain("inb1  failed");
+		expect(text).toContain(
+			"Error: EmailError: The daily email limit has been reached.",
+		);
+		expect(text).toContain("Retryable: yes (3 left)");
+	});
+
+	it("retries a failed received email", async () => {
+		mockClient.POST.mockResolvedValueOnce(
+			ok({
+				message: {
+					...failedInbound,
+					status: "received",
+					attempts: 0,
+					error: null,
+					retryable: false,
+					manualRetriesRemaining: 2,
+				},
+			}),
+		);
+
+		await runEmail(["inbound", "retry", "inb1", "--org", "org1"]);
+
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/inbound/{id}/retry",
+			{ params: { path: { orgId: "org1", id: "inb1" } } },
+		);
+		expect(output.join("\n")).toContain(
+			"Queued inb1 for delivery again (2 manual retries left).",
+		);
+	});
+
 	it("reports API errors with a hint", async () => {
 		mockClient.GET.mockResolvedValueOnce({
 			data: undefined,

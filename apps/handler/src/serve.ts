@@ -2119,7 +2119,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				if (isServiceUnavailableError(error)) {
 					return createServiceUnavailableResponse(error, request);
 				}
-				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
+				return new Response(JSON.stringify({ success: false, code: inbound.errorCode(error), error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});

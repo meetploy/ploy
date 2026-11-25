@@ -26,7 +26,10 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
-import { canManageOrganization } from "@meetploy/shared";
+import {
+	canManageOrganization,
+	EMAIL_INBOUND_MANUAL_RETRIES,
+} from "@meetploy/shared";
 import {
 	Alert,
 	AlertDescription,
@@ -689,6 +692,100 @@ function InboundStatusTag({ status }: { status: EmailInbound["status"] }) {
 	}
 }
 
+/** A received email's status, its error or next attempt, and the retry action. */
+function InboundStatus({
+	orgId,
+	message,
+	canManage,
+}: {
+	orgId: string;
+	message: EmailInbound;
+	canManage: boolean;
+}) {
+	return (
+		<div className="flex max-w-64 flex-col items-start gap-1">
+			<InboundStatusTag status={message.status} />
+			{(message.rejectReason ?? message.error) && (
+				<span className="text-xs text-muted-foreground">
+					{message.rejectReason ?? message.error}
+				</span>
+			)}
+			{message.status === "received" &&
+				message.error &&
+				message.nextAttemptAt && (
+					<span className="text-xs text-muted-foreground">
+						Next attempt {formatDateTime(message.nextAttemptAt)}
+					</span>
+				)}
+			{message.status === "failed" && (
+				<InboundRetryButton
+					orgId={orgId}
+					message={message}
+					canManage={canManage}
+				/>
+			)}
+		</div>
+	);
+}
+
+/** Delivers a failed received email to the project's email() handler again. */
+function InboundRetryButton({
+	orgId,
+	message,
+	canManage,
+}: {
+	orgId: string;
+	message: EmailInbound;
+	canManage: boolean;
+}) {
+	const api = useApi();
+	const queryClient = useQueryClient();
+	const mutation = api.useMutation(
+		"post",
+		"/orgs/{orgId}/email/inbound/{id}/retry",
+		{
+			onSuccess: async () => {
+				await queryClient.invalidateQueries({
+					queryKey: ["get", "/orgs/{orgId}/email/inbound"],
+				});
+				toast.success("Delivery will be retried shortly");
+			},
+		},
+	);
+	const unavailable = !canManage
+		? "Only owners and admins can retry delivery."
+		: message.retryable
+			? null
+			: message.manualRetriesRemaining === 0
+				? `Delivery has already been retried ${String(EMAIL_INBOUND_MANUAL_RETRIES)} times.`
+				: "The stored copy has expired, so it can't be delivered again.";
+	return (
+		<div className="flex flex-col items-start gap-1">
+			<Button
+				variant="outline"
+				size="sm"
+				disabled={unavailable !== null || mutation.isPending}
+				onClick={() => {
+					mutation.mutate({
+						params: { path: { orgId, id: message.id } },
+					});
+				}}
+			>
+				{mutation.isPending ? (
+					<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+				) : (
+					<RefreshCw className="mr-2 h-4 w-4" />
+				)}
+				{mutation.isPending ? "Retrying…" : "Retry delivery"}
+			</Button>
+			<span className="text-xs text-muted-foreground">
+				{unavailable ??
+					`${String(message.manualRetriesRemaining)} ${message.manualRetriesRemaining === 1 ? "retry" : "retries"} left`}
+			</span>
+		</div>
+	);
+}
+
 /** Where received email goes, and what arrived recently. */
 function ReceivingSection({
 	orgId,
@@ -698,6 +795,8 @@ function ReceivingSection({
 	projectId?: string;
 }) {
 	const api = useApi();
+	const { selectedOrganization } = useDashboardContext();
+	const canManage = canManageOrganization(selectedOrganization?.userRole);
 	const params = { path: { orgId }, query: { projectId } };
 	const routes = api.useQuery("get", "/orgs/{orgId}/email/routes", { params });
 	const inbound = api.useQuery("get", "/orgs/{orgId}/email/inbound", {
@@ -835,49 +934,68 @@ function ReceivingSection({
 							<Table>
 								<TableHeader>
 									<TableRow>
-										<TableHead>Received</TableHead>
+										<TableHead className="hidden sm:table-cell">
+											Received
+										</TableHead>
 										<TableHead>Message</TableHead>
-										<TableHead>Project</TableHead>
-										<TableHead>Status</TableHead>
+										<TableHead className="hidden sm:table-cell">
+											Project
+										</TableHead>
+										<TableHead className="hidden sm:table-cell">
+											Status
+										</TableHead>
 									</TableRow>
 								</TableHeader>
 								<TableBody>
-									{messages.map((message) => (
-										<TableRow key={message.id}>
-											<TableCell className="align-top whitespace-nowrap text-xs text-muted-foreground">
-												{formatDateTime(message.createdAt)}
-											</TableCell>
-											<TableCell className="align-top whitespace-normal">
-												<div className="text-sm">{message.subject || "—"}</div>
-												<div className="text-xs text-muted-foreground break-all">
-													{message.from} →{" "}
-													<span className="font-mono">{message.recipient}</span>
-												</div>
-											</TableCell>
-											<TableCell className="align-top text-sm">
-												{message.projectId ? (
-													<Link
-														href={`/dashboard/${orgId}/${message.projectId}/email`}
-														className="font-medium hover:underline underline-offset-4"
-													>
-														{message.projectName ?? "Project"}
-													</Link>
-												) : (
-													"—"
-												)}
-											</TableCell>
-											<TableCell className="align-top whitespace-normal">
-												<div className="flex max-w-64 flex-col items-start gap-1">
-													<InboundStatusTag status={message.status} />
-													{(message.rejectReason ?? message.error) && (
-														<span className="text-xs text-muted-foreground">
-															{message.rejectReason ?? message.error}
+									{messages.map((message) => {
+										const project = message.projectId ? (
+											<Link
+												href={`/dashboard/${orgId}/${message.projectId}/email`}
+												className="font-medium hover:underline underline-offset-4"
+											>
+												{message.projectName ?? "Project"}
+											</Link>
+										) : (
+											"—"
+										);
+										const status = (
+											<InboundStatus
+												orgId={orgId}
+												message={message}
+												canManage={canManage}
+											/>
+										);
+										return (
+											<TableRow key={message.id}>
+												<TableCell className="hidden align-top whitespace-nowrap text-xs text-muted-foreground sm:table-cell">
+													{formatDateTime(message.createdAt)}
+												</TableCell>
+												<TableCell className="align-top whitespace-normal">
+													<div className="text-sm">
+														{message.subject || "—"}
+													</div>
+													<div className="text-xs text-muted-foreground break-all">
+														{message.from} →{" "}
+														<span className="font-mono">
+															{message.recipient}
 														</span>
-													)}
-												</div>
-											</TableCell>
-										</TableRow>
-									))}
+													</div>
+													<div className="mt-3 space-y-3 sm:hidden">
+														<div className="text-xs text-muted-foreground">
+															{formatDateTime(message.createdAt)} · {project}
+														</div>
+														{status}
+													</div>
+												</TableCell>
+												<TableCell className="hidden align-top text-sm sm:table-cell">
+													{project}
+												</TableCell>
+												<TableCell className="hidden align-top whitespace-normal sm:table-cell">
+													{status}
+												</TableCell>
+											</TableRow>
+										);
+									})}
 								</TableBody>
 							</Table>
 						</div>

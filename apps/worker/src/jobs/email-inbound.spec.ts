@@ -23,7 +23,9 @@ import * as emailService from "@meetploy/email";
 import { groupErrorEvents } from "@meetploy/shared";
 
 import {
+	EMAIL_LIMIT_MAX_DEFERRALS,
 	EMAIL_RETRY_DELAYS_MS,
+	limitResumesAt,
 	processEmailInboundJob,
 } from "./email-inbound.js";
 
@@ -307,6 +309,142 @@ describe("email-inbound job", () => {
 			"delivery_failed",
 			expect.anything(),
 		);
+	});
+
+	test("waits for the daily limit to reset without using an attempt or notifying anyone", async () => {
+		const row = await seed();
+		handlerInternalFetch.mockImplementation(async () =>
+			Response.json(
+				{
+					success: false,
+					code: "quota_exceeded",
+					error: "EmailError: The daily email limit has been reached.",
+				},
+				{ status: 500 },
+			),
+		);
+
+		for (let deferral = 1; deferral <= EMAIL_LIMIT_MAX_DEFERRALS; deferral++) {
+			await processEmailInboundJob();
+			const current = await reload(row.id);
+			expect(current).toMatchObject({
+				status: EmailInboundStatus.RECEIVED,
+				attempts: 0,
+				limitDeferrals: deferral,
+				error: "EmailError: The daily email limit has been reached.",
+			});
+			const now = new Date();
+			const midnight = Date.UTC(
+				now.getUTCFullYear(),
+				now.getUTCMonth(),
+				now.getUTCDate() + 1,
+			);
+			expect(current!.nextAttemptAt!.getTime()).toBeGreaterThanOrEqual(
+				midnight + 60_000,
+			);
+			expect(current!.nextAttemptAt!.getTime()).toBeLessThanOrEqual(
+				midnight + 11 * 60_000,
+			);
+			expect(queueOwnerFailure).not.toHaveBeenCalled();
+			expect(queueSenderFailure).not.toHaveBeenCalled();
+			await db
+				.update(tables.emailInbound)
+				.set({ nextAttemptAt: new Date(Date.now() - 1000) })
+				.where(eq(tables.emailInbound.id, row.id));
+		}
+
+		await processEmailInboundJob();
+		const current = await reload(row.id);
+		expect(current).toMatchObject({
+			status: EmailInboundStatus.RECEIVED,
+			attempts: 1,
+			limitDeferrals: EMAIL_LIMIT_MAX_DEFERRALS,
+		});
+		expect(current!.nextAttemptAt!.getTime()).toBeLessThan(
+			Date.now() + EMAIL_RETRY_DELAYS_MS[0] + 1000,
+		);
+		expect(queueOwnerFailure).toHaveBeenCalledExactlyOnceWith(
+			row.id,
+			expect.anything(),
+		);
+		expect(queueSenderFailure).not.toHaveBeenCalled();
+
+		handlerInternalFetch.mockResolvedValue(Response.json({ success: true }));
+		await db
+			.update(tables.emailInbound)
+			.set({ nextAttemptAt: new Date(Date.now() - 1000) })
+			.where(eq(tables.emailInbound.id, row.id));
+		await processEmailInboundJob();
+		expect(await reload(row.id)).toMatchObject({
+			status: EmailInboundStatus.DELIVERED,
+			error: null,
+		});
+	});
+
+	test("waits an hour when the per-recipient limit refuses a forward", async () => {
+		const row = await seed();
+		handlerInternalFetch.mockResolvedValue(
+			Response.json(
+				{
+					success: false,
+					code: "recipient_rate_limited",
+					error: "EmailError: Too many emails to this address.",
+				},
+				{ status: 500 },
+			),
+		);
+		const before = Date.now();
+
+		await processEmailInboundJob();
+
+		const current = await reload(row.id);
+		expect(current).toMatchObject({
+			status: EmailInboundStatus.RECEIVED,
+			attempts: 0,
+			limitDeferrals: 1,
+		});
+		expect(current!.nextAttemptAt!.getTime()).toBeGreaterThanOrEqual(
+			before + 61 * 60_000,
+		);
+		expect(queueOwnerFailure).not.toHaveBeenCalled();
+		expect(queueSenderFailure).not.toHaveBeenCalled();
+	});
+
+	test("retries a limit refusal normally when the stored copy expires before the reset", async () => {
+		const row = await seed({
+			createdAt: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000 + 60_000),
+		});
+		handlerInternalFetch.mockResolvedValue(
+			Response.json(
+				{ success: false, code: "quota_exceeded", error: "limit" },
+				{ status: 500 },
+			),
+		);
+
+		await processEmailInboundJob();
+
+		expect(await reload(row.id)).toMatchObject({
+			status: EmailInboundStatus.RECEIVED,
+			attempts: 1,
+			limitDeferrals: 0,
+			error: "limit",
+		});
+		expect(queueOwnerFailure).toHaveBeenCalledTimes(1);
+	});
+
+	test("resumes a daily-limit wait just after the next UTC midnight", () => {
+		const now = new Date("2026-11-24T23:59:00.000Z");
+		for (let run = 0; run < 20; run++) {
+			const resumeAt = limitResumesAt("quota_exceeded", now)!.getTime();
+			expect(resumeAt).toBeGreaterThanOrEqual(
+				Date.parse("2026-11-25T00:01:00.000Z"),
+			);
+			expect(resumeAt).toBeLessThanOrEqual(
+				Date.parse("2026-11-25T00:11:00.000Z"),
+			);
+		}
+		expect(limitResumesAt("send_failed", now)).toBeNull();
+		expect(limitResumesAt(undefined, now)).toBeNull();
 	});
 
 	test("drops messages that are too large", async () => {
