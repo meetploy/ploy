@@ -157,6 +157,25 @@ function brokerIdParam(c: Context) {
 	}
 	return brokerId;
 }
+const consentTicket = z.string().min(40).max(100);
+const consentForm = z
+	.object({
+		ticket: consentTicket,
+		repositoryId: brokerId,
+		confirmation: z.literal("ALLOW"),
+	})
+	.strict();
+function parseConsentInput<T extends z.ZodType>(
+	schema: T,
+	input: unknown,
+	message: string,
+): z.infer<T> {
+	const parsed = schema.safeParse(input);
+	if (!parsed.success) {
+		throw new HTTPException(400, { message });
+	}
+	return parsed.data;
+}
 export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 	const publicRoutes = new OpenAPIHono<ServerTypes>();
 	const managementRoutes = new OpenAPIHono<ServerTypes>();
@@ -468,7 +487,11 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 				401,
 			);
 		}
-		const ticket = z.string().min(40).max(100).parse(c.req.query("ticket"));
+		const ticket = parseConsentInput(
+			consentTicket,
+			c.req.query("ticket"),
+			"Consent link is missing or has an invalid ticket; request a new consent link",
+		);
 		const { b, g } = await pendingConsent(
 			c.req.param("consentId"),
 			ticket,
@@ -548,14 +571,11 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 		if (!user) {
 			throw new HTTPException(401, { message: "Ploy browser login required" });
 		}
-		const form = z
-			.object({
-				ticket: z.string().min(40).max(100),
-				repositoryId: brokerId,
-				confirmation: z.literal("ALLOW"),
-			})
-			.strict()
-			.parse(await c.req.parseBody());
+		const form = parseConsentInput(
+			consentForm,
+			await c.req.parseBody(),
+			"Invalid consent form; reopen the consent link and try again",
+		);
 		const { b } = await pendingConsent(
 			c.req.param("consentId"),
 			form.ticket,

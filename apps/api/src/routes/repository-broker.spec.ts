@@ -252,6 +252,28 @@ describe("repository broker HTTP authority", () => {
 			"repo",
 		);
 	});
+	it("rejects consent links and forms without a valid ticket as bad requests", async () => {
+		const { publicRoutes } = fixture();
+		for (const path of ["/consent/consent", "/consent/consent?ticket=short"]) {
+			const page = await publicRoutes.request(path);
+			expect(page.status).toBe(400);
+			expect(await page.text()).toContain("invalid ticket");
+		}
+		const form = await publicRoutes.request("/consent/consent", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+				Origin: f.b.issuer,
+			},
+			body: new URLSearchParams({
+				repositoryId: "repo",
+				confirmation: "ALLOW",
+			}),
+		});
+		expect(form.status).toBe(400);
+		expect(f.pending).not.toHaveBeenCalled();
+		expect(f.approve).not.toHaveBeenCalled();
+	});
 	it("escapes repository labels and pins browser content security policy", async () => {
 		const { publicRoutes } = fixture();
 		const r = await publicRoutes.request(
