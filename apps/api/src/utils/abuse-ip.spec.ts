@@ -83,15 +83,13 @@ describe("isAbusiveReport", () => {
 
 describe("checkIpAbuse", () => {
 	test("caches addresses AbuseIPDB has nothing on", async () => {
-		const fetchSpy = vi
-			.spyOn(globalThis, "fetch")
-			.mockResolvedValue(
-				abuseIpdbResponse({
-					ipAddress: publicIp,
-					abuseConfidenceScore: 0,
-					isWhitelisted: true,
-				}),
-			);
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			abuseIpdbResponse({
+				ipAddress: publicIp,
+				abuseConfidenceScore: 0,
+				isWhitelisted: true,
+			}),
+		);
 
 		expect(await checkIpAbuse(publicIp)).toBe(null);
 		expect(await checkIpAbuse(publicIp)).toBe(null);
