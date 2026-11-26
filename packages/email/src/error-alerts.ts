@@ -8,12 +8,16 @@ import { emailProvider } from "@/providers/index.js";
 
 import { db, EmailPurpose, sql, tables } from "@meetploy/db";
 import {
+	ERROR_ALERT_SOURCE_LABELS,
 	errorAlertDay,
 	errorAlertMessageText,
 	MAX_ERROR_ALERT_RECIPIENTS,
 } from "@meetploy/shared";
 
-import type { EmailAlertChannelConfig } from "@meetploy/shared";
+import type {
+	EmailAlertChannelConfig,
+	ErrorAlertSource,
+} from "@meetploy/shared";
 
 /** Issues listed one by one in a digest; the rest are counted. */
 export const ERROR_ALERT_DIGEST_ISSUES = 10;
@@ -117,6 +121,8 @@ export interface ErrorAlertDigestIssue {
 	culprit: string | null;
 	path: string | null;
 	firstSeenAt: Date;
+	/** The app's own code when omitted. */
+	source?: ErrorAlertSource;
 }
 
 export interface ErrorAlertDigest {
@@ -187,6 +193,9 @@ export function composeErrorAlertEmail(digest: ErrorAlertDigest): {
 		}
 		if (issue.path) {
 			lines.push(`  path ${truncate(issue.path, 160)}`);
+		}
+		if (issue.source && issue.source !== "worker") {
+			lines.push(`  source ${ERROR_ALERT_SOURCE_LABELS[issue.source]}`);
 		}
 		lines.push(`  first seen ${issue.firstSeenAt.toISOString()}`);
 		lines.push("");

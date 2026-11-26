@@ -22,7 +22,11 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { jobConcurrencySql, usageHeldSql } from "./admission.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
-import { recordWorkflowOutcome } from "./operation-outcomes.js";
+import {
+	recordWorkflowFailures,
+	recordWorkflowOutcome,
+	workflowFailureColumns,
+} from "./operation-outcomes.js";
 import { measureBrokerPoll } from "./poll-metrics.js";
 import { extractStepOutput } from "./routes/workflow.js";
 
@@ -369,10 +373,12 @@ async function runWorkflowInvocation(
 					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 				),
 			)
-			.returning({ id: tables.workflowExecution.id });
-		for (let i = 0; i < failed.length; i++) {
-			recordPlatformOperation("workflow", "failure");
-		}
+			.returning(workflowFailureColumns());
+		// The broker's own stack means nothing to the project.
+		await recordWorkflowFailures(
+			failed,
+			error instanceof Error ? error.message : String(error),
+		);
 	} finally {
 		inFlightExecutions.delete(execution.id);
 	}
@@ -555,10 +561,11 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 					inArray(tables.workflowExecution.status, STARTED_STATUSES),
 				),
 			)
-			.returning({ id: tables.workflowExecution.id });
-		for (let i = 0; i < failed.length; i++) {
-			recordPlatformOperation("workflow", "failure");
-		}
+			.returning(workflowFailureColumns());
+		await recordWorkflowFailures(
+			failed,
+			`Workflow exceeded timeout of ${execution.timeoutS}s`,
+		);
 	}
 }
 
@@ -637,10 +644,11 @@ async function enforceStepTimeouts(): Promise<void> {
 					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 				),
 			)
-			.returning({ id: tables.workflowExecution.id });
-		for (let i = 0; i < failed.length; i++) {
-			recordPlatformOperation("workflow", "failure");
-		}
+			.returning(workflowFailureColumns());
+		await recordWorkflowFailures(
+			failed,
+			`Step '${step.stepName}' exceeded timeout of ${step.stepTimeoutS}s`,
+		);
 	}
 }
 

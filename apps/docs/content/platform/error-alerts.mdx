@@ -1,6 +1,6 @@
 ---
 title: Error Alerts
-description: Get an email the first time your project throws a new error
+description: Get an email the first time your project hits a new error, in requests, cron jobs, workflows, queues, inbound email, auth hooks or deploys
 icon: BellRing
 ---
 
@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Error Alerts
 
-Error alerts email you the first time your project throws an error it has not thrown before, so a bug introduced by a deploy reaches you without watching the logs. Each error is reported once: the same error recurring a thousand times sends nothing more.
+Error alerts email you the first time your project hits an error it has not hit before, so a bug introduced by a deploy, a cron job that stopped working or a failing queue consumer reaches you without watching the logs. Each error is reported once: the same error recurring a thousand times sends nothing more.
 
 <Callout type="info">
 	Error alerts are in **beta**. They are off by default for every project and
@@ -21,11 +21,27 @@ Error alerts email you the first time your project throws an error it has not th
 	darkSrc="/guides/error-alerts/overview-dark.png"
 />
 
+## What is covered
+
+| Source            | Alerts when                                                                                                                                 | Grouped by              | Path                      |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------- |
+| **Worker errors** | Your code throws an uncaught exception or calls `console.error`                                                                             | Error type and stack    | The request path          |
+| **Cron jobs**     | A scheduled run throws, answers with an error, or the deployment exports no `scheduled` handler                                             | Cron name and error     | `/_ploy/cron/<name>`      |
+| **Workflows**     | A workflow run fails or times out                                                                                                           | Workflow name and error | `/_ploy/workflow/<name>`  |
+| **Queues**        | A message is dead-lettered after its last delivery attempt                                                                                  | Queue name and error    | `/_ploy/queue/<name>`     |
+| **Inbound email** | Your `email` handler fails to process a received email                                                                                      | Error                   | `/_ploy/email/trigger`    |
+| **Auth hooks**    | A before hook (`beforeSignUp`, `beforeSignIn`) or after hook (`afterSignUp`, `afterEmailVerified`, …) throws, times out or can't be reached | Hook name and error     | `/_ploy/auth-hook/<hook>` |
+| **Deploys**       | A deploy of the production branch fails or times out                                                                                        | Error                   | `/_ploy/deploy/<branch>`  |
+
+Failures outside a request are written to the project's logs as errors, with a type that names the source: `CronExecutionError`, `WorkflowExecutionError`, `QueueDeadLetterError`, `EmailDeliveryError`, `AuthHookError` and `DeploymentError`. So they also show on the **Logs** and **Issues** tabs, and ignore rules match them like any other error. Failed deploys of other branches are previews and never alert; their build logs show what went wrong. These logs are not billed.
+
+Queue messages alert only once they are dead-lettered, not on each retry. After hooks are retried for about two days, and each failed attempt is logged, so a broken hook alerts on its first failure.
+
 ## How errors are detected
 
 Alerts build on the **Issues** tab of the project's **Errors** page, which groups errors by where they came from: the error type plus the top frames of your own code in the stack trace, or the message with ids and numbers masked when there is no stack. An error is _new_ when no earlier error of the project had the same group.
 
-- Uncaught exceptions and `console.error` calls in any deployment of the project count.
+- Uncaught exceptions and `console.error` calls in any deployment of the project count, as do the failures listed under [What is covered](#what-is-covered).
 - Errors the project threw in the 24 hours before you turn alerts on are recorded as known and never reported. Turning alerts off and on again records the errors of that moment as known again.
 - Alerts are checked about once a minute from stored logs, never while your requests run, so they add no latency to your project.
 - A new error waits up to two minutes for others before its email is sent, so a deploy that breaks several things sends one email listing all of them (the first ten in full, the rest counted).
@@ -59,17 +75,17 @@ The limit resets at 00:00 UTC.
 
 An ignore rule suppresses alerts for errors whose field contains the pattern. Matching ignores case; `*` matches any text and `?` a single character. Patterns are at most 200 characters and are not regular expressions.
 
-| Field            | Matched against                                                       |
-| ---------------- | --------------------------------------------------------------------- |
-| **Message**      | The error type and message, e.g. `TypeError: Failed to fetch`         |
-| **Stack trace**  | The stack frames, one per line, e.g. `at handler (src/index.ts:10:5)` |
-| **Request path** | The path of the request that threw, e.g. `/api/health`                |
+| Field           | Matched against                                                                                       |
+| --------------- | ----------------------------------------------------------------------------------------------------- |
+| **Message**     | The error type and message, e.g. `TypeError: Failed to fetch`                                         |
+| **Stack trace** | The stack frames, one per line, e.g. `at handler (src/index.ts:10:5)`                                 |
+| **Path**        | The path of the request that threw, e.g. `/api/health`, or the source's path, e.g. `/_ploy/cron/SYNC` |
 
-For example, `ResizeObserver loop*` on **Message** ignores a common browser noise error, and `/health*` on **Request path** ignores errors from health checks. Ignored errors are still listed under **Detected errors**, marked **Ignored**. A rule applies to errors detected after it is saved.
+For example, `ResizeObserver loop*` on **Message** ignores a common browser noise error, `/health*` on **Path** ignores errors from health checks, and `/_ploy/cron/SYNC` on **Path** ignores a cron job you expect to fail. Ignored errors are still listed under **Detected errors**, marked **Ignored**. A rule applies to errors detected after it is saved.
 
 ## Detected errors
 
-The **Detected errors** list shows every new error found since alerts were turned on, newest first, with what happened to its alert:
+The **Detected errors** list shows every new error found since alerts were turned on, newest first, with its source and what happened to its alert:
 
 | Status                  | Meaning                                                              |
 | ----------------------- | -------------------------------------------------------------------- |
@@ -99,6 +115,9 @@ ploy api project error-alerts set <projectId> --recipient <userId> --recipient <
 # Send a test alert, and list detected errors
 ploy api project error-alerts test <projectId>
 ploy api project error-alerts history <projectId>
+
+# Only the failed cron runs
+ploy api project error-alerts history <projectId> --source cron
 ```
 
-`--ignore` adds a rule (`message`, `stack` or `path`, a colon, then the pattern) and can be repeated; `--clear-ignore` removes the existing rules first, and `--owner-recipients` goes back to emailing the owners.
+`--ignore` adds a rule (`message`, `stack` or `path`, a colon, then the pattern) and can be repeated; `--clear-ignore` removes the existing rules first, and `--owner-recipients` goes back to emailing the owners. `--source` takes `worker`, `cron`, `workflow`, `queue`, `email`, `auth` or `deploy`.

@@ -10,8 +10,16 @@ import {
 	vi,
 } from "vitest";
 
-import { db, eq, LiveLogLevel, OrganizationRole, tables } from "@meetploy/db";
+import {
+	db,
+	DeploymentStatus,
+	eq,
+	LiveLogLevel,
+	OrganizationRole,
+	tables,
+} from "@meetploy/db";
 import { setEmailProvider } from "@meetploy/email";
+import { recordProjectFailure } from "@meetploy/tools";
 
 import {
 	ERROR_ALERT_BATCH_WINDOW_MS,
@@ -353,5 +361,134 @@ describe("error alerts job", () => {
 		]);
 		expect(sentTexts(fixture)).toHaveLength(1);
 		expect(await usageOf(fixture)).toBe(1);
+	});
+});
+
+describe("error alerts for work outside requests", () => {
+	async function cronFailure(fixture: Fixture, binding: string, error: string) {
+		await recordProjectFailure({
+			projectId: fixture.projectId,
+			source: "cron",
+			type: "CronExecutionError",
+			subject: binding,
+			summary: `Cron ${binding} failed`,
+			error,
+			requestUrl: `/_ploy/cron/${binding}`,
+		});
+	}
+
+	async function issuesOf(fixture: Fixture) {
+		return await db.query.projectErrorIssue.findMany({
+			where: { projectId: fixture.projectId },
+			orderBy: { value: "asc" },
+		});
+	}
+
+	test("groups failed cron runs by binding and error, once each", async () => {
+		const fixture = await setup();
+		const missing =
+			"No scheduled handler found in this deployment. Export a scheduled(event, env, ctx) handler to process cron triggers.";
+		await cronFailure(fixture, "NIGHTLY_REPORT", missing);
+		await cronFailure(fixture, "NIGHTLY_REPORT", missing);
+		await cronFailure(fixture, "CLEANUP", missing);
+		await detectAndDeliver(new Date());
+
+		const issues = await issuesOf(fixture);
+		expect(
+			issues.map((issue) => [issue.source, issue.type, issue.path]),
+		).toEqual([
+			["cron", "CronExecutionError", "/_ploy/cron/CLEANUP"],
+			["cron", "CronExecutionError", "/_ploy/cron/NIGHTLY_REPORT"],
+		]);
+		expect(issues[1]?.value).toBe(`Cron NIGHTLY_REPORT failed: ${missing}`);
+		const [email] = sentTexts(fixture);
+		expect(email?.text).toContain("Cron NIGHTLY_REPORT failed");
+		expect(email?.text).toContain("source Cron jobs");
+
+		await cronFailure(fixture, "NIGHTLY_REPORT", missing);
+		await detectAndDeliver(new Date(Date.now() + 5 * MINUTE));
+		expect(await issuesOf(fixture)).toHaveLength(2);
+		expect(sentTexts(fixture)).toHaveLength(1);
+	});
+
+	test("never bills a failure Ploy logged", async () => {
+		const fixture = await setup();
+		await cronFailure(fixture, "NIGHTLY_REPORT", "boom");
+		const [row] = await db.query.liveLog.findMany({
+			where: { deploymentId: fixture.deploymentId },
+		});
+		expect(row?.billedAt).not.toBeNull();
+		expect(row?.metadata).toMatchObject({
+			source: "cron",
+			issueKey: "cron:NIGHTLY_REPORT",
+		});
+	});
+
+	test("alerts on an inbound email the worker failed to handle", async () => {
+		const fixture = await setup();
+		// The row email-inbound's recordInboundFailure writes.
+		await db.insert(tables.liveLog).values({
+			deploymentId: fixture.deploymentId,
+			requestUrl: "/_ploy/email/trigger",
+			level: LiveLogLevel.ERROR,
+			message: {
+				message: "EmailDeliveryError: Handler returned 500: TypeError: boom",
+			},
+			metadata: { source: "email", projectId: fixture.projectId },
+			traceId: "inbound-1",
+		});
+		await detectAndDeliver(new Date());
+
+		const [issue] = await issuesOf(fixture);
+		expect(issue?.source).toBe("email");
+		expect(issue?.type).toBe("EmailDeliveryError");
+		expect(sentTexts(fixture)).toHaveLength(1);
+	});
+
+	test("alerts on a failed deploy, but not a successful one", async () => {
+		const fixture = await setup();
+		const now = new Date();
+		const deployment = (
+			status: DeploymentStatus,
+			errorMessage: string | null,
+		) => ({
+			projectId: fixture.projectId,
+			commitSha: randomBytes(20).toString("hex"),
+			url: `${randomBytes(6).toString("hex")}.example.test`,
+			branch: "main",
+			status,
+			errorMessage,
+			completedAt: now,
+		});
+		await db
+			.insert(tables.deployment)
+			.values([
+				deployment(
+					DeploymentStatus.FAILURE,
+					"Failed to bundle Ploy handlers from src/handlers.ts, which this deployment needs because ploy.yaml declares cron",
+				),
+				deployment(DeploymentStatus.SUCCESS, null),
+			]);
+		await detectAndDeliver(now);
+
+		const issues = await issuesOf(fixture);
+		expect(issues.map((issue) => [issue.source, issue.type])).toEqual([
+			["deploy", "DeploymentError"],
+		]);
+		expect(issues[0]?.value).toContain(
+			"Deploy of main failed: Failed to bundle Ploy handlers",
+		);
+		expect(sentTexts(fixture)).toHaveLength(1);
+	});
+
+	test("ignore rules apply to failures Ploy logged", async () => {
+		const fixture = await setup({
+			ignoreRules: [{ field: "path", pattern: "/_ploy/cron/NOISY" }],
+		});
+		await cronFailure(fixture, "NOISY", "boom");
+		await detectAndDeliver(new Date());
+		const [issue] = await issuesOf(fixture);
+		expect(issue?.ignoredBy).toBe("/_ploy/cron/NOISY");
+		expect(sentTexts(fixture)).toHaveLength(0);
 	});
 });

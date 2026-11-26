@@ -40,6 +40,7 @@ import type {
 	EmailAlertChannelConfig,
 	ErrorAlertChannelType,
 	ErrorAlertIgnoreRule,
+	ErrorAlertSource,
 	ErrorAlertStatus,
 	ErrorMechanism,
 	RequestAttribution,
@@ -4562,6 +4563,9 @@ export const projectErrorIssue = snakeCase.table(
 		context: text(),
 		culprit: text(),
 		mechanism: text().$type<ErrorMechanism>().notNull(),
+		// What raised it: the app's code (`worker`) or a failure Ploy logged
+		// for a cron run, workflow, queue message, email, auth hook or deploy.
+		source: text().$type<ErrorAlertSource>().notNull().default("worker"),
 		path: text(),
 		stack: text(),
 		deploymentId: cText(),

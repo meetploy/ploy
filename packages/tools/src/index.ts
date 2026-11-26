@@ -11,6 +11,7 @@ export * from "./package-manager.js";
 export * from "./ploy-config.js";
 export * from "./ploy-config-extends.js";
 export * from "./polling.js";
+export * from "./project-failure-log.js";
 export * from "./ploy-workspace.js";
 export * from "./worker-wrapper.js";
 export * from "./xxhash64.js";

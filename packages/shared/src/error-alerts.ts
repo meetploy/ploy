@@ -33,6 +33,41 @@ export interface ErrorAlertIgnoreRule {
 	pattern: string;
 }
 
+/**
+ * What raised an alerted issue: the app's own code while serving a request,
+ * or a failure Ploy records for work that runs outside one. Each non-worker
+ * source is an error-level log with `metadata.source` set to its name.
+ */
+export const ERROR_ALERT_SOURCES = [
+	"worker",
+	"cron",
+	"workflow",
+	"queue",
+	"email",
+	"auth",
+	"deploy",
+] as const;
+export type ErrorAlertSource = (typeof ERROR_ALERT_SOURCES)[number];
+
+export const ERROR_ALERT_SOURCE_LABELS: Record<ErrorAlertSource, string> = {
+	worker: "Worker errors",
+	cron: "Cron jobs",
+	workflow: "Workflows",
+	queue: "Queues",
+	email: "Inbound email",
+	auth: "Auth hooks",
+	deploy: "Deploys",
+};
+
+/** The source of an issue from its logs' `metadata.source`. */
+export function errorAlertSource(source: string | null): ErrorAlertSource {
+	return isErrorAlertSource(source) ? source : "worker";
+}
+
+function isErrorAlertSource(value: string | null): value is ErrorAlertSource {
+	return (ERROR_ALERT_SOURCES as readonly (string | null)[]).includes(value);
+}
+
 export type ErrorAlertStatus =
 	| "pending"
 	| "sending"

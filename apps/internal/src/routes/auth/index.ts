@@ -19,6 +19,7 @@ import { logger } from "@meetploy/logger";
 import {
 	deploymentAuthHookCall,
 	projectCookieDomainError,
+	recordAuthHookFailure,
 	sendAuthAfterHook,
 	type AuthHookTarget,
 } from "@meetploy/tools";
@@ -213,6 +214,9 @@ export function deploymentAuthHooks(target: AuthHookTarget): AuthHooksRuntime {
 				hook: error.hook,
 				attempt,
 				error: error.message,
+			});
+			void recordAuthHookFailure(target, error.hook, error.message, {
+				attempt,
 			});
 		},
 	});
