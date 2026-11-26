@@ -256,6 +256,143 @@ export async function findPloyHandlersFile(
 	return null;
 }
 
+const HANDLER_EXPORT_PATTERNS = [
+	/(?:^|[\s,{])(?:async\s+)?(?:scheduled|email|message)\s*\(/m,
+	/(?:^|[\s,{])(?:scheduled|email|message)\s*:\s*(?:async\b|function\b|\()/m,
+	/(?:^|[\s,{])(?:workflows|auth)\s*:\s*\{/m,
+];
+
+const MAX_HANDLERS_FAILURE_CHARS = 4000;
+
+function hasEntries(record: Record<string, unknown> | undefined): boolean {
+	return record !== undefined && Object.keys(record).length > 0;
+}
+
+/**
+ * Why the deployment cannot work without its handlers bundle, or null when
+ * the handlers file may be unrelated to Ploy. Cron, workflow, queue, timer
+ * and inbound email deliveries reach a Next.js app only through handlers.js,
+ * so a failed bundle there would ship a deployment that silently drops them.
+ */
+export function ployHandlersRequirement(
+	ployConfig: PloyConfig | null | undefined,
+	source: string,
+): string | null {
+	const declared = [
+		hasEntries(ployConfig?.cron) ? "cron" : null,
+		hasEntries(ployConfig?.workflow) ? "workflow" : null,
+		hasEntries(ployConfig?.queue) ? "queue" : null,
+		hasEntries(ployConfig?.timer) ? "timer" : null,
+		ployConfig?.email?.receive?.length || ployConfig?.email?.inbox
+			? "email receive"
+			: null,
+	].filter((name): name is string => name !== null);
+	if (declared.length > 0) {
+		return `ploy.yaml declares ${declared.join(", ")}`;
+	}
+	if (HANDLER_EXPORT_PATTERNS.some((pattern) => pattern.test(source))) {
+		return "it exports Ploy handlers (scheduled, email, message, workflows or auth)";
+	}
+	return null;
+}
+
+interface BundlePloyHandlersOptions {
+	workingDir: string;
+	outputDir: string;
+	handlersFile: string;
+	packageManager: PackageManagerConfig;
+	environmentVariables?: Record<string, string>;
+	deploymentId?: string;
+	ployConfig?: PloyConfig | null;
+}
+
+/**
+ * Bundles the Ploy handlers file as handlers.js. A failure fails the build
+ * when the deployment needs the handlers, and only warns otherwise.
+ */
+async function bundlePloyHandlers({
+	workingDir,
+	outputDir,
+	handlersFile,
+	packageManager,
+	environmentVariables,
+	deploymentId,
+	ployConfig,
+}: BundlePloyHandlersOptions): Promise<boolean> {
+	logger.info("Found Ploy handlers file", { handlersFile });
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			`Found Ploy handlers file: ${handlersFile}`,
+		);
+	}
+
+	const handlersEntryPoint = join(workingDir, handlersFile);
+	const requirement = ployHandlersRequirement(
+		ployConfig,
+		await readFile(handlersEntryPoint, "utf-8"),
+	);
+	const esbuildCommand = getRunCommand(
+		packageManager.name as PackageManagerName,
+		`esbuild ${handlersEntryPoint} --bundle --format=esm --platform=neutral --main-fields=module,main --target=es2022 --outfile=${join(outputDir, "handlers.js")} --external:cloudflare:* --external:node:*`,
+	);
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			"Bundling Ploy handlers...",
+		);
+	}
+
+	const startTime = Date.now();
+	let failure: string;
+	try {
+		const result = await execStream(esbuildCommand, {
+			cwd: workingDir,
+			env: {
+				...(environmentVariables ?? {}),
+				NODE_ENV: "production",
+			},
+			deploymentId,
+			command: esbuildCommand,
+		});
+		if (result.exitCode === 0) {
+			const duration = Date.now() - startTime;
+			logger.info("Ploy handlers bundled successfully", { duration });
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Ploy handlers bundled in ${String(duration)}ms`,
+				);
+			}
+			return true;
+		}
+		failure = String(result.stderr);
+	} catch (error) {
+		failure = error instanceof Error ? error.message : String(error);
+	}
+	failure = failure.trim().slice(-MAX_HANDLERS_FAILURE_CHARS);
+
+	if (requirement) {
+		throw new Error(
+			`Failed to bundle Ploy handlers from ${handlersFile}, which this deployment needs because ${requirement}. Deploying without them would drop its cron, queue, workflow, email and auth hook deliveries.\n${failure}`,
+		);
+	}
+
+	logger.warn("Failed to bundle Ploy handlers", { error: failure });
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			BuildLogLevel.WARNING,
+			`Failed to bundle Ploy handlers from ${handlersFile}; this deployment has no Ploy handlers: ${failure}`,
+		);
+	}
+	return false;
+}
+
 export interface BuildNextJsOptions {
 	workingDir: string;
 	buildCommandDir: string;
@@ -842,90 +979,18 @@ export async function buildNextJsProject(
 		);
 	}
 
-	// Check for and bundle Ploy handlers file (queue/workflow handlers)
-	let hasHandlers = false;
 	const handlersFile = await findPloyHandlersFile(workingDir);
-
-	if (handlersFile) {
-		logger.info("Found Ploy handlers file", { handlersFile });
-
-		if (deploymentId) {
-			await addLogEntry(
+	const hasHandlers = handlersFile
+		? await bundlePloyHandlers({
+				workingDir,
+				outputDir,
+				handlersFile,
+				packageManager,
+				environmentVariables,
 				deploymentId,
-				BuildLogLevel.INFO,
-				`Found Ploy handlers file: ${handlersFile}`,
-			);
-		}
-
-		try {
-			// Bundle handlers using esbuild via a simple shell command
-			// We use the same esbuild that wrangler uses
-			const handlersEntryPoint = join(workingDir, handlersFile);
-			const handlersOutputPath = join(outputDir, "handlers.js");
-
-			const esbuildCommand = getRunCommand(
-				packageManager.name as PackageManagerName,
-				`esbuild ${handlersEntryPoint} --bundle --format=esm --platform=neutral --main-fields=module,main --target=es2022 --outfile=${handlersOutputPath} --external:cloudflare:* --external:node:*`,
-			);
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					BuildLogLevel.INFO,
-					"Bundling Ploy handlers...",
-				);
-			}
-
-			const handlersStartTime = Date.now();
-			const handlersResult = await execStream(esbuildCommand, {
-				cwd: workingDir,
-				env: {
-					...(environmentVariables ?? {}),
-					NODE_ENV: "production",
-				},
-				deploymentId,
-				command: esbuildCommand,
-			});
-
-			if (handlersResult.exitCode !== 0) {
-				logger.warn("Failed to bundle Ploy handlers", {
-					stderr: handlersResult.stderr,
-				});
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						BuildLogLevel.WARNING,
-						`Failed to bundle Ploy handlers: ${String(handlersResult.stderr)}`,
-					);
-				}
-			} else {
-				hasHandlers = true;
-				const handlersDuration = Date.now() - handlersStartTime;
-				logger.info("Ploy handlers bundled successfully", {
-					duration: handlersDuration,
-				});
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						BuildLogLevel.INFO,
-						`Ploy handlers bundled in ${String(handlersDuration)}ms`,
-					);
-				}
-			}
-		} catch (error) {
-			logger.warn("Error bundling Ploy handlers", {
-				error: error instanceof Error ? error.message : String(error),
-			});
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					BuildLogLevel.WARNING,
-					`Error bundling Ploy handlers: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
-		}
-	}
+				ployConfig: options.ployConfig,
+			})
+		: false;
 
 	const assetConfig = await writeFrameworkAssetManifest(
 		outputDir,
