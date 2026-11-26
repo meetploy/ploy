@@ -9,6 +9,53 @@ import {
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { recordProjectFailure } from "@meetploy/tools";
 
+/** The columns a failed execution is logged with. */
+export function workflowFailureColumns() {
+	return {
+		id: tables.workflowExecution.id,
+		workflowId: tables.workflowExecution.workflowId,
+		workflowName: tables.workflowExecution.workflowName,
+		sourceProjectId: tables.workflowExecution.sourceProjectId,
+		traceId: tables.workflowExecution.traceId,
+	};
+}
+
+/**
+ * Counts executions this caller moved to FAILED and logs each for its
+ * project, where error alerts pick it up.
+ */
+export async function recordWorkflowFailures(
+	executions: {
+		id: string;
+		workflowId: string;
+		workflowName: string;
+		sourceProjectId: string | null;
+		traceId: string | null;
+	}[],
+	error: string,
+): Promise<void> {
+	for (const execution of executions) {
+		recordPlatformOperation("workflow", "failure");
+		if (!execution.sourceProjectId) {
+			continue;
+		}
+		await recordProjectFailure({
+			projectId: execution.sourceProjectId,
+			source: "workflow",
+			type: "WorkflowExecutionError",
+			subject: execution.workflowName,
+			summary: `Workflow ${execution.workflowName} failed`,
+			error,
+			requestUrl: `/_ploy/workflow/${encodeURIComponent(execution.workflowName)}`,
+			traceId: execution.traceId ?? execution.id,
+			metadata: {
+				workflowId: execution.workflowId,
+				workflowExecutionId: execution.id,
+			},
+		});
+	}
+}
+
 /** Only the caller that wins a nonterminal transition records its outcome. */
 export async function recordWorkflowOutcome(
 	id: string,
@@ -34,31 +81,13 @@ export async function recordWorkflowOutcome(
 				]),
 			),
 		)
-		.returning({
-			id: tables.workflowExecution.id,
-			workflowId: tables.workflowExecution.workflowId,
-			workflowName: tables.workflowExecution.workflowName,
-			sourceProjectId: tables.workflowExecution.sourceProjectId,
-			traceId: tables.workflowExecution.traceId,
-		});
-	for (const execution of changed) {
+		.returning(workflowFailureColumns());
+	if (outcome === "failure") {
+		await recordWorkflowFailures(changed, values.errorMessage ?? "");
+		return;
+	}
+	for (let i = 0; i < changed.length; i++) {
 		recordPlatformOperation("workflow", outcome);
-		if (outcome === "failure" && execution.sourceProjectId) {
-			await recordProjectFailure({
-				projectId: execution.sourceProjectId,
-				source: "workflow",
-				type: "WorkflowExecutionError",
-				subject: execution.workflowName,
-				summary: `Workflow ${execution.workflowName} failed`,
-				error: values.errorMessage ?? "",
-				requestUrl: `/_ploy/workflow/${encodeURIComponent(execution.workflowName)}`,
-				traceId: execution.traceId ?? execution.id,
-				metadata: {
-					workflowId: execution.workflowId,
-					workflowExecutionId: execution.id,
-				},
-			});
-		}
 	}
 }
 

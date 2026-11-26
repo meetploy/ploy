@@ -264,6 +264,32 @@ function registerOperationMetricsTests() {
 			["workflow", "failure"],
 		]);
 	});
+	test("a workflow handler failure is logged without the broker's stack", async () => {
+		mocks.returning.mockResolvedValue([
+			{
+				id: "operation",
+				workflowId: "workflow",
+				workflowName: "orders",
+				sourceProjectId: "project",
+				traceId: "trace",
+			},
+		]);
+		mocks.fetch.mockResolvedValue(
+			Response.json({ success: false, error: "handler failure" }),
+		);
+		await processWorkflowExecution({
+			id: "operation",
+			deploymentHost: "local.test",
+		} as Parameters<typeof processWorkflowExecution>[0]);
+		expect(mocks.failure).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				source: "workflow",
+				subject: "orders",
+				error: "handler failure",
+				traceId: "trace",
+			}),
+		);
+	});
 	test("cancelled workflow is not dispatched or counted", async () => {
 		mocks.returning.mockResolvedValue([]);
 		await processWorkflowExecution({
