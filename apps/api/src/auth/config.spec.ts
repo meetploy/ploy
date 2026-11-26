@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { db, tables } from "@meetploy/db";
 
-import { apiAuth, redisClient } from "./config.js";
+import { apiAuth, redisClient, signupBlockResponse } from "./config.js";
 
 import type { BetterAuthOptions } from "better-auth";
 
@@ -626,5 +626,23 @@ describe("Auth rate limiting", () => {
 			// These should fail due to invalid credentials, not rate limiting
 			expect(response.status).not.toBe(429);
 		}
+	});
+});
+
+describe("signupBlockResponse", () => {
+	test("returns the refusal as JSON the sign-up page can show", async () => {
+		const response = signupBlockResponse({
+			status: 400,
+			error: "invalid_email",
+			reason: "email_mail_host_disposable",
+			message: "Use a different email address.",
+		});
+		expect(response.status).toBe(400);
+		expect(response.headers.get("Content-Type")).toBe("application/json");
+		expect(await response.json()).toEqual({
+			error: "invalid_email",
+			code: "email_mail_host_disposable",
+			message: "Use a different email address.",
+		});
 	});
 });
