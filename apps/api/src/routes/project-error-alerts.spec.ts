@@ -260,9 +260,10 @@ describe("project error alerts", () => {
 				{
 					projectId,
 					fingerprint: `b-${key}`,
-					type: "Error",
-					value: "ResizeObserver loop",
+					type: "CronExecutionError",
+					value: "Cron NIGHTLY_REPORT failed: ResizeObserver loop",
 					mechanism: "console",
+					source: "cron",
 					firstSeenAt: new Date(),
 					lastSeenAt: new Date(),
 					ignoredBy: "ResizeObserver*",
@@ -287,10 +288,13 @@ describe("project error alerts", () => {
 
 		const response = await request(developerId, "/error-alerts/history");
 		const body = (await response.json()) as {
-			issues: { id: string; status: string }[];
+			issues: { id: string; status: string; source: string }[];
 		};
 		expect(
 			Object.fromEntries(body.issues.map((issue) => [issue.id, issue.status])),
 		).toEqual({ [sent.id]: "rate_limited", [ignored.id]: "ignored" });
+		expect(
+			Object.fromEntries(body.issues.map((issue) => [issue.id, issue.source])),
+		).toEqual({ [sent.id]: "worker", [ignored.id]: "cron" });
 	});
 });

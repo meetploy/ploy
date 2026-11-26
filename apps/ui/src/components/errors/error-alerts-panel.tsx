@@ -1,12 +1,28 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { BellRing, Plus, Send, Trash2 } from "lucide-react";
+import {
+	BellRing,
+	Clock,
+	Code2,
+	KeyRound,
+	Layers,
+	Mail,
+	Plus,
+	Rocket,
+	Send,
+	Trash2,
+	Workflow,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { useApi } from "@/lib/fetch-client";
 
+import {
+	ERROR_ALERT_SOURCE_LABELS,
+	ERROR_ALERT_SOURCES,
+} from "@meetploy/shared";
 import {
 	Badge,
 	Button,
@@ -32,6 +48,8 @@ import {
 import { relativeTime } from "./error-issue-parts";
 
 import type { paths } from "@/lib/api/v1";
+import type { ErrorAlertSource } from "@meetploy/shared";
+import type { LucideIcon } from "lucide-react";
 
 type Settings =
 	paths["/projects/{id}/error-alerts"]["get"]["responses"]["200"]["content"]["application/json"];
@@ -43,8 +61,89 @@ type HistoryItem =
 const FIELD_LABELS: Record<IgnoreRule["field"], string> = {
 	message: "Message",
 	stack: "Stack trace",
-	path: "Request path",
+	path: "Path",
 };
+
+const SOURCES: Record<
+	ErrorAlertSource,
+	{ icon: LucideIcon; description: string }
+> = {
+	worker: {
+		icon: Code2,
+		description: "Uncaught exceptions and console.error in your worker",
+	},
+	cron: {
+		icon: Clock,
+		description: "A scheduled run that throws or finds no scheduled handler",
+	},
+	workflow: {
+		icon: Workflow,
+		description: "A workflow run that fails or times out",
+	},
+	queue: {
+		icon: Layers,
+		description: "A message dead-lettered after its last attempt",
+	},
+	email: {
+		icon: Mail,
+		description: "An inbound email your email handler could not process",
+	},
+	auth: {
+		icon: KeyRound,
+		description: "An auth hook that throws, times out or cannot be reached",
+	},
+	deploy: {
+		icon: Rocket,
+		description: "A production deploy that fails or times out",
+	},
+};
+
+function SourceTag({ source }: { source: ErrorAlertSource }) {
+	const Icon = SOURCES[source].icon;
+	return (
+		<Tag
+			icon={<Icon className="h-3 w-3" aria-hidden="true" />}
+			className="shrink-0"
+		>
+			{ERROR_ALERT_SOURCE_LABELS[source]}
+		</Tag>
+	);
+}
+
+function CoveredSources() {
+	return (
+		<div className="space-y-3">
+			<div className="space-y-1">
+				<Label>What is covered</Label>
+				<p className="text-muted-foreground text-sm">
+					Failures outside a request are logged to your project, so they also
+					show in Logs and Issues.
+				</p>
+			</div>
+			<ul className="grid gap-2 sm:grid-cols-2">
+				{ERROR_ALERT_SOURCES.map((source) => {
+					const Icon = SOURCES[source].icon;
+					return (
+						<li key={source} className="flex min-h-10 gap-3 border px-3 py-2">
+							<Icon
+								className="text-muted-foreground mt-0.5 h-4 w-4 shrink-0"
+								aria-hidden="true"
+							/>
+							<span className="min-w-0">
+								<span className="block text-sm">
+									{ERROR_ALERT_SOURCE_LABELS[source]}
+								</span>
+								<span className="text-muted-foreground block text-xs">
+									{SOURCES[source].description}
+								</span>
+							</span>
+						</li>
+					);
+				})}
+			</ul>
+		</div>
+	);
+}
 
 const STATUS: Record<
 	HistoryItem["status"],
@@ -118,7 +217,12 @@ function AlertHistory({
 									className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between"
 								>
 									<div className="min-w-0 space-y-1">
-										<p className="truncate font-medium">{issueTitle(issue)}</p>
+										<div className="flex min-w-0 items-center gap-2">
+											<SourceTag source={issue.source} />
+											<p className="truncate font-medium">
+												{issueTitle(issue)}
+											</p>
+										</div>
 										<p className="text-muted-foreground flex flex-wrap gap-x-2 text-xs">
 											{issue.culprit && (
 												<span className="truncate font-mono">
@@ -307,9 +411,10 @@ export function ErrorAlertsPanel({ projectId }: { projectId: string }) {
 						<Badge variant="secondary">Beta</Badge>
 					</div>
 					<CardDescription>
-						Get an email the first time your project throws an error it has not
-						thrown before. Each error is reported once, and several new errors
-						arrive together in one email.
+						Get an email the first time your project hits an error it has not
+						hit before: in requests, cron jobs, workflows, queues, inbound
+						email, auth hooks or deploys. Each error is reported once, and
+						several new errors arrive together in one email.
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-6">
@@ -425,6 +530,8 @@ export function ErrorAlertsPanel({ projectId }: { projectId: string }) {
 							</SelectContent>
 						</Select>
 					</div>
+
+					<CoveredSources />
 
 					<RulesEditor
 						rules={config.ignoreRules}

@@ -12,6 +12,15 @@ type History =
 	paths["/projects/{id}/error-alerts/history"]["get"]["responses"]["200"]["content"]["application/json"];
 
 const IGNORE_FIELDS = ["message", "stack", "path"] as const;
+const SOURCES = [
+	"worker",
+	"cron",
+	"workflow",
+	"queue",
+	"email",
+	"auth",
+	"deploy",
+] as const satisfies readonly History["issues"][number]["source"][];
 
 interface JsonOption {
 	json?: boolean;
@@ -161,11 +170,21 @@ export function createErrorAlertsCommand(): Command {
 
 	command
 		.command("history <projectId>")
-		.description("New errors detected since alerts were enabled")
+		.description(
+			"New errors detected since alerts were enabled, from the worker, cron jobs, workflows, queues, inbound email, auth hooks and deploys",
+		)
 		.option("--limit <n>", "How many to show", "50")
+		.addOption(
+			new Option("--source <source>", "Only errors from this source").choices(
+				SOURCES,
+			),
+		)
 		.option("--json", "Output as JSON")
 		.action(
-			async (projectId: string, options: JsonOption & { limit: string }) => {
+			async (
+				projectId: string,
+				options: JsonOption & { limit: string; source?: string },
+			) => {
 				const client = await getApiClient();
 				const result = await client.GET("/projects/{id}/error-alerts/history", {
 					params: {
@@ -173,13 +192,13 @@ export function createErrorAlertsCommand(): Command {
 						query: { limit: Number(options.limit) },
 					},
 				});
-				const data = result.data;
-				if (!data) {
+				if (!result.data) {
 					throw new ApiClientError(
 						"Could not read error alert history",
 						result.response.status,
 					);
 				}
+				const data = filterHistory(result.data, options.source);
 				if (options.json) {
 					console.log(JSON.stringify(data));
 					return;
@@ -217,6 +236,13 @@ export function createErrorAlertsCommand(): Command {
 	return command;
 }
 
+/** Only the issues from `source`, or all of them. */
+export function filterHistory(data: History, source?: string): History {
+	return source
+		? { issues: data.issues.filter((issue) => issue.source === source) }
+		: data;
+}
+
 function printHistory(data: History) {
 	if (!data.issues.length) {
 		console.log("No new errors detected yet.");
@@ -225,7 +251,7 @@ function printHistory(data: History) {
 	for (const issue of data.issues) {
 		const title = issue.type ? `${issue.type}: ${issue.value}` : issue.value;
 		console.log(
-			`${issue.detectedAt}  ${issue.status.padEnd(12)}  ${title.slice(0, 100)}`,
+			`${issue.detectedAt}  ${issue.status.padEnd(12)}  ${issue.source.padEnd(8)}  ${title.slice(0, 100)}`,
 		);
 	}
 }

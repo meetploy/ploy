@@ -18,6 +18,7 @@ import {
 	canManageOrganization,
 	DEFAULT_ERROR_ALERT_DAILY_LIMIT,
 	ERROR_ALERT_IGNORE_FIELDS,
+	ERROR_ALERT_SOURCES,
 	errorAlertDayResetsAt,
 	MAX_ERROR_ALERT_DAILY_LIMIT,
 	MAX_ERROR_ALERT_IGNORE_RULES,
@@ -92,6 +93,9 @@ const historyItemSchema = z.object({
 	context: z.string().nullable(),
 	culprit: z.string().nullable(),
 	path: z.string().nullable(),
+	// What raised it: the app's own code, or a cron run, workflow, queue
+	// message, inbound email, auth hook or deploy that failed.
+	source: z.enum(ERROR_ALERT_SOURCES),
 	detectedAt: z.string(),
 	firstSeenAt: z.string(),
 	lastSeenAt: z.string(),
@@ -365,6 +369,7 @@ projectErrorAlertsRoutes.openapi(historyRoute, async (c) => {
 					context: issue.context,
 					culprit: issue.culprit,
 					path: issue.path,
+					source: issue.source,
 					detectedAt: issue.createdAt.toISOString(),
 					firstSeenAt: issue.firstSeenAt.toISOString(),
 					lastSeenAt: issue.lastSeenAt.toISOString(),

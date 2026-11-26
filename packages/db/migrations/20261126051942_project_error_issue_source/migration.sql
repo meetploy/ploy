@@ -1,0 +1,1 @@
+ALTER TABLE "project_error_issue" ADD COLUMN "source" text DEFAULT 'worker' NOT NULL;

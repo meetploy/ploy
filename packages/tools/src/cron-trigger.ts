@@ -11,6 +11,7 @@ import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { handlerInternalFetch } from "./handler-affinity.js";
+import { recordProjectFailure } from "./project-failure-log.js";
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
 
@@ -51,6 +52,47 @@ function formatErrorChain(error: unknown): string {
 	}
 
 	return result;
+}
+
+/** The `error` of the wrapper's JSON answer, or the body as it came. */
+function responseError(status: number, body: string): string {
+	try {
+		const parsed: unknown = JSON.parse(body);
+		if (
+			typeof parsed === "object" &&
+			parsed !== null &&
+			"error" in parsed &&
+			typeof parsed.error === "string" &&
+			parsed.error
+		) {
+			return parsed.error;
+		}
+	} catch {
+		// Not JSON: report the body as it is.
+	}
+	return body.trim() || `HTTP ${String(status)}`;
+}
+
+async function recordCronFailure(
+	binding: typeof tables.projectCronBinding.$inferSelect,
+	execution: typeof tables.cronExecution.$inferSelect,
+	error: string,
+): Promise<void> {
+	await recordProjectFailure({
+		projectId: binding.projectId,
+		source: "cron",
+		type: "CronExecutionError",
+		subject: binding.bindingName,
+		summary: `Cron ${binding.bindingName} failed`,
+		error,
+		requestUrl: `/_ploy/cron/${encodeURIComponent(binding.bindingName)}`,
+		traceId: execution.id,
+		metadata: {
+			cronBindingId: binding.id,
+			cronExecutionId: execution.id,
+			cronExpression: binding.cronExpression,
+		},
+	});
 }
 
 export interface TriggerCronOptions {
@@ -173,6 +215,11 @@ export async function triggerCronBinding(
 		if (updated) {
 			recordPlatformOperation("cron", "failure");
 			recordPlatformOperation("cron_attempt", "failure");
+			await recordCronFailure(
+				binding,
+				execution,
+				responseError(response.status, errorText),
+			);
 		}
 
 		logger.warn("Cron execution failed", {
@@ -209,6 +256,7 @@ export async function triggerCronBinding(
 		if (updated) {
 			recordPlatformOperation("cron", "failure");
 			recordPlatformOperation("cron_attempt", "failure");
+			await recordCronFailure(binding, execution, errorMessage);
 		}
 
 		logger.warn("Cron execution error", {

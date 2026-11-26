@@ -1,5 +1,6 @@
 import {
 	db,
+	DeploymentStatus,
 	inArray,
 	LiveLogLevel,
 	ProjectStatus,
@@ -18,11 +19,15 @@ import {
 } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import {
+	errorAlertSource,
 	errorAlertStackText,
 	groupErrorEvents,
 	matchErrorAlertIgnoreRule,
 	MAX_LOG_FIELD_CHARS,
 } from "@meetploy/shared";
+import { projectFailureMessage } from "@meetploy/tools";
+
+import type { ErrorEventInput } from "@meetploy/shared";
 
 /** Newest error logs the first scan reads to learn the issues that exist. */
 const BASELINE_SCAN_LIMIT = 5000;
@@ -46,6 +51,10 @@ const RETRY_BASE_DELAY_MS = 60 * 1000;
 const DIGEST_LIMIT = 100;
 const MAX_PARSED_CHARS = 2 * MAX_LOG_FIELD_CHARS;
 const MAX_SUPPRESSED_COUNTED = 10_000;
+/** Failed deploys one scan reads. */
+const DEPLOY_SCAN_LIMIT = 100;
+/** A deploy fails at most this long after it was created. */
+const DEPLOY_MAX_DURATION_MS = 6 * 60 * 60 * 1000;
 
 type Settings = typeof tables.projectErrorAlertSettings.$inferSelect;
 type Channel = typeof tables.projectAlertChannel.$inferSelect;
@@ -54,6 +63,8 @@ interface AlertProject {
 	name: string;
 	organizationId: string;
 	latestDeploymentId: string | null;
+	/** Deploys of other branches are previews and never alert. */
+	productionBranch: string | null;
 }
 
 /**
@@ -90,16 +101,21 @@ async function runProjectErrorAlerts(
 			latestDeploymentId: true,
 			status: true,
 		},
+		with: { repository: { columns: { defaultBranch: true } } },
 	});
 	if (!project || project.status === ProjectStatus.DELETED) {
 		return;
 	}
+	const alertProject: AlertProject = {
+		...project,
+		productionBranch: project.repository?.defaultBranch ?? null,
+	};
 	const channels = await db.query.projectAlertChannel.findMany({
 		where: { projectId: project.id, enabled: true },
 	});
-	await detectNewIssues(settings, project, channels, now);
+	await detectNewIssues(settings, alertProject, channels, now);
 	for (const channel of channels) {
-		await deliverChannelAlerts(settings, project, channel, now);
+		await deliverChannelAlerts(settings, alertProject, channel, now);
 	}
 }
 
@@ -119,6 +135,54 @@ async function scannedDeploymentIds(
 		ids.add(project.latestDeploymentId);
 	}
 	return [...ids];
+}
+
+/**
+ * Production deploys that failed since `from`, as error events. A failed
+ * deploy never serves, so it has no logs of its own to scan.
+ */
+export async function failedDeployEvents(
+	project: AlertProject,
+	from: Date,
+	now: Date,
+): Promise<ErrorEventInput[]> {
+	const deployments = await db.query.deployment.findMany({
+		columns: {
+			id: true,
+			branch: true,
+			status: true,
+			errorMessage: true,
+			updatedAt: true,
+			completedAt: true,
+		},
+		where: {
+			projectId: project.id,
+			status: { in: [DeploymentStatus.FAILURE, DeploymentStatus.TIMEOUT] },
+			createdAt: {
+				gte: new Date(from.getTime() - DEPLOY_MAX_DURATION_MS),
+				lte: now,
+			},
+			updatedAt: { gte: from },
+			...(project.productionBranch ? { branch: project.productionBranch } : {}),
+		},
+		orderBy: { updatedAt: "desc" },
+		limit: DEPLOY_SCAN_LIMIT,
+	});
+	return deployments.map((deployment) => ({
+		id: deployment.id,
+		timestamp: (deployment.completedAt ?? deployment.updatedAt).toISOString(),
+		deploymentId: deployment.id,
+		requestUrl: `/_ploy/deploy/${encodeURIComponent(deployment.branch)}`,
+		traceId: null,
+		message: {
+			message: projectFailureMessage({
+				type: "DeploymentError",
+				summary: `Deploy of ${deployment.branch} ${deployment.status === DeploymentStatus.TIMEOUT ? "timed out" : "failed"}`,
+				error: deployment.errorMessage ?? "",
+			}),
+		},
+		metadata: { source: "deploy", issueKey: "deploy" },
+	}));
 }
 
 async function detectNewIssues(
@@ -165,13 +229,14 @@ async function detectNewIssues(
 			})
 		: [];
 
-	const { issues } = groupErrorEvents(
-		rows.map(({ text, ...row }) => ({
+	const { issues } = groupErrorEvents([
+		...rows.map(({ text, ...row }) => ({
 			...row,
 			message: { message: text },
 			timestamp: row.timestamp.toISOString(),
 		})),
-	);
+		...(await failedDeployEvents(project, from, now)),
+	]);
 
 	const created: string[] = [];
 	const issueTable = tables.projectErrorIssue;
@@ -189,6 +254,7 @@ async function detectNewIssues(
 				context: issue.context?.slice(0, 500) ?? null,
 				culprit: issue.culprit?.slice(0, 500) ?? null,
 				mechanism: issue.mechanism,
+				source: errorAlertSource(issue.source),
 				path: path?.slice(0, 500) ?? null,
 				stack: errorAlertStackText(issue.frames).slice(0, 4000) || null,
 				deploymentId: issue.events[0]?.deploymentId ?? null,

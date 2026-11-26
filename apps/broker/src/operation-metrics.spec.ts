@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
 	returning: vi.fn(),
 	record: vi.fn(),
 	fetch: vi.fn(),
+	failure: vi.fn(),
+	queue: vi.fn(),
 }));
 vi.mock("@meetploy/instrumentation", () => ({
 	recordPlatformOperation: mocks.record,
@@ -27,6 +29,7 @@ vi.mock("@meetploy/logger", () => ({
 }));
 vi.mock("@meetploy/tools", () => ({
 	handlerInternalFetch: mocks.fetch,
+	recordProjectFailure: mocks.failure,
 	startPollingLoop: vi.fn(),
 }));
 vi.mock("@meetploy/db", async () => {
@@ -40,7 +43,10 @@ vi.mock("@meetploy/db", async () => {
 		lt,
 		db: {
 			update: mocks.update,
-			query: { workflowStepExecution: { findMany: async () => [] } },
+			query: {
+				workflowStepExecution: { findMany: async () => [] },
+				queue: { findFirst: mocks.queue },
+			},
 		},
 		tables: {
 			queueMessage: pgTable("queue_message", {
@@ -136,6 +142,69 @@ function registerOperationMetricsTests() {
 			expect(mocks.record).not.toHaveBeenCalled();
 		},
 	);
+	test("a failed workflow is logged for its project once", async () => {
+		mocks.returning.mockResolvedValue([
+			{
+				id: "execution",
+				workflowId: "workflow",
+				workflowName: "orders",
+				sourceProjectId: "project",
+				traceId: null,
+			},
+		]);
+		await recordWorkflowOutcome("execution", "failure", {
+			errorMessage: "TypeError: boom",
+		});
+		expect(mocks.failure).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				projectId: "project",
+				source: "workflow",
+				type: "WorkflowExecutionError",
+				subject: "orders",
+				error: "TypeError: boom",
+				traceId: "execution",
+			}),
+		);
+		mocks.failure.mockClear();
+		await recordWorkflowOutcome("execution", "success", {});
+		mocks.returning.mockResolvedValue([]);
+		await recordWorkflowOutcome("execution", "failure", {});
+		expect(mocks.failure).not.toHaveBeenCalled();
+	});
+	test("only a dead-lettered queue message is logged for its project", async () => {
+		mocks.queue.mockResolvedValue({ name: "emails" });
+		mocks.returning.mockResolvedValue([
+			{
+				id: "message",
+				queueId: "queue",
+				sourceProjectId: "project",
+				attempt: 3,
+			},
+		]);
+		await recordQueueOutcome(
+			"message",
+			"failure",
+			{ status: "pending" as never, lastError: "retry" },
+			3,
+		);
+		expect(mocks.failure).not.toHaveBeenCalled();
+		await recordQueueOutcome(
+			"message",
+			"failure",
+			{ status: "dead_letter" as never, lastError: "Handler returned 500" },
+			3,
+		);
+		expect(mocks.failure).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				projectId: "project",
+				source: "queue",
+				type: "QueueDeadLetterError",
+				subject: "emails",
+				error: "Handler returned 500",
+				traceId: "message",
+			}),
+		);
+	});
 	test("abandoned cron recovery counts only rows it transitions", async () => {
 		mocks.returning
 			.mockResolvedValueOnce([{ id: "a" }, { id: "b" }])

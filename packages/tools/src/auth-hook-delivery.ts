@@ -24,6 +24,7 @@ import {
 	canonicalHandlerHost,
 	handlerInternalFetch,
 } from "./handler-affinity.js";
+import { recordProjectFailure } from "./project-failure-log.js";
 
 type DeliveryRow = typeof tables.authHookDelivery.$inferSelect;
 
@@ -77,6 +78,31 @@ export function deploymentAuthHookCall(target: AuthHookTarget): AuthHookCall {
 		});
 }
 
+/**
+ * Logs a failed hook call on the deployment that served the auth request, so
+ * the project's issues and error alerts see it. A before hook that fails
+ * blocks the sign-up or sign-in; an after hook is retried.
+ */
+export async function recordAuthHookFailure(
+	target: Pick<AuthHookTarget, "projectId" | "deploymentId">,
+	hook: string,
+	error: string,
+	details: { attempt: number; eventId?: string },
+): Promise<void> {
+	await recordProjectFailure({
+		projectId: target.projectId,
+		deploymentId: target.deploymentId,
+		source: "auth",
+		type: "AuthHookError",
+		subject: hook,
+		summary: `Auth hook ${hook} failed`,
+		error,
+		requestUrl: `${AUTH_HOOK_PATH}/${encodeURIComponent(hook)}`,
+		traceId: details.eventId ?? null,
+		metadata: { hook, attempt: details.attempt },
+	});
+}
+
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -103,6 +129,10 @@ async function settle(row: DeliveryRow, failure: unknown): Promise<void> {
 		attempt: row.attempts,
 		final: delay === undefined,
 		error,
+	});
+	await recordAuthHookFailure(row, row.hook, error, {
+		attempt: row.attempts,
+		eventId: row.id,
 	});
 	await db
 		.update(tables.authHookDelivery)
@@ -173,6 +203,10 @@ export async function sendAuthAfterHook(
 				attempt: 1,
 				final: true,
 				error: errorMessage(error),
+			});
+			await recordAuthHookFailure(target, name, errorMessage(error), {
+				attempt: 1,
+				eventId: id,
 			});
 		}
 		return;
