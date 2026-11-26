@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
 	findPloyHandlersFile,
+	ployHandlersRequirement,
 	NEXTJS_WRANGLER_VERSION,
 	OPENNEXT_CLOUDFLARE_VERSION,
 	patchOpenNextOnMatchHeaders,
@@ -814,4 +815,137 @@ describe("trusted prerender cache methods", () => {
 			}
 		},
 	);
+});
+
+describe("ployHandlersRequirement", () => {
+	it("requires handlers when ploy.yaml declares deliveries", () => {
+		expect(ployHandlersRequirement({ cron: { TICK: "* * * * *" } }, "")).toBe(
+			"ploy.yaml declares cron",
+		);
+		expect(
+			ployHandlersRequirement(
+				{ queue: { JOBS: "jobs" }, email: { receive: ["a@b.c"] } },
+				"",
+			),
+		).toBe("ploy.yaml declares queue, email receive");
+	});
+
+	it("requires handlers when the file exports them", () => {
+		for (const source of [
+			"export default { async scheduled(event) {} };",
+			"const handlers = { email: async (message) => {} };",
+			"export default { auth: { async afterSignIn() {} } };",
+			"export default { workflows: { sync } };",
+		]) {
+			expect(ployHandlersRequirement(null, source)).not.toBeNull();
+		}
+	});
+
+	it("does not require handlers for unrelated files", () => {
+		expect(
+			ployHandlersRequirement(
+				{ db: { DB: "main" } },
+				"export const email: string = 'a'; export function format() {}",
+			),
+		).toBeNull();
+	});
+});
+
+describe("Ploy handlers bundle", () => {
+	async function buildWithHandlers(
+		source: string,
+		ployConfig: Parameters<typeof ployHandlersRequirement>[0],
+		esbuildExitCode: number,
+	) {
+		const root = await mkdtemp(join(tmpdir(), "ploy-next-handlers-"));
+		try {
+			await mkdir(join(root, "dist"));
+			await mkdir(join(root, ".next"));
+			await mkdir(join(root, ".open-next"));
+			await mkdir(join(root, "worker"));
+			await writeFile(join(root, "worker/index.ts"), source);
+			await writeFile(join(root, "dist/worker.js"), "export default {};");
+			await writeFile(join(root, "package.json"), "{}");
+			await writeFile(
+				join(root, "next.config.mjs"),
+				"export default { output: 'standalone' };",
+			);
+			await writeFile(join(root, ".next/BUILD_ID"), "test-build");
+			await writeFile(
+				join(root, ".next/prerender-manifest.json"),
+				JSON.stringify({ routes: {} }),
+			);
+			const { execStream } = await import("@/utils/exec-stream.js");
+			vi.mocked(execStream).mockClear();
+			vi.mocked(execStream).mockImplementation(async (command) =>
+				String(command).includes("esbuild")
+					? {
+							exitCode: esbuildExitCode,
+							stdout: "",
+							stderr: 'Could not resolve "ipaddr.js"',
+						}
+					: { exitCode: 0, stdout: "", stderr: "" },
+			);
+			const result = await buildNextJsProject(
+				{
+					workingDir: root,
+					buildCommandDir: root,
+					projectDir: root,
+					packageManager: {
+						name: "pnpm",
+						installCommand: "pnpm install",
+						lockfile: "pnpm-lock.yaml",
+					},
+					ployConfig,
+				},
+				"next.config.mjs",
+			);
+			const esbuild = vi
+				.mocked(execStream)
+				.mock.calls.find(([command]) => String(command).includes("esbuild"));
+			return { result, command: String(esbuild?.[0]) };
+		} finally {
+			const { execStream } = await import("@/utils/exec-stream.js");
+			vi.mocked(execStream).mockImplementation(async () => ({
+				exitCode: 0,
+				stdout: "",
+				stderr: "",
+			}));
+			await rm(root, { recursive: true, force: true });
+		}
+	}
+
+	it("resolves packages that only declare a main field", async () => {
+		const { result, command } = await buildWithHandlers(
+			"export default { async scheduled() {} };",
+			null,
+			0,
+		);
+		expect(result.hasHandlers).toBe(true);
+		expect(command).toContain("--main-fields=module,main");
+	});
+
+	// Regression: a Next.js app whose worker/index.ts failed to bundle deployed
+	// as a success without handlers.js, so every cron tick failed with "No
+	// scheduled handler found in this deployment".
+	it("fails the build when the deployment needs its handlers", async () => {
+		await expect(
+			buildWithHandlers(
+				"export default { async scheduled() {} };",
+				{ cron: { TICK: "*/20 * * * * *" } },
+				1,
+			),
+		).rejects.toThrow(
+			/Failed to bundle Ploy handlers from worker\/index\.ts, which this deployment needs because ploy\.yaml declares cron/,
+		);
+	});
+
+	it("only warns when the handlers file is unrelated", async () => {
+		const { result } = await buildWithHandlers(
+			"export const value = 1;",
+			null,
+			1,
+		);
+		expect(result.hasHandlers).toBe(false);
+	});
 });

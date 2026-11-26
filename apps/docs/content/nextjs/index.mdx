@@ -143,7 +143,9 @@ export default {
 } satisfies Ploy;
 ```
 
-In production, Ploy bundles that module alongside your app and routes deliveries to it. Locally, they arrive over HTTP instead, so the app needs a route that re-exports the handlers:
+In production, Ploy bundles that module alongside your app and routes deliveries to it. If the module does not bundle and the project depends on it (`ploy.yaml` declares `cron`, `queue`, `workflow`, `timer` or email receiving, or the module exports handlers or auth hooks), the deployment fails with the bundler's error. Otherwise the deployment goes live without the module and lists the error under **Build Warnings** on the deployment page.
+
+Locally, deliveries arrive over HTTP instead, so the app needs a route that re-exports the handlers:
 
 ```typescript title="app/ploy-handler/[[...path]]/route.ts"
 export { GET, POST } from "@meetploy/nextjs/handler";
