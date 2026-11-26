@@ -40,7 +40,7 @@ const TABS: ErrorsTab[] = ["requests", "issues", "alerts"];
 const DESCRIPTIONS: Record<ErrorsTab, string> = {
 	requests: "Failed requests and why they failed",
 	issues: "Errors your code threw or logged, grouped by where they came from",
-	alerts: "Email alerts when your project throws a new error",
+	alerts: "Email alerts when your project hits a new error or failure",
 };
 
 const PLAN_LABELS: Record<string, string> = {
