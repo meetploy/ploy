@@ -4,7 +4,7 @@ import "dotenv/config";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { Redis } from "ioredis";
 
 import { authSecret } from "@/lib/secrets.js";
@@ -33,6 +33,10 @@ async function emailCarriesPrivileges(email: string): Promise<boolean> {
 		return true;
 	}
 
+	return await hasPendingInvitation(email);
+}
+
+async function hasPendingInvitation(email: string): Promise<boolean> {
 	const pendingInvitation = await db.query.organizationInvitation.findFirst({
 		where: {
 			// Invitation emails are stored lowercased
@@ -153,6 +157,92 @@ export async function checkAndRecordSignupAttempt(
 			remaining: 0,
 		};
 	}
+}
+
+/**
+ * Sign-ups allowed per email domain and window. Bots spread sign-ups over
+ * many IPs but tend to reuse one domain; their verification emails bounce and
+ * get the platform's own Ploy Email sending paused.
+ */
+export const SIGNUP_DOMAIN_LIMIT = 10;
+export const SIGNUP_DOMAIN_WINDOW_MS = 60 * 60 * 1000;
+
+export function signupEmailDomain(email: unknown): string | null {
+	if (typeof email !== "string") {
+		return null;
+	}
+	const at = email.lastIndexOf("@");
+	const domain = email
+		.slice(at + 1)
+		.trim()
+		.toLowerCase();
+	return at > 0 && domain ? domain : null;
+}
+
+/** Counts a sign-up attempt for the email domain in a fixed window. */
+export async function checkAndRecordSignupDomain(
+	domain: string,
+): Promise<RateLimitResult> {
+	const key = `signup_domain_rate_limit:${domain}`;
+	const now = Date.now();
+
+	try {
+		const results = await redisClient
+			.multi()
+			.incr(key)
+			.pexpire(key, SIGNUP_DOMAIN_WINDOW_MS, "NX")
+			.pttl(key)
+			.exec();
+		if (!results) {
+			throw new Error("Redis transaction execution failed");
+		}
+
+		const count = Number(results[0][1]);
+		const ttl = Number(results[2][1]);
+		const resetTime = now + (ttl > 0 ? ttl : SIGNUP_DOMAIN_WINDOW_MS);
+
+		return {
+			allowed: count <= SIGNUP_DOMAIN_LIMIT,
+			resetTime,
+			remaining: Math.max(0, SIGNUP_DOMAIN_LIMIT - count),
+		};
+	} catch (error) {
+		logger.error(
+			"Signup domain check failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+
+		// Fail open - allow the request if Redis is down
+		return { allowed: true, resetTime: now, remaining: 0 };
+	}
+}
+
+function tooManySignupsResponse(reason: string, resetTime: number): Response {
+	const retryAfterSeconds = Math.max(
+		1,
+		Math.ceil((resetTime - Date.now()) / 1000),
+	);
+
+	const minutes = Math.ceil(retryAfterSeconds / 60);
+	const hours = Math.floor(minutes / 60);
+	const displayMinutes = minutes % 60;
+	const timeMessage =
+		hours > 0 ? `${hours}h ${displayMinutes}m` : `${minutes}m`;
+
+	return new Response(
+		JSON.stringify({
+			error: "too_many_requests",
+			message: `${reason} Please try again in ${timeMessage}.`,
+			retryAfter: retryAfterSeconds,
+		}),
+		{
+			status: 429,
+			headers: {
+				"Content-Type": "application/json",
+				"Retry-After": retryAfterSeconds.toString(),
+			},
+		},
+	);
 }
 
 export interface ExponentialRateLimitConfig {
@@ -403,6 +493,62 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 // Ensure baseURL doesn't have trailing slash for OAuth compatibility
 const normalizedApiUrl = (apiUrl ?? "http://localhost:4002").replace(/\/$/, "");
 
+export const VERIFICATION_EMAIL_UNAVAILABLE_MESSAGE =
+	"We can't send the verification email right now. Please try again later.";
+
+function isSignUpRequest(request: Request | undefined): boolean {
+	if (!request) {
+		return false;
+	}
+	try {
+		return new URL(request.url).pathname.endsWith("/sign-up/email");
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Sends the verification email through Ploy Email. When sending is refused
+ * (e.g. paused for bounces), sign-up still succeeds and the user can resend
+ * from the dashboard; an explicit resend gets a 503 with a clear message.
+ */
+export async function sendAccountVerificationEmail(
+	{ user, token }: { user: { id: string; email: string }; token: string },
+	request?: Request,
+): Promise<void> {
+	const url = `${normalizedApiUrl}/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent(`${uiUrl}/dashboard?emailVerified=true`)}`;
+	const result = await sendVerificationEmail({
+		email: user.email,
+		url,
+	});
+	if (result === "unconfigured") {
+		const isDev = process.env.NODE_ENV === "development";
+		const maskedUrl = isDev
+			? url
+			: url.replace(
+					/token=[^&]+/,
+					`token=${token.slice(0, 4)}...${token.slice(-4)}`,
+				);
+
+		logger.info("Email verification link generated", {
+			...(isDev ? { url } : { maskedUrl }),
+			userId: user.id,
+		});
+		return;
+	}
+	if (result === "failed") {
+		if (isSignUpRequest(request)) {
+			logger.warn("Verification email not sent on signup", {
+				userId: user.id,
+			});
+			return;
+		}
+		throw new APIError("SERVICE_UNAVAILABLE", {
+			message: VERIFICATION_EMAIL_UNAVAILABLE_MESSAGE,
+		});
+	}
+}
+
 // Base auth configuration (previously from @meetploy/auth)
 const trustedClientIpHeader = getTrustedClientIpHeader(process.env);
 
@@ -515,32 +661,8 @@ export const apiAuth = betterAuth({
 					// Add verified email to Brevo CRM
 					await createBrevoContact(user.email, user.name ?? undefined);
 				},
-				sendVerificationEmail: async ({ user, token }) => {
-					const url = `${normalizedApiUrl}/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent(`${uiUrl}/dashboard?emailVerified=true`)}`;
-					const result = await sendVerificationEmail({
-						email: user.email,
-						url,
-					});
-					if (result === "unconfigured") {
-						const isDev = process.env.NODE_ENV === "development";
-						const maskedUrl = isDev
-							? url
-							: url.replace(
-									/token=[^&]+/,
-									`token=${token.slice(0, 4)}...${token.slice(-4)}`,
-								);
-
-						logger.info("Email verification link generated", {
-							...(isDev ? { url } : { maskedUrl }),
-							userId: user.id,
-						});
-						return;
-					}
-					if (result === "failed") {
-						throw new Error(
-							"Failed to send verification email. Please try again.",
-						);
-					}
+				sendVerificationEmail: async (data, request) => {
+					await sendAccountVerificationEmail(data, request);
 				},
 			}
 		: {
@@ -562,35 +684,31 @@ export const apiAuth = betterAuth({
 						resetTime: new Date(rateLimitResult.resetTime),
 					});
 
-					const retryAfterSeconds = Math.ceil(
-						(rateLimitResult.resetTime - Date.now()) / 1000,
+					return tooManySignupsResponse(
+						"Too many signup attempts.",
+						rateLimitResult.resetTime,
 					);
+				}
 
-					const minutes = Math.ceil(retryAfterSeconds / 60);
-					const hours = Math.floor(minutes / 60);
-					const displayMinutes = minutes % 60;
+				const email = (ctx.body as { email?: unknown } | undefined)?.email;
+				const domain = signupEmailDomain(email);
+				if (domain) {
+					const domainResult = await checkAndRecordSignupDomain(domain);
+					if (
+						!domainResult.allowed &&
+						!(typeof email === "string" && (await hasPendingInvitation(email)))
+					) {
+						logger.warn("Signup domain rate limit exceeded", {
+							domain,
+							ip: ipAddress,
+							resetTime: new Date(domainResult.resetTime),
+						});
 
-					let timeMessage = "";
-					if (hours > 0) {
-						timeMessage = `${hours}h ${displayMinutes}m`;
-					} else {
-						timeMessage = `${minutes}m`;
+						return tooManySignupsResponse(
+							"Too many signups with this email domain.",
+							domainResult.resetTime,
+						);
 					}
-
-					return new Response(
-						JSON.stringify({
-							error: "too_many_requests",
-							message: `Too many signup attempts. Please try again in ${timeMessage}.`,
-							retryAfter: retryAfterSeconds,
-						}),
-						{
-							status: 429,
-							headers: {
-								"Content-Type": "application/json",
-								"Retry-After": retryAfterSeconds.toString(),
-							},
-						},
-					);
 				}
 			}
 			// eslint-disable-next-line no-useless-return

@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { db, tables } from "@meetploy/db";
 
-import { apiAuth, redisClient } from "./config.js";
+import {
+	apiAuth,
+	redisClient,
+	SIGNUP_DOMAIN_LIMIT,
+	signupEmailDomain,
+} from "./config.js";
 
 import type { BetterAuthOptions } from "better-auth";
 
@@ -626,5 +631,60 @@ describe("Auth rate limiting", () => {
 			// These should fail due to invalid credentials, not rate limiting
 			expect(response.status).not.toBe(429);
 		}
+	});
+
+	// A bot flood used one fresh IP per sign-up but a single email domain;
+	// its verification emails bounced until Ploy Email paused all sending.
+	test("should limit signups per email domain across IPs", async () => {
+		const password = "Password123!";
+		const signUp = (email: string, ip: string) =>
+			apiAuth.handler(
+				new Request("http://localhost:4002/auth/sign-up/email", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"CF-Connecting-IP": ip,
+					},
+					body: JSON.stringify({ name: "a", email, password }),
+				}),
+			);
+
+		for (let i = 0; i < SIGNUP_DOMAIN_LIMIT; i++) {
+			const response = await signUp(
+				`bot${i}-${Date.now()}@flood.example`,
+				`10.20.0.${i + 1}`,
+			);
+			expect(response.status).toBe(200);
+		}
+
+		const blocked = await signUp(
+			`bot-over-${Date.now()}@FLOOD.example`,
+			"10.20.1.1",
+		);
+		expect(blocked.status).toBe(429);
+		const body = await blocked.json();
+		expect(body.error).toBe("too_many_requests");
+		expect(body.message).toContain("Too many signups with this email domain");
+		expect(body.retryAfter).toBeGreaterThan(3500);
+		expect(body.retryAfter).toBeLessThanOrEqual(3600);
+
+		// Other domains are unaffected
+		const other = await signUp(`user-${Date.now()}@other.example`, "10.20.1.2");
+		expect(other.status).toBe(200);
+	});
+});
+
+describe("signupEmailDomain", () => {
+	test("extracts the lowercased domain", () => {
+		expect(signupEmailDomain("A@Example.COM ")).toBe("example.com");
+		expect(signupEmailDomain("a@b@example.com")).toBe("example.com");
+	});
+
+	test("ignores values without a domain", () => {
+		expect(signupEmailDomain(undefined)).toBeNull();
+		expect(signupEmailDomain(42)).toBeNull();
+		expect(signupEmailDomain("no-at-sign")).toBeNull();
+		expect(signupEmailDomain("@example.com")).toBeNull();
+		expect(signupEmailDomain("user@")).toBeNull();
 	});
 });
