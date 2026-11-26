@@ -342,4 +342,16 @@ describe("profile email security", () => {
 			).rejects.toThrow();
 		},
 	);
+
+	it.each([
+		["no body", {}],
+		["a text body", { headers: { "Content-Type": "text/plain" }, body: "x" }],
+		["a form body", { body: new URLSearchParams({ code: "x" }) }],
+	])("rejects invite code redemption with %s", async (_, init) => {
+		const res = await app.request("/user/me/invite-code", {
+			method: "POST",
+			...init,
+		});
+		expect(res.status).toBe(400);
+	});
 });

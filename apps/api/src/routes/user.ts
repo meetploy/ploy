@@ -562,6 +562,9 @@ const redeemInviteCodeRoute = createRoute({
 	path: "/me/invite-code",
 	request: {
 		body: {
+			// Without this, @hono/zod-openapi skips validation for requests that
+			// are not sent as JSON and the handler receives an empty body.
+			required: true,
 			content: {
 				"application/json": {
 					schema: z.object({
