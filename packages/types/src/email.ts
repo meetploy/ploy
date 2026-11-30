@@ -78,6 +78,14 @@ export interface EmailForwardOptions {
 	 * 30 days after its last use.
 	 */
 	relayReplies?: boolean;
+	/**
+	 * Starts the subject with the original sender, e.g.
+	 * `[Jane Doe <jane@example.com>] Where is my order?`, so it shows in mail
+	 * apps that hide the From name. It names the address replies go to. With
+	 * `relayReplies`, the tag is removed from relayed replies, so the original
+	 * sender never sees it.
+	 */
+	subjectTag?: boolean;
 }
 
 /**

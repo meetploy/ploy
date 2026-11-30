@@ -12,7 +12,7 @@ interface InboundMessage {
 	forward: (
 		rcptTo: string,
 		headers?: Record<string, string>,
-		options?: { relayReplies?: boolean },
+		options?: { relayReplies?: boolean; subjectTag?: boolean },
 	) => Promise<void>;
 	reply: (options: { text: string }) => Promise<{ id: string }>;
 }

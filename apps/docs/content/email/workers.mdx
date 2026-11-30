@@ -348,6 +348,26 @@ signature.
 - **The address expires** 30 days after it was created or last relayed a
   reply.
 
+#### Show the sender in the subject
+
+Some mail apps show your own name instead of the forward's From name, for
+example when the receiving address is also an alias of your inbox. Add
+`subjectTag` to start the subject with the original sender:
+
+```typescript title="src/index.ts"
+await message.forward("me@example.com", undefined, {
+	relayReplies: true,
+	subjectTag: true,
+});
+```
+
+The forward arrives as `[Jane Doe <jane@example.com>] Where is my order?`. The
+tag names the address replies go to: the original Reply-To, else From. When you
+reply, Ploy removes the tag, so the original sender gets
+`Re: Where is my order?`. The quoted text in your reply's body is sent as is.
+Without `relayReplies`, your reply goes straight from your mail app, so delete
+the tag yourself.
+
 Relayed replies never reach your `email()` handler. They show as **Relayed** on
 the **Email** page and count towards your daily limit like `send()`. The
 receiving address needs a domain that can send, so `relayReplies` does not work
