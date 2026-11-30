@@ -18,7 +18,7 @@ import {
 	eq,
 	tables,
 } from "@meetploy/db";
-import { queueDomainSync } from "@meetploy/dns";
+import { isDmarcRecord, queueDomainSync } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 
 import type { RecordCheck } from "@/dns-check.js";
@@ -154,11 +154,14 @@ const RECORD_TYPES: Record<EmailDnsRecord["type"], DnsRecordType> = {
 /**
  * Writes the email records into the organization's Ploy DNS zone. A DMARC
  * record is only added when the domain has none of the customer's own, never
- * replaced. The DMARC record Ploy wrote earlier is rewritten with the rest.
+ * replaced. The DMARC record Ploy wrote earlier is rewritten with the rest,
+ * or dropped once the customer has their own. A customer takes DMARC over by
+ * adding a `_dmarc` record or editing Ploy's, which detaches it from the email
+ * domain (see the DNS record routes).
  */
 async function writeManagedRecords(
 	row: EmailDomainRow,
-	zone: OrganizationDomainRow,
+	zone: Pick<OrganizationDomainRow, "id" | "domain">,
 ): Promise<void> {
 	const dmarcRecords = await db.query.dnsRecord.findMany({
 		where: {
@@ -166,10 +169,10 @@ async function writeManagedRecords(
 			name: { eq: relativeName(`_dmarc.${row.domain}`, zone.domain) },
 			type: DnsRecordType.TXT,
 		},
-		columns: { emailDomainId: true },
+		columns: { emailDomainId: true, type: true, content: true },
 	});
 	const existingDmarc = dmarcRecords.some(
-		(record) => record.emailDomainId !== row.id,
+		(record) => record.emailDomainId !== row.id && isDmarcRecord(record),
 	);
 	const records = emailDomainDnsRecords(row).filter(
 		(record) => record.purpose !== "dmarc" || !existingDmarc,
@@ -328,6 +331,42 @@ export async function setEmailDomainReceiving(
 		await writeManagedRecords(updated, zone);
 	}
 	return updated;
+}
+
+/**
+ * Called after a DMARC record at `recordName` (relative to the zone) was
+ * deleted: when that name belongs to a custom email domain on this zone and no
+ * other DMARC record is left there, Ploy publishes its default policy again,
+ * so the domain is never left without DMARC.
+ */
+export async function restoreDefaultDmarc(
+	zone: Pick<OrganizationDomainRow, "id" | "domain" | "organizationId">,
+	recordName: string,
+): Promise<void> {
+	const name = recordName.toLowerCase();
+	const domain =
+		name === "_dmarc"
+			? zone.domain
+			: name.startsWith("_dmarc.")
+				? `${name.slice("_dmarc.".length)}.${zone.domain}`
+				: null;
+	if (!domain) {
+		return;
+	}
+	const row = await db.query.emailDomain.findFirst({
+		where: {
+			organizationId: { eq: zone.organizationId },
+			domain: { eq: domain },
+			kind: EmailDomainKind.CUSTOM,
+		},
+	});
+	if (!row) {
+		return;
+	}
+	const managedZone = await findManagedDnsDomain(row.organizationId, domain);
+	if (managedZone?.id === zone.id) {
+		await writeManagedRecords(row, managedZone);
+	}
 }
 
 /**

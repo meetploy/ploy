@@ -2,6 +2,7 @@ export * from "./types.js";
 export {
 	diffRrsets,
 	dnsRecordContentError,
+	isDmarcRecord,
 	toRrsets,
 	type DesiredZone,
 } from "./records.js";
