@@ -71,8 +71,26 @@ there is nothing to copy.
 
 That includes the DMARC record: Ploy adds `_dmarc.<domain>` with
 `v=DMARC1; p=none;`, a monitoring-only policy, when the zone has no DMARC
-record of its own. A DMARC record you already have is never replaced. To use a
-stricter policy, add your own `_dmarc` record before adding the email domain.
+record of its own. A DMARC record you already have is never replaced. Records
+Ploy manages for email are marked **Email** in the domain's DNS records.
+
+You can switch to a stricter policy at any time, before or after adding the
+email domain:
+
+- **Edit Ploy's `_dmarc` record**, for example to
+  `v=DMARC1; p=reject; sp=reject; adkim=r; aspf=r`. The record becomes yours:
+  Ploy no longer rewrites it and keeps it if you remove the email domain.
+- **Or add your own `_dmarc` TXT record.** It replaces Ploy's default, so the
+  name keeps a single DMARC record.
+
+A name can only have one DMARC record: receivers ignore DMARC entirely when
+they find more than one, so Ploy DNS rejects a second one and the record check
+flags it on other DNS providers. If you delete your DMARC record, Ploy adds its
+`p=none` default back, so the domain is never left without one.
+
+Before you choose `p=quarantine` or `p=reject`, make sure every service that
+sends mail as your domain signs it with DKIM or passes SPF for it. Mail sent
+through Ploy Email is DKIM-signed for your domain.
 
 ### Checking records
 

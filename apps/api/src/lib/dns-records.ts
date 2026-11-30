@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-import { db, DnsProvider, DnsRecordType, tables } from "@meetploy/db";
-import { queueDomainSync } from "@meetploy/dns";
+import { db, DnsProvider, DnsRecordType, inArray, tables } from "@meetploy/db";
+import { isDmarcRecord, queueDomainSync } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 import {
 	dnsRecordKey,
@@ -55,12 +55,46 @@ interface ExistingDnsRecord {
 	content: string;
 	priority: number | null;
 	flattenCname?: boolean;
+	emailDomainId?: string | null;
 }
 
 interface ConflictCandidate {
 	name: string;
 	type: string;
+	content?: string;
 	flattenCname?: boolean;
+}
+
+interface RecordAtName {
+	type: string;
+	content?: string;
+	flattenCname?: boolean;
+	/** Set on records Ploy Email writes for an email domain. */
+	emailDomainId?: string | null;
+}
+
+export const DUPLICATE_DMARC_ERROR =
+	"A DMARC record already exists at this name. Edit it instead: receivers ignore DMARC when a name has more than one.";
+
+/**
+ * A DMARC record may not join another DMARC record of the customer's at its
+ * name. Ploy Email's default DMARC record does not count: the customer's
+ * record replaces it (see `replaceManagedDmarc`).
+ */
+function isDuplicateDmarc(
+	record: { type: string; content?: string },
+	existingAtName: RecordAtName[],
+): boolean {
+	return (
+		record.content !== undefined &&
+		isDmarcRecord({ type: record.type, content: record.content }) &&
+		existingAtName.some(
+			(r) =>
+				!r.emailDomainId &&
+				r.content !== undefined &&
+				isDmarcRecord({ type: r.type, content: r.content }),
+		)
+	);
 }
 
 /**
@@ -82,13 +116,17 @@ function isPlainCname(record: { type: string; flattenCname?: boolean }) {
  * Returns the reason a record cannot be added next to `existing` records at
  * the same name, or null when it can. With `exclusiveCname`, an unflattened
  * CNAME may not share its name with anything and may not sit at the apex.
+ * A name also holds at most one customer DMARC record.
  */
 export function getDnsRecordConflict(
 	record: ConflictCandidate,
-	existingAtName: { type: string; flattenCname?: boolean }[],
+	existingAtName: RecordAtName[],
 	exclusiveCname = false,
 ): string | null {
 	const { type } = record;
+	if (isDuplicateDmarc(record, existingAtName)) {
+		return DUPLICATE_DMARC_ERROR;
+	}
 	if (
 		type === "cname" &&
 		existingAtName.some((r) => r.type === "a" || r.type === "aaaa")
@@ -127,6 +165,55 @@ export function getFlattenCnameError(input: {
 	return null;
 }
 
+/**
+ * Removes the default DMARC records Ploy Email wrote at `names`, so the
+ * customer's own DMARC record there takes over. Email domain rewrites leave a
+ * name alone once it has a customer DMARC record.
+ */
+export async function replaceManagedDmarc(
+	tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+	domainId: string,
+	names: string[],
+): Promise<string[]> {
+	if (names.length === 0) {
+		return [];
+	}
+	const managed = (
+		await tx.query.dnsRecord.findMany({
+			where: {
+				organizationDomainId: { eq: domainId },
+				name: { in: names },
+				type: DnsRecordType.TXT,
+				emailDomainId: { isNotNull: true },
+			},
+		})
+	).filter(isDmarcRecord);
+	if (managed.length === 0) {
+		return [];
+	}
+	await tx.delete(tables.dnsRecord).where(
+		inArray(
+			tables.dnsRecord.id,
+			managed.map((record) => record.id),
+		),
+	);
+	return managed.map((record) => record.name);
+}
+
+/**
+ * Detaches a Ploy Email DMARC record the customer edited, so it is theirs
+ * from now on and email domain rewrites no longer replace it.
+ */
+export function dmarcOwnershipUpdate(record: {
+	type: string;
+	content: string;
+	emailDomainId: string | null;
+}): { emailDomainId?: null } {
+	return record.emailDomainId !== null && isDmarcRecord(record)
+		? { emailDomainId: null }
+		: {};
+}
+
 /** Insert validated records for a domain; the single write path for dns_record. */
 export async function insertDnsRecords(
 	domain: { id: string; domain: string },
@@ -136,24 +223,42 @@ export async function insertDnsRecords(
 		return [];
 	}
 
-	const records = await db
-		.insert(tables.dnsRecord)
-		.values(
-			inputs.map((input) => ({
-				organizationDomainId: domain.id,
-				name: input.name.toLowerCase(),
-				type: DnsRecordType[
-					input.type.toUpperCase() as keyof typeof DnsRecordType
-				],
-				content: input.content,
-				ttl: input.ttl,
-				priority: input.priority ?? null,
-				flattenCname: input.flattenCname,
-				ployRouting: false,
-				proxied: input.proxied,
-			})),
-		)
-		.returning();
+	const { records, replacedDmarc } = await db.transaction(async (tx) => {
+		const replaced = await replaceManagedDmarc(
+			tx,
+			domain.id,
+			inputs
+				.filter((input) => isDmarcRecord(input))
+				.map((input) => input.name.toLowerCase()),
+		);
+		const inserted = await tx
+			.insert(tables.dnsRecord)
+			.values(
+				inputs.map((input) => ({
+					organizationDomainId: domain.id,
+					name: input.name.toLowerCase(),
+					type: DnsRecordType[
+						input.type.toUpperCase() as keyof typeof DnsRecordType
+					],
+					content: input.content,
+					ttl: input.ttl,
+					priority: input.priority ?? null,
+					flattenCname: input.flattenCname,
+					ployRouting: false,
+					proxied: input.proxied,
+				})),
+			)
+			.returning();
+		return { records: inserted, replacedDmarc: replaced };
+	});
+
+	if (replacedDmarc.length > 0) {
+		logger.info("Customer DMARC record replaced Ploy Email's default", {
+			domainId: domain.id,
+			domain: domain.domain,
+			names: replacedDmarc,
+		});
+	}
 
 	queueDomainSync(domain.id);
 
@@ -189,7 +294,7 @@ export function classifyImportCandidates(
 	exclusiveCname = false,
 ): ClassifiedImportCandidate[] {
 	const existingKeys = new Set(existing.map(dnsRecordKey));
-	const byName = new Map<string, { type: string; flattenCname?: boolean }[]>();
+	const byName = new Map<string, RecordAtName[]>();
 	for (const record of existing) {
 		const name = record.name.toLowerCase();
 		byName.set(name, [...(byName.get(name) ?? []), record]);

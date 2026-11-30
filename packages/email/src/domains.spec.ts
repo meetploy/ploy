@@ -13,16 +13,23 @@ import {
 } from "@meetploy/db";
 import { queueDomainSync } from "@meetploy/dns";
 
+import { checkEmailDnsRecords } from "./dns-check.js";
 import {
 	addCustomDomain,
 	emailDomainDnsRecords,
 	refreshEmailDomain,
 	removeEmailDomain,
+	restoreDefaultDmarc,
 	setEmailDomainReceiving,
 	storedRecordChecks,
 } from "./domains.js";
 
-vi.mock("@meetploy/dns", () => ({ queueDomainSync: vi.fn() }));
+import type * as Dns from "@meetploy/dns";
+
+vi.mock("@meetploy/dns", async (importOriginal) => ({
+	...(await importOriginal<typeof Dns>()),
+	queueDomainSync: vi.fn(),
+}));
 
 const dns = vi.hoisted(() => ({
 	answers: new Map<string, string[][]>(),
@@ -51,7 +58,10 @@ vi.mock("node:dns/promises", () => {
 			return answer("TXT", name);
 		}
 	}
-	return { Resolver };
+	return {
+		Resolver,
+		default: { NODATA: "ENODATA", NOTFOUND: "ENOTFOUND", Resolver },
+	};
 });
 
 const suffix = randomBytes(4).toString("hex");
@@ -124,6 +134,25 @@ describe("refreshEmailDomain", () => {
 			checkedAt: null,
 			checks: [undefined, undefined, undefined, undefined],
 		});
+	});
+
+	test("flags a name with more than one DMARC record", async () => {
+		const dup = `dup-${suffix}.example.com`;
+		dns.answers.set(`TXT _dmarc.${dup}`, [
+			["v=DMARC1; p=none;"],
+			["v=DMARC1; p=reject;"],
+		]);
+		const [dmarc] = emailDomainDnsRecords({
+			domain: dup,
+			kind: EmailDomainKind.CUSTOM,
+			dkimTokens: [],
+			mailFromDomain: null,
+			receivingEnabled: false,
+		});
+
+		const [check] = await checkEmailDnsRecords(dup, [dmarc]);
+		expect(check.status).toBe("mismatch");
+		expect(check.hint).toMatch(/more than one DMARC record/);
 	});
 
 	test("does not check ploy.email domains", async () => {
@@ -242,6 +271,74 @@ describe("email records on Ploy DNS", () => {
 			dmarc.map(({ content, emailDomainId }) => ({ content, emailDomainId })),
 		).toEqual([{ content: "v=DMARC1; p=reject;", emailDomainId: null }]);
 
+		await removeEmailDomain(row);
+	});
+
+	test("drops its DMARC record once the customer has their own", async () => {
+		const { row } = await addCustomDomain(organizationId, `late.${zoneDomain}`);
+		await db.insert(tables.dnsRecord).values({
+			organizationDomainId: zoneId,
+			name: "_dmarc.late",
+			type: DnsRecordType.TXT,
+			content: "v=DMARC1; p=quarantine;",
+			ttl: 3600,
+		});
+
+		await setEmailDomainReceiving(row, true);
+
+		const dmarc = await db.query.dnsRecord.findMany({
+			where: {
+				organizationDomainId: { eq: zoneId },
+				name: { eq: "_dmarc.late" },
+			},
+		});
+		expect(
+			dmarc.map(({ content, emailDomainId }) => ({ content, emailDomainId })),
+		).toEqual([{ content: "v=DMARC1; p=quarantine;", emailDomainId: null }]);
+
+		await removeEmailDomain(row);
+	});
+
+	test("keeps a DMARC record the customer took over and restores the default after it is deleted", async () => {
+		const { row } = await addCustomDomain(
+			organizationId,
+			`taken.${zoneDomain}`,
+		);
+		const dmarcWhere = {
+			organizationDomainId: { eq: zoneId },
+			name: { eq: "_dmarc.taken" },
+		};
+		const dmarc = async () =>
+			(await db.query.dnsRecord.findMany({ where: dmarcWhere })).map(
+				({ content, emailDomainId }) => ({ content, emailDomainId }),
+			);
+
+		await db
+			.update(tables.dnsRecord)
+			.set({ content: "v=DMARC1; p=reject;", emailDomainId: null })
+			.where(eq(tables.dnsRecord.name, "_dmarc.taken"));
+		await setEmailDomainReceiving(row, true);
+		expect(await dmarc()).toEqual([
+			{ content: "v=DMARC1; p=reject;", emailDomainId: null },
+		]);
+
+		await db
+			.delete(tables.dnsRecord)
+			.where(eq(tables.dnsRecord.name, "_dmarc.taken"));
+		vi.mocked(queueDomainSync).mockClear();
+		await restoreDefaultDmarc(
+			{ id: zoneId, domain: zoneDomain, organizationId },
+			"_dmarc.taken",
+		);
+		expect(await dmarc()).toEqual([
+			{ content: "v=DMARC1; p=none;", emailDomainId: row.id },
+		]);
+		expect(queueDomainSync).toHaveBeenCalledWith(zoneId);
+
+		await restoreDefaultDmarc(
+			{ id: zoneId, domain: zoneDomain, organizationId },
+			"_dmarc.unknown",
+		);
 		await removeEmailDomain(row);
 	});
 });
