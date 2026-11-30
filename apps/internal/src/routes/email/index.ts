@@ -181,6 +181,7 @@ emailRoutes.post(
 				raw,
 				headers,
 				relayReplies: c.req.query("relay") === "1",
+				subjectTag: c.req.query("tag") === "1",
 			}),
 		);
 	},

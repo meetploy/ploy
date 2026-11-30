@@ -546,6 +546,59 @@ describe("reply relay", () => {
 		);
 	});
 
+	test("tags the subject and removes the tag from the relayed reply", async () => {
+		const sendRaw = vi.spyOn(emailProvider(), "sendRaw");
+		try {
+			const row = await receivedRow();
+			await forwardInboundEmail(row, {
+				rcptTo: "tag@example.org",
+				raw: forwardRaw,
+				headers: {},
+				relayReplies: true,
+				subjectTag: true,
+			});
+			const forwarded = sendRaw.mock.calls[0][0];
+			expect(messageHeader(forwarded.raw, "subject")).toBe(
+				"[Jane <jane@example.com>] Where is my order?",
+			);
+			const relay = (await db.query.emailReplyRelay.findFirst({
+				where: { projectId: { eq: projectId } },
+				orderBy: { createdAt: "desc" },
+			}))!;
+			const accepted = replyNotification(relay.address, {
+				from: "tag@example.org",
+				source: "tag@example.org",
+			});
+			await recordInboundEmail(accepted);
+			const [storedReply] = await rows(accepted.sesMessageId);
+			const result = await relayReply(
+				storedReply,
+				new TextEncoder().encode(
+					[
+						"From: tag@example.org",
+						`To: ${relay.address}`,
+						"Subject: Re: [Jane <jane@example.com>] Where is my order?",
+						"Content-Type: text/plain",
+						"",
+						"It ships today.",
+					].join("\r\n"),
+				),
+			);
+			if (!("sent" in result)) {
+				throw new Error(`expected a relayed reply, got ${result.dropped}`);
+			}
+			const relayed = sendRaw.mock.calls[1][0];
+			expect(messageHeader(relayed.raw, "subject")).toBe(
+				"Re: Where is my order?",
+			);
+			expect(Buffer.from(relayed.raw).toString("latin1")).not.toContain(
+				"jane@example.com]",
+			);
+		} finally {
+			sendRaw.mockRestore();
+		}
+	});
+
 	async function receivedRow() {
 		const parsed = parseInboundNotification(notification())!;
 		await recordInboundEmail(parsed);

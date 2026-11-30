@@ -3,6 +3,7 @@ import { EmailError } from "@/errors.js";
 import { isInboxAddress } from "@/inbox.js";
 import {
 	buildRelayedReply,
+	decodeHeaderWords,
 	isAutomaticMessage,
 	messageHeader,
 	messageIds,
@@ -11,7 +12,7 @@ import { sendRawEmail } from "@/send.js";
 
 import { db, EmailPurpose, eq, lowercaseId, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { untaggedEmailAddress } from "@meetploy/shared";
+import { removeEmailSubjectTag, untaggedEmailAddress } from "@meetploy/shared";
 
 import type { InboundNotification } from "@/inbound.js";
 import type { SentEmail } from "@/send.js";
@@ -183,6 +184,8 @@ export async function relayReply(
 		return { dropped: "The reply address is invalid." };
 	}
 	const references = messageIds(relay.references);
+	const subject = decodeHeaderWords(messageHeader(raw, "subject") ?? "");
+	const untagged = removeEmailSubjectTag(subject, recipient.address);
 	const sent = await sendRawEmail({
 		inboundId: row.id,
 		organizationId: relay.organizationId,
@@ -190,12 +193,13 @@ export async function relayReply(
 		purpose: EmailPurpose.WORKER,
 		from: sender.address,
 		to: [recipient.address],
-		subject: messageHeader(raw, "subject") ?? "",
+		subject: untagged,
 		raw: buildRelayedReply(raw, {
 			from: relay.sender,
 			to: relay.recipient,
 			inReplyTo: relay.inReplyTo,
 			references,
+			subject: untagged === subject ? undefined : untagged,
 		}),
 	});
 	// The reply is sent: a failed bookkeeping update must not make the job

@@ -2,6 +2,8 @@ import { describe, expect, test, vi } from "vitest";
 
 import {
 	buildRelayedReply,
+	decodeHeaderWords,
+	encodeHeaderWords,
 	isAutomaticMessage,
 	messageHeader,
 	messageIds,
@@ -26,6 +28,29 @@ const RAW = [
 	"",
 	"Body line\r\n\r\nwith a blank line",
 ].join("\r\n");
+
+describe("header words", () => {
+	test("decodes base64 and quoted-printable encoded-words", () => {
+		expect(
+			decodeHeaderWords("=?UTF-8?B?Q2Fmw6k=?= =?utf-8?Q?_ol=C3=A9?= done"),
+		).toBe("Café olé done");
+		expect(decodeHeaderWords("Plain")).toBe("Plain");
+	});
+
+	test("decodes raw UTF-8", () => {
+		expect(
+			decodeHeaderWords(Buffer.from("Café", "utf8").toString("latin1")),
+		).toBe("Café");
+	});
+
+	test("encodes non-ASCII values and round-trips them", () => {
+		expect(encodeHeaderWords("Plain")).toBe("Plain");
+		const long = "[Zoë <zoe@example.com>] ".repeat(4);
+		const encoded = encodeHeaderWords(long);
+		expect(encoded).toMatch(/^=\?UTF-8\?B\?/);
+		expect(decodeHeaderWords(encoded.replace(/\r\n /g, " "))).toBe(long);
+	});
+});
 
 describe("rewriteForwardedMessage", () => {
 	test("replaces identity and trace headers and keeps the body", () => {
