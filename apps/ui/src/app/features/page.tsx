@@ -11,7 +11,7 @@ import { featureCategories, featureList } from "./[slug]/_data/features";
 
 import type { Metadata } from "next";
 
-const title = "Features — everything included in the open serverless cloud";
+const title = "Ploy features: the open-source serverless cloud";
 const description =
 	"Push to deploy from GitHub or Ploy Git, serverless workers, SQLite databases, queues, durable workflows, cron, state, file storage, sandboxes, an AI gateway, and auth. Open source and self-hostable.";
 

@@ -3,6 +3,7 @@ import { Check, X } from "lucide-react";
 import Link from "next/link";
 
 import { AuthLink } from "@/components/shared/auth-link";
+import { formatReviewDate } from "@/lib/seo";
 
 import { Button, Tag } from "@meetploy/storybook";
 
@@ -23,7 +24,19 @@ function FeatureValue({ value }: { value: ComparisonValue }) {
 	);
 }
 
-export function ComparisonTable({ comparison }: { comparison: Comparison }) {
+interface ComparisonTableProps {
+	comparison: Comparison;
+	/** ISO date the competitor facts were last verified. */
+	reviewed: string;
+	/** Path of the matching alternatives page, when one exists. */
+	alternativesHref?: string;
+}
+
+export function ComparisonTable({
+	comparison,
+	reviewed,
+	alternativesHref,
+}: ComparisonTableProps) {
 	return (
 		<section className="w-full py-12 md:py-24 lg:py-32 bg-background">
 			<div className="container px-4 md:px-6 max-w-5xl mx-auto">
@@ -118,6 +131,12 @@ export function ComparisonTable({ comparison }: { comparison: Comparison }) {
 					))}
 				</div>
 
+				<p className="mt-3 text-xs text-muted-foreground">
+					{comparison.competitor} details are taken from its public pricing and
+					documentation pages. Last reviewed{" "}
+					<time dateTime={reviewed}>{formatReviewDate(reviewed)}</time>.
+				</p>
+
 				<div className="mt-8 bg-primary/5 dark:bg-primary/10 rounded-lg p-6 border border-primary/20">
 					<h3 className="font-bold text-lg mb-3 text-primary">
 						Why choose Ploy?
@@ -198,6 +217,15 @@ export function ComparisonTable({ comparison }: { comparison: Comparison }) {
 						>
 							All comparisons
 						</Button>
+						{alternativesHref && (
+							<Button
+								size="lg"
+								variant="ghost"
+								render={<Link prefetch={true} href={alternativesHref} />}
+							>
+								{comparison.competitor} alternatives
+							</Button>
+						)}
 					</div>
 					<p className="text-sm text-muted-foreground mt-3">
 						No credit card required • Self-host option available • Open source
