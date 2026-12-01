@@ -491,6 +491,31 @@ shows the nameservers that zone was given.
 The provider is recorded per domain when its zone is created, so changing
 `DNS_PROVIDER` later only affects domains delegated after the change.
 
+#### Branded nameservers
+
+With `google_cloud_dns`, the dashboard can show nameservers under your own
+domain (`d1.ns.example.com`) instead of Google's (`ns-cloud-d1.googledomains.com`).
+Each zone is still served by the Google nameserver set it was assigned; only the
+names change.
+
+```bash
+# API and worker: hand out branded names for new zones
+GOOGLE_CLOUD_DNS_NAMESERVER_DOMAIN=ns.example.com
+
+# Worker: the Cloud DNS zone for ns.example.com that holds the branded hosts
+GOOGLE_CLOUD_DNS_NAMESERVER_ZONE=ploy-nameservers
+# Optional: the project of that zone (defaults to GOOGLE_CLOUD_DNS_PROJECT)
+GOOGLE_CLOUD_DNS_NAMESERVER_PROJECT=your-project-id
+```
+
+Create a dedicated public zone for the nameserver domain and delegate it from
+its parent (with a DS record if the parent is signed). The worker owns every
+record in that zone: every 15 minutes it resolves Google's 20 nameserver hosts
+and keeps `a1`–`e4` pointed at their current addresses. When a lookup fails, the
+host keeps its last known addresses. New zones get branded names, with the zone
+apex NS and SOA rewritten to match, only once those names resolve. Until then,
+and for zones created before, the dashboard shows Google's names.
+
 ### SSL/TLS Certificates
 
 Use a reverse proxy like Nginx or Caddy for SSL:

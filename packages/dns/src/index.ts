@@ -14,3 +14,7 @@ export {
 	verifyDelegation,
 	type DelegationCheck,
 } from "./delegation.js";
+export {
+	isBrandedNameserver,
+	syncBrandedNameservers,
+} from "./providers/google-cloud-dns-nameservers.js";

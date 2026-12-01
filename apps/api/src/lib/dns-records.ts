@@ -1,7 +1,11 @@
 import { z } from "zod";
 
 import { db, DnsProvider, DnsRecordType, inArray, tables } from "@meetploy/db";
-import { isDmarcRecord, queueDomainSync } from "@meetploy/dns";
+import {
+	isBrandedNameserver,
+	isDmarcRecord,
+	queueDomainSync,
+} from "@meetploy/dns";
 import { syncZoneDmarc } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import {
@@ -351,7 +355,8 @@ function isPloyNameserver(nameserver: string, assigned: string[]): boolean {
 	const customDomain = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	return (
 		assigned.some((ns) => normalizeHostname(ns) === nameserver) ||
-		nameserver.endsWith(`.ns.${normalizeHostname(customDomain)}`)
+		nameserver.endsWith(`.ns.${normalizeHostname(customDomain)}`) ||
+		isBrandedNameserver(nameserver)
 	);
 }
 
