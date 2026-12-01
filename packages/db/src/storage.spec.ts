@@ -159,6 +159,48 @@ describe("storage mode aware placement", () => {
 		});
 	});
 
+	it("refuses an existing placement of a database being deleted", async () => {
+		process.env.DB_STORAGE_MODE = "turso-cloud";
+
+		databasePlacementFindFirst.mockResolvedValue({
+			databaseId: "db-deleting",
+			namespace: "ploy-db-deleting",
+			storageGroupId: "group-1",
+			database: { deletingAt: new Date() },
+			storageGroup: { replicas: [] },
+		});
+
+		const { ensureDatabasePlacement } = await loadStorageModule();
+
+		await expect(
+			ensureDatabasePlacement({ databaseId: "db-deleting" }),
+		).rejects.toThrow("Database db-deleting is being deleted");
+		expect(ensureTursoDatabase).not.toHaveBeenCalled();
+	});
+
+	it("refuses to create a placement for a database being deleted", async () => {
+		process.env.DB_STORAGE_MODE = "turso-cloud";
+
+		databasePlacementFindFirst.mockResolvedValue(null);
+		databaseFindFirst.mockResolvedValue({
+			tursoCloudId: "cloudid",
+			deletingAt: new Date(),
+		});
+		storageGroupFindFirst.mockResolvedValue({
+			id: "group-1",
+			name: "default",
+			replicas: [],
+		});
+
+		const { ensureDatabasePlacement } = await loadStorageModule();
+
+		await expect(
+			ensureDatabasePlacement({ databaseId: "db-deleting" }),
+		).rejects.toThrow("Database db-deleting is being deleted");
+		expect(ensureTursoDatabase).not.toHaveBeenCalled();
+		expect(insert).not.toHaveBeenCalled();
+	});
+
 	it("resolves Turso placements into authenticated primary endpoints", async () => {
 		process.env.DB_STORAGE_MODE = "turso-cloud";
 

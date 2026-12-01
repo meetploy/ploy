@@ -40,6 +40,7 @@ import {
 	registerVectorFunctions,
 } from "@meetploy/shared";
 
+import { isDeletableDatabaseId } from "./database-id.js";
 import {
 	type DbResult,
 	dumpNamespace,
@@ -920,6 +921,10 @@ app.post("/invalidate/:databaseId", (c) => {
 // this route: the handler's scoped DB binding allows runtime paths only.
 app.delete("/databases/:databaseId", async (c) => {
 	const databaseId = c.req.param("databaseId");
+	// Strict: "." would otherwise resolve to the whole databases directory.
+	if (!isDeletableDatabaseId(databaseId)) {
+		return c.json({ success: false, error: "Invalid databaseId format" }, 400);
+	}
 
 	const cachedDb = dbCache.get(databaseId);
 	if (cachedDb) {

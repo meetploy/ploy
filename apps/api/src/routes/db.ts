@@ -8,6 +8,7 @@ import {
 } from "@/lib/db-service-client.js";
 
 import {
+	and,
 	db,
 	eq,
 	InternalUsageKind,
@@ -2332,6 +2333,9 @@ async function findActiveDatabaseBindings(
 	);
 }
 
+// Turso database deletes usually finish within seconds.
+const DATABASE_STORAGE_DELETE_TIMEOUT_MS = 60_000;
+
 const deleteOrgDatabaseRoute = createRoute({
 	method: "delete",
 	path: "/org/{orgId}/db/{databaseId}",
@@ -2391,6 +2395,17 @@ const deleteOrgDatabaseRoute = createRoute({
 			},
 			description: "A project still binds the database",
 		},
+		502: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description:
+				"Dropping the storage failed; the database stays marked for deletion, retry",
+		},
 	},
 });
 
@@ -2416,13 +2431,17 @@ dbRoutes.openapi(deleteOrgDatabaseRoute, async (c) => {
 	}
 
 	await db.transaction(async (tx) => {
-		// Lock the row first. A deploy that binds the database from now on waits
-		// on this lock (foreign key check) and then fails instead of binding a
-		// dropped database, so the binding check below cannot go stale.
+		// Lock the row first. A deploy that binds the database meanwhile waits
+		// on this lock (foreign key check), so the binding check cannot go stale.
 		const [locked] = await tx
 			.select({ id: tables.database.id })
 			.from(tables.database)
-			.where(eq(tables.database.id, databaseId))
+			.where(
+				and(
+					eq(tables.database.id, databaseId),
+					eq(tables.database.organizationId, orgId),
+				),
+			)
 			.for("update");
 		if (!locked) {
 			throw new HTTPException(404, {
@@ -2443,13 +2462,33 @@ dbRoutes.openapi(deleteOrgDatabaseRoute, async (c) => {
 			});
 		}
 
-		// Delete the row (placement and bindings cascade), then drop the storage
-		// before committing. A failed storage drop rolls the row back so the
-		// delete can be retried, and storage is never orphaned without a row.
-		// The DB service still sees the committed placement while it drops.
-		await tx.delete(tables.database).where(eq(tables.database.id, databaseId));
-		await deleteDatabaseStorage(databaseId);
+		// Once committed, placement resolution (DB service, builder) refuses the
+		// database, so nothing recreates its storage while it is dropped.
+		await tx
+			.update(tables.database)
+			.set({ deletingAt: new Date() })
+			.where(eq(tables.database.id, databaseId));
 	});
+
+	// Storage before the row: if the drop fails, the marked row stays and the
+	// delete can be retried; the other order could orphan storage nothing
+	// points to anymore. The DB service resolves the namespace from the row.
+	try {
+		await deleteDatabaseStorage(databaseId, {
+			timeout: DATABASE_STORAGE_DELETE_TIMEOUT_MS,
+		});
+	} catch (error) {
+		logger.error("Failed to drop database storage", {
+			databaseId,
+			organizationId: orgId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw new HTTPException(502, {
+			message:
+				"Could not delete the database storage. The database is marked for deletion and can no longer be used; retry the delete.",
+		});
+	}
+	await db.delete(tables.database).where(eq(tables.database.id, databaseId));
 
 	logger.info("Deleted database", {
 		databaseId,

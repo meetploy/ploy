@@ -1900,6 +1900,9 @@ export const database = snakeCase.table(
 			.notNull()
 			.unique("database_tursoCloudId_unique")
 			.$defaultFn(lowercaseId),
+		// Set once a delete starts; placement resolution refuses the database so
+		// nothing recreates its storage while it is dropped.
+		deletingAt: timestamp(),
 	},
 	(table) => [
 		index("database_organization_id_idx").on(table.organizationId),

@@ -76,6 +76,14 @@ export async function ensureDefaultTursoStorageGroup() {
 	return group;
 }
 
+/** The database is being deleted; its storage must not be (re)created. */
+export class DatabaseDeletingError extends Error {
+	public constructor(databaseId: string) {
+		super(`Database ${databaseId} is being deleted`);
+		this.name = "DatabaseDeletingError";
+	}
+}
+
 export async function ensureDatabasePlacement(options: {
 	databaseId: string;
 	namespace?: string;
@@ -86,6 +94,9 @@ export async function ensureDatabasePlacement(options: {
 	}
 
 	let placement = await getDatabasePlacement(options.databaseId);
+	if (placement?.database?.deletingAt) {
+		throw new DatabaseDeletingError(options.databaseId);
+	}
 
 	if (placement && isTursoCloudStorageMode()) {
 		await ensureTursoDatabase({ name: placement.namespace });
@@ -97,12 +108,15 @@ export async function ensureDatabasePlacement(options: {
 			options.storageGroupId ?? (await ensureDefaultTursoStorageGroup()).id;
 		const databaseRow = await db.query.database.findFirst({
 			where: { id: options.databaseId },
-			columns: { tursoCloudId: true },
+			columns: { tursoCloudId: true, deletingAt: true },
 		});
 		if (!databaseRow) {
 			throw new Error(
 				`Database ${options.databaseId} not found when creating placement`,
 			);
+		}
+		if (databaseRow.deletingAt) {
+			throw new DatabaseDeletingError(options.databaseId);
 		}
 		const namespace =
 			options.namespace ?? getTursoDatabaseName(databaseRow.tursoCloudId);

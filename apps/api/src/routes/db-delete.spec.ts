@@ -11,7 +11,6 @@ import {
 
 import {
 	db,
-	eq,
 	inArray,
 	OrganizationRole,
 	ProjectStatus,
@@ -158,7 +157,9 @@ describe("DELETE /orgs/org/{orgId}/db/{databaseId}", () => {
 			id: database.id,
 			name: database.name,
 		});
-		expect(mocks.deleteDatabaseStorage).toHaveBeenCalledWith(database.id);
+		expect(mocks.deleteDatabaseStorage).toHaveBeenCalledWith(database.id, {
+			timeout: 60_000,
+		});
 		expect(await databaseExists(database.id)).toBe(false);
 	});
 
@@ -247,38 +248,52 @@ describe("DELETE /orgs/org/{orgId}/db/{databaseId}", () => {
 		expect(bindings).toEqual([]);
 	});
 
-	test("drops the storage while the DB service can still resolve the row", async () => {
+	test("marks the row as deleting before dropping the storage", async () => {
 		const database = await createDatabase("visible");
-		let visibleDuringDrop: boolean | undefined;
+		let rowDuringDrop: { deletingAt: Date | null } | undefined;
 		mocks.deleteDatabaseStorage.mockImplementation(async () => {
-			// The DB service reads the placement on its own connection.
-			visibleDuringDrop = await databaseExists(database.id);
+			// The DB service reads the row on its own connection, and placement
+			// resolution refuses it once deletingAt is committed.
+			rowDuringDrop = await db.query.database.findFirst({
+				where: { id: database.id },
+				columns: { deletingAt: true },
+			});
 		});
 
 		const response = await remove(ownerId, database.id, { confirm: "DELETE" });
 
 		expect(response.status).toBe(200);
-		expect(visibleDuringDrop).toBe(true);
+		expect(rowDuringDrop?.deletingAt).toBeInstanceOf(Date);
 		expect(await databaseExists(database.id)).toBe(false);
 	});
 
-	test("keeps the row and its bindings when dropping the storage fails", async () => {
+	test("keeps the marked row when dropping the storage fails, then retries", async () => {
 		const database = await createDatabase("storage_failure");
 		await db.insert(tables.projectDatabaseBinding).values({
 			projectId: deletedProjectId,
 			databaseId: database.id,
 			bindingName: "DB",
 		});
-		mocks.deleteDatabaseStorage.mockRejectedValue(new Error("Turso down"));
+		mocks.deleteDatabaseStorage.mockRejectedValueOnce(new Error("Turso down"));
 
-		const response = await remove(ownerId, database.id, { confirm: "DELETE" });
+		const failed = await remove(ownerId, database.id, { confirm: "DELETE" });
 
-		expect(response.status).toBe(500);
-		expect(await databaseExists(database.id)).toBe(true);
+		expect(failed.status).toBe(502);
+		expect(await failed.text()).toContain("retry the delete");
+		const row = await db.query.database.findFirst({
+			where: { id: database.id },
+			columns: { deletingAt: true },
+		});
+		expect(row?.deletingAt).toBeInstanceOf(Date);
 		const bindings = await db.query.projectDatabaseBinding.findMany({
 			where: { databaseId: database.id },
 		});
 		expect(bindings).toHaveLength(1);
-		await db.delete(tables.database).where(eq(tables.database.id, database.id));
+
+		const retried = await remove(ownerId, database.id, { confirm: "DELETE" });
+
+		expect(retried.status).toBe(200);
+		expect(mocks.deleteDatabaseStorage).toHaveBeenCalledTimes(2);
+		expect(await databaseExists(database.id)).toBe(false);
 	});
 });
