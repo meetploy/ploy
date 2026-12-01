@@ -907,6 +907,66 @@ describe("email project filter", () => {
 		).toBe(false);
 	});
 
+	test("stats count recent sends by status and received email", async () => {
+		const sent = (projectId: string, status: EmailMessageStatus) => ({
+			organizationId,
+			projectId,
+			purpose: EmailPurpose.WORKER,
+			fromAddress: `app@filter-${filterKey}.ploy.email`,
+			toAddress: `${crypto.randomUUID()}@example.com`,
+			subject: "recent",
+			status,
+		});
+		await db.insert(tables.emailMessage).values([
+			sent(selectedProjectId, EmailMessageStatus.DELIVERED),
+			sent(selectedProjectId, EmailMessageStatus.DELIVERED),
+			sent(selectedProjectId, EmailMessageStatus.BOUNCED),
+			sent(selectedProjectId, EmailMessageStatus.COMPLAINED),
+			sent(selectedProjectId, EmailMessageStatus.REJECTED),
+			sent(selectedProjectId, EmailMessageStatus.SENT),
+			sent(siblingProjectId, EmailMessageStatus.FAILED),
+			{
+				...sent(selectedProjectId, EmailMessageStatus.DELIVERED),
+				createdAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
+			},
+		]);
+		await db.insert(tables.emailInbound).values({
+			organizationId,
+			projectId: selectedProjectId,
+			sesMessageId: `ses-recent-${filterKey}`,
+			recipient: `recent@filter-${filterKey}.ploy.email`,
+			envelopeFrom: "bounce@example.com",
+			subject: "recent",
+		});
+
+		const stats = async (query: string) => {
+			const response = await call(
+				memberId,
+				"GET",
+				`/orgs/${organizationId}/email/stats?${query}`,
+			);
+			expect(response.status).toBe(200);
+			return await response.json();
+		};
+		expect(await stats(`projectId=${selectedProjectId}`)).toMatchObject({
+			days: 7,
+			sent: 6,
+			delivered: 2,
+			bounced: 1,
+			complained: 1,
+			failed: 1,
+			received: 1,
+		});
+		expect(await stats(`projectId=${selectedProjectId}&days=30`)).toMatchObject(
+			{ days: 30, sent: 7, delivered: 3 },
+		);
+		expect(await stats("")).toMatchObject({ sent: 7, failed: 2 });
+		expect(await stats(`projectId=${foreignProjectId}`)).toMatchObject({
+			sent: 0,
+			received: 0,
+		});
+	});
+
 	test("another organization's project discloses nothing", async () => {
 		const routes = await call(
 			memberId,
@@ -932,7 +992,7 @@ describe("email project filter", () => {
 		expect(outbound.status).toBe(200);
 		expect(await outbound.json()).toEqual({ messages: [] });
 
-		for (const path of ["routes", "inbound", "outbound"]) {
+		for (const path of ["routes", "inbound", "outbound", "stats"]) {
 			const response = await call(
 				memberId,
 				"GET",

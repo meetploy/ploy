@@ -19,6 +19,8 @@ import {
 	EmailPurpose,
 	EmailSuppressionReason,
 	eq,
+	gte,
+	inArray,
 	isNotNull,
 	OrganizationStatus,
 	sql,
@@ -381,6 +383,95 @@ email.openapi(deliverabilityRoute, async (c) => {
 		listBlockedAddresses(orgId),
 	]);
 	return c.json({ reputation, blocked }, 200);
+});
+
+const statsRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/email/stats",
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: projectFilterQuerySchema.extend({
+			days: z.enum(["7", "30"]).default("7"),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						days: z.number(),
+						since: z.date(),
+						sent: z.number(),
+						delivered: z.number(),
+						bounced: z.number(),
+						complained: z.number(),
+						failed: z.number(),
+						received: z.number(),
+					}),
+				},
+			},
+			description:
+				"Emails sent (one per recipient) by delivery status and emails received over the last 7 or 30 days, optionally of one project.",
+		},
+	},
+});
+
+email.openapi(statsRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	const { projectId, days } = c.req.valid("query");
+	await assertMember(user.id, orgId);
+
+	const windowDays = Number(days);
+	const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
+	const message = tables.emailMessage;
+	const inbound = tables.emailInbound;
+	const withStatus = (...statuses: EmailMessageStatus[]) =>
+		sql<number>`count(*) filter (where ${inArray(message.status, statuses)})::int`;
+	const [[outbound], [received]] = await Promise.all([
+		db
+			.select({
+				sent: sql<number>`count(*)::int`,
+				delivered: withStatus(EmailMessageStatus.DELIVERED),
+				bounced: withStatus(EmailMessageStatus.BOUNCED),
+				complained: withStatus(EmailMessageStatus.COMPLAINED),
+				failed: withStatus(
+					EmailMessageStatus.REJECTED,
+					EmailMessageStatus.FAILED,
+				),
+			})
+			.from(message)
+			.where(
+				and(
+					eq(message.organizationId, orgId),
+					gte(message.createdAt, since),
+					projectId ? eq(message.projectId, projectId) : undefined,
+				),
+			),
+		db
+			.select({ count: sql<number>`count(*)::int` })
+			.from(inbound)
+			.where(
+				and(
+					eq(inbound.organizationId, orgId),
+					gte(inbound.createdAt, since),
+					projectId ? eq(inbound.projectId, projectId) : undefined,
+				),
+			),
+	]);
+	return c.json(
+		{
+			days: windowDays,
+			since,
+			sent: outbound?.sent ?? 0,
+			delivered: outbound?.delivered ?? 0,
+			bounced: outbound?.bounced ?? 0,
+			complained: outbound?.complained ?? 0,
+			failed: outbound?.failed ?? 0,
+			received: received?.count ?? 0,
+		},
+		200,
+	);
 });
 
 const requestAccessRoute = createRoute({
