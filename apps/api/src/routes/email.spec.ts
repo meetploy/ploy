@@ -731,6 +731,35 @@ describe("email project filter", () => {
 				),
 				inbound(otherOrganizationId, foreignProjectId, "foreign", 2000),
 			]);
+
+		const outbound = (
+			orgId: string,
+			projectId: string,
+			name: string,
+			seconds: number,
+		) => ({
+			organizationId: orgId,
+			projectId,
+			purpose: EmailPurpose.WORKER,
+			fromAddress: `app@filter-${filterKey}.ploy.email`,
+			toAddress: `${name}@example.com`,
+			subject: `sent-${name}`,
+			createdAt: new Date(base + seconds * 1000),
+		});
+		await db
+			.insert(tables.emailMessage)
+			.values([
+				...Array.from({ length: 101 }, (_, index) =>
+					outbound(
+						organizationId,
+						selectedProjectId,
+						`selected-${index}`,
+						index,
+					),
+				),
+				outbound(organizationId, siblingProjectId, "sibling", 1000),
+				outbound(otherOrganizationId, foreignProjectId, "foreign", 2000),
+			]);
 	});
 
 	afterAll(async () => {
@@ -797,6 +826,47 @@ describe("email project filter", () => {
 		).toBe(true);
 	});
 
+	test("outbound returns the selected project's latest 100 sent emails", async () => {
+		const response = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/outbound?projectId=${selectedProjectId}`,
+		);
+		expect(response.status).toBe(200);
+		const { messages } = (await response.json()) as {
+			messages: {
+				subject: string;
+				projectId: string;
+				projectName: string;
+				status: string;
+				purpose: string;
+			}[];
+		};
+		expect(messages.map((message) => message.subject)).toEqual(
+			Array.from({ length: 100 }, (_, index) => `sent-selected-${100 - index}`),
+		);
+		expect(messages[0]).toMatchObject({
+			projectId: selectedProjectId,
+			projectName: `selected-${filterKey}`,
+			status: EmailMessageStatus.SENT,
+			purpose: EmailPurpose.WORKER,
+		});
+		expect(
+			messages.every((message) => message.projectId === selectedProjectId),
+		).toBe(true);
+
+		const all = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/outbound`,
+		);
+		const allBody = (await all.json()) as { messages: { subject: string }[] };
+		expect(allBody.messages[0].subject).toBe("sent-sibling");
+		expect(
+			allBody.messages.some((message) => message.subject === "sent-foreign"),
+		).toBe(false);
+	});
+
 	test("another organization's project discloses nothing", async () => {
 		const routes = await call(
 			memberId,
@@ -814,7 +884,15 @@ describe("email project filter", () => {
 		expect(inbound.status).toBe(200);
 		expect(await inbound.json()).toEqual({ messages: [] });
 
-		for (const path of ["routes", "inbound"]) {
+		const outbound = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/outbound?projectId=${foreignProjectId}`,
+		);
+		expect(outbound.status).toBe(200);
+		expect(await outbound.json()).toEqual({ messages: [] });
+
+		for (const path of ["routes", "inbound", "outbound"]) {
 			const response = await call(
 				memberId,
 				"GET",

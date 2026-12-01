@@ -14,6 +14,8 @@ import {
 	EmailDomainKind,
 	EmailDomainStatus,
 	EmailInboundStatus,
+	EmailMessageStatus,
+	EmailPurpose,
 	EmailSuppressionReason,
 	eq,
 	isNotNull,
@@ -137,6 +139,20 @@ function serializeInbound(
 		...inboundRetryState(message),
 	};
 }
+
+const emailOutboundSchema = z.object({
+	id: z.string(),
+	createdAt: z.date(),
+	updatedAt: z.date(),
+	projectId: z.string().nullable(),
+	projectName: z.string().nullable(),
+	purpose: z.nativeEnum(EmailPurpose),
+	from: z.string(),
+	to: z.string(),
+	subject: z.string(),
+	status: z.nativeEnum(EmailMessageStatus),
+	error: z.string().nullable(),
+});
 
 const projectFilterQuerySchema = z.object({
 	projectId: z.string().min(1).optional(),
@@ -643,6 +659,58 @@ email.openapi(listInboundRoute, async (c) => {
 			messages: messages.map((message) =>
 				serializeInbound(message, message.project?.name ?? null),
 			),
+		},
+		200,
+	);
+});
+
+const listOutboundRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/email/outbound",
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: projectFilterQuerySchema,
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({ messages: z.array(emailOutboundSchema) }),
+				},
+			},
+			description:
+				"The organization's latest 100 sent emails, one per recipient, optionally of one project.",
+		},
+	},
+});
+
+email.openapi(listOutboundRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	const { projectId } = c.req.valid("query");
+	await assertMember(user.id, orgId);
+
+	const messages = await db.query.emailMessage.findMany({
+		where: { organizationId: { eq: orgId }, ...projectFilter(projectId) },
+		orderBy: { createdAt: "desc" },
+		limit: 100,
+		with: { project: { columns: { name: true } } },
+	});
+	return c.json(
+		{
+			messages: messages.map((message) => ({
+				id: message.id,
+				createdAt: message.createdAt,
+				updatedAt: message.updatedAt,
+				projectId: message.projectId,
+				projectName: message.project?.name ?? null,
+				purpose: message.purpose,
+				from: message.fromAddress,
+				to: message.toAddress,
+				subject: message.subject,
+				status: message.status,
+				error: message.error,
+			})),
 		},
 		200,
 	);

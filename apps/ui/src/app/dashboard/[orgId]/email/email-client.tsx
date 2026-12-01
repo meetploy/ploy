@@ -12,6 +12,7 @@ import {
 	Plus,
 	RefreshCw,
 	Reply,
+	Send,
 	Server,
 	ShieldCheck,
 	Trash2,
@@ -75,6 +76,8 @@ type EmailDnsRecord = EmailDomain["records"][number];
 type RecordCheck = NonNullable<EmailDnsRecord["check"]>;
 type EmailInbound =
 	paths["/orgs/{orgId}/email/inbound"]["get"]["responses"][200]["content"]["application/json"]["messages"][number];
+type EmailOutbound =
+	paths["/orgs/{orgId}/email/outbound"]["get"]["responses"][200]["content"]["application/json"]["messages"][number];
 
 const USE_CASE_MIN = 20;
 const USE_CASE_MAX = 2000;
@@ -157,7 +160,7 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 						/>
 					</>
 				)}
-				<OrganizationReceivingSection orgId={orgId} />
+				<OrganizationMessagesSection orgId={orgId} />
 			</div>
 		</div>
 	);
@@ -692,6 +695,43 @@ function InboundStatusTag({ status }: { status: EmailInbound["status"] }) {
 	}
 }
 
+function OutboundStatusTag({ status }: { status: EmailOutbound["status"] }) {
+	switch (status) {
+		case "delivered":
+			return (
+				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
+					Delivered
+				</Tag>
+			);
+		case "bounced":
+			return (
+				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
+					Bounced
+				</Tag>
+			);
+		case "complained":
+			return (
+				<Tag variant="warning" icon={<AlertCircle className="h-3 w-3" />}>
+					Marked as spam
+				</Tag>
+			);
+		case "rejected":
+			return (
+				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
+					Rejected
+				</Tag>
+			);
+		case "failed":
+			return (
+				<Tag variant="error" icon={<AlertCircle className="h-3 w-3" />}>
+					Failed
+				</Tag>
+			);
+		default:
+			return <Tag icon={<Send className="h-3 w-3" />}>Sent</Tag>;
+	}
+}
+
 /** A received email's status, its error or next attempt, and the retry action. */
 function InboundStatus({
 	orgId,
@@ -979,6 +1019,147 @@ function ReceivingSection({
 														<span className="font-mono">
 															{message.recipient}
 														</span>
+													</div>
+													<div className="mt-3 space-y-3 sm:hidden">
+														<div className="text-xs text-muted-foreground">
+															{formatDateTime(message.createdAt)} · {project}
+														</div>
+														{status}
+													</div>
+												</TableCell>
+												<TableCell className="hidden align-top text-sm sm:table-cell">
+													{project}
+												</TableCell>
+												<TableCell className="hidden align-top whitespace-normal sm:table-cell">
+													{status}
+												</TableCell>
+											</TableRow>
+										);
+									})}
+								</TableBody>
+							</Table>
+						</div>
+					)}
+				</CardContent>
+			</Card>
+		</>
+	);
+}
+
+function SendingSection({
+	orgId,
+	projectId,
+}: {
+	orgId: string;
+	projectId?: string;
+}) {
+	const api = useApi();
+	const outbound = api.useQuery("get", "/orgs/{orgId}/email/outbound", {
+		params: { path: { orgId }, query: { projectId } },
+	});
+	const messages = outbound.data?.messages ?? [];
+	return (
+		<>
+			<div className="pt-2">
+				<h2 className="text-xl font-semibold tracking-tight">Sending</h2>
+				<p className="text-sm text-muted-foreground mt-1">
+					Email sent by workers and Ploy Auth, one row per recipient. The status
+					updates as the receiving server delivers, bounces, or reports it as
+					spam.
+				</p>
+			</div>
+			<Card>
+				<CardHeader>
+					<CardTitle>Outbound</CardTitle>
+					<CardDescription>
+						{projectId
+							? "The latest 100 emails sent by this project."
+							: "The latest 100 emails sent across all projects."}
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					{outbound.isLoading ? (
+						<div
+							role="status"
+							className="flex items-center gap-2 text-sm text-muted-foreground"
+						>
+							<Loader2 className="h-5 w-5 animate-spin" />
+							Loading messages…
+						</div>
+					) : outbound.isError ? (
+						<Alert variant="destructive">
+							<AlertCircle />
+							<AlertTitle>Unable to load sent email</AlertTitle>
+							<AlertDescription>
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() => void outbound.refetch()}
+								>
+									Try again
+								</Button>
+							</AlertDescription>
+						</Alert>
+					) : messages.length === 0 ? (
+						<p className="text-sm text-muted-foreground">
+							{projectId
+								? "This project has not sent any email yet."
+								: "No email sent yet."}
+						</p>
+					) : (
+						<div className="overflow-x-auto rounded-md border">
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead className="hidden sm:table-cell">Sent</TableHead>
+										<TableHead>Message</TableHead>
+										<TableHead className="hidden sm:table-cell">
+											Project
+										</TableHead>
+										<TableHead className="hidden sm:table-cell">
+											Status
+										</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{messages.map((message) => {
+										const project = message.projectId ? (
+											<Link
+												href={`/dashboard/${orgId}/${message.projectId}/email`}
+												className="font-medium hover:underline underline-offset-4"
+											>
+												{message.projectName ?? "Project"}
+											</Link>
+										) : (
+											"—"
+										);
+										const status = (
+											<div className="flex max-w-64 flex-col items-start gap-1">
+												<OutboundStatusTag status={message.status} />
+												{message.error && (
+													<span className="text-xs text-muted-foreground">
+														{message.error}
+													</span>
+												)}
+											</div>
+										);
+										return (
+											<TableRow key={message.id}>
+												<TableCell className="hidden align-top whitespace-nowrap text-xs text-muted-foreground sm:table-cell">
+													{formatDateTime(message.createdAt)}
+												</TableCell>
+												<TableCell className="align-top whitespace-normal">
+													<div className="flex flex-wrap items-center gap-2 text-sm">
+														<span>{message.subject || "—"}</span>
+														{message.purpose === "auth" && (
+															<Tag icon={<ShieldCheck className="h-3 w-3" />}>
+																Auth
+															</Tag>
+														)}
+													</div>
+													<div className="text-xs text-muted-foreground break-all">
+														{message.from} →{" "}
+														<span className="font-mono">{message.to}</span>
 													</div>
 													<div className="mt-3 space-y-3 sm:hidden">
 														<div className="text-xs text-muted-foreground">
@@ -1477,7 +1658,7 @@ function RecordCheckTag({ check }: { check: RecordCheck }) {
 		</Tag>
 	);
 }
-function OrganizationReceivingSection({ orgId }: { orgId: string }) {
+function OrganizationMessagesSection({ orgId }: { orgId: string }) {
 	const api = useApi();
 	const searchParams = useSearchParams();
 	const router = useRouter();
@@ -1545,6 +1726,7 @@ function OrganizationReceivingSection({ orgId }: { orgId: string }) {
 					</Alert>
 				)}
 			</div>
+			<SendingSection orgId={orgId} projectId={projectId} />
 			<ReceivingSection orgId={orgId} projectId={projectId} />
 		</>
 	);
@@ -1569,7 +1751,7 @@ export function ProjectEmailClient({
 						: "Project email"}
 				</h1>
 				<p className="text-sm text-muted-foreground mt-1">
-					Email routes and received messages for this project.
+					Email sent and received by this project.
 				</p>
 			</div>
 			<Alert>
@@ -1612,7 +1794,10 @@ export function ProjectEmailClient({
 					</AlertDescription>
 				</Alert>
 			) : (
-				<ReceivingSection orgId={orgId} projectId={projectId} />
+				<>
+					<SendingSection orgId={orgId} projectId={projectId} />
+					<ReceivingSection orgId={orgId} projectId={projectId} />
+				</>
 			)}
 		</div>
 	);
