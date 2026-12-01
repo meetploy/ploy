@@ -4,7 +4,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmailAccessStatus, EmailDomainStatus } from "@meetploy/db";
-import { authEmailSender } from "@meetploy/tools";
+import { authEmailSender } from "@meetploy/tools/auth-email-sender";
 
 import { authRoutes } from "./index.js";
 

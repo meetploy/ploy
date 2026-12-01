@@ -18,13 +18,7 @@ import {
 import { EmailError } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { canManageOrganization, getClientIp } from "@meetploy/shared";
-import {
-	authEmailSender,
-	loadAuthEmailContext,
-	logAuthEmailError,
-	redisAuthRateLimiter,
-	sendAuthAfterHook,
-} from "@meetploy/tools";
+import { redisAuthRateLimiter, sendAuthAfterHook } from "@meetploy/tools";
 import {
 	AuthHttpError,
 	listAuthUsersForAdmin,
@@ -34,6 +28,11 @@ import {
 	type AuthRuntime,
 	type AuthStore,
 } from "@meetploy/tools/auth";
+import {
+	authEmailSender,
+	loadAuthEmailContext,
+	logAuthEmailError,
+} from "@meetploy/tools/auth-email-sender";
 
 import type { ServerTypes } from "@/vars.js";
 import type { Context } from "hono";

@@ -8,9 +8,7 @@ import { db, EmailDomainKind, EmailDomainStatus } from "@meetploy/db";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
-	authEmailSender,
 	deploymentAuthHookCall,
-	logAuthEmailError,
 	redisAuthRateLimiter,
 	projectCookieDomainError,
 	recordAuthHookFailure,
@@ -28,6 +26,10 @@ import {
 	type AuthSettings,
 	type AuthStore,
 } from "@meetploy/tools/auth";
+import {
+	authEmailSender,
+	logAuthEmailError,
+} from "@meetploy/tools/auth-email-sender";
 import {
 	cachedBlockedEmailDomains,
 	isAbusiveIp,
