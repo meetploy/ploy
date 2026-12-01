@@ -27,10 +27,20 @@ const HOSTS_PER_SET = 4;
 /** Nameserver host addresses change rarely; an hour bounds a stale answer. */
 const ADDRESS_TTL = 3600;
 
-const ADDRESS_LOOKUPS = {
-	A: (host: string) => dns.resolve4(host),
-	AAAA: (host: string) => dns.resolve6(host),
-};
+/**
+ * Google's addresses are read from public resolvers: cluster resolvers can
+ * drop AAAA answers, which would leave the branded hosts IPv4-only.
+ */
+const PUBLIC_RESOLVERS = ["8.8.8.8", "1.1.1.1"];
+
+type Resolver = InstanceType<typeof dns.Resolver>;
+
+function publicResolver(): Resolver {
+	const resolver = new dns.Resolver();
+	resolver.setServers(PUBLIC_RESOLVERS);
+
+	return resolver;
+}
 
 /**
  * Domain the branded nameserver hosts live under, e.g. `ns.meetploy.com`.
@@ -152,11 +162,17 @@ export async function setApexNameservers(
 
 /** Addresses a host has, empty when it has none, null when the lookup failed. */
 async function lookupAddresses(
+	resolver: Resolver,
 	host: string,
-	type: keyof typeof ADDRESS_LOOKUPS,
+	type: "A" | "AAAA",
 ): Promise<string[] | null> {
 	try {
-		return (await ADDRESS_LOOKUPS[type](host)).sort();
+		const addresses =
+			type === "A"
+				? await resolver.resolve4(host)
+				: await resolver.resolve6(host);
+
+		return addresses.sort();
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === dns.NODATA) {
 			return [];
@@ -193,12 +209,13 @@ export async function syncBrandedNameservers(): Promise<void> {
 		);
 	}
 
+	const resolver = publicResolver();
 	const hosts = await Promise.all(
 		googleNameservers().map(async (host) => {
 			const name = `${brandedNameserver(host, domain)}.`;
 			const [a, aaaa] = await Promise.all([
-				lookupAddresses(host, "A"),
-				lookupAddresses(host, "AAAA"),
+				lookupAddresses(resolver, host, "A"),
+				lookupAddresses(resolver, host, "AAAA"),
 			]);
 
 			return { name, a, aaaa };

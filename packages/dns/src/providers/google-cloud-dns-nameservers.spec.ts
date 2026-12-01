@@ -14,12 +14,26 @@ import type { Rrset } from "@/types.js";
 const lookups = vi.hoisted(() => ({
 	resolve4: vi.fn<(host: string) => Promise<string[]>>(),
 	resolve6: vi.fn<(host: string) => Promise<string[]>>(),
+	servers: vi.fn<(servers: string[]) => void>(),
 }));
 
 vi.mock("node:dns/promises", () => ({
 	default: {
 		resolve4: (host: string) => lookups.resolve4(host),
 		resolve6: (host: string) => lookups.resolve6(host),
+		Resolver: class {
+			public setServers(servers: string[]) {
+				lookups.servers(servers);
+			}
+
+			public resolve4(host: string) {
+				return lookups.resolve4(host);
+			}
+
+			public resolve6(host: string) {
+				return lookups.resolve6(host);
+			}
+		},
 		NODATA: "ENODATA",
 	},
 }));
@@ -255,6 +269,7 @@ describe("branded nameservers", () => {
 
 		await syncBrandedNameservers();
 
+		expect(lookups.servers).toHaveBeenCalledWith(["8.8.8.8", "1.1.1.1"]);
 		expect(calls[0].url).toContain(
 			"/projects/polar-lights/managedZones/ploy-nameservers",
 		);
