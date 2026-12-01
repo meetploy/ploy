@@ -32,7 +32,10 @@ ploy api email domain dmarc-reports mail.example.com --org <org-id>
 ```
 
 - **Ploy DNS, with Ploy's DMARC record**: Ploy adds the `rua=` tag to the
-  `_dmarc` record it manages. Nothing to do.
+  `_dmarc` record it manages, e.g.
+  `v=DMARC1; p=none; rua=mailto:dmarc-<token>@in.ploy.email;`. Nothing to do.
+- **Another DNS provider, without a DMARC record**: the suggested `_dmarc`
+  record in the domain's DNS records already includes the tag.
 - **Your own DMARC record** (on Ploy DNS or another DNS provider): add the
   `rua=` tag to your existing `_dmarc.<domain>` TXT record, keeping your other
   tags. If you already send reports elsewhere, list both addresses separated by
@@ -87,6 +90,19 @@ Ploy marks a domain **Ready for p=reject** when:
 Until then it shows either **Collecting data** with what is still missing, or
 **Not ready for p=reject** with the sources to fix. Once the domain's record
 says `p=reject`, the section shows **p=reject is in effect**.
+
+When the domain is ready and Ploy writes its DMARC record (Ploy DNS, policy
+**Automatic** or **None**), **Switch to reject** sets the
+[DMARC policy](/email#dmarc-policy) to **Reject** in one click. You can change it back
+at any time. With your own `_dmarc` record, change its `p=` tag to `reject`
+yourself and keep the `rua=` tag.
+
+Owners and admins also get an email the first time a domain's reports show it
+is ready.
+
+If a sender found in the domain's Ploy DNS zone (see
+[other email senders](/email#dmarc-policy)) also shows up in the reports, the DMARC
+policy section marks whether its mail passes or fails.
 
 ## Turning reports off
 
