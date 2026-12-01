@@ -24,8 +24,8 @@ Every custom email domain gets its own report address:
 rua=mailto:dmarc-<token>@in.ploy.email
 ```
 
-The dashboard shows the exact value under **Email → your domain → DMARC
-reports**, and so does the CLI:
+The dashboard shows the exact value under **Email → your domain → Settings →
+DMARC reports**, and so does the CLI:
 
 ```bash
 ploy api email domain dmarc-reports mail.example.com --org <org-id>
@@ -54,8 +54,8 @@ for that.
 
 ## What the dashboard shows
 
-The **DMARC reports** section of each verified custom domain summarizes the
-last 30 days:
+The **DMARC reports** section in the **Settings** of each verified custom domain
+summarizes the last 30 days:
 
 - **Messages** reported, the **DMARC pass rate**, the number of **reports**
   and the **days covered**.
