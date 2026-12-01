@@ -216,3 +216,29 @@ export async function notifyEmailBounceWarning(
 		},
 	]);
 }
+
+/**
+ * Tells the organization's owners and admins that a custom domain's DMARC
+ * reports show every sender passing, so it can switch to `p=reject`. Called
+ * once per domain. Never throws.
+ */
+export async function notifyDmarcReady(
+	organizationId: string,
+	domain: string,
+	summary: { daysCovered: number; messages: number; sources: string[] },
+): Promise<void> {
+	const name = await organizationName(organizationId);
+	const text = [
+		`DMARC reports for ${domain} show that every service sending as the domain passes DMARC: ${summary.messages} messages over ${summary.daysCovered} days of reports.`,
+		`Senders: ${summary.sources.join(", ")}.`,
+		`You can now switch the domain's DMARC policy to reject, so receivers refuse mail that pretends to come from ${domain}. Review the report and switch in the email settings: ${dashboardUrl(organizationId)}`,
+	].join("\n\n");
+	await deliverNotices(organizationId, [
+		{
+			audience: "owners",
+			recipients: () => ownerRecipients(organizationId),
+			subject: `${domain} is ready for DMARC p=reject (${name})`,
+			text,
+		},
+	]);
+}

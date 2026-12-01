@@ -87,6 +87,10 @@ dashboard:
 | Quarantine          | `v=DMARC1; p=quarantine; sp=quarantine; adkim=r; aspf=r`                                     |
 | Reject              | `v=DMARC1; p=reject; sp=reject; adkim=r; aspf=r`                                             |
 
+While [DMARC reports](/email/dmarc-reports) are collected (the default), each
+record also carries Ploy's report address for the domain,
+`rua=mailto:dmarc-<token>@in.ploy.email`.
+
 With **Automatic**, Ploy looks at the domain's Ploy DNS zone, including its
 subdomains, for other services that send mail as the domain:
 

@@ -76,6 +76,13 @@ import {
 	SelectValue,
 } from "@meetploy/storybook";
 
+import {
+	DmarcReportsSection,
+	reportedSourceStatus,
+	ReportedSourceTag,
+	useDmarcReports,
+} from "./dmarc-reports-section";
+
 import type { paths } from "@/lib/api/v1";
 
 export type EmailResponse =
@@ -1494,6 +1501,11 @@ function DmarcSettings({
 
 	const params = { path: { orgId, domainId: domain.id } };
 	const senders = dmarc.otherSenders ?? [];
+	const reports = useDmarcReports(
+		orgId,
+		domain.id,
+		senders.length > 0 && domain.status === "verified",
+	).query.data?.reports;
 	const ownPolicy = dmarc.recordPolicy ?? "none";
 	const selectId = `dmarc-policy-${domain.id}`;
 
@@ -1580,7 +1592,10 @@ function DmarcSettings({
 									:{" "}
 									<span className="font-mono text-xs break-all">
 										{describeDmarcSender(sender)}
-									</span>
+									</span>{" "}
+									<ReportedSourceTag
+										source={reportedSourceStatus(reports, sender.service)}
+									/>
 								</li>
 							))}
 						</ul>
@@ -1589,6 +1604,12 @@ function DmarcSettings({
 								? dmarcOtherSendersAdvice(ownPolicy, ownPolicy)
 								: dmarcOtherSendersAdvice(dmarc.setting, dmarc.policy)}
 						</p>
+						{reports && reports.summary.reports > 0 && (
+							<p>
+								DMARC reports below show which of these services send mail as
+								your domain and whether it passes.
+							</p>
+						)}
 					</AlertDescription>
 				</Alert>
 			)}
@@ -1883,6 +1904,15 @@ function CustomDomainCard({
 					<DmarcSettings
 						orgId={orgId}
 						domain={domain}
+						dmarc={domain.dmarc}
+						canManage={canManage}
+					/>
+				)}
+				{expanded && domain.status === "verified" && (
+					<DmarcReportsSection
+						orgId={orgId}
+						domainId={domain.id}
+						domain={domain.domain}
 						dmarc={domain.dmarc}
 						canManage={canManage}
 					/>
