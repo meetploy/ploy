@@ -17,12 +17,12 @@ import type { Rrset } from "@/types.js";
 /**
  * Cloud DNS serves public zones from five nameserver sets (a-e) of four hosts
  * each, and a set only answers for the zones it holds. Branding therefore maps
- * every Google host to its own twin, `ns-cloud-d3.googledomains.com` becoming
- * `d3.<domain>`, so a zone keeps the exact set Google assigned it.
+ * Google hosts to their own twins, `ns-cloud-d2.googledomains.com` becoming
+ * `d2.<domain>`, so a zone keeps the exact set Google assigned it.
  */
 const GOOGLE_NAMESERVER = /^ns-cloud-([a-z])([1-9])\.googledomains\.com\.?$/i;
 const NAMESERVER_SETS = ["a", "b", "c", "d", "e"];
-const HOSTS_PER_SET = 4;
+const HOSTS_PER_SET = 2;
 
 /** Nameserver host addresses change rarely; an hour bounds a stale answer. */
 const ADDRESS_TTL = 3600;
@@ -54,14 +54,24 @@ export function brandedNameserverDomain(): string | null {
 	return domain || null;
 }
 
-/** The branded twin of a Google nameserver, or null for any other host. */
+/**
+ * The branded twin of a Google nameserver, or null for any other host. Only
+ * the first two hosts of each set get one: .com and .net zones can only
+ * delegate to hosts registered at their registry, and Cloud Domains registers
+ * at most 13 per domain. Two per set (10 in total) fits, and two is the minimum
+ * registrars accept; every Google host is anycast, so it costs no redundancy
+ * that matters.
+ */
 export function brandedNameserver(
 	nameserver: string,
 	domain: string,
 ): string | null {
 	const match = GOOGLE_NAMESERVER.exec(nameserver);
+	if (!match || Number(match[2]) > HOSTS_PER_SET) {
+		return null;
+	}
 
-	return match ? `${match[1].toLowerCase()}${match[2]}.${domain}` : null;
+	return `${match[1].toLowerCase()}${match[2]}.${domain}`;
 }
 
 export function isBrandedNameserver(nameserver: string): boolean {
@@ -105,13 +115,14 @@ export async function delegationNameservers(
 		return nameservers;
 	}
 
-	const branded = nameservers.map((ns) => brandedNameserver(ns, domain));
-	if (branded.some((ns) => ns === null)) {
+	const names = nameservers
+		.map((ns) => brandedNameserver(ns, domain))
+		.filter((ns): ns is string => ns !== null);
+	if (names.length < HOSTS_PER_SET) {
 		logger.warn("Zone nameservers have no branded twin", { nameservers });
 		return nameservers;
 	}
 
-	const names = branded as string[];
 	const ready = await Promise.all(names.map(resolves));
 	if (!ready.every(Boolean)) {
 		logger.warn("Branded nameservers do not resolve yet", { names });
