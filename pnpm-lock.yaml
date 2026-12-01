@@ -2089,6 +2089,9 @@ importers:
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../shared
+      fast-xml-parser:
+        specifier: 5.12.0
+        version: 5.12.0
       google-auth-library:
         specifier: 11.2.0
         version: 11.2.0

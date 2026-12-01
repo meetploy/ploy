@@ -117,6 +117,8 @@ describe("DMARC records on Ploy DNS", () => {
 			kind: EmailDomainKind.CUSTOM,
 			dkimTokens: ["tok1"],
 			mailFromDomain: `bounce.mail.${ZONE}`,
+			// The policy alone, without Ploy's report address.
+			dmarcReportsEnabled: false,
 		});
 		await db.insert(tables.dnsRecord).values({
 			organizationDomainId: ZONE_ID,

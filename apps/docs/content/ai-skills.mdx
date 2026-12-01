@@ -1,6 +1,7 @@
 ---
 title: AI Skills
-description: Install Ploy agent skills with npx skills add. Skills for Claude Code, Cursor, Codex, and other AI coding assistants to build, update, and deploy Ploy applications.
+seoTitle: AI Skills for Claude Code, Cursor and Codex
+description: Install Ploy agent skills into Claude Code, Cursor, Windsurf, Codex, and other AI coding tools so they can scaffold workers, Next.js apps, and workflows.
 icon: Bot
 ---
 
@@ -12,15 +13,15 @@ Ploy provides agent skills that give AI coding assistants the knowledge to scaff
 
 ## Available Skills
 
-| Skill             | Description           | Use When                                      |
-| ----------------- | --------------------- | --------------------------------------------- |
-| `worker-basic`    | Basic worker          | Building APIs, webhooks, serverless functions |
-| `nextjs-app`      | Next.js application   | Full-stack web apps with SSR                  |
-| `db-drizzle`      | Database with Drizzle | Adding persistence to workers                 |
-| `nextjs-db`       | Next.js with database | Full-stack apps with data                     |
-| `queue-handler`   | Message queues        | Background jobs, async processing             |
-| `workflow`        | Durable workflows     | Multi-step processes, sagas                   |
-| `start-framework` | Ploy Start framework  | Type-safe REST APIs                           |
+| Skill             | Description             | Use When                                      |
+| ----------------- | ----------------------- | --------------------------------------------- |
+| `worker-basic`    | Basic Cloudflare Worker | Building APIs, webhooks, serverless functions |
+| `nextjs-app`      | Next.js application     | Full-stack web apps with SSR                  |
+| `db-drizzle`      | Database with Drizzle   | Adding persistence to workers                 |
+| `nextjs-db`       | Next.js with database   | Full-stack apps with data                     |
+| `queue-handler`   | Message queues          | Background jobs, async processing             |
+| `workflow`        | Durable workflows       | Multi-step processes, sagas                   |
+| `start-framework` | Ploy Start framework    | Type-safe REST APIs                           |
 
 ## Quick Install
 
@@ -47,31 +48,6 @@ Point it at the `skills/` directory as shown: the repository root also contains 
 npx skills add https://github.com/meetploy/ploy/tree/main/skills --skill worker-basic
 npx skills add https://github.com/meetploy/ploy/tree/main/skills --skill start-framework db-drizzle
 ```
-
-## What `npx skills add` does
-
-`npx skills` runs the open-source [`skills`](https://github.com/vercel-labs/skills) CLI without installing it. `npx skills add <source>` downloads the `SKILL.md` files from a repository and copies them into the folder your coding assistant reads, for example `.claude/skills/` for Claude Code. Nothing else is installed and no account is needed.
-
-To skip the prompts, name the skills and the agent on the command line:
-
-```bash
-npx skills add https://github.com/meetploy/ploy/tree/main/skills --skill worker-basic -a claude-code
-```
-
-## Update, list, and remove skills
-
-Skills are plain files, so they do not update themselves. Use the same CLI to keep them current:
-
-| Command                      | What it does                        |
-| ---------------------------- | ----------------------------------- |
-| `npx skills list`            | List the skills you have installed  |
-| `npx skills check`           | Check whether updates are available |
-| `npx skills update`          | Update every installed skill        |
-| `npx skills update workflow` | Update one skill by name            |
-| `npx skills remove workflow` | Remove a skill                      |
-| `npx skills find ploy`       | Search for skills                   |
-
-Run `npx skills update` after upgrading `@meetploy/cli` so your assistant's instructions match the version of Ploy you are building against.
 
 ## Manual Installation
 
@@ -355,25 +331,3 @@ After scaffolding, run:
 pnpm install
 pnpm types  # Generate env.d.ts
 ```
-
-## FAQ
-
-### What is `npx skills`?
-
-It is a command-line tool for installing agent skills, which are folders with a `SKILL.md` file that tell an AI coding assistant how to do a specific job. `npx` downloads and runs it on demand, so there is nothing to install first.
-
-### How do I install the Ploy skills?
-
-Run `npx skills add https://github.com/meetploy/ploy/tree/main/skills`, pick the skills you want, and choose your coding tool. Add `--skill <name>` to install a single skill.
-
-### How do I update skills I already installed?
-
-Run `npx skills update` to update all of them, or `npx skills update <name>` for one. `npx skills check` shows whether anything is out of date without changing files.
-
-### Do the skills work with the AI SDK?
-
-Yes. The skills teach your assistant how to build on Ploy, and a Ploy app can call models through the AI SDK: in a Next.js project with `ai: true` in `ploy.yaml`, Ploy is registered as the SDK's default provider, so a bare model id resolves through the [Ploy AI gateway](/ai) and no provider keys are needed.
-
-### Which AI coding tools are supported?
-
-Claude Code, Cursor, Windsurf, Codex, Aider, Cline, and any other tool that can read instructions from a file. For tools without a skills folder, paste the relevant `SKILL.md` into the tool's project instructions.
