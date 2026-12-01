@@ -307,6 +307,46 @@ describe("email access", () => {
 		expect(platformResponse.status).toBe(400);
 	});
 
+	test("sets the DMARC policy of a custom domain off Ploy DNS", async () => {
+		const custom = await db.query.emailDomain.findFirst({
+			where: { domain: { eq: `mail-${key}.example.com` } },
+		});
+		const path = `/orgs/${organizationId}/email/domains/${custom?.id}`;
+
+		const response = await call(ownerId, "PATCH", path, {
+			dmarcPolicy: "quarantine",
+		});
+		expect(response.status).toBe(200);
+		const { domain } = (await response.json()) as {
+			domain: {
+				dmarc: unknown;
+				records: { purpose: string; value: string }[];
+			};
+		};
+		expect(domain.dmarc).toEqual({
+			setting: "quarantine",
+			policy: "quarantine",
+			owner: "external",
+			record: null,
+			recordPolicy: null,
+			otherSenders: null,
+		});
+		expect(domain.records).toContainEqual(
+			expect.objectContaining({
+				purpose: "dmarc",
+				value: "v=DMARC1; p=quarantine; sp=quarantine; adkim=r; aspf=r",
+			}),
+		);
+
+		expect(
+			(await call(ownerId, "PATCH", path, { dmarcPolicy: "strict" })).status,
+		).toBe(400);
+		expect((await call(ownerId, "POST", `${path}/dmarc/restore`)).status).toBe(
+			400,
+		);
+		await call(ownerId, "PATCH", path, { dmarcPolicy: "auto" });
+	});
+
 	test("members see routes and received email", async () => {
 		const [project] = await db
 			.insert(tables.project)

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { db, DnsProvider, DnsRecordType, inArray, tables } from "@meetploy/db";
 import { isDmarcRecord, queueDomainSync } from "@meetploy/dns";
+import { syncZoneDmarc } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import {
 	dnsRecordKey,
@@ -216,7 +217,7 @@ export function dmarcOwnershipUpdate(record: {
 
 /** Insert validated records for a domain; the single write path for dns_record. */
 export async function insertDnsRecords(
-	domain: { id: string; domain: string },
+	domain: { id: string; domain: string; organizationId: string },
 	inputs: CreateDnsRecordInput[],
 ) {
 	if (inputs.length === 0) {
@@ -260,6 +261,7 @@ export async function insertDnsRecords(
 		});
 	}
 
+	await syncZoneDmarc(domain);
 	queueDomainSync(domain.id);
 
 	for (const record of records) {

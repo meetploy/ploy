@@ -1,5 +1,6 @@
 export * from "./addresses.js";
 export * from "./config.js";
+export * from "./dmarc.js";
 export * from "./dns-check.js";
 export * from "./domains.js";
 export * from "./errors.js";

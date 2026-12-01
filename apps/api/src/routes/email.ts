@@ -11,6 +11,7 @@ import {
 	and,
 	db,
 	EmailAccessStatus,
+	EmailDmarcPolicy,
 	EmailDomainKind,
 	EmailDomainStatus,
 	EmailInboundStatus,
@@ -25,6 +26,7 @@ import {
 } from "@meetploy/db";
 import {
 	addCustomDomain,
+	emailDomainDmarc,
 	emailDomainDnsRecords,
 	EmailError,
 	findManagedDnsDomain,
@@ -35,6 +37,8 @@ import {
 	normalizeDomain,
 	refreshEmailDomain,
 	removeEmailDomain,
+	restorePloyDmarc,
+	setEmailDomainDmarcPolicy,
 	setEmailDomainReceiving,
 	storedRecordChecks,
 } from "@meetploy/email";
@@ -68,6 +72,40 @@ const dnsRecordSchema = z.object({
 		.optional(),
 });
 
+const dmarcPolicySchema = z.enum(["none", "quarantine", "reject"]);
+
+const dmarcPolicySettingSchema = z.nativeEnum(EmailDmarcPolicy).openapi({
+	description:
+		"auto (default): reject when the domain's Ploy DNS zone shows no mail senders other than Ploy, none otherwise. none, quarantine and reject are written as set.",
+});
+
+const emailDmarcSenderSchema = z.object({
+	kind: z.enum(["spf", "dkim", "mx", "subdomain_spf", "subdomain_cname"]),
+	/** Fully qualified record name. */
+	name: z.string(),
+	value: z.string(),
+	/** The part of the record that authorizes the sender. */
+	detail: z.string(),
+	/** The service the record belongs to, when recognized. */
+	service: z.string().nullable(),
+});
+
+const emailDomainDmarcSchema = z.object({
+	setting: dmarcPolicySettingSchema,
+	/** The policy Ploy writes on Ploy DNS, or suggests elsewhere. */
+	policy: dmarcPolicySchema,
+	/**
+	 * ploy: Ploy writes the record. customer: the customer's own record in Ploy
+	 * DNS is in effect. external: the domain is not on Ploy DNS.
+	 */
+	owner: z.enum(["ploy", "customer", "external"]),
+	/** The DMARC record in effect in the Ploy DNS zone. */
+	record: z.string().nullable(),
+	recordPolicy: dmarcPolicySchema.nullable(),
+	/** Other mail senders in the zone; null when Ploy does not host it. */
+	otherSenders: z.array(emailDmarcSenderSchema).nullable(),
+});
+
 const emailDomainSchema = z.object({
 	id: z.string(),
 	domain: z.string(),
@@ -84,6 +122,10 @@ const emailDomainSchema = z.object({
 	/** When the per-record DNS checks ran; null when none are stored. */
 	recordsCheckedAt: z.date().nullable(),
 	records: z.array(dnsRecordSchema),
+	dmarc: emailDomainDmarcSchema.nullable().openapi({
+		description:
+			"DMARC policy of a custom domain and the other mail senders it is based on; null for the ploy.email domain.",
+	}),
 });
 
 const emailRouteSchema = z.object({
@@ -198,9 +240,11 @@ function requireUser(user: ServerTypes["Variables"]["user"]) {
 async function serializeDomain(
 	row: EmailDomainRow,
 ): Promise<z.infer<typeof emailDomainSchema>> {
-	const managedDns =
-		row.kind === EmailDomainKind.PLATFORM ||
-		(await findManagedDnsDomain(row.organizationId, row.domain)) !== null;
+	const zone =
+		row.kind === EmailDomainKind.CUSTOM
+			? await findManagedDnsDomain(row.organizationId, row.domain)
+			: null;
+	const managedDns = row.kind === EmailDomainKind.PLATFORM || zone !== null;
 	const records = emailDomainDnsRecords(row);
 	const { checkedAt, checks } = storedRecordChecks(row, records);
 	return {
@@ -219,6 +263,7 @@ async function serializeDomain(
 			...record,
 			check: checks[index],
 		})),
+		dmarc: await emailDomainDmarc(row, zone),
 	};
 }
 
@@ -426,7 +471,10 @@ const addDomainRoute = createRoute({
 		body: {
 			content: {
 				"application/json": {
-					schema: z.object({ domain: z.string().trim().min(3).max(253) }),
+					schema: z.object({
+						domain: z.string().trim().min(3).max(253),
+						dmarcPolicy: dmarcPolicySettingSchema.optional(),
+					}),
 				},
 			},
 		},
@@ -443,7 +491,8 @@ const addDomainRoute = createRoute({
 
 email.openapi(addDomainRoute, async (c) => {
 	const { orgId } = c.req.valid("param");
-	const domain = normalizeDomain(c.req.valid("json").domain);
+	const body = c.req.valid("json");
+	const domain = normalizeDomain(body.domain);
 	if (!domain) {
 		throw new EmailError("invalid_domain", "Enter a domain like example.com.");
 	}
@@ -459,7 +508,7 @@ email.openapi(addDomainRoute, async (c) => {
 		);
 	}
 
-	const { row } = await addCustomDomain(orgId, domain);
+	const { row } = await addCustomDomain(orgId, domain, body.dmarcPolicy);
 	return c.json({ domain: await serializeDomain(row) }, 201);
 });
 
@@ -521,7 +570,10 @@ const updateDomainRoute = createRoute({
 		body: {
 			content: {
 				"application/json": {
-					schema: z.object({ receivingEnabled: z.boolean() }),
+					schema: z.object({
+						receivingEnabled: z.boolean().optional(),
+						dmarcPolicy: dmarcPolicySettingSchema.optional(),
+					}),
 				},
 			},
 		},
@@ -531,22 +583,51 @@ const updateDomainRoute = createRoute({
 			content: {
 				"application/json": { schema: z.object({ domain: emailDomainSchema }) },
 			},
-			description: "Receiving turned on or off for a custom domain.",
+			description: "Receiving or the DMARC policy of a custom domain changed.",
 		},
 	},
 });
 
 email.openapi(updateDomainRoute, async (c) => {
 	const { orgId, domainId } = c.req.valid("param");
-	const { receivingEnabled } = c.req.valid("json");
-	const row = await findDomain(orgId, domainId);
+	const { receivingEnabled, dmarcPolicy } = c.req.valid("json");
+	let row = await findDomain(orgId, domainId);
 	if (row.kind !== EmailDomainKind.CUSTOM) {
 		throw new HTTPException(400, {
-			message: "The organization's ploy.email domain always receives email.",
+			message:
+				"The organization's ploy.email domain always receives email and its DMARC record is managed by Ploy.",
 		});
 	}
-	const updated = await setEmailDomainReceiving(row, receivingEnabled);
-	return c.json({ domain: await serializeDomain(updated) }, 200);
+	if (receivingEnabled !== undefined) {
+		row = await setEmailDomainReceiving(row, receivingEnabled);
+	}
+	if (dmarcPolicy !== undefined) {
+		row = await setEmailDomainDmarcPolicy(row, dmarcPolicy);
+	}
+	return c.json({ domain: await serializeDomain(row) }, 200);
+});
+
+const restoreDmarcRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/email/domains/{domainId}/dmarc/restore",
+	request: {
+		params: z.object({ orgId: z.string(), domainId: z.string() }),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": { schema: z.object({ domain: emailDomainSchema }) },
+			},
+			description:
+				"The customer's own `_dmarc` record was removed from Ploy DNS and Ploy writes the domain's DMARC record from its setting again.",
+		},
+	},
+});
+
+email.openapi(restoreDmarcRoute, async (c) => {
+	const { orgId, domainId } = c.req.valid("param");
+	const row = await restorePloyDmarc(await findDomain(orgId, domainId));
+	return c.json({ domain: await serializeDomain(row) }, 200);
 });
 
 const listRoutesRoute = createRoute({

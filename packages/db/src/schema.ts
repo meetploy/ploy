@@ -595,6 +595,15 @@ export enum EmailDomainStatus {
 	FAILED = "failed",
 }
 
+// DMARC policy of a custom email domain. AUTO picks reject when its Ploy DNS
+// zone shows no mail senders other than Ploy, none otherwise.
+export enum EmailDmarcPolicy {
+	AUTO = "auto",
+	NONE = "none",
+	QUARANTINE = "quarantine",
+	REJECT = "reject",
+}
+
 export enum EmailPurpose {
 	AUTH = "auth",
 	WORKER = "worker",
@@ -783,6 +792,10 @@ export const emailDomainKindEnum = pgEnum(
 export const emailDomainStatusEnum = pgEnum(
 	"email_domain_status",
 	enumToPgEnum(EmailDomainStatus),
+);
+export const emailDmarcPolicyEnum = pgEnum(
+	"email_dmarc_policy",
+	enumToPgEnum(EmailDmarcPolicy),
 );
 export const emailPurposeEnum = pgEnum(
 	"email_purpose",
@@ -4162,6 +4175,19 @@ export interface EmailDomainRecordChecks {
 	records: EmailRecordCheck[];
 }
 
+// A record in an email domain's Ploy DNS zone showing that a service other
+// than Ploy sends mail as the domain or one of its subdomains.
+export interface EmailDmarcSender {
+	kind: "spf" | "dkim" | "mx" | "subdomain_spf" | "subdomain_cname";
+	// Fully qualified record name.
+	name: string;
+	value: string;
+	// The part of the record that authorizes the sender, e.g. an SPF include.
+	detail: string;
+	// The service the record belongs to, when recognized.
+	service: string | null;
+}
+
 // A domain an organization sends email from: its <org>.ploy.email subdomain
 // or a custom domain it verified.
 export const emailDomain = snakeCase.table(
@@ -4192,6 +4218,13 @@ export const emailDomain = snakeCase.table(
 		lastError: text(),
 		// Public DNS check of each record, in record order; custom domains only.
 		recordChecks: jsonb().$type<EmailDomainRecordChecks>(),
+		// Custom domains only: the policy of the `_dmarc` record Ploy writes.
+		dmarcPolicy: emailDmarcPolicyEnum()
+			.notNull()
+			.default(EmailDmarcPolicy.AUTO),
+		// Other mail senders found in the domain's Ploy DNS zone at the last
+		// change of the zone. Null when Ploy does not host the zone.
+		dmarcSenders: jsonb().$type<EmailDmarcSender[]>(),
 	},
 	(table) => [
 		index("email_domain_org_id_idx").on(table.organizationId),

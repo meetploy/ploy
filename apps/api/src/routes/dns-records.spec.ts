@@ -194,7 +194,83 @@ describe("DMARC records on Ploy DNS", () => {
 
 		expect(response.status).toBe(200);
 		expect(await dmarcRecords()).toEqual([
-			{ content: PLOY_DMARC, emailDomainId: EMAIL_DOMAIN_ID },
+			{ content: REJECT, emailDomainId: EMAIL_DOMAIN_ID },
+		]);
+	});
+
+	async function createRecord(body: Record<string, unknown>) {
+		const response = await send("POST", recordsPath, body);
+		expect(response.status).toBe(201);
+		const { record } = (await response.json()) as { record: { id: string } };
+		return record.id;
+	}
+
+	const ployDmarcIs = async (content: string) => {
+		expect(await dmarcRecords()).toEqual([
+			{ content, emailDomainId: EMAIL_DOMAIN_ID },
+		]);
+	};
+
+	it("lowers Ploy's DMARC record to none for Google MX and raises it again once removed", async () => {
+		await createRecord({ name: "www", type: "a", content: "203.0.113.10" });
+		await ployDmarcIs(REJECT);
+
+		const mx = await createRecord({
+			name: "mail",
+			type: "MX",
+			content: "aspmx.l.google.com",
+			priority: 1,
+		});
+		await ployDmarcIs(PLOY_DMARC);
+
+		const response = await send("DELETE", `${recordsPath}/${mx}`);
+		expect(response.status).toBe(200);
+		await ployDmarcIs(REJECT);
+	});
+
+	it("lowers Ploy's DMARC record when an SPF include is edited in", async () => {
+		const spf = await createRecord({
+			name: "mail",
+			type: "TXT",
+			content: "v=spf1 -all",
+		});
+		await ployDmarcIs(REJECT);
+
+		const response = await send("PATCH", `${recordsPath}/${spf}`, {
+			content: "v=spf1 include:_spf.google.com ~all",
+		});
+		expect(response.status).toBe(200);
+		await ployDmarcIs(PLOY_DMARC);
+	});
+
+	it("lowers Ploy's DMARC record when a DKIM key is imported", async () => {
+		const response = await send("POST", `${recordsPath}/import`, {
+			records: [
+				{
+					name: "google._domainkey.mail",
+					type: "TXT",
+					content: "v=DKIM1; k=rsa; p=MIIB",
+				},
+			],
+		});
+
+		expect(response.status).toBe(201);
+		await ployDmarcIs(PLOY_DMARC);
+	});
+
+	it("leaves a DMARC record the customer owns alone when senders change", async () => {
+		await send("PATCH", `${recordsPath}/${await ployDmarcId()}`, {
+			content: REJECT,
+		});
+		await createRecord({
+			name: "mail",
+			type: "MX",
+			content: "aspmx.l.google.com",
+			priority: 1,
+		});
+
+		expect(await dmarcRecords()).toEqual([
+			{ content: REJECT, emailDomainId: null },
 		]);
 	});
 
