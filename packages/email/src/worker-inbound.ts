@@ -192,7 +192,7 @@ export async function forwardInboundEmail(
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			purpose: EmailPurpose.WORKER,
-			from: recipient.address,
+			from,
 			to: [target.address],
 			subject,
 			raw: rewriteForwardedMessage(input.raw, {
@@ -215,17 +215,22 @@ export async function forwardInboundEmail(
 		inReplyTo: parentId,
 		references: replyReferences(input.raw, parentId),
 	});
+	const relayFrom = formatMailbox({
+		...recipient,
+		address: relay.address,
+		name,
+	});
 	try {
 		const sent = await sendRawEmail({
 			inboundId: row.id,
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			purpose: EmailPurpose.WORKER,
-			from: relay.address,
+			from: relayFrom,
 			to: [target.address],
 			subject,
 			raw: rewriteForwardedMessage(input.raw, {
-				from: formatMailbox({ ...recipient, address: relay.address, name }),
+				from: relayFrom,
 				replyTo: relay.address,
 				to: target.address,
 				subject: newSubject,
