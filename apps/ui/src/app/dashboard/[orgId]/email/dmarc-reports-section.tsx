@@ -205,7 +205,7 @@ function DmarcReportsDetails({
 	const { summary, published } = reports;
 	return (
 		<div className="space-y-4">
-			<RuaStatus reports={reports} domain={domain} />
+			<RuaStatus reports={reports} domain={domain} dmarc={dmarc} />
 			{summary.reports > 0 ? (
 				<>
 					<div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -261,10 +261,24 @@ function DmarcReportsDetails({
 function RuaStatus({
 	reports,
 	domain,
+	dmarc,
 }: {
 	reports: DmarcReports;
 	domain: string;
+	dmarc: EmailDomainDmarc | null;
 }) {
+	if (!reports.published.ruaPresent && dmarc?.owner === "ploy") {
+		return (
+			<div className="flex flex-wrap items-center gap-2 text-sm">
+				<Tag icon={<Clock className="h-3 w-3" />}>Publishing</Tag>
+				<span className="text-muted-foreground">
+					Ploy adds <span className="font-mono">{reports.ruaTag}</span> to the
+					_dmarc.{domain} record it manages. DNS changes can take a few minutes
+					to show up.
+				</span>
+			</div>
+		);
+	}
 	if (reports.published.ruaPresent) {
 		return (
 			<div className="flex flex-wrap items-center gap-2 text-sm">
@@ -286,8 +300,8 @@ function RuaStatus({
 				</Tag>
 				<span className="text-muted-foreground">
 					{reports.published.record
-						? `Add this tag to the DMARC record at _dmarc.${domain}, keeping your other tags:`
-						: "Add a DMARC record with this tag, e.g. v=DMARC1; p=none; followed by:"}
+						? `Add this tag to your DMARC record at _dmarc.${domain}, keeping your other tags:`
+						: `Publish a DMARC record at _dmarc.${domain} with this tag. The suggested record below includes it.`}
 				</span>
 			</div>
 			<div className="flex items-start gap-1 rounded-md bg-muted p-2">
@@ -480,6 +494,13 @@ export function ReportedSourceTag({ source }: { source: DmarcSource | null }) {
 }
 
 function SourceStatusTag({ source }: { source: DmarcSource }) {
+	if (
+		source.status === "pass" &&
+		source.passing < source.messages &&
+		source.reasons.every((entry) => entry.reason === "forwarded")
+	) {
+		return <Tag>Forwarded</Tag>;
+	}
 	if (source.status === "pass") {
 		return (
 			<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
