@@ -15,7 +15,7 @@ import type { paths } from "@/lib/api/v1.js";
 type DatabasesListResponse =
 	paths["/orgs/{id}/databases"]["get"]["responses"]["200"]["content"]["application/json"];
 type DeleteDatabaseResponse =
-	paths["/projects/org/{orgId}/db/{databaseId}"]["delete"]["responses"]["200"]["content"]["application/json"];
+	paths["/orgs/org/{orgId}/db/{databaseId}"]["delete"]["responses"]["200"]["content"]["application/json"];
 type DatabaseTablesResponse =
 	paths["/projects/org/{orgId}/db/{databaseId}/tables"]["get"]["responses"]["200"]["content"]["application/json"];
 type DatabaseSchemaResponse =
@@ -490,8 +490,10 @@ export async function deleteDatabase(
 			}
 		}
 
+		// Under /projects, the project-role middleware reads "org" as a project
+		// id and rejects every DELETE, so use the /orgs mount.
 		const { data, error, response } = (await client.DELETE(
-			"/projects/org/{orgId}/db/{databaseId}",
+			"/orgs/org/{orgId}/db/{databaseId}",
 			{
 				params: { path: { orgId: options.org, databaseId: database.id } },
 				body: { confirm: "DELETE" },
