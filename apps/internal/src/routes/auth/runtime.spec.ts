@@ -4,8 +4,9 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmailAccessStatus, EmailDomainStatus } from "@meetploy/db";
+import { authEmailSender } from "@meetploy/tools";
 
-import { authEmailSender, authRoutes } from "./index.js";
+import { authRoutes } from "./index.js";
 
 const {
 	sqlite,
@@ -33,7 +34,8 @@ vi.mock("@meetploy/tools/signup-screening", () => ({
 	isDisposableEmailDomainOrMailHost: isDisposableEmailDomain,
 }));
 
-vi.mock("@meetploy/tools", () => ({
+vi.mock("@meetploy/tools", async (importOriginal) => ({
+	...(await importOriginal<object>()),
 	projectCookieDomainError: cookieDomainError,
 }));
 
@@ -795,6 +797,20 @@ describe("deployment auth sign-up email restrictions", () => {
 			}),
 		);
 		expect((await signup("b@example.com")).status).toBe(200);
+		isAbusiveIp.mockResolvedValue(false);
+	});
+
+	it("lets the project's allowed sign-up emails through", async () => {
+		isAbusiveIp.mockResolvedValue(true);
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				blockAbusiveIps: true,
+				allowedSignupEmails: ["@example.com"],
+			}),
+		);
+		expect((await signup("a@example.com")).status).toBe(200);
+		expect((await signup("a@example.org")).status).toBe(403);
 		isAbusiveIp.mockResolvedValue(false);
 	});
 });

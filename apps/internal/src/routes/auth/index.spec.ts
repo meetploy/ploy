@@ -1,10 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-	deploymentAuthHooks,
-	parsePublicOrigin,
-	redisRateLimiter,
-} from "./index.js";
+import { redisAuthRateLimiter as redisRateLimiter } from "@meetploy/tools";
+
+import { deploymentAuthHooks, parsePublicOrigin } from "./index.js";
 
 import type * as Cache from "@meetploy/cache";
 import type * as Tools from "@meetploy/tools";

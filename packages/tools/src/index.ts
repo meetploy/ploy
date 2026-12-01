@@ -1,5 +1,7 @@
 export * from "./ai-sdk-provider.js";
 export * from "./auth-cookie-domain.js";
+export * from "./auth-email-sender.js";
+export * from "./auth-rate-limiter.js";
 export * from "./auth-hook-delivery.js";
 export * from "./backoff.js";
 export * from "./cron-trigger.js";

@@ -43,6 +43,7 @@ const binding = {
 	blockDisposableEmails: true,
 	blockAbusiveIps: true,
 	blockedEmailDomains: ["competitor.example"],
+	allowedSignupEmails: ["@corp.example"],
 	passwordEnabled: true,
 	passkeyEnabled: false,
 	magicLinkEnabled: false,
@@ -305,6 +306,36 @@ describe("auth command", () => {
 				{ from: "user" },
 			),
 		).rejects.toThrow("is not a valid domain");
+	});
+
+	it("updates and clears the allowed sign-up emails", async () => {
+		mockClient.GET.mockResolvedValue(ok({ authBindings: [binding] }));
+		mockClient.PATCH.mockResolvedValue(
+			ok({ message: "Updated", authBinding: binding }),
+		);
+		await runAuth([
+			"update",
+			"ab1",
+			"--org",
+			"org1",
+			"--allowed-signup-emails",
+			"Jane@X.com,@corp.example",
+		]);
+		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
+			body: { allowedSignupEmails: ["jane@x.com", "@corp.example"] },
+		});
+		expect(output.join("\n")).toContain("Allowed sign-ups:     @corp.example");
+		await runAuth([
+			"update",
+			"ab1",
+			"--org",
+			"org1",
+			"--allowed-signup-emails",
+			"none",
+		]);
+		expect(mockClient.PATCH.mock.calls[1][1]).toMatchObject({
+			body: { allowedSignupEmails: [] },
+		});
 	});
 
 	it("refuses an update without settings", async () => {

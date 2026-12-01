@@ -98,6 +98,11 @@ export interface AuthSettings {
 	 * `AuthRuntime.isAbusiveIp` reports. Missing does not block.
 	 */
 	blockAbusiveIps?: boolean;
+	/**
+	 * Addresses (`jane@example.com`) and whole domains (`@example.com`) that
+	 * skip every sign-up screen and the verification IP check.
+	 */
+	allowedSignupEmails?: readonly string[];
 	/** Session lifetime in seconds. */
 	sessionExpiry: number;
 	/**
@@ -233,6 +238,8 @@ export interface StoredUser {
 	created_at: string;
 	updated_at: string;
 	metadata: string | null;
+	/** 1 once an admin vouched for the account; missing on older rows. */
+	screening_exempt?: number;
 }
 
 export interface PublicUser {

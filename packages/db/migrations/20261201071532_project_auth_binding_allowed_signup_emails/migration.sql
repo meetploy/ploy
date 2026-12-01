@@ -1,0 +1,1 @@
+ALTER TABLE "project_auth_binding" ADD COLUMN "allowed_signup_emails" text[] DEFAULT '{}'::text[] NOT NULL;
