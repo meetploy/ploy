@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
 	attributionSchema,
@@ -43,6 +44,7 @@ import {
 	getGitHubToken,
 	gte,
 	inArray,
+	ne,
 	OrganizationStatus,
 	ProjectStatus,
 	RepositoryProvider,
@@ -72,6 +74,7 @@ import type {
 	ProjectVisibility,
 	BuildLogLevel,
 	LiveLogLevel,
+	DeploymentProtection,
 } from "@meetploy/db";
 import type { Context } from "hono";
 
@@ -107,6 +110,7 @@ const projectSchema = z.object({
 	ployConfigPath: z.string().nullable(),
 	deployIgnoredBranches: z.string().nullable(),
 	deploySkipMarkers: z.array(z.string()),
+	deploymentProtection: z.enum(["none", "previews", "all"]),
 	urls: projectUrlsSchema.optional(),
 });
 
@@ -737,6 +741,82 @@ const updateProjectBuildCommand = createRoute({
 			description: "Project not found.",
 		},
 	},
+});
+
+const updateDeploymentProtection = createRoute({
+	method: "patch",
+	path: "/{id}/deployment-protection",
+	description:
+		"Choose which deployment URLs require signing in with a Ploy account in the project's organization. Owners and admins only.",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						deploymentProtection: z.enum(["none", "previews", "all"]),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						project: projectSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Deployment protection updated successfully.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found.",
+		},
+	},
+});
+
+// Owner/admin access is enforced for every PATCH under /:id/* by the
+// requireProjectOrgRoleForMutations middleware above.
+projects.openapi(updateDeploymentProtection, async (c) => {
+	const { id } = c.req.param();
+	const { deploymentProtection } = c.req.valid("json");
+
+	const [updatedProject] = await db
+		.update(tables.project)
+		.set({
+			deploymentProtection: deploymentProtection as DeploymentProtection,
+		})
+		.where(
+			and(
+				eq(tables.project.id, id),
+				ne(tables.project.status, ProjectStatus.DELETED),
+			),
+		)
+		.returning();
+
+	if (!updatedProject) {
+		throw new HTTPException(404, { message: "Project not found" });
+	}
+
+	return c.json(
+		{
+			message: "Deployment protection updated successfully",
+			project: updatedProject,
+		},
+		200,
+	);
 });
 
 const updateProjectKind = createRoute({
@@ -1706,6 +1786,8 @@ projects.openapi(deployProject, async (c) => {
 			message: error instanceof Error ? error.message : "Failed to resolve ref",
 		});
 	}
+
+	await assertProjectOrganizationActive(project.id);
 
 	// Check if a deployment already exists for this commit+branch
 	const existingDeployment = await db.query.deployment.findFirst({

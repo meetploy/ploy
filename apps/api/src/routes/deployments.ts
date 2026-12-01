@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
 	attributionSchema,
@@ -744,6 +745,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	const clearCache = body?.clearCache ?? false;
 
 	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
+	await assertProjectOrganizationActive(deployment.projectId);
 
 	// Generate deployment-specific URL with short commit SHA
 	const shortCommitSha = deployment.commitSha.substring(0, 7);

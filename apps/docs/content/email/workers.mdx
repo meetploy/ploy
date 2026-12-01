@@ -348,6 +348,26 @@ signature.
 - **The address expires** 30 days after it was created or last relayed a
   reply.
 
+#### Show the sender in the subject
+
+Some mail apps show your own name instead of the forward's From name, for
+example when the receiving address is also an alias of your inbox. Add
+`subjectTag` to start the subject with the original sender:
+
+```typescript title="src/index.ts"
+await message.forward("me@example.com", undefined, {
+	relayReplies: true,
+	subjectTag: true,
+});
+```
+
+The forward arrives as `[Jane Doe <jane@example.com>] Where is my order?`. The
+tag names the address replies go to: the original Reply-To, else From. When you
+reply, Ploy removes the tag, so the original sender gets
+`Re: Where is my order?`. The quoted text in your reply's body is sent as is.
+Without `relayReplies`, your reply goes straight from your mail app, so delete
+the tag yourself.
+
 Relayed replies never reach your `email()` handler. They show as **Relayed** on
 the **Email** page and count towards your daily limit like `send()`. The
 receiving address needs a domain that can send, so `relayReplies` does not work
@@ -367,6 +387,38 @@ throws or the deployment cannot be reached, Ploy tries again after 30 seconds,
 as spam or containing a virus, and email to addresses no project receives at,
 is not delivered. The **Email** page in the dashboard lists received emails
 from the last 30 days with their status.
+
+When the handler fails because a sending [limit](/email#limits) refused one of
+its emails, Ploy waits for the limit instead of using up these attempts:
+
+- `quota_exceeded`: the daily limit was reached, so delivery is tried again
+  shortly after the next 00:00 UTC reset.
+- `recipient_rate_limited`: the hourly per-address limit was reached, so
+  delivery is tried again about an hour later.
+
+Ploy waits like this up to three times per email, and only while the stored
+copy of the message is kept (14 days). While it waits, the email shows as
+**Delivering** with its next attempt, and neither you nor the sender is told
+that delivery failed. After that, a failure follows the normal retries above.
+The error code is read from the `EmailError` your handler throws, or from a
+refused `reply()` or `forward()` of the message, so rethrowing your own error
+still counts.
+
+### Retrying a failed email
+
+Organization owners and admins can deliver a failed email to the handler again
+with **Retry delivery** on the **Email** page, for example after fixing a bug
+or once a limit was raised:
+
+```bash
+ploy api email inbound list --org <org-id>
+ploy api email inbound retry <email-id> --org <org-id>
+```
+
+The email then goes through delivery again, including the automatic retries.
+Each email can be retried up to three times, and only within 14 days of being
+received: after that its stored copy has expired. A retry that fails again
+does not send its sender a second failure report.
 
 ### Delivery failures
 

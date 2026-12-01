@@ -11,16 +11,16 @@ import {
 	EmailDomainKind,
 	EmailDomainStatus,
 	EmailPurpose,
-	getAuthBlockedEmailDomains,
 } from "@meetploy/db";
 import { EmailError, sendEmail } from "@meetploy/email";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { AUTH_HOOK_HEADER, AUTH_HOOK_PATH } from "@meetploy/shared";
 import {
-	canonicalHandlerHost,
-	handlerInternalFetch,
+	deploymentAuthHookCall,
 	projectCookieDomainError,
+	recordAuthHookFailure,
+	sendAuthAfterHook,
+	type AuthHookTarget,
 } from "@meetploy/tools";
 import {
 	createAuthHooks,
@@ -35,6 +35,11 @@ import {
 	type AuthStore,
 	type RateLimiter,
 } from "@meetploy/tools/auth";
+import {
+	cachedBlockedEmailDomains,
+	isAbusiveIp,
+	isDisposableEmailDomainOrMailHost,
+} from "@meetploy/tools/signup-screening";
 
 import type { Context } from "hono";
 /** Email requests fail closed; ordinary sign-in remains available during outages. */
@@ -49,32 +54,6 @@ export const redisRateLimiter: RateLimiter = {
 		);
 	},
 };
-
-/** Admin edits reach sign-ups within this long. */
-const BLOCKED_EMAIL_DOMAINS_TTL_MS = 60_000;
-let blockedEmailDomainsCache: {
-	value: Promise<readonly string[]>;
-	expiresAt: number;
-} | null = null;
-
-/** The platform's blocked registration domains, cached briefly per process. */
-export function cachedBlockedEmailDomains(): Promise<readonly string[]> {
-	const now = Date.now();
-	if (!blockedEmailDomainsCache || blockedEmailDomainsCache.expiresAt <= now) {
-		const value = getAuthBlockedEmailDomains();
-		blockedEmailDomainsCache = {
-			value,
-			expiresAt: now + BLOCKED_EMAIL_DOMAINS_TTL_MS,
-		};
-		// A failed read must not be served for the rest of the window.
-		value.catch(() => {
-			if (blockedEmailDomainsCache?.value === value) {
-				blockedEmailDomainsCache = null;
-			}
-		});
-	}
-	return blockedEmailDomainsCache.value;
-}
 
 function databaseStore(databaseId: string): AuthStore {
 	return {
@@ -200,29 +179,12 @@ function logEmailError(projectId: string) {
 }
 
 /**
- * Calls the deployment's `auth` hooks on the handler's trusted internal path,
- * pinned to the deployment that serves this auth request.
+ * Runs the deployment's `auth` hooks. Before hooks are called while the user
+ * waits; after hooks are stored first and retried for about two days.
  */
-export function deploymentAuthHooks(target: {
-	projectId: string;
-	deploymentId: string;
-	host: string;
-}): AuthHooksRuntime {
-	const host = canonicalHandlerHost(target.host);
-	return createAuthHooks({
-		call: (name, event, signal) =>
-			handlerInternalFetch(host, AUTH_HOOK_PATH, {
-				method: "POST",
-				headers: {
-					[AUTH_HOOK_HEADER]: name,
-					"X-Ploy-Host": host,
-					"X-Ploy-Project-Id": target.projectId,
-					"X-Ploy-Deployment-Id": target.deploymentId,
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({ event }),
-				signal,
-			}),
+export function deploymentAuthHooks(target: AuthHookTarget): AuthHooksRuntime {
+	const hooks = createAuthHooks({
+		call: deploymentAuthHookCall(target),
 		onError: (error, attempt) => {
 			logger.warn("Auth hook failed", {
 				projectId: target.projectId,
@@ -231,8 +193,15 @@ export function deploymentAuthHooks(target: {
 				attempt,
 				error: error.message,
 			});
+			void recordAuthHookFailure(target, error.hook, error.message, {
+				attempt,
+			});
 		},
 	});
+	return {
+		before: hooks.before,
+		after: (name, event) => sendAuthAfterHook(target, name, event),
+	};
 }
 
 async function resolveRuntime(c: Context): Promise<AuthRuntime> {
@@ -337,6 +306,8 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			requireName: binding.requireName,
 			allowPlusAddresses: binding.allowPlusAddresses,
 			blockDisposableEmails: binding.blockDisposableEmails,
+			blockedEmailDomains: binding.blockedEmailDomains,
+			blockAbusiveIps: binding.blockAbusiveIps,
 			sessionExpiry: binding.sessionExpiry,
 			sessionUpdateAge: binding.sessionUpdateAge,
 			sessionMaxLifetime: binding.sessionMaxLifetime,
@@ -380,6 +351,8 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			logger.warn(message, { projectId, ...details });
 		},
 		blockedEmailDomains: cachedBlockedEmailDomains,
+		isDisposableEmailDomain: isDisposableEmailDomainOrMailHost,
+		isAbusiveIp,
 		hooks: binding.hooksEnabled
 			? deploymentAuthHooks({
 					projectId,

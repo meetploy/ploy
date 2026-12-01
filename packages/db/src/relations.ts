@@ -672,6 +672,16 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.organization.id,
 		}),
 	},
+	emailMessage: {
+		project: r.one.project({
+			from: r.emailMessage.projectId,
+			to: r.project.id,
+		}),
+		organization: r.one.organization({
+			from: r.emailMessage.organizationId,
+			to: r.organization.id,
+		}),
+	},
 	emailReplyRelay: {
 		project: r.one.project({
 			from: r.emailReplyRelay.projectId,
@@ -680,6 +690,18 @@ export const relations = defineRelations(schema, (r) => ({
 		organization: r.one.organization({
 			from: r.emailReplyRelay.organizationId,
 			to: r.organization.id,
+		}),
+	},
+	projectErrorIssue: {
+		alerts: r.many.projectErrorAlert({
+			from: r.projectErrorIssue.id,
+			to: r.projectErrorAlert.issueId,
+		}),
+	},
+	projectErrorAlert: {
+		issue: r.one.projectErrorIssue({
+			from: r.projectErrorAlert.issueId,
+			to: r.projectErrorIssue.id,
 		}),
 	},
 	projectAnalyticsHourly: {

@@ -1,7 +1,14 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-import { db, ProjectKind, SandboxStatus, tables } from "@meetploy/db";
+import {
+	acquireLock,
+	db,
+	ProjectKind,
+	releaseLock,
+	SandboxStatus,
+	tables,
+} from "@meetploy/db";
 import { dockerAvailable } from "@meetploy/sandbox-core";
 
 import {
@@ -87,20 +94,21 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		expect(result.status).toBe(SandboxStatus.RUNNING);
 	}, 60000);
 
-	test("rejects lifecycle changes while another instance holds the DB lock", async () => {
+	test("rejects lifecycle changes while another instance holds the lease", async () => {
 		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
-		await db.transaction(async (tx) => {
-			await tx.execute(
-				sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
-			);
-			await expect(launch(scope)).rejects.toThrow(
-				"lifecycle operation in progress",
-			);
+		const owner = await acquireLock(key, 1);
+		expect(owner).not.toBeNull();
+		try {
 			await expect(destroy(scope, new Date())).rejects.toThrow(
 				"lifecycle operation in progress",
 			);
-		});
-		await expect(launch(scope)).resolves.toMatchObject({ status: "running" });
+			// Reusing the running sandbox needs no lifecycle lease.
+			await expect(launch(scope)).resolves.toMatchObject({
+				status: "running",
+			});
+		} finally {
+			await releaseLock(key, owner!);
+		}
 	});
 
 	test("executes a command", async () => {

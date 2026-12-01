@@ -50,3 +50,31 @@ export const faqItems: FaqItem[] = [
 			"Self-hosting is free and open source forever. The managed cloud has a free tier for prototypes and side projects including unlimited preview deployments, a Pro plan at $10 per month for production agents with custom domains, higher concurrency, and 90-day retention, and an Enterprise plan with dedicated infrastructure, SLAs, and volume pricing.",
 	},
 ];
+
+export const enterpriseFaqItems: FaqItem[] = [
+	{
+		question: "Can we run Ploy entirely inside our own cloud account?",
+		answer:
+			"Yes. The whole platform is open source under AGPLv3 and runs on bare metal, AWS, GCP, Azure, or anywhere you run containers: the dashboard, the API, the builder, the runtime, databases, queues, and storage. Code, environment variables, databases, and logs stay on infrastructure you control, and we support the installation on an Enterprise plan.",
+	},
+	{
+		question: "What is the difference between dedicated and self-hosted?",
+		answer:
+			"Dedicated means Ploy operates single-tenant infrastructure for your organization, so you get isolation without running anything yourself. Self-hosted means you operate the platform in your own environment with our support. Both run the same code as the managed cloud, so you can start on one and move to another without rewriting your projects.",
+	},
+	{
+		question: "Can you help with our security review?",
+		answer:
+			"Yes. Book a call and we will walk your security team through the architecture, the sub-processor list, and the source code itself. A data processing addendum, master services agreement, and service-level agreement can be signed as part of the Enterprise contract.",
+	},
+	{
+		question: "How is Enterprise priced?",
+		answer:
+			"Enterprise pricing is quoted per organization, based on the deployment model, expected usage, and the support level you need. Self-hosting the open-source platform without a contract stays free, with no usage limits.",
+	},
+	{
+		question: "What support do Enterprise customers get?",
+		answer:
+			"Enterprise includes 24/7 premium support, onboarding assistance for your first projects, and custom integrations. Data retention is custom on our cloud, and unlimited when you self-host: keep logs and data for as long as you need them.",
+	},
+];

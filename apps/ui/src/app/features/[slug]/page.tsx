@@ -36,6 +36,7 @@ import {
 	AuthDemo,
 	PloyGitDemo,
 	SelfHostingDemo,
+	ErrorAlertsDemo,
 } from "./_components/feature-demos";
 import { FEATURES_REVIEWED, featureSeo } from "./_data/feature-seo";
 import { featureData, featureList } from "./_data/features";
@@ -100,6 +101,7 @@ const demoComponents: Record<string, React.ComponentType> = {
 	ai: AIDemo,
 	auth: AuthDemo,
 	"ploy-git": PloyGitDemo,
+	"error-alerts": ErrorAlertsDemo,
 	"self-hosting": SelfHostingDemo,
 };
 

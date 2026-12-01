@@ -8,6 +8,8 @@ import { Command } from "commander";
 import { getApiClient } from "@/lib/api-client.js";
 import { exitOnApiError, requireData } from "@/lib/api-request.js";
 
+import { describeDmarcSender, dmarcOtherSendersAdvice } from "@meetploy/shared";
+
 import type { paths } from "@/lib/api/v1.js";
 
 export type EmailOverview =
@@ -17,6 +19,11 @@ type EmailAccessResponse =
 	paths["/orgs/{orgId}/email/access"]["post"]["responses"]["200"]["content"]["application/json"];
 type EmailDomainResponse =
 	paths["/orgs/{orgId}/email/domains"]["post"]["responses"]["201"]["content"]["application/json"];
+type EmailInboundList =
+	paths["/orgs/{orgId}/email/inbound"]["get"]["responses"]["200"]["content"]["application/json"];
+export type EmailInbound = EmailInboundList["messages"][number];
+type EmailInboundRetryResponse =
+	paths["/orgs/{orgId}/email/inbound/{id}/retry"]["post"]["responses"]["200"]["content"]["application/json"];
 
 export interface EmailOrgOptions {
 	org: string;
@@ -29,6 +36,37 @@ export interface EmailRequestAccessOptions extends EmailOrgOptions {
 
 export interface EmailRemoveDomainOptions extends EmailOrgOptions {
 	yes?: boolean;
+}
+
+export interface EmailInboundListOptions extends EmailOrgOptions {
+	project?: string;
+}
+
+export interface EmailAddDomainOptions extends EmailOrgOptions {
+	dmarc?: string;
+}
+
+export interface EmailDmarcOptions extends EmailOrgOptions {
+	restore?: boolean;
+}
+
+type DmarcSetting = NonNullable<
+	paths["/orgs/{orgId}/email/domains/{domainId}"]["patch"]["requestBody"]
+>["content"]["application/json"]["dmarcPolicy"];
+
+const DMARC_SETTINGS = ["auto", "none", "quarantine", "reject"] as const;
+
+function parseDmarcSetting(value: string): DmarcSetting {
+	const setting = DMARC_SETTINGS.find(
+		(candidate) => candidate === value.trim().toLowerCase(),
+	);
+	if (!setting) {
+		console.error(
+			`Error: DMARC policy must be one of ${DMARC_SETTINGS.join(", ")}.`,
+		);
+		process.exit(1);
+	}
+	return setting;
 }
 
 const ACCESS_HINTS = {
@@ -87,6 +125,10 @@ export function createEmailCommand(): Command {
 			"Add a custom sending domain. On Ploy DNS its records are added for you",
 		)
 		.requiredOption("--org <id>", "Organization ID")
+		.option(
+			"--dmarc <policy>",
+			"DMARC policy Ploy writes: auto (default), none, quarantine or reject",
+		)
 		.option("--json", "Output as JSON")
 		.addHelpText(
 			"after",
@@ -96,7 +138,7 @@ export function createEmailCommand(): Command {
 				"  ploy api email domain add mail.example.com --org org123",
 			].join("\n"),
 		)
-		.action(async (name: string, options: EmailOrgOptions) => {
+		.action(async (name: string, options: EmailAddDomainOptions) => {
 			await addEmailDomain(name, options);
 		});
 
@@ -131,6 +173,45 @@ export function createEmailCommand(): Command {
 		});
 
 	domain
+		.command("dmarc <domain> [policy]")
+		.description("Show or set the DMARC policy Ploy writes for a custom domain")
+		.requiredOption("--org <id>", "Organization ID")
+		.option(
+			"--restore",
+			"Remove your own _dmarc record from Ploy DNS and let Ploy write it again",
+		)
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"[policy] is one of:",
+				"  auto        reject when the Ploy DNS zone shows no mail senders other",
+				"              than Ploy, none otherwise (default)",
+				"  none        monitor only",
+				"  quarantine  receivers put failing mail in spam",
+				"  reject      receivers refuse failing mail",
+				"",
+				"Without [policy], shows the policy, who owns the record and the other",
+				"mail senders found in the zone.",
+				"",
+				"Examples:",
+				"  ploy api email domain dmarc mail.example.com --org org123",
+				"  ploy api email domain dmarc mail.example.com reject --org org123",
+				"  ploy api email domain dmarc mail.example.com --restore --org org123",
+			].join("\n"),
+		)
+		.action(
+			async (
+				ref: string,
+				policy: string | undefined,
+				options: EmailDmarcOptions,
+			) => {
+				await setEmailDomainDmarc(ref, policy, options);
+			},
+		);
+
+	domain
 		.command("remove <domain>")
 		.aliases(["rm", "delete"])
 		.description(
@@ -143,6 +224,49 @@ export function createEmailCommand(): Command {
 			await removeEmailDomain(ref, options);
 		});
 
+	const inbound = email
+		.command("inbound")
+		.description("List received email and retry failed deliveries");
+
+	inbound
+		.command("list")
+		.alias("ls")
+		.description("List the organization's latest 100 received emails")
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--project <id>", "Only emails received by this project")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api email inbound list --org org123",
+				"  ploy api email inbound list --org org123 --project prj123 --json",
+			].join("\n"),
+		)
+		.action(async (options: EmailInboundListOptions) => {
+			await listInboundEmail(options);
+		});
+
+	inbound
+		.command("retry <id>")
+		.description(
+			"Deliver a failed received email to its project's email() handler again (owners and admins, up to 3 times while the stored copy is kept)",
+		)
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Example:",
+				"  ploy api email inbound retry inb123 --org org123",
+			].join("\n"),
+		)
+		.action(async (id: string, options: EmailOrgOptions) => {
+			await retryInboundEmail(id, options);
+		});
+
 	email.addHelpText(
 		"after",
 		["", "<domain> is a domain name (mail.example.com) or a domain ID."].join(
@@ -151,6 +275,92 @@ export function createEmailCommand(): Command {
 	);
 
 	return email;
+}
+
+const INBOUND_HINTS = {
+	...ACCESS_HINTS,
+	403: "Only organization owners and admins can retry received email.",
+	404: "The email was not found. Run 'ploy api email inbound list --org <id>' to list received email.",
+};
+
+function printInbound(message: EmailInbound): void {
+	console.log(
+		`${message.id}  ${message.status}  ${message.createdAt}  ${message.projectName ?? "no project"}`,
+	);
+	console.log(`  ${message.from} -> ${message.recipient}`);
+	console.log(`  Subject: ${message.subject || "(none)"}`);
+	const detail = message.rejectReason ?? message.error;
+	if (detail) {
+		console.log(`  ${message.rejectReason ? "Rejected" : "Error"}: ${detail}`);
+	}
+	if (message.status === "received" && message.nextAttemptAt) {
+		console.log(`  Next attempt: ${message.nextAttemptAt}`);
+	}
+	if (message.status === "failed") {
+		console.log(
+			message.retryable
+				? `  Retryable: yes (${String(message.manualRetriesRemaining)} left)`
+				: "  Retryable: no",
+		);
+	}
+}
+
+export async function listInboundEmail(
+	options: EmailInboundListOptions,
+): Promise<void> {
+	try {
+		const client = await getApiClient();
+		const { messages } = await requireData<EmailInboundList>(
+			client.GET("/orgs/{orgId}/email/inbound", {
+				params: {
+					path: { orgId: options.org },
+					query: options.project ? { projectId: options.project } : {},
+				},
+			}),
+			"Failed to list received email",
+		);
+		if (options.json) {
+			console.log(JSON.stringify(messages, null, 2));
+			return;
+		}
+		if (messages.length === 0) {
+			console.log("No email received yet.");
+			return;
+		}
+		for (const message of messages) {
+			printInbound(message);
+			console.log("");
+		}
+	} catch (error) {
+		exitOnApiError(error, INBOUND_HINTS);
+	}
+}
+
+export async function retryInboundEmail(
+	id: string,
+	options: EmailOrgOptions,
+): Promise<void> {
+	try {
+		const client = await getApiClient();
+		const { message } = await requireData<EmailInboundRetryResponse>(
+			client.POST("/orgs/{orgId}/email/inbound/{id}/retry", {
+				params: { path: { orgId: options.org, id } },
+			}),
+			"Failed to retry the email",
+		);
+		if (options.json) {
+			console.log(JSON.stringify(message, null, 2));
+			return;
+		}
+		console.log(
+			`Queued ${message.id} for delivery again (${String(message.manualRetriesRemaining)} manual ${message.manualRetriesRemaining === 1 ? "retry" : "retries"} left).`,
+		);
+		console.log(
+			`Check the result with 'ploy api email inbound list --org ${options.org}'.`,
+		);
+	} catch (error) {
+		exitOnApiError(error, INBOUND_HINTS);
+	}
 }
 
 export async function fetchEmailOverview(
@@ -182,6 +392,49 @@ export async function resolveEmailDomain(
 		process.exit(1);
 	}
 	return found;
+}
+
+function printDmarc(domain: EmailDomain): void {
+	const { dmarc } = domain;
+	if (!dmarc) {
+		return;
+	}
+	const setting =
+		dmarc.setting === "auto" ? "automatic" : `set to ${dmarc.setting}`;
+	if (dmarc.owner === "customer") {
+		console.log(
+			`  DMARC: managed by your own _dmarc record (${dmarc.record ?? ""}).`,
+		);
+		console.log(
+			`    Ploy leaves it alone. To let Ploy manage it (${setting}), run 'ploy api email domain dmarc ${domain.domain} --restore --org <id>'.`,
+		);
+	} else if (dmarc.owner === "ploy") {
+		console.log(
+			`  DMARC: p=${dmarc.policy} (${setting}), written to Ploy DNS: ${dmarc.record ?? ""}`,
+		);
+	} else {
+		console.log(
+			`  DMARC: p=${dmarc.policy} suggested (${setting}). Ploy can't see this domain's DNS zone, so it cannot check for other senders.`,
+		);
+	}
+	const senders = dmarc.otherSenders ?? [];
+	if (senders.length === 0) {
+		return;
+	}
+	console.log("  Other email senders found in this zone:");
+	for (const sender of senders) {
+		console.log(
+			`    - ${sender.service ?? "Unknown service"}: ${describeDmarcSender(sender)}`,
+		);
+	}
+	const ownPolicy = dmarc.recordPolicy ?? "none";
+	console.log(
+		`  ${
+			dmarc.owner === "customer"
+				? dmarcOtherSendersAdvice(ownPolicy, ownPolicy)
+				: dmarcOtherSendersAdvice(dmarc.setting, dmarc.policy)
+		}`,
+	);
 }
 
 function printDomain(domain: EmailDomain): void {
@@ -217,6 +470,7 @@ function printDomain(domain: EmailDomain): void {
 			console.log(`      ${record.check.hint}`);
 		}
 	}
+	printDmarc(domain);
 }
 
 export async function showEmail(options: EmailOrgOptions): Promise<void> {
@@ -290,14 +544,16 @@ function printDomainResult(domain: EmailDomain, json?: boolean): void {
 
 export async function addEmailDomain(
 	name: string,
-	options: EmailOrgOptions,
+	options: EmailAddDomainOptions,
 ): Promise<void> {
+	const dmarcPolicy =
+		options.dmarc === undefined ? undefined : parseDmarcSetting(options.dmarc);
 	try {
 		const client = await getApiClient();
 		const { domain } = await requireData<EmailDomainResponse>(
 			client.POST("/orgs/{orgId}/email/domains", {
 				params: { path: { orgId: options.org } },
-				body: { domain: name },
+				body: dmarcPolicy ? { domain: name, dmarcPolicy } : { domain: name },
 			}),
 			"Failed to add the email domain",
 		);
@@ -346,6 +602,50 @@ export async function setEmailDomainReceiving(
 			"Failed to update the email domain",
 		);
 		printDomainResult(domain, options.json);
+	} catch (error) {
+		exitOnApiError(error, DOMAIN_HINTS);
+	}
+}
+
+export async function setEmailDomainDmarc(
+	ref: string,
+	policy: string | undefined,
+	options: EmailDmarcOptions,
+): Promise<void> {
+	if (policy !== undefined && options.restore) {
+		console.error("Error: Pass either [policy] or --restore, not both.");
+		process.exit(1);
+	}
+	const dmarcPolicy =
+		policy === undefined ? undefined : parseDmarcSetting(policy);
+	try {
+		const target = await resolveEmailDomain(options.org, ref);
+		if (!dmarcPolicy && !options.restore) {
+			if (options.json) {
+				console.log(JSON.stringify(target.dmarc, null, 2));
+				return;
+			}
+			printDmarc(target);
+			return;
+		}
+		const client = await getApiClient();
+		const params = { path: { orgId: options.org, domainId: target.id } };
+		const { domain } = await requireData<EmailDomainResponse>(
+			dmarcPolicy
+				? client.PATCH("/orgs/{orgId}/email/domains/{domainId}", {
+						params,
+						body: { dmarcPolicy },
+					})
+				: client.POST("/orgs/{orgId}/email/domains/{domainId}/dmarc/restore", {
+						params,
+					}),
+			"Failed to update the domain's DMARC policy",
+		);
+		if (options.json) {
+			console.log(JSON.stringify(domain.dmarc, null, 2));
+			return;
+		}
+		printDmarc(domain);
 	} catch (error) {
 		exitOnApiError(error, DOMAIN_HINTS);
 	}

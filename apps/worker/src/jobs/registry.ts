@@ -4,6 +4,7 @@ import { runEdgeCertificateSync } from "@/edge-tls/sync.js";
 
 import { processEmailDeliveryNotifications } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
+import { processAuthHookDeliveries } from "@meetploy/tools";
 
 import { processAnalyticsAggregationJob } from "./analytics-aggregator.js";
 import { processBillingJob } from "./billing.js";
@@ -14,6 +15,7 @@ import {
 import { processDnsDelegationJob, processDnsSyncJob } from "./dns-sync.js";
 import { processEmailDomainsJob } from "./email-domains.js";
 import { processEmailInboundJob } from "./email-inbound.js";
+import { processErrorAlertsJob } from "./error-alerts.js";
 import { processInsightsAggregationJob } from "./insights-aggregator.js";
 import { processLogRetentionJob } from "./log-retention.js";
 
@@ -63,10 +65,24 @@ export const JOBS: WorkerJob[] = [
 		execute: processEmailDeliveryNotifications,
 	},
 	{
+		name: "auth-hooks",
+		lockKey: "worker:auth-hooks:lock",
+		intervalMs: 5000,
+		execute: processAuthHookDeliveries,
+	},
+	{
 		name: "email-inbound",
 		lockKey: "worker:email-inbound:lock",
 		intervalMs: 5000,
 		execute: processEmailInboundJob,
+	},
+	{
+		name: "error-alerts",
+		lockKey: "worker:error-alerts:lock",
+		intervalMs: 60_000,
+		execute: async () => {
+			await processErrorAlertsJob();
+		},
 	},
 	{
 		name: "log-retention",

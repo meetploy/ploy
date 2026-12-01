@@ -7,6 +7,7 @@ import {
 	chunkChange,
 	diffRrsets,
 	dnsRecordContentError,
+	isDmarcRecord,
 	rrdata,
 	splitTxt,
 	toRrsets,
@@ -40,6 +41,25 @@ function record(overrides: Partial<DesiredRecord>): DesiredRecord {
 		...overrides,
 	};
 }
+
+describe("isDmarcRecord", () => {
+	it("matches TXT records that publish a DMARC policy", () => {
+		expect(isDmarcRecord({ type: "txt", content: "v=DMARC1; p=reject;" })).toBe(
+			true,
+		);
+		expect(isDmarcRecord({ type: "TXT", content: ' "v=dmarc1;p=none"' })).toBe(
+			true,
+		);
+		expect(isDmarcRecord({ type: "txt", content: "v=DMARC1" })).toBe(true);
+		expect(isDmarcRecord({ type: "txt", content: "v=DMARC10; p=none" })).toBe(
+			false,
+		);
+		expect(isDmarcRecord({ type: "txt", content: "v=spf1 -all" })).toBe(false);
+		expect(isDmarcRecord({ type: "cname", content: "v=DMARC1; p=none" })).toBe(
+			false,
+		);
+	});
+});
 
 describe("toRrsets", () => {
 	it("qualifies apex and subdomain names", async () => {

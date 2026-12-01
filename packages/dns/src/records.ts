@@ -7,6 +7,21 @@ import { FLATTENED_TTL, resolveFlattened } from "./flatten.js";
 
 import type { DesiredRecord, Rrset } from "./types.js";
 
+/**
+ * Whether a TXT record publishes a DMARC policy. Receivers ignore DMARC
+ * entirely when a name has more than one such record (RFC 7489 6.6.3), so a
+ * zone keeps at most one per name.
+ */
+export function isDmarcRecord(record: {
+	type: string;
+	content: string;
+}): boolean {
+	return (
+		record.type.toLowerCase() === DnsRecordType.TXT &&
+		/^"?\s*v\s*=\s*DMARC1\s*(;|"|$)/i.test(record.content.trim())
+	);
+}
+
 /** Record types the provider owns at the zone apex and we never write. */
 const PROVIDER_OWNED_TYPES = new Set(["NS", "SOA"]);
 

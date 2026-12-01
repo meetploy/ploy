@@ -3841,3 +3841,172 @@ describe("sign-up email restrictions", () => {
 		);
 	});
 });
+
+describe("sign-up screening", () => {
+	const abusive = (ip: string) => Promise.resolve(ip === "203.0.113.4");
+
+	it("refuses the project's blocked domains whatever the disposable setting", async () => {
+		const { app } = setup({
+			blockDisposableEmails: false,
+			blockedEmailDomains: ["competitor.example"],
+		});
+		for (const email of ["a@competitor.example", "a@EU.competitor.example"]) {
+			const refused = await app.request("/signup", signupBody(email));
+			expect(refused.status).toBe(400);
+			expect(await refused.json()).toMatchObject({
+				code: "email_domain_blocked",
+			});
+		}
+		expect(
+			(await app.request("/signup", signupBody("a@notcompetitor.example")))
+				.status,
+		).toBe(200);
+	});
+
+	it("asks about disposable mail hosts only while disposable emails are blocked", async () => {
+		const isDisposableEmailDomain = vi.fn((domain: string) =>
+			Promise.resolve(domain === "fresh-inbox.test"),
+		);
+		const blockedEmailDomains = () => Promise.resolve(["duck.com"]);
+		const on = setup(
+			{ blockDisposableEmails: true },
+			{ isDisposableEmailDomain, blockedEmailDomains },
+		);
+		const refused = await on.app.request(
+			"/signup",
+			signupBody("a@fresh-inbox.test"),
+		);
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toMatchObject({
+			code: "email_domain_blocked",
+		});
+		expect(isDisposableEmailDomain).toHaveBeenCalledWith("fresh-inbox.test", [
+			"duck.com",
+		]);
+
+		isDisposableEmailDomain.mockClear();
+		const off = setup(
+			{ blockDisposableEmails: false },
+			{ isDisposableEmailDomain, blockedEmailDomains },
+		);
+		expect(
+			(await off.app.request("/signup", signupBody("a@fresh-inbox.test")))
+				.status,
+		).toBe(200);
+		expect(isDisposableEmailDomain).not.toHaveBeenCalled();
+	});
+
+	it("refuses password sign-ups from abusive IPs while the project blocks them", async () => {
+		const isAbusiveIp = vi.fn(abusive);
+		const on = setup({ blockAbusiveIps: true }, { isAbusiveIp });
+		const refused = await on.app.request(
+			"/signup",
+			signupBody("a@example.com"),
+		);
+		expect(refused.status).toBe(403);
+		expect(await refused.json()).toMatchObject({
+			code: "ip_blocked",
+			message: expect.stringContaining("different connection") as string,
+		});
+		expect(isAbusiveIp).toHaveBeenCalledWith("203.0.113.4");
+		expect(
+			on.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+
+		const clean = setup(
+			{ blockAbusiveIps: true },
+			{ isAbusiveIp, clientIp: "198.51.100.7" },
+		);
+		expect(
+			(await clean.app.request("/signup", signupBody("a@example.com"))).status,
+		).toBe(200);
+
+		isAbusiveIp.mockClear();
+		const off = setup({ blockAbusiveIps: false }, { isAbusiveIp });
+		expect(
+			(await off.app.request("/signup", signupBody("a@example.com"))).status,
+		).toBe(200);
+		expect(isAbusiveIp).not.toHaveBeenCalled();
+	});
+
+	it("still signs in existing accounts from abusive IPs", async () => {
+		const { app, runtime } = setup({}, { isAbusiveIp: abusive });
+		await app.request("/signup", signupBody("a@example.com"));
+		runtime.settings.blockAbusiveIps = true;
+		const signin = await app.request(
+			"/signin",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		expect(signin.status).toBe(200);
+	});
+
+	it("refuses sign-in links and passkeys that would create an account from an abusive IP", async () => {
+		const context = withInbox(
+			{ magicLinkEnabled: true, blockAbusiveIps: true },
+			{ isAbusiveIp: abusive },
+		);
+		const link = await context.app.request(
+			"/magic-link",
+			json({ email: "a@example.com" }),
+		);
+		await settle();
+		expect(link.status).toBe(403);
+		expect(context.inbox).toHaveLength(0);
+
+		const passkey = await context.app.request(
+			"/passkey/register/options",
+			json({ email: "a@example.com" }, { Origin: "https://app.example.com" }),
+		);
+		expect(passkey.status).toBe(403);
+		expect(await passkey.json()).toMatchObject({ code: "ip_blocked" });
+	});
+
+	it("refuses social sign-ups from abusive IPs", async () => {
+		const { app, store } = setup(
+			{
+				blockAbusiveIps: true,
+				providers: {
+					google: { clientId: "google-client", clientSecret: "google-key" },
+				},
+			},
+			{
+				isAbusiveIp: abusive,
+				fetch: googleFetch({
+					sub: "g-abusive",
+					email: "a@example.com",
+					email_verified: true,
+				}),
+			},
+		);
+		const refused = await googleSignIn(app);
+		expect(refused.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=ip_blocked",
+		);
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("refuses to verify a new address from an abusive IP", async () => {
+		const { app, inbox, runtime, store } = withInbox(
+			{},
+			{ isAbusiveIp: abusive },
+		);
+		await app.request("/signup", signupBody("a@example.com"));
+		runtime.settings.blockAbusiveIps = true;
+		const link = linkIn(inbox[0]);
+		const refused = await app.request(routeOf(link));
+		expect(refused.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=ip_blocked",
+		);
+		expect(
+			store.db.prepare("SELECT email_verified FROM ploy_users").get(),
+		).toEqual({ email_verified: 0 });
+
+		runtime.clientIp = "198.51.100.7";
+		const verified = await app.request(routeOf(link));
+		expect(verified.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_status=email_verified",
+		);
+	});
+});

@@ -85,7 +85,6 @@ export const NOINDEX_PATHS = [
 	"/dashboard",
 	"/project",
 	"/onboarding",
-	"/invite",
 	"/join",
 	"/login",
 	"/signup",

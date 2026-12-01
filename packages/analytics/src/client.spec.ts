@@ -82,7 +82,7 @@ describe("consent and identity privacy", () => {
 		expect(JSON.stringify(payload)).not.toContain("secret");
 		expect(fetch.mock.calls[0][1]).toMatchObject({
 			credentials: "omit",
-			redirect: "error",
+			redirect: "manual",
 			referrerPolicy: "no-referrer",
 		});
 	});

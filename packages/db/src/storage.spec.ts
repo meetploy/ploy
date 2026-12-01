@@ -159,6 +159,48 @@ describe("storage mode aware placement", () => {
 		});
 	});
 
+	it("refuses an existing placement of a database being deleted", async () => {
+		process.env.DB_STORAGE_MODE = "turso-cloud";
+
+		databasePlacementFindFirst.mockResolvedValue({
+			databaseId: "db-deleting",
+			namespace: "ploy-db-deleting",
+			storageGroupId: "group-1",
+			database: { deletingAt: new Date() },
+			storageGroup: { replicas: [] },
+		});
+
+		const { ensureDatabasePlacement } = await loadStorageModule();
+
+		await expect(
+			ensureDatabasePlacement({ databaseId: "db-deleting" }),
+		).rejects.toThrow("Database db-deleting is being deleted");
+		expect(ensureTursoDatabase).not.toHaveBeenCalled();
+	});
+
+	it("refuses to create a placement for a database being deleted", async () => {
+		process.env.DB_STORAGE_MODE = "turso-cloud";
+
+		databasePlacementFindFirst.mockResolvedValue(null);
+		databaseFindFirst.mockResolvedValue({
+			tursoCloudId: "cloudid",
+			deletingAt: new Date(),
+		});
+		storageGroupFindFirst.mockResolvedValue({
+			id: "group-1",
+			name: "default",
+			replicas: [],
+		});
+
+		const { ensureDatabasePlacement } = await loadStorageModule();
+
+		await expect(
+			ensureDatabasePlacement({ databaseId: "db-deleting" }),
+		).rejects.toThrow("Database db-deleting is being deleted");
+		expect(ensureTursoDatabase).not.toHaveBeenCalled();
+		expect(insert).not.toHaveBeenCalled();
+	});
+
 	it("resolves Turso placements into authenticated primary endpoints", async () => {
 		process.env.DB_STORAGE_MODE = "turso-cloud";
 
@@ -179,5 +221,48 @@ describe("storage mode aware placement", () => {
 			url: "https://ploy-db-read.turso.test",
 			authToken: "group-token",
 		});
+	});
+});
+
+describe("deleteTursoDatabaseStorage", () => {
+	beforeEach(() => {
+		databasePlacementFindFirst.mockReset();
+		databaseFindFirst.mockReset();
+		deleteTursoDatabase.mockReset();
+		getTursoDatabaseName.mockClear();
+	});
+
+	it("drops the placement's namespace", async () => {
+		databasePlacementFindFirst.mockResolvedValue({ namespace: "ploy-placed" });
+
+		const { deleteTursoDatabaseStorage } = await loadStorageModule();
+
+		await expect(deleteTursoDatabaseStorage("db-placed")).resolves.toBe(
+			"ploy-placed",
+		);
+		expect(deleteTursoDatabase).toHaveBeenCalledWith("ploy-placed");
+		expect(databaseFindFirst).not.toHaveBeenCalled();
+	});
+
+	it("falls back to the derived name without a placement", async () => {
+		databasePlacementFindFirst.mockResolvedValue(undefined);
+		databaseFindFirst.mockResolvedValue({ tursoCloudId: "cloudid" });
+
+		const { deleteTursoDatabaseStorage } = await loadStorageModule();
+
+		await expect(deleteTursoDatabaseStorage("db-unplaced")).resolves.toBe(
+			"ploy-cloudid",
+		);
+		expect(deleteTursoDatabase).toHaveBeenCalledWith("ploy-cloudid");
+	});
+
+	it("does nothing when the database is already gone", async () => {
+		databasePlacementFindFirst.mockResolvedValue(undefined);
+		databaseFindFirst.mockResolvedValue(undefined);
+
+		const { deleteTursoDatabaseStorage } = await loadStorageModule();
+
+		await expect(deleteTursoDatabaseStorage("db-gone")).resolves.toBeNull();
+		expect(deleteTursoDatabase).not.toHaveBeenCalled();
 	});
 });

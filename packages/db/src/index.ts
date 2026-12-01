@@ -19,6 +19,7 @@ export * from "./edge-hostnames.js";
 export * from "./domain-ownership.js";
 export * from "./request-failure.js";
 export * from "./system-settings.js";
+export * from "./deployment-access.js";
 
 export * from "drizzle-orm";
 

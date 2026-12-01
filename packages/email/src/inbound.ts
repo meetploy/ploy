@@ -1,5 +1,6 @@
 import { parseMailbox } from "@/addresses.js";
 import {
+	EMAIL_INBOUND_OBJECT_DAYS,
 	inboundBucket,
 	inboxEmailDomain,
 	SES_BOUNCE_WINDOW_MS,
@@ -21,7 +22,11 @@ import {
 	EmailDomainStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { matchEmailRoute, untaggedEmailAddress } from "@meetploy/shared";
+import {
+	EMAIL_INBOUND_MANUAL_RETRIES,
+	matchEmailRoute,
+	untaggedEmailAddress,
+} from "@meetploy/shared";
 
 import type { EmailNotificationDatabase } from "@/delivery-failures.js";
 
@@ -405,4 +410,36 @@ export async function recordInboundEmail(
 			}
 		});
 	}
+}
+
+/** When the stored copy of a message received at `createdAt` expires. */
+export function inboundObjectExpiresAt(createdAt: Date): Date {
+	return new Date(
+		createdAt.getTime() + EMAIL_INBOUND_OBJECT_DAYS * 24 * 60 * 60 * 1000,
+	);
+}
+
+/**
+ * Whether the organization may still redeliver a received email: only a
+ * failed one whose stored copy has not expired, a bounded number of times.
+ */
+export function inboundRetryState(
+	row: Pick<
+		typeof tables.emailInbound.$inferSelect,
+		"status" | "s3Key" | "createdAt" | "manualRetries"
+	>,
+	now = new Date(),
+): { retryable: boolean; manualRetriesRemaining: number } {
+	const manualRetriesRemaining = Math.max(
+		0,
+		EMAIL_INBOUND_MANUAL_RETRIES - row.manualRetries,
+	);
+	return {
+		retryable:
+			row.status === EmailInboundStatus.FAILED &&
+			row.s3Key !== null &&
+			manualRetriesRemaining > 0 &&
+			inboundObjectExpiresAt(row.createdAt) > now,
+		manualRetriesRemaining,
+	};
 }

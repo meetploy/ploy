@@ -458,6 +458,7 @@ async function handleEmailTrigger(request: Request): Promise<Response> {
 		return createResponse(
 			{
 				success: false,
+				code: inbound.errorCode(error),
 				error: error instanceof Error ? error.message : String(error),
 			},
 			{ status: 500 },

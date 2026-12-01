@@ -6,6 +6,7 @@
  */
 
 import { createDevCache } from "@meetploy/nextjs/dev-cache";
+import { installFetchRuntimeParity } from "@meetploy/nextjs/dev-fetch";
 import { encodeDbParams, initializeFileStorage } from "@meetploy/shared";
 
 import { createAiBinding } from "./ai-binding.js";
@@ -762,6 +763,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		return;
 	}
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
+	installFetchRuntimeParity();
 	try {
 		// Check if running under `pnpm ploy dev` which manages its own mock server
 		const cliMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;

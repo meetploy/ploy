@@ -52,7 +52,7 @@ export interface InboundEmailMessage {
 	forward: (
 		rcptTo: string,
 		headers?: Headers | Record<string, string>,
-		options?: { relayReplies?: boolean },
+		options?: { relayReplies?: boolean; subjectTag?: boolean },
 	) => Promise<void>;
 	reply: (options?: unknown) => Promise<{ id: string; messageId: string }>;
 }
@@ -61,6 +61,11 @@ export interface InboundEmail {
 	message: InboundEmailMessage;
 	/** The response body the platform expects for the delivery. */
 	result: () => { success: true; rejected?: string };
+	/**
+	 * The Ploy Email error code behind a failed delivery: the `code` of an
+	 * `EmailError` the handler threw, else of the last refused reply/forward.
+	 */
+	errorCode: (error: unknown) => string | undefined;
 }
 
 /**
@@ -77,6 +82,18 @@ export async function createInboundEmailMessage(
 	const id = request.headers.get("X-Ploy-Email-Id") ?? "";
 	const raw = new Uint8Array(await request.arrayBuffer());
 	const base = `inbound/${encodeURIComponent(id)}/`;
+	let refusedCode: string | undefined;
+	const platform: InboundEmailCall = async (path, init) => {
+		try {
+			return await call(path, init);
+		} catch (error) {
+			const code = (error as { code?: unknown } | null)?.code;
+			if (typeof code === "string") {
+				refusedCode = code;
+			}
+			throw error;
+		}
+	};
 
 	const head = new TextDecoder().decode(
 		raw.subarray(0, Math.min(raw.byteLength, maxHeaderBytes)),
@@ -137,14 +154,17 @@ export async function createInboundEmailMessage(
 			if (options?.relayReplies) {
 				query.set("relay", "1");
 			}
-			await call(`${base}forward?${query.toString()}`, {
+			if (options?.subjectTag) {
+				query.set("tag", "1");
+			}
+			await platform(`${base}forward?${query.toString()}`, {
 				method: "POST",
 				headers: requestHeaders,
 				body: raw,
 			});
 		},
 		async reply(options) {
-			const data = (await call(`${base}reply`, {
+			const data = (await platform(`${base}reply`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(options ?? {}),
@@ -159,6 +179,13 @@ export async function createInboundEmailMessage(
 			return rejectReason
 				? { success: true, rejected: rejectReason }
 				: { success: true };
+		},
+		errorCode(error) {
+			const thrown = error as { name?: unknown; code?: unknown } | null;
+			if (thrown?.name === "EmailError" && typeof thrown.code === "string") {
+				return thrown.code;
+			}
+			return refusedCode;
 		},
 	};
 }

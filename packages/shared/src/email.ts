@@ -89,6 +89,40 @@ export function untaggedEmailAddress(address: string): string {
 }
 
 /**
+ * The tag `forward()` with `subjectTag` puts in front of the subject, so the
+ * sender shows even where a mail app hides the From name:
+ * `[Jane Doe <jane@example.com>]` or `[jane@example.com]`.
+ */
+export function emailSubjectTag(mailbox: Mailbox): string {
+	const name = mailbox.name
+		?.replace(/[\r\n[\]<>"]+/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+	return `[${name ? `${name} <${mailbox.address}>` : mailbox.address}]`;
+}
+
+/** `subject` with the tag of `mailbox` in front. */
+export function tagEmailSubject(subject: string, mailbox: Mailbox): string {
+	return `${emailSubjectTag(mailbox)} ${subject.trim()}`.trim();
+}
+
+/**
+ * Removes the tag of `address` from a reply's subject, whatever name it
+ * carries: `Re: [Jane <jane@example.com>] Hi` becomes `Re: Hi`.
+ */
+export function removeEmailSubjectTag(
+	subject: string,
+	address: string,
+): string {
+	const escaped = address.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const tag = new RegExp(
+		`\\[(?:[^[\\]<>]*<${escaped}>|${escaped})\\]\\s*`,
+		"i",
+	);
+	return subject.replace(tag, "").trim();
+}
+
+/**
  * Whether `address` (a bare address) matches a normalized pattern. An exact
  * pattern also matches the address with a `+tag`.
  */
@@ -131,6 +165,8 @@ export function matchEmailRoute<T extends { pattern: string }>(
 export const MAX_WORKER_EMAIL_RECIPIENTS = 50;
 /** Largest raw message a worker may forward. */
 export const MAX_FORWARD_EMAIL_BYTES = 10 * 1024 * 1024;
+/** Redeliveries of one failed received email an organization may request. */
+export const EMAIL_INBOUND_MANUAL_RETRIES = 3;
 const MAX_SUBJECT_LENGTH = 998;
 const MAX_BODY_LENGTH = 5 * 1024 * 1024;
 const MAX_CUSTOM_HEADERS = 20;

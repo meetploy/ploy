@@ -19,15 +19,19 @@ export default async function OnboardingPage({
 	searchParams,
 }: OnboardingPageProps) {
 	const callbackUrl = getSafeCallbackUrl((await searchParams).callbackUrl);
-	const initialUserData = await fetchServerData<{ user: User }>(
-		"GET",
-		"/user/me",
-	);
+	const userData = await fetchServerData<{ user: User }>("GET", "/user/me");
 
-	// Redirect to invite page if user doesn't have an organization
-	if (!initialUserData?.user?.hasOrganization) {
-		return redirect(`/invite?callbackUrl=${encodeURIComponent(callbackUrl)}`);
+	if (!userData?.user) {
+		return redirect(`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`);
 	}
+
+	// Accounts from before sign-ups opened may still have no organization
+	if (!userData.user.hasOrganization) {
+		await fetchServerData("POST", "/user/me/organization");
+	}
+	const initialUserData = {
+		user: { ...userData.user, hasOrganization: true },
+	};
 
 	return (
 		<UserProvider initialUserData={initialUserData}>

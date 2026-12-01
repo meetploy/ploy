@@ -253,16 +253,16 @@ describe("inbound reply and forward", () => {
 			"Subject: Hi\r\n\r\nHello",
 		);
 		expect(input.headers).toEqual({ "X-Ticket": "42" });
-		expect(input).toMatchObject({ relayReplies: false });
+		expect(input).toMatchObject({ relayReplies: false, subjectTag: false });
 	});
 
-	it("passes relayReplies through", async () => {
+	it("passes relayReplies and subjectTag through", async () => {
 		findDeployment.mockResolvedValue(deployment(binding));
 		findInbound.mockResolvedValue(inbound);
 		forwardInboundEmail.mockResolvedValue({ id: "msg_4" });
 
 		const response = await post(
-			"/inbound/in_1/forward?to=me%40example.org&relay=1",
+			"/inbound/in_1/forward?to=me%40example.org&relay=1&tag=1",
 			"Subject: Hi\r\n\r\nHello",
 			{ "Content-Type": "message/rfc822" },
 		);
@@ -271,6 +271,7 @@ describe("inbound reply and forward", () => {
 		expect(forwardInboundEmail.mock.calls[0]?.[1]).toMatchObject({
 			rcptTo: "me@example.org",
 			relayReplies: true,
+			subjectTag: true,
 		});
 	});
 });

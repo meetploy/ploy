@@ -1,6 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 
 import { PROJECT_LIMITS } from "@/constants.js";
+import { assertOrganizationActive } from "@/lib/billing.js";
 import {
 	createPendingDeployment,
 	generateProjectDeploymentUrl,
@@ -210,6 +211,8 @@ export async function createProjectWithInitialDeployment(
 
 	// Monorepo projects get the app directory appended so the generated URL
 	// matches the inferred project name.
+	await assertOrganizationActive(organizationId);
+
 	const repositoryId = repository.id;
 	const appDirName = ployConfigPath?.split("/").at(-2);
 	const deploymentUrl = await generateProjectDeploymentUrl(

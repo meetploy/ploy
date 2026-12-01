@@ -6,7 +6,14 @@ import { createDbCommand } from "./db.js";
 const mockClient = {
 	GET: vi.fn(),
 	POST: vi.fn(),
+	DELETE: vi.fn(),
 };
+
+const mockQuestion = vi.hoisted(() => vi.fn());
+
+vi.mock("node:readline/promises", () => ({
+	createInterface: vi.fn(() => ({ question: mockQuestion, close: vi.fn() })),
+}));
 
 vi.mock("@/lib/api-client.js", () => ({
 	getApiClient: vi.fn(() => Promise.resolve(mockClient)),
@@ -404,6 +411,175 @@ describe("db command", () => {
 
 			expect(consoleErrorOutput.join("\n")).toContain(
 				"required option '--org <id>' not specified",
+			);
+		});
+	});
+
+	describe("db delete", () => {
+		const originalIsTTY = process.stdin.isTTY;
+		const databases = {
+			data: {
+				databases: [
+					{
+						id: "db001",
+						name: "production-db",
+						region: "us-east-1",
+						createdAt: "2024-01-10T08:00:00Z",
+						updatedAt: "2024-01-10T08:00:00Z",
+					},
+					{
+						id: "db002",
+						name: "scratch",
+						region: "us-east-1",
+						createdAt: "2024-01-10T08:00:00Z",
+						updatedAt: "2024-01-10T08:00:00Z",
+					},
+					{
+						id: "db003",
+						name: "scratch",
+						region: "us-east-1",
+						createdAt: "2024-01-10T08:00:00Z",
+						updatedAt: "2024-01-10T08:00:00Z",
+					},
+				],
+			},
+			error: undefined,
+			response: { status: 200 },
+		};
+		const deleted = {
+			data: { message: "Database deleted", id: "db001", name: "production-db" },
+			error: undefined,
+			response: { status: 200 },
+		};
+
+		afterEach(() => {
+			Object.defineProperty(process.stdin, "isTTY", {
+				value: originalIsTTY,
+				configurable: true,
+			});
+		});
+
+		function setTTY(value: boolean) {
+			Object.defineProperty(process.stdin, "isTTY", {
+				value,
+				configurable: true,
+			});
+		}
+
+		it("deletes a database by ID with --yes", async () => {
+			mockClient.GET.mockResolvedValueOnce(databases);
+			mockClient.DELETE.mockResolvedValueOnce(deleted);
+
+			await runDb(["delete", "db001", "--org", "org123", "--yes"]);
+
+			expect(mockClient.DELETE).toHaveBeenCalledWith(
+				"/projects/org/{orgId}/db/{databaseId}",
+				{
+					params: { path: { orgId: "org123", databaseId: "db001" } },
+					body: { confirm: "DELETE" },
+				},
+			);
+			expect(consoleOutput.join("\n")).toBe(
+				"Deleted database production-db (db001).",
+			);
+		});
+
+		it("resolves a unique database name", async () => {
+			mockClient.GET.mockResolvedValueOnce(databases);
+			mockClient.DELETE.mockResolvedValueOnce(deleted);
+
+			await runDb([
+				"delete",
+				"production-db",
+				"--org",
+				"org123",
+				"--yes",
+				"--json",
+			]);
+
+			expect(mockClient.DELETE.mock.calls[0]?.[1]).toMatchObject({
+				params: { path: { databaseId: "db001" } },
+			});
+			expect(JSON.parse(consoleOutput.join("\n"))).toEqual({
+				id: "db001",
+				name: "production-db",
+				deleted: true,
+			});
+		});
+
+		it("refuses an ambiguous name", async () => {
+			mockClient.GET.mockResolvedValueOnce(databases);
+
+			await expect(
+				runDb(["delete", "scratch", "--org", "org123", "--yes"]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(mockClient.DELETE).not.toHaveBeenCalled();
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"Several databases are named 'scratch' (db002, db003)",
+			);
+		});
+
+		it("requires --yes without a terminal", async () => {
+			setTTY(false);
+			mockClient.GET.mockResolvedValueOnce(databases);
+
+			await expect(
+				runDb(["delete", "db001", "--org", "org123"]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(mockClient.DELETE).not.toHaveBeenCalled();
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"Re-run with --yes to confirm.",
+			);
+		});
+
+		it("deletes after the typed name matches", async () => {
+			setTTY(true);
+			mockQuestion.mockResolvedValueOnce("production-db\n");
+			mockClient.GET.mockResolvedValueOnce(databases);
+			mockClient.DELETE.mockResolvedValueOnce(deleted);
+
+			await runDb(["delete", "db001", "--org", "org123"]);
+
+			expect(mockQuestion).toHaveBeenCalledWith(
+				"Type the database name 'production-db' to confirm deletion: ",
+			);
+			expect(mockClient.DELETE).toHaveBeenCalledTimes(1);
+		});
+
+		it("keeps the database when the typed name differs", async () => {
+			setTTY(true);
+			mockQuestion.mockResolvedValueOnce("staging-db");
+			mockClient.GET.mockResolvedValueOnce(databases);
+
+			await expect(
+				runDb(["delete", "db001", "--org", "org123"]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(mockClient.DELETE).not.toHaveBeenCalled();
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"The name did not match. Nothing was deleted.",
+			);
+		});
+
+		it("reports a database a project still binds", async () => {
+			mockClient.GET.mockResolvedValueOnce(databases);
+			mockClient.DELETE.mockResolvedValueOnce({
+				data: undefined,
+				error: {
+					message:
+						"Database is still bound to web (proj1) as db binding DB. Remove the binding from ploy.yaml and redeploy, or delete the project, first.",
+				},
+				response: { status: 409 },
+			});
+
+			await expect(
+				runDb(["delete", "db001", "--org", "org123", "--yes"]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"Database is still bound to web (proj1) as db binding DB.",
 			);
 		});
 	});

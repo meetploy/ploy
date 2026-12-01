@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { activatedAtForNewOrganization } from "@/lib/billing.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
 import {
@@ -27,6 +28,7 @@ import {
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import {
+	AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS,
 	AUTH_EMAIL_KINDS,
 	AUTH_EMAIL_TEMPLATE_LIMITS,
 	AUTH_SESSION_LIMITS,
@@ -37,6 +39,7 @@ import {
 	isDevAiSandboxProject,
 	isValidAuthScope,
 	normalizeAuthEmailTemplates,
+	normalizeBlockedEmailDomain,
 	authSessionUpdateAge,
 	supportsCustomAuthScopes,
 } from "@meetploy/shared";
@@ -109,6 +112,7 @@ const projectSchema = z.object({
 	ployConfigPath: z.string().nullable(),
 	deployIgnoredBranches: z.string().nullable(),
 	deploySkipMarkers: z.array(z.string()),
+	deploymentProtection: z.enum(["none", "previews", "all"]),
 	latestDeployment: z
 		.object({
 			id: z.string(),
@@ -513,6 +517,7 @@ organization.openapi(createOrganization, async (c) => {
 		.insert(tables.organization)
 		.values({
 			name,
+			activatedAt: await activatedAtForNewOrganization(user.id),
 		})
 		.returning();
 
@@ -2393,7 +2398,17 @@ const authBindingSchema = z.object({
 	blockDisposableEmails: z
 		.boolean()
 		.describe(
-			"Refuse new accounts on Ploy's list of disposable and forwarding email domains. Existing accounts can always sign in.",
+			"Refuse new accounts on Ploy's list of disposable and forwarding email domains, and on domains whose mail servers belong to a throwaway-inbox service. Existing accounts can always sign in.",
+		),
+	blockAbusiveIps: z
+		.boolean()
+		.describe(
+			"Refuse sign-ups and first email verifications from IP addresses with an abusive reputation. Existing accounts can always sign in.",
+		),
+	blockedEmailDomains: z
+		.array(z.string())
+		.describe(
+			"The project's own blocked sign-up domains; their subdomains are refused too. Existing accounts can always sign in.",
 		),
 	/** Previews share production users, sessions and database. */
 	previewsEnabled: z.boolean(),
@@ -2469,6 +2484,8 @@ function serializeAuthBinding(
 		requireName: binding.requireName,
 		allowPlusAddresses: binding.allowPlusAddresses,
 		blockDisposableEmails: binding.blockDisposableEmails,
+		blockAbusiveIps: binding.blockAbusiveIps,
+		blockedEmailDomains: binding.blockedEmailDomains,
 		previewsEnabled: binding.previewsEnabled,
 		passwordEnabled: binding.passwordEnabled,
 		passkeyEnabled: binding.passkeyEnabled,
@@ -2671,6 +2688,14 @@ const updateAuthBindingSettingsSchema = z.object({
 	requireName: z.boolean().optional(),
 	allowPlusAddresses: z.boolean().optional(),
 	blockDisposableEmails: z.boolean().optional(),
+	blockAbusiveIps: z.boolean().optional(),
+	blockedEmailDomains: z
+		.array(z.string().max(AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS.length + 2))
+		.max(AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS.projectCount)
+		.describe(
+			'Replaces the project\'s blocked sign-up domains, e.g. ["example.com"]; their subdomains are refused too. [] clears the list.',
+		)
+		.optional(),
 	previewsEnabled: z.boolean().optional(),
 	passwordEnabled: z.boolean().optional(),
 	passkeyEnabled: z.boolean().optional(),
@@ -2989,6 +3014,17 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	}
 	if (settings.emailFromName === "") {
 		settings.emailFromName = null;
+	}
+	if (settings.blockedEmailDomains !== undefined) {
+		const domains = new Set<string>();
+		for (const value of settings.blockedEmailDomains) {
+			const result = normalizeBlockedEmailDomain(value);
+			if (!result.ok) {
+				throw new HTTPException(400, { message: result.error });
+			}
+			domains.add(result.domain);
+		}
+		settings.blockedEmailDomains = [...domains].sort();
 	}
 	if (settings.cookieDomain !== undefined) {
 		settings.cookieDomain = settings.cookieDomain

@@ -9,6 +9,7 @@ import {
 	tables,
 	withStatementTimeout,
 } from "@meetploy/db";
+import { EMAIL_INBOUND_OBJECT_DAYS } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { resolveLogRetentionDays } from "@meetploy/shared";
 import { cleanupExpiredProductAnalytics } from "@meetploy/tools";
@@ -392,8 +393,6 @@ async function cleanupWebAnalyticsRetention(
 
 /** Received email is kept for this long on every plan. */
 const EMAIL_INBOUND_RETENTION_DAYS = 30;
-/** The stored raw messages expire after this long, so their keys are cleared. */
-const EMAIL_INBOUND_OBJECT_DAYS = 14;
 
 async function cleanupEmailInbound(): Promise<number> {
 	const cutoff = new Date(Date.now() - EMAIL_INBOUND_RETENTION_DAYS * DAY_MS);

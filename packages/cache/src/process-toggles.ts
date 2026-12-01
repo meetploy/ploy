@@ -79,10 +79,24 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "auth-hooks",
+		label: "Auth hook delivery",
+		description:
+			"Retries Ploy Auth after hooks that could not be delivered, for up to about two days.",
+		kind: "job",
+	},
+	{
 		id: "email-inbound",
 		label: "Inbound email delivery",
 		description:
 			"Delivers received email to the email() handler of the project's production deployment, with retries.",
+		kind: "job",
+	},
+	{
+		id: "error-alerts",
+		label: "Error alerts",
+		description:
+			"Detects new error issues in projects with alerts enabled and sends rate-limited alert emails.",
 		kind: "job",
 	},
 	{

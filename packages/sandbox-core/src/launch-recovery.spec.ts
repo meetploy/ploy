@@ -93,6 +93,40 @@ function fixture(
 }
 
 function launchRecoveryTests() {
+	test("reuses a healthy running sandbox without taking the lifecycle lock", async () => {
+		const f = fixture({
+			id: "record",
+			externalId: scope.externalId,
+			containerId: "live",
+			status: "running",
+			image: "image",
+			volumeName: "volume",
+			lastActiveAt: new Date(),
+		});
+		let locks = 0;
+		const store: SandboxStore = {
+			...f.store,
+			withLifecycleLock: async (_scope, run) => {
+				locks += 1;
+				return await run();
+			},
+		};
+		const manager = new SandboxManager({
+			store,
+			runtime: f.runtime,
+			prepareLaunch: async () => ({ env: {} }),
+		});
+		await expect(manager.ensureRunning(scope)).resolves.toMatchObject({
+			containerId: "live",
+		});
+		expect(locks).toBe(0);
+		vi.mocked(f.runtime.state).mockResolvedValue("missing");
+		await expect(manager.ensureRunning(scope)).resolves.toMatchObject({
+			containerId: "created-handle",
+			status: "running",
+		});
+		expect(locks).toBe(1);
+	});
 	test("policy revocation cannot block destruction or trigger post-destroy probes", async () => {
 		const f = fixture({
 			id: "record",

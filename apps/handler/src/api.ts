@@ -109,6 +109,8 @@ export interface ResolvedDeployment {
 	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
 	// The organization is over its monthly allowance.
 	usageLimited?: boolean;
+	// The host requires a Ploy sign-in before it serves anything.
+	accessProtection?: { signInUrl: string };
 	// Opt-in browser web analytics for the project.
 	webAnalytics?: { siteToken: string; autoInject: boolean };
 }

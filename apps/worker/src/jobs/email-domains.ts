@@ -1,6 +1,29 @@
 import { db, EmailDomainKind, EmailDomainStatus } from "@meetploy/db";
-import { refreshEmailDomain, republishPlatformDomain } from "@meetploy/email";
+import {
+	refreshEmailDomain,
+	republishPlatformDomain,
+	syncEmailDomainDmarc,
+} from "@meetploy/email";
 import { logger } from "@meetploy/logger";
+
+import type { EmailDomainRow } from "@meetploy/email";
+
+/**
+ * Recomputes a custom domain's DMARC record from its Ploy DNS zone, which
+ * also moves domains added before policies followed the zone to the policy
+ * their zone calls for.
+ */
+async function syncDmarcRecord(row: EmailDomainRow): Promise<EmailDomainRow> {
+	try {
+		return await syncEmailDomainDmarc(row);
+	} catch (error) {
+		logger.warn("Could not sync the email domain's DMARC record", {
+			domain: row.domain,
+			err: error instanceof Error ? error : new Error(String(error)),
+		});
+		return row;
+	}
+}
 
 const PENDING_WINDOW_MS = 72 * 60 * 60 * 1000;
 const VERIFIED_RECHECK_MS = 6 * 60 * 60 * 1000;
@@ -38,7 +61,7 @@ export async function processEmailDomainsJob(): Promise<void> {
 	});
 
 	for (const row of [...pending, ...stale]) {
-		const refreshed = await refreshEmailDomain(row);
+		const refreshed = await refreshEmailDomain(await syncDmarcRecord(row));
 		if (refreshed.kind !== EmailDomainKind.PLATFORM) {
 			continue;
 		}

@@ -8,8 +8,10 @@
 		"move-source",
 		"env-vars",
 		"skew-protection",
+		"deployment-protection",
 		"web-analytics",
 		"product-analytics",
+		"error-alerts",
 		"monorepos",
 		"deploy-to-ploy"
 	]

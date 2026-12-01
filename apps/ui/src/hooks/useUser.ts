@@ -58,7 +58,7 @@ export function useUser(options?: UseUserOptions) {
 		}
 
 		const currentPath = pathname;
-		const isAuthPage = ["/login", "/signup", "/onboarding", "/invite"].includes(
+		const isAuthPage = ["/login", "/signup", "/onboarding"].includes(
 			currentPath,
 		);
 		const isLandingPage = currentPath === "/";
@@ -68,14 +68,11 @@ export function useUser(options?: UseUserOptions) {
 			return;
 		}
 
-		// Redirect to invite page if user doesn't have an organization
-		if (!data.user.hasOrganization) {
-			router.push("/invite");
-			return;
-		}
-
-		// Redirect to onboarding if user hasn't completed it
-		if (!data.user.onboardingCompleted) {
+		if (
+			!data.user.hasOrganization ||
+			!data.user.onboardingCompleted ||
+			data.user.paymentMethodRequired
+		) {
 			router.push("/onboarding");
 		}
 	}, [data?.user, isLoading, router, pathname]);

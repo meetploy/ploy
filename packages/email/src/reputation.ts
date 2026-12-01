@@ -1,0 +1,353 @@
+import {
+	notifyEmailAccessSuspended,
+	notifyEmailBounceWarning,
+} from "@/suspension-notifications.js";
+
+import {
+	and,
+	db,
+	desc,
+	EmailAccessStatus,
+	EmailMessageStatus,
+	eq,
+	gte,
+	inArray,
+	isNotNull,
+	isNull,
+	lt,
+	or,
+	sql,
+	tables,
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+
+import type { EmailSuppressionReason } from "@meetploy/db";
+
+/** Rates above these pause an organization until someone reviews it. */
+export const MAX_BOUNCE_RATE = 0.05;
+export const MAX_COMPLAINT_RATE = 0.0005;
+/**
+ * Bounce rates that email the organization's owners and Ploy's admins a
+ * warning before sending is paused, lowest first. Each is sent once per
+ * approval, and again only after the rate dropped back below the lowest.
+ */
+export const BOUNCE_WARNING_RATES = [0.01, 0.02] as const;
+/**
+ * Too few sends make a rate meaningless: one bounce among twenty emails is 5%.
+ * Below this the bounce rate is measured over the longer window instead, and
+ * when even that has too few sends, it is not judged at all.
+ */
+export const MIN_SENDS_FOR_BOUNCE_RATE = 50;
+const MIN_COMPLAINTS = 2;
+export const RATE_WINDOW_DAYS = 7;
+/** Window used when the regular one has too few sends to judge. */
+export const LONG_RATE_WINDOW_DAYS = 30;
+/**
+ * After a person approves or resumes sending, the automatic warnings and
+ * pause wait this long, so a reviewed organization is not paused again the
+ * moment a few more bounces arrive. Rates are still measured from the
+ * approval, so bounces during the cooldown count once it ends.
+ */
+export const MANUAL_APPROVAL_COOLDOWN_DAYS = 7;
+
+export interface EmailReputation {
+	/**
+	 * Start of the measured window: a week ago (a month ago when the week has
+	 * too few sends), or the last approval if later.
+	 */
+	since: Date;
+	windowDays: number;
+	sent: number;
+	bounced: number;
+	complained: number;
+	/** Null until anything was sent in the window. */
+	bounceRate: number | null;
+	complaintRate: number | null;
+	maxBounceRate: number;
+	maxComplaintRate: number;
+	minSendsForBounceRate: number;
+}
+
+/**
+ * Bounce and complaint rates the automatic pause is judged on. A person
+ * approving (or resuming) the organization starts a fresh window, so bounces
+ * that were already reviewed cannot pause it again.
+ */
+export async function getEmailReputation(
+	organizationId: string,
+): Promise<EmailReputation> {
+	const access = await db.query.emailAccess.findFirst({
+		where: { organizationId: { eq: organizationId } },
+		columns: { status: true, reviewedAt: true, reviewedByUserId: true },
+	});
+	const daysAgo = (days: number) =>
+		new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+	const approvedAt =
+		access?.status === EmailAccessStatus.APPROVED &&
+		access.reviewedByUserId &&
+		access.reviewedAt
+			? access.reviewedAt
+			: null;
+	const startOf = (days: number) => {
+		const start = daysAgo(days);
+		return approvedAt && approvedAt > start ? approvedAt : start;
+	};
+	const shortSince = startOf(RATE_WINDOW_DAYS);
+	const longSince = startOf(LONG_RATE_WINDOW_DAYS);
+	const recent = sql`${tables.emailMessage.createdAt} >= ${shortSince}`;
+	const bouncedStatus = sql`${tables.emailMessage.status} = ${EmailMessageStatus.BOUNCED}`;
+	const complainedStatus = sql`${tables.emailMessage.status} = ${EmailMessageStatus.COMPLAINED}`;
+
+	const [counts] = await db
+		.select({
+			sent: sql<number>`count(*)::int`,
+			bounced: sql<number>`count(*) filter (where ${bouncedStatus})::int`,
+			complained: sql<number>`count(*) filter (where ${complainedStatus})::int`,
+			recentSent: sql<number>`count(*) filter (where ${recent})::int`,
+			recentBounced: sql<number>`count(*) filter (where ${recent} and ${bouncedStatus})::int`,
+			recentComplained: sql<number>`count(*) filter (where ${recent} and ${complainedStatus})::int`,
+		})
+		.from(tables.emailMessage)
+		.where(
+			and(
+				eq(tables.emailMessage.organizationId, organizationId),
+				gte(tables.emailMessage.createdAt, longSince),
+			),
+		);
+	// A quiet week is judged on the month instead, so a handful of emails
+	// with one bounce among them cannot pause (or warn) on its own.
+	const useLong = (counts?.recentSent ?? 0) < MIN_SENDS_FOR_BOUNCE_RATE;
+	const since = useLong ? longSince : shortSince;
+	const windowDays = useLong ? LONG_RATE_WINDOW_DAYS : RATE_WINDOW_DAYS;
+	const stats = useLong
+		? counts
+		: {
+				sent: counts?.recentSent,
+				bounced: counts?.recentBounced,
+				complained: counts?.recentComplained,
+			};
+	const sent = stats?.sent ?? 0;
+	const bounced = stats?.bounced ?? 0;
+	const complained = stats?.complained ?? 0;
+	return {
+		since,
+		windowDays,
+		sent,
+		bounced,
+		complained,
+		bounceRate: sent > 0 ? bounced / sent : null,
+		complaintRate: sent > 0 ? complained / sent : null,
+		maxBounceRate: MAX_BOUNCE_RATE,
+		maxComplaintRate: MAX_COMPLAINT_RATE,
+		minSendsForBounceRate: MIN_SENDS_FOR_BOUNCE_RATE,
+	};
+}
+
+/** Whether the bounce rate has enough sends behind it to act on. */
+function bounceRateMeasured(reputation: EmailReputation): boolean {
+	return reputation.sent >= MIN_SENDS_FOR_BOUNCE_RATE;
+}
+
+/** Why the reputation warrants a pause, or null when it does not. */
+export function reputationPauseReason(
+	reputation: EmailReputation,
+): string | null {
+	const { sent, bounced, complained } = reputation;
+	if (sent === 0) {
+		return null;
+	}
+	if (bounceRateMeasured(reputation) && bounced / sent > MAX_BOUNCE_RATE) {
+		return `bounce rate ${((bounced / sent) * 100).toFixed(1)}%`;
+	}
+	if (complained >= MIN_COMPLAINTS && complained / sent > MAX_COMPLAINT_RATE) {
+		return `complaint rate ${((complained / sent) * 100).toFixed(2)}%`;
+	}
+	return null;
+}
+
+/**
+ * The highest bounce warning level (a rate from BOUNCE_WARNING_RATES) the
+ * reputation reached, 0 when it is measured and below every level, or null
+ * when there are too few sends to tell.
+ */
+export function bounceWarningRate(reputation: EmailReputation): number | null {
+	if (!bounceRateMeasured(reputation) || reputation.bounceRate === null) {
+		return null;
+	}
+	const rate = reputation.bounceRate;
+	return BOUNCE_WARNING_RATES.filter((level) => rate > level).at(-1) ?? 0;
+}
+
+/** Whole percent stored for a warning level, so 0.02 compares exactly. */
+function warningPercent(rate: number): number {
+	return Math.round(rate * 100);
+}
+
+/**
+ * Pauses an organization whose bounce or complaint rate puts the shared SES
+ * account at risk, and tells its owners and Ploy's admins. An admin resumes it
+ * after review. Before that, a rising bounce rate sends each warning level
+ * once, so the owners can fix the cause while email still goes out.
+ */
+export async function enforceReputation(organizationId: string): Promise<void> {
+	if (await inManualApprovalCooldown(organizationId)) {
+		return;
+	}
+	const reputation = await getEmailReputation(organizationId);
+	const reason = reputationPauseReason(reputation);
+	if (!reason) {
+		await warnAboutBounceRate(organizationId, reputation);
+		return;
+	}
+
+	const paused = await db
+		.update(tables.emailAccess)
+		.set({
+			status: EmailAccessStatus.SUSPENDED,
+			reviewNote: `Paused automatically: ${reason} over the last ${reputation.windowDays} days. Contact support to resume sending.`,
+			reviewedAt: new Date(),
+			reviewedByUserId: null,
+		})
+		.where(
+			and(
+				eq(tables.emailAccess.organizationId, organizationId),
+				eq(tables.emailAccess.status, EmailAccessStatus.APPROVED),
+			),
+		)
+		.returning({ id: tables.emailAccess.id });
+	if (paused.length === 0) {
+		return;
+	}
+	logger.warn("Paused email sending for organization", {
+		organizationId,
+		reason,
+		sent: reputation.sent,
+		bounced: reputation.bounced,
+		complained: reputation.complained,
+	});
+	// Only the request that made the transition notifies, so each pause alerts once.
+	await notifyEmailAccessSuspended(organizationId, reason, reputation);
+}
+
+/** Whether a person approved sending less than the cooldown ago. */
+async function inManualApprovalCooldown(
+	organizationId: string,
+): Promise<boolean> {
+	const access = await db.query.emailAccess.findFirst({
+		where: { organizationId: { eq: organizationId } },
+		columns: { status: true, reviewedAt: true, reviewedByUserId: true },
+	});
+	if (
+		access?.status !== EmailAccessStatus.APPROVED ||
+		!access.reviewedByUserId ||
+		!access.reviewedAt
+	) {
+		return false;
+	}
+	const cooldownMs = MANUAL_APPROVAL_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+	return Date.now() - access.reviewedAt.getTime() < cooldownMs;
+}
+
+async function warnAboutBounceRate(
+	organizationId: string,
+	reputation: EmailReputation,
+): Promise<void> {
+	const level = bounceWarningRate(reputation);
+	if (level === null) {
+		return;
+	}
+	const organization = eq(tables.emailAccess.organizationId, organizationId);
+	if (level === 0) {
+		// Back below every level: the next rise warns again.
+		await db
+			.update(tables.emailAccess)
+			.set({ bounceWarningPercent: null })
+			.where(
+				and(organization, isNotNull(tables.emailAccess.bounceWarningPercent)),
+			);
+		return;
+	}
+
+	const percent = warningPercent(level);
+	const warned = await db
+		.update(tables.emailAccess)
+		.set({ bounceWarningPercent: percent })
+		.where(
+			and(
+				organization,
+				eq(tables.emailAccess.status, EmailAccessStatus.APPROVED),
+				or(
+					isNull(tables.emailAccess.bounceWarningPercent),
+					lt(tables.emailAccess.bounceWarningPercent, percent),
+				),
+			),
+		)
+		.returning({ id: tables.emailAccess.id });
+	if (warned.length === 0) {
+		return;
+	}
+	logger.warn("Warned organization about its email bounce rate", {
+		organizationId,
+		level: percent,
+		sent: reputation.sent,
+		bounced: reputation.bounced,
+	});
+	// Only the request that raised the level notifies, so each level alerts once.
+	await notifyEmailBounceWarning(organizationId, level, reputation);
+}
+
+export interface BlockedAddress {
+	email: string;
+	reason: EmailSuppressionReason;
+	detail: string | null;
+	createdAt: Date;
+}
+
+/**
+ * Addresses Ploy refuses to send this organization's email to: its own
+ * complaints and manual blocks, plus permanent bounces of mail it sent.
+ * Bounces are blocked platform-wide, but an organization only sees the ones
+ * its own email caused.
+ */
+export async function listBlockedAddresses(
+	organizationId: string,
+	limit = 100,
+): Promise<{ total: number; addresses: BlockedAddress[] }> {
+	const ownRecipients = db
+		.select({ email: tables.emailMessage.toAddress })
+		.from(tables.emailMessage)
+		.where(
+			and(
+				eq(tables.emailMessage.organizationId, organizationId),
+				inArray(tables.emailMessage.status, [
+					EmailMessageStatus.BOUNCED,
+					EmailMessageStatus.COMPLAINED,
+				]),
+			),
+		);
+	const visible = or(
+		eq(tables.emailSuppression.organizationId, organizationId),
+		and(
+			isNull(tables.emailSuppression.organizationId),
+			inArray(tables.emailSuppression.email, ownRecipients),
+		),
+	);
+	const [rows, [count]] = await Promise.all([
+		db
+			.select({
+				email: tables.emailSuppression.email,
+				reason: tables.emailSuppression.reason,
+				detail: tables.emailSuppression.detail,
+				createdAt: tables.emailSuppression.createdAt,
+			})
+			.from(tables.emailSuppression)
+			.where(visible)
+			.orderBy(desc(tables.emailSuppression.createdAt))
+			.limit(limit),
+		db
+			.select({ total: sql<number>`count(*)::int` })
+			.from(tables.emailSuppression)
+			.where(visible),
+	]);
+	return { total: count?.total ?? 0, addresses: rows };
+}

@@ -1,9 +1,12 @@
 export * from "./addresses.js";
 export * from "./config.js";
+export * from "./dmarc.js";
 export * from "./dns-check.js";
 export * from "./domains.js";
 export * from "./errors.js";
 export * from "./events.js";
+export * from "./reputation.js";
+export * from "./suspension-notifications.js";
 export * from "./providers/index.js";
 export * from "./providers/types.js";
 export * from "./records.js";
@@ -18,3 +21,4 @@ export * from "./worker-inbound.js";
 export * from "./worker-send.js";
 export * from "./delivery-failures.js";
 export * from "./compose.js";
+export * from "./error-alerts.js";

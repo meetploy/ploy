@@ -1677,6 +1677,40 @@ describe("trusted deployment resolution", () => {
 			}),
 		);
 	});
+	it("sends visitors of a protected host to sign in before serving", async () => {
+		const memoryCache = {
+			read: vi.fn().mockResolvedValue({
+				deployment: {
+					projectId: "project",
+					organizationId: "org",
+					deploymentId: "deployment",
+					projectKind: "static",
+					accessProtection: {
+						signInUrl: "https://ui.example/deployment-access",
+					},
+				},
+			}),
+		};
+		const navigation = await serveModule.default.fetch(
+			new Request("https://private.example/admin", {
+				headers: { Accept: "text/html" },
+			}),
+			{ memoryCache } as never,
+			{} as never,
+		);
+		expect(navigation.status).toBe(302);
+		expect(navigation.headers.get("Location")).toMatch(
+			/^https:\/\/ui\.example\/deployment-access\?project=project&/,
+		);
+
+		const api = await serveModule.default.fetch(
+			new Request("https://private.example/v1/models"),
+			{ memoryCache } as never,
+			{} as never,
+		);
+		expect(api.status).toBe(401);
+	});
+
 	it("serves a refreshing build page for HTML navigation", async () => {
 		const response = await serveModule.default.fetch(
 			new Request("https://preview.example/path?mode=preview", {

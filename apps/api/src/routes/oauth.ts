@@ -229,7 +229,19 @@ oauth.openapi(token, async (c) => {
 		}
 		body = parseResult.data;
 	} else {
-		const parseResult = tokenRequestSchema.safeParse(await c.req.json());
+		let json: unknown;
+		try {
+			json = await c.req.json();
+		} catch {
+			return c.json(
+				{
+					error: "invalid_request",
+					error_description: "Request body must be valid JSON",
+				},
+				400 as const,
+			);
+		}
+		const parseResult = tokenRequestSchema.safeParse(json);
 		if (!parseResult.success) {
 			return c.json(
 				{

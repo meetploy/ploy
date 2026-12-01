@@ -28,7 +28,9 @@ const fixture = vi.hoisted(() => {
 	return {
 		previousProvider,
 		pool: undefined as unknown as pg.Pool,
+		client: undefined as unknown as pg.Client,
 		database: undefined as unknown as typeof Database,
+		leases: new Map<string, string>(),
 	};
 });
 vi.mock("@meetploy/db", async (original) => ({
@@ -45,6 +47,21 @@ vi.mock("@meetploy/db", async (original) => ({
 			return typeof value === "function" ? value.bind(fixture.database) : value;
 		},
 	}),
+	acquireLock: async (key: string) => {
+		if (fixture.leases.has(key)) {
+			return null;
+		}
+		const owner = `owner-${fixture.leases.size + 1}`;
+		fixture.leases.set(key, owner);
+		return owner;
+	},
+	renewLock: async (key: string, owner: string) =>
+		fixture.leases.get(key) === owner,
+	releaseLock: async (key: string, owner: string) => {
+		if (fixture.leases.get(key) === owner) {
+			fixture.leases.delete(key);
+		}
+	},
 }));
 
 function scope(externalId: string): SandboxScope {
@@ -64,7 +81,8 @@ async function create(externalId: string) {
 	});
 }
 
-// Opt-in, dedicated max1 connection and a session-local temp table only; no public reads or DDL.
+// Opt-in, one dedicated connection and a session-local temp table only; no public reads or DDL.
+// The pool must stay unused: lifecycle work may not check out a connection for its duration.
 
 describe.skipIf(process.env.PLOY_SANDBOX_LIFECYCLE_DB_TEST !== "1")(
 	"sandbox manager with real autocommit persistence",
@@ -149,8 +167,7 @@ describe.skipIf(process.env.PLOY_SANDBOX_LIFECYCLE_DB_TEST !== "1")(
 			expect(launch).toHaveBeenCalledOnce();
 			expect(runtime.stop).not.toHaveBeenCalled();
 			expect(runtime.destroy).not.toHaveBeenCalled();
-			expect(fixture.pool.totalCount).toBe(1);
-			expect(fixture.pool.waitingCount).toBe(0);
+			expect(fixture.pool.totalCount).toBe(0);
 		});
 	},
 );
@@ -158,8 +175,6 @@ describe.skipIf(process.env.PLOY_SANDBOX_LIFECYCLE_DB_TEST !== "1")(
 describe.skipIf(process.env.PLOY_SANDBOX_LIFECYCLE_DB_TEST !== "1")(
 	"sandbox lifecycle PostgreSQL durability",
 	() => {
-		// File-scoped fixture retains the same isolated max1 connection across suites.
-
 		it("keeps a durable receipt when later environment initialization fails", async () => {
 			await expect(
 				dbStore.withLifecycleLock!(scope("receipt"), async () => {
@@ -177,8 +192,7 @@ describe.skipIf(process.env.PLOY_SANDBOX_LIFECYCLE_DB_TEST !== "1")(
 				status: "provisioning",
 				launchPolicyKey: "policy-1",
 			});
-			expect(fixture.pool.totalCount).toBe(1);
-			expect(fixture.pool.waitingCount).toBe(0);
+			expect(fixture.pool.totalCount).toBe(0);
 		});
 
 		it("persists and clears launch policy generations without a second pool connection", async () => {
@@ -196,10 +210,10 @@ describe.skipIf(process.env.PLOY_SANDBOX_LIFECYCLE_DB_TEST !== "1")(
 						.launchPolicyKey,
 				).toBeNull();
 			});
-			expect(fixture.pool.totalCount).toBe(1);
+			expect(fixture.pool.totalCount).toBe(0);
 		});
 
-		it("releases the session lock after SQL failure without rolling back earlier successful statements", async () => {
+		it("releases the lease after SQL failure without rolling back earlier successful statements", async () => {
 			await expect(
 				dbStore.withLifecycleLock!(scope("sql-failure"), async () => {
 					const record = await create("sql-failure");
@@ -222,7 +236,7 @@ describe.skipIf(process.env.PLOY_SANDBOX_LIFECYCLE_DB_TEST !== "1")(
 					async () => await dbStore.find(scope("sql-failure")),
 				),
 			).resolves.toMatchObject({ containerId: "vm-sql-receipt" });
-			expect(fixture.pool.totalCount).toBe(1);
+			expect(fixture.pool.totalCount).toBe(0);
 		});
 	},
 );
@@ -236,8 +250,12 @@ async function prepareFixture(): Promise<void> {
 		connectionTimeoutMillis: 1000,
 		idleTimeoutMillis: 60000,
 	});
-	fixture.database = drizzle({ client: fixture.pool, relations });
-	await fixture.pool.query(`CREATE TEMP TABLE sandbox (
+	fixture.client = new pg.Client({
+		connectionString: lifecycleTestConnectionString(),
+	});
+	await fixture.client.connect();
+	fixture.database = drizzle({ client: fixture.client, relations });
+	await fixture.client.query(`CREATE TEMP TABLE sandbox (
 		id text PRIMARY KEY, created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now(),
 		organization_id text NOT NULL, project_id text NOT NULL, external_id text NOT NULL,
 		status text NOT NULL DEFAULT 'provisioning', container_id text, volume_name text NOT NULL, image text NOT NULL,
@@ -247,6 +265,7 @@ async function prepareFixture(): Promise<void> {
 }
 async function closeFixture(): Promise<void> {
 	try {
+		await fixture.client?.end();
 		await fixture.pool?.end();
 	} finally {
 		if (fixture.previousProvider === undefined) {
@@ -258,87 +277,37 @@ async function closeFixture(): Promise<void> {
 }
 
 describe.skipIf(process.env.PLOY_SANDBOX_LIFECYCLE_DB_TEST !== "1")(
-	"lifecycle session lock cleanup",
+	"lifecycle lease",
 	() => {
-		it.each(["error", "not-held"] as const)(
-			"discards the connection on %s unlock failure",
-			assertDiscardedUnlockFailure,
-		);
-		it("rejects nested acquisition before taking another pool slot", async () => {
-			await dbStore.withLifecycleLock!(scope("nested"), async () => {
-				await expect(
-					dbStore.withLifecycleLock!(
-						scope("nested-inner"),
-						async () => "unreachable",
-					),
-				).rejects.toThrow("Nested sandbox lifecycle locks");
+		it("holds no pool connection while the task awaits provider work", async () => {
+			await dbStore.withLifecycleLock!(scope("idle-holder"), async () => {
+				await create("idle-holder");
+				await new Promise((resolve) => setTimeout(resolve, 10));
+				expect(fixture.pool.totalCount).toBe(0);
+				await expect(dbStore.find(scope("unrelated"))).resolves.toBeNull();
 			});
-			expect(fixture.pool.totalCount).toBe(1);
-			expect(fixture.pool.waitingCount).toBe(0);
+			expect(fixture.leases.size).toBe(0);
+		});
+		it("rejects a concurrent holder and releases after failure", async () => {
+			await expect(
+				dbStore.withLifecycleLock!(scope("contended"), async () => {
+					await expect(
+						dbStore.withLifecycleLock!(
+							scope("contended"),
+							async () => "unreachable",
+						),
+					).rejects.toThrow("lifecycle operation in progress");
+					throw new Error("task-failed");
+				}),
+			).rejects.toThrow("task-failed");
+			await expect(
+				dbStore.withLifecycleLock!(scope("contended"), async () => "healthy"),
+			).resolves.toBe("healthy");
+			expect(fixture.leases.size).toBe(0);
 		});
 	},
 );
 
-async function assertDiscardedUnlockFailure(
-	mode: "error" | "not-held",
-): Promise<void> {
-	const priorPool = fixture.pool;
-	const priorDatabase = fixture.database;
-	const isolated = new pg.Pool({
-		connectionString: lifecycleTestConnectionString(),
-		max: 1,
-		connectionTimeoutMillis: 1000,
-	});
-	fixture.pool = isolated;
-	fixture.database = drizzle({ client: isolated, relations });
-	const client = await isolated.connect();
-	const connect = vi
-		.spyOn(isolated, "connect")
-		.mockImplementationOnce(() => Promise.resolve(client));
-	const release = vi.spyOn(client, "release");
-	const query = client.query;
-	if (mode === "error") {
-		Object.defineProperty(client, "query", {
-			configurable: true,
-			writable: true,
-			value: (...args: unknown[]) => {
-				if (
-					typeof args[0] === "string" &&
-					args[0].includes("pg_advisory_unlock(")
-				) {
-					return Promise.reject(new Error("fixture unlock failure"));
-				}
-				return Reflect.apply(query, client, args);
-			},
-		});
-	}
-	try {
-		await expect(
-			dbStore.withLifecycleLock!(scope(`unlock-${mode}`), async () => {
-				if (mode === "not-held") {
-					await client.query("select pg_advisory_unlock_all()");
-				}
-				return "completed";
-			}),
-		).resolves.toBe("completed");
-		expect(release).toHaveBeenCalledExactlyOnceWith(true);
-		expect(isolated.totalCount).toBe(0);
-		await expect(
-			dbStore.withLifecycleLock!(
-				scope(`recovered-${mode}`),
-				async () => "healthy",
-			),
-		).resolves.toBe("healthy");
-		expect(isolated.totalCount).toBe(1);
-		expect(isolated.waitingCount).toBe(0);
-	} finally {
-		connect.mockRestore();
-		release.mockRestore();
-		await isolated.end();
-		fixture.pool = priorPool;
-		fixture.database = priorDatabase;
-	}
-}
 function creationProvider(
 	externalId: string,
 	options: {
@@ -532,8 +501,7 @@ async function creationRetryPostgresOracle(): Promise<void> {
 	expect(JSON.stringify(record.creationAttempt)).not.toMatch(
 		/private-token|secret-token|PRIVATE_BOOT|PRIVATE_AUTH|"env"/,
 	);
-	expect(fixture.pool.totalCount).toBe(1);
-	expect(fixture.pool.waitingCount).toBe(0);
+	expect(fixture.pool.totalCount).toBe(0);
 }
 async function legacyCreationNegativeControl(): Promise<void> {
 	const f = creationProvider("creation-legacy-control", {

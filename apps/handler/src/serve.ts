@@ -1,6 +1,11 @@
 import { resolveDeployment } from "@/api.js";
 import { getAssetIndex } from "@/asset-index.js";
 import { PLOY_CONTEXT_RUNTIME_CODE } from "@/context-runtime.js";
+import {
+	enforceDeploymentAccess,
+	stripAccessIdentity,
+	type DeploymentAccessResult,
+} from "@/deployment-access.js";
 import { formatError } from "@/error.js";
 import {
 	fsRuntimePath,
@@ -2114,7 +2119,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				if (isServiceUnavailableError(error)) {
 					return createServiceUnavailableResponse(error, request);
 				}
-				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
+				return new Response(JSON.stringify({ success: false, code: inbound.errorCode(error), error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2585,7 +2590,8 @@ const handler = {
 		env: Env,
 		ctx: HandlerContext,
 	): Promise<Response> {
-		const event = withRequestId(request);
+		// Access identity headers are only ever set by the protection gate below.
+		let event = stripAccessIdentity(withRequestId(request));
 		const requestId = event.headers.get(REQUEST_ID_HEADER)!;
 		const observation: ResponseAttribution = {
 			response_source: "platform",
@@ -2836,6 +2842,36 @@ const handler = {
 			);
 			if (signedFile) {
 				return signedFile;
+			}
+
+			// A protected host serves nothing before the visitor signs in.
+			// Service binding calls and platform deliveries are trusted and never
+			// come in over the public edge.
+			const serviceCall =
+				ctx.props && "targetDeploymentId" in ctx.props ? ctx.props : undefined;
+			if (deployment.accessProtection && !trustedInternal && !serviceCall) {
+				let access: DeploymentAccessResult;
+				try {
+					access = await enforceDeploymentAccess(event, {
+						internal: env.internal,
+						memoryCache: env.memoryCache,
+						projectId: deployment.projectId,
+						host,
+						publicOrigin: `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`,
+						signInUrl: deployment.accessProtection.signInUrl,
+					});
+				} catch (error) {
+					Object.assign(observation, platformDependencyFailure);
+					emit("platform_failure", "unavailable");
+					return createServiceUnavailableResponse(
+						createServiceUnavailableError("internal", error),
+						event,
+					);
+				}
+				if ("response" in access) {
+					return access.response;
+				}
+				event = access.request;
 			}
 
 			// A redirecting custom domain (e.g. www -> apex) serves nothing: answer

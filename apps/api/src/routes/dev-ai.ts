@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertOrganizationActive } from "@/lib/billing.js";
 import {
 	DEV_AI_SANDBOX_BRANCH,
 	DEV_AI_SANDBOX_COMMIT_MESSAGE,
@@ -144,6 +145,7 @@ async function findProjectMatchForCheckout(
 }
 
 async function ensureDevSandboxProject(organizationId: string) {
+	await assertOrganizationActive(organizationId);
 	const deploymentUrl = getDevAiSandboxDeploymentUrl(organizationId);
 	const existingProject = await db.query.project.findFirst({
 		where: {

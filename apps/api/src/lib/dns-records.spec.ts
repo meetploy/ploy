@@ -5,6 +5,7 @@ import { DnsProvider } from "@meetploy/db";
 import {
 	classifyImportCandidates,
 	createDnsRecordSchema,
+	DUPLICATE_DMARC_ERROR,
 	findRecordsMissingInPloy,
 	getDnsRecordConflict,
 	requiresExclusiveCname,
@@ -61,6 +62,30 @@ describe("getDnsRecordConflict", () => {
 				[{ type: "cname", flattenCname: true }],
 				true,
 			),
+		).toBeNull();
+	});
+
+	test("allows one customer DMARC record per name", () => {
+		const dmarc = {
+			name: "_dmarc",
+			type: "txt",
+			content: "v=DMARC1; p=reject",
+		};
+		expect(
+			getDnsRecordConflict(dmarc, [
+				{ type: "txt", content: "v=DMARC1; p=none;" },
+			]),
+		).toBe(DUPLICATE_DMARC_ERROR);
+		expect(
+			getDnsRecordConflict(dmarc, [
+				{ type: "txt", content: "v=DMARC1; p=none;", emailDomainId: "ed_1" },
+				{ type: "txt", content: "unrelated" },
+			]),
+		).toBeNull();
+		expect(
+			getDnsRecordConflict({ ...dmarc, content: "unrelated" }, [
+				{ type: "txt", content: "v=DMARC1; p=none;" },
+			]),
 		).toBeNull();
 	});
 });

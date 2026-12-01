@@ -6,6 +6,10 @@ and Reply-To. The original recipient is removed from To and Cc, so Reply All
 cannot bypass the relay. Replies from the exact forward target are sent on to
 the original sender from the original receiving address.
 
+With `subjectTag`, the forward's Subject starts with `[Name <address>]` of the
+relay recipient. `relayReply` decodes the reply's Subject and removes the tag
+for that address, whatever display name it carries, before relaying.
+
 ## Receiving infrastructure
 
 The existing SES receipt rule must have scanning enabled. The trusted SNS

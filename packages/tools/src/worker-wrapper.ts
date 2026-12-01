@@ -348,7 +348,7 @@ export function generateWorkerWrapperCode(
         headers: { "Content-Type": "application/json" }
       });
     } catch (error) {
-      return new Response(JSON.stringify({ success: false, error: String(error) }), {
+      return new Response(JSON.stringify({ success: false, code: inbound.errorCode(error), error: String(error) }), {
         status: 500,
         headers: { "Content-Type": "application/json" }
       });

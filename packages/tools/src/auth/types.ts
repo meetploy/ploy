@@ -88,6 +88,16 @@ export interface AuthSettings {
 	 * returns, and their subdomains. Missing does not block.
 	 */
 	blockDisposableEmails?: boolean;
+	/**
+	 * The project's own blocked registration domains, refused with their
+	 * subdomains whatever `blockDisposableEmails` says.
+	 */
+	blockedEmailDomains?: readonly string[];
+	/**
+	 * Refuse sign-ups, and first email verifications, from client IPs
+	 * `AuthRuntime.isAbusiveIp` reports. Missing does not block.
+	 */
+	blockAbusiveIps?: boolean;
 	/** Session lifetime in seconds. */
 	sessionExpiry: number;
 	/**
@@ -193,6 +203,22 @@ export interface AuthRuntime {
 	 * checks `settings.blockDisposableEmails`.
 	 */
 	blockedEmailDomains?: () => Promise<readonly string[]>;
+	/**
+	 * Whether a new account's email domain is disposable beyond the blocked
+	 * domains, e.g. because its mail servers belong to a throwaway-inbox
+	 * service. Asked only while `settings.blockDisposableEmails` is on; must
+	 * not throw, and should answer false when it cannot tell.
+	 */
+	isDisposableEmailDomain?: (
+		domain: string,
+		blockedDomains: readonly string[],
+	) => Promise<boolean>;
+	/**
+	 * Whether a client IP has an abusive reputation. Asked only while
+	 * `settings.blockAbusiveIps` is on; must not throw, and should answer
+	 * false when it cannot tell.
+	 */
+	isAbusiveIp?: (ip: string) => Promise<boolean>;
 	/** JWKS URLs replacing the providers' own, for the local emulator only. */
 	jwksUrls?: Partial<Record<"google" | "apple", string>>;
 	/** Reports a non-fatal problem, e.g. a failed provider code exchange. */

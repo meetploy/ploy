@@ -1,5 +1,6 @@
 export interface AppConfig {
 	hosted: boolean;
+	signupPaymentRequired: boolean;
 	codeStorageEnabled: boolean;
 	apiUrl: string;
 	apiBackendUrl: string;
@@ -8,6 +9,7 @@ export interface AppConfig {
 	discordUrl: string;
 	twitterUrl: string;
 	docsUrl: string;
+	bookCallUrl: string;
 	authCallbackUrl: string;
 	customDomain: string;
 	posthogKey?: string;
@@ -24,6 +26,8 @@ export function getConfig(): AppConfig {
 
 	return {
 		hosted: process.env.HOSTED === "true",
+		signupPaymentRequired:
+			(process.env.SIGNUP_PAYMENT_REQUIRED ?? process.env.HOSTED) === "true",
 		codeStorageEnabled: process.env.CODE_STORAGE_ENABLED === "true",
 		apiUrl,
 		apiBackendUrl: normalizeUrl(process.env.API_BACKEND_URL || apiUrl),
@@ -32,6 +36,9 @@ export function getConfig(): AppConfig {
 		discordUrl: process.env.DISCORD_URL || "https://discord.gg/gcqcZeYWEz",
 		twitterUrl: process.env.TWITTER_URL || "https://x.com/ploy",
 		docsUrl: normalizeUrl(process.env.DOCS_URL || "http://localhost:3005"),
+		bookCallUrl:
+			process.env.BOOK_CALL_URL ||
+			"mailto:contact@meetploy.com?subject=Ploy%20Enterprise",
 		authCallbackUrl: process.env.AUTH_CALLBACK_URL || `${uiUrl}/dashboard`,
 		customDomain: process.env.CUSTOM_DOMAIN || "ploy.localtest.me",
 		posthogKey: process.env.POSTHOG_KEY,
