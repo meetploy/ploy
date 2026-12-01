@@ -174,6 +174,8 @@ ploy api email request-access --org <organization-id> --use-case "Sign-in emails
 ploy api email domain add mail.example.com --org <organization-id>
 ploy api email domain verify mail.example.com --org <organization-id>
 ploy api email domain receiving mail.example.com on --org <organization-id>
+ploy api email domain dmarc mail.example.com --org <organization-id>
+ploy api email domain dmarc mail.example.com reject --org <organization-id>
 ploy api email domain remove mail.example.com --org <organization-id> --yes
 
 # Auth settings (one auth binding per project with auth)

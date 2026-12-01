@@ -21,6 +21,7 @@ export * from "./dev-ai-sandbox.js";
 export * from "./domain-redirect.js";
 export * from "./edge.js";
 export * from "./email.js";
+export * from "./email-dmarc.js";
 export * from "./email-inbound-runtime.js";
 export * from "./email-runtime.js";
 export * from "./error.js";

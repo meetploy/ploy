@@ -196,7 +196,7 @@ describe("emailDomainRecords", () => {
 			domain: "acme.ploy.email",
 			dkimTokens: [],
 			mailFromDomain: null,
-			includeDmarc: false,
+			dmarc: null,
 		};
 		expect(emailDomainRecords({ ...input, receiving: false })).toEqual([]);
 		expect(emailDomainRecords({ ...input, receiving: true })).toEqual([

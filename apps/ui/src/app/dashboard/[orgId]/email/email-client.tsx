@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
 	AlertCircle,
+	AlertTriangle,
 	CheckCircle2,
 	Clock,
 	Inbox,
@@ -29,6 +30,9 @@ import { useApi } from "@/lib/fetch-client";
 
 import {
 	canManageOrganization,
+	describeDmarcSender,
+	DMARC_SETTING_LABELS,
+	dmarcOtherSendersAdvice,
 	EMAIL_INBOUND_MANUAL_RETRIES,
 } from "@meetploy/shared";
 import {
@@ -1245,6 +1249,212 @@ function ReceivingToggle({
 	);
 }
 
+type EmailDomainDmarc = NonNullable<EmailDomain["dmarc"]>;
+type DmarcSetting = EmailDomainDmarc["setting"];
+
+const DMARC_SETTINGS: DmarcSetting[] = ["auto", "none", "quarantine", "reject"];
+
+function dmarcSummary(domain: EmailDomain, dmarc: EmailDomainDmarc): string {
+	if (dmarc.owner === "customer") {
+		return "Your own _dmarc record is in effect, so Ploy leaves it alone.";
+	}
+	if (dmarc.owner === "external") {
+		return `Ploy suggests p=${dmarc.policy}. This domain is not on Ploy DNS, so Ploy can't check it for other email senders. Publish the record at your DNS provider.`;
+	}
+	if (dmarc.setting !== "auto") {
+		return `Ploy publishes p=${dmarc.policy} as set. Choose Automatic to let Ploy pick the policy from the senders in this zone.`;
+	}
+	if (dmarc.policy === "reject") {
+		return `Ploy found no email senders other than Ploy in this zone, so it published p=reject: receivers refuse mail that claims to be from ${domain.domain} but was not sent through Ploy. Only DNS records in this zone are checked, so add the DNS records of any other service that sends as this domain.`;
+	}
+	return "Ploy published p=none (monitor only), because this zone has other email senders whose mail would otherwise be rejected. To tighten it, choose a policy here or edit the _dmarc record in Ploy DNS, which then becomes yours.";
+}
+
+function DmarcSettings({
+	orgId,
+	domain,
+	dmarc,
+	canManage,
+}: {
+	orgId: string;
+	domain: EmailDomain;
+	dmarc: EmailDomainDmarc;
+	canManage: boolean;
+}) {
+	const api = useApi();
+	const { update } = useInvalidateEmail(orgId);
+	const [confirmRestore, setConfirmRestore] = useState(false);
+	const replaceDomain = (next: EmailDomain) => {
+		update((current) => ({
+			...current,
+			domains: current.domains.map((d) => (d.id === next.id ? next : d)),
+		}));
+	};
+
+	const policyMutation = api.useMutation(
+		"patch",
+		"/orgs/{orgId}/email/domains/{domainId}",
+		{
+			onSuccess: (result) => {
+				replaceDomain(result.domain);
+				toast.success(
+					`DMARC for ${result.domain.domain} is now p=${result.domain.dmarc?.policy ?? "none"}`,
+				);
+			},
+		},
+	);
+	const restoreMutation = api.useMutation(
+		"post",
+		"/orgs/{orgId}/email/domains/{domainId}/dmarc/restore",
+		{
+			onSuccess: (result) => {
+				replaceDomain(result.domain);
+				setConfirmRestore(false);
+				toast.success(`Ploy manages DMARC for ${result.domain.domain} again`);
+			},
+		},
+	);
+
+	const params = { path: { orgId, domainId: domain.id } };
+	const senders = dmarc.otherSenders ?? [];
+	const ownPolicy = dmarc.recordPolicy ?? "none";
+	const selectId = `dmarc-policy-${domain.id}`;
+
+	return (
+		<div className="space-y-3 rounded-md border p-3">
+			<div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+				<div className="min-w-0 space-y-1">
+					<div className="flex flex-wrap items-center gap-2">
+						<Label htmlFor={selectId}>DMARC policy</Label>
+						{dmarc.owner === "customer" ? (
+							<Tag variant="blue">Managed by your own record</Tag>
+						) : (
+							<Tag
+								variant={dmarc.policy === "none" ? "warning" : "success"}
+								icon={<ShieldCheck className="h-3 w-3" />}
+							>
+								p={dmarc.policy}
+							</Tag>
+						)}
+					</div>
+					<p className="text-sm text-muted-foreground">
+						{dmarcSummary(domain, dmarc)}
+						{!canManage && " Only owners and admins can change this."}
+					</p>
+					{dmarc.record && (
+						<p className="font-mono text-xs break-all text-muted-foreground">
+							_dmarc.{domain.domain} {dmarc.record}
+						</p>
+					)}
+				</div>
+				{dmarc.owner === "customer" ? (
+					<Button
+						variant="outline"
+						size="sm"
+						className="shrink-0"
+						disabled={!canManage || restoreMutation.isPending}
+						onClick={() => {
+							setConfirmRestore(true);
+						}}
+					>
+						Let Ploy manage DMARC
+					</Button>
+				) : (
+					<Select
+						value={dmarc.setting}
+						disabled={!canManage || policyMutation.isPending}
+						onValueChange={(value) => {
+							const setting = DMARC_SETTINGS.find(
+								(candidate) => candidate === value,
+							);
+							if (setting && setting !== dmarc.setting) {
+								policyMutation.mutate({
+									params,
+									body: { dmarcPolicy: setting },
+								});
+							}
+						}}
+					>
+						<SelectTrigger id={selectId} className="w-full shrink-0 sm:w-56">
+							<SelectValue>{DMARC_SETTING_LABELS[dmarc.setting]}</SelectValue>
+						</SelectTrigger>
+						<SelectContent>
+							{DMARC_SETTINGS.map((setting) => (
+								<SelectItem key={setting} value={setting}>
+									{DMARC_SETTING_LABELS[setting]}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				)}
+			</div>
+
+			{senders.length > 0 && (
+				<Alert>
+					<AlertTriangle />
+					<AlertTitle>Other email senders found in this zone</AlertTitle>
+					<AlertDescription className="space-y-2">
+						<ul className="list-disc space-y-0.5 pl-4">
+							{senders.map((sender) => (
+								<li key={`${sender.name} ${sender.kind} ${sender.detail}`}>
+									<span className="font-medium text-foreground">
+										{sender.service ?? "Unknown service"}
+									</span>
+									:{" "}
+									<span className="font-mono text-xs break-all">
+										{describeDmarcSender(sender)}
+									</span>
+								</li>
+							))}
+						</ul>
+						<p>
+							{dmarc.owner === "customer"
+								? dmarcOtherSendersAdvice(ownPolicy, ownPolicy)
+								: dmarcOtherSendersAdvice(dmarc.setting, dmarc.policy)}
+						</p>
+					</AlertDescription>
+				</Alert>
+			)}
+
+			<Dialog open={confirmRestore} onOpenChange={setConfirmRestore}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Let Ploy manage DMARC</DialogTitle>
+						<DialogDescription>
+							This deletes your own _dmarc.{domain.domain} record (
+							{dmarc.record}) from Ploy DNS and publishes Ploy&apos;s record
+							instead, with the policy chosen by the setting (
+							{DMARC_SETTING_LABELS[dmarc.setting]}).
+						</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button
+							variant="outline"
+							disabled={restoreMutation.isPending}
+							onClick={() => {
+								setConfirmRestore(false);
+							}}
+						>
+							Cancel
+						</Button>
+						<Button
+							disabled={restoreMutation.isPending}
+							onClick={() => {
+								restoreMutation.mutate({ params });
+							}}
+						>
+							{restoreMutation.isPending && (
+								<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+							)}
+							Replace my record
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+		</div>
+	);
+}
+
 function DomainStatusTag({ status }: { status: EmailDomain["status"] }) {
 	if (status === "verified") {
 		return (
@@ -1467,6 +1677,14 @@ function CustomDomainCard({
 					<ReceivingToggle
 						orgId={orgId}
 						domain={domain}
+						canManage={canManage}
+					/>
+				)}
+				{domain.dmarc && (
+					<DmarcSettings
+						orgId={orgId}
+						domain={domain}
+						dmarc={domain.dmarc}
 						canManage={canManage}
 					/>
 				)}

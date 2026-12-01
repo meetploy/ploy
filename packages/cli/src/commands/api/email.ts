@@ -8,6 +8,8 @@ import { Command } from "commander";
 import { getApiClient } from "@/lib/api-client.js";
 import { exitOnApiError, requireData } from "@/lib/api-request.js";
 
+import { describeDmarcSender, dmarcOtherSendersAdvice } from "@meetploy/shared";
+
 import type { paths } from "@/lib/api/v1.js";
 
 export type EmailOverview =
@@ -38,6 +40,33 @@ export interface EmailRemoveDomainOptions extends EmailOrgOptions {
 
 export interface EmailInboundListOptions extends EmailOrgOptions {
 	project?: string;
+}
+
+export interface EmailAddDomainOptions extends EmailOrgOptions {
+	dmarc?: string;
+}
+
+export interface EmailDmarcOptions extends EmailOrgOptions {
+	restore?: boolean;
+}
+
+type DmarcSetting = NonNullable<
+	paths["/orgs/{orgId}/email/domains/{domainId}"]["patch"]["requestBody"]
+>["content"]["application/json"]["dmarcPolicy"];
+
+const DMARC_SETTINGS = ["auto", "none", "quarantine", "reject"] as const;
+
+function parseDmarcSetting(value: string): DmarcSetting {
+	const setting = DMARC_SETTINGS.find(
+		(candidate) => candidate === value.trim().toLowerCase(),
+	);
+	if (!setting) {
+		console.error(
+			`Error: DMARC policy must be one of ${DMARC_SETTINGS.join(", ")}.`,
+		);
+		process.exit(1);
+	}
+	return setting;
 }
 
 const ACCESS_HINTS = {
@@ -96,6 +125,10 @@ export function createEmailCommand(): Command {
 			"Add a custom sending domain. On Ploy DNS its records are added for you",
 		)
 		.requiredOption("--org <id>", "Organization ID")
+		.option(
+			"--dmarc <policy>",
+			"DMARC policy Ploy writes: auto (default), none, quarantine or reject",
+		)
 		.option("--json", "Output as JSON")
 		.addHelpText(
 			"after",
@@ -105,7 +138,7 @@ export function createEmailCommand(): Command {
 				"  ploy api email domain add mail.example.com --org org123",
 			].join("\n"),
 		)
-		.action(async (name: string, options: EmailOrgOptions) => {
+		.action(async (name: string, options: EmailAddDomainOptions) => {
 			await addEmailDomain(name, options);
 		});
 
@@ -138,6 +171,45 @@ export function createEmailCommand(): Command {
 		.action(async (ref: string, state: string, options: EmailOrgOptions) => {
 			await setEmailDomainReceiving(ref, state, options);
 		});
+
+	domain
+		.command("dmarc <domain> [policy]")
+		.description("Show or set the DMARC policy Ploy writes for a custom domain")
+		.requiredOption("--org <id>", "Organization ID")
+		.option(
+			"--restore",
+			"Remove your own _dmarc record from Ploy DNS and let Ploy write it again",
+		)
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"[policy] is one of:",
+				"  auto        reject when the Ploy DNS zone shows no mail senders other",
+				"              than Ploy, none otherwise (default)",
+				"  none        monitor only",
+				"  quarantine  receivers put failing mail in spam",
+				"  reject      receivers refuse failing mail",
+				"",
+				"Without [policy], shows the policy, who owns the record and the other",
+				"mail senders found in the zone.",
+				"",
+				"Examples:",
+				"  ploy api email domain dmarc mail.example.com --org org123",
+				"  ploy api email domain dmarc mail.example.com reject --org org123",
+				"  ploy api email domain dmarc mail.example.com --restore --org org123",
+			].join("\n"),
+		)
+		.action(
+			async (
+				ref: string,
+				policy: string | undefined,
+				options: EmailDmarcOptions,
+			) => {
+				await setEmailDomainDmarc(ref, policy, options);
+			},
+		);
 
 	domain
 		.command("remove <domain>")
@@ -322,6 +394,49 @@ export async function resolveEmailDomain(
 	return found;
 }
 
+function printDmarc(domain: EmailDomain): void {
+	const { dmarc } = domain;
+	if (!dmarc) {
+		return;
+	}
+	const setting =
+		dmarc.setting === "auto" ? "automatic" : `set to ${dmarc.setting}`;
+	if (dmarc.owner === "customer") {
+		console.log(
+			`  DMARC: managed by your own _dmarc record (${dmarc.record ?? ""}).`,
+		);
+		console.log(
+			`    Ploy leaves it alone. To let Ploy manage it (${setting}), run 'ploy api email domain dmarc ${domain.domain} --restore --org <id>'.`,
+		);
+	} else if (dmarc.owner === "ploy") {
+		console.log(
+			`  DMARC: p=${dmarc.policy} (${setting}), written to Ploy DNS: ${dmarc.record ?? ""}`,
+		);
+	} else {
+		console.log(
+			`  DMARC: p=${dmarc.policy} suggested (${setting}). Ploy can't see this domain's DNS zone, so it cannot check for other senders.`,
+		);
+	}
+	const senders = dmarc.otherSenders ?? [];
+	if (senders.length === 0) {
+		return;
+	}
+	console.log("  Other email senders found in this zone:");
+	for (const sender of senders) {
+		console.log(
+			`    - ${sender.service ?? "Unknown service"}: ${describeDmarcSender(sender)}`,
+		);
+	}
+	const ownPolicy = dmarc.recordPolicy ?? "none";
+	console.log(
+		`  ${
+			dmarc.owner === "customer"
+				? dmarcOtherSendersAdvice(ownPolicy, ownPolicy)
+				: dmarcOtherSendersAdvice(dmarc.setting, dmarc.policy)
+		}`,
+	);
+}
+
 function printDomain(domain: EmailDomain): void {
 	const flags = [
 		domain.kind === "platform" ? "ploy.email" : "custom",
@@ -355,6 +470,7 @@ function printDomain(domain: EmailDomain): void {
 			console.log(`      ${record.check.hint}`);
 		}
 	}
+	printDmarc(domain);
 }
 
 export async function showEmail(options: EmailOrgOptions): Promise<void> {
@@ -428,14 +544,16 @@ function printDomainResult(domain: EmailDomain, json?: boolean): void {
 
 export async function addEmailDomain(
 	name: string,
-	options: EmailOrgOptions,
+	options: EmailAddDomainOptions,
 ): Promise<void> {
+	const dmarcPolicy =
+		options.dmarc === undefined ? undefined : parseDmarcSetting(options.dmarc);
 	try {
 		const client = await getApiClient();
 		const { domain } = await requireData<EmailDomainResponse>(
 			client.POST("/orgs/{orgId}/email/domains", {
 				params: { path: { orgId: options.org } },
-				body: { domain: name },
+				body: dmarcPolicy ? { domain: name, dmarcPolicy } : { domain: name },
 			}),
 			"Failed to add the email domain",
 		);
@@ -484,6 +602,50 @@ export async function setEmailDomainReceiving(
 			"Failed to update the email domain",
 		);
 		printDomainResult(domain, options.json);
+	} catch (error) {
+		exitOnApiError(error, DOMAIN_HINTS);
+	}
+}
+
+export async function setEmailDomainDmarc(
+	ref: string,
+	policy: string | undefined,
+	options: EmailDmarcOptions,
+): Promise<void> {
+	if (policy !== undefined && options.restore) {
+		console.error("Error: Pass either [policy] or --restore, not both.");
+		process.exit(1);
+	}
+	const dmarcPolicy =
+		policy === undefined ? undefined : parseDmarcSetting(policy);
+	try {
+		const target = await resolveEmailDomain(options.org, ref);
+		if (!dmarcPolicy && !options.restore) {
+			if (options.json) {
+				console.log(JSON.stringify(target.dmarc, null, 2));
+				return;
+			}
+			printDmarc(target);
+			return;
+		}
+		const client = await getApiClient();
+		const params = { path: { orgId: options.org, domainId: target.id } };
+		const { domain } = await requireData<EmailDomainResponse>(
+			dmarcPolicy
+				? client.PATCH("/orgs/{orgId}/email/domains/{domainId}", {
+						params,
+						body: { dmarcPolicy },
+					})
+				: client.POST("/orgs/{orgId}/email/domains/{domainId}/dmarc/restore", {
+						params,
+					}),
+			"Failed to update the domain's DMARC policy",
+		);
+		if (options.json) {
+			console.log(JSON.stringify(domain.dmarc, null, 2));
+			return;
+		}
+		printDmarc(domain);
 	} catch (error) {
 		exitOnApiError(error, DOMAIN_HINTS);
 	}

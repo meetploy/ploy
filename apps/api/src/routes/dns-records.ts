@@ -33,7 +33,7 @@ import {
 	isDmarcRecord,
 	queueDomainSync,
 } from "@meetploy/dns";
-import { restoreDefaultDmarc } from "@meetploy/email";
+import { syncZoneDmarc } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { getEdgeCnameTarget } from "@meetploy/shared";
 import {
@@ -404,6 +404,7 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 		return updated;
 	});
 
+	await syncZoneDmarc(domain);
 	queueDomainSync(domainId);
 
 	logger.info("DNS record updated", {
@@ -465,19 +466,8 @@ dnsRecords.openapi(deleteDnsRecordRoute, async (c) => {
 	await db.delete(tables.dnsRecord).where(eq(tables.dnsRecord.id, recordId));
 
 	// An email domain is never left without DMARC: deleting its DMARC record
-	// brings back Ploy's default policy.
-	if (isDmarcRecord(record)) {
-		try {
-			await restoreDefaultDmarc(domain, record.name);
-		} catch (error) {
-			logger.warn("Could not restore the default DMARC record", {
-				domainId,
-				name: record.name,
-				err: error instanceof Error ? error : new Error(String(error)),
-			});
-		}
-	}
-
+	// brings back Ploy's, and deleting another sender's record can raise it.
+	await syncZoneDmarc(domain);
 	queueDomainSync(domainId);
 
 	logger.info("DNS record deleted", {
