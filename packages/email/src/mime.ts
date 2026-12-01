@@ -21,34 +21,37 @@ const RELAYED_REPLY_HEADERS = new Set([
 	"content-language",
 ]);
 /**
- * Headers a forwarded message must not keep: they identify the original
- * sender or the original hop, and would break or spoof authentication when
- * the message leaves through Ploy.
+ * Headers a forwarded message keeps: its addressing, content, MIME structure
+ * and threading. Everything else is dropped: the original sender's identity
+ * and hops would break or spoof authentication when the message leaves through
+ * Ploy, and receivers score the trace and spam-filter headers the original
+ * provider added (`X-Proofpoint-*`, `X-Microsoft-Antispam`, …) as spam.
  */
-const FORWARD_REMOVED_HEADERS = new Set([
-	"from",
-	"sender",
-	"reply-to",
-	"return-path",
-	"bcc",
-	"received",
-	"received-spf",
-	"authentication-results",
-	"dkim-signature",
-	"domainkey-signature",
-	"arc-seal",
-	"arc-message-signature",
-	"arc-authentication-results",
-	"delivered-to",
+const FORWARDED_HEADERS = new Set([
+	"to",
+	"cc",
+	"subject",
+	"date",
+	"message-id",
+	"in-reply-to",
+	"references",
+	"mime-version",
+	"content-type",
+	"content-transfer-encoding",
+	"content-language",
+	"content-disposition",
+	"content-id",
+	"content-description",
+	"thread-topic",
+	"thread-index",
+	"importance",
+	"priority",
+	"x-priority",
+	"auto-submitted",
 ]);
 
-function isRemovedHeader(name: string): boolean {
-	const lower = name.toLowerCase();
-	return (
-		FORWARD_REMOVED_HEADERS.has(lower) ||
-		lower.startsWith("x-ses-") ||
-		lower.startsWith("x-ploy-")
-	);
+function isForwardedHeader(name: string): boolean {
+	return FORWARDED_HEADERS.has(name.toLowerCase());
 }
 
 /** Splits a raw message into its header block and body (with separator). */
@@ -145,9 +148,9 @@ export function encodeHeaderWords(value: string): string {
 }
 
 /**
- * Rewrites a received message for forwarding: identity and trace headers are
- * removed, then `From`, `Reply-To` and any extra headers are prepended. The
- * body is kept byte for byte.
+ * Rewrites a received message for forwarding: only addressing, content and
+ * threading headers are kept, then `From`, `Reply-To` and any extra headers
+ * are prepended. The body is kept byte for byte.
  */
 export function rewriteForwardedMessage(
 	raw: Uint8Array,
@@ -167,7 +170,7 @@ export function rewriteForwardedMessage(
 	const { header, body } = splitMessage(raw);
 	const kept = headerFields(header).filter(
 		(field) =>
-			!isRemovedHeader(field.name) &&
+			isForwardedHeader(field.name) &&
 			!(
 				options.subject !== undefined && field.name.toLowerCase() === "subject"
 			) &&

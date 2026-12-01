@@ -438,7 +438,8 @@ describe("reply relay", () => {
 		try {
 			const relay = await forwardWithRelay();
 			const forwarded = sendRaw.mock.calls[0][0];
-			expect(forwarded.from).toBe(relay.address);
+			expect(forwarded.from).toMatch(/^".+ via Ploy" </);
+			expect(forwarded.from).toBe(messageHeader(forwarded.raw, "from"));
 			expect(messageHeader(forwarded.raw, "from")).toContain(
 				`<${relay.address}>`,
 			);

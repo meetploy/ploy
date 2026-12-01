@@ -102,6 +102,48 @@ describe("rewriteForwardedMessage", () => {
 		]);
 	});
 
+	test("drops the original provider's trace and spam-filter headers", () => {
+		const raw = encode(
+			[
+				'From: "Jane" <jane@icloud.com>',
+				"To: support@acme.com",
+				"X-ICL-RepId: 01a2304e",
+				"Content-Type: multipart/alternative;",
+				'\tboundary="b1"',
+				"Mime-Version: 1.0",
+				"Subject: Help",
+				"Date: Tue, 1 Dec 2026 06:35:55 +0000",
+				"In-Reply-To: <older@example.com>",
+				"X-Mailer: Apple Mail (2.3864)",
+				"X-Proofpoint-Spam-Details-Enc: AW1haW4tMjYx",
+				" MjAxMDAyNSBTYWx0ZWRfX",
+				"X-Microsoft-Antispam: BCL:0;",
+				"X-Spam-Status: No",
+				"List-Unsubscribe: <mailto:leave@example.com>",
+				"Mail-Followup-To: jane@icloud.com",
+				"",
+				"--b1",
+			].join("\r\n"),
+		);
+		const rewritten = decode(
+			rewriteForwardedMessage(raw, {
+				from: '"Jane via Ploy" <support@acme.com>',
+				replyTo: '"Jane" <jane@icloud.com>',
+			}),
+		);
+		expect(rewritten.split("\r\n\r\n")[0].split("\r\n")).toEqual([
+			'From: "Jane via Ploy" <support@acme.com>',
+			'Reply-To: "Jane" <jane@icloud.com>',
+			"To: support@acme.com",
+			"Content-Type: multipart/alternative;",
+			'\tboundary="b1"',
+			"Mime-Version: 1.0",
+			"Subject: Help",
+			"Date: Tue, 1 Dec 2026 06:35:55 +0000",
+			"In-Reply-To: <older@example.com>",
+		]);
+	});
+
 	test("reads unfolded header values", () => {
 		expect(messageHeader(encode(RAW), "dkim-signature")).toBe(
 			"v=1; a=rsa-sha256; d=example.com; b=abc",
