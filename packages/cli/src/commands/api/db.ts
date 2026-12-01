@@ -2,6 +2,8 @@
  * Database subcommand for API
  */
 
+import { createInterface } from "node:readline/promises";
+
 import { Command, Option } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
@@ -12,6 +14,8 @@ import type { paths } from "@/lib/api/v1.js";
 // Response types from the API
 type DatabasesListResponse =
 	paths["/orgs/{id}/databases"]["get"]["responses"]["200"]["content"]["application/json"];
+type DeleteDatabaseResponse =
+	paths["/projects/org/{orgId}/db/{databaseId}"]["delete"]["responses"]["200"]["content"]["application/json"];
 type DatabaseTablesResponse =
 	paths["/projects/org/{orgId}/db/{databaseId}/tables"]["get"]["responses"]["200"]["content"]["application/json"];
 type DatabaseSchemaResponse =
@@ -33,6 +37,12 @@ export interface DbAnalyticsOptions {
 export interface DbListOptions {
 	org: string;
 	project?: string;
+}
+
+export interface DbDeleteOptions {
+	org: string;
+	yes?: boolean;
+	json?: boolean;
 }
 
 export function createDbCommand(): Command {
@@ -89,6 +99,32 @@ export function createDbCommand(): Command {
 		.option("--project <id>", "Filter by project ID")
 		.action(async (options: DbListOptions) => {
 			await listDatabases(options);
+		});
+
+	db.command("delete <database>")
+		.aliases(["rm", "remove"])
+		.description(
+			"Delete a database and its storage (organization owners and admins only, irreversible)",
+		)
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--yes", "Skip the interactive confirmation")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"<database> is a database ID, or a name that is unique in the",
+				"organization. A database a project still binds (ploy.yaml `db` or",
+				"`auth`) cannot be deleted; remove the binding and redeploy, or delete",
+				"the project, first. This cannot be undone.",
+				"",
+				"Examples:",
+				"  ploy api db delete db123 --org org123",
+				"  ploy api db delete db123 --org org123 --yes --json",
+			].join("\n"),
+		)
+		.action(async (database: string, options: DbDeleteOptions) => {
+			await deleteDatabase(database, options);
 		});
 
 	return db;
@@ -370,6 +406,134 @@ export async function listDatabases(options: DbListOptions): Promise<void> {
 			throw error;
 		}
 		process.exit(1);
+	}
+}
+
+async function confirmDatabaseName(expected: string): Promise<boolean> {
+	const rl = createInterface({
+		input: process.stdin,
+		output: process.stdout,
+	});
+	try {
+		const answer = await rl.question(
+			`Type the database name '${expected}' to confirm deletion: `,
+		);
+		return answer.trim() === expected;
+	} finally {
+		rl.close();
+	}
+}
+
+// Accepts a database ID or, when it is unique in the organization, its name.
+async function resolveDatabase(
+	client: Awaited<ReturnType<typeof getApiClient>>,
+	orgId: string,
+	database: string,
+): Promise<DatabasesListResponse["databases"][number]> {
+	const { data, error, response } = (await client.GET("/orgs/{id}/databases", {
+		params: { path: { id: orgId } },
+	})) as {
+		data?: DatabasesListResponse;
+		error?: { message?: string };
+		response: Response;
+	};
+	if (error || !data) {
+		throw new ApiClientError(
+			error?.message ?? "Failed to list databases",
+			response.status,
+		);
+	}
+
+	const byId = data.databases.find((candidate) => candidate.id === database);
+	if (byId) {
+		return byId;
+	}
+	const byName = data.databases.filter(
+		(candidate) => candidate.name === database,
+	);
+	if (byName.length > 1) {
+		throw new ApiClientError(
+			`Several databases are named '${database}' (${byName.map((candidate) => candidate.id).join(", ")}). Pass the database ID instead.`,
+			409,
+		);
+	}
+	if (byName.length === 0) {
+		throw new ApiClientError(`Database '${database}' not found`, 404);
+	}
+	return byName[0];
+}
+
+export async function deleteDatabase(
+	databaseRef: string,
+	options: DbDeleteOptions,
+): Promise<void> {
+	try {
+		const client = await getApiClient();
+		const database = await resolveDatabase(client, options.org, databaseRef);
+
+		if (!options.yes) {
+			if (!process.stdin.isTTY) {
+				console.error(
+					`Error: Deleting '${database.name}' is irreversible. Re-run with --yes to confirm.`,
+				);
+				process.exit(1);
+			}
+			console.log("");
+			console.log(
+				`This permanently deletes the database '${database.name}' (${database.id})`,
+			);
+			console.log("and all of its data. This cannot be undone.");
+			console.log("");
+			if (!(await confirmDatabaseName(database.name))) {
+				console.error("Error: The name did not match. Nothing was deleted.");
+				process.exit(1);
+			}
+		}
+
+		const { data, error, response } = (await client.DELETE(
+			"/projects/org/{orgId}/db/{databaseId}",
+			{
+				params: { path: { orgId: options.org, databaseId: database.id } },
+				body: { confirm: "DELETE" },
+			},
+		)) as {
+			data?: DeleteDatabaseResponse;
+			error?: { message?: string };
+			response: Response;
+		};
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message ?? "Failed to delete database",
+				response.status,
+			);
+		}
+
+		if (options.json) {
+			console.log(
+				JSON.stringify(
+					{ id: database.id, name: database.name, deleted: true },
+					null,
+					2,
+				),
+			);
+			return;
+		}
+		console.log(`Deleted database ${database.name} (${database.id}).`);
+	} catch (error) {
+		if (error instanceof ApiClientError) {
+			console.error(`Error: ${error.message}`);
+			if (error.status === 403) {
+				console.error(
+					"Only organization owners and admins can delete a database.",
+				);
+			} else if (error.status === 404) {
+				console.error(
+					"Run 'ploy api db list --org <id>' to see available databases.",
+				);
+			}
+			process.exit(1);
+		}
+		throw error;
 	}
 }
 

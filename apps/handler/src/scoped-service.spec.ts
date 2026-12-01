@@ -131,6 +131,7 @@ describe("runtime service scopes", () => {
 		expect(isScopedPathAllowed(db, "/runtime/other-org/db-1")).toBe(false);
 		expect(isScopedPathAllowed(db, "/runtime/org/db-1/extra")).toBe(false);
 		expect(isScopedPathAllowed(db, "/invalidate/db-1")).toBe(false);
+		expect(isScopedPathAllowed(db, "/databases/db-1")).toBe(false);
 	});
 
 	it("rejects other broker resources and direct broker routes", () => {

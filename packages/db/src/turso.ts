@@ -489,6 +489,7 @@ export async function ensureTursoDatabase(options: {
 	await pending;
 }
 
+/** Deletes a Turso database; an already missing database counts as deleted. */
 export async function deleteTursoDatabase(databaseName: string): Promise<void> {
 	readyDatabases.delete(databaseName);
 	const organizationSlug = encodeURIComponent(getTursoOrganizationSlug());
@@ -498,6 +499,7 @@ export async function deleteTursoDatabase(databaseName: string): Promise<void> {
 		`/v1/organizations/${organizationSlug}/databases/${encodedDatabaseName}`,
 		{
 			method: "DELETE",
+			allowNotFound: true,
 		},
 	);
 }
