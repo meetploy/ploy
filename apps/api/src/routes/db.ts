@@ -2,10 +2,14 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { postToDbService } from "@/lib/db-service-client.js";
+import {
+	deleteDatabaseStorage,
+	postToDbService,
+} from "@/lib/db-service-client.js";
 
 import {
 	db,
+	eq,
 	InternalUsageKind,
 	OrganizationPlan,
 	ProjectStatus,
@@ -1188,6 +1192,7 @@ async function verifyOrgDatabaseAccess(
 	databaseId: string,
 ): Promise<{
 	databaseId: string;
+	databaseName: string;
 	organizationId: string;
 	organizationPlan: string;
 	organizationRole: string;
@@ -1223,6 +1228,7 @@ async function verifyOrgDatabaseAccess(
 
 	return {
 		databaseId: database.id,
+		databaseName: database.name,
 		organizationId: orgId,
 		organizationPlan: userOrg.organization.plan,
 		organizationRole: userOrg.role,
@@ -2283,6 +2289,158 @@ dbRoutes.openapi(resetOrgDatabaseRoute, async (c) => {
 	const { droppedTables } = await resetDatabase(databaseId);
 
 	return c.json({ success: true, droppedTables }, 200);
+});
+
+// Projects that still bind a database through ploy.yaml (`db` or `auth`).
+// Soft-deleted projects are skipped: the builder purges them and their bindings.
+async function findActiveDatabaseBindings(databaseId: string): Promise<
+	{
+		projectId: string;
+		projectName: string;
+		bindingName: string;
+		kind: "db" | "auth";
+	}[]
+> {
+	const [databaseBindings, authBindings] = await Promise.all([
+		db.query.projectDatabaseBinding.findMany({
+			where: { databaseId },
+			with: { project: true },
+		}),
+		db.query.projectAuthBinding.findMany({
+			where: { databaseId },
+			with: { project: true },
+		}),
+	]);
+
+	return [
+		...databaseBindings.map((binding) => ({ binding, kind: "db" as const })),
+		...authBindings.map((binding) => ({ binding, kind: "auth" as const })),
+	].flatMap(({ binding, kind }) =>
+		binding.project && binding.project.status !== ProjectStatus.DELETED
+			? [
+					{
+						projectId: binding.project.id,
+						projectName: binding.project.name,
+						bindingName: binding.bindingName,
+						kind,
+					},
+				]
+			: [],
+	);
+}
+
+const deleteOrgDatabaseRoute = createRoute({
+	method: "delete",
+	path: "/org/{orgId}/db/{databaseId}",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: resetConfirmationSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						id: z.string(),
+						name: z.string(),
+					}),
+				},
+			},
+			description: "Database and its storage deleted",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Only organization owners and admins can delete databases",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Database not found",
+		},
+		409: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "A project still binds the database",
+		},
+	},
+});
+
+dbRoutes.openapi(deleteOrgDatabaseRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId } = c.req.param();
+
+	const { organizationRole, databaseName } = await verifyOrgDatabaseAccess(
+		user.id,
+		orgId,
+		databaseId,
+	);
+
+	if (!canManageOrganization(organizationRole)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to delete a database",
+		});
+	}
+
+	const bindings = await findActiveDatabaseBindings(databaseId);
+	if (bindings.length > 0) {
+		const usedBy = bindings
+			.map(
+				(binding) =>
+					`${binding.projectName} (${binding.projectId}) as ${binding.kind} binding ${binding.bindingName}`,
+			)
+			.join(", ");
+		throw new HTTPException(409, {
+			message: `Database is still bound to ${usedBy}. Remove the binding from ploy.yaml and redeploy, or delete the project, first.`,
+		});
+	}
+
+	// Storage first: if it fails the row stays, so the delete can be retried.
+	// The other order could orphan storage nothing points to anymore.
+	await deleteDatabaseStorage(databaseId);
+	await db.delete(tables.database).where(eq(tables.database.id, databaseId));
+
+	logger.info("Deleted database", {
+		databaseId,
+		databaseName,
+		organizationId: orgId,
+		userId: user.id,
+	});
+
+	return c.json(
+		{ message: "Database deleted", id: databaseId, name: databaseName },
+		200,
+	);
 });
 
 export default dbRoutes;

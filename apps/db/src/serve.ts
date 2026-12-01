@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ import { Hono } from "hono";
 import { publishDbUsageLogEntry } from "@meetploy/cache";
 import {
 	StorageMode,
+	deleteTursoDatabaseStorage,
 	ensureDatabasePlacement,
 	getStorageMode,
 	getDatabasePlacementWithPrimary,
@@ -259,12 +260,16 @@ function getStorageDir(): string {
 	return dir;
 }
 
-function getDatabasePath(databaseId: string): string {
+function getDatabaseDir(databaseId: string): string {
 	if (!databaseId || databaseId.includes("..") || databaseId.includes("/")) {
 		throw new Error("Invalid databaseId format");
 	}
 
-	const databaseDir = join(getStorageDir(), "databases", databaseId);
+	return join(getStorageDir(), "databases", databaseId);
+}
+
+function getDatabasePath(databaseId: string): string {
+	const databaseDir = getDatabaseDir(databaseId);
 	if (!existsSync(databaseDir)) {
 		mkdirSync(databaseDir, { recursive: true });
 	}
@@ -909,6 +914,46 @@ app.post("/invalidate/:databaseId", (c) => {
 	}
 
 	return c.json({ success: true, message: "No cache entry found" });
+});
+
+// Drops a database's backing storage for good. Only platform services reach
+// this route: the handler's scoped DB binding allows runtime paths only.
+app.delete("/databases/:databaseId", async (c) => {
+	const databaseId = c.req.param("databaseId");
+
+	const cachedDb = dbCache.get(databaseId);
+	if (cachedDb) {
+		try {
+			cachedDb.close();
+		} catch {
+			// Ignore close errors
+		}
+		dbCache.delete(databaseId);
+	}
+	placementCache.delete(databaseId);
+
+	try {
+		let namespace: string | null = null;
+		if (STORAGE_MODE === StorageMode.BASIC) {
+			rmSync(getDatabaseDir(databaseId), { recursive: true, force: true });
+		} else {
+			namespace = await deleteTursoDatabaseStorage(databaseId);
+		}
+		logger.info("Deleted database storage", {
+			databaseId,
+			storageMode: STORAGE_MODE,
+			namespace,
+		});
+		return c.json({ success: true });
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		logger.error("Failed to delete database storage", {
+			databaseId,
+			storageMode: STORAGE_MODE,
+			error: message,
+		});
+		return c.json({ success: false, error: message }, 500);
+	}
 });
 
 const port = Number(process.env.PORT) || 4004;

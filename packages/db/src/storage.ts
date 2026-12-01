@@ -157,3 +157,33 @@ export async function getDatabasePlacementWithPrimary(databaseId: string) {
 
 	return null;
 }
+
+/**
+ * Drops the Turso database backing a Ploy database. Safe to repeat: a missing
+ * Turso database counts as deleted. Returns the dropped namespace, or null when
+ * the database row and its placement are both gone.
+ */
+export async function deleteTursoDatabaseStorage(
+	databaseId: string,
+): Promise<string | null> {
+	const placement = await db.query.databasePlacement.findFirst({
+		where: { databaseId },
+		columns: { namespace: true },
+	});
+	let namespace = placement?.namespace;
+	if (!namespace) {
+		// A placement insert can fail after the Turso database was created, so
+		// fall back to the name ensureDatabasePlacement would have used.
+		const databaseRow = await db.query.database.findFirst({
+			where: { id: databaseId },
+			columns: { tursoCloudId: true },
+		});
+		if (!databaseRow) {
+			return null;
+		}
+		namespace = getTursoDatabaseName(databaseRow.tursoCloudId);
+	}
+
+	await deleteTursoDatabase(namespace);
+	return namespace;
+}

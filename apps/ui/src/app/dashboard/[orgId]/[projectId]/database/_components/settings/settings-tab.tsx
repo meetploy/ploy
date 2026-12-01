@@ -26,6 +26,8 @@ import {
 	Label,
 } from "@meetploy/storybook";
 
+import { DeleteDatabaseSection } from "./delete-database-section";
+
 interface ProjectSettingsTabProps {
 	mode: "project";
 	projectId: string;
@@ -38,6 +40,7 @@ interface OrgSettingsTabProps {
 	orgId: string;
 	databaseId: string;
 	databaseName: string;
+	onDeleted?: () => void;
 }
 
 type SettingsTabProps = ProjectSettingsTabProps | OrgSettingsTabProps;
@@ -255,6 +258,16 @@ export function SettingsTab(props: SettingsTabProps) {
 							</DialogFooter>
 						</DialogContent>
 					</Dialog>
+
+					{props.mode === "org" && (
+						<DeleteDatabaseSection
+							orgId={props.orgId}
+							databaseId={props.databaseId}
+							databaseName={props.databaseName}
+							canDelete={canReset}
+							onDeleted={props.onDeleted}
+						/>
+					)}
 				</CardContent>
 			</Card>
 		</div>
