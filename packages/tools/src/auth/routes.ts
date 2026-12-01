@@ -14,8 +14,10 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
 import {
+	emailAddressDomain,
 	parseAuthScopes,
 	SIGNUP_EMAIL_RESTRICTION_MESSAGES,
+	SIGNUP_IP_BLOCKED_MESSAGE,
 	signupEmailRestriction,
 	supportsCustomAuthScopes,
 } from "@meetploy/shared";
@@ -610,7 +612,7 @@ async function createUser(
 	source: AuthSource,
 	approved = false,
 ): Promise<StoredUser> {
-	await assertSignupEmailAllowed(rt, input.email);
+	await assertSignupAllowed(rt, input.email);
 	const metadata = approved
 		? input.metadata
 		: await approveSignUp(rt, {
@@ -1237,7 +1239,7 @@ async function requestSignInEmail(
 		readMetadata(body, rt.settings.requireName);
 	}
 	if (signup) {
-		await assertSignupEmailAllowed(rt, email);
+		await assertSignupAllowed(rt, email);
 	}
 	await rateLimitEmailRequest(rt, email);
 	await deleteExpiredTokens(rt);
@@ -1439,22 +1441,27 @@ function requireSignups(rt: AuthRuntime): void {
 }
 
 /**
- * Refuse a new account's address when the project disallows plus addresses or
- * blocks the platform's disposable domains. Only account creation is checked,
- * so existing accounts keep signing in with any method.
+ * Refuse a new account the project's sign-up screening rules out: a plus
+ * address, a domain the project or the platform blocks, a disposable domain,
+ * or a client IP with an abusive reputation. Only account creation is
+ * checked, so existing accounts keep signing in with any method.
  */
-async function assertSignupEmailAllowed(
+async function assertSignupAllowed(
 	rt: AuthRuntime,
 	email: string,
 ): Promise<void> {
 	const blockDisposableEmails = rt.settings.blockDisposableEmails === true;
+	const platformDomains =
+		blockDisposableEmails && rt.blockedEmailDomains
+			? await rt.blockedEmailDomains()
+			: [];
 	const restriction = signupEmailRestriction(email, {
 		allowPlusAddresses: rt.settings.allowPlusAddresses !== false,
-		blockDisposableEmails,
-		blockedDomains:
-			blockDisposableEmails && rt.blockedEmailDomains
-				? await rt.blockedEmailDomains()
-				: [],
+		blockDisposableEmails: true,
+		blockedDomains: [
+			...(rt.settings.blockedEmailDomains ?? []),
+			...platformDomains,
+		],
 	});
 	if (restriction) {
 		throw new AuthHttpError(
@@ -1463,6 +1470,32 @@ async function assertSignupEmailAllowed(
 			restriction,
 		);
 	}
+	const domain = emailAddressDomain(email);
+	if (
+		blockDisposableEmails &&
+		domain &&
+		rt.isDisposableEmailDomain &&
+		(await rt.isDisposableEmailDomain(domain, platformDomains))
+	) {
+		throw new AuthHttpError(
+			400,
+			SIGNUP_EMAIL_RESTRICTION_MESSAGES.email_domain_blocked,
+			"email_domain_blocked",
+		);
+	}
+	if (await isClientIpBlocked(rt)) {
+		throw new AuthHttpError(403, SIGNUP_IP_BLOCKED_MESSAGE, "ip_blocked");
+	}
+}
+
+/** Whether the project refuses the request's client IP as abusive. */
+async function isClientIpBlocked(rt: AuthRuntime): Promise<boolean> {
+	return Boolean(
+		rt.settings.blockAbusiveIps === true &&
+			rt.clientIp &&
+			rt.isAbusiveIp &&
+			(await rt.isAbusiveIp(rt.clientIp)),
+	);
 }
 
 interface StoredIdentityTokens {
@@ -2286,7 +2319,7 @@ export function createAuthRoutes(
 			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const body = await readJson(c);
 			const email = readEmail(body);
-			await assertSignupEmailAllowed(rt, email);
+			await assertSignupAllowed(rt, email);
 			const password = requireString(body, "password", "Password");
 			const passwordError = validatePasswordStrength(password);
 			if (passwordError) {
@@ -2402,6 +2435,9 @@ export function createAuthRoutes(
 				return c.redirect(withError(target, "invalid_token"), 302);
 			}
 			const firstUse = user.email_verified !== 1;
+			if (firstUse && (await isClientIpBlocked(rt))) {
+				return c.redirect(withError(target, "ip_blocked"), 302);
+			}
 			if (firstUse) {
 				await rt.store.execute(
 					`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
@@ -3445,7 +3481,7 @@ export function createAuthRoutes(
 						"user_exists",
 					);
 				}
-				await assertSignupEmailAllowed(rt, email);
+				await assertSignupAllowed(rt, email);
 				flow = {
 					kind: "passkey-register",
 					origin,

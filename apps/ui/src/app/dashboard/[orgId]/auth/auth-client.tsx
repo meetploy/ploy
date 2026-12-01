@@ -19,10 +19,12 @@ import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 import {
+	AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS,
 	AUTH_SCOPE_LIMITS,
 	canManageOrganization,
 	isValidAuthScope,
 	parseAuthScopes,
+	parseBlockedEmailDomainInput,
 } from "@meetploy/shared";
 import {
 	Card,
@@ -739,6 +741,23 @@ function AuthSettingsPanel({
 	const [blockDisposableEmails, setBlockDisposableEmails] = useState(
 		authBinding.blockDisposableEmails,
 	);
+	const [blockAbusiveIps, setBlockAbusiveIps] = useState(
+		authBinding.blockAbusiveIps,
+	);
+	const [blockedDomainsDraft, setBlockedDomainsDraft] = useState(() =>
+		authBinding.blockedEmailDomains.join("\n"),
+	);
+	const blockedDomains = parseBlockedEmailDomainInput(blockedDomainsDraft);
+	const blockedDomainsError =
+		blockedDomains.errors[0] ??
+		(blockedDomains.domains.length >
+		AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS.projectCount
+			? `Block at most ${AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS.projectCount} domains.`
+			: null);
+	const savedBlockedDomains = [...blockedDomains.domains].sort();
+	const blockedDomainsChanged =
+		savedBlockedDomains.join(",") !==
+		[...authBinding.blockedEmailDomains].sort().join(",");
 	const [previewsEnabled, setPreviewsEnabled] = useState(
 		authBinding.previewsEnabled,
 	);
@@ -779,6 +798,8 @@ function AuthSettingsPanel({
 		requireName !== authBinding.requireName ||
 		allowPlusAddresses !== authBinding.allowPlusAddresses ||
 		blockDisposableEmails !== authBinding.blockDisposableEmails ||
+		blockAbusiveIps !== authBinding.blockAbusiveIps ||
+		blockedDomainsChanged ||
 		previewsEnabled !== authBinding.previewsEnabled ||
 		hooksEnabled !== authBinding.hooksEnabled ||
 		sessionChanged ||
@@ -833,6 +854,10 @@ function AuthSettingsPanel({
 				requireName,
 				allowPlusAddresses,
 				blockDisposableEmails,
+				blockAbusiveIps,
+				...(blockedDomainsChanged
+					? { blockedEmailDomains: savedBlockedDomains }
+					: {}),
 				previewsEnabled,
 				hooksEnabled,
 				...sessionFields(session),
@@ -978,11 +1003,43 @@ function AuthSettingsPanel({
 					/>
 					<SettingRow
 						title="Block disposable emails"
-						description="Refuse sign-ups from disposable and forwarding email providers such as mailinator.com and duck.com. Existing accounts can still sign in."
+						description="Refuse sign-ups from disposable and forwarding email providers such as mailinator.com and duck.com, and from domains whose mail goes to one. Existing accounts can still sign in."
 						checked={blockDisposableEmails}
 						onCheckedChange={setBlockDisposableEmails}
 						disabled={disabled}
 					/>
+					<SettingRow
+						title="Block abusive IP addresses"
+						description="Refuse sign-ups and email verifications from IP addresses with a record of abuse, such as spam or attack sources. Those users are asked to try another network. Existing accounts can still sign in."
+						checked={blockAbusiveIps}
+						onCheckedChange={setBlockAbusiveIps}
+						disabled={disabled}
+					/>
+					<div className="space-y-2">
+						<Label htmlFor="auth-blocked-email-domains">
+							Blocked email domains
+						</Label>
+						<Textarea
+							id="auth-blocked-email-domains"
+							value={blockedDomainsDraft}
+							rows={3}
+							className="font-mono text-xs"
+							placeholder={"example.com\nexample.org"}
+							aria-invalid={Boolean(blockedDomainsError)}
+							disabled={disabled}
+							onChange={(e) => {
+								setBlockedDomainsDraft(e.target.value);
+							}}
+						/>
+						{blockedDomainsError ? (
+							<p className="text-xs text-destructive">{blockedDomainsError}</p>
+						) : (
+							<p className="text-xs text-muted-foreground">
+								Refuse sign-ups from these domains and their subdomains, one per
+								line. Existing accounts can still sign in.
+							</p>
+						)}
+					</div>
 					<SettingRow
 						title="Enable on previews"
 						description="Previews use production users, sessions and database. Only trusted repository branches may deploy. Changes to preview database bindings apply after redeployment."
@@ -1045,7 +1102,8 @@ function AuthSettingsPanel({
 						!sessionValid ||
 						!hasSignInMethod ||
 						!emailValid ||
-						!scopesValid
+						!scopesValid ||
+						Boolean(blockedDomainsError)
 					}
 				>
 					{isUpdating ? "Saving..." : "Save settings"}

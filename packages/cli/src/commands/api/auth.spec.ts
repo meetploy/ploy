@@ -39,6 +39,10 @@ const binding = {
 	bindingName: "PLOY_AUTH",
 	allowSignups: true,
 	requireName: false,
+	allowPlusAddresses: false,
+	blockDisposableEmails: true,
+	blockAbusiveIps: true,
+	blockedEmailDomains: ["competitor.example"],
 	passwordEnabled: true,
 	passkeyEnabled: false,
 	magicLinkEnabled: false,
@@ -236,6 +240,71 @@ describe("auth command", () => {
 			},
 		});
 		expect(output.join("\n")).toContain("azp ios-client");
+	});
+
+	it("updates the sign-up screening settings", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({ message: "Updated", authBinding: binding }),
+		);
+
+		await runAuth([
+			"update",
+			"ab1",
+			"--org",
+			"org1",
+			"--no-block-abusive-ips",
+			"--blocked-email-domains",
+			"A.example, b.example,a.example",
+		]);
+
+		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
+			body: {
+				blockAbusiveIps: false,
+				blockedEmailDomains: ["a.example", "b.example"],
+			},
+		});
+		const text = output.join("\n");
+		expect(text).toContain("Abusive IPs:          refused at sign-up");
+		expect(text).toContain("Blocked domains:      competitor.example");
+	});
+
+	it("clears the blocked domains with 'none' and refuses invalid ones", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({ message: "Updated", authBinding: binding }),
+		);
+		await runAuth([
+			"update",
+			"ab1",
+			"--org",
+			"org1",
+			"--blocked-email-domains",
+			"none",
+		]);
+		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
+			body: { blockedEmailDomains: [] },
+		});
+
+		const command = createAuthCommand();
+		command.exitOverride();
+		for (const sub of command.commands) {
+			sub.exitOverride();
+			sub.configureOutput({ writeErr: () => undefined });
+		}
+		await expect(
+			command.parseAsync(
+				[
+					"update",
+					"ab1",
+					"--org",
+					"org1",
+					"--blocked-email-domains",
+					"not a domain",
+				],
+				{ from: "user" },
+			),
+		).rejects.toThrow("is not a valid domain");
 	});
 
 	it("refuses an update without settings", async () => {

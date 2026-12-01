@@ -75,21 +75,23 @@ you changed in the dashboard. Requiring email verification also needs
 
 Open **Auth** in the dashboard and select your project. The **Settings** tab has:
 
-| Setting                 | Description                                                                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Email and password      | Allow sign-up and sign-in with a password.                                                                                                                                     |
-| Magic link              | Allow sign-in, and sign-up when allowed, with a one-time link sent by email. Needs email enabled for the organization. See [Sign-in links](/auth/emails#sign-in-links).        |
-| Email code              | Allow sign-in, and sign-up when allowed, with a 6-digit code sent by email. Needs email enabled for the organization. See [Sign-in codes](/auth/emails#sign-in-codes).         |
-| Passkeys                | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                                                                                            |
-| Google, Apple, GitHub   | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                                            |
-| Allow sign-ups          | When off, only existing users can sign in, with any method.                                                                                                                    |
-| Require name            | Password and passkey sign-ups must send `metadata.name`.                                                                                                                       |
-| Allow plus addresses    | Off by default: new accounts cannot use addresses with a `+` tag, such as `name+tag@example.com`. Existing accounts still sign in.                                             |
-| Block disposable emails | On by default: new accounts cannot use disposable or forwarding email providers, such as `mailinator.com` or `duck.com`, or their subdomains. Existing accounts still sign in. |
-| Sessions                | Session lifetime, extending active sessions, maximum session age, and the session cookie cache. See [Sessions](/auth/sessions).                                                |
-| Share sessions          | Sign users in once across a verified custom domain's subdomains. Off by default. See [Sessions across subdomains](/auth/subdomains).                                           |
-| Emails                  | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                                |
-| Email templates         | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                           |
+| Setting                    | Description                                                                                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Email and password         | Allow sign-up and sign-in with a password.                                                                                                                                     |
+| Magic link                 | Allow sign-in, and sign-up when allowed, with a one-time link sent by email. Needs email enabled for the organization. See [Sign-in links](/auth/emails#sign-in-links).        |
+| Email code                 | Allow sign-in, and sign-up when allowed, with a 6-digit code sent by email. Needs email enabled for the organization. See [Sign-in codes](/auth/emails#sign-in-codes).         |
+| Passkeys                   | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                                                                                            |
+| Google, Apple, GitHub      | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                                            |
+| Allow sign-ups             | When off, only existing users can sign in, with any method.                                                                                                                    |
+| Require name               | Password and passkey sign-ups must send `metadata.name`.                                                                                                                       |
+| Allow plus addresses       | Off by default: new accounts cannot use addresses with a `+` tag, such as `name+tag@example.com`. Existing accounts still sign in.                                             |
+| Block disposable emails    | On by default: new accounts cannot use disposable or forwarding email providers, such as `mailinator.com` or `duck.com`, or their subdomains. Existing accounts still sign in. |
+| Block abusive IP addresses | On by default: sign-ups from IP addresses with a record of abuse are refused. See [Sign-up screening](#sign-up-screening).                                                     |
+| Blocked email domains      | Your own list of domains new accounts cannot use, subdomains included. Empty by default. See [Sign-up screening](#sign-up-screening).                                          |
+| Sessions                   | Session lifetime, extending active sessions, maximum session age, and the session cookie cache. See [Sessions](/auth/sessions).                                                |
+| Share sessions             | Sign users in once across a verified custom domain's subdomains. Off by default. See [Sessions across subdomains](/auth/subdomains).                                           |
+| Emails                     | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                                |
+| Email templates            | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                           |
 
 Changes take effect on the next request; no redeploy is needed. At least one sign-in method must stay on.
 
@@ -98,6 +100,29 @@ Changes take effect on the next request; no redeploy is needed. At least one sig
 	credentials. Provider secrets are write-only: the dashboard shows whether one
 	is saved, never its value.
 </Callout>
+
+## Sign-up screening
+
+Ploy Auth screens every new account, for every sign-up method: password, passkeys, sign-in links and codes, and Google, Apple, and GitHub. Existing accounts are never screened, so they keep signing in with any method. You do not need [auth hooks](/auth/hooks) for these checks.
+
+| Check                      | Default | Refuses                                                                                                                                                                                                    | Error code                 |
+| -------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Allow plus addresses       | Off     | Addresses with a `+` tag, such as `name+tag@example.com`                                                                                                                                                   | `plus_address_not_allowed` |
+| Block disposable emails    | On      | Disposable and forwarding email providers and their subdomains, and domains whose mail servers belong to a throwaway inbox service, so a freshly registered domain that receives on one is refused as well | `email_domain_blocked`     |
+| Blocked email domains      | Empty   | The domains you list and their subdomains, whatever the disposable setting says                                                                                                                            | `email_domain_blocked`     |
+| Block abusive IP addresses | On      | Sign-ups from an IP address with a record of abuse, such as spam or attack sources. The user is asked to try a different network or contact support                                                        | `ip_blocked` (`403`)       |
+
+The IP check also runs when a user opens the link that verifies a new email address: from an abusive IP address, the address stays unverified and the user is sent to `redirect` with `?ploy_auth_error=ip_blocked`. IP addresses are checked against an abuse reputation database, and a verdict is reused for a day. The checks never block a sign-up because a lookup failed: if a reputation or mail server lookup is unavailable or times out, the sign-up goes through. Shared infrastructure such as search engine crawlers and major cloud providers is never treated as abusive.
+
+Change them in the dashboard under **Auth → Settings → Sign-ups and sessions**, or with the CLI:
+
+```bash
+ploy api auth update my-app --org <org-id> --no-block-abusive-ips
+ploy api auth update my-app --org <org-id> --blocked-email-domains competitor.com,example.org
+ploy api auth update my-app --org <org-id> --blocked-email-domains none
+```
+
+`--blocked-email-domains` replaces the whole list; `none` clears it. The flags `--allow-plus-addresses` and `--block-disposable-emails` (and their `--no-` forms) control the other two checks. Through the API, `PATCH /orgs/{id}/auth-bindings/{authBindingId}` accepts `allowPlusAddresses`, `blockDisposableEmails`, `blockAbusiveIps`, and `blockedEmailDomains` (an array of up to 1,000 domains).
 
 ## Endpoints
 

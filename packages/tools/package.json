@@ -56,6 +56,10 @@
 		"./dns-import": {
 			"types": "./dist/dns-import/index.d.ts",
 			"import": "./dist/dns-import/index.js"
+		},
+		"./signup-screening": {
+			"types": "./dist/signup-screening/index.d.ts",
+			"import": "./dist/signup-screening/index.js"
 		}
 	},
 	"module": "./dist/index.js",
@@ -78,6 +82,7 @@
 		"@meetploy/types": "workspace:*",
 		"@octokit/rest": "22.0.0",
 		"@simplewebauthn/server": "13.1.1",
+		"disposable-email-domains-js": "1.20.0",
 		"hono": "4.13.16",
 		"tldts": "7.4.9",
 		"yaml": "2.8.1",
