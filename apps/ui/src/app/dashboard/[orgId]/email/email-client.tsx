@@ -70,6 +70,8 @@ import {
 	SelectValue,
 } from "@meetploy/storybook";
 
+import { DmarcReportsSection } from "./dmarc-reports-section";
+
 import type { paths } from "@/lib/api/v1";
 
 export type EmailResponse =
@@ -1685,6 +1687,14 @@ function CustomDomainCard({
 						orgId={orgId}
 						domain={domain}
 						dmarc={domain.dmarc}
+						canManage={canManage}
+					/>
+				)}
+				{domain.status === "verified" && (
+					<DmarcReportsSection
+						orgId={orgId}
+						domainId={domain.id}
+						domain={domain.domain}
 						canManage={canManage}
 					/>
 				)}

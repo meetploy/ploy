@@ -214,7 +214,7 @@ const emailAccessSchema = z.object({
 	reviewedAt: z.date().nullable(),
 });
 
-async function assertMember(userId: string, organizationId: string) {
+export async function assertMember(userId: string, organizationId: string) {
 	const membership = await db.query.userOrganization.findFirst({
 		where: {
 			userId: { eq: userId },
@@ -230,7 +230,7 @@ async function assertMember(userId: string, organizationId: string) {
 	}
 }
 
-function requireUser(user: ServerTypes["Variables"]["user"]) {
+export function requireUser(user: ServerTypes["Variables"]["user"]) {
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
@@ -267,7 +267,7 @@ async function serializeDomain(
 	};
 }
 
-async function findDomain(organizationId: string, domainId: string) {
+export async function findDomain(organizationId: string, domainId: string) {
 	const row = await db.query.emailDomain.findFirst({
 		where: { id: { eq: domainId }, organizationId: { eq: organizationId } },
 	});
