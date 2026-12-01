@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "f5e9d305-cfcc-4625-b893-92c1f3f8ddce",
+  "id": "2fb358a4-b9dd-456d-ba80-2dbc341b9f72",
   "prevIds": [
     "4bbeb9cb-c4b1-484e-a508-0351d5637bcf"
   ],
@@ -5219,6 +5219,19 @@
       "generated": null,
       "identity": null,
       "name": "dmarc_reports_enabled",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "email_domain"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "dmarc_ready_notified_at",
       "entityType": "columns",
       "schema": "public",
       "table": "email_domain"

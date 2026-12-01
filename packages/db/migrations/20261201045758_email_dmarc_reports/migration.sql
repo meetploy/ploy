@@ -37,6 +37,7 @@ CREATE TABLE "email_dmarc_report" (
 );
 --> statement-breakpoint
 ALTER TABLE "email_domain" ADD COLUMN "dmarc_reports_enabled" boolean DEFAULT true NOT NULL;--> statement-breakpoint
+ALTER TABLE "email_domain" ADD COLUMN "dmarc_ready_notified_at" timestamp;--> statement-breakpoint
 ALTER TABLE "email_domain" ADD COLUMN "dmarc_report_token" text DEFAULT substr(md5(gen_random_uuid()::text), 1, 20) NOT NULL;--> statement-breakpoint
 ALTER TABLE "email_domain" ADD CONSTRAINT "email_domain_dmarc_report_token_key" UNIQUE("dmarc_report_token");--> statement-breakpoint
 CREATE UNIQUE INDEX "email_dmarc_message_ses_domain_unique" ON "email_dmarc_message" ("ses_message_id","email_domain_id");--> statement-breakpoint

@@ -18,6 +18,7 @@ import {
 	dmarcReportAddress,
 	getDmarcReportOverview,
 	isDmarcReportAddress,
+	notifyIfReady,
 	processDmarcReportEmails,
 	storeDmarcReports,
 } from "./dmarc-reports.js";
@@ -309,6 +310,26 @@ describe("processing", () => {
 			passing: 5,
 		});
 		expect(overview.recentReports).toHaveLength(1);
+	});
+});
+
+describe("ready notification", () => {
+	test("tells the owners once when every sender passes", async () => {
+		expect(await notifyIfReady(row.id)).toBe(false);
+		const end = Math.floor(Date.now() / 1000) - 60;
+		const documents = Array.from({ length: 10 }, (_, day) =>
+			reportXml({ reportId: `ready-${day}-${suffix}`, end: end - day * DAY }),
+		);
+		const stored = await storeDmarcReports(row, documents, {
+			reverseDns: false,
+		});
+		expect(stored.stored).toBe(10);
+		expect(await notifyIfReady(row.id)).toBe(true);
+		const updated = await db.query.emailDomain.findFirst({
+			where: { id: { eq: row.id } },
+		});
+		expect(updated?.dmarcReadyNotifiedAt).toBeInstanceOf(Date);
+		expect(await notifyIfReady(row.id)).toBe(false);
 	});
 });
 

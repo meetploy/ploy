@@ -4239,6 +4239,8 @@ export const emailDomain = snakeCase.table(
 		dmarcSenders: jsonb().$type<EmailDmarcSender[]>(),
 		// Collect DMARC aggregate reports (rua) at the domain's report address.
 		dmarcReportsEnabled: boolean().notNull().default(true),
+		// When the owners were told the reports show the domain is ready for reject.
+		dmarcReadyNotifiedAt: timestamp(),
 		// Routes reports to the domain: dmarc-<token>@<inbox domain>. Public
 		// once published in DNS, so it only needs to be unique.
 		dmarcReportToken: text()

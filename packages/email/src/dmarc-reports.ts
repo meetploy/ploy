@@ -8,6 +8,7 @@ import {
 	parseDmarcReportXml,
 } from "@/dmarc-report-parse.js";
 import { getInboundEmail, InboundEmailTooLargeError } from "@/s3.js";
+import { notifyDmarcReady } from "@/suspension-notifications.js";
 
 import {
 	and,
@@ -17,6 +18,7 @@ import {
 	eq,
 	gte,
 	inArray,
+	isNull,
 	lt,
 	lte,
 	sql,
@@ -29,6 +31,8 @@ import type { ParsedDmarcReport } from "@/dmarc-report-parse.js";
 import type { InboundNotification } from "@/inbound.js";
 import type { EmailDmarcReportRecord } from "@meetploy/db";
 
+/** Days the dashboard, API and readiness checks summarize by default. */
+export const DMARC_SUMMARY_DAYS = 30;
 /** Aggregate reports are kept this long, then deleted. */
 export const DMARC_REPORT_RETENTION_DAYS = 90;
 /** Emails a domain's report address accepts per day; reporters send one or a few. */
@@ -430,6 +434,48 @@ async function processMessage(row: DmarcMessageRow): Promise<void> {
 		error:
 			result.errors.length > 0 ? result.errors.join(" ").slice(0, 1000) : null,
 	});
+	if (result.stored > 0) {
+		await notifyIfReady(domain.id);
+	}
+}
+
+/**
+ * Tells the owners once when a domain's reports first show it is ready for
+ * `p=reject`, unless it already publishes reject.
+ */
+export async function notifyIfReady(emailDomainId: string): Promise<boolean> {
+	const row = await db.query.emailDomain.findFirst({
+		where: { id: { eq: emailDomainId } },
+	});
+	if (!row || row.dmarcReadyNotifiedAt || !row.dmarcReportsEnabled) {
+		return false;
+	}
+	const { summary } = await getDmarcReportOverview(row, DMARC_SUMMARY_DAYS);
+	if (summary.readiness.verdict !== "ready") {
+		return false;
+	}
+	const [claimed] = await db
+		.update(tables.emailDomain)
+		.set({ dmarcReadyNotifiedAt: new Date() })
+		.where(
+			and(
+				eq(tables.emailDomain.id, row.id),
+				isNull(tables.emailDomain.dmarcReadyNotifiedAt),
+			),
+		)
+		.returning({ id: tables.emailDomain.id });
+	if (!claimed) {
+		return false;
+	}
+	await notifyDmarcReady(row.organizationId, row.domain, {
+		daysCovered: summary.readiness.daysCovered,
+		messages: summary.messages,
+		sources: summary.sources
+			.filter((source) => source.significant || source.status === "pass")
+			.slice(0, 10)
+			.map((source) => source.name),
+	});
+	return true;
 }
 
 /** Reads the aggregate reports of received report emails into the database. */
