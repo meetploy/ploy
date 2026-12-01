@@ -510,11 +510,17 @@ GOOGLE_CLOUD_DNS_NAMESERVER_PROJECT=your-project-id
 
 Create a dedicated public zone for the nameserver domain and delegate it from
 its parent (with a DS record if the parent is signed). The worker owns every
-record in that zone: every 15 minutes it resolves Google's 20 nameserver hosts
-and keeps `a1`–`e4` pointed at their current addresses. When a lookup fails, the
-host keeps its last known addresses. New zones get branded names, with the zone
-apex NS and SOA rewritten to match, only once those names resolve. Until then,
-and for zones created before, the dashboard shows Google's names.
+record in that zone: every 15 minutes it resolves the first two hosts of each of
+Google's five nameserver sets and keeps `a1`, `a2` … `e1`, `e2` pointed at their
+current addresses. When a lookup fails, the host keeps its last known addresses.
+New zones get the two branded names of their set, with the zone apex NS and SOA
+rewritten to match, only once those names resolve. Until then, and for zones
+created before, the dashboard shows Google's names.
+
+`.com` and `.net` domains can only delegate to nameserver hosts registered at
+their registry, so register the ten hosts as glue records with your nameserver
+domain's registrar. Two per set keeps this within registrars' limits (Cloud
+Domains accepts at most 13).
 
 ### SSL/TLS Certificates
 

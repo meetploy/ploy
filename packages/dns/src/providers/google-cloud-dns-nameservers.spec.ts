@@ -114,12 +114,15 @@ describe("branded nameservers", () => {
 		delete process.env.GOOGLE_CLOUD_DNS_NAMESERVER_PROJECT;
 	});
 
-	it("maps each Google nameserver to its own branded twin", () => {
-		expect(brandedNameserver("ns-cloud-d3.googledomains.com.", DOMAIN)).toBe(
-			"d3.ns.ploy.test",
+	it("maps the first two hosts of each set to their branded twins", () => {
+		expect(brandedNameserver("ns-cloud-d2.googledomains.com.", DOMAIN)).toBe(
+			"d2.ns.ploy.test",
 		);
+		expect(
+			brandedNameserver("ns-cloud-d3.googledomains.com", DOMAIN),
+		).toBeNull();
 		expect(brandedNameserver("ns1.example.net", DOMAIN)).toBeNull();
-		expect(googleNameservers()).toHaveLength(20);
+		expect(googleNameservers()).toHaveLength(10);
 		expect(isBrandedNameserver("A1.NS.PLOY.TEST.")).toBe(true);
 		expect(isBrandedNameserver("ns-cloud-a1.googledomains.com")).toBe(false);
 	});
@@ -155,6 +158,8 @@ describe("branded nameservers", () => {
 			rrdatas: [
 				"ns-cloud-b1.googledomains.com.",
 				"ns-cloud-b2.googledomains.com.",
+				"ns-cloud-b3.googledomains.com.",
+				"ns-cloud-b4.googledomains.com.",
 			],
 		};
 		const apexSoa: Rrset = {
@@ -280,7 +285,7 @@ describe("branded nameservers", () => {
 
 		const body = change.body as { additions: Rrset[]; deletions: Rrset[] };
 		expect(body.deletions).toEqual([stray, staleA1]);
-		expect(body.additions).toHaveLength(20);
+		expect(body.additions).toHaveLength(10);
 		expect(body.additions).toContainEqual({
 			...staleA1,
 			rrdatas: ["203.0.113.11"],
