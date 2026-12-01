@@ -2,16 +2,12 @@ import { runEdgeDnsCheck } from "@/edge-tls/dns-check.js";
 import { runEdgeSweep } from "@/edge-tls/sweep.js";
 import { runEdgeCertificateSync } from "@/edge-tls/sync.js";
 
-<<<<<<< HEAD
+import { syncBrandedNameservers } from "@meetploy/dns";
 import {
 	deleteExpiredDmarcReports,
 	processDmarcReportEmails,
 	processEmailDeliveryNotifications,
 } from "@meetploy/email";
-=======
-import { syncBrandedNameservers } from "@meetploy/dns";
-import { processEmailDeliveryNotifications } from "@meetploy/email";
->>>>>>> 4a427a3a (feat(dns): branded Cloud DNS nameservers)
 import { logger } from "@meetploy/logger";
 import { processAuthHookDeliveries } from "@meetploy/tools";
 
