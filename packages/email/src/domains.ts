@@ -1,4 +1,5 @@
 import { platformEmailDomain } from "@/config.js";
+import { dmarcReportAddress } from "@/dmarc-reports.js";
 import {
 	chooseDmarcPolicy,
 	detectOtherSenders,
@@ -94,27 +95,35 @@ export function emailDomainDmarcPolicy(
 	return chooseDmarcPolicy(row.dmarcPolicy, row.dmarcSenders);
 }
 
+type DmarcRecordFields = Pick<
+	EmailDomainRow,
+	"dmarcPolicy" | "dmarcSenders" | "dmarcReportsEnabled" | "dmarcReportToken"
+>;
+
+/**
+ * The `_dmarc` value Ploy writes, or suggests, for a custom domain: its
+ * policy, and Ploy's report address while reports are collected.
+ */
+export function emailDomainDmarcRecord(row: DmarcRecordFields): string {
+	return managedDmarcRecord(emailDomainDmarcPolicy(row), {
+		rua: row.dmarcReportsEnabled ? dmarcReportAddress(row) : undefined,
+	});
+}
+
 /** DNS records the domain needs, given what Ploy already knows about it. */
 export function emailDomainDnsRecords(
 	row: Pick<
 		EmailDomainRow,
-		| "domain"
-		| "kind"
-		| "dkimTokens"
-		| "mailFromDomain"
-		| "receivingEnabled"
-		| "dmarcPolicy"
-		| "dmarcSenders"
-	>,
+		"domain" | "kind" | "dkimTokens" | "mailFromDomain" | "receivingEnabled"
+	> &
+		DmarcRecordFields,
 ): EmailDnsRecord[] {
 	return emailDomainRecords({
 		domain: row.domain,
 		dkimTokens: row.dkimTokens,
 		mailFromDomain: row.mailFromDomain,
 		dmarc:
-			row.kind === EmailDomainKind.CUSTOM
-				? managedDmarcRecord(emailDomainDmarcPolicy(row))
-				: null,
+			row.kind === EmailDomainKind.CUSTOM ? emailDomainDmarcRecord(row) : null,
 		receiving: isReceivingDomain(row),
 	});
 }
@@ -348,7 +357,7 @@ async function reconcileDmarc(
 		return { row: await writeManagedRecords(current, zone), changed: true };
 	}
 
-	const value = managedDmarcRecord(emailDomainDmarcPolicy(current));
+	const value = emailDomainDmarcRecord(current);
 	const [kept, ...extra] = managed;
 	if (kept.content === value && extra.length === 0) {
 		return { row: current, changed: false };

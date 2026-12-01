@@ -216,7 +216,7 @@ const emailAccessSchema = z.object({
 	reviewedAt: z.date().nullable(),
 });
 
-async function assertMember(userId: string, organizationId: string) {
+export async function assertMember(userId: string, organizationId: string) {
 	const membership = await db.query.userOrganization.findFirst({
 		where: {
 			userId: { eq: userId },
@@ -232,7 +232,7 @@ async function assertMember(userId: string, organizationId: string) {
 	}
 }
 
-function requireUser(user: ServerTypes["Variables"]["user"]) {
+export function requireUser(user: ServerTypes["Variables"]["user"]) {
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
@@ -269,7 +269,7 @@ async function serializeDomain(
 	};
 }
 
-async function findDomain(organizationId: string, domainId: string) {
+export async function findDomain(organizationId: string, domainId: string) {
 	const row = await db.query.emailDomain.findFirst({
 		where: { id: { eq: domainId }, organizationId: { eq: organizationId } },
 	});
@@ -335,7 +335,13 @@ email.openapi(getEmailRoute, async (c) => {
 const deliverabilityRoute = createRoute({
 	method: "get",
 	path: "/{orgId}/email/deliverability",
-	request: { params: z.object({ orgId: z.string() }) },
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: z.object({
+			blockedOffset: z.coerce.number().int().min(0).default(0),
+			blockedLimit: z.coerce.number().int().min(1).max(100).default(10),
+		}),
+	},
 	responses: {
 		200: {
 			content: {
@@ -376,11 +382,15 @@ const deliverabilityRoute = createRoute({
 email.openapi(deliverabilityRoute, async (c) => {
 	const user = requireUser(c.get("user"));
 	const { orgId } = c.req.valid("param");
+	const { blockedOffset, blockedLimit } = c.req.valid("query");
 	await assertMember(user.id, orgId);
 
 	const [reputation, blocked] = await Promise.all([
 		getEmailReputation(orgId),
-		listBlockedAddresses(orgId),
+		listBlockedAddresses(orgId, {
+			limit: blockedLimit,
+			offset: blockedOffset,
+		}),
 	]);
 	return c.json({ reputation, blocked }, 200);
 });

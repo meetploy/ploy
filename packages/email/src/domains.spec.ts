@@ -14,6 +14,8 @@ import {
 } from "@meetploy/db";
 import { queueDomainSync } from "@meetploy/dns";
 
+import { dmarcReportAddress } from "./dmarc-reports.js";
+import { managedDmarcRecord } from "./dmarc.js";
 import { checkEmailDnsRecords } from "./dns-check.js";
 import {
 	addCustomDomain,
@@ -28,10 +30,17 @@ import {
 	syncZoneDmarc,
 } from "./domains.js";
 
+import type { DmarcPolicy } from "./dmarc.js";
+import type { EmailDomainRow } from "./domains.js";
 import type * as Dns from "@meetploy/dns";
 
-const NONE = "v=DMARC1; p=none;";
-const REJECT = "v=DMARC1; p=reject; sp=reject; adkim=r; aspf=r";
+/** The DMARC record Ploy writes for a domain, with its report address. */
+function ployDmarc(
+	policy: DmarcPolicy,
+	row: Pick<EmailDomainRow, "dmarcReportToken">,
+): string {
+	return managedDmarcRecord(policy, { rua: dmarcReportAddress(row) });
+}
 
 vi.mock("@meetploy/dns", async (importOriginal) => ({
 	...(await importOriginal<typeof Dns>()),
@@ -157,6 +166,8 @@ describe("refreshEmailDomain", () => {
 			receivingEnabled: false,
 			dmarcPolicy: EmailDmarcPolicy.AUTO,
 			dmarcSenders: null,
+			dmarcReportsEnabled: false,
+			dmarcReportToken: "",
 		});
 
 		const [check] = await checkEmailDnsRecords(dup, [dmarc]);
@@ -232,7 +243,9 @@ describe("email records on Ploy DNS", () => {
 		};
 
 		const written = await db.query.dnsRecord.findMany({ where: dmarcWhere });
-		expect(written.map((record) => record.content)).toEqual([REJECT]);
+		expect(written.map((record) => record.content)).toEqual([
+			ployDmarc("reject", row),
+		]);
 		expect(written[0].emailDomainId).toBe(row.id);
 
 		await setEmailDomainReceiving(row, true);
@@ -335,7 +348,9 @@ describe("email records on Ploy DNS", () => {
 		expect(
 			await syncZoneDmarc({ id: zoneId, domain: zoneDomain, organizationId }),
 		).toBe(true);
-		expect(await dmarc()).toEqual([{ content: REJECT, emailDomainId: row.id }]);
+		expect(await dmarc()).toEqual([
+			{ content: ployDmarc("reject", row), emailDomainId: row.id },
+		]);
 
 		await removeEmailDomain(row);
 	});
@@ -381,7 +396,7 @@ describe("email records on Ploy DNS", () => {
 	test("auto lowers DMARC to none for another sender and raises it again once it is gone", async () => {
 		const { row } = await addCustomDomain(organizationId, `auto.${zoneDomain}`);
 		expect(await dmarcAt("_dmarc.auto")).toEqual([
-			{ content: REJECT, emailDomainId: row.id },
+			{ content: ployDmarc("reject", row), emailDomainId: row.id },
 		]);
 		expect((await reload(row.id)).dmarcSenders).toEqual([]);
 
@@ -392,7 +407,7 @@ describe("email records on Ploy DNS", () => {
 		);
 		expect(await syncZoneDmarc(zone())).toBe(true);
 		expect(await dmarcAt("_dmarc.auto")).toEqual([
-			{ content: NONE, emailDomainId: row.id },
+			{ content: ployDmarc("none", row), emailDomainId: row.id },
 		]);
 		expect((await reload(row.id)).dmarcSenders).toEqual([
 			{
@@ -408,7 +423,7 @@ describe("email records on Ploy DNS", () => {
 		await db.delete(tables.dnsRecord).where(eq(tables.dnsRecord.id, mx.id));
 		expect(await syncZoneDmarc(zone())).toBe(true);
 		expect(await dmarcAt("_dmarc.auto")).toEqual([
-			{ content: REJECT, emailDomainId: row.id },
+			{ content: ployDmarc("reject", row), emailDomainId: row.id },
 		]);
 
 		await removeEmailDomain(row);
@@ -421,7 +436,7 @@ describe("email records on Ploy DNS", () => {
 			EmailDmarcPolicy.NONE,
 		);
 		expect(await dmarcAt("_dmarc.explicit")).toEqual([
-			{ content: NONE, emailDomainId: row.id },
+			{ content: ployDmarc("none", row), emailDomainId: row.id },
 		]);
 		await addZoneRecord(
 			"explicit",
@@ -436,20 +451,20 @@ describe("email records on Ploy DNS", () => {
 		);
 		expect(await dmarcAt("_dmarc.explicit")).toEqual([
 			{
-				content: "v=DMARC1; p=quarantine; sp=quarantine; adkim=r; aspf=r",
+				content: ployDmarc("quarantine", row),
 				emailDomainId: row.id,
 			},
 		]);
 
 		updated = await setEmailDomainDmarcPolicy(updated, EmailDmarcPolicy.REJECT);
 		expect(await dmarcAt("_dmarc.explicit")).toEqual([
-			{ content: REJECT, emailDomainId: row.id },
+			{ content: ployDmarc("reject", row), emailDomainId: row.id },
 		]);
 		expect(await emailDomainDmarc(updated, zone())).toMatchObject({
 			setting: EmailDmarcPolicy.REJECT,
 			policy: "reject",
 			owner: "ploy",
-			record: REJECT,
+			record: ployDmarc("reject", row),
 			recordPolicy: "reject",
 			otherSenders: [
 				{
@@ -462,7 +477,7 @@ describe("email records on Ploy DNS", () => {
 
 		updated = await setEmailDomainDmarcPolicy(updated, EmailDmarcPolicy.AUTO);
 		expect(await dmarcAt("_dmarc.explicit")).toEqual([
-			{ content: NONE, emailDomainId: row.id },
+			{ content: ployDmarc("none", row), emailDomainId: row.id },
 		]);
 
 		await removeEmailDomain(updated);
@@ -497,7 +512,7 @@ describe("email records on Ploy DNS", () => {
 		await setEmailDomainDmarcPolicy(row, EmailDmarcPolicy.AUTO);
 		const restored = await restorePloyDmarc(await reload(row.id));
 		expect(await dmarcAt("_dmarc.handback")).toEqual([
-			{ content: NONE, emailDomainId: row.id },
+			{ content: ployDmarc("none", row), emailDomainId: row.id },
 		]);
 		expect(await emailDomainDmarc(restored, zone())).toMatchObject({
 			owner: "ploy",

@@ -1,0 +1,125 @@
+---
+title: DMARC reports
+description: Collect DMARC aggregate reports for your email domains, see who sends as your domain, and know when it is safe to switch to p=reject.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# DMARC reports
+
+Mailbox providers such as Gmail and Outlook send daily DMARC aggregate reports
+to the address in your domain's `rua=` tag. Each report lists the servers that
+sent mail as your domain, how many messages each sent, and whether they passed
+SPF and DKIM aligned with your domain.
+
+Ploy collects these reports for every custom email domain and turns them into a
+summary: your DMARC pass rate, each sending source with what to fix, and a
+verdict on whether `p=reject` is safe.
+
+## Where reports go
+
+Every custom email domain gets its own report address:
+
+```text
+rua=mailto:dmarc-<token>@in.ploy.email
+```
+
+The dashboard shows the exact value under **Email → your domain → Settings →
+DMARC reports**, and so does the CLI:
+
+```bash
+ploy api email domain dmarc-reports mail.example.com --org <org-id>
+```
+
+- **Ploy DNS, with Ploy's DMARC record**: Ploy adds the `rua=` tag to the
+  `_dmarc` record it manages, e.g.
+  `v=DMARC1; p=none; rua=mailto:dmarc-<token>@in.ploy.email;`. Nothing to do.
+- **Another DNS provider, without a DMARC record**: the suggested `_dmarc`
+  record in the domain's DNS records already includes the tag.
+- **Your own DMARC record** (on Ploy DNS or another DNS provider): add the
+  `rua=` tag to your existing `_dmarc.<domain>` TXT record, keeping your other
+  tags. If you already send reports elsewhere, list both addresses separated by
+  a comma, e.g. `rua=mailto:dmarc@example.com,mailto:dmarc-<token>@in.ploy.email`.
+  The dashboard shows whether the tag is present in public DNS.
+
+`in.ploy.email` publishes the authorization record receivers check before they
+send reports to an address outside your domain
+(`<domain>._report._dmarc.in.ploy.email`), so you don't need to add anything
+for that.
+
+<Callout type="info">
+	Providers send reports once a day. The first ones arrive about a day after the
+	tag is published and mail has been sent.
+</Callout>
+
+## What the dashboard shows
+
+The **DMARC reports** section in the **Settings** of each verified custom domain
+summarizes the last 30 days:
+
+- **Messages** reported, the **DMARC pass rate**, the number of **reports**
+  and the **days covered**.
+- **Sources**: every server that sent mail as your domain, grouped by service
+  (for example Ploy Email, Google Workspace, Microsoft 365, Amazon SES,
+  SendGrid, Mailgun, Postmark or Resend) or by network when the service is not
+  recognized. For each source: messages, pass rate, the share that passed DKIM
+  and SPF aligned, and whether it passes.
+- **What to fix** for failing sources, for example:
+  - the mail is not DKIM-signed: turn on DKIM for your domain at that service;
+  - DKIM passes for the service's own domain, not yours: set up custom-domain
+    DKIM there;
+  - SPF passes for another domain: DMARC then depends on aligned DKIM.
+
+Mail that was forwarded or sent through a mailing list often fails DMARC after
+forwarding. Receivers account for it, so Ploy reports it separately and does not
+count it against the sending source.
+
+The same summary is available as JSON with `--json`, or from the API:
+`GET /orgs/{orgId}/email/domains/{domainId}/dmarc/reports?days=30` (1 to 90
+days).
+
+## When to switch to p=reject
+
+Ploy marks a domain **Ready for p=reject** when:
+
+1. reports cover at least **7 days** and at least **50 messages**, and
+2. every source with meaningful volume (at least 1% of the mail and at least 5
+   messages) passes DMARC aligned, and
+3. at least 95% of all mail passes DMARC.
+
+Until then it shows either **Collecting data** with what is still missing, or
+**Not ready for p=reject** with the sources to fix. Once the domain's record
+says `p=reject`, the section shows **p=reject is in effect**.
+
+When the domain is ready and Ploy writes its DMARC record (Ploy DNS, policy
+**Automatic** or **None**), **Switch to reject** sets the
+[DMARC policy](/email#dmarc-policy) to **Reject** in one click. You can change it back
+at any time. With your own `_dmarc` record, change its `p=` tag to `reject`
+yourself and keep the `rua=` tag.
+
+Owners and admins also get an email the first time a domain's reports show it
+is ready.
+
+If a sender found in the domain's Ploy DNS zone (see
+[other email senders](/email#dmarc-policy)) also shows up in the reports, the DMARC
+policy section marks whether its mail passes or fails.
+
+## Turning reports off
+
+Owners and admins can turn collection off with the switch in the **DMARC
+reports** section, or from the CLI:
+
+```bash
+ploy api email domain dmarc-reports mail.example.com off --org <org-id>
+```
+
+Reports that arrive while collection is off are discarded.
+
+## Retention and limits
+
+- Reports are kept for **90 days**.
+- Ploy only accepts report emails that pass SPF or DKIM, at most 200 per domain
+  per day.
+- Each report is limited to 10 MB of XML and 10,000 rows; an email can carry up
+  to 5 reports as gzip, zip or plain XML attachments.
+- Reports about other domains are ignored.

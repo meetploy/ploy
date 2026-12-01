@@ -1,6 +1,7 @@
 ---
 title: Email
-description: Send transactional email from your projects using your organization's ploy.email domain or your own domain.
+seoTitle: "Email: Send Transactional Email from Ploy"
+description: Send transactional email from your Ploy projects using your organization's ploy.email domain or your own domain, with the DNS and DMARC records each needs.
 icon: Mail
 ---
 
@@ -85,6 +86,10 @@ dashboard:
 | None                | `v=DMARC1; p=none;`, monitoring only                                                         |
 | Quarantine          | `v=DMARC1; p=quarantine; sp=quarantine; adkim=r; aspf=r`                                     |
 | Reject              | `v=DMARC1; p=reject; sp=reject; adkim=r; aspf=r`                                             |
+
+While [DMARC reports](/email/dmarc-reports) are collected (the default), each
+record also carries Ploy's report address for the domain,
+`rua=mailto:dmarc-<token>@in.ploy.email`.
 
 With **Automatic**, Ploy looks at the domain's Ploy DNS zone, including its
 subdomains, for other services that send mail as the domain:

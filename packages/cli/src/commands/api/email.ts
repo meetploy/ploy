@@ -10,6 +10,8 @@ import { exitOnApiError, requireData } from "@/lib/api-request.js";
 
 import { describeDmarcSender, dmarcOtherSendersAdvice } from "@meetploy/shared";
 
+import { registerDmarcCommands } from "./email-dmarc.js";
+
 import type { paths } from "@/lib/api/v1.js";
 
 export type EmailOverview =
@@ -223,6 +225,8 @@ export function createEmailCommand(): Command {
 		.action(async (ref: string, options: EmailRemoveDomainOptions) => {
 			await removeEmailDomain(ref, options);
 		});
+
+	registerDmarcCommands(domain);
 
 	const inbound = email
 		.command("inbound")

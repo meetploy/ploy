@@ -23,7 +23,7 @@ export interface DmarcSenderInput {
 	records: DmarcZoneRecord[];
 }
 
-interface MailService {
+export interface MailService {
 	name: string;
 	/** Hosts (and their subdomains) only the service uses. */
 	hosts: string[];
@@ -31,10 +31,11 @@ interface MailService {
 	selectors: string[];
 }
 
-const MAIL_SERVICES: MailService[] = [
+/** Services that send mail as a customer's domain, recognized by host or DKIM selector. */
+export const MAIL_SERVICES: MailService[] = [
 	{
 		name: "Google Workspace",
-		hosts: ["google.com", "googlemail.com"],
+		hosts: ["google.com", "googlemail.com", "gappssmtp.com"],
 		selectors: ["google"],
 	},
 	{

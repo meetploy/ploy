@@ -473,7 +473,7 @@ describe("db command", () => {
 			await runDb(["delete", "db001", "--org", "org123", "--yes"]);
 
 			expect(mockClient.DELETE).toHaveBeenCalledWith(
-				"/projects/org/{orgId}/db/{databaseId}",
+				"/orgs/org/{orgId}/db/{databaseId}",
 				{
 					params: { path: { orgId: "org123", databaseId: "db001" } },
 					body: { confirm: "DELETE" },

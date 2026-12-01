@@ -2,7 +2,11 @@ import { runEdgeDnsCheck } from "@/edge-tls/dns-check.js";
 import { runEdgeSweep } from "@/edge-tls/sweep.js";
 import { runEdgeCertificateSync } from "@/edge-tls/sync.js";
 
-import { processEmailDeliveryNotifications } from "@meetploy/email";
+import {
+	deleteExpiredDmarcReports,
+	processDmarcReportEmails,
+	processEmailDeliveryNotifications,
+} from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { processAuthHookDeliveries } from "@meetploy/tools";
 
@@ -75,6 +79,23 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:email-inbound:lock",
 		intervalMs: 5000,
 		execute: processEmailInboundJob,
+	},
+	{
+		name: "email-dmarc-reports",
+		lockKey: "worker:email-dmarc-reports:lock",
+		intervalMs: 30_000,
+		execute: processDmarcReportEmails,
+	},
+	{
+		name: "email-dmarc-retention",
+		lockKey: "worker:email-dmarc-retention:lock",
+		intervalMs: 60 * 60 * 1000,
+		execute: async () => {
+			const deleted = await deleteExpiredDmarcReports();
+			if (deleted.reports > 0 || deleted.messages > 0) {
+				logger.info("Deleted expired DMARC reports", deleted);
+			}
+		},
 	},
 	{
 		name: "error-alerts",
