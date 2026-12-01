@@ -6,6 +6,17 @@ import { apiAuth, redisClient, signupBlockResponse } from "./config.js";
 
 import type { BetterAuthOptions } from "better-auth";
 
+// Signups are limited to one per IP per minute in a Redis store shared by every
+// spec, so a random address can collide; clear its record before use.
+async function signupIp(subnet: number): Promise<string> {
+	const ip = `192.168.${subnet}.${Math.floor(Math.random() * 255)}`;
+	await redisClient.del(
+		`signup_rate_limit:${ip}`,
+		`signup_rate_limit_attempts:${ip}`,
+	);
+	return ip;
+}
+
 describe("API auth configuration", () => {
 	test("should inherit basic auth configuration", () => {
 		expect(apiAuth.options).toBeDefined();
@@ -158,7 +169,7 @@ describe("API auth hooks functionality", () => {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"CF-Connecting-IP": `192.168.20.${Math.floor(Math.random() * 255)}`,
+					"CF-Connecting-IP": await signupIp(20),
 				},
 				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
@@ -198,7 +209,7 @@ describe("API auth hooks functionality", () => {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"CF-Connecting-IP": `192.168.10.${Math.floor(Math.random() * 255)}`,
+					"CF-Connecting-IP": await signupIp(10),
 				},
 				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
@@ -228,7 +239,7 @@ describe("API auth hooks functionality", () => {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"CF-Connecting-IP": `192.168.11.${Math.floor(Math.random() * 255)}`,
+					"CF-Connecting-IP": await signupIp(11),
 				},
 				body: JSON.stringify({
 					name: "Test User",
@@ -327,7 +338,7 @@ describe("API auth hooks functionality", () => {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						"CF-Connecting-IP": `192.168.30.${Math.floor(Math.random() * 255)}`,
+						"CF-Connecting-IP": await signupIp(30),
 						Cookie: `ploy_org_invitation=${token}`,
 					},
 					body: JSON.stringify({
