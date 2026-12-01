@@ -2,11 +2,16 @@ import { runEdgeDnsCheck } from "@/edge-tls/dns-check.js";
 import { runEdgeSweep } from "@/edge-tls/sweep.js";
 import { runEdgeCertificateSync } from "@/edge-tls/sync.js";
 
+<<<<<<< HEAD
 import {
 	deleteExpiredDmarcReports,
 	processDmarcReportEmails,
 	processEmailDeliveryNotifications,
 } from "@meetploy/email";
+=======
+import { syncBrandedNameservers } from "@meetploy/dns";
+import { processEmailDeliveryNotifications } from "@meetploy/email";
+>>>>>>> 4a427a3a (feat(dns): branded Cloud DNS nameservers)
 import { logger } from "@meetploy/logger";
 import { processAuthHookDeliveries } from "@meetploy/tools";
 
@@ -122,6 +127,12 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:dns-delegation:lock",
 		intervalMs: 5 * 60 * 1000,
 		execute: processDnsDelegationJob,
+	},
+	{
+		name: "dns-nameservers",
+		lockKey: "worker:dns-nameservers:lock",
+		intervalMs: 15 * 60 * 1000,
+		execute: syncBrandedNameservers,
 	},
 ];
 

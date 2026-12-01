@@ -147,6 +147,13 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "dns-nameservers",
+		label: "Branded nameserver addresses",
+		description:
+			"Keeps the branded nameserver hosts pointed at the addresses of their Google Cloud DNS twins.",
+		kind: "job",
+	},
+	{
 		id: "live-log-queue",
 		label: "Live log queue",
 		description:
