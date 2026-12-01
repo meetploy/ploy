@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
 import {
 	AlertCircle,
 	AlertTriangle,
@@ -174,14 +174,20 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 					<AccessSection orgId={orgId} access={access} canManage={canManage} />
 				)}
 				<EmailOverview orgId={orgId} projectId={projectId} />
-				<EmailTabs orgId={orgId} projectId={projectId} organization />
-				{access?.status === "approved" && (
-					<SendingDomainsSection
-						orgId={orgId}
-						domains={data?.domains ?? []}
-						canManage={canManage}
-					/>
-				)}
+				<EmailTabs
+					orgId={orgId}
+					projectId={projectId}
+					organization
+					sendingDomains={
+						access?.status === "approved" && (
+							<SendingDomainsSection
+								orgId={orgId}
+								domains={data?.domains ?? []}
+								canManage={canManage}
+							/>
+						)
+					}
+				/>
 			</div>
 		</div>
 	);
@@ -521,12 +527,21 @@ function RateStat({
 	);
 }
 
+const BLOCKED_PAGE_SIZE = 10;
+
 function DeliverabilitySection({ orgId }: { orgId: string }) {
 	const api = useApi();
-	const { data, isLoading, isError, refetch } = api.useQuery(
+	const [blockedOffset, setBlockedOffset] = useState(0);
+	const { data, isLoading, isError, isPlaceholderData, refetch } = api.useQuery(
 		"get",
 		"/orgs/{orgId}/email/deliverability",
-		{ params: { path: { orgId } } },
+		{
+			params: {
+				path: { orgId },
+				query: { blockedOffset, blockedLimit: BLOCKED_PAGE_SIZE },
+			},
+		},
+		{ placeholderData: keepPreviousData },
 	);
 
 	return (
@@ -542,37 +557,33 @@ function DeliverabilitySection({ orgId }: { orgId: string }) {
 			</CardHeader>
 			<CardContent className="space-y-4">
 				{isLoading ? (
-					<div
-						role="status"
-						className="flex items-center gap-2 text-sm text-muted-foreground"
-					>
-						<Loader2 className="h-5 w-5 animate-spin" />
-						Loading deliverability…
-					</div>
+					<QueryLoading label="Loading deliverability…" />
 				) : isError || !data ? (
-					<Alert variant="destructive">
-						<AlertCircle />
-						<AlertTitle>Unable to load deliverability</AlertTitle>
-						<AlertDescription>
-							<Button
-								size="sm"
-								variant="outline"
-								onClick={() => void refetch()}
-							>
-								Try again
-							</Button>
-						</AlertDescription>
-					</Alert>
+					<QueryError
+						title="Unable to load deliverability"
+						onRetry={() => void refetch()}
+					/>
 				) : (
-					<DeliverabilityDetails data={data} />
+					<>
+						<ReputationDetails reputation={data.reputation} />
+						<BlockedAddresses
+							blocked={data.blocked}
+							offset={blockedOffset}
+							loading={isPlaceholderData}
+							onOffsetChange={setBlockedOffset}
+						/>
+					</>
 				)}
 			</CardContent>
 		</Card>
 	);
 }
 
-function DeliverabilityDetails({ data }: { data: Deliverability }) {
-	const { reputation, blocked } = data;
+function ReputationDetails({
+	reputation,
+}: {
+	reputation: Deliverability["reputation"];
+}) {
 	const measured = reputation.sent >= reputation.minSendsForBounceRate;
 	return (
 		<>
@@ -611,56 +622,65 @@ function DeliverabilityDetails({ data }: { data: Deliverability }) {
 				invented addresses in sign-up forms are the most common cause of
 				bounces.
 			</p>
-			<div className="space-y-2">
-				<h3 className="text-sm font-medium">
-					Blocked addresses ({numberFormatter.format(blocked.total)})
-				</h3>
-				{blocked.addresses.length === 0 ? (
-					<p className="text-sm text-muted-foreground">
-						No address is blocked. Addresses appear here after an email to them
-						bounces permanently or is marked as spam.
-					</p>
-				) : (
-					<div className="overflow-x-auto rounded-md border">
-						<Table>
-							<TableHeader>
-								<TableRow>
-									<TableHead>Address</TableHead>
-									<TableHead>Reason</TableHead>
-									<TableHead>Since</TableHead>
-								</TableRow>
-							</TableHeader>
-							<TableBody>
-								{blocked.addresses.map((address) => (
-									<TableRow key={`${address.email}:${address.reason}`}>
-										<TableCell className="font-mono text-sm break-all">
-											{address.email}
-											{address.detail && (
-												<p className="font-sans text-xs text-muted-foreground">
-													{address.detail}
-												</p>
-											)}
-										</TableCell>
-										<TableCell className="text-sm whitespace-nowrap">
-											{BLOCK_REASONS[address.reason]}
-										</TableCell>
-										<TableCell className="text-sm text-muted-foreground whitespace-nowrap">
-											{formatDateTime(address.createdAt)}
-										</TableCell>
-									</TableRow>
-								))}
-							</TableBody>
-						</Table>
-					</div>
-				)}
-				{blocked.total > blocked.addresses.length && (
-					<p className="text-xs text-muted-foreground">
-						Showing the {numberFormatter.format(blocked.addresses.length)} most
-						recent.
-					</p>
-				)}
-			</div>
 		</>
+	);
+}
+
+function BlockedAddresses({
+	blocked,
+	offset,
+	loading,
+	onOffsetChange,
+}: {
+	blocked: Deliverability["blocked"];
+	offset: number;
+	loading: boolean;
+	onOffsetChange: (offset: number) => void;
+}) {
+	return (
+		<div className="space-y-2">
+			<h3 className="text-sm font-medium">
+				Blocked addresses ({numberFormatter.format(blocked.total)})
+			</h3>
+			{blocked.total === 0 ? (
+				<p className="text-sm text-muted-foreground">
+					No address is blocked. Addresses appear here after an email to them
+					bounces permanently or is marked as spam.
+				</p>
+			) : (
+				<>
+					<ul
+						className={`divide-y rounded-md border text-xs ${loading ? "opacity-60" : ""}`}
+					>
+						{blocked.addresses.map((address) => (
+							<li
+								key={`${address.email}:${address.reason}`}
+								className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2"
+							>
+								<span className="min-w-0 flex-1 truncate font-mono">
+									{address.email}
+								</span>
+								<span
+									className="text-muted-foreground"
+									title={address.detail ?? undefined}
+								>
+									{BLOCK_REASONS[address.reason]} ·{" "}
+									{formatDateTime(address.createdAt)}
+								</span>
+							</li>
+						))}
+					</ul>
+					<Pager
+						offset={offset}
+						count={blocked.addresses.length}
+						total={blocked.total}
+						pageSize={BLOCKED_PAGE_SIZE}
+						disabled={loading}
+						onOffsetChange={onOffsetChange}
+					/>
+				</>
+			)}
+		</div>
 	);
 }
 
@@ -918,10 +938,12 @@ function EmailTabs({
 	orgId,
 	projectId,
 	organization = false,
+	sendingDomains,
 }: {
 	orgId: string;
 	projectId?: string;
 	organization?: boolean;
+	sendingDomains?: ReactNode;
 }) {
 	const searchParams = useSearchParams();
 	const router = useRouter();
@@ -973,9 +995,8 @@ function EmailTabs({
 			<TabsContent value="settings" className="space-y-4">
 				{tab === "settings" && (
 					<>
-						{organization ? (
-							<DeliverabilitySection orgId={orgId} />
-						) : (
+						{sendingDomains}
+						{!organization && (
 							<p className="text-sm text-muted-foreground">
 								Sending access, sending domains, bounce rates, and blocked
 								addresses are shared across your organization and managed in{" "}
@@ -989,6 +1010,7 @@ function EmailTabs({
 							</p>
 						)}
 						<RoutesCard orgId={orgId} projectId={projectId} />
+						{organization && <DeliverabilitySection orgId={orgId} />}
 					</>
 				)}
 			</TabsContent>
@@ -1341,37 +1363,68 @@ function MessagesCard({
 						</Table>
 					</div>
 				)}
-				{pageCount > 1 && (
-					<div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-						<p className="text-xs text-muted-foreground">
-							{start + 1}–{start + visible.length} of {rows.length}
-						</p>
-						<div className="flex items-center gap-2">
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={current === 0}
-								onClick={() => {
-									setPage(current - 1);
-								}}
-							>
-								Previous
-							</Button>
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={current >= pageCount - 1}
-								onClick={() => {
-									setPage(current + 1);
-								}}
-							>
-								Next
-							</Button>
-						</div>
-					</div>
-				)}
+				<Pager
+					offset={start}
+					count={visible.length}
+					total={rows.length}
+					pageSize={MESSAGES_PAGE_SIZE}
+					onOffsetChange={(offset) => {
+						setPage(offset / MESSAGES_PAGE_SIZE);
+					}}
+				/>
 			</CardContent>
 		</Card>
+	);
+}
+
+function Pager({
+	offset,
+	count,
+	total,
+	pageSize,
+	disabled = false,
+	onOffsetChange,
+}: {
+	offset: number;
+	count: number;
+	total: number;
+	pageSize: number;
+	disabled?: boolean;
+	onOffsetChange: (offset: number) => void;
+}) {
+	if (total <= pageSize) {
+		return null;
+	}
+	return (
+		<div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+			<p className="text-xs text-muted-foreground">
+				{numberFormatter.format(offset + 1)}–
+				{numberFormatter.format(offset + count)} of{" "}
+				{numberFormatter.format(total)}
+			</p>
+			<div className="flex items-center gap-2">
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={disabled || offset === 0}
+					onClick={() => {
+						onOffsetChange(Math.max(0, offset - pageSize));
+					}}
+				>
+					Previous
+				</Button>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={disabled || offset + pageSize >= total}
+					onClick={() => {
+						onOffsetChange(offset + pageSize);
+					}}
+				>
+					Next
+				</Button>
+			</div>
+		</div>
 	);
 }
 

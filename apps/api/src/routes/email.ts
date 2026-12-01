@@ -335,7 +335,13 @@ email.openapi(getEmailRoute, async (c) => {
 const deliverabilityRoute = createRoute({
 	method: "get",
 	path: "/{orgId}/email/deliverability",
-	request: { params: z.object({ orgId: z.string() }) },
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: z.object({
+			blockedOffset: z.coerce.number().int().min(0).default(0),
+			blockedLimit: z.coerce.number().int().min(1).max(100).default(10),
+		}),
+	},
 	responses: {
 		200: {
 			content: {
@@ -376,11 +382,15 @@ const deliverabilityRoute = createRoute({
 email.openapi(deliverabilityRoute, async (c) => {
 	const user = requireUser(c.get("user"));
 	const { orgId } = c.req.valid("param");
+	const { blockedOffset, blockedLimit } = c.req.valid("query");
 	await assertMember(user.id, orgId);
 
 	const [reputation, blocked] = await Promise.all([
 		getEmailReputation(orgId),
-		listBlockedAddresses(orgId),
+		listBlockedAddresses(orgId, {
+			limit: blockedLimit,
+			offset: blockedOffset,
+		}),
 	]);
 	return c.json({ reputation, blocked }, 200);
 });

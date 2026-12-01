@@ -474,6 +474,15 @@ describe("email access", () => {
 			});
 			expect(JSON.stringify(body)).not.toContain(foreign);
 
+			const nextPage = await call(
+				viewerId,
+				"GET",
+				`/orgs/${organizationId}/email/deliverability?blockedOffset=1&blockedLimit=10`,
+			);
+			expect(await nextPage.json()).toMatchObject({
+				blocked: { total: 1, addresses: [] },
+			});
+
 			const outsider = await call(
 				platformAdminId,
 				"GET",
