@@ -172,3 +172,15 @@ export async function checkIpAbuse(
 
 	return report;
 }
+
+/** Whether AbuseIPDB scores the client IP as abusive. Never throws. */
+export async function isAbusiveIp(
+	ip: string | null | undefined,
+): Promise<boolean> {
+	const report = await checkIpAbuse(ip);
+	if (!isAbusiveReport(report)) {
+		return false;
+	}
+	logger.warn("Abusive client IP", { ip, abuse: describeAbuseReport(report) });
+	return true;
+}

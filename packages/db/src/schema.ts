@@ -2497,6 +2497,10 @@ export const projectAuthBinding = snakeCase.table(
 		allowPlusAddresses: boolean().notNull().default(false),
 		// Refuse sign-ups from the platform's blocked registration domains.
 		blockDisposableEmails: boolean().notNull().default(true),
+		// Refuse sign-ups from client IPs AbuseIPDB scores as abusive.
+		blockAbusiveIps: boolean().notNull().default(true),
+		// The project's own blocked sign-up domains, subdomains included.
+		blockedEmailDomains: text().array().notNull().default([]),
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
 		magicLinkEnabled: boolean().notNull().default(false),

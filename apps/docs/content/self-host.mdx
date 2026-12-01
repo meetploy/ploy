@@ -299,6 +299,10 @@ The handler streams [File Storage](/workers/file-storage) objects to the S3-comp
 
 A separate files origin keeps user uploads off your apps' domains. Exclude signed URL paths from any caching proxy that adds `Cache-Control` by file extension.
 
+## Sign-up screening
+
+[Sign-up screening](/auth#sign-up-screening) for dashboard and project sign-ups checks client IP addresses against [AbuseIPDB](https://www.abuseipdb.com) when `ABUSE_IPDB_API_KEY` is set on the API and the internal auth service. Without it, the IP check is skipped. `ABUSE_IPDB_SCORE_THRESHOLD` (default `50`) sets the confidence score that counts as abusive.
+
 ## Auth hook connectivity
 
 [Auth lifecycle hooks](/auth/hooks) require the internal auth service to call the handler. Set `HANDLER_URL` on that service to the handler's trusted internal listener, for example `http://handler:8081` in split Compose. Permit **internal-service → handler TCP 8081** in network policies and service routing; a policy allowing only API, broker, or worker callers is insufficient. Keep this listener private and inaccessible to customer workers. Do not substitute the public listener on port `8080`: public ingress strips the trusted invocation headers.

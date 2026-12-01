@@ -12,6 +12,8 @@ export const AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS = {
 	/** Longest domain name DNS allows. */
 	length: 253,
 	count: 10_000,
+	/** Domains one project may block on top of the platform's list. */
+	projectCount: 1_000,
 } as const;
 
 /**
@@ -131,6 +133,27 @@ export function sanitizeBlockedEmailDomains(
 }
 
 /**
+ * Domains typed or pasted into a list, split on commas, semicolons and
+ * whitespace, normalized and deduplicated, with an error for each invalid one.
+ */
+export function parseBlockedEmailDomainInput(value: string): {
+	domains: string[];
+	errors: string[];
+} {
+	const domains = new Set<string>();
+	const errors: string[] = [];
+	for (const entry of value.split(/[\s,;]+/).filter(Boolean)) {
+		const result = normalizeBlockedEmailDomain(entry);
+		if (result.ok) {
+			domains.add(result.domain);
+		} else {
+			errors.push(result.error);
+		}
+	}
+	return { domains: [...domains], errors };
+}
+
+/**
  * The blocked domains stored as a JSON array, or null when the value is
  * missing or unreadable so callers can fall back to the defaults.
  */
@@ -161,6 +184,11 @@ function splitEmail(email: string): { local: string; domain: string } | null {
 			.toLowerCase()
 			.replace(/\.$/, ""),
 	};
+}
+
+/** The address's domain, lowercased and without a trailing dot. */
+export function emailAddressDomain(email: string): string | null {
+	return splitEmail(email)?.domain ?? null;
 }
 
 /** Whether the address uses sub-addressing, e.g. `name+tag@example.com`. */
@@ -206,6 +234,10 @@ export const SIGNUP_EMAIL_RESTRICTION_MESSAGES: Record<
 	email_domain_blocked:
 		"Sign-ups from this email provider aren't allowed. Use a different email address.",
 };
+
+/** Refusal of a sign-up from a client IP with an abusive reputation. */
+export const SIGNUP_IP_BLOCKED_MESSAGE =
+	"We couldn't create an account from this network. Try a different connection, or contact support if this keeps happening.";
 
 /**
  * Why a new account may not register with this address, or null when it may.

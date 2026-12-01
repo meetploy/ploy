@@ -43,7 +43,6 @@
 		"ai": "6.0.49",
 		"bcrypt-ts": "7.0.0",
 		"better-auth": "catalog:",
-		"disposable-email-domains-js": "1.20.0",
 		"dotenv": "16.5.0",
 		"drizzle-orm": "1.0.0-rc.4",
 		"drizzle-zod": "0.7.1",

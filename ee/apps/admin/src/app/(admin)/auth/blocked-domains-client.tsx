@@ -5,7 +5,10 @@ import { toast } from "sonner";
 
 import { useApi } from "@/lib/fetch-client";
 
-import { normalizeBlockedEmailDomain } from "@meetploy/shared";
+import {
+	normalizeBlockedEmailDomain,
+	parseBlockedEmailDomainInput,
+} from "@meetploy/shared";
 import {
 	Button,
 	Dialog,
@@ -27,24 +30,6 @@ import {
 } from "@meetploy/storybook";
 
 const numberFormatter = new Intl.NumberFormat("en-US");
-
-/** Domains typed or pasted into the add box, split on commas and whitespace. */
-function parseDomainInput(value: string): {
-	domains: string[];
-	errors: string[];
-} {
-	const domains = new Set<string>();
-	const errors: string[] = [];
-	for (const entry of value.split(/[\s,;]+/).filter(Boolean)) {
-		const result = normalizeBlockedEmailDomain(entry);
-		if (result.ok) {
-			domains.add(result.domain);
-		} else {
-			errors.push(result.error);
-		}
-	}
-	return { domains: Array.from(domains), errors };
-}
 
 export function BlockedDomainsClient() {
 	const api = useApi();
@@ -70,7 +55,7 @@ export function BlockedDomainsClient() {
 		},
 	});
 
-	const parsed = parseDomainInput(input);
+	const parsed = parseBlockedEmailDomainInput(input);
 	const blocked = useMemo(() => new Set(data?.domains ?? []), [data]);
 	const newDomains = parsed.domains.filter((domain) => !blocked.has(domain));
 	const query = search.trim().toLowerCase();

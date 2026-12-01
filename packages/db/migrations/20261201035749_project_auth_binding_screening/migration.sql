@@ -1,0 +1,2 @@
+ALTER TABLE "project_auth_binding" ADD COLUMN "block_abusive_ips" boolean DEFAULT true NOT NULL;--> statement-breakpoint
+ALTER TABLE "project_auth_binding" ADD COLUMN "blocked_email_domains" text[] DEFAULT '{}'::text[] NOT NULL;

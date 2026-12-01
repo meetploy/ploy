@@ -65,6 +65,9 @@ services:
       - PIERRE_GITHUB_SYNC_ENABLED=${PIERRE_GITHUB_SYNC_ENABLED:-false}
       - CODE_STORAGE_ENABLED=${CODE_STORAGE_ENABLED:-false}
 
+      # Sign-up IP reputation checks (optional)
+      - ABUSE_IPDB_API_KEY=${ABUSE_IPDB_API_KEY:-}
+
       # Analytics (optional)
       - POSTHOG_KEY=${POSTHOG_KEY:-}
       - POSTHOG_HOST=${POSTHOG_HOST:-}

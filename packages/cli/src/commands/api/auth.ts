@@ -5,11 +5,13 @@
 
 import { readFile } from "node:fs/promises";
 
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 
 import { getApiClient } from "@/lib/api-client.js";
 import { exitOnApiError, requireData } from "@/lib/api-request.js";
 import { parseIntStrict, parseMaxLifetime } from "@/lib/cli.js";
+
+import { parseBlockedEmailDomainInput } from "@meetploy/shared";
 
 import { resolveEmailDomain } from "./email.js";
 
@@ -59,6 +61,8 @@ export interface AuthUpdateOptions {
 	requireName?: boolean;
 	allowPlusAddresses?: boolean;
 	blockDisposableEmails?: boolean;
+	blockAbusiveIps?: boolean;
+	blockedEmailDomains?: string[];
 	password?: boolean;
 	passkey?: boolean;
 	magicLink?: boolean;
@@ -89,6 +93,18 @@ export interface AuthEmailPreviewOptions {
 
 const NATIVE_PROVIDERS = ["google", "apple"] as const;
 type NativeProvider = (typeof NATIVE_PROVIDERS)[number];
+
+/** A comma-separated domain list; `none` clears it. */
+export function parseBlockedEmailDomainsOption(value: string): string[] {
+	if (value.trim() === "none") {
+		return [];
+	}
+	const { domains, errors } = parseBlockedEmailDomainInput(value);
+	if (errors.length > 0) {
+		throw new InvalidArgumentError(errors.join("; "));
+	}
+	return domains;
+}
 
 /** Collects a repeatable option; `none` clears the list. */
 function collectClientId(value: string, previous?: string[]): string[] {
@@ -140,6 +156,19 @@ export function createAuthCommand(): Command {
 		.option(
 			"--no-block-disposable-emails",
 			"Accept sign-ups from disposable and forwarding email domains",
+		)
+		.option(
+			"--block-abusive-ips",
+			"Refuse sign-ups from IP addresses with an abusive reputation",
+		)
+		.option(
+			"--no-block-abusive-ips",
+			"Accept sign-ups whatever the IP address's reputation",
+		)
+		.option(
+			"--blocked-email-domains <domains>",
+			"Comma-separated domains to refuse sign-ups from, subdomains included; replaces the list ('none' clears it)",
+			parseBlockedEmailDomainsOption,
 		)
 		.option("--password", "Enable email and password sign-in")
 		.option("--no-password", "Disable email and password sign-in")
@@ -228,6 +257,7 @@ export function createAuthCommand(): Command {
 				"",
 				"Examples:",
 				"  ploy api auth update my-app --org org123 --no-allow-signups",
+				"  ploy api auth update my-app --org org123 --blocked-email-domains a.com,b.com",
 				"  ploy api auth update my-app --org org123 --email-domain mail.example.com \\",
 				"    --email-from-local-part noreply --email-from-name 'Acme'",
 				"  ploy api auth update my-app --org org123 --magic-link --require-email-verification",
@@ -358,6 +388,12 @@ function printBinding(binding: AuthBinding): void {
 	);
 	console.log(
 		`  Disposable emails:    ${binding.blockDisposableEmails ? "refused at sign-up" : "allowed"}`,
+	);
+	console.log(
+		`  Abusive IPs:          ${binding.blockAbusiveIps ? "refused at sign-up" : "allowed"}`,
+	);
+	console.log(
+		`  Blocked domains:      ${binding.blockedEmailDomains.length > 0 ? binding.blockedEmailDomains.join(", ") : "none"}`,
 	);
 	console.log(`  Sign-in methods:      ${signInMethods(binding)}`);
 	console.log(
@@ -564,6 +600,8 @@ export async function buildAuthBindingUpdate(
 		requireName: options.requireName,
 		allowPlusAddresses: options.allowPlusAddresses,
 		blockDisposableEmails: options.blockDisposableEmails,
+		blockAbusiveIps: options.blockAbusiveIps,
+		blockedEmailDomains: options.blockedEmailDomains,
 		passwordEnabled: options.password,
 		passkeyEnabled: options.passkey,
 		magicLinkEnabled: options.magicLink,
