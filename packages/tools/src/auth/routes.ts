@@ -15,6 +15,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
 import {
 	emailAddressDomain,
+	isAllowedSignupEmail,
 	parseAuthScopes,
 	SIGNUP_EMAIL_RESTRICTION_MESSAGES,
 	SIGNUP_IP_BLOCKED_MESSAGE,
@@ -602,6 +603,126 @@ async function approveSignUp(
 	return decision?.metadata === undefined ? input.metadata : decision.metadata;
 }
 
+/** A project's auth user as the dashboard lists it. */
+export interface AdminAuthUser {
+	id: string;
+	email: string;
+	emailVerified: boolean;
+	createdAt: string;
+	/** An admin vouched for the account, so sign-up screening skips it. */
+	screeningExempt: boolean;
+	signInMethods: string[];
+}
+
+/**
+ * A page of a project's auth users, newest first, optionally only those whose
+ * email contains `search`.
+ */
+export async function listAuthUsersForAdmin(
+	rt: AuthRuntime,
+	input: { search?: string; limit: number; offset: number },
+): Promise<{ users: AdminAuthUser[]; hasMore: boolean }> {
+	await ensureSchema(rt);
+	const { users, identities, passkeys } = rt.tables;
+	const search = input.search?.trim().toLowerCase();
+	const rows = await rt.store.query<{
+		id: string;
+		email: string;
+		email_verified: number;
+		created_at: string;
+		screening_exempt: number | null;
+		has_password: number;
+		providers: string | null;
+		has_passkey: number;
+	}>(
+		`SELECT u.id, u.email, u.email_verified, u.created_at, u.screening_exempt,
+		  u.password_hash != '' AS has_password,
+		  (SELECT group_concat(provider) FROM (SELECT DISTINCT provider FROM ${identities} WHERE user_id = u.id ORDER BY provider)) AS providers,
+		  EXISTS (SELECT 1 FROM ${passkeys} WHERE user_id = u.id) AS has_passkey
+		 FROM ${users} u
+		 ${search ? "WHERE u.email LIKE ? ESCAPE '\\'" : ""}
+		 ORDER BY datetime(u.created_at) DESC, u.created_at DESC, u.id DESC
+		 LIMIT ? OFFSET ?`,
+		[
+			...(search ? [`%${search.replace(/[\\%_]/g, "\\$&")}%`] : []),
+			input.limit + 1,
+			input.offset,
+		],
+	);
+	return {
+		users: rows.slice(0, input.limit).map((row) => ({
+			id: row.id,
+			email: row.email,
+			emailVerified: row.email_verified === 1,
+			createdAt: row.created_at,
+			screeningExempt: row.screening_exempt === 1,
+			signInMethods: [
+				...(row.has_password ? ["password"] : []),
+				...(row.has_passkey ? ["passkey"] : []),
+				...(row.providers ? row.providers.split(",") : []),
+			],
+		})),
+		hasMore: rows.length > input.limit,
+	};
+}
+
+/**
+ * Email an unverified user the project's verification link, under the usual
+ * email rate limits, and exempt the account from sign-up screening so the
+ * link works from any network. A failed send rejects.
+ */
+export async function sendVerificationEmailAsAdmin(
+	rt: AuthRuntime,
+	userId: string,
+): Promise<"sent" | "already_verified" | "not_found" | "email_unavailable"> {
+	await ensureSchema(rt);
+	const user = await findUserById(rt, userId);
+	if (!user) {
+		return "not_found";
+	}
+	if (user.email_verified === 1) {
+		return "already_verified";
+	}
+	const message = verificationEmail(rt, user, undefined);
+	if (!message || !rt.email) {
+		return "email_unavailable";
+	}
+	await rateLimitEmailRequest(rt, user.email);
+	await rt.store.execute(
+		`UPDATE ${rt.tables.users} SET screening_exempt = 1, updated_at = ? WHERE id = ?`,
+		[now(), user.id],
+	);
+	await rt.email.send(message);
+	return "sent";
+}
+
+/**
+ * Mark a user's email verified without an email, as following the
+ * verification link would, and announce it.
+ */
+export async function markEmailVerifiedAsAdmin(
+	rt: AuthRuntime,
+	userId: string,
+): Promise<"verified" | "already_verified" | "not_found"> {
+	await ensureSchema(rt);
+	const user = await findUserById(rt, userId);
+	if (!user) {
+		return "not_found";
+	}
+	if (user.email_verified === 1) {
+		return "already_verified";
+	}
+	await rt.store.execute(
+		`UPDATE ${rt.tables.users} SET email_verified = 1, screening_exempt = 1, updated_at = ? WHERE id = ?`,
+		[now(), user.id],
+	);
+	const verified = await findUserById(rt, user.id);
+	if (verified) {
+		notify(rt, "afterEmailVerified", { user: toPublicUser(verified) });
+	}
+	return "verified";
+}
+
 /**
  * Create an account approved by `beforeSignUp` (run here unless the caller
  * already did) and announce it.
@@ -1075,13 +1196,14 @@ async function deliver(
 	}
 }
 
-async function sendVerificationEmail(
+/** The verification email for a user, or null without an email sender. */
+function verificationEmail(
 	rt: AuthRuntime,
 	user: StoredUser,
 	redirect: string | undefined,
-): Promise<void> {
+): AuthEmailMessage | null {
 	if (!rt.email || !rt.authBaseUrl) {
-		return;
+		return null;
 	}
 	const url = new URL(`${rt.authBaseUrl}/email/verify`);
 	url.searchParams.set(
@@ -1089,16 +1211,23 @@ async function sendVerificationEmail(
 		createEmailVerificationToken(user.id, user.email, rt.secret),
 	);
 	url.searchParams.set("redirect", resolveRedirect(rt, redirect));
-	await deliver(
-		rt,
-		verifyEmailMessage({
-			appName: rt.rpName,
-			to: user.email,
-			url: url.toString(),
-			template: rt.settings.emailTemplates?.verify_email,
-		}),
-		"verify_email",
-	);
+	return verifyEmailMessage({
+		appName: rt.rpName,
+		to: user.email,
+		url: url.toString(),
+		template: rt.settings.emailTemplates?.verify_email,
+	});
+}
+
+async function sendVerificationEmail(
+	rt: AuthRuntime,
+	user: StoredUser,
+	redirect: string | undefined,
+): Promise<void> {
+	const message = verificationEmail(rt, user, redirect);
+	if (message) {
+		await deliver(rt, message, "verify_email");
+	}
 }
 
 async function sendPasswordResetEmail(
@@ -1450,6 +1579,9 @@ async function assertSignupAllowed(
 	rt: AuthRuntime,
 	email: string,
 ): Promise<void> {
+	if (isAllowedSignupEmail(email, rt.settings.allowedSignupEmails)) {
+		return;
+	}
 	const blockDisposableEmails = rt.settings.blockDisposableEmails === true;
 	const platformDomains =
 		blockDisposableEmails && rt.blockedEmailDomains
@@ -1486,6 +1618,14 @@ async function assertSignupAllowed(
 	if (await isClientIpBlocked(rt)) {
 		throw new AuthHttpError(403, SIGNUP_IP_BLOCKED_MESSAGE, "ip_blocked");
 	}
+}
+
+/** Whether an admin vouched for the account or allowed its address. */
+function isScreeningExempt(rt: AuthRuntime, user: StoredUser): boolean {
+	return (
+		user.screening_exempt === 1 ||
+		isAllowedSignupEmail(user.email, rt.settings.allowedSignupEmails)
+	);
 }
 
 /** Whether the project refuses the request's client IP as abusive. */
@@ -2435,7 +2575,11 @@ export function createAuthRoutes(
 				return c.redirect(withError(target, "invalid_token"), 302);
 			}
 			const firstUse = user.email_verified !== 1;
-			if (firstUse && (await isClientIpBlocked(rt))) {
+			if (
+				firstUse &&
+				!isScreeningExempt(rt, user) &&
+				(await isClientIpBlocked(rt))
+			) {
 				return c.redirect(withError(target, "ip_blocked"), 302);
 			}
 			if (firstUse) {

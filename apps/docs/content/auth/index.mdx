@@ -123,7 +123,23 @@ ploy api auth update my-app --org <org-id> --blocked-email-domains competitor.co
 ploy api auth update my-app --org <org-id> --blocked-email-domains none
 ```
 
-`--blocked-email-domains` replaces the whole list; `none` clears it. The flags `--allow-plus-addresses` and `--block-disposable-emails` (and their `--no-` forms) control the other two checks. Through the API, `PATCH /orgs/{id}/auth-bindings/{authBindingId}` accepts `allowPlusAddresses`, `blockDisposableEmails`, `blockAbusiveIps`, and `blockedEmailDomains` (an array of up to 1,000 domains).
+`--blocked-email-domains` replaces the whole list; `none` clears it. The flags `--allow-plus-addresses` and `--block-disposable-emails` (and their `--no-` forms) control the other two checks. Through the API, `PATCH /orgs/{id}/auth-bindings/{authBindingId}` accepts `allowPlusAddresses`, `blockDisposableEmails`, `blockAbusiveIps`, `blockedEmailDomains` (an array of up to 1,000 domains), and `allowedSignupEmails` (below).
+
+### Let a refused user in
+
+When screening refused someone you want to let in, add them to **Allowed sign-up emails** under **Auth → Settings → Sign-ups and sessions**. Each entry is an exact address, such as `jane@example.com`, or a whole domain written as `@example.com` (that domain only, not its subdomains). Listed addresses skip every check in the table above, and the IP check when they verify their email. The user then signs up again with any method.
+
+```bash
+ploy api auth update my-app --org <org-id> --allowed-signup-emails jane@example.com,@partner.example
+ploy api auth update my-app --org <org-id> --allowed-signup-emails none
+```
+
+`--allowed-signup-emails` replaces the whole list (up to 1,000 entries); `none` clears it.
+
+When the account already exists but its owner cannot verify the address, for example because the verification link was refused on their network, open **Auth** in the dashboard. The **Users** panel lists the project's users, newest first, and organization owners and admins can act on unverified ones:
+
+- **Resend verification** emails the project's usual verification link, with your templates and sender, and exempts the account from screening, so the link works from any network. It needs email enabled for the organization and is limited like any other verification email.
+- **Mark verified** verifies the address without sending an email. With [auth hooks](/auth/hooks) on, `afterEmailVerified` runs as if the user had followed the link.
 
 ## Endpoints
 

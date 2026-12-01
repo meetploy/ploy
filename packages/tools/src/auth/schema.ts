@@ -29,6 +29,12 @@ const IDENTITY_TOKEN_COLUMNS = [
 ];
 
 /**
+ * `screening_exempt` is 1 once an admin vouched for the account, e.g. by
+ * resending its verification email: sign-up screening no longer refuses it.
+ */
+const USER_COLUMNS = ["screening_exempt INTEGER NOT NULL DEFAULT 0"];
+
+/**
  * `transport` is `cookie` for browser sessions and `token` for native
  * sessions, which renew through a rotating refresh token instead of sliding.
  */
@@ -48,6 +54,7 @@ export async function migrateAuthSchema(
 	tables: AuthTables = PLOY_AUTH_TABLES,
 ): Promise<void> {
 	await runner.exec(authSchemaSql(tables));
+	await addMissingColumns(runner, tables.users, USER_COLUMNS);
 	await addMissingColumns(runner, tables.identities, IDENTITY_TOKEN_COLUMNS);
 	await addMissingColumns(runner, tables.sessions, SESSION_COLUMNS);
 }
@@ -94,7 +101,8 @@ CREATE TABLE IF NOT EXISTS ${users} (
   password_hash TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  metadata TEXT
+  metadata TEXT,
+  ${USER_COLUMNS.join(",\n  ")}
 );
 
 CREATE TABLE IF NOT EXISTS ${sessions} (

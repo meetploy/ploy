@@ -57,6 +57,10 @@
 			"types": "./dist/dns-import/index.d.ts",
 			"import": "./dist/dns-import/index.js"
 		},
+		"./auth-email-sender": {
+			"types": "./dist/auth-email-sender.d.ts",
+			"import": "./dist/auth-email-sender.js"
+		},
 		"./signup-screening": {
 			"types": "./dist/signup-screening/index.d.ts",
 			"import": "./dist/signup-screening/index.js"
@@ -76,6 +80,7 @@
 	"dependencies": {
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/email": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",

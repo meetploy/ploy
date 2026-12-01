@@ -2404,6 +2404,9 @@ importers:
       '@meetploy/db':
         specifier: workspace:*
         version: link:../db
+      '@meetploy/email':
+        specifier: workspace:*
+        version: link:../email
       '@meetploy/instrumentation':
         specifier: workspace:*
         version: link:../instrumentation

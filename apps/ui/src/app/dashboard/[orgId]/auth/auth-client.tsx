@@ -24,6 +24,8 @@ import {
 	canManageOrganization,
 	isValidAuthScope,
 	parseAuthScopes,
+	AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS,
+	parseAllowedSignupEmailInput,
 	parseBlockedEmailDomainInput,
 } from "@meetploy/shared";
 import {
@@ -56,6 +58,7 @@ import {
 	SessionSettings,
 } from "./session-settings";
 import { SettingRow } from "./setting-row";
+import { UsersPanel } from "./users-panel";
 
 import type { paths } from "@/lib/api/v1";
 
@@ -758,6 +761,19 @@ function AuthSettingsPanel({
 	const blockedDomainsChanged =
 		savedBlockedDomains.join(",") !==
 		[...authBinding.blockedEmailDomains].sort().join(",");
+	const [allowedEmailsDraft, setAllowedEmailsDraft] = useState(() =>
+		authBinding.allowedSignupEmails.join("\n"),
+	);
+	const allowedEmails = parseAllowedSignupEmailInput(allowedEmailsDraft);
+	const allowedEmailsError =
+		allowedEmails.errors[0] ??
+		(allowedEmails.entries.length > AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS.count
+			? `Allow at most ${AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS.count} entries.`
+			: null);
+	const savedAllowedEmails = [...allowedEmails.entries].sort();
+	const allowedEmailsChanged =
+		savedAllowedEmails.join(",") !==
+		[...authBinding.allowedSignupEmails].sort().join(",");
 	const [previewsEnabled, setPreviewsEnabled] = useState(
 		authBinding.previewsEnabled,
 	);
@@ -800,6 +816,7 @@ function AuthSettingsPanel({
 		blockDisposableEmails !== authBinding.blockDisposableEmails ||
 		blockAbusiveIps !== authBinding.blockAbusiveIps ||
 		blockedDomainsChanged ||
+		allowedEmailsChanged ||
 		previewsEnabled !== authBinding.previewsEnabled ||
 		hooksEnabled !== authBinding.hooksEnabled ||
 		sessionChanged ||
@@ -857,6 +874,9 @@ function AuthSettingsPanel({
 				blockAbusiveIps,
 				...(blockedDomainsChanged
 					? { blockedEmailDomains: savedBlockedDomains }
+					: {}),
+				...(allowedEmailsChanged
+					? { allowedSignupEmails: savedAllowedEmails }
 					: {}),
 				previewsEnabled,
 				hooksEnabled,
@@ -1040,6 +1060,33 @@ function AuthSettingsPanel({
 							</p>
 						)}
 					</div>
+					<div className="space-y-2">
+						<Label htmlFor="auth-allowed-signup-emails">
+							Allowed sign-up emails
+						</Label>
+						<Textarea
+							id="auth-allowed-signup-emails"
+							value={allowedEmailsDraft}
+							rows={3}
+							className="font-mono text-xs"
+							placeholder={"jane@example.com\n@partner.example"}
+							aria-invalid={Boolean(allowedEmailsError)}
+							disabled={disabled}
+							onChange={(e) => {
+								setAllowedEmailsDraft(e.target.value);
+							}}
+						/>
+						{allowedEmailsError ? (
+							<p className="text-xs text-destructive">{allowedEmailsError}</p>
+						) : (
+							<p className="text-xs text-muted-foreground">
+								These addresses, and every address of an @domain entry, skip all
+								of the checks above, including the network check when they
+								verify their email. Use it to let in someone whose sign-up was
+								refused; they can then sign up again.
+							</p>
+						)}
+					</div>
 					<SettingRow
 						title="Enable on previews"
 						description="Previews use production users, sessions and database. Only trusted repository branches may deploy. Changes to preview database bindings apply after redeployment."
@@ -1103,7 +1150,8 @@ function AuthSettingsPanel({
 						!hasSignInMethod ||
 						!emailValid ||
 						!scopesValid ||
-						Boolean(blockedDomainsError)
+						Boolean(blockedDomainsError) ||
+						Boolean(allowedEmailsError)
 					}
 				>
 					{isUpdating ? "Saving..." : "Save settings"}
@@ -1443,6 +1491,12 @@ export function OrganizationAuthClient({
 								</span>
 							</Button>
 						</section>
+						<UsersPanel
+							key={currentAuthBinding.id}
+							orgId={orgId}
+							authBindingId={currentAuthBinding.id}
+							canManage={canManage}
+						/>
 						<AuthSettingsPanel
 							key={`${currentAuthBinding.id}:${currentAuthBinding.updatedAt}`}
 							orgId={orgId}

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { activatedAtForNewOrganization } from "@/lib/billing.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
+import { organizationAuthUsers } from "@/routes/organization-auth-users.js";
 import {
 	buildProjectUrls,
 	projectUrlsSchema,
@@ -28,6 +29,7 @@ import {
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import {
+	AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS,
 	AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS,
 	AUTH_EMAIL_KINDS,
 	AUTH_EMAIL_TEMPLATE_LIMITS,
@@ -39,6 +41,7 @@ import {
 	isDevAiSandboxProject,
 	isValidAuthScope,
 	normalizeAuthEmailTemplates,
+	normalizeAllowedSignupEmail,
 	normalizeBlockedEmailDomain,
 	authSessionUpdateAge,
 	supportsCustomAuthScopes,
@@ -2410,6 +2413,11 @@ const authBindingSchema = z.object({
 		.describe(
 			"The project's own blocked sign-up domains; their subdomains are refused too. Existing accounts can always sign in.",
 		),
+	allowedSignupEmails: z
+		.array(z.string())
+		.describe(
+			"Addresses (jane@example.com) and whole domains (@example.com) that skip every sign-up screening check, including the IP check when they verify their email.",
+		),
 	/** Previews share production users, sessions and database. */
 	previewsEnabled: z.boolean(),
 	passwordEnabled: z.boolean(),
@@ -2486,6 +2494,7 @@ function serializeAuthBinding(
 		blockDisposableEmails: binding.blockDisposableEmails,
 		blockAbusiveIps: binding.blockAbusiveIps,
 		blockedEmailDomains: binding.blockedEmailDomains,
+		allowedSignupEmails: binding.allowedSignupEmails,
 		previewsEnabled: binding.previewsEnabled,
 		passwordEnabled: binding.passwordEnabled,
 		passkeyEnabled: binding.passkeyEnabled,
@@ -2694,6 +2703,13 @@ const updateAuthBindingSettingsSchema = z.object({
 		.max(AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS.projectCount)
 		.describe(
 			'Replaces the project\'s blocked sign-up domains, e.g. ["example.com"]; their subdomains are refused too. [] clears the list.',
+		)
+		.optional(),
+	allowedSignupEmails: z
+		.array(z.string().max(AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS.length + 2))
+		.max(AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS.count)
+		.describe(
+			'Replaces the addresses and @domains that skip sign-up screening, e.g. ["jane@example.com", "@corp.example"]. [] clears the list.',
 		)
 		.optional(),
 	previewsEnabled: z.boolean().optional(),
@@ -3026,6 +3042,17 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		}
 		settings.blockedEmailDomains = [...domains].sort();
 	}
+	if (settings.allowedSignupEmails !== undefined) {
+		const entries = new Set<string>();
+		for (const value of settings.allowedSignupEmails) {
+			const result = normalizeAllowedSignupEmail(value);
+			if (!result.ok) {
+				throw new HTTPException(400, { message: result.error });
+			}
+			entries.add(result.entry);
+		}
+		settings.allowedSignupEmails = [...entries].sort();
+	}
 	if (settings.cookieDomain !== undefined) {
 		settings.cookieDomain = settings.cookieDomain
 			? normalizeCookieDomain(settings.cookieDomain)
@@ -3209,6 +3236,7 @@ organization.openapi(previewOrganizationAuthEmail, async (c) => {
 });
 
 organization.route("/", organizationAuthImport);
+organization.route("/", organizationAuthUsers);
 organization.route("/", organizationAuthProviderImport);
 
 export default organization;
