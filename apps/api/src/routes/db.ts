@@ -2291,9 +2291,14 @@ dbRoutes.openapi(resetOrgDatabaseRoute, async (c) => {
 	return c.json({ success: true, droppedTables }, 200);
 });
 
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 // Projects that still bind a database through ploy.yaml (`db` or `auth`).
 // Soft-deleted projects are skipped: the builder purges them and their bindings.
-async function findActiveDatabaseBindings(databaseId: string): Promise<
+async function findActiveDatabaseBindings(
+	tx: DbTransaction,
+	databaseId: string,
+): Promise<
 	{
 		projectId: string;
 		projectName: string;
@@ -2301,16 +2306,14 @@ async function findActiveDatabaseBindings(databaseId: string): Promise<
 		kind: "db" | "auth";
 	}[]
 > {
-	const [databaseBindings, authBindings] = await Promise.all([
-		db.query.projectDatabaseBinding.findMany({
-			where: { databaseId },
-			with: { project: true },
-		}),
-		db.query.projectAuthBinding.findMany({
-			where: { databaseId },
-			with: { project: true },
-		}),
-	]);
+	const databaseBindings = await tx.query.projectDatabaseBinding.findMany({
+		where: { databaseId },
+		with: { project: true },
+	});
+	const authBindings = await tx.query.projectAuthBinding.findMany({
+		where: { databaseId },
+		with: { project: true },
+	});
 
 	return [
 		...databaseBindings.map((binding) => ({ binding, kind: "db" as const })),
@@ -2412,23 +2415,41 @@ dbRoutes.openapi(deleteOrgDatabaseRoute, async (c) => {
 		});
 	}
 
-	const bindings = await findActiveDatabaseBindings(databaseId);
-	if (bindings.length > 0) {
-		const usedBy = bindings
-			.map(
-				(binding) =>
-					`${binding.projectName} (${binding.projectId}) as ${binding.kind} binding ${binding.bindingName}`,
-			)
-			.join(", ");
-		throw new HTTPException(409, {
-			message: `Database is still bound to ${usedBy}. Remove the binding from ploy.yaml and redeploy, or delete the project, first.`,
-		});
-	}
+	await db.transaction(async (tx) => {
+		// Lock the row first. A deploy that binds the database from now on waits
+		// on this lock (foreign key check) and then fails instead of binding a
+		// dropped database, so the binding check below cannot go stale.
+		const [locked] = await tx
+			.select({ id: tables.database.id })
+			.from(tables.database)
+			.where(eq(tables.database.id, databaseId))
+			.for("update");
+		if (!locked) {
+			throw new HTTPException(404, {
+				message: "Database not found in this organization",
+			});
+		}
 
-	// Storage first: if it fails the row stays, so the delete can be retried.
-	// The other order could orphan storage nothing points to anymore.
-	await deleteDatabaseStorage(databaseId);
-	await db.delete(tables.database).where(eq(tables.database.id, databaseId));
+		const bindings = await findActiveDatabaseBindings(tx, databaseId);
+		if (bindings.length > 0) {
+			const usedBy = bindings
+				.map(
+					(binding) =>
+						`${binding.projectName} (${binding.projectId}) as ${binding.kind} binding ${binding.bindingName}`,
+				)
+				.join(", ");
+			throw new HTTPException(409, {
+				message: `Database is still bound to ${usedBy}. Remove the binding from ploy.yaml and redeploy, or delete the project, first.`,
+			});
+		}
+
+		// Delete the row (placement and bindings cascade), then drop the storage
+		// before committing. A failed storage drop rolls the row back so the
+		// delete can be retried, and storage is never orphaned without a row.
+		// The DB service still sees the committed placement while it drops.
+		await tx.delete(tables.database).where(eq(tables.database.id, databaseId));
+		await deleteDatabaseStorage(databaseId);
+	});
 
 	logger.info("Deleted database", {
 		databaseId,

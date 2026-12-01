@@ -247,14 +247,38 @@ describe("DELETE /orgs/org/{orgId}/db/{databaseId}", () => {
 		expect(bindings).toEqual([]);
 	});
 
-	test("keeps the row when dropping the storage fails", async () => {
+	test("drops the storage while the DB service can still resolve the row", async () => {
+		const database = await createDatabase("visible");
+		let visibleDuringDrop: boolean | undefined;
+		mocks.deleteDatabaseStorage.mockImplementation(async () => {
+			// The DB service reads the placement on its own connection.
+			visibleDuringDrop = await databaseExists(database.id);
+		});
+
+		const response = await remove(ownerId, database.id, { confirm: "DELETE" });
+
+		expect(response.status).toBe(200);
+		expect(visibleDuringDrop).toBe(true);
+		expect(await databaseExists(database.id)).toBe(false);
+	});
+
+	test("keeps the row and its bindings when dropping the storage fails", async () => {
 		const database = await createDatabase("storage_failure");
+		await db.insert(tables.projectDatabaseBinding).values({
+			projectId: deletedProjectId,
+			databaseId: database.id,
+			bindingName: "DB",
+		});
 		mocks.deleteDatabaseStorage.mockRejectedValue(new Error("Turso down"));
 
 		const response = await remove(ownerId, database.id, { confirm: "DELETE" });
 
 		expect(response.status).toBe(500);
 		expect(await databaseExists(database.id)).toBe(true);
+		const bindings = await db.query.projectDatabaseBinding.findMany({
+			where: { databaseId: database.id },
+		});
+		expect(bindings).toHaveLength(1);
 		await db.delete(tables.database).where(eq(tables.database.id, database.id));
 	});
 });
