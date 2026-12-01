@@ -12,7 +12,11 @@ import {
 	OrganizationRole,
 	tables,
 } from "@meetploy/db";
-import { EmailError } from "@meetploy/email";
+import {
+	dmarcReportAddress,
+	EmailError,
+	managedDmarcRecord,
+} from "@meetploy/email";
 
 import adminEmail from "./admin-email.js";
 import email from "./email.js";
@@ -217,6 +221,9 @@ describe("email access", () => {
 			found: ["v=spf1 -all"],
 			hint: null,
 		};
+		const row = await db.query.emailDomain.findFirst({
+			where: { domain: { eq: domain } },
+		});
 		await db
 			.update(tables.emailDomain)
 			.set({
@@ -226,7 +233,9 @@ describe("email access", () => {
 						{
 							type: "TXT",
 							name: `_dmarc.${domain}`,
-							value: "v=DMARC1; p=none;",
+							value: managedDmarcRecord("none", {
+								rua: dmarcReportAddress(row!),
+							}),
 							...check,
 						},
 					],
@@ -334,7 +343,9 @@ describe("email access", () => {
 		expect(domain.records).toContainEqual(
 			expect.objectContaining({
 				purpose: "dmarc",
-				value: "v=DMARC1; p=quarantine; sp=quarantine; adkim=r; aspf=r",
+				value: managedDmarcRecord("quarantine", {
+					rua: dmarcReportAddress(custom!),
+				}),
 			}),
 		);
 

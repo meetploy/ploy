@@ -1,3 +1,5 @@
+import { MAIL_SERVICES } from "@/dmarc.js";
+
 import type { EmailDmarcReportRecord } from "@meetploy/db";
 
 /** Days of reports needed before reject is suggested. */
@@ -92,40 +94,11 @@ export interface PloySendingIdentity {
 	mailFromDomain: string | null;
 }
 
-interface ProviderRule {
-	name: string;
-	/** Matched against reverse DNS, DKIM and SPF domains. */
-	suffixes: string[];
-	selectors?: string[];
-}
-
-const PROVIDERS: ProviderRule[] = [
-	{
-		name: "Resend",
-		suffixes: ["resend.com", "resend.dev"],
-		selectors: ["resend"],
-	},
-	{ name: "Google Workspace", suffixes: ["google.com", "gappssmtp.com"] },
-	{
-		name: "Microsoft 365",
-		suffixes: ["outlook.com", "onmicrosoft.com", "office365.com"],
-	},
-	{ name: "SendGrid", suffixes: ["sendgrid.net", "sendgrid.com"] },
-	{ name: "Mailgun", suffixes: ["mailgun.net", "mailgun.org", "mailgun.info"] },
-	{ name: "Postmark", suffixes: ["mtasv.net", "postmarkapp.com"] },
-	{
-		name: "Mailchimp",
-		suffixes: ["mandrillapp.com", "mcsv.net", "mcdlv.net", "rsgsv.net"],
-	},
-	{ name: "Brevo", suffixes: ["sendinblue.com", "brevo.com", "sib.email"] },
-	{ name: "Zoho Mail", suffixes: ["zoho.com", "zohomail.com", "zoho.eu"] },
-	{ name: "Fastmail", suffixes: ["messagingengine.com", "fastmail.com"] },
-	{ name: "HubSpot", suffixes: ["hubspotemail.net", "hubspot.com"] },
-	{ name: "Salesforce", suffixes: ["exacttarget.com", "salesforce.com"] },
-	{ name: "Yahoo", suffixes: ["yahoo.com", "yahoodns.net"] },
-	{ name: "iCloud Mail", suffixes: ["icloud.com", "apple.com"] },
-	{ name: "Amazon SES", suffixes: ["amazonses.com"] },
-];
+/**
+ * Selectors short enough to be shared by unrelated services (`s1`, `k2`)
+ * say nothing about who sent a reported message.
+ */
+const MIN_DISTINCTIVE_SELECTOR = 5;
 
 function hasSuffix(domain: string, suffix: string): boolean {
 	return domain === suffix || domain.endsWith(`.${suffix}`);
@@ -163,12 +136,17 @@ export function classifyDmarcSource(
 		...record.dkimResults.map((result) => result.domain),
 		...record.spfResults.map((result) => result.domain),
 	];
-	const selectors = record.dkimResults.map((result) => result.selector);
-	const rule = PROVIDERS.find(
-		(provider) =>
-			provider.selectors?.some((selector) => selectors.includes(selector)) ||
+	const selectors = record.dkimResults
+		.map((result) => result.selector)
+		.filter(
+			(selector): selector is string =>
+				selector !== null && selector.length >= MIN_DISTINCTIVE_SELECTOR,
+		);
+	const rule = MAIL_SERVICES.find(
+		(service) =>
+			service.selectors.some((selector) => selectors.includes(selector)) ||
 			domains.some((domain) =>
-				provider.suffixes.some((suffix) => hasSuffix(domain, suffix)),
+				service.hosts.some((host) => hasSuffix(domain, host)),
 			),
 	);
 	if (rule) {

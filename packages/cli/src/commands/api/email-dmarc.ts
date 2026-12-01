@@ -16,7 +16,7 @@ type DmarcReportsResponse =
 	paths["/orgs/{orgId}/email/domains/{domainId}/dmarc/reports"]["get"]["responses"]["200"]["content"]["application/json"];
 export type DmarcReports = DmarcReportsResponse["reports"];
 
-export interface EmailDmarcOptions extends EmailOrgOptions {
+export interface EmailDmarcReportsOptions extends EmailOrgOptions {
 	days?: string;
 }
 
@@ -44,9 +44,9 @@ function percent(value: number | null): string {
 
 export function registerDmarcCommands(domain: Command): void {
 	domain
-		.command("dmarc <domain>")
+		.command("dmarc-reports <domain> [state]")
 		.description(
-			"Show the domain's DMARC reports: pass rate, sending sources and whether p=reject is safe",
+			"Show the domain's DMARC reports (pass rate, sending sources, whether p=reject is safe), or turn collecting them on or off",
 		)
 		.requiredOption("--org <id>", "Organization ID")
 		.option("--days <n>", "Days of reports to summarize (1-90)", "30")
@@ -55,33 +55,27 @@ export function registerDmarcCommands(domain: Command): void {
 			"after",
 			[
 				"",
+				"[state] is 'on' or 'off'. Without it, shows the summary.",
+				"",
 				"Examples:",
-				"  ploy api email domain dmarc mail.example.com --org org123",
-				"  ploy api email domain dmarc mail.example.com --org org123 --days 7 --json",
-			].join("\n"),
-		)
-		.action(async (ref: string, options: EmailDmarcOptions) => {
-			await showDmarcReports(ref, options);
-		});
-
-	domain
-		.command("dmarc-reports <domain> <state>")
-		.description("Turn collecting DMARC reports for a custom domain on or off")
-		.requiredOption("--org <id>", "Organization ID")
-		.option("--json", "Output as JSON")
-		.addHelpText(
-			"after",
-			[
-				"",
-				"<state> is 'on' or 'off'.",
-				"",
-				"Example:",
+				"  ploy api email domain dmarc-reports mail.example.com --org org123",
+				"  ploy api email domain dmarc-reports mail.example.com --org org123 --days 7 --json",
 				"  ploy api email domain dmarc-reports mail.example.com off --org org123",
 			].join("\n"),
 		)
-		.action(async (ref: string, state: string, options: EmailOrgOptions) => {
-			await setDmarcReports(ref, state, options);
-		});
+		.action(
+			async (
+				ref: string,
+				state: string | undefined,
+				options: EmailDmarcReportsOptions,
+			) => {
+				if (state === undefined) {
+					await showDmarcReports(ref, options);
+				} else {
+					await setDmarcReports(ref, state, options);
+				}
+			},
+		);
 }
 
 function printReports(domain: string, reports: DmarcReports): void {
@@ -137,7 +131,7 @@ function printReports(domain: string, reports: DmarcReports): void {
 
 export async function showDmarcReports(
 	ref: string,
-	options: EmailDmarcOptions,
+	options: EmailDmarcReportsOptions,
 ): Promise<void> {
 	const days = Number(options.days ?? "30");
 	if (!Number.isInteger(days) || days < 1 || days > 90) {

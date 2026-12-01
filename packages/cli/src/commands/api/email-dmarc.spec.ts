@@ -91,7 +91,7 @@ function runEmail(args: string[]): Promise<unknown> {
 	return createEmailCommand().parseAsync(args, { from: "user" });
 }
 
-describe("email domain dmarc", () => {
+describe("email domain dmarc-reports", () => {
 	let output: string[];
 	let errors: string[];
 	const originalLog = console.log;
@@ -126,7 +126,7 @@ describe("email domain dmarc", () => {
 
 		await runEmail([
 			"domain",
-			"dmarc",
+			"dmarc-reports",
 			"mail.example.com",
 			"--org",
 			"org1",
@@ -157,7 +157,7 @@ describe("email domain dmarc", () => {
 		await expect(
 			runEmail([
 				"domain",
-				"dmarc",
+				"dmarc-reports",
 				"mail.example.com",
 				"--org",
 				"o",

@@ -1,9 +1,10 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "2fb358a4-b9dd-456d-ba80-2dbc341b9f72",
+  "id": "ad02808c-524c-4c51-9033-cf4907c83c40",
   "prevIds": [
-    "4bbeb9cb-c4b1-484e-a508-0351d5637bcf"
+    "c64fbae9-c7ef-4cf2-9315-cf519df3c762",
+    "f22c1f63-34ba-40b2-9d9c-4d0b35130708"
   ],
   "ddl": [
     {
@@ -176,6 +177,17 @@
         "failed"
       ],
       "name": "email_dmarc_message_status",
+      "entityType": "enums",
+      "schema": "public"
+    },
+    {
+      "values": [
+        "auto",
+        "none",
+        "quarantine",
+        "reject"
+      ],
+      "name": "email_dmarc_policy",
       "entityType": "enums",
       "schema": "public"
     },
@@ -2476,6 +2488,19 @@
       "generated": null,
       "identity": null,
       "name": "turso_cloud_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "database"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "deleting_at",
       "entityType": "columns",
       "schema": "public",
       "table": "database"
@@ -5206,6 +5231,32 @@
       "generated": null,
       "identity": null,
       "name": "record_checks",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "email_domain"
+    },
+    {
+      "type": "email_dmarc_policy",
+      "typeSchema": "public",
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'auto'",
+      "generated": null,
+      "identity": null,
+      "name": "dmarc_policy",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "email_domain"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "dmarc_senders",
       "entityType": "columns",
       "schema": "public",
       "table": "email_domain"

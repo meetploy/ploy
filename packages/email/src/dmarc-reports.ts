@@ -7,6 +7,7 @@ import {
 	extractDmarcReportXml,
 	parseDmarcReportXml,
 } from "@/dmarc-report-parse.js";
+import { syncEmailDomainDmarc } from "@/domains.js";
 import { getInboundEmail, InboundEmailTooLargeError } from "@/s3.js";
 import { notifyDmarcReady } from "@/suspension-notifications.js";
 
@@ -592,7 +593,10 @@ export async function getDmarcReportOverview(
 	};
 }
 
-/** Turns report collection on or off for a domain. */
+/**
+ * Turns report collection on or off for a domain. On Ploy DNS the `rua=` tag
+ * is added to or removed from the DMARC record Ploy manages.
+ */
 export async function setDmarcReportsEnabled(
 	row: EmailDomainRow,
 	enabled: boolean,
@@ -602,5 +606,5 @@ export async function setDmarcReportsEnabled(
 		.set({ dmarcReportsEnabled: enabled })
 		.where(eq(tables.emailDomain.id, row.id))
 		.returning();
-	return updated;
+	return await syncEmailDomainDmarc(updated);
 }

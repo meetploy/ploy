@@ -19,6 +19,7 @@ import {
 	Alert,
 	AlertDescription,
 	AlertTitle,
+	Button,
 	Label,
 	Switch,
 	Table,
@@ -53,7 +54,11 @@ function formatDate(value: string): string {
 }
 
 /** The domain's DMARC reports query, shared with the reject switch. */
-export function useDmarcReports(orgId: string, domainId: string) {
+export function useDmarcReports(
+	orgId: string,
+	domainId: string,
+	enabled = true,
+) {
 	const api = useApi();
 	const options = {
 		params: {
@@ -66,6 +71,7 @@ export function useDmarcReports(orgId: string, domainId: string) {
 			"get",
 			"/orgs/{orgId}/email/domains/{domainId}/dmarc/reports",
 			options,
+			{ enabled },
 		),
 		queryKey: api.queryOptions(
 			"get",
@@ -75,15 +81,39 @@ export function useDmarcReports(orgId: string, domainId: string) {
 	};
 }
 
+/** Ploy's DMARC setting for the domain, from the email domain response. */
+type EmailDomainDmarc = NonNullable<
+	paths["/orgs/{orgId}/email"]["get"]["responses"][200]["content"]["application/json"]["domains"][number]["dmarc"]
+>;
+
+/**
+ * How a source in the reports did, for the other-senders list: matched by
+ * the service name both detections use.
+ */
+export function reportedSourceStatus(
+	reports: DmarcReports | undefined,
+	service: string | null,
+): DmarcSource | null {
+	if (!reports?.enabled || !service) {
+		return null;
+	}
+	return (
+		reports.summary.sources.find((source) => source.provider === service) ??
+		null
+	);
+}
+
 export function DmarcReportsSection({
 	orgId,
 	domainId,
 	domain,
+	dmarc,
 	canManage,
 }: {
 	orgId: string;
 	domainId: string;
 	domain: string;
+	dmarc: EmailDomainDmarc | null;
 	canManage: boolean;
 }) {
 	const api = useApi();
@@ -144,18 +174,33 @@ export function DmarcReportsSection({
 				</p>
 			)}
 			{reports?.enabled && (
-				<DmarcReportsDetails reports={reports} domain={domain} />
+				<DmarcReportsDetails
+					orgId={orgId}
+					domainId={domainId}
+					reports={reports}
+					domain={domain}
+					dmarc={dmarc}
+					canManage={canManage}
+				/>
 			)}
 		</div>
 	);
 }
 
 function DmarcReportsDetails({
+	orgId,
+	domainId,
 	reports,
 	domain,
+	dmarc,
+	canManage,
 }: {
+	orgId: string;
+	domainId: string;
 	reports: DmarcReports;
 	domain: string;
+	dmarc: EmailDomainDmarc | null;
+	canManage: boolean;
 }) {
 	const { summary, published } = reports;
 	return (
@@ -184,7 +229,16 @@ function DmarcReportsDetails({
 							}
 						/>
 					</div>
-					<Readiness summary={summary} />
+					<Readiness summary={summary} domain={domain} dmarc={dmarc} />
+					{summary.readiness.verdict === "ready" && (
+						<SwitchToReject
+							orgId={orgId}
+							domainId={domainId}
+							domain={domain}
+							dmarc={dmarc}
+							canManage={canManage}
+						/>
+					)}
 					<SourcesTable sources={summary.sources} />
 				</>
 			) : (
@@ -276,15 +330,26 @@ function Stat({
 	);
 }
 
-function Readiness({ summary }: { summary: DmarcReports["summary"] }) {
+function Readiness({
+	summary,
+	domain,
+	dmarc,
+}: {
+	summary: DmarcReports["summary"];
+	domain: string;
+	dmarc: EmailDomainDmarc | null;
+}) {
 	const { readiness } = summary;
-	if (readiness.verdict === "enforced") {
+	const published =
+		dmarc?.owner === "customer" ? dmarc.recordPolicy : dmarc?.policy;
+	if (readiness.verdict === "enforced" || published === "reject") {
 		return (
 			<Alert>
 				<ShieldCheck />
 				<AlertTitle>p=reject is in effect</AlertTitle>
 				<AlertDescription>
-					Receivers reject mail that fails DMARC for this domain.
+					Receivers reject mail that fails DMARC for {domain}. Keep an eye on
+					the sources below: a service that starts failing loses its mail.
 				</AlertDescription>
 			</Alert>
 		);
@@ -321,6 +386,97 @@ function Readiness({ summary }: { summary: DmarcReports["summary"] }) {
 			</AlertDescription>
 		</Alert>
 	);
+}
+
+function SwitchToReject({
+	orgId,
+	domainId,
+	domain,
+	dmarc,
+	canManage,
+}: {
+	orgId: string;
+	domainId: string;
+	domain: string;
+	dmarc: EmailDomainDmarc | null;
+	canManage: boolean;
+}) {
+	const api = useApi();
+	const queryClient = useQueryClient();
+	const mutation = api.useMutation(
+		"patch",
+		"/orgs/{orgId}/email/domains/{domainId}",
+		{
+			onSuccess: () => {
+				void queryClient.invalidateQueries({
+					queryKey: api.queryOptions("get", "/orgs/{orgId}/email", {
+						params: { path: { orgId } },
+					}).queryKey,
+				});
+				toast.success(`DMARC for ${domain} is now p=reject`);
+			},
+		},
+	);
+	if (!dmarc || dmarc.policy === "reject") {
+		return null;
+	}
+	if (dmarc.owner !== "ploy" || dmarc.setting === "quarantine") {
+		return (
+			<p className="text-sm text-muted-foreground">
+				{dmarc.owner === "ploy"
+					? "Choose Reject as the DMARC policy above to enforce it."
+					: `Change the policy in your _dmarc.${domain} record to p=reject, keeping the rua tag.`}
+			</p>
+		);
+	}
+	return (
+		<div className="flex flex-wrap items-center gap-3">
+			<Button
+				size="sm"
+				disabled={!canManage || mutation.isPending}
+				onClick={() => {
+					mutation.mutate({
+						params: { path: { orgId, domainId } },
+						body: { dmarcPolicy: "reject" },
+					});
+				}}
+			>
+				{mutation.isPending ? (
+					<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+				) : (
+					<ShieldCheck className="mr-2 h-4 w-4" />
+				)}
+				Switch to reject
+			</Button>
+			<span className="text-xs text-muted-foreground">
+				{canManage
+					? "Sets the DMARC policy to Reject. You can change it back any time."
+					: "Only owners and admins can change the DMARC policy."}
+			</span>
+		</div>
+	);
+}
+
+/** A sender found in the zone, as the DMARC reports saw it. */
+export function ReportedSourceTag({ source }: { source: DmarcSource | null }) {
+	if (!source) {
+		return null;
+	}
+	if (source.status === "pass") {
+		return (
+			<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
+				Passes in reports
+			</Tag>
+		);
+	}
+	if (source.status === "fail") {
+		return (
+			<Tag variant="error" icon={<AlertCircle className="h-3 w-3" />}>
+				Fails in reports
+			</Tag>
+		);
+	}
+	return <Tag>Low volume in reports</Tag>;
 }
 
 function SourceStatusTag({ source }: { source: DmarcSource }) {
