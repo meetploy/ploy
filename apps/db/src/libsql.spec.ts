@@ -1,11 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
 	LibsqlTimeoutError,
 	createTimeoutFetch,
+	executeBatch,
+	executeStatement,
 	extractErrorCode,
 	isReadOnlyStatement,
 	isRetryableLibsqlError,
+	readHranaPipelineUsage,
 	withLibsqlRetry,
 } from "./libsql.js";
 
@@ -149,5 +152,188 @@ describe("createTimeoutFetch", () => {
 		await expect(
 			createTimeoutFetch(1000, fast)("https://db.example/v2/pipeline"),
 		).resolves.toBe(response);
+	});
+});
+
+const placement = {
+	databaseId: "db_1",
+	storageGroupId: "group_1",
+	url: "https://db.example",
+};
+
+function stmtResult(
+	rows: number[],
+	usage?: { rows_read: number; rows_written: number; ms: number },
+) {
+	return {
+		cols: [{ name: "id", decltype: "INTEGER" }],
+		rows: rows.map((id) => [{ type: "integer", value: String(id) }]),
+		affected_row_count: 0,
+		last_insert_rowid: null,
+		...(usage
+			? {
+					rows_read: usage.rows_read,
+					rows_written: usage.rows_written,
+					query_duration_ms: usage.ms,
+				}
+			: {}),
+	};
+}
+
+const writeResult = {
+	cols: [],
+	rows: [],
+	affected_row_count: 10,
+	last_insert_rowid: null,
+	rows_read: 11,
+	rows_written: 20,
+	query_duration_ms: 24.2,
+};
+
+function pipelineBody(...responses: unknown[]) {
+	return {
+		baton: null,
+		base_url: null,
+		results: [
+			...responses.map((response) => ({ type: "ok", response })),
+			{ type: "ok", response: { type: "close" } },
+		],
+	};
+}
+
+// Answers each statement request with the next given result and every other
+// request (close, store_sql, ...) with a bare acknowledgement.
+function serveHrana(body: ReturnType<typeof pipelineBody>) {
+	const answers = body.results.slice(0, -1);
+	const pipeline = vi.fn<typeof fetch>(async (input) => {
+		const { requests } = (await (input as Request).json()) as {
+			requests: Array<{ type: string }>;
+		};
+		let next = 0;
+		return Response.json({
+			...body,
+			results: requests.map((request) =>
+				request.type === "execute" || request.type === "batch"
+					? answers[next++]
+					: { type: "ok", response: { type: request.type } },
+			),
+		});
+	});
+	vi.stubGlobal("fetch", pipeline);
+	return pipeline;
+}
+
+describe("readHranaPipelineUsage", () => {
+	it("reads usage from execute results and every batch step", () => {
+		const body = pipelineBody(
+			{
+				type: "execute",
+				result: stmtResult([1], { rows_read: 100, rows_written: 0, ms: 0.2 }),
+			},
+			{
+				type: "batch",
+				result: { step_results: [writeResult, null], step_errors: [] },
+			},
+		);
+
+		expect(readHranaPipelineUsage(body)).toEqual([
+			{ rowsRead: 100, rowsWritten: 0, durationMs: 0.2 },
+			{ rowsRead: 11, rowsWritten: 20, durationMs: 24.2 },
+			undefined,
+		]);
+	});
+
+	it("yields undefined for servers that do not report usage", () => {
+		expect(
+			readHranaPipelineUsage(
+				pipelineBody({ type: "execute", result: stmtResult([1]) }),
+			),
+		).toEqual([undefined]);
+		expect(readHranaPipelineUsage({ error: "nope" })).toEqual([]);
+	});
+});
+
+describe("Turso usage metering", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("meters rows scanned rather than rows returned", async () => {
+		const pipeline = serveHrana(
+			pipelineBody({
+				type: "execute",
+				result: stmtResult([5], {
+					rows_read: 100_000,
+					rows_written: 0,
+					ms: 3.5,
+				}),
+			}),
+		);
+
+		const result = await executeStatement(
+			placement,
+			"SELECT id FROM t WHERE w = ?",
+			[5],
+		);
+
+		expect(pipeline).toHaveBeenCalledOnce();
+		expect(result.results).toEqual([{ id: 5 }]);
+		expect(result.meta).toMatchObject({
+			rows_read: 100_000,
+			rows_written: 0,
+			duration: 3.5,
+		});
+	});
+
+	it("meters index writes and keeps changes as the affected rows", async () => {
+		serveHrana(pipelineBody({ type: "execute", result: writeResult }));
+
+		const result = await executeStatement(
+			placement,
+			"UPDATE t SET w = w + 1 WHERE id <= 10",
+		);
+
+		expect(result.meta).toMatchObject({
+			rows_read: 11,
+			rows_written: 20,
+			changes: 10,
+			changed_db: true,
+		});
+	});
+
+	it("maps batch steps past BEGIN to their statements", async () => {
+		const begin = { ...writeResult, affected_row_count: 0, rows_read: 0 };
+		serveHrana(
+			pipelineBody({
+				type: "batch",
+				result: {
+					step_results: [
+						{ ...begin, rows_written: 0 },
+						stmtResult([1, 2], { rows_read: 500, rows_written: 0, ms: 1 }),
+						writeResult,
+						{ ...begin, rows_written: 0 },
+						null,
+					],
+					step_errors: [null, null, null, null, null],
+				},
+			}),
+		);
+
+		const results = await executeBatch(placement, [
+			{ query: "SELECT id FROM t" },
+			{ query: "UPDATE t SET w = w + 1 WHERE id <= 10" },
+		]);
+
+		expect(results.map((result) => result.meta.rows_read)).toEqual([500, 11]);
+		expect(results.map((result) => result.meta.rows_written)).toEqual([0, 20]);
+	});
+
+	it("falls back to rows returned when the server reports no usage", async () => {
+		serveHrana(pipelineBody({ type: "execute", result: stmtResult([1, 2]) }));
+
+		const result = await executeStatement(placement, "SELECT id FROM t");
+
+		expect(result.meta.rows_read).toBe(2);
+		expect(result.meta.rows_written).toBe(0);
 	});
 });

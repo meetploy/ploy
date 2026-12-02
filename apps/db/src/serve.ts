@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 import { serve } from "@hono/node-server";
 import Database from "better-sqlite3";
-import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
 import { publishDbUsageLogEntry } from "@meetploy/cache";
@@ -27,6 +26,7 @@ import { logger } from "@meetploy/logger";
 import {
 	DbLimitError,
 	decodeDbParams,
+	dbUsagePrice,
 	dependencyFailureAttribution,
 	requestId,
 	REQUEST_ID_HEADER,
@@ -63,21 +63,11 @@ function resolveDbLimits() {
 	});
 }
 
-// DB pricing constants (inline to avoid circular deps with worker)
-const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
-const DB_ROWS_WRITTEN_RATE = new Decimal("0.000001"); // $1 / 1M
-
 // Query insights sampling rate (0.0 to 1.0, default 1.0 = 100%)
 const QUERY_INSIGHTS_SAMPLE_RATE = parseFloat(
 	process.env.QUERY_INSIGHTS_SAMPLE_RATE || "1.0",
 );
 const MAX_QUERY_TEXT_LENGTH = 2000;
-
-function calculateDBPrice(rowsRead: number, rowsWritten: number): string {
-	const readCost = DB_ROWS_READ_RATE.mul(rowsRead);
-	const writeCost = DB_ROWS_WRITTEN_RATE.mul(rowsWritten);
-	return readCost.plus(writeCost).toString();
-}
 
 function normalizeQuery(query: string): string {
 	let normalized = query
@@ -119,7 +109,7 @@ function enqueueDBUsage(
 	metadata?: Record<string, unknown>,
 	queryInsights?: QueryInsightsData,
 ): void {
-	const price = calculateDBPrice(rowsRead, rowsWritten);
+	const price = dbUsagePrice(rowsRead, rowsWritten);
 	const enhancedMetadata: Record<string, unknown> = { ...metadata };
 
 	if (queryInsights && shouldSampleQuery()) {
@@ -148,6 +138,23 @@ function enqueueDBUsage(
 			error: error instanceof Error ? error.message : String(error),
 		});
 	});
+}
+
+function enqueueBatchUsage(
+	organizationId: string,
+	databaseId: string,
+	results: DbResult[],
+	metadata: Record<string, unknown>,
+): void {
+	let rowsRead = 0;
+	let rowsWritten = 0;
+	for (const result of results) {
+		if (result.success) {
+			rowsRead += result.meta.rows_read;
+			rowsWritten += result.meta.rows_written;
+		}
+	}
+	enqueueDBUsage(organizationId, databaseId, rowsRead, rowsWritten, metadata);
 }
 
 /**
@@ -361,6 +368,8 @@ function executeBasicPreparedQuery(
 		trimmedQuery.startsWith("EXPLAIN")
 	) {
 		result = stmt.all(...(params ?? []));
+		// better-sqlite3 exposes no scan counters, so basic storage meters the
+		// rows returned. Turso storage meters rows scanned (see libsql.ts).
 		rowsRead = result.length;
 	} else {
 		const info = stmt.run(...(params ?? []));
@@ -625,21 +634,10 @@ async function handleDbRequest(
 					)(req.statements ?? []);
 
 					if (req.organizationId) {
-						let totalRowsRead = 0;
-						let totalRowsWritten = 0;
-
-						for (const result of results) {
-							totalRowsRead += result.meta.rows_read;
-							totalRowsWritten += result.meta.rows_written;
-						}
-
-						enqueueDBUsage(
-							req.organizationId,
-							req.databaseId,
-							totalRowsRead,
-							totalRowsWritten,
-							{ method: "batch", statementCount: req.statements?.length ?? 0 },
-						);
+						enqueueBatchUsage(req.organizationId, req.databaseId, results, {
+							method: "batch",
+							statementCount: req.statements?.length ?? 0,
+						});
 					}
 
 					return c.json(results);
@@ -741,10 +739,17 @@ async function handleDbRequest(
 				const startTime = performance.now();
 
 				if (statements.length > 0) {
-					await executeBatch(
+					const results = await executeBatch(
 						placement,
 						statements.map((query) => ({ query, params: [] })),
 					);
+
+					if (req.organizationId) {
+						enqueueBatchUsage(req.organizationId, req.databaseId, results, {
+							method: "exec",
+							statementCount: statements.length,
+						});
+					}
 				}
 
 				const duration = performance.now() - startTime;
@@ -760,23 +765,10 @@ async function handleDbRequest(
 				const results = await executeBatch(placement, req.statements ?? []);
 
 				if (req.organizationId) {
-					let totalRowsRead = 0;
-					let totalRowsWritten = 0;
-
-					for (const result of results) {
-						if (result.success) {
-							totalRowsRead += result.meta.rows_read;
-							totalRowsWritten += result.meta.rows_written;
-						}
-					}
-
-					enqueueDBUsage(
-						req.organizationId,
-						req.databaseId,
-						totalRowsRead,
-						totalRowsWritten,
-						{ method: "batch", statementCount: req.statements?.length ?? 0 },
-					);
+					enqueueBatchUsage(req.organizationId, req.databaseId, results, {
+						method: "batch",
+						statementCount: req.statements?.length ?? 0,
+					});
 				}
 
 				return c.json(results);

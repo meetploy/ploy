@@ -106,16 +106,97 @@ export function createTimeoutFetch(
 	};
 }
 
-function getClient(placement: LibsqlPlacement, timeoutMs?: number): Client {
-	const key = `${timeoutMs ?? "none"}|${placement.url}|${placement.authToken ?? ""}`;
+/**
+ * What the server metered for one statement. Turso bills `rows_read` as every
+ * row a statement scans, not the rows it returns, and `rows_written` as every
+ * row it writes including index entries.
+ */
+export interface StatementUsage {
+	rowsRead: number;
+	rowsWritten: number;
+	durationMs?: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+function statementUsage(result: unknown): StatementUsage | undefined {
+	if (!isRecord(result)) {
+		return undefined;
+	}
+	const { rows_read, rows_written, query_duration_ms } = result;
+	if (typeof rows_read !== "number" || typeof rows_written !== "number") {
+		return undefined;
+	}
+	return {
+		rowsRead: rows_read,
+		rowsWritten: rows_written,
+		durationMs:
+			typeof query_duration_ms === "number" ? query_duration_ms : undefined,
+	};
+}
+
+/**
+ * Per-statement usage from a Hrana `/pipeline` response body, in request
+ * order. Each step of a batch gets an entry; steps that did not run, and
+ * servers that do not report usage, yield `undefined`.
+ */
+export function readHranaPipelineUsage(
+	body: unknown,
+): Array<StatementUsage | undefined> {
+	if (!isRecord(body) || !Array.isArray(body.results)) {
+		return [];
+	}
+	const usage: Array<StatementUsage | undefined> = [];
+	for (const entry of body.results) {
+		const response = isRecord(entry) ? entry.response : undefined;
+		if (!isRecord(response) || !isRecord(response.result)) {
+			continue;
+		}
+		if (response.type === "execute") {
+			usage.push(statementUsage(response.result));
+		} else if (
+			response.type === "batch" &&
+			Array.isArray(response.result.step_results)
+		) {
+			usage.push(...response.result.step_results.map(statementUsage));
+		}
+	}
+	return usage;
+}
+
+/**
+ * @libsql/client decodes the Hrana pipeline response without the usage
+ * fields, so read them from the body on its way into the client.
+ */
+export function createUsageCapturingFetch(
+	baseFetch: typeof fetch,
+	onUsage: (usage: Array<StatementUsage | undefined>) => void,
+): typeof fetch {
+	return async (input, init) => {
+		const response = await baseFetch(input, init);
+		const url = input instanceof Request ? input.url : String(input);
+		if (!response.ok || !new URL(url).pathname.endsWith("/pipeline")) {
+			return response;
+		}
+		const readJson = response.json.bind(response);
+		response.json = async () => {
+			const body: unknown = await readJson();
+			onUsage(readHranaPipelineUsage(body));
+			return body;
+		};
+		return response;
+	};
+}
+
+function getClient(placement: LibsqlPlacement): Client {
+	const key = `${placement.url}|${placement.authToken ?? ""}`;
 	let client = clientCache.get(key);
 	if (!client) {
 		client = createClient({
 			url: placement.url,
 			authToken: placement.authToken,
-			...(timeoutMs === undefined
-				? {}
-				: { fetch: createTimeoutFetch(timeoutMs) }),
 		});
 		clientCache.set(key, client);
 	}
@@ -218,16 +299,33 @@ export async function withLibsqlRetry<T>(
 	}
 }
 
+// Each query gets its own client so the usage its pipeline reports cannot mix
+// with a concurrent query's. Creating an HTTP client is cheap: connections are
+// pooled by the global fetch dispatcher, not by the client.
 async function runQuery<T>(
 	placement: LibsqlPlacement,
 	readOnly: boolean,
 	run: (client: Client) => Promise<T>,
-): Promise<T> {
+): Promise<{ value: T; usage: Array<StatementUsage | undefined> }> {
 	const timeoutMs = readOnly ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS;
-	const client = getClient(placement, timeoutMs);
 	return await withLibsqlRetry(
 		{ readOnly, timeoutMs, databaseId: placement.databaseId },
-		() => run(client),
+		async () => {
+			const usage: Array<StatementUsage | undefined> = [];
+			const client = createClient({
+				url: placement.url,
+				authToken: placement.authToken,
+				fetch: createUsageCapturingFetch(
+					createTimeoutFetch(timeoutMs),
+					(entries) => usage.push(...entries),
+				),
+			});
+			try {
+				return { value: await run(client), usage };
+			} finally {
+				client.close();
+			}
+		},
 	);
 }
 
@@ -235,8 +333,24 @@ function trimTrailingSlash(url: string): string {
 	return url.replace(/\/+$/, "");
 }
 
-function toDbResult(rs: ResultSet, durationMs: number): DbResult {
+/**
+ * Without server-reported usage (a server that predates it), fall back to the
+ * rows returned and affected. That undercounts scans, so it is only a floor.
+ */
+function returnedRowsUsage(rs: ResultSet): StatementUsage {
+	return {
+		rowsRead: rs.rows.length,
+		rowsWritten: Number(rs.rowsAffected),
+	};
+}
+
+function toDbResult(
+	rs: ResultSet,
+	usage: StatementUsage | undefined,
+	wallClockMs: number,
+): DbResult {
 	const rowsAffected = Number(rs.rowsAffected);
+	const metered = usage ?? returnedRowsUsage(rs);
 
 	return {
 		results: normalizeDbRows(
@@ -244,9 +358,9 @@ function toDbResult(rs: ResultSet, durationMs: number): DbResult {
 		),
 		success: true,
 		meta: {
-			duration: durationMs,
-			rows_read: rs.rows.length,
-			rows_written: rowsAffected,
+			duration: metered.durationMs ?? wallClockMs,
+			rows_read: metered.rowsRead,
+			rows_written: metered.rowsWritten,
 			changes: rowsAffected,
 			// libSQL leaves `lastInsertRowid` undefined for anything that is not
 			// an INSERT into a rowid table; D1 reports 0 there.
@@ -262,14 +376,23 @@ export async function executeStatement(
 	params: unknown[] = [],
 ): Promise<DbResult> {
 	const start = performance.now();
-	const rs = await runQuery(placement, isReadOnlyStatement(query), (client) =>
-		client.execute({
-			sql: query,
-			args: params as InValue[],
-		}),
+	const { value: rs, usage } = await runQuery(
+		placement,
+		isReadOnlyStatement(query),
+		(client) =>
+			client.execute({
+				sql: query,
+				args: params as InValue[],
+			}),
 	);
-	return toDbResult(rs, performance.now() - start);
+	return toDbResult(rs, usage[0], performance.now() - start);
 }
+
+/**
+ * @libsql/client runs a batch as one Hrana batch of BEGIN, the statements,
+ * COMMIT and a conditional ROLLBACK, so statement `i` is step `i + 1`.
+ */
+const BATCH_LEADING_STEPS = 1;
 
 export async function executeBatch(
 	placement: LibsqlPlacement,
@@ -279,16 +402,25 @@ export async function executeBatch(
 		statements.length > 0 &&
 		statements.every((statement) => isReadOnlyStatement(statement.query));
 	const start = performance.now();
-	const results = await runQuery(placement, readOnly, (client) =>
-		client.batch(
-			statements.map((statement) => ({
-				sql: statement.query,
-				args: (statement.params ?? []) as InValue[],
-			})),
-		),
+	const { value: results, usage } = await runQuery(
+		placement,
+		readOnly,
+		(client) =>
+			client.batch(
+				statements.map((statement) => ({
+					sql: statement.query,
+					args: (statement.params ?? []) as InValue[],
+				})),
+			),
 	);
 	const duration = performance.now() - start;
-	return results.map((rs) => toDbResult(rs, duration));
+	const statementUsage =
+		usage.length >= results.length + BATCH_LEADING_STEPS
+			? usage.slice(BATCH_LEADING_STEPS)
+			: [];
+	return results.map((rs, index) =>
+		toDbResult(rs, statementUsage[index], duration),
+	);
 }
 
 export async function dumpNamespace(
