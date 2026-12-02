@@ -21,7 +21,6 @@
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"better-sqlite3": "^12.6.2",
-		"decimal.js": "^10.5.0",
 		"hono": "^4.13.16"
 	},
 	"devDependencies": {

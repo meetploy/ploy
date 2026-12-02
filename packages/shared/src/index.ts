@@ -14,6 +14,7 @@ export * from "./cron.js";
 export * from "./dashboard-paths.js";
 export * from "./db-error.js";
 export * from "./db-limits.js";
+export * from "./db-pricing.js";
 export * from "./db-params.js";
 export * from "./db-runtime.js";
 export * from "./deploy-skip.js";
