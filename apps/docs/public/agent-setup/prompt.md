@@ -148,6 +148,7 @@ ploy api deployment logs <deployment-id>        # build logs
 ploy api logs <project-id>                      # runtime, request, and build logs
 ploy api project env list|get|set|rm <project-id> ...
 ploy api db list --org <org-id>                 # databases
+ploy api db query <db> "<sql>" --org <org-id>   # run SQL (writes need --yes)
 ploy api db delete <db-id> --org <org-id>       # delete an unbound database
 ```
 

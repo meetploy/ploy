@@ -49,6 +49,10 @@ Inspect the installed package exports and type declarations before using an API.
 
 Use `ploy api project env set <projectId> <key> --stdin` to provision sensitive values without putting them in process arguments. Input is exact UTF-8, noninteractive, capped at 1 MiB, and cannot be combined with a positional value. List/get output is redacted by default, including JSON; `--reveal` is an explicit sensitive-output operation. Avoid shell tracing and protect stdout when revealing credentials.
 
+## Deployed databases
+
+`ploy api db query <database> [sql] --org <id>` (alias `exec`) runs SQL against a deployed database. `<database>` is a database ID or a name unique in the organization; `ploy api db list --org <id>` shows both. The SQL comes from the argument, `--file <path>`, or stdin, and several semicolon-separated statements run in order, stopping at the first error. Output is a table per statement plus rows read/written, changes and duration; `--json` prints the raw results and meta. Anything other than `SELECT`, `VALUES`, `EXPLAIN`, a `WITH` query without a write, or an informational `PRAGMA` is treated as a write: it asks for confirmation in a terminal and needs `--yes` in scripts or when the SQL is piped in. A failed statement exits non-zero. This is production data: prefer reads, and change schema through migrations rather than ad-hoc DDL.
+
 ## Native desktop clients
 
 `ploy api native-oauth client` manages persistent, organization-owned public clients. Creation returns an immutable namespaced client ID; configure the app with that exact ID instead of assuming a global name. Owner/admin confirmation is required for policy changes, revocation and deletion. Registry clients require explicit browser consent; public identity login is opt-in and never grants organization membership, platform access or repository permissions. Existing environment registrations remain compatible.

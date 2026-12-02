@@ -167,6 +167,8 @@ ploy api repository delete <repository-id> --org <organization-id>
 ploy api db list
 ploy api db tables <database>
 ploy api db analytics <database>
+ploy api db query <database> "select * from users limit 10" --org <organization-id>
+ploy api db query <database> --file changes.sql --org <organization-id> --yes
 
 # Email (access and sending domains)
 ploy api email show --org <organization-id>

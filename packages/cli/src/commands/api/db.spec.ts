@@ -1,3 +1,8 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDbCommand } from "./db.js";
@@ -31,6 +36,23 @@ vi.mock("@/lib/api-client.js", () => ({
 function runDb(args: string[]): Promise<unknown> {
 	return createDbCommand().parseAsync(args, { from: "user" });
 }
+
+// The organization's databases, which every command resolves a name against.
+const databaseList = {
+	data: {
+		databases: [
+			{
+				id: "db-main",
+				name: "my-database",
+				region: "us-east-1",
+				createdAt: "2024-01-10T08:00:00Z",
+				updatedAt: "2024-01-10T08:00:00Z",
+			},
+		],
+	},
+	error: undefined,
+	response: { status: 200 },
+};
 
 describe("db command", () => {
 	let consoleOutput: string[];
@@ -68,6 +90,7 @@ describe("db command", () => {
 
 	describe("db tables", () => {
 		it("lists database tables", async () => {
+			mockClient.GET.mockResolvedValueOnce(databaseList);
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
 					tables: [{ name: "users" }, { name: "posts" }, { name: "comments" }],
@@ -94,6 +117,7 @@ describe("db command", () => {
 		});
 
 		it("lists tables with schema", async () => {
+			mockClient.GET.mockResolvedValueOnce(databaseList);
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
 					tables: [{ name: "users" }],
@@ -156,6 +180,7 @@ describe("db command", () => {
 		});
 
 		it("handles empty tables", async () => {
+			mockClient.GET.mockResolvedValueOnce(databaseList);
 			mockClient.GET.mockResolvedValueOnce({
 				data: { tables: [] },
 				error: undefined,
@@ -192,25 +217,38 @@ describe("db command", () => {
 		});
 
 		it("handles database not found", async () => {
-			mockClient.GET.mockResolvedValueOnce({
-				data: undefined,
-				error: { message: "Database not found" },
-				response: { status: 404 },
-			});
+			mockClient.GET.mockResolvedValueOnce(databaseList);
 
 			await expect(
 				runDb(["tables", "invalid-db", "--org", "org123"]),
 			).rejects.toThrow("process.exit(1)");
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: Database not found
+				"Error: Database 'invalid-db' not found
 				The database was not found. Check the database name/ID."
 			`);
+		});
+
+		it("resolves a database name to its ID", async () => {
+			mockClient.GET.mockResolvedValueOnce(databaseList);
+			mockClient.GET.mockResolvedValueOnce({
+				data: { tables: [] },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runDb(["tables", "my-database", "--org", "org123"]);
+
+			expect(mockClient.GET).toHaveBeenLastCalledWith(
+				"/projects/org/{orgId}/db/{databaseId}/tables",
+				{ params: { path: { orgId: "org123", databaseId: "db-main" } } },
+			);
 		});
 	});
 
 	describe("db analytics", () => {
 		it("displays database analytics", async () => {
+			mockClient.GET.mockResolvedValueOnce(databaseList);
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
 					timeRange: "24h",
@@ -284,6 +322,7 @@ describe("db command", () => {
 		});
 
 		it("handles analytics with no insights", async () => {
+			mockClient.GET.mockResolvedValueOnce(databaseList);
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
 					timeRange: "24h",
@@ -580,6 +619,344 @@ describe("db command", () => {
 
 			expect(consoleErrorOutput.join("\n")).toContain(
 				"Database is still bound to web (proj1) as db binding DB.",
+			);
+		});
+	});
+
+	describe("db query", () => {
+		const originalIsTTY = process.stdin.isTTY;
+		const stdinDescriptor = Object.getOwnPropertyDescriptor(process, "stdin");
+		const queryPath = "/orgs/org/{orgId}/db/{databaseId}/query";
+
+		function result(rows: Record<string, unknown>[], meta = {}) {
+			return {
+				results: rows,
+				success: true,
+				meta: {
+					duration: 12.345,
+					rows_read: rows.length,
+					rows_written: 0,
+					changes: 0,
+					last_row_id: 0,
+					changed_db: false,
+					...meta,
+				},
+			};
+		}
+
+		function setTTY(value: boolean) {
+			Object.defineProperty(process.stdin, "isTTY", {
+				value,
+				configurable: true,
+			});
+		}
+
+		function pipeStdin(text: string) {
+			Object.defineProperty(process, "stdin", {
+				value: Readable.from([text]),
+				configurable: true,
+			});
+		}
+
+		beforeEach(() => {
+			mockClient.GET.mockResolvedValueOnce(databaseList);
+		});
+
+		afterEach(() => {
+			if (stdinDescriptor) {
+				Object.defineProperty(process, "stdin", stdinDescriptor);
+			}
+			setTTY(originalIsTTY);
+			mockClient.GET.mockReset();
+			mockClient.POST.mockReset();
+		});
+
+		it("runs a read by database name and prints a table", async () => {
+			mockClient.POST.mockResolvedValueOnce({
+				data: result([
+					{ id: 1, email: "ada@example.com", deleted_at: null },
+					{ id: 2, email: "grace@example.com", deleted_at: "2024-01-01" },
+				]),
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runDb([
+				"query",
+				"my-database",
+				"select id, email, deleted_at from users",
+				"--org",
+				"org123",
+			]);
+
+			expect(mockClient.POST).toHaveBeenCalledWith(queryPath, {
+				params: { path: { orgId: "org123", databaseId: "db-main" } },
+				body: {
+					query: "select id, email, deleted_at from users",
+					multiple: false,
+				},
+			});
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
+				"id  email              deleted_at
+				--  -----------------  ----------
+				1   ada@example.com    NULL
+				2   grace@example.com  2024-01-01
+				(2 rows, rows read 2, rows written 0, changes 0, 12.3ms)"
+			`);
+		});
+
+		it("prints the raw response with --json", async () => {
+			const response = result([{ x: 1 }]);
+			mockClient.POST.mockResolvedValueOnce({
+				data: response,
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runDb([
+				"exec",
+				"db-main",
+				"select 1 as x",
+				"--org",
+				"org123",
+				"--json",
+			]);
+
+			expect(JSON.parse(consoleOutput.join("\n"))).toEqual(response);
+		});
+
+		it("runs several statements one by one", async () => {
+			mockClient.POST.mockResolvedValueOnce({
+				data: [result([{ a: 1 }]), result([{ b: 2 }])],
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runDb([
+				"query",
+				"my-database",
+				"select 1 as a; select 2 as b;",
+				"--org",
+				"org123",
+			]);
+
+			expect(mockClient.POST.mock.calls[0]?.[1]).toMatchObject({
+				body: { multiple: true },
+			});
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
+				"-- Statement 1
+				a
+				-
+				1
+				(1 row, rows read 1, rows written 0, changes 0, 12.3ms)
+
+				-- Statement 2
+				b
+				-
+				2
+				(1 row, rows read 1, rows written 0, changes 0, 12.3ms)"
+			`);
+		});
+
+		it("refuses a write without --yes when there is no terminal", async () => {
+			setTTY(false);
+
+			await expect(
+				runDb(["query", "my-database", "delete from users", "--org", "org123"]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(mockClient.POST).not.toHaveBeenCalled();
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"This SQL can change data in 'my-database'. Re-run with --yes to run it.",
+			);
+		});
+
+		it("runs a write with --yes", async () => {
+			setTTY(false);
+			mockClient.POST.mockResolvedValueOnce({
+				data: result([], { rows_written: 3, changes: 3 }),
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runDb([
+				"query",
+				"my-database",
+				"delete from users",
+				"--org",
+				"org123",
+				"--yes",
+			]);
+
+			expect(mockClient.POST).toHaveBeenCalledOnce();
+			expect(consoleOutput.join("\n")).toBe(
+				"(0 rows, rows read 0, rows written 3, changes 3, 12.3ms)",
+			);
+		});
+
+		it("asks before a write in a terminal", async () => {
+			setTTY(true);
+			mockQuestion.mockResolvedValueOnce("y");
+			mockClient.POST.mockResolvedValueOnce({
+				data: result([], { rows_written: 1, changes: 1 }),
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runDb([
+				"query",
+				"my-database",
+				"drop table sessions",
+				"--org",
+				"org123",
+			]);
+
+			expect(mockQuestion).toHaveBeenCalledWith(
+				"This SQL can change data in 'my-database'. Run it? [y/N] ",
+			);
+			expect(mockClient.POST).toHaveBeenCalledOnce();
+		});
+
+		it("runs nothing when the write is not confirmed", async () => {
+			setTTY(true);
+			mockQuestion.mockResolvedValueOnce("");
+
+			await expect(
+				runDb([
+					"query",
+					"my-database",
+					"drop table sessions",
+					"--org",
+					"org123",
+				]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(mockClient.POST).not.toHaveBeenCalled();
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"Cancelled. Nothing was run.",
+			);
+		});
+
+		it("exits non-zero and prints the error when the query fails", async () => {
+			mockClient.POST.mockResolvedValueOnce({
+				data: {
+					results: [],
+					success: false,
+					meta: { duration: 0, rows_read: 0, rows_written: 0 },
+					error: "SQL_PARSE_ERROR: near selec: syntax error",
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await expect(
+				runDb(["query", "my-database", "select * from", "--org", "org123"]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toBe(
+				"Error: SQL_PARSE_ERROR: near selec: syntax error",
+			);
+		});
+
+		it("reports a failure returned as an error response", async () => {
+			mockClient.POST.mockResolvedValueOnce({
+				data: undefined,
+				error: {
+					results: [],
+					success: false,
+					meta: { duration: 0, rows_read: 0, rows_written: 0 },
+					error: "DB service request failed",
+				},
+				response: { status: 500 },
+			});
+
+			await expect(
+				runDb([
+					"query",
+					"my-database",
+					"select 1",
+					"--org",
+					"org123",
+					"--json",
+				]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(JSON.parse(consoleOutput.join("\n"))).toMatchObject({
+				success: false,
+			});
+			expect(consoleErrorOutput.join("\n")).toBe(
+				"Error: DB service request failed",
+			);
+		});
+
+		it("reads the SQL from --file", async () => {
+			const directory = await mkdtemp(join(tmpdir(), "ploy-db-query-"));
+			const file = join(directory, "query.sql");
+			await writeFile(file, "select 1 as x;\n");
+			mockClient.POST.mockResolvedValueOnce({
+				data: result([{ x: 1 }]),
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			try {
+				await runDb([
+					"query",
+					"my-database",
+					"--file",
+					file,
+					"--org",
+					"org123",
+				]);
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+
+			expect(mockClient.POST.mock.calls[0]?.[1]).toMatchObject({
+				body: { query: "select 1 as x;", multiple: false },
+			});
+		});
+
+		it("reads the SQL from stdin", async () => {
+			pipeStdin("select 1 as x");
+			mockClient.POST.mockResolvedValueOnce({
+				data: result([{ x: 1 }]),
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runDb(["query", "my-database", "--org", "org123"]);
+
+			expect(mockClient.POST.mock.calls[0]?.[1]).toMatchObject({
+				body: { query: "select 1 as x" },
+			});
+		});
+
+		it("requires --yes for a write read from stdin", async () => {
+			pipeStdin("update users set name = 'x'");
+
+			await expect(
+				runDb(["query", "my-database", "--org", "org123"]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(mockClient.POST).not.toHaveBeenCalled();
+		});
+
+		it("refuses both an argument and --file", async () => {
+			await expect(
+				runDb([
+					"query",
+					"my-database",
+					"select 1",
+					"--file",
+					"query.sql",
+					"--org",
+					"org123",
+				]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toBe(
+				"Error: Pass the SQL as an argument or with --file, not both.",
 			);
 		});
 	});
