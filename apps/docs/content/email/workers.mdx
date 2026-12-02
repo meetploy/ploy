@@ -88,22 +88,31 @@ From: owner@example.com
 To: compose@acme.com
 Subject: [to:customer@example.net] Your account question
 
-Ploy-Compose: plain-utf8-quoted-printable
-
 Hello! Here is the information you requested.
 ```
 
-With the fixed profile shown above, select **plain text** in your mail app,
-without attachments. The exact `Ploy-Compose: plain-utf8-quoted-printable` line
-must be the first body line, followed by one blank line. It is part of the signed
-payload and positively binds your intent to the fixed decoder; Ploy removes it
-from the customer message. Your app must send UTF-8 quoted-printable text. HTML,
-multipart, attachments, contradictory MIME and invalid encoded text are refused.
-Ploy never uses unsigned headers to choose a decoder.
+With the fixed profile shown above, the customer always receives plain text:
+
+- **Plain-text messages** work from any common mail app (Gmail's _Plain text
+  mode_, Apple Mail's _Format → Make Plain Text_, Proton's _Plain text_), whether
+  the app sends ASCII, UTF-8 quoted-printable or 8-bit text.
+- **Rich-text messages** from Gmail, Apple Mail and iCloud also work: Ploy sends
+  their plain-text version and drops the HTML, so formatting, links behind text
+  and images are lost. This needs a mail service that DKIM-signs
+  `Content-Type`, which Gmail, Google Workspace, iCloud and Apple Mail do; Proton
+  does not, so use plain text there.
+- Attachments, inline images and signatures with images are refused.
+
+Ploy reads MIME metadata only where DKIM authenticates it. An unsigned
+`Content-Transfer-Encoding` can never change the delivered text: a body is read
+as quoted-printable whenever it is valid quoted-printable, and literally only when
+it is not. A rare plain-text message that is marked 7bit but contains `=XX`
+sequences such as `=3D` is refused as ambiguous unless the encoding is signed.
+Messages from older setups that start with a
+`Ploy-Compose: plain-utf8-quoted-printable` line still work; Ploy removes that line.
 
 Omit `format` for the default signed-MIME profile, which can preserve HTML and
-attachments but requires every copied MIME header to be covered by valid DKIM;
-it does not use the plain-text prelude. Providers such as Proton commonly leave
+attachments but requires every copied MIME header to be covered by valid DKIM. Providers such as Proton commonly leave
 MIME headers unsigned, so use the explicit fixed profile instead of weakening
 sender authentication.
 
@@ -111,9 +120,13 @@ Use exactly one bare destination in the subject instruction; no display names,
 Cc, Bcc, commas or multiple recipients. The actual `To` header must contain only the
 compose mailbox, without a +tag or a list/group. A normal, unambiguous display
 name added by your mail app is accepted. The subject after the instruction
-is 1–500 printable ASCII characters; Unicode is supported in the body, not the
-subject instruction. The customer sees `Your account question`, not the
+is 1–500 characters and may use Unicode; long subjects your app folds onto
+several lines are fine. The customer sees `Your account question`, not the
 instruction, and receives a new message from `Acme Support <support@acme.com>`.
+
+A refused message appears as dropped in the project's email history, with the
+check that failed: for example a DKIM signature from another domain, a header
+the signature does not cover, a message more than one hour old, or an attachment.
 
 ### Sender authentication and safety
 
@@ -126,8 +139,8 @@ instruction, and receives a new message from `Acme Support <support@acme.com>`.
 - The valid signature must cover `From`, `To`, `Subject`, `Date`, `Message-ID`,
   every copied MIME header, and the entire body, without DKIM `l=` truncation.
   The default profile requires the sender mail service to sign MIME headers. The
-  fixed plain profile copies none: its interpretation comes from trusted config
-  and the authenticated body prelude, never unsigned input metadata.
+  fixed plain profile copies none: Ploy decodes the text itself and writes
+  constant MIME headers, using a sender's MIME metadata only where DKIM signs it.
 - Messages must be under 1 MiB, less than one hour old (five minutes of forward
   clock skew is allowed), and manually composed. Replies, list mail, automated
   reports, copies, duplicate semantic headers and malformed instructions are
