@@ -2,10 +2,20 @@
 set -eu
 
 resolve() {
+	case "$1" in
+		https://*) default_port=443 ;;
+		*) default_port=80 ;;
+	esac
 	u="${1#http://}"
 	u="${u#https://}"
+	u="${u%%/*}"
 	h="${u%%:*}"
-	p="${u##*:}"
+	# A URL without an explicit port (http://ploy-sandbox) must not turn the
+	# host name into the port: workerd then fails every call to that binding.
+	case "$u" in
+		*:*) p="${u##*:}" ;;
+		*) p="$default_port" ;;
+	esac
 	ip=$(getent ahostsv4 "$h" 2>/dev/null | head -n1 | awk '{print $1}')
 	if [ -z "$ip" ]; then
 		echo "ERROR: failed to resolve $h" >&2
