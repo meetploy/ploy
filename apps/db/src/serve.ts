@@ -15,6 +15,7 @@ import {
 	getStorageMode,
 	getDatabasePlacementWithPrimary,
 	getTursoPitrOldestTimestamp,
+	getTursoReadOnlyGroupAuthToken,
 } from "@meetploy/db";
 import {
 	createDiagnosticMiddleware,
@@ -51,6 +52,13 @@ import {
 	extractErrorCode,
 } from "./libsql.js";
 import { executeBasicMigration } from "./migration.js";
+import {
+	READ_ONLY_METHODS,
+	READ_ONLY_VIOLATION_MESSAGE,
+	assertReadOnlyStatement,
+	isReadOnlyViolation,
+	openReadOnlyDatabase,
+} from "./read-only.js";
 import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
 
 import type { Context } from "hono";
@@ -242,6 +250,10 @@ interface DBRequest {
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
+	// Run on a connection the database itself keeps read-only: a local SQLite
+	// file opened read-only, or a read-only libSQL token. Set by the API for
+	// members who may not change the database.
+	readOnly?: boolean;
 }
 
 // Query plan sampling rate (separate from insights sampling, lower rate for plans)
@@ -355,6 +367,7 @@ function executeBasicPreparedQuery(
 ): DbResult {
 	const startTime = performance.now();
 	const stmt = sqliteDb.prepare(query);
+	assertReadOnlyStatement(sqliteDb, stmt);
 
 	let result: unknown[];
 	let rowsRead = 0;
@@ -491,6 +504,7 @@ async function handleDbRequest(
 ) {
 	let req: DBRequest | undefined;
 	let placement: LibsqlPlacement | undefined;
+	let readOnlyDb: Database.Database | undefined;
 	const requestStart = performance.now();
 	const correlationId = requestId(c.req.header(REQUEST_ID_HEADER));
 	c.header(REQUEST_ID_HEADER, correlationId);
@@ -529,8 +543,26 @@ async function handleDbRequest(
 			validateBatch(req.statements, limits);
 		}
 
+		const readOnly = req.readOnly === true;
+		if (readOnly && !READ_ONLY_METHODS.has(req.method)) {
+			return c.json(
+				{
+					results: [],
+					success: false,
+					meta: emptyMeta(),
+					error: `Method '${req.method}' is not available to read-only requests`,
+				},
+				400,
+			);
+		}
+
 		if (STORAGE_MODE === StorageMode.BASIC) {
-			const sqliteDb = getDatabase(req.databaseId);
+			// getDatabase creates the file on first use, so the read-only
+			// connection always has one to open. It is closed when the request
+			// ends (see `finally`).
+			const writableDb = getDatabase(req.databaseId);
+			readOnlyDb = readOnly ? openReadOnlyDatabase(writableDb.name) : undefined;
+			const sqliteDb = readOnlyDb ?? writableDb;
 
 			switch (req.method) {
 				case "prepare": {
@@ -590,6 +622,10 @@ async function handleDbRequest(
 
 							results.push(result);
 						} catch (error) {
+							// A refused write fails the whole read-only request.
+							if (readOnly && isReadOnlyViolation(error)) {
+								throw error;
+							}
 							results.push({
 								results: [],
 								success: false,
@@ -656,6 +692,14 @@ async function handleDbRequest(
 		}
 
 		placement = await resolvePlacement(req.databaseId);
+		if (readOnly) {
+			// Turso enforces the token's access level on every statement; there
+			// is no fallback to the full-access token if minting one fails.
+			placement = {
+				...placement,
+				authToken: await getTursoReadOnlyGroupAuthToken(),
+			};
+		}
 
 		switch (req.method) {
 			case "prepare": {
@@ -715,6 +759,10 @@ async function handleDbRequest(
 
 						results.push(result);
 					} catch (error) {
+						// A refused write fails the whole read-only request.
+						if (readOnly && isReadOnlyViolation(error)) {
+							throw error;
+						}
 						results.push({
 							results: [],
 							success: false,
@@ -785,6 +833,27 @@ async function handleDbRequest(
 				return c.text("Unknown method", 400);
 		}
 	} catch (error) {
+		if (req?.readOnly === true && isReadOnlyViolation(error)) {
+			logger.info("Read-only DB request refused a write", {
+				request_id: correlationId,
+				databaseId: req.databaseId,
+				method: req.method,
+				storageMode: STORAGE_MODE,
+				error: formatErrorChain(error),
+			});
+			c.header("X-Ploy-Error-Code", "read_only");
+			return c.json(
+				{
+					results: [],
+					success: false,
+					meta: emptyMeta(),
+					error: READ_ONLY_VIOLATION_MESSAGE,
+					errorCode: "read_only",
+				},
+				403,
+			);
+		}
+
 		const message = formatErrorChain(error);
 		const durationMs = Math.round(performance.now() - requestStart);
 		const errorCode = extractErrorCode(error);
@@ -852,6 +921,8 @@ async function handleDbRequest(
 			},
 			isUserError ? 400 : 500,
 		);
+	} finally {
+		readOnlyDb?.close();
 	}
 }
 

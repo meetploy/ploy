@@ -12,6 +12,11 @@ interface DbServicePayload {
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
+	/**
+	 * Run the query on a connection the database keeps read-only, so the
+	 * database itself refuses any write. A refused write answers 403.
+	 */
+	readOnly?: boolean;
 }
 
 interface DbServiceContext {
