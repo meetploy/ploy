@@ -135,6 +135,65 @@ export function getTursoGroupAuthToken(): string {
 	return readEnvironmentValue("TURSO_GROUP_AUTH_TOKEN", { required: true });
 }
 
+// Read-only group tokens are minted on demand and reused until well before
+// they expire. libSQL checks a token's access level for every statement it
+// runs, so a request sent with one cannot write, whatever SQL it carries.
+const TURSO_READ_ONLY_TOKEN_EXPIRATION = "1d";
+const TURSO_READ_ONLY_TOKEN_REUSE_MS = 20 * 60 * 60 * 1000;
+
+let tursoReadOnlyTokenCache:
+	| { key: string; expiresAt: number; token: Promise<string> }
+	| undefined;
+
+async function mintTursoReadOnlyGroupToken(): Promise<string> {
+	const organizationSlug = encodeURIComponent(getTursoOrganizationSlug());
+	const groupName = encodeURIComponent(getTursoGroupName());
+	const response = await fetchTurso<{ jwt?: unknown }>(
+		`/v1/organizations/${organizationSlug}/groups/${groupName}/auth/tokens?expiration=${TURSO_READ_ONLY_TOKEN_EXPIRATION}&authorization=read-only`,
+		{ method: "POST" },
+	);
+	if (typeof response?.jwt !== "string" || response.jwt.length === 0) {
+		throw new Error("Turso did not return a read-only group token");
+	}
+	return response.jwt;
+}
+
+/**
+ * A group token that can only read. Queries that must not change a database
+ * are sent with it, so Turso itself refuses any write. Throws rather than
+ * falling back to the full-access token.
+ */
+export async function getTursoReadOnlyGroupAuthToken(
+	now = Date.now(),
+): Promise<string> {
+	const key = `${getTursoOrganizationSlug()}|${getTursoGroupName()}`;
+	const cached = tursoReadOnlyTokenCache;
+	if (cached && cached.key === key && cached.expiresAt > now) {
+		return await cached.token;
+	}
+
+	const token = mintTursoReadOnlyGroupToken();
+	const entry = {
+		key,
+		expiresAt: now + TURSO_READ_ONLY_TOKEN_REUSE_MS,
+		token,
+	};
+	tursoReadOnlyTokenCache = entry;
+	try {
+		return await token;
+	} catch (error) {
+		if (tursoReadOnlyTokenCache === entry) {
+			tursoReadOnlyTokenCache = undefined;
+		}
+		throw error;
+	}
+}
+
+/** Forgets the cached read-only token (for tests). */
+export function resetTursoReadOnlyGroupAuthToken(): void {
+	tursoReadOnlyTokenCache = undefined;
+}
+
 export function getTursoDatabasePrefix(): string {
 	return readEnvironmentValue("TURSO_DATABASE_PREFIX", {
 		defaultValue: DEFAULT_TURSO_DATABASE_PREFIX,

@@ -7,6 +7,8 @@ import {
 	getTursoPitrOldestTimestamp,
 	getTursoPitrRetentionDays,
 	getTursoPitrRetentionDaysForPlan,
+	getTursoReadOnlyGroupAuthToken,
+	resetTursoReadOnlyGroupAuthToken,
 } from "./turso.js";
 
 describe("turso PITR helpers", () => {
@@ -311,5 +313,86 @@ describe("new database readiness", () => {
 		await assertion;
 
 		expect(events).toEqual(["create", "probe 200"]);
+	});
+});
+
+describe("getTursoReadOnlyGroupAuthToken", () => {
+	const originalEnv = { ...process.env };
+	const originalFetch = global.fetch;
+
+	beforeEach(() => {
+		resetTursoReadOnlyGroupAuthToken();
+		process.env = { ...originalEnv };
+		process.env.TURSO_API_TOKEN = "test-token";
+		process.env.TURSO_GROUP_AUTH_TOKEN = "group-token";
+		process.env.TURSO_ORGANIZATION = "test-org";
+		process.env.TURSO_GROUP_NAME = "tenants";
+	});
+
+	afterEach(() => {
+		global.fetch = originalFetch;
+		process.env = { ...originalEnv };
+		vi.restoreAllMocks();
+	});
+
+	it("mints a read-only group token and reuses it", async () => {
+		const fetchMock = vi.fn(
+			async (_input: string | URL, _init?: RequestInit) =>
+				new Response(JSON.stringify({ jwt: "read-only-jwt" }), {
+					status: 200,
+				}),
+		);
+		global.fetch = fetchMock as unknown as typeof fetch;
+
+		await expect(getTursoReadOnlyGroupAuthToken(0)).resolves.toBe(
+			"read-only-jwt",
+		);
+		await expect(getTursoReadOnlyGroupAuthToken(1_000)).resolves.toBe(
+			"read-only-jwt",
+		);
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(String(url)).toBe(
+			"https://api.turso.tech/v1/organizations/test-org/groups/tenants/auth/tokens?expiration=1d&authorization=read-only",
+		);
+		expect(init?.method).toBe("POST");
+	});
+
+	it("mints a new token before the old one expires", async () => {
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ jwt: `jwt-${String(Math.random())}` }), {
+					status: 200,
+				}),
+		);
+		global.fetch = fetchMock as unknown as typeof fetch;
+
+		const first = await getTursoReadOnlyGroupAuthToken(0);
+		const second = await getTursoReadOnlyGroupAuthToken(21 * 60 * 60 * 1000);
+
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(second).not.toBe(first);
+	});
+
+	it("throws instead of falling back when minting fails, and retries next time", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(new Response("nope", { status: 500 }))
+			.mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 200 }))
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ jwt: "read-only-jwt" }), { status: 200 }),
+			);
+		global.fetch = fetchMock as unknown as typeof fetch;
+
+		await expect(getTursoReadOnlyGroupAuthToken(0)).rejects.toThrow(
+			/Turso API request failed/,
+		);
+		await expect(getTursoReadOnlyGroupAuthToken(0)).rejects.toThrow(
+			"Turso did not return a read-only group token",
+		);
+		await expect(getTursoReadOnlyGroupAuthToken(0)).resolves.toBe(
+			"read-only-jwt",
+		);
 	});
 });

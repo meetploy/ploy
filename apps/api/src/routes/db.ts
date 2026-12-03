@@ -407,6 +407,18 @@ const dbQueryResponseSchema = z.union([
 	z.array(dbResultSchema),
 ]);
 
+const READ_ONLY_QUERY_MESSAGE =
+	"Only organization owners and admins can run statements that change data or schema. Your role can run read-only queries.";
+
+/**
+ * Members who cannot manage the organization query through a connection the
+ * database keeps read-only (a read-only SQLite connection or libSQL token), so
+ * the database itself refuses their writes, however the SQL is written.
+ */
+function queryMustBeReadOnly(organizationRole: string | undefined): boolean {
+	return !canManageOrganization(organizationRole);
+}
+
 const executeQueryRoute = createRoute({
 	method: "post",
 	path: "/{id}/db/{bindingName}/query",
@@ -455,6 +467,17 @@ const executeQueryRoute = createRoute({
 			},
 			description: "Unauthorized",
 		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description:
+				"The query would change the database and the caller is not an organization owner or admin",
+		},
 		404: {
 			content: {
 				"application/json": {
@@ -485,7 +508,12 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 	const { id, bindingName } = c.req.param();
 	const { query, multiple } = c.req.valid("json");
 
-	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
+	const { databaseId, organizationRole } = await verifyBindingAccessWithOrg(
+		user.id,
+		id,
+		bindingName,
+	);
+	const readOnly = queryMustBeReadOnly(organizationRole);
 
 	const method = multiple ? "multi" : "prepare";
 
@@ -495,6 +523,7 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 				databaseId,
 				method,
 				query,
+				readOnly,
 			},
 			{
 				databaseId,
@@ -505,6 +534,9 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 		);
 
 		const result = await response.json();
+		if (readOnly && response.status === 403) {
+			return c.json({ message: READ_ONLY_QUERY_MESSAGE }, 403);
+		}
 		return c.json(result);
 	} catch (error) {
 		return c.json(
@@ -1273,7 +1305,8 @@ const executeOrgQueryRoute = createRoute({
 					}),
 				},
 			},
-			description: "Access denied to organization",
+			description:
+				"Access denied to organization, or the query would change the database and the caller is not an organization owner or admin",
 		},
 		404: {
 			content: {
@@ -1305,7 +1338,12 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 	const { orgId, databaseId } = c.req.param();
 	const { query, multiple } = c.req.valid("json");
 
-	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+	const { organizationRole } = await verifyOrgDatabaseAccess(
+		user.id,
+		orgId,
+		databaseId,
+	);
+	const readOnly = queryMustBeReadOnly(organizationRole);
 
 	const method = multiple ? "multi" : "prepare";
 
@@ -1315,6 +1353,7 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 				databaseId,
 				method,
 				query,
+				readOnly,
 			},
 			{
 				databaseId,
@@ -1325,6 +1364,9 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 		);
 
 		const result = await response.json();
+		if (readOnly && response.status === 403) {
+			return c.json({ message: READ_ONLY_QUERY_MESSAGE }, 403);
+		}
 		return c.json(result);
 	} catch (error) {
 		return c.json(
