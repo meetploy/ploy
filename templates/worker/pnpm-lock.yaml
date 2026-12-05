@@ -8,7 +8,7 @@ overrides:
   sharp@<0.35.5: ^0.35.5
   source-map-js@>=1.0.0 <1.2.2: ^1.2.2
   undici@>=7.0.0 <7.30.1: ^7.30.2
-  ws@>=8.0.0 <8.21.0: ^8.22.1
+  ws@>=8.0.0 <8.23.0: ^8.23.1
 
 importers:
 
@@ -16,7 +16,7 @@ importers:
     dependencies:
       '@meetploy/types':
         specifier: latest
-        version: 1.30.0
+        version: 1.33.0
     devDependencies:
       '@meetploy/cli':
         specifier: ^1.63.2
@@ -549,8 +549,8 @@ packages:
     resolution: {integrity: sha512-kqvKMaPDwAZsaCVE9sk1RXnvf6uaxAvYPKF9ifEN5pp9ZMZakHl3kVZL893XlTi32Ipmwossx75B6Jl/xaU8FQ==}
     hasBin: true
 
-  '@meetploy/types@1.30.0':
-    resolution: {integrity: sha512-S24lOdWGfJWaKa+6jDt+fRt4TtnD3pq7kto+f4rZo1mCBgaZI15N1Jd/MGwbxww5mwkIeKoTmcv9ZrJJnOMDow==}
+  '@meetploy/types@1.33.0':
+    resolution: {integrity: sha512-N60CwliNHD2RO6Z+aRj6kWeJPub/QQ6w1egTmjHoo07DU4e+gmMZ860uwkyX+q6vL1oMaQk359Z77Pg8Z5iLEA==}
 
   '@poppinss/colors@4.1.6':
     resolution: {integrity: sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg==}
@@ -686,8 +686,8 @@ packages:
       '@cloudflare/workers-types':
         optional: true
 
-  ws@8.22.2:
-    resolution: {integrity: sha512-/rEZ2ejown2N5gxVTHUu9bVVC7ttu0/Tgzf5hbTOixR3Fs7mbbXgn2DbdbcKgJOmpQMtrIUWivtYuVMnp/W/yA==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -1033,7 +1033,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@meetploy/types@1.30.0': {}
+  '@meetploy/types@1.33.0': {}
 
   '@poppinss/colors@4.1.6':
     dependencies:
@@ -1137,7 +1137,7 @@ snapshots:
       sharp: 0.35.5
       undici: 7.30.2
       workerd: 1.20260317.1
-      ws: 8.22.2
+      ws: 8.23.1
       youch: 4.1.0-beta.10
     transitivePeerDependencies:
       - '@types/node'
@@ -1228,7 +1228,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  ws@8.22.2: {}
+  ws@8.23.1: {}
 
   yaml@2.8.1: {}
 
