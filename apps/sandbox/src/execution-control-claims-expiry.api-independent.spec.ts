@@ -119,7 +119,7 @@ it("an expired persisted intent cannot become a fresh private platform permit fr
 			),
 		);
 	});
-	const loadSigners = vi.fn(f.options.loadSigners);
+	const loadSigners = vi.fn(f.options.loadSigners).mockClear();
 	const adapter = new PrivateExecutionRootPlatform({
 		store: f.options.store,
 		loadSigners,
@@ -245,7 +245,7 @@ async function boundedClaimFixture(mode: "future" | "during" | "after") {
 		}
 		return Response.json(response);
 	});
-	const loadSigners = vi.fn(f.options.loadSigners);
+	const loadSigners = vi.fn(f.options.loadSigners).mockClear();
 	const adapter = new PrivateExecutionRootPlatform({
 		store: f.options.store,
 		loadSigners,
