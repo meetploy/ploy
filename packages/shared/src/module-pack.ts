@@ -24,6 +24,30 @@ export interface ModulePack {
 	modules: ModulePackModule[];
 }
 
+/**
+ * Keys the handler registers a binary module under. Wasm is registered again
+ * as `<path>?module`, and the runtime counts every registration toward
+ * MAX_DYNAMIC_WORKER_CODE_BYTES.
+ */
+export function dynamicWorkerBinaryModuleKeys(path: string): string[] {
+	return path.endsWith(".wasm") ? [path, `${path}?module`] : [path];
+}
+
+/**
+ * Bytes a module adds to the runtime's code size check: JS counts as the UTF-8
+ * encoding of its decoded source, binary modules once per registered key.
+ */
+export function dynamicWorkerModuleCodeBytes(module: ModulePackModule): number {
+	if (module.type === "data") {
+		return (
+			module.content.byteLength *
+			dynamicWorkerBinaryModuleKeys(module.path).length
+		);
+	}
+	return new TextEncoder().encode(new TextDecoder().decode(module.content))
+		.byteLength;
+}
+
 interface ModulePackIndexEntry {
 	path: string;
 	type: ModulePackModuleType;

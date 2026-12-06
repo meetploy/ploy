@@ -10,6 +10,7 @@ import { addLogEntry } from "@/utils/add-log-entry.js";
 import {
 	ASSET_INDEX_OBJECT_NAME,
 	decodeModulePack,
+	DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES,
 	MAX_ASSET_INDEX_PATHS,
 	MAX_DYNAMIC_WORKER_CODE_BYTES,
 	MODULE_PACK_OBJECT_NAME,
@@ -336,6 +337,29 @@ describe("upload service", () => {
 				expect(result.success).toBe(false);
 				expect(result.error).toContain("Worker bundle is too large");
 				expect(result.error).toContain("chunk.js (64.0 MiB)");
+				expect(s3Mocks.send).not.toHaveBeenCalled();
+			});
+
+			test("counts wasm twice, as the runtime loads it under two keys", async () => {
+				const limit =
+					MAX_DYNAMIC_WORKER_CODE_BYTES - DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES;
+				await writeFile(join(testDir, "worker.js"), "export default {};");
+				await writeFile(
+					join(testDir, "resvg.wasm"),
+					new Uint8Array(Math.ceil(limit / 2) + 1),
+				);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(false);
+				expect(result.error).toContain("Worker bundle is too large");
+				expect(result.error).toContain(`${String(limit)} bytes`);
+				expect(result.error).toContain("WebAssembly modules count twice");
 				expect(s3Mocks.send).not.toHaveBeenCalled();
 			});
 
