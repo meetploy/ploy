@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	type Mock,
+	vi,
+} from "vitest";
 
 import {
 	createTursoDatabase,
@@ -296,15 +304,15 @@ describe("new database readiness", () => {
 
 	it("retries probes that fail before reaching the database", async () => {
 		const events = mockTurso({ probeStatuses: [200] });
-		const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+		const fetchMock = global.fetch as unknown as Mock<typeof fetch>;
 		const respond = fetchMock.getMockImplementation()!;
 		let failedOnce = false;
-		fetchMock.mockImplementation(async (input: string | URL, init) => {
+		fetchMock.mockImplementation(async (input, init) => {
 			if (String(input) === probeUrl && !failedOnce) {
 				failedOnce = true;
 				throw new TypeError("fetch failed");
 			}
-			return respond(input, init);
+			return await respond(input, init);
 		});
 
 		const ensured = ensureTursoDatabase({ name: "ploy-new" });

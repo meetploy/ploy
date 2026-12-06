@@ -28,8 +28,8 @@
 	},
 	"dependencies": {
 		"@meetploy/vite-plugin": "workspace:*",
-		"esbuild": "^0.24.0",
-		"yaml": "2.8.1"
+		"esbuild": "^0.25.12",
+		"yaml": "2.9.1"
 	},
 	"devDependencies": {
 		"@meetploy/tools": "workspace:*",

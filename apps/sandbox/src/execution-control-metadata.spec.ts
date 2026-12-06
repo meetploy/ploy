@@ -154,7 +154,7 @@ async function metadataFixture(
 describe("backend-only authenticated read of actual control pins, no mutation or effect", () => {
 	it("projects actual Ploy CAS and signed Source revisions without inventing aliases or a readiness grant", async () => {
 		const f = await metadataFixture();
-		const update = vi.spyOn(f.options.store, "updateAttempt");
+		const update = vi.spyOn(f.options.store, "updateAttempt").mockClear();
 		const result = await readExecutionControlPin(f.request, f.options);
 		expect(result.pin.allocationCasRevision).toBe(f.allocation.casRevision);
 		expect(result.pin.attemptCasRevision).toBe(f.attempt().casRevision);
@@ -246,7 +246,7 @@ describe("backend-only authenticated read of actual control pins, no mutation or
 	it("includes initial database lookups in the original read deadline and stops later lookups", async () => {
 		const f = await metadataFixture();
 		const read = f.options.store.allocation;
-		const attempt = vi.spyOn(f.options.store, "attempt");
+		const attempt = vi.spyOn(f.options.store, "attempt").mockClear();
 		f.options.store.allocation = vi.fn(
 			async (...args: Parameters<typeof read>) => {
 				const row = await read(...args);
@@ -395,7 +395,7 @@ it("cancels a stalled response body when the same original read deadline expires
 });
 it("does not restart the server read window after a slow HTTP body", async () => {
 	const f = await metadataFixture();
-	const readIssuer = vi.spyOn(f.options.store, "issuer");
+	const readIssuer = vi.spyOn(f.options.store, "issuer").mockClear();
 	const options = {
 		...f.options,
 		requestWindow: { wallStart: f.wall() - 35000, monotonicStart: -35000 },

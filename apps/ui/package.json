@@ -20,7 +20,6 @@
 		"@better-auth/passkey": "catalog:",
 		"@content-collections/core": "0.15.3",
 		"@content-collections/next": "0.2.11",
-		"@hey-api/client-fetch": "0.13.1",
 		"@hookform/resolvers": "5.2.2",
 		"@meetploy/analytics": "workspace:*",
 		"@meetploy/db": "workspace:*",
