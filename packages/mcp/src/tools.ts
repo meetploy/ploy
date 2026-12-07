@@ -10,6 +10,7 @@ import {
 	ProjectStatus,
 	DeploymentStatus,
 	MessageStatus,
+	OrganizationRole,
 	OrganizationStatus,
 	type BuildLogLevel,
 } from "@meetploy/db";
@@ -511,9 +512,17 @@ export function createMcpTools(context: McpToolContext) {
 			columns: { id: true },
 		});
 
+		const projectDeploymentIds = deployments.map((d) => d.id);
+		if (
+			input.deploymentId &&
+			!projectDeploymentIds.includes(input.deploymentId)
+		) {
+			throw new Error("Deployment not found or you do not have access");
+		}
+
 		const deploymentIds = input.deploymentId
 			? [input.deploymentId]
-			: deployments.map((d) => d.id);
+			: projectDeploymentIds;
 
 		if (deploymentIds.length === 0) {
 			return { logs: [], total: 0 };
@@ -573,9 +582,17 @@ export function createMcpTools(context: McpToolContext) {
 			columns: { id: true },
 		});
 
+		const projectDeploymentIds = deployments.map((d) => d.id);
+		if (
+			input.deploymentId &&
+			!projectDeploymentIds.includes(input.deploymentId)
+		) {
+			throw new Error("Deployment not found or you do not have access");
+		}
+
 		const deploymentIds = input.deploymentId
 			? [input.deploymentId]
-			: deployments.map((d) => d.id);
+			: projectDeploymentIds;
 
 		if (deploymentIds.length === 0) {
 			return { logs: [], total: 0 };
@@ -631,6 +648,14 @@ export function createMcpTools(context: McpToolContext) {
 
 		if (!project) {
 			throw new Error("Project not found or you do not have access");
+		}
+
+		const membership = await database.query.userOrganization.findFirst({
+			where: { userId, organizationId: project.organizationId },
+			columns: { role: true },
+		});
+		if (!membership || membership.role === OrganizationRole.VIEWER) {
+			throw new Error("Viewers cannot deploy projects");
 		}
 
 		if (!project.repository) {

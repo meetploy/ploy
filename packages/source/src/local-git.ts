@@ -31,7 +31,16 @@ function getLocalGitBaseUrl(): string {
 }
 
 function getLocalGitSecret(): string {
-	return process.env.PLOY_GIT_LOCAL_SECRET ?? DEVELOPMENT_SECRET;
+	const secret = process.env.PLOY_GIT_LOCAL_SECRET?.trim();
+	if (secret) {
+		return secret;
+	}
+	// The development secret is public, so in production it would let anyone
+	// mint push and clone tokens for every local repository.
+	if (process.env.NODE_ENV === "production") {
+		throw new Error("PLOY_GIT_LOCAL_SECRET must be set in production");
+	}
+	return DEVELOPMENT_SECRET;
 }
 
 export function isValidLocalRepoId(id: string): boolean {

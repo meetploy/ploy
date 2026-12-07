@@ -17,6 +17,7 @@ import {
 import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
+	assetObjectKey,
 	getS3Config,
 	loadBuildManifest,
 	loadModulesFromFiles,
@@ -1745,7 +1746,8 @@ export async function tryServeDynamicAsset(
 	}
 	// Fetch-cache keys are extensionless exact objects, never HTML/SPA fallbacks.
 	if (isPrivateNextJsCachePath(pathname)) {
-		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${pathname}`);
+		const assetKey = assetObjectKey(fsDir, pathname);
+		const asset = assetKey ? await fetchAssetFromS3(s3Client, assetKey) : null;
 		return asset ? buildAssetResponse(asset, pathname, 200, request) : null;
 	}
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
@@ -2828,6 +2830,20 @@ const handler = {
 			}
 
 			if (!deployment) {
+				return new Response("Deployment not found", {
+					status: 404,
+					headers: { "Cache-Control": "no-store" },
+				});
+			}
+
+			// An ASSETS binding fetch names its host itself, so it may only reach
+			// its own project's deployments; otherwise it would read another
+			// tenant's protected deployment as a trusted internal request.
+			if (
+				trustedInternal &&
+				event.headers.has("X-Ploy-Asset-Fetch") &&
+				event.headers.get("X-Ploy-Asset-Project") !== deployment.projectId
+			) {
 				return new Response("Deployment not found", {
 					status: 404,
 					headers: { "Cache-Control": "no-store" },
@@ -3935,7 +3951,10 @@ async function serveStoredAsset(
 	if (index && !index.has(filePath)) {
 		return null;
 	}
-	const assetPath = `${fsDir}assets${filePath}`;
+	const assetPath = assetObjectKey(fsDir, filePath);
+	if (!assetPath) {
+		return null;
+	}
 	const etag = await assetEntityTag(assetPath);
 	const notModified =
 		status === 200 &&

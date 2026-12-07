@@ -6,8 +6,8 @@ import { useState } from "react";
 import { toast } from "@/components/ui/use-toast";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
-import { toAbsoluteCallbackUrl } from "@/lib/safe-callback-url";
 
+import { toAbsoluteCallbackUrl } from "@meetploy/shared";
 import { Button } from "@meetploy/storybook";
 
 interface GitHubReconnectActionsProps {

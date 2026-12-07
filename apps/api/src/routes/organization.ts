@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { activatedAtForNewOrganization } from "@/lib/billing.js";
+import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
 import { organizationAuthUsers } from "@/routes/organization-auth-users.js";
@@ -1691,6 +1692,7 @@ organization.openapi(triggerOrganizationCron, async (c) => {
 	const { id, bindingId } = c.req.param();
 
 	const { binding } = await verifyOrgCronBindingAccess(user.id, id, bindingId);
+	await assertOrganizationMember(user.id, id);
 
 	const execution = await triggerCronBinding(binding);
 

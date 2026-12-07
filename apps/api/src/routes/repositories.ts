@@ -21,6 +21,7 @@ import {
 	and,
 	desc,
 	getGitHubConnectionStatus,
+	ProjectStatus,
 	RepositoryProvider,
 	tables,
 } from "@meetploy/db";
@@ -214,6 +215,23 @@ repositories.openapi(updateDefaultBranchRoute, async (c) => {
 				user.id,
 				existingRepository.organizationId,
 			);
+		}
+
+		// A GitHub repository row is shared by every organization that deploys
+		// it, and whoever connected it last owns the row. The default branch
+		// decides what each of those organizations treats as production, so the
+		// caller must be able to change every one of them.
+		const dependentProjects = await db.query.project.findMany({
+			where: {
+				repositoryId: { eq: existingRepository.id },
+				status: { ne: ProjectStatus.DELETED },
+			},
+			columns: { organizationId: true },
+		});
+		for (const organizationId of new Set(
+			dependentProjects.map((project) => project.organizationId),
+		)) {
+			await assertOrganizationMember(user.id, organizationId);
 		}
 
 		const [updatedRepository] = await db

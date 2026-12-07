@@ -23,11 +23,8 @@ import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { TRIAL_DAYS } from "@/lib/billing";
 import { useAppConfig } from "@/lib/config";
-import {
-	getSafeCallbackUrl,
-	toAbsoluteCallbackUrl,
-} from "@/lib/safe-callback-url";
 
+import { getSafeCallbackUrl, toAbsoluteCallbackUrl } from "@meetploy/shared";
 import { Button, Input } from "@meetploy/storybook";
 
 const signupFormSchema = z

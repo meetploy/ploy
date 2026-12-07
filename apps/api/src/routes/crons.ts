@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertOrganizationMember } from "@/middleware/organization-role.js";
+
 import { CronExecutionStatus, db, ProjectStatus } from "@meetploy/db";
 import { triggerCronBinding } from "@meetploy/tools";
 
@@ -443,7 +445,8 @@ cronRoutes.openapi(triggerCronRoute, async (c) => {
 
 	const { id, bindingId } = c.req.param();
 
-	await verifyProjectAccess(user.id, id);
+	const { organizationId } = await verifyProjectAccess(user.id, id);
+	await assertOrganizationMember(user.id, organizationId);
 
 	const binding = await db.query.projectCronBinding.findFirst({
 		where: {

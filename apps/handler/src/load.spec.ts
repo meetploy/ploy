@@ -4,7 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { encodeModulePack, MODULE_PACK_OBJECT_NAME } from "@meetploy/shared";
 
-import { isWorkerModuleKey, loadModulesFromFiles } from "./load.js";
+import {
+	assetObjectKey,
+	isWorkerModuleKey,
+	loadModulesFromFiles,
+} from "./load.js";
 
 const s3Mocks = vi.hoisted(() => ({
 	getObject: vi.fn(),
@@ -272,5 +276,33 @@ describe("loadModulesFromFiles", () => {
 			`${prefix}server/index.js`,
 			...chunkKeys,
 		]);
+	});
+});
+
+describe("assetObjectKey", () => {
+	const fsDir = "sites/project/deployment/";
+
+	it("keeps ordinary asset paths under the deployment prefix", () => {
+		expect(assetObjectKey(fsDir, "/_next/static/media/logo.png")).toBe(
+			"sites/project/deployment/assets/_next/static/media/logo.png",
+		);
+		expect(assetObjectKey(fsDir, "/docs/")).toBe(
+			"sites/project/deployment/assets/docs/",
+		);
+		expect(assetObjectKey(fsDir, "/a..b/file.v1..2.js")).toBe(
+			"sites/project/deployment/assets/a..b/file.v1..2.js",
+		);
+	});
+
+	it.each([
+		"/../../../../sites/other/deployment/worker.js",
+		"/images/../../worker.js",
+		"/./worker.js",
+		"/..",
+		"/images\\..\\worker.js",
+		"/image\u0000.png",
+		"images/logo.png",
+	])("rejects %j", (assetPath) => {
+		expect(assetObjectKey(fsDir, assetPath)).toBeNull();
 	});
 });
