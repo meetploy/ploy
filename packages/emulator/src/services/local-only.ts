@@ -48,7 +48,7 @@ export function localOnly({
 	return async (c, next) => {
 		if (allowRemote) {
 			await next();
-			return;
+			return undefined;
 		}
 		const remoteAddress = getConnInfo(c).remote.address;
 		const host = c.req.header("host");
@@ -72,5 +72,6 @@ export function localOnly({
 			);
 		}
 		await next();
+		return undefined;
 	};
 }
