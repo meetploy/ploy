@@ -4,6 +4,7 @@ import { formatError } from "@/error.js";
 
 import {
 	decodeModulePack,
+	dynamicWorkerBinaryModuleKeys,
 	isWorkerJavaScriptModulePath,
 	MODULE_PACK_OBJECT_NAME,
 } from "@meetploy/shared";
@@ -149,12 +150,10 @@ function registerBinaryModule(
 	key: string,
 	content: ArrayBuffer,
 ): void {
-	if (key.endsWith(".wasm")) {
-		modules[key] = { wasm: content };
-		modules[`${key}?module`] = { wasm: content };
-		return;
+	const isWasm = key.endsWith(".wasm");
+	for (const moduleKey of dynamicWorkerBinaryModuleKeys(key)) {
+		modules[moduleKey] = isWasm ? { wasm: content } : { data: content };
 	}
-	modules[key] = { data: content };
 }
 
 export interface BuildManifest {
