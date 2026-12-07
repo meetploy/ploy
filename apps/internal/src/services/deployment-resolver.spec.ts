@@ -20,7 +20,11 @@ vi.mock("@meetploy/cache", () => ({
 
 vi.mock("@meetploy/db", () => ({
 	db: { query: {} },
-	DeploymentStatus: { SUCCESS: "success", PENDING: "pending" },
+	DeploymentStatus: {
+		SUCCESS: "success",
+		PENDING: "pending",
+		UPLOADING: "uploading",
+	},
 	DnsManagementMode: {},
 	eq: vi.fn(),
 	OrganizationStatus: { ACTIVE: "active" },
@@ -65,6 +69,7 @@ const {
 	buildEnvVars,
 	applySkewPin,
 	resolveDeployment,
+	resolvePreflightDeployment,
 	resolveRuntimeDeployment,
 } = await import("./deployment-resolver.js");
 const { db } = await import("@meetploy/db");
@@ -877,3 +882,92 @@ function registerRequestVerificationPolicyTests() {
 	});
 }
 registerRequestVerificationPolicyTests();
+
+describe("resolvePreflightDeployment", () => {
+	function mockDeployment(found: unknown) {
+		const deploymentFindFirst = vi
+			.fn()
+			.mockResolvedValueOnce(found)
+			.mockResolvedValueOnce({
+				id: "deployment",
+				commitSha: "abc123",
+				branch: "main",
+				skewProtection: true,
+			});
+		const projectFindFirst = vi.fn().mockResolvedValue({
+			id: "project",
+			organization: { plan: "pro" },
+			environmentVariables: [{ key: "API_URL", value: "https://api" }],
+		});
+		(
+			db as unknown as {
+				query: {
+					deployment: { findFirst: typeof deploymentFindFirst };
+					project: { findFirst: typeof projectFindFirst };
+				};
+			}
+		).query = {
+			deployment: { findFirst: deploymentFindFirst },
+			project: { findFirst: projectFindFirst },
+		};
+		return deploymentFindFirst;
+	}
+
+	it("resolves a deployment that is still uploading, with its env and limits", async () => {
+		const deploymentFindFirst = mockDeployment({
+			id: "deployment",
+			project: {
+				id: "project",
+				kind: "dynamic",
+				organizationId: "org",
+				deploymentUrl: "app",
+				status: "active",
+				ai: false,
+				logLevel: null,
+				organization: { status: "active" },
+			},
+		});
+
+		const result = await resolvePreflightDeployment("project", "deployment");
+
+		expect(deploymentFindFirst.mock.calls[0]?.[0]).toMatchObject({
+			where: {
+				id: { eq: "deployment" },
+				projectId: { eq: "project" },
+				status: { eq: "uploading" },
+			},
+		});
+		expect(result).toMatchObject({
+			projectId: "project",
+			deploymentId: "deployment",
+			projectKind: "dynamic",
+			organizationId: "org",
+			cpuLimitMs: 30_000,
+			environmentVariables: {
+				API_URL: "https://api",
+				PLOY_DEPLOYMENT_ID: "deployment",
+			},
+		});
+	});
+
+	it.each([
+		["no uploading deployment", undefined],
+		[
+			"an inactive project",
+			{
+				id: "deployment",
+				project: {
+					id: "project",
+					status: "deleted",
+					organization: { status: "active" },
+				},
+			},
+		],
+	])("returns null for %s", async (_name, found) => {
+		mockDeployment(found);
+
+		await expect(
+			resolvePreflightDeployment("project", "deployment"),
+		).resolves.toBeNull();
+	});
+});

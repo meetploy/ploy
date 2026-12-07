@@ -829,15 +829,16 @@ function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
 	};
 }
 
-function instantiateWrapper(
+function wrapperModuleExports(
 	config: WrapperConfig,
 	modules: {
 		userWorkerModule: WorkerModuleLike;
 		ployHandlers?: WorkerModuleLike;
 	},
-): {
-	fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
-} {
+): Record<
+	string,
+	{ fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> }
+> {
 	// Strip ESM imports (runtime modules and the user worker/handlers modules)
 	// and swap the default export for an assignment so the generated wrapper
 	// can run inside a plain VM context with the modules injected as globals.
@@ -845,7 +846,8 @@ function instantiateWrapper(
 		.split("\n")
 		.filter((line) => !line.trimStart().startsWith("import "))
 		.join("\n")
-		.replace("export default {", "moduleExports.handler = {");
+		.replace("export default {", "moduleExports.handler = {")
+		.replaceAll(/^export const (\w+) =/gm, "moduleExports.$1 =");
 
 	const sandbox: Record<string, unknown> = {
 		moduleExports: {} as { handler?: unknown },
@@ -884,7 +886,7 @@ function instantiateWrapper(
 		currentAiToken: async () => "scoped-ai-token",
 	};
 	runInNewContext(source, sandbox);
-	return (sandbox.moduleExports as { handler: never }).handler;
+	return sandbox.moduleExports as never;
 }
 
 function cronTriggerRequest(headers: Record<string, string> = {}): Request {
@@ -2378,5 +2380,178 @@ describe("aiCredentialRuntimeCode", () => {
 		expect(await external.json()).toMatchObject({
 			authorization: "Bearer load-token",
 		});
+	});
+});
+
+function instantiateWrapper(
+	config: WrapperConfig,
+	modules: {
+		userWorkerModule: WorkerModuleLike;
+		ployHandlers?: WorkerModuleLike;
+	},
+): {
+	fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
+} {
+	return wrapperModuleExports(config, modules).handler;
+}
+
+describe("build preflight", () => {
+	const target = { projectId: "project", deploymentId: "deployment" };
+
+	function preflightRequest(body: unknown = target): Request {
+		return new Request("http://handler-preflight/preflight", {
+			method: "POST",
+			body: JSON.stringify(body),
+		});
+	}
+
+	function preflightEnv(start: (factory: () => Promise<unknown>) => unknown) {
+		const getEntrypoint = vi.fn((_name?: string) => ({
+			fetch: async () => {
+				await start(factory);
+				return new Response(null, { status: 204 });
+			},
+		}));
+		let factory: () => Promise<unknown> = async () => undefined;
+		const loader = {
+			get: vi.fn((_id: string | null, load: () => Promise<unknown>) => {
+				factory = load;
+				return { getEntrypoint };
+			}),
+		};
+		const internal = vi.fn(async (_url: string) =>
+			Response.json({
+				...target,
+				projectKind: "dynamic",
+				organizationId: "org",
+				environmentVariables: { API_URL: "https://api.example" },
+			}),
+		);
+		const s3 = vi.fn(async (url: string | Request) =>
+			String(url).endsWith("/sites/project/deployment/index.js")
+				? new Response("export default {};")
+				: new Response("<Error><Code>NoSuchKey</Code></Error>", {
+						status: 404,
+					}),
+		);
+		const memoryCache = { read: vi.fn() };
+		return {
+			getEntrypoint,
+			loader,
+			internal,
+			memoryCache,
+			env: {
+				loader,
+				internal: { fetch: internal },
+				s3: { fetch: s3 },
+				memoryCache,
+				outbound: {},
+				tail: {},
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://s3.local",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "key",
+				S3_SECRET_ACCESS_KEY: "secret",
+				WORKER_STARTUP_CPU_LIMIT_MS: "750",
+			} as never,
+			ctx: {
+				exports: {
+					PloyScopedService: vi.fn(),
+					PloyAiTokenService: vi.fn(),
+					PloyDeploymentService: vi.fn(),
+				},
+			} as never,
+		};
+	}
+
+	it("gives every wrapper an entrypoint that starts the worker without running its handlers", async () => {
+		const userFetch = vi.fn();
+		const exported = wrapperModuleExports(baseWrapperConfig({}), {
+			userWorkerModule: { fetch: userFetch },
+		});
+
+		const response = await exported.PloyPreflight.fetch(
+			new Request("http://preflight/"),
+			{},
+			{},
+		);
+
+		expect(response.status).toBe(204);
+		expect(userFetch).not.toHaveBeenCalled();
+	});
+
+	it("loads the deployment uncached, like serving does, and starts it", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		let config: Record<string, unknown> | undefined;
+		const preflight = preflightEnv(async (factory) => {
+			config = (await factory()) as Record<string, unknown>;
+		});
+
+		const response = await serveModule.PloyPreflightService.fetch(
+			preflightRequest(),
+			preflight.env,
+			preflight.ctx,
+		);
+
+		expect(await response.json()).toEqual({ outcome: "started" });
+		expect(response.status).toBe(200);
+		expect(preflight.internal).toHaveBeenCalledWith(
+			"http://internal/deployment-resolver/preflight/project/deployment",
+			expect.anything(),
+		);
+		expect(preflight.loader.get).toHaveBeenCalledWith(
+			null,
+			expect.any(Function),
+		);
+		expect(preflight.getEntrypoint).toHaveBeenCalledWith("PloyPreflight");
+		expect(preflight.memoryCache.read).not.toHaveBeenCalled();
+		expect(config).toMatchObject({
+			mainModule: "__ploy_wrapper.js",
+			limits: { startupCpuMs: 750 },
+			env: { vars: { API_URL: "https://api.example" } },
+			tails: [],
+		});
+		const modules = config?.modules as Record<string, { js?: string }>;
+		expect(modules["__ploy_runtime/env-inject.js"]?.js).toContain("API_URL");
+		expect(modules["__ploy_wrapper.js"]?.js).toContain(
+			"export const PloyPreflight",
+		);
+	});
+
+	it("reports a worker that throws while starting", async () => {
+		const preflight = preflightEnv(() => {
+			throw new Error(
+				"Failed to start Worker:\nUncaught Error: boom\n  at index.js:1:7",
+			);
+		});
+
+		const response = await serveModule.PloyPreflightService.fetch(
+			preflightRequest(),
+			preflight.env,
+			preflight.ctx,
+		);
+
+		expect(response.status).toBe(422);
+		expect(await response.json()).toEqual({
+			outcome: "startup_failed",
+			error: "Failed to start Worker:\nUncaught Error: boom\n  at index.js:1:7",
+		});
+	});
+
+	it("names the startup CPU limit a worker ran into", async () => {
+		const preflight = preflightEnv(() => {
+			throw new Error("Worker exceeded CPU time limit during startup.");
+		});
+
+		const response = await serveModule.PloyPreflightService.fetch(
+			preflightRequest(),
+			preflight.env,
+			preflight.ctx,
+		);
+
+		expect(response.status).toBe(422);
+		expect(((await response.json()) as { error: string }).error).toContain(
+			"startup CPU time limit of 750 ms",
+		);
 	});
 });

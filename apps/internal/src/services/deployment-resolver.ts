@@ -651,18 +651,19 @@ async function resolveCachedProjectBindings(
 }
 
 /**
- * The active project owning a successful deployment, or null. Returns null
- * rather than throwing so a refused deployment is cached too.
+ * The active project owning a deployment in the given status, or null.
+ * Returns null rather than throwing so a refused deployment is cached too.
  */
 async function findActiveRuntimeProject(
 	projectId: string,
 	deploymentId: string,
+	status: DeploymentStatus = DeploymentStatus.SUCCESS,
 ): Promise<ResolvedTarget["project"] | null> {
 	const deployment = await db.query.deployment.findFirst({
 		where: {
 			id: { eq: deploymentId },
 			projectId: { eq: projectId },
-			status: { eq: DeploymentStatus.SUCCESS },
+			status: { eq: status },
 		},
 		columns: { id: true },
 		with: {
@@ -697,6 +698,29 @@ async function findActiveRuntimeProject(
 		ai: deployment.project.ai,
 		logLevel: deployment.project.logLevel,
 	};
+}
+
+/**
+ * A deployment the builder has uploaded but not yet marked successful,
+ * resolved like a runtime deployment so the handler can load it for the build
+ * preflight. Uncached: nothing serves it yet, and the next lookup must see the
+ * deployment's current status.
+ */
+export async function resolvePreflightDeployment(
+	projectId: string,
+	deploymentId: string,
+): Promise<ResolvedResult | null> {
+	const project = await findActiveRuntimeProject(
+		projectId,
+		deploymentId,
+		DeploymentStatus.UPLOADING,
+	);
+	if (!project) {
+		return null;
+	}
+	return await resolveProjectBindings(project, deploymentId, {
+		logContext: { resolver: "preflight", projectId, deploymentId },
+	});
 }
 
 /**
