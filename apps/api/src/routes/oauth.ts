@@ -13,6 +13,19 @@ import { nativeOauth } from "./oauth-native.js";
 
 import type { ServerTypes } from "@/vars.js";
 
+/** Compares digests so the time taken reveals nothing about the secret. */
+function clientSecretMatches(
+	provided: string | undefined,
+	expected: string | null,
+): boolean {
+	if (!provided || !expected) {
+		return false;
+	}
+	const digest = (value: string) =>
+		crypto.createHash("sha256").update(value).digest();
+	return crypto.timingSafeEqual(digest(provided), digest(expected));
+}
+
 interface OAuthClient {
 	clientId: string;
 	clientSecret: string;
@@ -268,7 +281,10 @@ oauth.openapi(token, async (c) => {
 	}
 
 	// Only validate client_secret for non-public clients
-	if (!client.isPublic && client_secret !== client.clientSecret) {
+	if (
+		!client.isPublic &&
+		!clientSecretMatches(client_secret, client.clientSecret)
+	) {
 		return c.json(
 			{
 				error: "invalid_client",

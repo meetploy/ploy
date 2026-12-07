@@ -7,7 +7,10 @@ import {
 	getSandboxAuthToken,
 	postToSandboxService,
 } from "@/lib/sandbox-service-client.js";
-import { assertOrganizationManager } from "@/middleware/organization-role.js";
+import {
+	assertOrganizationManager,
+	assertOrganizationMember,
+} from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
 import { BUILD_SANDBOX_PREFIX, createSandboxToken } from "@meetploy/shared";
@@ -235,9 +238,10 @@ sandboxRoutes.openapi(launchRoute, async (c) => {
 	}
 	const { id, externalId } = c.req.param();
 	const { organizationId } = await verifyProjectAccess(user.id, id);
+	await assertOrganizationMember(user.id, organizationId);
 	const launch = c.req.valid("json");
 	// Choosing the image or keeping a sandbox alive changes what runs and what
-	// it costs; plain launches stay open to members.
+	// it costs; plain launches stay open to members other than viewers.
 	if (
 		launch?.image !== undefined ||
 		launch?.keepAlive !== undefined ||
@@ -276,6 +280,7 @@ function simpleActionRoute(action: "resume" | "stop") {
 		}
 		const { id, externalId } = c.req.param();
 		const { organizationId } = await verifyProjectAccess(user.id, id);
+		await assertOrganizationMember(user.id, organizationId);
 		const scope = await buildScope(organizationId, id, externalId);
 		const result = await relaySandboxAction(action, externalId, { scope });
 		return c.json(result as Record<string, unknown>, 200);

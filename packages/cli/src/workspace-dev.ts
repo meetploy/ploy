@@ -5,6 +5,7 @@ import {
 	EmulatorServer,
 	applyWorkspaceMigrations,
 	initializeDatabases,
+	isLoopbackHostname,
 	startMockServer,
 	type DatabaseManager,
 	type MockServer,
@@ -407,6 +408,7 @@ export async function startWorkspaceDev(
 			{},
 			{
 				port: effectiveDashboardPort,
+				allowRemote: !isLoopbackHostname(host),
 				workerUrl: defaultWorkerUrl,
 				workspace: mockProjects,
 				dashboardEnabled: true,

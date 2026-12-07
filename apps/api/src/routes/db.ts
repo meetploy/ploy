@@ -13,6 +13,7 @@ import {
 	eq,
 	InternalUsageKind,
 	OrganizationPlan,
+	OrganizationStatus,
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
@@ -1240,7 +1241,10 @@ async function verifyOrgDatabaseAccess(
 		},
 	});
 
-	if (!userOrg || !userOrg.organization) {
+	if (
+		!userOrg?.organization ||
+		userOrg.organization.status === OrganizationStatus.DELETED
+	) {
 		throw new HTTPException(403, {
 			message: "You do not have access to this organization",
 		});

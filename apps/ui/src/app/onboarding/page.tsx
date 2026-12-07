@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 
 import { UserProvider } from "@/components/providers/user-provider";
-import { getSafeCallbackUrl } from "@/lib/safe-callback-url";
 import { fetchServerData } from "@/lib/server-api";
+
+import { getSafeCallbackUrl } from "@meetploy/shared";
 
 import { OnboardingClient } from "./onboarding-client";
 

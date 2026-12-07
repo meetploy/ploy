@@ -43,7 +43,8 @@ export async function assertOrganizationManager(
 
 /**
  * Any member who can change code (everyone except viewers): creating Ploy Git
- * repositories and minting push credentials.
+ * repositories, minting push credentials, and building or rolling back
+ * deployments.
  */
 export async function assertOrganizationMember(
 	userId: string,
@@ -66,7 +67,7 @@ export async function assertOrganizationMember(
 
 	if (membership.role === OrganizationRole.VIEWER) {
 		throw new HTTPException(403, {
-			message: "Viewers cannot change this organization's repositories",
+			message: "Viewers cannot make changes in this organization",
 		});
 	}
 

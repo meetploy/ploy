@@ -161,7 +161,12 @@ export function runtimeServiceScopes(
 		scopes.primary = {
 			service: "primary",
 			prefixes: ["/"],
-			headers: { "X-Ploy-Asset-Fetch": config.deploymentId },
+			// The worker chooses X-Ploy-Host, so the primary handler checks that
+			// the host it asks for belongs to this project.
+			headers: {
+				"X-Ploy-Asset-Fetch": config.deploymentId,
+				"X-Ploy-Asset-Project": config.projectId,
+			},
 		};
 	}
 	if (config.fileStorages && config.fileStorages.length > 0) {

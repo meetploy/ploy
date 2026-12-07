@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import {
 	buildGitHubAppInstallUrl,
 	isDeployButtonAttemptExpired,
@@ -642,6 +643,7 @@ deployButton.openapi(createAttemptRoute, async (c) => {
 		user.id,
 		body.organizationId,
 	);
+	await assertOrganizationMember(user.id, body.organizationId);
 	await assertProjectLimit(body.organizationId, organization.plan);
 
 	const repositoryName = validationError(() =>
@@ -898,6 +900,7 @@ deployButton.openapi(finalizeAttemptRoute, async (c) => {
 			user.id,
 			attempt.organizationId,
 		);
+		await assertOrganizationMember(user.id, attempt.organizationId);
 		await assertProjectLimit(attempt.organizationId, organization.plan);
 		const repository = await db.query.repository.findFirst({
 			where: {

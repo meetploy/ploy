@@ -1,5 +1,6 @@
 import { formatError } from "@/error.js";
 import {
+	assetObjectKey,
 	createS3Client,
 	getS3Config,
 	MIME_TYPES,
@@ -73,8 +74,12 @@ export async function handleImageProxy(
 		throw new Error("S3 configuration is required");
 	}
 
+	const assetPath = assetObjectKey(fsDir, imageUrl);
+	if (!assetPath) {
+		return new Response("Image not found", { status: 404 });
+	}
+
 	const s3Client = createS3Client(s3Config, env.s3);
-	const assetPath = fsDir + "assets" + imageUrl;
 
 	let body: ReadableStream<Uint8Array> | null = null;
 	let contentEncoding: string | null = null;

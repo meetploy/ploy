@@ -2222,6 +2222,35 @@ describe("public Next.js cache isolation", () => {
 	);
 });
 
+describe("ASSETS binding host isolation", () => {
+	it("refuses an asset fetch for another project's host", async () => {
+		const memoryRead = vi.fn().mockResolvedValueOnce({
+			deployment: {
+				projectId: "victim-project",
+				organizationId: "victim-org",
+				deploymentId: "victim-deployment",
+				projectKind: "dynamic",
+				accessProtection: { signInUrl: "https://ploy.example/sign-in" },
+			},
+		});
+		const response = await serveModule.default.fetch(
+			new Request("http://handler-internal/private/report?dpl=!", {
+				headers: {
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Host": "victim.example",
+					"X-Ploy-Asset-Fetch": "attacker-deployment",
+					"X-Ploy-Asset-Project": "attacker-project",
+				},
+			}),
+			{ memoryCache: { read: memoryRead } } as never,
+			{} as never,
+		);
+		expect(response.status).toBe(404);
+		expect(await response.text()).toBe("Deployment not found");
+		expect(memoryRead).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe("aiCredentialRuntimeCode", () => {
 	const HALF_LIFE = 30 * 60 * 1000;
 

@@ -69,6 +69,29 @@ export function getS3Config(env: S3EnvBindings): S3Config | null {
 	};
 }
 
+// eslint-disable-next-line no-control-regex
+const UNSAFE_ASSET_PATH_CHARACTERS = /[\u0000-\u001f\u007f\\]/;
+
+/**
+ * The object key of a deployment asset, or null when `assetPath` could leave
+ * the deployment's `assets/` prefix. URL parsing collapses `.` and `..`
+ * segments before the storage request is signed, so they must never reach a
+ * key built from request input.
+ */
+export function assetObjectKey(
+	fsDir: string,
+	assetPath: string,
+): string | null {
+	if (
+		!assetPath.startsWith("/") ||
+		UNSAFE_ASSET_PATH_CHARACTERS.test(assetPath) ||
+		assetPath.split("/").some((segment) => segment === "." || segment === "..")
+	) {
+		return null;
+	}
+	return `${fsDir}assets${assetPath}`;
+}
+
 export function createS3Client(
 	config: S3Config,
 	s3Service?: {
