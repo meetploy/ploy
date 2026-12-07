@@ -30,6 +30,7 @@ vi.mock("@meetploy/db", () => ({
 			projectSandboxBinding: { findFirst: vi.fn().mockResolvedValue(null) },
 		},
 	},
+	OrganizationRole: { VIEWER: "viewer" },
 	OrganizationStatus: { DELETED: "deleted" },
 	ProjectStatus: { DELETED: "deleted" },
 }));
@@ -113,6 +114,14 @@ describe("sandbox management routes", () => {
 		expect((await post("launch", { keepAlive: true })).status).toBe(403);
 		expect((await post("resume")).status).toBe(200);
 		expect((await post("stop")).status).toBe(200);
+	});
+
+	it("refuses launch, resume and stop for viewers", async () => {
+		asRole("viewer");
+		expect((await post("launch", {})).status).toBe(403);
+		expect((await post("resume")).status).toBe(403);
+		expect((await post("stop")).status).toBe(403);
+		expect(postToSandbox).not.toHaveBeenCalled();
 	});
 
 	it("restricts secrets to managers", async () => {

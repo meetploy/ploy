@@ -66,10 +66,9 @@ async function getAuthorizedDeployment(
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
+	await assertOrganizationAccess(userId, project.organizationId);
 	if (mutation) {
 		await assertOrganizationMember(userId, project.organizationId);
-	} else {
-		await assertOrganizationAccess(userId, project.organizationId);
 	}
 
 	return { ...deployment, project };
