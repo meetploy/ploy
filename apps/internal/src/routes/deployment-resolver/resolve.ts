@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
 	resolveDeployment,
 	resolveRuntimeDeployment,
+	resolvePreflightDeployment,
 } from "@/services/deployment-resolver.js";
 
 import { db } from "@meetploy/db";
@@ -36,6 +37,28 @@ resolveRoutes.get("/runtime/:projectId/:deploymentId", async (c) => {
 	return c.json(
 		await resolveRuntimeDeployment(projectId, deploymentId, host.toLowerCase()),
 	);
+});
+
+// The handler's build preflight loads a deployment that is still uploading,
+// before it is marked successful and can serve traffic.
+resolveRoutes.get("/preflight/:projectId/:deploymentId", async (c) => {
+	const projectId = c.req.param("projectId");
+	const deploymentId = c.req.param("deploymentId");
+	if (
+		!runtimeScopePattern.test(projectId) ||
+		!runtimeScopePattern.test(deploymentId)
+	) {
+		return c.json({ error: "Invalid preflight deployment scope" }, 400);
+	}
+
+	const result = await resolvePreflightDeployment(projectId, deploymentId);
+	if (!result) {
+		return c.json({ error: "Preflight deployment not found" }, 404);
+	}
+	return c.json({
+		...result,
+		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
+	});
 });
 
 // File storage behind a signed URL: who owns it and its signing version.
