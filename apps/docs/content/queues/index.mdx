@@ -104,17 +104,13 @@ async message(event) {
 
 ### Retries and Dead Letters
 
-A message whose handler throws is retried with exponential backoff: 1 s after the first failure, then 2 s, 4 s and so on, up to 60 s between attempts. Each queue delivers a message at most 3 times, shown as **Max attempts** on the queue's dashboard page. After its last failed attempt the message is dead-lettered: it is not delivered again, its last error is kept, and Ploy raises an [error alert](/platform/error-alerts).
-
-`ploy dev` follows the same policy, so a handler that keeps failing locally stops after 3 attempts instead of retrying forever. The local dashboard lists each message's attempt count and last error, and counts dead-lettered messages.
-
-### Retries and Redelivery
-
 Delivery is at least once, so make your handler idempotent:
 
-- A message whose handler throws is retried after 1 s, then 2 s, 4 s and so on, up to 1 minute between attempts.
-- After its last attempt (3 by default) fails, the message is dead-lettered and logged as an error on your project.
+- A message whose handler throws is retried with exponential backoff: 1 s after the first failure, then 2 s, 4 s and so on, up to 60 s between attempts.
+- Each queue delivers a message at most 3 times, shown as **Max attempts** on the queue's dashboard page. After its last failed attempt the message is dead-lettered: it is not delivered again, its last error is kept, and Ploy raises an [error alert](/platform/error-alerts).
 - If a delivery is interrupted before its result is recorded, for example by a platform restart, the message is delivered again about 15 minutes after that delivery started. The interrupted delivery counts as an attempt, and a result it reports later is ignored.
+
+`ploy dev` follows the same retry and dead-letter policy, so a handler that keeps failing locally stops after 3 attempts instead of retrying forever. The local dashboard lists each message's attempt count and last error, and counts dead-lettered messages.
 
 <Callout type="info">
 	Each message can spend 5 s (Free), 30 s (Pro), or 5 min (Enterprise) of CPU
