@@ -431,7 +431,7 @@ import { ploy, z } from "@meetploy/start";
 
 const worker = ploy<PloyEnv>()
   .queue(
-    "TASKS",
+    "tasks", // queue name from ploy.yaml (TASKS: tasks), not the binding
     {
       payload: z.object({
         type: z.string(),

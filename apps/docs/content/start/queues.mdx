@@ -42,7 +42,7 @@ import { ploy, z } from "@meetploy/start";
 
 const worker = ploy<PloyEnv>()
 	.queue(
-		"TASKS",
+		"tasks",
 		{
 			payload: z.object({
 				task: z.string(),
@@ -61,8 +61,11 @@ export default worker;
 ```
 
 <Callout type="info">
-	The queue name in `.queue()` must match the binding name in your `ploy.yaml`
-	(e.g., "TASKS").
+	`.queue()` takes the queue name, the value in your `ploy.yaml` (`tasks` for
+	`TASKS: tasks`), not the binding name. Names are matched case-insensitively,
+	so `.queue("TASKS")` also handles `tasks`. A message for a queue without a
+	matching handler throws, so it is retried and then dead-lettered instead of
+	being dropped.
 </Callout>
 
 ## Queue Context
@@ -94,7 +97,7 @@ interface QueueContext<Env, State, Payload> {
 Call `ctx.ack()` to mark the message as processed:
 
 ```typescript
-.queue("TASKS", {...}, async (ctx) => {
+.queue("tasks", {...}, async (ctx) => {
   await processTask(ctx.message.payload);
   ctx.ack(); // Message processed successfully
 })
@@ -105,7 +108,7 @@ Call `ctx.ack()` to mark the message as processed:
 Call `ctx.retry()` to requeue the message:
 
 ```typescript
-.queue("TASKS", {...}, async (ctx) => {
+.queue("tasks", {...}, async (ctx) => {
   try {
     await processTask(ctx.message.payload);
     ctx.ack();
@@ -124,7 +127,7 @@ Call `ctx.retry()` to requeue the message:
 Call `ctx.deadLetter()` to stop processing and log the failure:
 
 ```typescript
-.queue("TASKS", {...}, async (ctx) => {
+.queue("tasks", {...}, async (ctx) => {
   if (!isValidPayload(ctx.message.payload)) {
     ctx.deadLetter("Invalid payload");
     return;
@@ -184,10 +187,16 @@ Send messages to queues via the binding in your HTTP routes:
 
 Handle multiple queues by calling `.queue()` multiple times:
 
+```yaml title="ploy.yaml"
+queue:
+  EMAILS: emails
+  TASKS: tasks
+```
+
 ```typescript
 const worker = ploy<PloyEnv>()
 	.queue(
-		"EMAILS",
+		"emails",
 		{
 			payload: z.object({
 				to: z.string().email(),
@@ -202,7 +211,7 @@ const worker = ploy<PloyEnv>()
 	)
 
 	.queue(
-		"TASKS",
+		"tasks",
 		{
 			payload: z.object({
 				task: z.string(),
@@ -229,7 +238,7 @@ const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 
 	.queue(
-		"ORDERS",
+		"orders",
 		{
 			payload: z.object({ orderId: z.string() }),
 		},
@@ -252,6 +261,11 @@ const worker = ploy<PloyEnv>()
 ```
 
 ## Full Example
+
+```yaml title="ploy.yaml"
+queue:
+  ORDER_QUEUE: orders
+```
 
 ```typescript
 import { ploy, withDrizzle, z } from "@meetploy/start";
@@ -297,7 +311,7 @@ const worker = ploy<PloyEnv>()
 
 	// Queue handler
 	.queue(
-		"ORDER_QUEUE",
+		"orders",
 		{
 			payload: z.object({
 				action: z.enum(["process", "cancel", "refund"]),
