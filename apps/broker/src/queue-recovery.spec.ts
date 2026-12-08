@@ -1,4 +1,12 @@
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	test,
+	vi,
+} from "vitest";
 
 import { db, eq, MessageStatus, tables } from "@meetploy/db";
 
@@ -7,8 +15,18 @@ import {
 	ABANDONED_DELIVERY_ERROR,
 	claimPendingQueueMessages,
 	failedDeliveryValues,
+	pollQueueMessages,
 	recoverAbandonedQueueMessages,
 } from "./queue-polling.js";
+
+import type * as Tools from "@meetploy/tools";
+
+const recordProjectFailure = vi.hoisted(() => vi.fn());
+
+vi.mock("@meetploy/tools", async (importOriginal) => ({
+	...(await importOriginal<typeof Tools>()),
+	recordProjectFailure,
+}));
 
 const ORG_ID = "queue-recovery-org";
 const QUEUE_ID = "queue-recovery-queue";
@@ -29,11 +47,13 @@ async function seedProcessing(options: {
 	attempt: number;
 	claimedAgoMs: number;
 	visibleInMs: number;
+	sourceProjectId?: string;
 }): Promise<void> {
 	const now = Date.now();
 	await db.insert(tables.queueMessage).values({
 		id: MESSAGE_ID,
 		queueId: QUEUE_ID,
+		sourceProjectId: options.sourceProjectId,
 		deploymentHost: "queue-recovery.example.test",
 		payload: {},
 		status: MessageStatus.PROCESSING,
@@ -61,6 +81,11 @@ beforeEach(async () => {
 		organizationId: ORG_ID,
 		maxAttempts: 3,
 	});
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+	recordProjectFailure.mockClear();
 });
 
 afterAll(cleanup);
@@ -162,5 +187,68 @@ describe("abandoned queue deliveries", () => {
 		);
 
 		expect((await message())?.status).toBe(MessageStatus.PENDING);
+	});
+
+	test("concurrent sweeps return a delivery to the queue once", async () => {
+		await seedProcessing({
+			attempt: 1,
+			claimedAgoMs: 20 * MINUTE,
+			visibleInMs: -19 * MINUTE,
+		});
+
+		await Promise.all([
+			recoverAbandonedQueueMessages(),
+			recoverAbandonedQueueMessages(),
+		]);
+
+		const row = await message();
+		expect(row?.status).toBe(MessageStatus.PENDING);
+		expect(row?.attempt).toBe(1);
+	});
+
+	test("concurrent sweeps alert a dead-lettered delivery once", async () => {
+		await seedProcessing({
+			attempt: 3,
+			claimedAgoMs: 20 * MINUTE,
+			visibleInMs: -19 * MINUTE,
+			sourceProjectId: "queue-recovery-project",
+		});
+
+		await Promise.all([
+			recoverAbandonedQueueMessages(),
+			recoverAbandonedQueueMessages(),
+		]);
+
+		expect((await message())?.status).toBe(MessageStatus.DEAD_LETTER);
+		expect(recordProjectFailure).toHaveBeenCalledTimes(1);
+		expect(recordProjectFailure).toHaveBeenCalledWith(
+			expect.objectContaining({
+				projectId: "queue-recovery-project",
+				type: "QueueDeadLetterError",
+			}),
+		);
+	});
+
+	test("a failed recovery does not stop deliveries", async () => {
+		await db.insert(tables.queueMessage).values({
+			id: MESSAGE_ID,
+			queueId: QUEUE_ID,
+			payload: {},
+			visibleAt: new Date(Date.now() - 1_000),
+		});
+		vi.spyOn(db.query.queueMessage, "findMany").mockRejectedValueOnce(
+			new Error("recovery bug"),
+		);
+
+		await expect(pollQueueMessages()).rejects.toThrow(
+			"Recovering abandoned queue messages failed: recovery bug",
+		);
+
+		// Claimed, then dead-lettered for its missing deployment host.
+		await vi.waitFor(async () => {
+			const row = await message();
+			expect(row?.attempt).toBe(1);
+			expect(row?.status).toBe(MessageStatus.DEAD_LETTER);
+		});
 	});
 });
