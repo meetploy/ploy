@@ -405,8 +405,9 @@ export function failedDeliveryValues(
  * that was its last attempt. A late result of the abandoned attempt is
  * discarded, since outcomes are only recorded for the attempt still processing.
  */
-export async function recoverAbandonedQueueMessages(): Promise<number> {
-	const now = Date.now();
+export async function recoverAbandonedQueueMessages(
+	now = Date.now(),
+): Promise<number> {
 	const abandoned = await db.query.queueMessage.findMany({
 		where: {
 			status: MessageStatus.PROCESSING,

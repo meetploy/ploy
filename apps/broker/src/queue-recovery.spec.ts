@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
 	afterAll,
 	afterEach,
@@ -13,25 +15,34 @@ import { db, eq, MessageStatus, tables } from "@meetploy/db";
 import { recordQueueOutcome } from "./operation-outcomes.js";
 import {
 	ABANDONED_DELIVERY_ERROR,
-	claimPendingQueueMessages,
 	failedDeliveryValues,
 	pollQueueMessages,
 	recoverAbandonedQueueMessages,
 } from "./queue-polling.js";
 
-import type * as Tools from "@meetploy/tools";
+type Module = Record<string, unknown>;
 
-const recordProjectFailure = vi.hoisted(() => vi.fn());
-
+const mocks = vi.hoisted(() => ({ record: vi.fn(), failure: vi.fn() }));
+vi.mock("@meetploy/instrumentation", async (importOriginal) => ({
+	...(await importOriginal<Module>()),
+	recordPlatformOperation: mocks.record,
+}));
 vi.mock("@meetploy/tools", async (importOriginal) => ({
-	...(await importOriginal<typeof Tools>()),
-	recordProjectFailure,
+	...(await importOriginal<Module>()),
+	recordProjectFailure: mocks.failure,
 }));
 
-const ORG_ID = "queue-recovery-org";
-const QUEUE_ID = "queue-recovery-queue";
-const MESSAGE_ID = "queue-recovery-message";
+const RUN = randomUUID();
+const ORG_ID = `queue-recovery-org-${RUN}`;
+const QUEUE_ID = `queue-recovery-queue-${RUN}`;
+const PROJECT_ID = `queue-recovery-project-${RUN}`;
 const MINUTE = 60_000;
+const GRACE_MS = 15 * MINUTE;
+// The sweep runs at a fixed instant far in the past, so it only matches this
+// spec's rows, never other fixtures sharing the test database.
+const NOW = Date.UTC(2001, 0, 1) + Math.floor(Math.random() * 86_400_000);
+
+let messageId = "";
 
 async function cleanup(): Promise<void> {
 	await db
@@ -49,28 +60,33 @@ async function seedProcessing(options: {
 	visibleInMs: number;
 	sourceProjectId?: string;
 }): Promise<void> {
-	const now = Date.now();
 	await db.insert(tables.queueMessage).values({
-		id: MESSAGE_ID,
+		id: messageId,
 		queueId: QUEUE_ID,
-		sourceProjectId: options.sourceProjectId,
 		deploymentHost: "queue-recovery.example.test",
+		sourceProjectId: options.sourceProjectId,
 		payload: {},
 		status: MessageStatus.PROCESSING,
 		attempt: options.attempt,
-		createdAt: new Date(now - options.claimedAgoMs - MINUTE),
-		updatedAt: new Date(now - options.claimedAgoMs),
-		visibleAt: new Date(now + options.visibleInMs),
+		createdAt: new Date(NOW - options.claimedAgoMs - MINUTE),
+		updatedAt: new Date(NOW - options.claimedAgoMs),
+		visibleAt: new Date(NOW + options.visibleInMs),
 	});
+}
+
+async function recover(): Promise<number> {
+	return await recoverAbandonedQueueMessages(NOW);
 }
 
 async function message() {
 	return await db.query.queueMessage.findFirst({
-		where: { id: { eq: MESSAGE_ID } },
+		where: { id: { eq: messageId } },
 	});
 }
 
 beforeEach(async () => {
+	vi.clearAllMocks();
+	messageId = `queue-recovery-message-${randomUUID()}`;
 	await cleanup();
 	await db
 		.insert(tables.organization)
@@ -85,7 +101,6 @@ beforeEach(async () => {
 
 afterEach(() => {
 	vi.restoreAllMocks();
-	recordProjectFailure.mockClear();
 });
 
 afterAll(cleanup);
@@ -119,56 +134,73 @@ describe("abandoned queue deliveries", () => {
 			visibleInMs: -19 * MINUTE,
 		});
 
-		expect(await recoverAbandonedQueueMessages()).toBe(1);
+		expect(await recover()).toBe(1);
 
 		const recovered = await message();
 		expect(recovered?.status).toBe(MessageStatus.PENDING);
 		expect(recovered?.attempt).toBe(1);
 		expect(recovered?.lastError).toBe(ABANDONED_DELIVERY_ERROR);
-
-		await db
-			.update(tables.queueMessage)
-			.set({ visibleAt: new Date(Date.now() - 1_000) })
-			.where(eq(tables.queueMessage.id, MESSAGE_ID));
-		const claimed = await claimPendingQueueMessages();
-		expect(claimed.find((m) => m.id === MESSAGE_ID)?.attempt).toBe(2);
+		expect(recovered?.visibleAt.getTime()).toBe(NOW + 1_000);
+		expect(mocks.record).toHaveBeenCalledWith("queue_attempt", "failure");
+		expect(mocks.record).not.toHaveBeenCalledWith("queue", "failure");
 	});
 
-	test("leaves a long delivery within the in-flight grace alone", async () => {
+	test("recovers a delivery exactly at its visibility timeout and grace", async () => {
 		await seedProcessing({
 			attempt: 1,
-			claimedAgoMs: 5 * MINUTE,
-			visibleInMs: -4 * MINUTE,
+			claimedAgoMs: GRACE_MS,
+			visibleInMs: 0,
 		});
 
-		expect(await recoverAbandonedQueueMessages()).toBe(0);
+		expect(await recover()).toBe(1);
+		expect((await message())?.status).toBe(MessageStatus.PENDING);
+	});
+
+	test("leaves a delivery claimed just under the grace ago alone", async () => {
+		await seedProcessing({
+			attempt: 1,
+			claimedAgoMs: GRACE_MS - 1,
+			visibleInMs: -GRACE_MS,
+		});
+
+		expect(await recover()).toBe(0);
 		expect((await message())?.status).toBe(MessageStatus.PROCESSING);
 	});
 
-	test("leaves a delivery within its visibility timeout alone", async () => {
+	test("leaves a delivery just inside its visibility timeout alone", async () => {
 		await seedProcessing({
 			attempt: 1,
 			claimedAgoMs: 30 * MINUTE,
-			visibleInMs: 30 * MINUTE,
+			visibleInMs: 1,
 		});
 
-		expect(await recoverAbandonedQueueMessages()).toBe(0);
+		expect(await recover()).toBe(0);
 		expect((await message())?.status).toBe(MessageStatus.PROCESSING);
 	});
 
-	test("dead-letters an abandoned last attempt", async () => {
+	test("dead-letters an abandoned last attempt and alerts", async () => {
 		await seedProcessing({
 			attempt: 3,
 			claimedAgoMs: 20 * MINUTE,
 			visibleInMs: -19 * MINUTE,
+			sourceProjectId: PROJECT_ID,
 		});
 
-		await recoverAbandonedQueueMessages();
+		await recover();
 
 		const row = await message();
 		expect(row?.status).toBe(MessageStatus.DEAD_LETTER);
 		expect(row?.deadLetteredAt).not.toBeNull();
 		expect(row?.lastError).toBe(ABANDONED_DELIVERY_ERROR);
+		expect(mocks.record).toHaveBeenCalledWith("queue", "failure");
+		expect(mocks.failure).toHaveBeenCalledOnce();
+		expect(mocks.failure).toHaveBeenCalledWith(
+			expect.objectContaining({
+				projectId: PROJECT_ID,
+				type: "QueueDeadLetterError",
+				error: ABANDONED_DELIVERY_ERROR,
+			}),
+		);
 	});
 
 	test("discards a late result of the abandoned attempt", async () => {
@@ -177,16 +209,40 @@ describe("abandoned queue deliveries", () => {
 			claimedAgoMs: 20 * MINUTE,
 			visibleInMs: -19 * MINUTE,
 		});
-		await recoverAbandonedQueueMessages();
+		await recover();
 
 		await recordQueueOutcome(
-			MESSAGE_ID,
+			messageId,
 			"success",
 			{ status: MessageStatus.ACKNOWLEDGED, acknowledgedAt: new Date() },
 			1,
 		);
 
 		expect((await message())?.status).toBe(MessageStatus.PENDING);
+	});
+
+	test("keeps a redelivery when the abandoned attempt reports late", async () => {
+		await seedProcessing({
+			attempt: 1,
+			claimedAgoMs: 20 * MINUTE,
+			visibleInMs: -19 * MINUTE,
+		});
+		await recover();
+		await db
+			.update(tables.queueMessage)
+			.set({ status: MessageStatus.PROCESSING, attempt: 2 })
+			.where(eq(tables.queueMessage.id, messageId));
+
+		await recordQueueOutcome(
+			messageId,
+			"success",
+			{ status: MessageStatus.ACKNOWLEDGED, acknowledgedAt: new Date() },
+			1,
+		);
+
+		const row = await message();
+		expect(row?.status).toBe(MessageStatus.PROCESSING);
+		expect(row?.attempt).toBe(2);
 	});
 
 	test("concurrent sweeps return a delivery to the queue once", async () => {
@@ -196,10 +252,7 @@ describe("abandoned queue deliveries", () => {
 			visibleInMs: -19 * MINUTE,
 		});
 
-		await Promise.all([
-			recoverAbandonedQueueMessages(),
-			recoverAbandonedQueueMessages(),
-		]);
+		await Promise.all([recover(), recover()]);
 
 		const row = await message();
 		expect(row?.status).toBe(MessageStatus.PENDING);
@@ -211,19 +264,16 @@ describe("abandoned queue deliveries", () => {
 			attempt: 3,
 			claimedAgoMs: 20 * MINUTE,
 			visibleInMs: -19 * MINUTE,
-			sourceProjectId: "queue-recovery-project",
+			sourceProjectId: PROJECT_ID,
 		});
 
-		await Promise.all([
-			recoverAbandonedQueueMessages(),
-			recoverAbandonedQueueMessages(),
-		]);
+		await Promise.all([recover(), recover()]);
 
 		expect((await message())?.status).toBe(MessageStatus.DEAD_LETTER);
-		expect(recordProjectFailure).toHaveBeenCalledTimes(1);
-		expect(recordProjectFailure).toHaveBeenCalledWith(
+		expect(mocks.failure).toHaveBeenCalledOnce();
+		expect(mocks.failure).toHaveBeenCalledWith(
 			expect.objectContaining({
-				projectId: "queue-recovery-project",
+				projectId: PROJECT_ID,
 				type: "QueueDeadLetterError",
 			}),
 		);
@@ -231,7 +281,7 @@ describe("abandoned queue deliveries", () => {
 
 	test("a failed recovery does not stop deliveries", async () => {
 		await db.insert(tables.queueMessage).values({
-			id: MESSAGE_ID,
+			id: messageId,
 			queueId: QUEUE_ID,
 			payload: {},
 			visibleAt: new Date(Date.now() - 1_000),
