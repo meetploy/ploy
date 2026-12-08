@@ -192,6 +192,7 @@ interface AuthContextValue {
 		email: string,
 		password: string,
 		metadata?: Record<string, unknown>,
+		options?: { redirectTo?: string }, // where the verification link returns
 	) => Promise<PloyUser>;
 	signIn: (email: string, password: string) => Promise<PloyUser>;
 	requestPasswordReset: (
