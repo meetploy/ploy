@@ -11,6 +11,12 @@ import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 import { recordQueueOutcome } from "./operation-outcomes.js";
 import { measureBrokerPoll } from "./poll-metrics.js";
 
+const QUEUE_RETRY_BASE_DELAY_MS = 1000;
+const QUEUE_RETRY_MAX_DELAY_MS = 60_000;
+
+export const ABANDONED_DELIVERY_ERROR =
+	"Delivery abandoned: no handler result was recorded before the delivery lease expired";
+
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
 const QUEUE_POLL_BATCH_SIZE = Math.max(
 	1,
@@ -285,34 +291,12 @@ export async function processQueueMessage(
 			error: errorMessage,
 		});
 
-		// Check if we should retry or dead-letter
-		const currentAttempt = message.attempt;
-		if (currentAttempt >= maxAttempts) {
-			// Max attempts reached - dead letter
-			await recordQueueOutcome(
-				message.id,
-				"failure",
-				{
-					status: MessageStatus.DEAD_LETTER,
-					deadLetteredAt: new Date(),
-					lastError: errorMessage,
-				},
-				message.attempt,
-			);
-		} else {
-			// Retry with exponential backoff
-			const backoffMs = Math.min(1000 * Math.pow(2, currentAttempt - 1), 60000);
-			await recordQueueOutcome(
-				message.id,
-				"failure",
-				{
-					status: MessageStatus.PENDING,
-					visibleAt: new Date(Date.now() + backoffMs),
-					lastError: errorMessage,
-				},
-				message.attempt,
-			);
-		}
+		await recordQueueOutcome(
+			message.id,
+			"failure",
+			failedDeliveryValues(message.attempt, maxAttempts, errorMessage),
+			message.attempt,
+		);
 	}
 }
 
@@ -321,6 +305,8 @@ async function pollQueueMessages(): Promise<void> {
 	if (isShuttingDown) {
 		return;
 	}
+
+	await recoverAbandonedQueueMessages();
 
 	const pendingMessages = await claimPendingQueueMessages();
 
@@ -357,4 +343,77 @@ export function startQueuePolling(): () => Promise<void> {
 		isShuttingDown = true;
 		await loop.stop();
 	};
+}
+/**
+ * The outcome of a failed delivery: another attempt after an exponential
+ * backoff, or the dead-letter state once the queue's attempts are used up.
+ */
+export function failedDeliveryValues(
+	attempt: number,
+	maxAttempts: number,
+	error: string,
+	now = Date.now(),
+): Partial<typeof tables.queueMessage.$inferInsert> {
+	if (attempt >= maxAttempts) {
+		return {
+			status: MessageStatus.DEAD_LETTER,
+			deadLetteredAt: new Date(now),
+			lastError: error,
+		};
+	}
+	const backoffMs = Math.min(
+		QUEUE_RETRY_BASE_DELAY_MS * Math.pow(2, Math.max(0, attempt - 1)),
+		QUEUE_RETRY_MAX_DELAY_MS,
+	);
+	return {
+		status: MessageStatus.PENDING,
+		visibleAt: new Date(now + backoffMs),
+		lastError: error,
+	};
+}
+/**
+ * Returns deliveries whose broker stopped before recording the handler's
+ * result (a restart, rollout or crash) to the queue. A message counts as
+ * abandoned once it is past its visibility timeout and was claimed at least
+ * QUEUE_IN_FLIGHT_GRACE_SECONDS ago, the same point at which it stops holding
+ * its project's slot. It is retried like a failed delivery, or dead-lettered if
+ * that was its last attempt. A late result of the abandoned attempt is
+ * discarded, since outcomes are only recorded for the attempt still processing.
+ */
+export async function recoverAbandonedQueueMessages(): Promise<number> {
+	const now = Date.now();
+	const abandoned = await db.query.queueMessage.findMany({
+		where: {
+			status: MessageStatus.PROCESSING,
+			visibleAt: { lte: new Date(now) },
+			updatedAt: {
+				lte: new Date(now - QUEUE_IN_FLIGHT_GRACE_SECONDS * 1000),
+			},
+		},
+		columns: { id: true, attempt: true },
+		with: { queue: { columns: { maxAttempts: true } } },
+		orderBy: (qm, { asc }) => asc(qm.visibleAt),
+		limit: QUEUE_POLL_BATCH_SIZE,
+	});
+
+	for (const message of abandoned) {
+		logger.warn("Recovering abandoned queue message delivery", {
+			messageId: message.id,
+			attempt: message.attempt,
+		});
+		await recordQueueOutcome(
+			message.id,
+			"failure",
+			// A message whose queue was deleted cannot be delivered again.
+			failedDeliveryValues(
+				message.attempt,
+				message.queue?.maxAttempts ?? 0,
+				ABANDONED_DELIVERY_ERROR,
+				now,
+			),
+			message.attempt,
+		);
+	}
+
+	return abandoned.length;
 }
