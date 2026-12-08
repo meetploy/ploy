@@ -76,48 +76,9 @@ export function createDbHandler(
 			const db = getDatabase(dbName);
 
 			if (method === "prepare" && query) {
-				const stmt = db.prepare(query);
-				const upper = query.trim().toUpperCase();
-				const isSelect = upper.startsWith("SELECT");
-				const hasReturning = /\bRETURNING\b/.test(upper);
-				const isReader = isSelect || hasReturning;
-
-				let results: unknown[];
-				let changes = 0;
-				let lastInsertRowid = 0;
-
-				if (isReader) {
-					results = normalizeDbRows(
-						params?.length ? stmt.all(...params) : stmt.all(),
-					);
-					if (hasReturning) {
-						// INSERT/UPDATE/DELETE ... RETURNING: each returned
-						// row corresponds to one affected row, so the row
-						// count is the change count.
-						changes = results.length;
-					}
-				} else {
-					const info = params?.length ? stmt.run(...params) : stmt.run();
-					changes = info.changes;
-					lastInsertRowid = Number(info.lastInsertRowid);
-					results = [];
-				}
-
-				const duration = Date.now() - startTime;
-				return c.json({
-					results,
-					success: true,
-					meta: {
-						duration,
-						rows_read: isSelect ? results.length : 0,
-						rows_written: changes,
-						changes,
-						last_row_id: lastInsertRowid,
-						changed_db: !isSelect && changes > 0,
-						size_after: 0,
-						served_by: "ploy-emulator",
-					},
-				} satisfies DBResult);
+				const result = executeStatement(db, query, params);
+				result.meta.duration = Date.now() - startTime;
+				return c.json(result satisfies DBResult);
 			}
 
 			if (method === "exec" && query) {
@@ -134,52 +95,7 @@ export function createDbHandler(
 
 				const transaction = db.transaction(() => {
 					for (const stmt of statements) {
-						const prepared = db.prepare(stmt.query);
-						const upper = stmt.query.trim().toUpperCase();
-						const isSelect = upper.startsWith("SELECT");
-						const hasReturning = /\bRETURNING\b/.test(upper);
-						const isReader = isSelect || hasReturning;
-
-						if (isReader) {
-							const rows = normalizeDbRows(
-								stmt.params?.length
-									? prepared.all(...stmt.params)
-									: prepared.all(),
-							);
-							const changes = hasReturning ? rows.length : 0;
-							results.push({
-								results: rows,
-								success: true,
-								meta: {
-									duration: 0,
-									rows_read: isSelect ? rows.length : 0,
-									rows_written: changes,
-									changes,
-									last_row_id: 0,
-									changed_db: !isSelect && changes > 0,
-									size_after: 0,
-									served_by: "ploy-emulator",
-								},
-							});
-						} else {
-							const info = stmt.params?.length
-								? prepared.run(...stmt.params)
-								: prepared.run();
-							results.push({
-								results: [],
-								success: true,
-								meta: {
-									duration: 0,
-									rows_read: 0,
-									rows_written: info.changes,
-									changes: info.changes,
-									last_row_id: Number(info.lastInsertRowid),
-									changed_db: info.changes > 0,
-									size_after: 0,
-									served_by: "ploy-emulator",
-								},
-							});
-						}
+						results.push(executeStatement(db, stmt.query, stmt.params));
 					}
 				});
 
@@ -205,4 +121,63 @@ export function createDbHandler(
 			);
 		}
 	};
+}
+/**
+ * Runs one statement and shapes the result like D1. Whether it returns rows
+ * comes from SQLite, not its first keyword, so `WITH … SELECT`, `VALUES`,
+ * comment-prefixed queries and `INSERT/UPDATE/DELETE … RETURNING` return rows.
+ */
+export function executeStatement(
+	db: SqliteDatabase,
+	query: string,
+	params?: unknown[],
+): DBResult {
+	const stmt = db.prepare(query);
+	const args = params ?? [];
+
+	let results: unknown[] = [];
+	let rowsRead = 0;
+	let changes = 0;
+	let lastRowId = 0;
+
+	if (stmt.reader) {
+		const before = totalChanges(db);
+		results = normalizeDbRows(stmt.all(...args));
+		if (totalChanges(db) !== before) {
+			// A write with RETURNING: read what it changed once all rows are
+			// stepped. Reads skip this, since changes() reports the previous write.
+			const info = db
+				.prepare("SELECT changes() AS changes, last_insert_rowid() AS id")
+				.get() as { changes: number | bigint; id: number | bigint };
+			changes = Number(info.changes);
+			lastRowId = Number(info.id);
+		} else {
+			rowsRead = results.length;
+		}
+	} else {
+		const info = stmt.run(...args);
+		changes = info.changes;
+		lastRowId = Number(info.lastInsertRowid);
+	}
+
+	return {
+		results,
+		success: true,
+		meta: {
+			duration: 0,
+			rows_read: rowsRead,
+			rows_written: changes,
+			changes,
+			last_row_id: lastRowId,
+			changed_db: changes > 0,
+			size_after: 0,
+			served_by: "ploy-emulator",
+		},
+	};
+}
+function totalChanges(db: SqliteDatabase): number {
+	const row = db.prepare("SELECT total_changes() AS n").get() as {
+		n: number | bigint;
+	};
+	return Number(row.n);
 }

@@ -21,6 +21,7 @@ import {
 	parseEmulatorEmailTemplates,
 } from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
+import { executeStatement } from "./db-service.js";
 import {
 	clearEmulatorEmails,
 	getEmulatorEmail,
@@ -703,29 +704,9 @@ export function createDashboardRoutes(
 		try {
 			const db = dbManager.getDatabase(resourceName);
 			const startTime = Date.now();
-			const stmt = db.prepare(query);
-			const isSelect = query.trim().toUpperCase().startsWith("SELECT");
-
-			let results: unknown[] = [];
-			let changes = 0;
-
-			if (isSelect) {
-				results = stmt.all();
-			} else {
-				const info = stmt.run();
-				changes = info.changes;
-			}
-
-			const duration = Date.now() - startTime;
-			return c.json({
-				results,
-				success: true,
-				meta: {
-					duration,
-					rows_read: results.length,
-					rows_written: changes,
-				},
-			});
+			const result = executeStatement(db, query);
+			result.meta.duration = Date.now() - startTime;
+			return c.json(result);
 		} catch (err) {
 			return c.json(
 				{
