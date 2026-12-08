@@ -39,6 +39,13 @@ describe("localImageAssetPath", () => {
 			"/images/logo.png",
 		);
 		expect(localImageAssetPath("/caf%C3%A9.png")).toBe("/caf\u00e9.png");
+		expect(localImageAssetPath("/my logo.png")).toBe("/my logo.png");
+		expect(localImageAssetPath("/.well-known/icon.png")).toBe(
+			"/.well-known/icon.png",
+		);
+		expect(localImageAssetPath("/img/.hidden..v2.png")).toBe(
+			"/img/.hidden..v2.png",
+		);
 		// Literal dot segments resolve against the assets root and stay inside it.
 		expect(localImageAssetPath("/../worker.js")).toBe("/worker.js");
 		expect(localImageAssetPath("/x/../../worker.js")).toBe("/worker.js");
@@ -118,6 +125,71 @@ describe("handleImageProxy", () => {
 			"sandbox",
 		);
 		expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	});
+
+	it("serves external images by their bytes when the content type is generic", async () => {
+		const png = new Uint8Array([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00,
+		]);
+		const avif = new Uint8Array([
+			0x00,
+			0x00,
+			0x00,
+			0x1c,
+			0x66,
+			0x74,
+			0x79,
+			0x70,
+			0x61,
+			0x76,
+			0x69,
+			0x66,
+			...new Array<number>(16).fill(0),
+		]);
+		for (const [body, headers, expected] of [
+			[png, { "Content-Type": "binary/octet-stream" }, "image/png"],
+			[png, { "Content-Type": "application/octet-stream" }, "image/png"],
+			[png, {}, "image/png"],
+			[avif, { "Content-Type": "text/plain" }, "image/avif"],
+			[
+				new TextEncoder().encode("<svg></svg>"),
+				{ "Content-Type": "application/octet-stream" },
+				"image/svg+xml",
+			],
+			[
+				new TextEncoder().encode("opaque"),
+				{ "Content-Type": "image/avif; charset=binary" },
+				"image/avif; charset=binary",
+			],
+		] as const) {
+			const { env } = createEnv(new Response(body, { headers }));
+
+			const response = await handleImageProxy({
+				imageUrl: "https://bucket.example/photo",
+				fsDir,
+				env,
+			});
+
+			expect(response.status, expected).toBe(200);
+			expect(response.headers.get("Content-Type")).toBe(expected);
+			expect(new Uint8Array(await response.arrayBuffer())).toEqual(body);
+		}
+	});
+
+	it("refuses content type lists even when they start with an image", async () => {
+		const { env } = createEnv(
+			new Response("<script>alert(1)</script>", {
+				headers: { "Content-Type": "image/png, text/html" },
+			}),
+		);
+
+		const response = await handleImageProxy({
+			imageUrl: "https://attacker.example/page",
+			fsDir,
+			env,
+		});
+
+		expect(response.status).toBe(400);
 	});
 
 	it("refuses external responses that are not images", async () => {

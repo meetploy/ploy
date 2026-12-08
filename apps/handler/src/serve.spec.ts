@@ -306,6 +306,28 @@ describe("tryServeDynamicAsset", () => {
 		expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
 	});
 
+	it("still serves files whose names contain dots", async () => {
+		const files = [
+			"/.well-known/security.txt",
+			"/static/file..name.js",
+			"/.hidden",
+		];
+		const store = createAssetStore(
+			Object.fromEntries(files.map((file) => [`assets${file}`, file])),
+		);
+
+		for (const file of files) {
+			const response = await serve(
+				store,
+				file,
+				{ version: 1 },
+				{},
+				{ staticSite: true },
+			);
+			expect(await response?.text(), file).toBe(file);
+		}
+	});
+
 	it("runs the worker without asset lookups when the index has no match", async () => {
 		const store = createAssetStore(indexed(["/about.html"]));
 

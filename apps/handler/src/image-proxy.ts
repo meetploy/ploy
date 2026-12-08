@@ -83,15 +83,18 @@ export async function handleImageProxy(
 
 			// The response is served from the deployment's own origin, so only
 			// images pass: anything else (HTML, scripts) would run as that site.
-			const contentType = response.headers.get("content-type") ?? "";
-			if (!contentType.trim().toLowerCase().startsWith("image/")) {
-				await response.body?.cancel();
+			// Like Next.js, trust the bytes over the header: buckets often serve
+			// images as `binary/octet-stream` or without a content type.
+			const content = await response.arrayBuffer();
+			const contentType =
+				detectImageContentType(new Uint8Array(content)) ??
+				imageContentTypeHeader(response.headers.get("content-type"));
+			if (!contentType) {
 				return new Response("The requested resource isn't a valid image", {
 					status: 400,
 				});
 			}
 
-			const content = await response.arrayBuffer();
 			return new Response(content, {
 				status: 200,
 				headers: {
@@ -163,4 +166,100 @@ export async function handleImageProxy(
 		status: 200,
 		headers,
 	});
+}
+function startsWith(
+	bytes: Uint8Array,
+	signature: readonly (number | null)[],
+	offset = 0,
+): boolean {
+	return signature.every(
+		(byte, index) => byte === null || bytes[offset + index] === byte,
+	);
+}
+
+function hasFtypBrand(bytes: Uint8Array, brand: string): boolean {
+	if (bytes.byteLength < 12) {
+		return false;
+	}
+	const boxSize = new DataView(
+		bytes.buffer,
+		bytes.byteOffset,
+		bytes.byteLength,
+	).getUint32(0);
+	return (
+		boxSize >= 16 &&
+		boxSize <= bytes.byteLength &&
+		startsWith(bytes, [0x66, 0x74, 0x79, 0x70], 4) &&
+		startsWith(bytes, Array.from(new TextEncoder().encode(brand)), 8)
+	);
+}
+
+/**
+ * Image type from the file signature, mirroring Next.js's image optimizer,
+ * which ignores the upstream content type.
+ */
+export function detectImageContentType(bytes: Uint8Array): string | null {
+	if (startsWith(bytes, [0xff, 0xd8, 0xff])) {
+		return "image/jpeg";
+	}
+	if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+		return "image/png";
+	}
+	if (startsWith(bytes, [0x47, 0x49, 0x46, 0x38])) {
+		return "image/gif";
+	}
+	if (
+		startsWith(bytes, [
+			0x52,
+			0x49,
+			0x46,
+			0x46,
+			null,
+			null,
+			null,
+			null,
+			0x57,
+			0x45,
+			0x42,
+			0x50,
+		])
+	) {
+		return "image/webp";
+	}
+	if (
+		startsWith(bytes, [0x3c, 0x3f, 0x78, 0x6d, 0x6c]) ||
+		startsWith(bytes, [0x3c, 0x73, 0x76, 0x67])
+	) {
+		return "image/svg+xml";
+	}
+	if (hasFtypBrand(bytes, "avif")) {
+		return "image/avif";
+	}
+	if (startsWith(bytes, [0x00, 0x00, 0x01, 0x00])) {
+		return "image/x-icon";
+	}
+	if (startsWith(bytes, [0x69, 0x63, 0x6e, 0x73])) {
+		return "image/x-icns";
+	}
+	if (startsWith(bytes, [0x49, 0x49, 0x2a, 0x00])) {
+		return "image/tiff";
+	}
+	if (startsWith(bytes, [0x42, 0x4d])) {
+		return "image/bmp";
+	}
+	if (hasFtypBrand(bytes, "heic")) {
+		return "image/heic";
+	}
+	return null;
+}
+
+/**
+ * The upstream content type when it names a single image type. A list such
+ * as `image/png, text/html` is refused: browsers act on its last entry.
+ */
+function imageContentTypeHeader(header: string | null): string | null {
+	const value = header?.trim() ?? "";
+	return value.toLowerCase().startsWith("image/") && !value.includes(",")
+		? value
+		: null;
 }
