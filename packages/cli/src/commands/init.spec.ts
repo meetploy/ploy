@@ -113,6 +113,26 @@ describe("ploy init", () => {
 		}
 	});
 
+	it("only references published dependency versions", () => {
+		for (const { name } of listTemplates(templatesDir)) {
+			const pkg = JSON.parse(
+				readFileSync(join(templatesDir, name, "package.json"), "utf-8"),
+			) as {
+				dependencies?: Record<string, string>;
+				devDependencies?: Record<string, string>;
+			};
+			const versions = Object.values({
+				...pkg.dependencies,
+				...pkg.devDependencies,
+			});
+
+			expect(versions.length).toBeGreaterThan(0);
+			for (const version of versions) {
+				expect(version).not.toMatch(/^(workspace|link|file|catalog):/);
+			}
+		}
+	});
+
 	it("restores .gitignore files stored as gitignore in the published package", () => {
 		const packed = join(workDir, "templates");
 		mkdirSync(join(packed, "worker"), { recursive: true });
