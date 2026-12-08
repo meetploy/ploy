@@ -22,7 +22,7 @@ Run the development server:
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open [http://localhost:8787](http://localhost:8787) in your browser.
 
 ## Project Structure
 
