@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { activatedAtForNewOrganization } from "@/lib/billing.js";
+import { lockOrganizations } from "@/lib/organization-owners.js";
 import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
@@ -54,6 +55,7 @@ import {
 } from "@meetploy/tools";
 import { normalizeCookieDomain, previewAuthEmail } from "@meetploy/tools/auth";
 
+import type { Transaction } from "@/lib/organization-owners.js";
 import type { ServerTypes } from "@/vars.js";
 import type { DeploymentStatus } from "@meetploy/db";
 
@@ -993,35 +995,37 @@ const lastOwnerResponse = {
 	description: "The member is the organization's last owner",
 };
 
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
 /**
  * Runs `change` unless it would leave the organization without an owner.
- * Locks the organization row first, so concurrent demotions and removals of
- * different owners are serialized and cannot drop the last two owners at once.
+ * Locks the organization row and rereads the owners, so a role read before the
+ * lock cannot let concurrent demotions and removals drop the last owner, or let
+ * a member who is no longer an owner change an owner.
  */
 async function keepingAnOwner(
 	organizationId: string,
 	memberId: string,
+	actorUserId: string,
+	ownerOnlyMessage: string,
 	change: (tx: Transaction) => Promise<void>,
 ): Promise<void> {
 	await db.transaction(async (tx) => {
-		await tx
-			.select({ id: tables.organization.id })
-			.from(tables.organization)
-			.where(eq(tables.organization.id, organizationId))
-			.for("update");
+		await lockOrganizations(tx, [organizationId]);
 
 		const owners = await tx.query.userOrganization.findMany({
 			where: {
 				organizationId: { eq: organizationId },
 				role: OrganizationRole.OWNER,
 			},
-			columns: { id: true },
+			columns: { id: true, userId: true },
 		});
 
-		if (owners.every((owner) => owner.id === memberId)) {
-			throw new HTTPException(409, { message: LAST_OWNER_MESSAGE });
+		if (owners.some((owner) => owner.id === memberId)) {
+			if (!owners.some((owner) => owner.userId === actorUserId)) {
+				throw new HTTPException(403, { message: ownerOnlyMessage });
+			}
+			if (owners.length === 1) {
+				throw new HTTPException(409, { message: LAST_OWNER_MESSAGE });
+			}
 		}
 
 		await change(tx);
@@ -1134,9 +1138,6 @@ organization.openapi(updateOrganizationMember, async (c) => {
 		});
 	}
 
-	const demotesOwner =
-		targetMember.role === OrganizationRole.OWNER &&
-		role !== OrganizationRole.OWNER;
 	const updateRole = async (tx: Transaction | typeof db) => {
 		await tx
 			.update(tables.userOrganization)
@@ -1144,8 +1145,14 @@ organization.openapi(updateOrganizationMember, async (c) => {
 			.where(eq(tables.userOrganization.id, memberId));
 	};
 
-	if (demotesOwner) {
-		await keepingAnOwner(id, memberId, updateRole);
+	if (role !== OrganizationRole.OWNER) {
+		await keepingAnOwner(
+			id,
+			memberId,
+			user.id,
+			"Only owners can modify owner permissions",
+			updateRole,
+		);
 	} else {
 		await updateRole(db);
 	}
@@ -2366,17 +2373,17 @@ organization.openapi(removeOrganizationMember, async (c) => {
 		});
 	}
 
-	const removeMember = async (tx: Transaction | typeof db) => {
-		await tx
-			.delete(tables.userOrganization)
-			.where(eq(tables.userOrganization.id, memberId));
-	};
-
-	if (targetMember.role === OrganizationRole.OWNER) {
-		await keepingAnOwner(id, memberId, removeMember);
-	} else {
-		await removeMember(db);
-	}
+	await keepingAnOwner(
+		id,
+		memberId,
+		user.id,
+		"Only owners can remove other owners",
+		async (tx) => {
+			await tx
+				.delete(tables.userOrganization)
+				.where(eq(tables.userOrganization.id, memberId));
+		},
+	);
 
 	return c.json({
 		message: "Member removed successfully",

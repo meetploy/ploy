@@ -1,7 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 
-import { db, eq, OrganizationRole, tables } from "@meetploy/db";
+import { db, eq, OrganizationRole, sql, tables } from "@meetploy/db";
 
 import organization from "./organization.js";
 
@@ -148,6 +148,64 @@ describe("organization members keep an owner", () => {
 		});
 		expect(owners).toHaveLength(1);
 	});
+
+	test.each(["PATCH", "DELETE"] as const)(
+		"%s rereads the target's role under the lock",
+		async (method) => {
+			const key = crypto.randomUUID();
+			const [promoted] = await db
+				.insert(tables.user)
+				.values({ email: `members-promoted-${key}@example.com` })
+				.returning();
+			userIds.push(promoted.id);
+			const [promotedMember] = await db
+				.insert(tables.userOrganization)
+				.values({
+					userId: promoted.id,
+					organizationId,
+					role: OrganizationRole.DEVELOPER,
+				})
+				.returning();
+
+			let request: ReturnType<typeof setRole> | undefined;
+			await db.transaction(async (tx) => {
+				await tx.execute(
+					sql`SELECT id FROM organization WHERE id = ${organizationId} FOR NO KEY UPDATE`,
+				);
+				await tx
+					.update(tables.userOrganization)
+					.set({ role: OrganizationRole.OWNER })
+					.where(eq(tables.userOrganization.id, promotedMember.id));
+				await tx
+					.update(tables.userOrganization)
+					.set({ role: OrganizationRole.DEVELOPER })
+					.where(eq(tables.userOrganization.id, memberIds.owner));
+				const xid = (
+					await tx.execute<{ xid: string }>(
+						sql`SELECT pg_current_xact_id()::text AS xid`,
+					)
+				).rows[0].xid;
+
+				// The admin's request reads the promoted member's old role, then waits.
+				request =
+					method === "PATCH"
+						? setRole(adminId, promotedMember.id, OrganizationRole.VIEWER)
+						: remove(adminId, promotedMember.id);
+
+				let waiting = false;
+				for (let i = 0; i < 200 && !waiting; i++) {
+					const rows = await db.execute<{ waiting: boolean }>(
+						sql`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted AND transactionid::text = ${xid}) AS waiting`,
+					);
+					waiting = rows.rows[0].waiting;
+				}
+				expect(waiting).toBe(true);
+			});
+
+			expect((await request!).status).toBe(403);
+			expect(await roleOf(promotedMember.id)).toBe(OrganizationRole.OWNER);
+		},
+	);
 
 	test("admins still cannot demote or remove owners", async () => {
 		expect(
