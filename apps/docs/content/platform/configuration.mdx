@@ -246,7 +246,9 @@ out: .next
 
 Ploy detects monorepos automatically — there is no `monorepo` field. A repository is treated as a monorepo when it contains workspace indicators (`pnpm-workspace.yaml`, `package.json` with `workspaces`, `turbo.json`, etc.) **or** when more than one `ploy.yaml` is present in the repository.
 
-When a monorepo is detected and a project has a `base` field, Ploy installs dependencies from the repository root (so workspace dependencies resolve) and runs the build command from `base`.
+When a monorepo is detected and a project has a `base` field, Ploy installs dependencies from the repository root (so workspace dependencies resolve) and runs the build command from `base`. The same applies when the base directory comes from the project settings: if the app directory has no lockfile of its own and the repository root has one, dependencies are installed from the root. An app directory with its own lockfile is installed in place. To pick the install directory yourself, set the **Install Base Directory** in the project settings.
+
+Ploy reads the package manager from the lockfile: `pnpm-lock.yaml`, `yarn.lock` or `package-lock.json`. Bun lockfiles (`bun.lock`, `bun.lockb`) are not supported; commit one of the supported lockfiles instead.
 
 ```
 my-monorepo/
