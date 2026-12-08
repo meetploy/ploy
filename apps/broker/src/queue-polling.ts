@@ -1,6 +1,11 @@
 import { sql, type SQL } from "drizzle-orm";
 
-import { db, MessageStatus, tables } from "@meetploy/db";
+import {
+	db,
+	isDatabaseUnavailableError,
+	MessageStatus,
+	tables,
+} from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
@@ -300,13 +305,26 @@ export async function processQueueMessage(
 	}
 }
 
-async function pollQueueMessages(): Promise<void> {
+/**
+ * Recovers abandoned deliveries, then claims and delivers the next batch. A
+ * failed recovery must not stop deliveries, so its error is raised only after
+ * the claim, unless the database itself is unreachable.
+ */
+export async function pollQueueMessages(): Promise<void> {
 	// Stop polling during shutdown
 	if (isShuttingDown) {
 		return;
 	}
 
-	await recoverAbandonedQueueMessages();
+	let recoveryError: unknown = null;
+	try {
+		await recoverAbandonedQueueMessages();
+	} catch (error) {
+		if (isDatabaseUnavailableError(error)) {
+			throw error;
+		}
+		recoveryError = error;
+	}
 
 	const pendingMessages = await claimPendingQueueMessages();
 
@@ -323,6 +341,13 @@ async function pollQueueMessages(): Promise<void> {
 				error: error instanceof Error ? error.message : String(error),
 			});
 		});
+	}
+
+	if (recoveryError !== null) {
+		throw new Error(
+			`Recovering abandoned queue messages failed: ${recoveryError instanceof Error ? recoveryError.message : String(recoveryError)}`,
+			{ cause: recoveryError },
+		);
 	}
 }
 
