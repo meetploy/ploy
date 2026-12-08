@@ -94,6 +94,41 @@ describe("executeBasicPreparedQuery", () => {
 		});
 	});
 
+	it("does not report a previous write for row-returning non-writes", () => {
+		for (const query of [
+			"PRAGMA journal_mode",
+			"EXPLAIN INSERT INTO users (name) VALUES ('d')",
+			"UPDATE users SET name = 'x' WHERE id = 99 RETURNING id",
+		]) {
+			executeBasicPreparedQuery(db, "INSERT INTO users (name) VALUES ('e')");
+			const result = executeBasicPreparedQuery(db, query);
+			expect(result.meta, query).toMatchObject({
+				rows_written: 0,
+				changes: 0,
+				last_row_id: 0,
+				changed_db: false,
+			});
+		}
+	});
+
+	it("excludes trigger writes from changes for writes with RETURNING", () => {
+		db.exec(
+			"CREATE TABLE audit (user_id INTEGER); CREATE TRIGGER users_audit AFTER INSERT ON users BEGIN INSERT INTO audit VALUES (new.id); INSERT INTO audit VALUES (new.id); END;",
+		);
+
+		const result = executeBasicPreparedQuery(
+			db,
+			"INSERT INTO users (name) VALUES ('c') RETURNING id",
+		);
+
+		expect(result.results).toEqual([{ id: 3 }]);
+		expect(result.meta).toMatchObject({
+			rows_written: 1,
+			changes: 1,
+			last_row_id: 3,
+		});
+	});
+
 	it("reports changes for writes without RETURNING", () => {
 		const result = executeBasicPreparedQuery(
 			db,
@@ -120,6 +155,12 @@ describe("executeBasicPreparedQuery", () => {
 				executeBasicPreparedQuery(
 					readOnly,
 					"INSERT INTO users (name) VALUES ('x') RETURNING id",
+				),
+			).toThrow(ReadOnlyViolationError);
+			expect(() =>
+				executeBasicPreparedQuery(
+					readOnly,
+					"WITH doomed AS (SELECT id FROM users) DELETE FROM users WHERE id IN (SELECT id FROM doomed) RETURNING id",
 				),
 			).toThrow(ReadOnlyViolationError);
 			expect(

@@ -5,6 +5,20 @@ import { assertReadOnlyStatement } from "./read-only.js";
 import type { DbResult } from "./libsql.js";
 import type Database from "better-sqlite3";
 
+interface ChangeCounters {
+	total: number;
+	changes: number;
+	id: number | bigint;
+}
+
+function readChangeCounters(sqliteDb: Database.Database): ChangeCounters {
+	return sqliteDb
+		.prepare(
+			"SELECT total_changes() AS total, changes() AS changes, last_insert_rowid() AS id",
+		)
+		.get() as ChangeCounters;
+}
+
 function getBasicQueryPlan(
 	sqliteDb: Database.Database,
 	query: string,
@@ -41,19 +55,21 @@ export function executeBasicPreparedQuery(
 	let lastRowId = 0;
 
 	if (stmt.reader) {
+		// Statements SQLite cannot prove read-only but that change no rows
+		// (`PRAGMA journal_mode`, `EXPLAIN INSERT …`) leave changes() at the
+		// previous write's count. Like better-sqlite3's run(), trust changes()
+		// only when total_changes() moved.
+		const before = stmt.readonly ? undefined : readChangeCounters(sqliteDb);
 		result = stmt.all(...(params ?? []));
 		// better-sqlite3 exposes no scan counters, so basic storage meters the
 		// rows returned. Turso storage meters rows scanned (see libsql.ts).
 		rowsRead = result.length;
-		if (!stmt.readonly) {
-			// A write with RETURNING: read what it changed once all rows are
-			// stepped. Read-only statements skip this, since changes() would
-			// report the previous write.
-			const info = sqliteDb
-				.prepare("SELECT changes() AS changes, last_insert_rowid() AS id")
-				.get() as { changes: number; id: number | bigint };
-			rowsWritten = info.changes;
-			lastRowId = Number(info.id);
+		if (before) {
+			const after = readChangeCounters(sqliteDb);
+			if (after.total !== before.total) {
+				rowsWritten = after.changes;
+				lastRowId = Number(after.id);
+			}
 		}
 	} else {
 		const info = stmt.run(...(params ?? []));
