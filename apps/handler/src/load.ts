@@ -9,6 +9,15 @@ import {
 	MODULE_PACK_OBJECT_NAME,
 } from "@meetploy/shared";
 
+/**
+ * Whether an object key has a `.` or `..` segment. The S3 client puts keys
+ * into a URL path, which resolves those segments, so such a key would read an
+ * object outside the deployment's own prefix.
+ */
+export function hasDotSegment(key: string): boolean {
+	return key.split("/").some((segment) => segment === "." || segment === "..");
+}
+
 const MODULE_DOWNLOAD_CONCURRENCY = 8;
 
 export const MIME_TYPES: Record<string, string> = {
@@ -86,7 +95,7 @@ export function assetObjectKey(
 	if (
 		!assetPath.startsWith("/") ||
 		UNSAFE_ASSET_PATH_CHARACTERS.test(assetPath) ||
-		assetPath.split("/").some((segment) => segment === "." || segment === "..")
+		hasDotSegment(assetPath)
 	) {
 		return null;
 	}

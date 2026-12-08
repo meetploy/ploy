@@ -288,6 +288,24 @@ describe("tryServeDynamicAsset", () => {
 		});
 	});
 
+	it("never reads storage outside the assets for decoded dot segments", async () => {
+		// `/x%2F..%2F..%2Fworker.js` survives URL normalization and decodes to this.
+		const store = createAssetStore({
+			"worker.js": "server source",
+			"assets/index.html": "home",
+		});
+
+		for (const pathname of ["/x/../../worker.js", "/_next/./../../worker.js"]) {
+			expect(
+				await serve(store, pathname, { version: 1 }, {}, { staticSite: true }),
+			).toBeNull();
+			expect(await serve(store, pathname, { version: 1, assets: {} })).toBe(
+				null,
+			);
+		}
+		expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
+	});
+
 	it("runs the worker without asset lookups when the index has no match", async () => {
 		const store = createAssetStore(indexed(["/about.html"]));
 

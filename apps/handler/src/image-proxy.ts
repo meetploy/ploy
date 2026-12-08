@@ -3,6 +3,7 @@ import {
 	assetObjectKey,
 	createS3Client,
 	getS3Config,
+	hasDotSegment,
 	MIME_TYPES,
 	type S3EnvBindings,
 } from "@/load.js";
@@ -20,6 +21,39 @@ interface ImageProxyOptions {
 			fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 		};
 	};
+}
+
+const LOCAL_IMAGE_ORIGIN = "http://image.local";
+const PRIVATE_NEXT_CACHE_PREFIX = "/cdn-cgi/_next_cache";
+
+/**
+ * Path of a relative image inside the deployment's assets, or null when the
+ * URL could leave them: another origin (`//host`), a dot segment (decoded
+ * from `%2F..%2F` too), or the private Next.js cache.
+ */
+export function localImageAssetPath(imageUrl: string): string | null {
+	if (!imageUrl.startsWith("/")) {
+		return null;
+	}
+	let path: string;
+	try {
+		const url = new URL(imageUrl, LOCAL_IMAGE_ORIGIN);
+		if (url.origin !== LOCAL_IMAGE_ORIGIN) {
+			return null;
+		}
+		path = decodeURIComponent(url.pathname);
+	} catch {
+		return null;
+	}
+	const collapsed = path.replace(/\/+/g, "/");
+	if (
+		hasDotSegment(path) ||
+		collapsed === PRIVATE_NEXT_CACHE_PREFIX ||
+		collapsed.startsWith(`${PRIVATE_NEXT_CACHE_PREFIX}/`)
+	) {
+		return null;
+	}
+	return path;
 }
 
 /**
@@ -46,18 +80,30 @@ export async function handleImageProxy(
 		try {
 			const response = await env.internet.fetch(imageUrl);
 			if (!response.ok) {
+				await response.body?.cancel();
 				return new Response("External image not found", { status: 404 });
 			}
 
-			const content = await response.arrayBuffer();
-			const contentType =
-				response.headers.get("content-type") ?? "application/octet-stream";
+			// The response is served from the deployment's own origin, so only
+			// images pass: anything else (HTML, scripts) would run as that site.
+			const contentType = response.headers.get("content-type") ?? "";
+			if (!contentType.trim().toLowerCase().startsWith("image/")) {
+				await response.body?.cancel();
+				return new Response("The requested resource isn't a valid image", {
+					status: 400,
+				});
+			}
 
+			const content = await response.arrayBuffer();
 			return new Response(content, {
 				status: 200,
 				headers: {
 					"Content-Type": contentType,
 					"Cache-Control": "public, max-age=31536000, immutable",
+					// SVG may carry script; keep it inert like Next.js does.
+					"Content-Security-Policy":
+						"script-src 'none'; frame-src 'none'; sandbox;",
+					"X-Content-Type-Options": "nosniff",
 				},
 			});
 		} catch (error) {
@@ -68,13 +114,18 @@ export async function handleImageProxy(
 		}
 	}
 
+	const imagePath = localImageAssetPath(imageUrl);
+	if (!imagePath) {
+		return new Response("Invalid url parameter", { status: 400 });
+	}
+
 	// For internal images, fetch from assets
 	const s3Config = getS3Config(env);
 	if (!s3Config) {
 		throw new Error("S3 configuration is required");
 	}
 
-	const assetPath = assetObjectKey(fsDir, imageUrl);
+	const assetPath = assetObjectKey(fsDir, imagePath);
 	if (!assetPath) {
 		return new Response("Image not found", { status: 404 });
 	}
@@ -99,7 +150,7 @@ export async function handleImageProxy(
 		return new Response("Image not found", { status: 404 });
 	}
 
-	const ext = imageUrl.substring(imageUrl.lastIndexOf("."));
+	const ext = imagePath.substring(imagePath.lastIndexOf("."));
 	const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
 
 	const headers: Record<string, string> = {
