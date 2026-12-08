@@ -161,6 +161,14 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 			queryKey: api.queryOptions("get", path, { params: orgParams }).queryKey,
 		});
 
+	const refetchOwnMembership = () =>
+		Promise.all(
+			[
+				api.queryOptions("get", "/orgs").queryKey,
+				api.queryOptions("get", "/user/me").queryKey,
+			].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+		);
+
 	const inviteMutation = api.useMutation("post", "/orgs/{id}/invitations", {
 		onSuccess: (_data, variables) => {
 			capture("team_member_invited", {
@@ -236,10 +244,20 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 		if (!roleTarget) {
 			return;
 		}
-		updateMemberMutation.mutate({
-			params: { path: { id: orgId, memberId: roleTarget.id } },
-			body: { role: newRole },
-		});
+		const changingOwnRole = roleTarget.user.id === user?.id;
+		updateMemberMutation.mutate(
+			{
+				params: { path: { id: orgId, memberId: roleTarget.id } },
+				body: { role: newRole },
+			},
+			{
+				onSuccess: () => {
+					if (changingOwnRole) {
+						void refetchOwnMembership();
+					}
+				},
+			},
+		);
 	};
 
 	const handleRemoveMember = () => {
@@ -256,7 +274,7 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 					setRemoveTarget(null);
 					if (leaving) {
 						toast({ title: "You left the organization" });
-						void queryClient.invalidateQueries({ queryKey: ["get", "/orgs"] });
+						void refetchOwnMembership();
 						router.push("/dashboard");
 						return;
 					}
