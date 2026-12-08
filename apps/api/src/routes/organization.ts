@@ -979,6 +979,55 @@ organization.openapi(addOrganizationMember, async (c) => {
 	});
 });
 
+const LAST_OWNER_MESSAGE =
+	"An organization must keep at least one owner. Make another member an owner first.";
+
+const lastOwnerResponse = {
+	content: {
+		"application/json": {
+			schema: z.object({
+				message: z.string(),
+			}),
+		},
+	},
+	description: "The member is the organization's last owner",
+};
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Runs `change` unless it would leave the organization without an owner.
+ * Locks the organization row first, so concurrent demotions and removals of
+ * different owners are serialized and cannot drop the last two owners at once.
+ */
+async function keepingAnOwner(
+	organizationId: string,
+	memberId: string,
+	change: (tx: Transaction) => Promise<void>,
+): Promise<void> {
+	await db.transaction(async (tx) => {
+		await tx
+			.select({ id: tables.organization.id })
+			.from(tables.organization)
+			.where(eq(tables.organization.id, organizationId))
+			.for("update");
+
+		const owners = await tx.query.userOrganization.findMany({
+			where: {
+				organizationId: { eq: organizationId },
+				role: OrganizationRole.OWNER,
+			},
+			columns: { id: true },
+		});
+
+		if (owners.every((owner) => owner.id === memberId)) {
+			throw new HTTPException(409, { message: LAST_OWNER_MESSAGE });
+		}
+
+		await change(tx);
+	});
+}
+
 const updateOrganizationMember = createRoute({
 	method: "patch",
 	path: "/{id}/members/{memberId}",
@@ -1009,6 +1058,7 @@ const updateOrganizationMember = createRoute({
 			},
 			description: "Member role updated successfully",
 		},
+		409: lastOwnerResponse,
 	},
 });
 
@@ -1084,10 +1134,21 @@ organization.openapi(updateOrganizationMember, async (c) => {
 		});
 	}
 
-	await db
-		.update(tables.userOrganization)
-		.set({ role })
-		.where(eq(tables.userOrganization.id, memberId));
+	const demotesOwner =
+		targetMember.role === OrganizationRole.OWNER &&
+		role !== OrganizationRole.OWNER;
+	const updateRole = async (tx: Transaction | typeof db) => {
+		await tx
+			.update(tables.userOrganization)
+			.set({ role })
+			.where(eq(tables.userOrganization.id, memberId));
+	};
+
+	if (demotesOwner) {
+		await keepingAnOwner(id, memberId, updateRole);
+	} else {
+		await updateRole(db);
+	}
 
 	const updatedMember = await db.query.userOrganization.findFirst({
 		where: {
@@ -2239,6 +2300,7 @@ const removeOrganizationMember = createRoute({
 			},
 			description: "Member removed successfully",
 		},
+		409: lastOwnerResponse,
 	},
 });
 
@@ -2304,9 +2366,17 @@ organization.openapi(removeOrganizationMember, async (c) => {
 		});
 	}
 
-	await db
-		.delete(tables.userOrganization)
-		.where(eq(tables.userOrganization.id, memberId));
+	const removeMember = async (tx: Transaction | typeof db) => {
+		await tx
+			.delete(tables.userOrganization)
+			.where(eq(tables.userOrganization.id, memberId));
+	};
+
+	if (targetMember.role === OrganizationRole.OWNER) {
+		await keepingAnOwner(id, memberId, removeMember);
+	} else {
+		await removeMember(db);
+	}
 
 	return c.json({
 		message: "Member removed successfully",
