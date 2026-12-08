@@ -53,6 +53,22 @@ export function localImageAssetPath(imageUrl: string): string | null {
 	return path;
 }
 
+const IMAGE_CONTENT_TYPE = /^\s*(image\/[a-z0-9][\w!#$&^.+-]*)\s*(?:;|$)/i;
+
+/**
+ * The bare image MIME type of an external response, or null when it is not
+ * exactly one image type. Browsers read a list such as
+ * `image/png, text/html` (also what duplicate headers combine into) as its
+ * last type, so a list never passes and only the parsed type is forwarded.
+ */
+export function externalImageContentType(header: string | null): string | null {
+	if (!header || header.includes(",")) {
+		return null;
+	}
+	const match = IMAGE_CONTENT_TYPE.exec(header);
+	return match?.[1] ? match[1].toLowerCase() : null;
+}
+
 /**
  * Handles Next.js image optimization proxy requests.
  * Supports both internal (relative) and external (absolute) image URLs.
@@ -88,7 +104,7 @@ export async function handleImageProxy(
 			const content = await response.arrayBuffer();
 			const contentType =
 				detectImageContentType(new Uint8Array(content)) ??
-				imageContentTypeHeader(response.headers.get("content-type"));
+				externalImageContentType(response.headers.get("content-type"));
 			if (!contentType) {
 				return new Response("The requested resource isn't a valid image", {
 					status: 400,
@@ -251,15 +267,4 @@ export function detectImageContentType(bytes: Uint8Array): string | null {
 		return "image/heic";
 	}
 	return null;
-}
-
-/**
- * The upstream content type when it names a single image type. A list such
- * as `image/png, text/html` is refused: browsers act on its last entry.
- */
-function imageContentTypeHeader(header: string | null): string | null {
-	const value = header?.trim() ?? "";
-	return value.toLowerCase().startsWith("image/") && !value.includes(",")
-		? value
-		: null;
 }

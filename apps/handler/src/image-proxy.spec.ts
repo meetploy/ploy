@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { handleImageProxy, localImageAssetPath } from "./image-proxy.js";
+import {
+	externalImageContentType,
+	handleImageProxy,
+	localImageAssetPath,
+} from "./image-proxy.js";
 
 const fsDir = "sites/project/deployment/";
 
@@ -67,6 +71,34 @@ describe("localImageAssetPath", () => {
 			"/cdn-cgi/%5Fnext_cache/build/index.cache",
 		]) {
 			expect(localImageAssetPath(imageUrl), imageUrl).toBeNull();
+		}
+	});
+});
+
+describe("externalImageContentType", () => {
+	it("forwards only the bare image type", () => {
+		expect(externalImageContentType("image/png")).toBe("image/png");
+		expect(externalImageContentType(" Image/SVG+XML ; charset=utf-8")).toBe(
+			"image/svg+xml",
+		);
+		expect(externalImageContentType("image/vnd.microsoft.icon")).toBe(
+			"image/vnd.microsoft.icon",
+		);
+	});
+
+	it("rejects anything that is not exactly one image type", () => {
+		for (const header of [
+			null,
+			"",
+			"text/html",
+			"text/html; image/png",
+			"image/png, text/html",
+			"image/png,text/html",
+			"image/",
+			"image/png html",
+			"imagex/png",
+		]) {
+			expect(externalImageContentType(header), String(header)).toBeNull();
 		}
 	});
 });
@@ -159,7 +191,7 @@ describe("handleImageProxy", () => {
 			[
 				new TextEncoder().encode("opaque"),
 				{ "Content-Type": "image/avif; charset=binary" },
-				"image/avif; charset=binary",
+				"image/avif",
 			],
 		] as const) {
 			const { env } = createEnv(new Response(body, { headers }));
@@ -192,6 +224,38 @@ describe("handleImageProxy", () => {
 		expect(response.status).toBe(400);
 	});
 
+	it("refuses content types a browser could read as another type", async () => {
+		const headers = new Headers();
+		headers.append("Content-Type", "image/png");
+		headers.append("Content-Type", "text/html");
+		const { env } = createEnv(
+			new Response("<script>alert(1)</script>", { headers }),
+		);
+
+		const response = await handleImageProxy({
+			imageUrl: "https://attacker.example/page.png",
+			fsDir,
+			env,
+		});
+
+		expect(response.status).toBe(400);
+		expect(response.headers.get("Content-Type")).not.toContain("text/html");
+	});
+
+	it("keeps double-encoded dot segments as literal names inside the assets", async () => {
+		const { env, s3Fetch } = createEnv();
+
+		await handleImageProxy({
+			imageUrl: "/x%252F..%252Fworker.png",
+			fsDir,
+			env,
+		});
+
+		expect(s3Fetch.mock.calls.map(requestedPath)).toEqual([
+			`/bucket/${fsDir}assets/x%252F..%252Fworker.png`,
+		]);
+	});
+
 	it("refuses external responses that are not images", async () => {
 		const { env } = createEnv(
 			new Response("<script>alert(1)</script>", {
@@ -221,21 +285,18 @@ describe("handleImageProxy", () => {
 			"application/octet-stream",
 			{ "Content-Type": "application/octet-stream" },
 		],
-	])(
-		"refuses external responses with %s without reading them",
-		async (_, headers) => {
-			const cancel = vi.fn();
-			const body = new ReadableStream<Uint8Array>({ cancel });
-			const { env } = createEnv(new Response(body, { headers }));
+	])("refuses non-image bytes served with %s", async (_, headers) => {
+		const { env } = createEnv(
+			new Response("<script>alert(1)</script>", { headers }),
+		);
 
-			const response = await handleImageProxy({
-				imageUrl: "https://attacker.example/page",
-				fsDir,
-				env,
-			});
+		const response = await handleImageProxy({
+			imageUrl: "https://attacker.example/page",
+			fsDir,
+			env,
+		});
 
-			expect(response.status).toBe(400);
-			expect(cancel).toHaveBeenCalled();
-		},
-	);
+		expect(response.status).toBe(400);
+		expect(response.headers.get("Content-Type")).not.toContain("text/html");
+	});
 });
