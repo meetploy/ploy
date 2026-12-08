@@ -2132,27 +2132,6 @@ describe("request timing", () => {
 		expect(response.headers.has("Server-Timing")).toBe(false);
 	});
 });
-describe("isPrivateNextJsCachePath", () => {
-	it.each([
-		"/cdn-cgi/_next_cache",
-		"/cdn-cgi/_next_cache/build-id/index.cache",
-		"/cdn-cgi/_next_cache/__fetch/build-id/fetch-key",
-		"/cdn-cgi/%5Fnext_cache/build-id/index.cache",
-		"/cdn-cgi%2F_next_cache/build-id/index.cache",
-		"//cdn-cgi//_next_cache/build-id/index.cache",
-	])("blocks public access to raw prerender and fetch payloads: %s", (path) => {
-		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(true);
-	});
-	it.each([
-		"/",
-		"/_next/static/app.js",
-		"/cdn-cgi/_next_cacheable",
-		"/cdn-cgi/image/logo.png",
-		"/invalid%",
-	])("does not reserve unrelated paths: %s", (path) => {
-		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(false);
-	});
-});
 describe("Next.js static cache scoped assets", () => {
 	it("preserves OpenNext's private cache URL and pins the internal asset fetch", async () => {
 		const url =

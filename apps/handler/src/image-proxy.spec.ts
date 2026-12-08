@@ -55,6 +55,9 @@ describe("localImageAssetPath", () => {
 			"/%E0%A4%A.png",
 			"/cdn-cgi/_next_cache/__fetch/build/key",
 			"//cdn-cgi/_next_cache",
+			"/cdn-cgi//_next_cache/build/index.cache",
+			"/cdn-cgi%2F_next_cache/build/index.cache",
+			"/cdn-cgi/%5Fnext_cache/build/index.cache",
 		]) {
 			expect(localImageAssetPath(imageUrl), imageUrl).toBeNull();
 		}
@@ -133,4 +136,34 @@ describe("handleImageProxy", () => {
 		expect(response.status).toBe(400);
 		expect(response.headers.get("Content-Type")).not.toContain("text/html");
 	});
+
+	it.each([
+		["a missing content type", {}],
+		[
+			"a non-image media type with image parameters",
+			{
+				"Content-Type": "text/html; image/png",
+			},
+		],
+		[
+			"application/octet-stream",
+			{ "Content-Type": "application/octet-stream" },
+		],
+	])(
+		"refuses external responses with %s without reading them",
+		async (_, headers) => {
+			const cancel = vi.fn();
+			const body = new ReadableStream<Uint8Array>({ cancel });
+			const { env } = createEnv(new Response(body, { headers }));
+
+			const response = await handleImageProxy({
+				imageUrl: "https://attacker.example/page",
+				fsDir,
+				env,
+			});
+
+			expect(response.status).toBe(400);
+			expect(cancel).toHaveBeenCalled();
+		},
+	);
 });

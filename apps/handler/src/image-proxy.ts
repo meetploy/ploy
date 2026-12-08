@@ -6,6 +6,7 @@ import {
 	hasDotSegment,
 	MIME_TYPES,
 	type S3EnvBindings,
+	isPrivateNextJsCachePath,
 } from "@/load.js";
 
 interface InternetBinding {
@@ -24,7 +25,6 @@ interface ImageProxyOptions {
 }
 
 const LOCAL_IMAGE_ORIGIN = "http://image.local";
-const PRIVATE_NEXT_CACHE_PREFIX = "/cdn-cgi/_next_cache";
 
 /**
  * Path of a relative image inside the deployment's assets, or null when the
@@ -35,21 +35,18 @@ export function localImageAssetPath(imageUrl: string): string | null {
 	if (!imageUrl.startsWith("/")) {
 		return null;
 	}
+	let url: URL;
 	let path: string;
 	try {
-		const url = new URL(imageUrl, LOCAL_IMAGE_ORIGIN);
-		if (url.origin !== LOCAL_IMAGE_ORIGIN) {
-			return null;
-		}
+		url = new URL(imageUrl, LOCAL_IMAGE_ORIGIN);
 		path = decodeURIComponent(url.pathname);
 	} catch {
 		return null;
 	}
-	const collapsed = path.replace(/\/+/g, "/");
 	if (
+		url.origin !== LOCAL_IMAGE_ORIGIN ||
 		hasDotSegment(path) ||
-		collapsed === PRIVATE_NEXT_CACHE_PREFIX ||
-		collapsed.startsWith(`${PRIVATE_NEXT_CACHE_PREFIX}/`)
+		isPrivateNextJsCachePath(url.pathname)
 	) {
 		return null;
 	}

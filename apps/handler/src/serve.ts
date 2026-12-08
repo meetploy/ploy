@@ -24,6 +24,7 @@ import {
 	loadModulesFromFiles,
 	MIME_TYPES,
 	type LoadModulesResult,
+	isPrivateNextJsCachePath,
 } from "@/load.js";
 import {
 	handlePreflightRequest,
@@ -3921,24 +3922,6 @@ const platformDependencyFailure: ResponseAttribution = {
 };
 export function aiRuntimeCode(): string {
 	return AI_RUNTIME_CODE;
-}
-export function isPrivateNextJsCachePath(pathname: string): boolean {
-	try {
-		const parts: string[] = [];
-		for (const part of decodeURIComponent(pathname).split("/")) {
-			if (part === "..") {
-				parts.pop();
-			} else if (part && part !== ".") {
-				parts.push(part);
-			}
-		}
-		const path = parts.join("/");
-		return (
-			path === "cdn-cgi/_next_cache" || path.startsWith("cdn-cgi/_next_cache/")
-		);
-	} catch {
-		return false;
-	}
 }
 
 /**

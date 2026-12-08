@@ -6,6 +6,8 @@ import { encodeModulePack, MODULE_PACK_OBJECT_NAME } from "@meetploy/shared";
 
 import {
 	assetObjectKey,
+	hasDotSegment,
+	isPrivateNextJsCachePath,
 	isWorkerModuleKey,
 	loadModulesFromFiles,
 } from "./load.js";
@@ -26,6 +28,49 @@ vi.mock("@steebchen/s3mini", () => ({
 
 beforeEach(() => {
 	vi.clearAllMocks();
+});
+
+describe("hasDotSegment", () => {
+	it.each([
+		"sites/p/d/assets/x/../../worker.js",
+		"sites/p/d/assets/./a.png",
+		"sites/p/d/assets/..",
+		"../other/assets/a.png",
+	])("flags keys that resolve outside their prefix: %s", (key) => {
+		expect(hasDotSegment(key)).toBe(true);
+	});
+
+	it.each([
+		"sites/p/d/assets/.well-known/security.txt",
+		"sites/p/d/assets/file..name.js",
+		"sites/p/d/assets/.hidden",
+		"sites/p/d/assets/...",
+		"sites/p/d/assets//a.png",
+	])("allows dots inside segment names: %s", (key) => {
+		expect(hasDotSegment(key)).toBe(false);
+	});
+});
+
+describe("isPrivateNextJsCachePath", () => {
+	it.each([
+		"/cdn-cgi/_next_cache",
+		"/cdn-cgi/_next_cache/build-id/index.cache",
+		"/cdn-cgi/_next_cache/__fetch/build-id/fetch-key",
+		"/cdn-cgi/%5Fnext_cache/build-id/index.cache",
+		"/cdn-cgi%2F_next_cache/build-id/index.cache",
+		"//cdn-cgi//_next_cache/build-id/index.cache",
+	])("blocks public access to raw prerender and fetch payloads: %s", (path) => {
+		expect(isPrivateNextJsCachePath(path)).toBe(true);
+	});
+	it.each([
+		"/",
+		"/_next/static/app.js",
+		"/cdn-cgi/_next_cacheable",
+		"/cdn-cgi/image/logo.png",
+		"/invalid%",
+	])("does not reserve unrelated paths: %s", (path) => {
+		expect(isPrivateNextJsCachePath(path)).toBe(false);
+	});
 });
 
 describe("isWorkerModuleKey", () => {
