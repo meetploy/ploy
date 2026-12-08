@@ -4,8 +4,9 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "ploy build",
-		"dev": "ploy dev"
+		"build": "next build",
+		"dev": "ploy dev",
+		"start": "next start"
 	},
 	"dependencies": {
 		"@meetploy/nextjs": "latest",

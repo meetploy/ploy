@@ -12,6 +12,7 @@ Run `ploy types` after changing bindings. It generates the project's environment
 
 ## Development and builds
 
+- Use `ploy init <directory> --template <worker|nextjs|nextjs-auth>` to start a new project instead of writing `ploy.yaml` and `package.json` by hand.
 - Use `ploy dev` for local development and the local dashboard.
 - When an AI coding agent launches `ploy dev`, Ploy maintains project instructions that point back to this guide. Set `agentRules: false` in `ploy.yaml` to disable that behavior.
 - Use `ploy build` for worker projects.

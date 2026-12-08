@@ -15,6 +15,28 @@ npm install -D @meetploy/cli
 
 ## Commands
 
+### `ploy init`
+
+Create a new project from a bundled template (`worker`, `nextjs` or `nextjs-auth`).
+
+```bash
+npx @meetploy/cli init my-app            # worker template
+ploy init my-app -t nextjs               # Next.js app
+ploy init --list                         # list the templates
+```
+
+**Options:**
+
+| Flag                    | Description                              | Default  |
+| ----------------------- | ---------------------------------------- | -------- |
+| `-t, --template <name>` | Template to use                          | `worker` |
+| `-f, --force`           | Write into a directory that is not empty | `false`  |
+| `-l, --list`            | List the available templates             | —        |
+
+The target directory defaults to the current directory and must be empty (a lone `.git` folder is fine) unless `--force` is passed. The `package.json` name is set from the directory name.
+
+---
+
 ### `ploy dev`
 
 Start the local development server with hot reloading. Automatically detects whether your project is a worker or a Next.js app.
