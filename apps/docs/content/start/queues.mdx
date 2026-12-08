@@ -84,17 +84,23 @@ interface QueueContext<Env, State, Payload> {
 	env: Env; // Environment bindings
 	state: State; // State from .state() calls
 	ctx: ExecutionContext;
-	ack: () => void; // Acknowledge success
-	retry: (delayMs?: number) => void; // Retry later
-	deadLetter: (reason?: string) => void; // Send to DLQ
+	ack: () => void; // Mark as processed, even if the handler throws later
+	retry: (delayMs?: number) => void; // Fail this attempt so it is redelivered
+	deadLetter: (reason?: string) => void; // Log the reason and drop the message
 }
 ```
 
 ## Message Handling
 
+A message is acknowledged when the handler returns, and retried when it throws.
+Failed messages are redelivered with the queue's backoff and dead-lettered after
+the queue's **Max attempts**, as described in
+[Retries and Dead Letters](/queues#retries-and-dead-letters).
+
 ### Acknowledge Success
 
-Call `ctx.ack()` to mark the message as processed:
+Call `ctx.ack()` to mark the message as processed. An error thrown after
+`ctx.ack()` no longer causes a retry:
 
 ```typescript
 .queue("tasks", {...}, async (ctx) => {
@@ -105,26 +111,37 @@ Call `ctx.ack()` to mark the message as processed:
 
 ### Retry Later
 
-Call `ctx.retry()` to requeue the message:
+Let the error propagate to retry the message. It is redelivered with the queue's
+backoff (1 s, 2 s, 4 s and so on, up to 60 s) and dead-lettered after its last
+attempt:
 
 ```typescript
 .queue("tasks", {...}, async (ctx) => {
-  try {
-    await processTask(ctx.message.payload);
-    ctx.ack();
-  } catch (error) {
-    if (ctx.message.attempt < 3) {
-      ctx.retry(5000); // Retry in 5 seconds
-    } else {
-      ctx.deadLetter("Max retries exceeded");
-    }
-  }
+  await processTask(ctx.message.payload); // throws → retried
 })
 ```
 
-### Dead Letter Queue
+`ctx.retry()` fails the current attempt the same way without throwing. The
+`delayMs` argument is currently ignored: the redelivery always uses the queue's
+backoff. Once `ctx.message.attempt` reaches the handler's `maxRetries` (default
+`3`), `ctx.retry()` only logs and the message is acknowledged.
 
-Call `ctx.deadLetter()` to stop processing and log the failure:
+```typescript
+.queue("tasks", { payload, maxRetries: 3 }, async (ctx) => {
+  if (!(await isUpstreamReady())) {
+    ctx.retry();
+    return;
+  }
+  await processTask(ctx.message.payload);
+})
+```
+
+### Drop a Message
+
+Call `ctx.deadLetter()` to stop processing a message that can never succeed. The
+reason is logged and the message is acknowledged, so it is not retried. It is not
+moved to the dead-letter state and raises no error alert; to get both, throw
+instead and let the message use up its attempts.
 
 ```typescript
 .queue("tasks", {...}, async (ctx) => {
@@ -332,26 +349,20 @@ const worker = ploy<PloyEnv>()
 
 			console.log(`Processing ${action} for order ${orderId}`);
 
-			try {
-				switch (action) {
-					case "process":
-						await processOrder(orderId, ctx.message.payload.items!);
-						break;
-					case "cancel":
-						await cancelOrder(orderId);
-						break;
-					case "refund":
-						await refundOrder(orderId);
-						break;
-				}
-				ctx.ack();
-			} catch (error) {
-				if (ctx.message.attempt < 3) {
-					ctx.retry(ctx.message.attempt * 1000);
-				} else {
-					ctx.deadLetter(`Failed after ${ctx.message.attempt} attempts`);
-				}
+			// A thrown error retries the message and dead-letters it after the
+			// queue's last attempt.
+			switch (action) {
+				case "process":
+					await processOrder(orderId, ctx.message.payload.items!);
+					break;
+				case "cancel":
+					await cancelOrder(orderId);
+					break;
+				case "refund":
+					await refundOrder(orderId);
+					break;
 			}
+			ctx.ack();
 		},
 	)
 

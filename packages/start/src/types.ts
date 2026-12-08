@@ -147,7 +147,11 @@ export type Middleware<
 export interface QueueConfig<TPayload extends z.ZodType = z.ZodType> {
 	/** Zod schema for payload validation */
 	payload: TPayload;
-	/** Max retries before dead-letter (default: 3) */
+	/**
+	 * Attempt from which `ctx.retry()` stops failing the delivery: the message is
+	 * acknowledged and an error logged (default: 3). Thrown errors are retried
+	 * up to the queue's Max attempts instead.
+	 */
 	maxRetries?: number;
 }
 
@@ -184,11 +188,17 @@ export interface QueueContext<TEnv, TState, TPayload> {
 	state: TState;
 	/** Cloudflare ExecutionContext */
 	ctx: ExecutionContext;
-	/** Acknowledge message (prevent retry) */
+	/** Mark the message as processed, so an error thrown afterwards does not retry it */
 	ack: () => void;
-	/** Retry message with optional delay */
+	/**
+	 * Fail this delivery so the message is redelivered with the queue's backoff,
+	 * until `maxRetries` is reached. `delayMs` is currently ignored.
+	 */
 	retry: (delayMs?: number) => void;
-	/** Send to dead-letter queue */
+	/**
+	 * Log the reason and acknowledge the message so it is not retried. It is not
+	 * moved to the dead-letter state; throw to dead-letter after the last attempt.
+	 */
 	deadLetter: (reason?: string) => void;
 }
 

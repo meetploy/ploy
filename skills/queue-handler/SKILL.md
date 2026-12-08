@@ -89,7 +89,7 @@ export default {
     if (url.pathname === "/send-delayed") {
       const { messageId } = await env.TASKS.send(
         { type: "reminder", data: { userId: "456" }, timestamp: Date.now() },
-        { delaySeconds: 60 } // Process after 60 seconds
+        { delaySeconds: 60 }, // Process after 60 seconds
       );
       return Response.json({ success: true, messageId, delay: 60 });
     }
@@ -99,7 +99,10 @@ export default {
       const { messageIds } = await env.TASKS.sendBatch([
         { payload: { type: "task-1", data: {}, timestamp: Date.now() } },
         { payload: { type: "task-2", data: {}, timestamp: Date.now() } },
-        { payload: { type: "task-3", data: {}, timestamp: Date.now() }, delaySeconds: 30 },
+        {
+          payload: { type: "task-3", data: {}, timestamp: Date.now() },
+          delaySeconds: 30,
+        },
       ]);
       return Response.json({ success: true, messageIds });
     }
@@ -197,11 +200,11 @@ const { messageIds } = await env.TASKS.sendBatch([
 
 ```typescript
 interface QueueMessageEvent<T = unknown> {
-  id: string;           // Unique message ID
-  queueName: string;    // Name of the queue
-  payload: T;           // Message payload
-  attempt: number;      // Retry attempt number (starts at 1)
-  timestamp: Date;      // When message was sent
+  id: string; // Unique message ID
+  queueName: string; // Name of the queue
+  payload: T; // Message payload
+  attempt: number; // Retry attempt number (starts at 1)
+  timestamp: Date; // When message was sent
 }
 ```
 
@@ -310,10 +313,7 @@ const targetTime = new Date("2024-12-25T00:00:00Z");
 const delaySeconds = Math.floor((targetTime.getTime() - Date.now()) / 1000);
 
 if (delaySeconds > 0) {
-  await env.TASKS.send(
-    { type: "scheduled-task", data: {} },
-    { delaySeconds }
-  );
+  await env.TASKS.send({ type: "scheduled-task", data: {} }, { delaySeconds });
 }
 ```
 
@@ -341,7 +341,7 @@ const worker = ploy<PloyEnv>()
         timestamp: Date.now(),
       });
       return { success: true, messageId };
-    }
+    },
   )
 
   .queue(
@@ -356,17 +356,12 @@ const worker = ploy<PloyEnv>()
     async (ctx) => {
       console.log("Processing:", ctx.message.payload.type);
 
-      try {
-        await processTask(ctx.message.payload);
-        ctx.ack(); // Acknowledge message
-      } catch (error) {
-        if (ctx.message.attempt < 3) {
-          ctx.retry(5000); // Retry in 5 seconds
-        } else {
-          ctx.deadLetter("Max retries exceeded");
-        }
-      }
-    }
+      // Throwing retries the message with the queue's backoff and
+      // dead-letters it after the queue's Max attempts. ctx.retry() ignores
+      // its delay, and ctx.deadLetter() only logs and acknowledges.
+      await processTask(ctx.message.payload);
+      ctx.ack(); // Acknowledge message
+    },
   )
 
   .build();

@@ -81,3 +81,68 @@ describe("queue message handler", () => {
 		).rejects.toThrow('Queue "tasks" matches several handlers');
 	});
 });
+
+describe("queue handler control flow", () => {
+	function attemptEvent(attempt: number): QueueMessageEvent {
+		return { ...messageEvent("tasks"), attempt };
+	}
+
+	it("fails the delivery on ctx.retry() before maxRetries", async () => {
+		const worker = ploy()
+			.queue("tasks", { payload, maxRetries: 3 }, (queueCtx) => {
+				queueCtx.retry(5000);
+			})
+			.build();
+
+		await expect(worker.message?.(attemptEvent(2), {}, ctx)).rejects.toThrow(
+			"Retry requested (attempt 2/3)",
+		);
+	});
+
+	it("acknowledges on ctx.retry() once maxRetries is reached", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const worker = ploy()
+			.queue("tasks", { payload, maxRetries: 3 }, (queueCtx) => {
+				queueCtx.retry();
+			})
+			.build();
+
+		await expect(
+			worker.message?.(attemptEvent(3), {}, ctx),
+		).resolves.toBeUndefined();
+		expect(error).toHaveBeenCalledWith(
+			"Max retries (3) exceeded for message msg_1",
+		);
+		error.mockRestore();
+	});
+
+	it("acknowledges and logs on ctx.deadLetter()", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const worker = ploy()
+			.queue("tasks", { payload }, (queueCtx) => {
+				queueCtx.deadLetter("Invalid payload");
+				throw new Error("ignored after deadLetter");
+			})
+			.build();
+
+		await expect(
+			worker.message?.(attemptEvent(1), {}, ctx),
+		).resolves.toBeUndefined();
+		expect(error).toHaveBeenCalledWith(
+			"Dead-lettering message msg_1: Invalid payload",
+		);
+		error.mockRestore();
+	});
+
+	it("propagates a thrown error so the message is retried", async () => {
+		const worker = ploy()
+			.queue("tasks", { payload }, () => {
+				throw new Error("upstream down");
+			})
+			.build();
+
+		await expect(worker.message?.(attemptEvent(1), {}, ctx)).rejects.toThrow(
+			"upstream down",
+		);
+	});
+});
