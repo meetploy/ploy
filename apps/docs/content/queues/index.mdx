@@ -102,10 +102,11 @@ async message(event) {
 }
 ```
 
-<Callout type="info">
-	Messages that throw an error are automatically retried with exponential
-	backoff.
-</Callout>
+### Retries and Dead Letters
+
+A message whose handler throws is retried with exponential backoff: 1 s after the first failure, then 2 s, 4 s and so on, up to 60 s between attempts. Each queue delivers a message at most 3 times, shown as **Max attempts** on the queue's dashboard page. After its last failed attempt the message is dead-lettered: it is not delivered again, its last error is kept, and Ploy raises an [error alert](/platform/error-alerts).
+
+`ploy dev` follows the same policy, so a handler that keeps failing locally stops after 3 attempts instead of retrying forever. The local dashboard lists each message's attempt count and last error, and counts dead-lettered messages.
 
 <Callout type="info">
 	Each message can spend 5 s (Free), 30 s (Pro), or 5 min (Enterprise) of CPU

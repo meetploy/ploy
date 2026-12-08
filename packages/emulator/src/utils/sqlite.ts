@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS queue_messages (
   attempt INTEGER DEFAULT 0,
   delivery_id TEXT,
   visible_at INTEGER NOT NULL,
+  last_error TEXT,
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
@@ -225,6 +226,12 @@ CREATE INDEX IF NOT EXISTS idx_timer_executions_name
   ON timer_executions(timer_name, created_at);
 `;
 
+/** Creates the emulator tables and upgrades ones created by older versions. */
+export function applyEmulatorSchema(db: SqliteDatabase): void {
+	db.exec(EMULATOR_SCHEMA);
+	ensureTableCompatibility(db);
+}
+
 export interface DatabaseManager {
 	emulatorDb: SqliteDatabase;
 	getDatabase: (bindingName: string) => SqliteDatabase;
@@ -240,8 +247,7 @@ export function initializeDatabases(
 
 	const emulatorDb = openDatabase(join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
-	emulatorDb.exec(EMULATOR_SCHEMA);
-	ensureTableCompatibility(emulatorDb);
+	applyEmulatorSchema(emulatorDb);
 
 	function getDatabase(bindingName: string): SqliteDatabase {
 		let db = databases.get(bindingName);
@@ -418,6 +424,9 @@ function ensureColumns(
 }
 
 function ensureTableCompatibility(db: SqliteDatabase): void {
+	ensureColumns(db, "queue_messages", {
+		last_error: "TEXT",
+	});
 	ensureColumns(db, "state_entries", {
 		metadata: "TEXT",
 		expiration: "INTEGER",
