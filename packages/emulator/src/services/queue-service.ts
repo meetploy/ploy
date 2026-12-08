@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { warn } from "@/utils/logger.js";
 
+import { queueDeliveryError } from "@meetploy/shared";
+
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
@@ -20,6 +22,10 @@ export interface QueueMessage {
 export const QUEUE_MAX_ATTEMPTS = 3;
 const QUEUE_VISIBILITY_TIMEOUT_SECONDS = 30;
 const QUEUE_BATCH_SIZE = 10;
+/** How long a delivery may run before it can count as abandoned, as in production. */
+export const QUEUE_IN_FLIGHT_GRACE_SECONDS = 15 * 60;
+export const QUEUE_ABANDONED_DELIVERY_ERROR =
+	"Delivery abandoned: no handler result was recorded before the delivery lease expired";
 
 /**
  * Backoff before redelivering a message whose push delivery failed, matching
@@ -52,7 +58,7 @@ function recordQueueFailure(
 	db: SqliteDatabase,
 	failure: {
 		messageId: string;
-		deliveryId: string;
+		deliveryId: string | null;
 		attempt: number;
 		error: string;
 		retryDelayMs: number;
@@ -64,7 +70,7 @@ function recordQueueFailure(
 			.prepare(
 				`UPDATE queue_messages
 				 SET status = 'dead_letter', delivery_id = NULL, last_error = ?, updated_at = ?
-				 WHERE id = ? AND delivery_id = ? AND status = 'processing'`,
+				 WHERE id = ? AND delivery_id IS ? AND status = 'processing'`,
 			)
 			.run(failure.error, now, failure.messageId, failure.deliveryId);
 		return result.changes > 0 ? "dead_letter" : null;
@@ -75,7 +81,7 @@ function recordQueueFailure(
 		.prepare(
 			`UPDATE queue_messages
 			 SET status = 'pending', delivery_id = NULL, visible_at = ?, last_error = ?, updated_at = ?
-			 WHERE id = ? AND delivery_id = ? AND status = 'processing'`,
+			 WHERE id = ? AND delivery_id IS ? AND status = 'processing'`,
 		)
 		.run(visibleAt, failure.error, now, failure.messageId, failure.deliveryId);
 	return result.changes > 0 ? "retry" : null;
@@ -90,6 +96,54 @@ function warnDeadLetter(
 	warn(
 		`Queue ${queueName} dead-lettered message ${messageId} after ${String(attempt)} attempts: ${error}`,
 	);
+}
+
+/**
+ * Returns deliveries that never recorded a result (the dev server stopped
+ * mid-delivery, or a consumer never acked) to the queue once they are past
+ * their visibility timeout and were claimed at least
+ * QUEUE_IN_FLIGHT_GRACE_SECONDS ago, as the production broker does. They are
+ * retried like a failed delivery, or dead-lettered after their last attempt.
+ */
+export function recoverAbandonedQueueMessages(
+	db: SqliteDatabase,
+	queueName: string,
+): number {
+	const now = nowInSeconds();
+	const rows = db
+		.prepare(
+			`SELECT id, attempt, delivery_id
+			 FROM queue_messages
+			 WHERE queue_name = ? AND status = 'processing'
+			   AND visible_at <= ? AND updated_at <= ?
+			 ORDER BY visible_at ASC
+			 LIMIT ?`,
+		)
+		.all(
+			queueName,
+			now,
+			now - QUEUE_IN_FLIGHT_GRACE_SECONDS,
+			QUEUE_BATCH_SIZE,
+		) as Array<{ id: string; attempt: number; delivery_id: string | null }>;
+
+	for (const row of rows) {
+		const outcome = recordQueueFailure(db, {
+			messageId: row.id,
+			deliveryId: row.delivery_id,
+			attempt: row.attempt,
+			error: QUEUE_ABANDONED_DELIVERY_ERROR,
+			retryDelayMs: queueDeliveryRetryDelayMs(row.attempt),
+		});
+		if (outcome === "dead_letter") {
+			warnDeadLetter(
+				queueName,
+				row.id,
+				row.attempt,
+				QUEUE_ABANDONED_DELIVERY_ERROR,
+			);
+		}
+	}
+	return rows.length;
 }
 
 export function createQueueHandlers(db: SqliteDatabase) {
@@ -162,6 +216,8 @@ export function createQueueHandlers(db: SqliteDatabase) {
 				maxMessages = QUEUE_BATCH_SIZE,
 				visibilityTimeoutSeconds = QUEUE_VISIBILITY_TIMEOUT_SECONDS,
 			} = body;
+
+			recoverAbandonedQueueMessages(db, queueName);
 
 			const now = nowInSeconds();
 			const deliveryId = randomUUID();
@@ -304,34 +360,6 @@ export interface QueueProcessor {
 	processOnce: () => Promise<void>;
 }
 
-/**
- * Reads why a delivery failed, or `null` when the worker handled the message.
- * Like the production broker, a non-2xx status or a `{ success: false }` body
- * is a failure.
- */
-async function deliveryError(response: Response): Promise<string | null> {
-	const text = await response.text();
-	if (!response.ok) {
-		return `Handler returned ${String(response.status)}: ${text}`;
-	}
-	try {
-		const result: unknown = JSON.parse(text);
-		if (
-			typeof result === "object" &&
-			result !== null &&
-			"success" in result &&
-			result.success === false
-		) {
-			return "error" in result && typeof result.error === "string"
-				? result.error
-				: "Message processing failed";
-		}
-	} catch {
-		// A non-JSON 2xx body counts as handled.
-	}
-	return null;
-}
-
 export function createQueueProcessor(
 	db: SqliteDatabase,
 	queueBindings: Record<string, string>,
@@ -350,6 +378,8 @@ export function createQueueProcessor(
 		bindingName: string,
 		queueName: string,
 	): Promise<void> {
+		recoverAbandonedQueueMessages(db, queueName);
+
 		const now = nowInSeconds();
 		const deliveryId = randomUUID();
 
@@ -397,7 +427,7 @@ export function createQueueProcessor(
 					},
 					body: row.payload,
 				});
-				error = await deliveryError(response);
+				error = await queueDeliveryError(response);
 			} catch (err) {
 				error = err instanceof Error ? err.message : String(err);
 			}

@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	createQueueHandlers,
 	createQueueProcessor,
+	QUEUE_ABANDONED_DELIVERY_ERROR,
+	QUEUE_IN_FLIGHT_GRACE_SECONDS,
 	QUEUE_MAX_ATTEMPTS,
 	queueConsumerRetryDelayMs,
 	queueDeliveryRetryDelayMs,
@@ -141,6 +143,78 @@ describe("queue retry policy", () => {
 			status: "pending",
 			attempt: 1,
 			last_error: "rejected",
+		});
+	});
+
+	test("treats a 200 response that is not a handler result as a failure", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(
+			async () => new Response("<html>user fetch handler</html>"),
+		);
+		const processor = createQueueProcessor(db, { TASKS: "tasks" }, WORKER_URL);
+		const id = await send({ n: 1 });
+
+		await processor.processOnce();
+
+		const row = readMessage(db, id);
+		expect(row.status).toBe("pending");
+		expect(row.last_error).toMatch(/^Handler returned an invalid response/);
+	});
+
+	test("recovers a delivery abandoned past its visibility timeout and grace", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(
+			async () => new Response(JSON.stringify({ success: true })),
+		);
+		const processor = createQueueProcessor(db, { TASKS: "tasks" }, WORKER_URL);
+		const id = await send({ n: 1 });
+		const now = Math.floor(Date.now() / 1000);
+		db.prepare(
+			`UPDATE queue_messages
+			 SET status = 'processing', delivery_id = 'gone', attempt = 1, visible_at = ?, updated_at = ?
+			 WHERE id = ?`,
+		).run(now - 1, now - 60, id);
+
+		await processor.processOnce();
+		expect(readMessage(db, id).status).toBe("processing");
+
+		db.prepare(`UPDATE queue_messages SET updated_at = ? WHERE id = ?`).run(
+			now - QUEUE_IN_FLIGHT_GRACE_SECONDS,
+			id,
+		);
+		await processor.processOnce();
+		expect(readMessage(db, id)).toMatchObject({
+			status: "pending",
+			attempt: 1,
+			delivery_id: null,
+			last_error: QUEUE_ABANDONED_DELIVERY_ERROR,
+		});
+
+		makeVisible(db, id);
+		await processor.processOnce();
+		expect(readMessage(db, id)).toMatchObject({
+			status: "acknowledged",
+			attempt: 2,
+		});
+	});
+
+	test("dead-letters an abandoned last attempt when a consumer receives", async () => {
+		const id = await send({ n: 1 });
+		const stale = Math.floor(Date.now() / 1000) - QUEUE_IN_FLIGHT_GRACE_SECONDS;
+		db.prepare(
+			`UPDATE queue_messages
+			 SET status = 'processing', delivery_id = NULL, attempt = ?, visible_at = ?, updated_at = ?
+			 WHERE id = ?`,
+		).run(QUEUE_MAX_ATTEMPTS, stale, stale, id);
+
+		const { messages } = await post<{ messages: unknown[] }>(
+			app,
+			"/queue/receive",
+			{ queueName: "tasks" },
+		);
+
+		expect(messages).toEqual([]);
+		expect(readMessage(db, id)).toMatchObject({
+			status: "dead_letter",
+			last_error: QUEUE_ABANDONED_DELIVERY_ERROR,
 		});
 	});
 
