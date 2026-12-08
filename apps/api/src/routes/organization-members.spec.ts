@@ -128,6 +128,20 @@ describe("organization members keep an owner", () => {
 		expect(await roleOf(memberIds.owner)).toBeUndefined();
 	});
 
+	test("an owner can remove another owner while two exist", async () => {
+		await db
+			.update(tables.userOrganization)
+			.set({ role: OrganizationRole.OWNER })
+			.where(eq(tables.userOrganization.id, memberIds.admin));
+
+		expect((await remove(ownerId, memberIds.admin)).status).toBe(200);
+		expect(await roleOf(memberIds.admin)).toBeUndefined();
+
+		const res = await remove(ownerId, memberIds.owner);
+		expect(res.status).toBe(409);
+		expect(await res.text()).toContain("at least one owner");
+	});
+
 	test("two owners demoting each other at once leave one owner", async () => {
 		await db
 			.update(tables.userOrganization)
