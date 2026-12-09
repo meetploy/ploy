@@ -138,6 +138,26 @@ console.log(result.meta.changes); // 1
 console.log(result.meta.last_row_id); // 1
 ```
 
+### RETURNING - Read Back Written Rows
+
+Add a `RETURNING` clause to an `INSERT`, `UPDATE` or `DELETE` to get the rows it
+wrote in `results`, with `meta.changes` still counting the affected rows. ORMs
+rely on this for calls such as Drizzle's `.returning()`.
+
+```typescript
+const { results, meta } = await env.DB.prepare(
+	"INSERT INTO users (name) VALUES (?) RETURNING id, name",
+)
+	.bind("Carol")
+	.all<{ id: number; name: string }>();
+
+console.log(results); // [{ id: 2, name: "Carol" }]
+console.log(meta.changes); // 1
+```
+
+Any statement that produces rows returns them, including `WITH … SELECT`
+queries and statements preceded by a comment.
+
 ### exec() - Run Raw SQL
 
 ```typescript

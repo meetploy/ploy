@@ -1,9 +1,12 @@
 import { readdir, rm } from "fs/promises";
-import { join } from "path";
+import { join, relative } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
-import { detectPackageManager } from "@/utils/lockfile-detector.js";
+import {
+	detectPackageManager,
+	findPackageManager,
+} from "@/utils/lockfile-detector.js";
 import { logBuildToolVersions } from "@/utils/log-build-tool-versions.js";
 import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
@@ -558,6 +561,45 @@ export interface BuildCheckoutOptions {
 	buildCommandInInstallBase?: boolean;
 	ployConfigPath?: string;
 }
+
+export interface ResolveInstallDirOptions {
+	repoDir: string;
+	workingDir: string;
+	installBase?: string;
+	isMonorepo: boolean;
+	detectedMonorepo: boolean;
+}
+
+/**
+ * Picks the directory dependencies are installed from. An explicit install
+ * base wins, then the project's monorepo setting. Otherwise a detected
+ * workspace whose app directory has no lockfile of its own installs from the
+ * repository root, where its lockfile lives; an app directory with its own
+ * lockfile is a standalone project and installs in place.
+ */
+export async function resolveInstallDir(
+	options: ResolveInstallDirOptions,
+): Promise<string> {
+	const { repoDir, workingDir, installBase, isMonorepo, detectedMonorepo } =
+		options;
+
+	if (installBase) {
+		return join(repoDir, installBase);
+	}
+	if (isMonorepo) {
+		return repoDir;
+	}
+	if (
+		detectedMonorepo &&
+		workingDir !== repoDir &&
+		!(await findPackageManager(workingDir)) &&
+		(await findPackageManager(repoDir))
+	) {
+		return repoDir;
+	}
+	return workingDir;
+}
+
 export async function buildCheckout(
 	options: BuildCheckoutOptions,
 ): Promise<BuildResult> {
@@ -586,12 +628,16 @@ export async function buildCheckout(
 	);
 	const { ployConfig, workingDir, chain } = resolution;
 
-	// Use installBase for the install directory, fallback to monorepo logic
-	const installDir = installBase
-		? join(projectDir, installBase)
-		: isMonorepo
-			? projectDir
-			: workingDir;
+	// Detect if this is a monorepo before trying to detect project type
+	const monorepoInfo = await detectMonorepo(projectDir);
+
+	const installDir = await resolveInstallDir({
+		repoDir: projectDir,
+		workingDir,
+		installBase,
+		isMonorepo: isMonorepo ?? false,
+		detectedMonorepo: monorepoInfo.isMonorepo,
+	});
 
 	// Determine the directory for running the build command
 	// If buildCommandInInstallBase is true and there's a custom build command, use installDir
@@ -601,6 +647,14 @@ export async function buildCheckout(
 
 	if (deploymentId) {
 		await addLogEntry(deploymentId, BuildLogLevel.INFO, resolution.logMessage);
+
+		if (!installBase && !isMonorepo && installDir !== workingDir) {
+			await addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Monorepo detected (found: ${monorepoInfo.indicators.join(", ")}) and ${relative(projectDir, workingDir)} has no lockfile: installing dependencies from the repository root.`,
+			);
+		}
 
 		// Log environment variable names (never values)
 		const settingsEnvNames = environmentVariables
@@ -645,9 +699,6 @@ export async function buildCheckout(
 				: {}),
 		};
 	}
-
-	// Detect if this is a monorepo before trying to detect project type
-	const monorepoInfo = await detectMonorepo(projectDir);
 
 	if (monorepoInfo.isMonorepo) {
 		logger.info("Detected monorepo", {

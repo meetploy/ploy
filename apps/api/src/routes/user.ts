@@ -9,6 +9,7 @@ import {
 	resetExponentialRateLimit,
 } from "@/auth/config.js";
 import { redeemInviteCode, userNeedsPaymentMethod } from "@/lib/billing.js";
+import { lockOrganizations } from "@/lib/organization-owners.js";
 import { hasAdminFullAccess } from "@/middleware/admin.js";
 import {
 	requestEmailChange,
@@ -16,7 +17,15 @@ import {
 } from "@/services/email-change.js";
 import { ensureDefaultOrganization } from "@/utils/default-organization.js";
 
-import { db, eq, and, inArray, OrganizationStatus, tables } from "@meetploy/db";
+import {
+	db,
+	eq,
+	and,
+	inArray,
+	OrganizationRole,
+	OrganizationStatus,
+	tables,
+} from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -439,6 +448,17 @@ const deleteUser = createRoute({
 			},
 			description: "User not found.",
 		},
+		409: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description:
+				"The user is the only owner of an organization with other members.",
+		},
 	},
 });
 
@@ -463,50 +483,72 @@ user.openapi(deleteUser, async (c) => {
 		});
 	}
 
-	// Soft-delete organizations where this user is the sole member so the
-	// builder cleans up their projects and deployment storage.
-	const memberships = await db.query.userOrganization.findMany({
-		where: {
-			userId: {
-				eq: authUser.id,
-			},
-		},
-		columns: {
-			organizationId: true,
-		},
-	});
-
-	const orgIds = memberships.map((m) => m.organizationId);
-
-	if (orgIds.length > 0) {
-		const otherMembers = await db.query.userOrganization.findMany({
+	await db.transaction(async (tx) => {
+		const memberships = await tx.query.userOrganization.findMany({
 			where: {
-				organizationId: {
-					in: orgIds,
-				},
 				userId: {
-					ne: authUser.id,
+					eq: authUser.id,
 				},
 			},
 			columns: {
 				organizationId: true,
 			},
 		});
-
-		const orgsWithOtherMembers = new Set(
-			otherMembers.map((m) => m.organizationId),
+		const organizations = await lockOrganizations(
+			tx,
+			memberships.map((m) => m.organizationId),
 		);
-		const soloOrgIds = orgIds.filter((id) => !orgsWithOtherMembers.has(id));
+		const members =
+			organizations.length === 0
+				? []
+				: await tx.query.userOrganization.findMany({
+						where: {
+							organizationId: {
+								in: organizations.map((org) => org.id),
+							},
+						},
+						columns: {
+							organizationId: true,
+							userId: true,
+							role: true,
+						},
+					});
+
+		// Soft-delete organizations where this user is the sole member so the
+		// builder cleans up their projects and deployment storage.
+		const soloOrgIds: string[] = [];
+		const lastOwnerOf: string[] = [];
+		for (const org of organizations) {
+			const orgMembers = members.filter((m) => m.organizationId === org.id);
+			const others = orgMembers.filter((m) => m.userId !== authUser.id);
+			if (others.length === 0) {
+				soloOrgIds.push(org.id);
+			} else if (
+				org.status !== OrganizationStatus.DELETED &&
+				orgMembers.some(
+					(m) => m.userId === authUser.id && m.role === OrganizationRole.OWNER,
+				) &&
+				!others.some((m) => m.role === OrganizationRole.OWNER)
+			) {
+				lastOwnerOf.push(org.name);
+			}
+		}
+
+		if (lastOwnerOf.length > 0) {
+			throw new HTTPException(409, {
+				message: `You are the only owner of ${lastOwnerOf.join(", ")}. Make another member an owner or remove the other members before deleting your account.`,
+			});
+		}
 
 		if (soloOrgIds.length > 0) {
-			await db
+			await tx
 				.update(tables.organization)
 				.set({ status: OrganizationStatus.DELETED })
 				.where(inArray(tables.organization.id, soloOrgIds));
 		}
-	}
 
-	await db.delete(tables.user).where(eq(tables.user.id, authUser.id));
+		await tx.delete(tables.user).where(eq(tables.user.id, authUser.id));
+	});
 
 	await auth.api.signOut({
 		headers: c.req.raw.headers,

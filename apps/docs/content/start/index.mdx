@@ -178,7 +178,7 @@ const worker = ploy<PloyEnv>()
   .use(cors())                        // Adds middleware
   .get("/users", {...}, handler)      // Adds GET /users route
   .post("/users", {...}, handler)     // Adds POST /users route
-  .queue("TASKS", {...}, handler)     // Adds queue handler
+  .queue("tasks", {...}, handler)     // Adds queue handler
   .workflow("flow", {...}, handler)   // Adds workflow handler
   .build();                           // Returns { fetch, message?, workflows? }
 ```

@@ -19,10 +19,12 @@ import {
 	createS3Client,
 	assetObjectKey,
 	getS3Config,
+	hasDotSegment,
 	loadBuildManifest,
 	loadModulesFromFiles,
 	MIME_TYPES,
 	type LoadModulesResult,
+	isPrivateNextJsCachePath,
 } from "@/load.js";
 import {
 	handlePreflightRequest,
@@ -2071,6 +2073,11 @@ async function fetchAssetFromS3(
 	s3Client: Pick<S3mini, "getObjectResponse">,
 	assetPath: string,
 ): Promise<AssetResponse | null> {
+	// Request paths are percent-decoded, so `%2F..%2F` can smuggle dot
+	// segments past URL normalization into the key.
+	if (hasDotSegment(assetPath)) {
+		return null;
+	}
 	try {
 		const response = await s3Client.getObjectResponse(assetPath);
 		if (!response) {
@@ -3915,24 +3922,6 @@ const platformDependencyFailure: ResponseAttribution = {
 };
 export function aiRuntimeCode(): string {
 	return AI_RUNTIME_CODE;
-}
-export function isPrivateNextJsCachePath(pathname: string): boolean {
-	try {
-		const parts: string[] = [];
-		for (const part of decodeURIComponent(pathname).split("/")) {
-			if (part === "..") {
-				parts.pop();
-			} else if (part && part !== ".") {
-				parts.push(part);
-			}
-		}
-		const path = parts.join("/");
-		return (
-			path === "cdn-cgi/_next_cache" || path.startsWith("cdn-cgi/_next_cache/")
-		);
-	} catch {
-		return false;
-	}
 }
 
 /**

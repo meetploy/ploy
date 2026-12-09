@@ -25,6 +25,7 @@ npm install -D @meetploy/cli
 
 | Command                    | Description                                       |
 | -------------------------- | ------------------------------------------------- |
+| [`ploy init`](/cli/init)   | Create a new project from a template              |
 | [`ploy dev`](/cli/dev)     | Start local development server with hot reloading |
 | [`ploy types`](/cli/types) | Generate TypeScript types from `ploy.yaml`        |
 | [`ploy vite`](/cli/vite)   | Run Cloudflare Vite with `ploy.yaml` config       |
@@ -37,7 +38,16 @@ npm install -D @meetploy/cli
 
 ## Quick Start
 
-Create a `ploy.yaml` at the root of your project, then run:
+Start a new project from a template with [`ploy init`](/cli/init):
+
+```bash
+npx @meetploy/cli init my-app
+cd my-app
+pnpm install
+pnpm dev
+```
+
+For an existing project, create a `ploy.yaml` at its root, then run:
 
 ```bash
 # Generate TypeScript types for your bindings

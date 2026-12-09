@@ -6,7 +6,8 @@
 	"main": "src/index.ts",
 	"scripts": {
 		"build": "ploy build",
-		"dev": "ploy dev"
+		"dev": "ploy dev",
+		"types": "ploy types"
 	},
 	"dependencies": {
 		"@meetploy/types": "latest"

@@ -288,6 +288,46 @@ describe("tryServeDynamicAsset", () => {
 		});
 	});
 
+	it("never reads storage outside the assets for decoded dot segments", async () => {
+		// `/x%2F..%2F..%2Fworker.js` survives URL normalization and decodes to this.
+		const store = createAssetStore({
+			"worker.js": "server source",
+			"assets/index.html": "home",
+		});
+
+		for (const pathname of ["/x/../../worker.js", "/_next/./../../worker.js"]) {
+			expect(
+				await serve(store, pathname, { version: 1 }, {}, { staticSite: true }),
+			).toBeNull();
+			expect(await serve(store, pathname, { version: 1, assets: {} })).toBe(
+				null,
+			);
+		}
+		expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
+	});
+
+	it("still serves files whose names contain dots", async () => {
+		const files = [
+			"/.well-known/security.txt",
+			"/static/file..name.js",
+			"/.hidden",
+		];
+		const store = createAssetStore(
+			Object.fromEntries(files.map((file) => [`assets${file}`, file])),
+		);
+
+		for (const file of files) {
+			const response = await serve(
+				store,
+				file,
+				{ version: 1 },
+				{},
+				{ staticSite: true },
+			);
+			expect(await response?.text(), file).toBe(file);
+		}
+	});
+
 	it("runs the worker without asset lookups when the index has no match", async () => {
 		const store = createAssetStore(indexed(["/about.html"]));
 
@@ -2112,27 +2152,6 @@ describe("request timing", () => {
 		);
 
 		expect(response.headers.has("Server-Timing")).toBe(false);
-	});
-});
-describe("isPrivateNextJsCachePath", () => {
-	it.each([
-		"/cdn-cgi/_next_cache",
-		"/cdn-cgi/_next_cache/build-id/index.cache",
-		"/cdn-cgi/_next_cache/__fetch/build-id/fetch-key",
-		"/cdn-cgi/%5Fnext_cache/build-id/index.cache",
-		"/cdn-cgi%2F_next_cache/build-id/index.cache",
-		"//cdn-cgi//_next_cache/build-id/index.cache",
-	])("blocks public access to raw prerender and fetch payloads: %s", (path) => {
-		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(true);
-	});
-	it.each([
-		"/",
-		"/_next/static/app.js",
-		"/cdn-cgi/_next_cacheable",
-		"/cdn-cgi/image/logo.png",
-		"/invalid%",
-	])("does not reserve unrelated paths: %s", (path) => {
-		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(false);
 	});
 });
 describe("Next.js static cache scoped assets", () => {

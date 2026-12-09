@@ -993,11 +993,16 @@ export function resolveRedirect(
 	if (!raw) {
 		return fallback;
 	}
-	if (raw.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/\\")) {
-		return rt.appOrigin ? `${rt.appOrigin}${raw}` : raw;
+	// Browsers drop tabs and newlines from URLs, so "/\t/evil.com" would
+	// become the protocol-relative "//evil.com".
+	const target = raw.replace(/[\t\n\r]/g, "");
+	if (target.startsWith("/")) {
+		return /^\/(?:[^/\\]|$)/.test(target)
+			? `${rt.appOrigin ?? ""}${target}`
+			: fallback;
 	}
 	try {
-		const url = new URL(raw);
+		const url = new URL(target);
 		return rt.isAllowedAppOrigin(url.origin) ? url.href : fallback;
 	} catch {
 		return fallback;

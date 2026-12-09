@@ -25,6 +25,8 @@ export interface RunResult {
 }
 
 export interface Statement {
+	/** Whether the statement produces rows (SELECT, WITH, VALUES, RETURNING, …). */
+	reader: boolean;
 	run: (...params: unknown[]) => RunResult;
 	get: (...params: unknown[]) => unknown;
 	all: (...params: unknown[]) => unknown[];
@@ -52,6 +54,10 @@ export function openDatabase(filepath: string): SqliteDatabase {
 		prepare(sql: string): Statement {
 			const stmt = db.prepare(sql);
 			return {
+				// columns() needs Node 22.16+; node:sqlite's all() also runs
+				// statements without rows, so treating them as readers is safe.
+				reader:
+					typeof stmt.columns === "function" ? stmt.columns().length > 0 : true,
 				run(...params: unknown[]): RunResult {
 					const result = stmt.run(...(params as SQLInputValue[]));
 					return {

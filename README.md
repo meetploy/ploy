@@ -86,7 +86,7 @@ Deep integration with Next.js App Router via `@meetploy/nextjs`. Use all Ploy fe
 
 ### CLI
 
-`@meetploy/cli` provides `ploy dev` for local development with hot reloading, `ploy types` for generating TypeScript types from `ploy.yaml`, and `ploy build` for building workers.
+`@meetploy/cli` provides `ploy init` for scaffolding a project from a template, `ploy dev` for local development with hot reloading, `ploy types` for generating TypeScript types from `ploy.yaml`, and `ploy build` for building workers.
 
 ### Local Emulator
 
@@ -98,12 +98,16 @@ Connect repositories and deploy automatically on every push. Branch deployments,
 
 ## Getting Started
 
-Install the CLI and scaffold a new worker:
+Scaffold a new worker with the CLI and run it locally:
 
 ```bash
-npm install -g @meetploy/cli
-ploy dev
+npx @meetploy/cli init my-app
+cd my-app
+pnpm install
+pnpm dev
 ```
+
+Pass `-t nextjs` or `-t nextjs-auth` to start from a Next.js template instead.
 
 See the [docs](https://docs.meetploy.com) for full guides on building workers, Next.js integration, databases, queues, workflows, and more.
 

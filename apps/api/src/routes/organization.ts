@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { activatedAtForNewOrganization } from "@/lib/billing.js";
+import { lockOrganizations } from "@/lib/organization-owners.js";
 import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
@@ -54,6 +55,7 @@ import {
 } from "@meetploy/tools";
 import { normalizeCookieDomain, previewAuthEmail } from "@meetploy/tools/auth";
 
+import type { Transaction } from "@/lib/organization-owners.js";
 import type { ServerTypes } from "@/vars.js";
 import type { DeploymentStatus } from "@meetploy/db";
 
@@ -979,6 +981,57 @@ organization.openapi(addOrganizationMember, async (c) => {
 	});
 });
 
+const LAST_OWNER_MESSAGE =
+	"An organization must keep at least one owner. Make another member an owner first.";
+
+const lastOwnerResponse = {
+	content: {
+		"application/json": {
+			schema: z.object({
+				message: z.string(),
+			}),
+		},
+	},
+	description: "The member is the organization's last owner",
+};
+
+/**
+ * Runs `change` unless it would leave the organization without an owner.
+ * Locks the organization row and rereads the owners, so a role read before the
+ * lock cannot let concurrent demotions and removals drop the last owner, or let
+ * a member who is no longer an owner change an owner.
+ */
+async function keepingAnOwner(
+	organizationId: string,
+	memberId: string,
+	actorUserId: string,
+	ownerOnlyMessage: string,
+	change: (tx: Transaction) => Promise<void>,
+): Promise<void> {
+	await db.transaction(async (tx) => {
+		await lockOrganizations(tx, [organizationId]);
+
+		const owners = await tx.query.userOrganization.findMany({
+			where: {
+				organizationId: { eq: organizationId },
+				role: OrganizationRole.OWNER,
+			},
+			columns: { id: true, userId: true },
+		});
+
+		if (owners.some((owner) => owner.id === memberId)) {
+			if (!owners.some((owner) => owner.userId === actorUserId)) {
+				throw new HTTPException(403, { message: ownerOnlyMessage });
+			}
+			if (owners.length === 1) {
+				throw new HTTPException(409, { message: LAST_OWNER_MESSAGE });
+			}
+		}
+
+		await change(tx);
+	});
+}
+
 const updateOrganizationMember = createRoute({
 	method: "patch",
 	path: "/{id}/members/{memberId}",
@@ -1009,6 +1062,7 @@ const updateOrganizationMember = createRoute({
 			},
 			description: "Member role updated successfully",
 		},
+		409: lastOwnerResponse,
 	},
 });
 
@@ -1084,10 +1138,24 @@ organization.openapi(updateOrganizationMember, async (c) => {
 		});
 	}
 
-	await db
-		.update(tables.userOrganization)
-		.set({ role })
-		.where(eq(tables.userOrganization.id, memberId));
+	const updateRole = async (tx: Transaction | typeof db) => {
+		await tx
+			.update(tables.userOrganization)
+			.set({ role })
+			.where(eq(tables.userOrganization.id, memberId));
+	};
+
+	if (role !== OrganizationRole.OWNER) {
+		await keepingAnOwner(
+			id,
+			memberId,
+			user.id,
+			"Only owners can modify owner permissions",
+			updateRole,
+		);
+	} else {
+		await updateRole(db);
+	}
 
 	const updatedMember = await db.query.userOrganization.findFirst({
 		where: {
@@ -2239,6 +2307,7 @@ const removeOrganizationMember = createRoute({
 			},
 			description: "Member removed successfully",
 		},
+		409: lastOwnerResponse,
 	},
 });
 
@@ -2304,9 +2373,17 @@ organization.openapi(removeOrganizationMember, async (c) => {
 		});
 	}
 
-	await db
-		.delete(tables.userOrganization)
-		.where(eq(tables.userOrganization.id, memberId));
+	await keepingAnOwner(
+		id,
+		memberId,
+		user.id,
+		"Only owners can remove other owners",
+		async (tx) => {
+			await tx
+				.delete(tables.userOrganization)
+				.where(eq(tables.userOrganization.id, memberId));
+		},
+	);
 
 	return c.json({
 		message: "Member removed successfully",

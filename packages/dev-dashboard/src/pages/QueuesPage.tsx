@@ -109,6 +109,7 @@ function QueueMessagesTable({
 								<TableHead>Status</TableHead>
 								<TableHead>Payload</TableHead>
 								<TableHead>Attempt</TableHead>
+								<TableHead>Last Error</TableHead>
 								<TableHead>Created</TableHead>
 							</TableRow>
 						</TableHeader>
@@ -125,6 +126,12 @@ function QueueMessagesTable({
 										{JSON.stringify(message.payload)}
 									</TableCell>
 									<TableCell>{message.attempt}</TableCell>
+									<TableCell
+										className="max-w-[240px] truncate font-mono text-xs text-muted-foreground"
+										title={message.lastError ?? undefined}
+									>
+										{message.lastError ?? "-"}
+									</TableCell>
 									<TableCell>
 										<Time timestamp={message.createdAt} />
 									</TableCell>

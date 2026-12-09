@@ -1315,6 +1315,25 @@ describe("redirects", () => {
 		expect(resolveRedirect(runtime, "https://app.example.com/a?b=1")).toBe(
 			"https://app.example.com/a?b=1",
 		);
+		expect(resolveRedirect(runtime, "/\t/evil.com")).toBe(
+			"https://app.example.com/",
+		);
+	});
+
+	it("rejects protocol-relative paths without an app origin", () => {
+		const { runtime } = setup({}, { appOrigin: null });
+		expect(resolveRedirect(runtime, "/dashboard?a=1")).toBe("/dashboard?a=1");
+		expect(resolveRedirect(runtime, "/")).toBe("/");
+		for (const raw of [
+			"//evil.com",
+			"/\\evil.com",
+			"/\t/evil.com",
+			"/\n\\evil.com",
+			"\t//evil.com",
+			"/\r/evil.com",
+		]) {
+			expect(resolveRedirect(runtime, raw)).toBe("/");
+		}
 	});
 });
 

@@ -263,7 +263,7 @@ const worker = ploy<PloyEnv>()
 
 	// Queue handler
 	.queue(
-		"TASKS",
+		"tasks",
 		{
 			payload: z.object({
 				task: z.string(),

@@ -5,6 +5,7 @@ import { createAuthCommand } from "./commands/auth/index.js";
 import { createBuildCommand } from "./commands/build.js";
 import { createDevCommand } from "./commands/dev.js";
 import { createGitCommand } from "./commands/git.js";
+import { createInitCommand } from "./commands/init.js";
 import { createPushCommand } from "./commands/push.js";
 import { createTypesCommand } from "./commands/types.js";
 import { createViteCommand } from "./commands/vite.js";
@@ -34,6 +35,7 @@ export function createProgram(): Command {
 			.addCommand(createBuildCommand())
 			.addCommand(createDevCommand())
 			.addCommand(createGitCommand())
+			.addCommand(createInitCommand())
 			.addCommand(createPushCommand())
 			.addCommand(createViteCommand())
 			.addCommand(createTypesCommand())

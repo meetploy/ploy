@@ -29,15 +29,7 @@ export function buildMessageHandler<TEnv, TState>(
 		env: TEnv,
 		ctx: ExecutionContext,
 	): Promise<void> => {
-		const registration = queues.get(event.queueName);
-
-		if (!registration) {
-			// eslint-disable-next-line no-console
-			console.warn(`No handler registered for queue: ${event.queueName}`);
-			return;
-		}
-
-		const { config, handler } = registration;
+		const { config, handler } = resolveQueueHandler(queues, event.queueName);
 
 		// Validate payload
 		const parseResult = config.payload.safeParse(event.payload);
@@ -139,4 +131,37 @@ export interface RegisterQueueHandler<
 > {
 	config: QueueConfig<TPayload>;
 	handler: QueueHandlerFn<TEnv, TState, z.infer<TPayload>>;
+}
+/**
+ * Find the handler registered for a delivered message. Messages carry the
+ * queue name from ploy.yaml (`TASKS: tasks` delivers "tasks"), so handlers are
+ * matched by queue name, falling back to a unique case-insensitive match so
+ * `.queue("TASKS")` keeps working for `TASKS: tasks`.
+ *
+ * Throws when no handler matches, so the message is retried and dead-lettered
+ * instead of being acknowledged without running any handler.
+ */
+export function resolveQueueHandler(
+	queues: Map<string, QueueDefinition>,
+	queueName: string,
+): QueueDefinition {
+	const exact = queues.get(queueName);
+	if (exact) {
+		return exact;
+	}
+
+	const lowerName = queueName.toLowerCase();
+	const matches = [...queues.entries()].filter(
+		([name]) => name.toLowerCase() === lowerName,
+	);
+	if (matches.length === 1) {
+		return matches[0][1];
+	}
+
+	const registered = [...queues.keys()].map((name) => `"${name}"`).join(", ");
+	throw new Error(
+		matches.length > 1
+			? `Queue "${queueName}" matches several handlers (${registered}); register it with .queue("${queueName}")`
+			: `No handler registered for queue "${queueName}" (registered: ${registered || "none"}). Pass the queue name from ploy.yaml to .queue(), e.g. .queue("${queueName}")`,
+	);
 }
