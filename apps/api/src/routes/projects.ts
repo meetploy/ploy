@@ -390,6 +390,11 @@ projects.openapi(updateProject, async (c) => {
 					.where(eq(tables.deployment.id, dep.id));
 			}
 
+			await tx
+				.update(tables.projectCronBinding)
+				.set({ deploymentHost: deploymentUrl })
+				.where(eq(tables.projectCronBinding.projectId, id));
+
 			logger.info("Updated deployment URLs for project", {
 				projectId: id,
 				newDeploymentUrl: deploymentUrl,

@@ -119,7 +119,10 @@ export async function triggerCronBinding(
 		);
 	}
 
-	const deploymentHost = binding.deploymentHost ?? project.deploymentUrl;
+	// Crons always run the project's production deployment, so they follow its
+	// current URL: the binding's stored host goes stale when the project is
+	// renamed.
+	const deploymentHost = project.deploymentUrl;
 	const scheduledTime = options.scheduledTime ?? new Date();
 
 	const [execution] = await db

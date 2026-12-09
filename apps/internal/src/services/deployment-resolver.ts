@@ -747,13 +747,20 @@ export async function resolveRuntimeDeployment(
 			message: "Runtime deployment not found",
 		});
 	}
-	const sourceTarget = sourceHost
+	const resolvedSource = sourceHost
 		? await getCachedDeploymentTarget(sourceHost.toLowerCase())
 		: undefined;
+	// The project and deployment ids are the delivery's authority; the host only
+	// adds custom-domain context. A host that no longer resolves (the project was
+	// renamed after the message was queued) is ignored rather than failing every
+	// pending delivery; one that now serves another project is still refused.
+	const sourceTarget =
+		resolvedSource && !isInactiveTarget(resolvedSource)
+			? resolvedSource
+			: undefined;
 	if (
 		sourceTarget &&
-		(isInactiveTarget(sourceTarget) ||
-			isRedirectTarget(sourceTarget) ||
+		(isRedirectTarget(sourceTarget) ||
 			isBuildingTarget(sourceTarget) ||
 			sourceTarget.project.id !== projectId)
 	) {
@@ -774,7 +781,7 @@ export async function resolveRuntimeDeployment(
 				deploymentId,
 			},
 		},
-		`deployment-resolver:runtime:${projectId}:${deploymentId}:${sourceHost ?? "unknown"}`,
+		`deployment-resolver:runtime:${projectId}:${deploymentId}:${sourceTarget && sourceHost ? sourceHost : "unknown"}`,
 	);
 }
 
