@@ -97,9 +97,15 @@ importers:
       '@abinnovision/eslint-config-react':
         specifier: 3.0.2
         version: 3.0.2(eslint@9.34.0(jiti@2.7.0))(tailwindcss@4.1.18)(typescript@5.9.2)
+      '@semantic-release/commit-analyzer':
+        specifier: 13.0.1
+        version: 13.0.1(semantic-release@24.2.5(typescript@5.9.2))
       '@semantic-release/exec':
         specifier: 7.0.3
         version: 7.0.3(semantic-release@24.2.5(typescript@5.9.2))
+      '@semantic-release/release-notes-generator':
+        specifier: 14.1.0
+        version: 14.1.0(semantic-release@24.2.5(typescript@5.9.2))
       '@steebchen/commitlint-config':
         specifier: 1.6.1
         version: 1.6.1
@@ -16028,9 +16034,23 @@ snapshots:
       - utf-8-validate
       - workerd
 
+  '@cloudflare/vite-plugin@1.30.0(@types/node@24.3.3)(vite@6.4.5(@types/node@24.3.3)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.1))(wrangler@4.149.0(@types/node@24.3.3))':
+    dependencies:
+      '@cloudflare/unenv-preset': 2.16.0(unenv@2.0.0-rc.24)(workerd@1.20260317.1)
+      miniflare: 4.20260317.1(@types/node@24.3.3)
+      unenv: 2.0.0-rc.24
+      vite: 6.4.5(@types/node@24.3.3)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.1)
+      wrangler: 4.149.0(@types/node@24.3.3)
+      ws: 8.23.1
+    transitivePeerDependencies:
+      - '@types/node'
+      - bufferutil
+      - utf-8-validate
+      - workerd
+
   '@cloudflare/vite-plugin@1.30.0(@types/node@24.3.3)(vite@8.3.6(@types/node@24.3.3)(jiti@2.7.0)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.1))(wrangler@4.149.0(@types/node@24.3.3))':
     dependencies:
-      '@cloudflare/unenv-preset': 2.16.0(unenv@2.0.0-rc.24)(workerd@1.20261012.1)
+      '@cloudflare/unenv-preset': 2.16.0(unenv@2.0.0-rc.24)(workerd@1.20260317.1)
       miniflare: 4.20260317.1(@types/node@24.3.3)
       unenv: 2.0.0-rc.24
       vite: 8.3.6(@types/node@24.3.3)(jiti@2.7.0)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.1)
@@ -17324,7 +17344,7 @@ snapshots:
 
   '@meetploy/vite-plugin@file:packages/vite-plugin(@types/node@24.3.3)(vite@6.4.5(@types/node@24.3.3)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.1))(wrangler@4.149.0(@types/node@24.3.3))':
     dependencies:
-      '@cloudflare/vite-plugin': 1.30.0(@types/node@24.3.3)(vite@6.4.5(@types/node@24.3.3)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.1))(workerd@1.20261012.1)(wrangler@4.149.0(@types/node@24.3.3))
+      '@cloudflare/vite-plugin': 1.30.0(@types/node@24.3.3)(vite@6.4.5(@types/node@24.3.3)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.1))(wrangler@4.149.0(@types/node@24.3.3))
       vite: 6.4.5(@types/node@24.3.3)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.1)
     transitivePeerDependencies:
       - '@types/node'

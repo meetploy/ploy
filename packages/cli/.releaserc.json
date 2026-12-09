@@ -1,11 +1,20 @@
 {
 	"branches": ["main"],
 	"tagFormat": "@meetploy/cli@${version}",
-	"extends": "semantic-release-monorepo",
 	"plugins": [
 		[
-			"@semantic-release/commit-analyzer",
+			"./release-commits.mjs",
 			{
+				"paths": [
+					"packages/cli",
+					"packages/emulator",
+					"packages/dev-dashboard",
+					"packages/tools",
+					"packages/shared",
+					"packages/types",
+					"packages/nextjs/src/dev-cache.ts",
+					"templates"
+				],
 				"releaseRules": [
 					{ "type": "chore", "release": "patch" },
 					{ "type": "refactor", "release": "patch" },
@@ -17,7 +26,6 @@
 				]
 			}
 		],
-		"@semantic-release/release-notes-generator",
 		[
 			"@semantic-release/exec",
 			{
