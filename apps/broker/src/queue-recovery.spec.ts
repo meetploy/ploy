@@ -11,6 +11,7 @@ import {
 } from "vitest";
 
 import { db, eq, MessageStatus, tables } from "@meetploy/db";
+import { QUEUE_MAX_RETRY_DELAY_MS } from "@meetploy/shared";
 
 import { recordQueueOutcome } from "./operation-outcomes.js";
 import {
@@ -122,6 +123,47 @@ describe("failedDeliveryValues", () => {
 			status: MessageStatus.DEAD_LETTER,
 			deadLetteredAt: new Date(0),
 			lastError: "boom",
+		});
+	});
+
+	test("uses the delay a handler asked for instead of the backoff", () => {
+		expect(
+			failedDeliveryValues(1, 3, { error: "later", retryDelayMs: 90_000 }, 0),
+		).toEqual({
+			status: MessageStatus.PENDING,
+			visibleAt: new Date(90_000),
+			lastError: "later",
+		});
+		expect(
+			failedDeliveryValues(2, 3, { error: "now", retryDelayMs: 0 }, 0)
+				.visibleAt,
+		).toEqual(new Date(0));
+	});
+
+	test("clamps a requested delay to the maximum", () => {
+		expect(
+			failedDeliveryValues(1, 3, { error: "e", retryDelayMs: 1e12 }, 0)
+				.visibleAt,
+		).toEqual(new Date(QUEUE_MAX_RETRY_DELAY_MS));
+	});
+
+	test("dead-letters a delayed retry on the last attempt", () => {
+		expect(
+			failedDeliveryValues(3, 3, { error: "later", retryDelayMs: 1000 }, 0),
+		).toEqual({
+			status: MessageStatus.DEAD_LETTER,
+			deadLetteredAt: new Date(0),
+			lastError: "later",
+		});
+	});
+
+	test("dead-letters right away when the handler asks for it", () => {
+		expect(
+			failedDeliveryValues(1, 3, { error: "bad", deadLetter: true }, 0),
+		).toEqual({
+			status: MessageStatus.DEAD_LETTER,
+			deadLetteredAt: new Date(0),
+			lastError: "bad",
 		});
 	});
 });

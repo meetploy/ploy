@@ -191,13 +191,15 @@ export interface QueueContext<TEnv, TState, TPayload> {
 	/** Mark the message as processed, so an error thrown afterwards does not retry it */
 	ack: () => void;
 	/**
-	 * Fail this delivery so the message is redelivered with the queue's backoff,
-	 * until `maxRetries` is reached. `delayMs` is currently ignored.
+	 * Fail this delivery so the message is redelivered after `delayMs` (at most
+	 * 12 hours), or with the queue's backoff when omitted, until `maxRetries` is
+	 * reached. The message is still dead-lettered once it has used the queue's
+	 * Max attempts.
 	 */
 	retry: (delayMs?: number) => void;
 	/**
-	 * Log the reason and acknowledge the message so it is not retried. It is not
-	 * moved to the dead-letter state; throw to dead-letter after the last attempt.
+	 * Move the message to the dead-letter state right away, with `reason` as its
+	 * last error, so it is not retried. An error thrown afterwards is ignored.
 	 */
 	deadLetter: (reason?: string) => void;
 }

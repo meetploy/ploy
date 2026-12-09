@@ -77,6 +77,7 @@ import {
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
 	AUTH_HOOK_HEADER,
+	queueMessageFailureBody,
 	runAuthHook,
 } from "@meetploy/shared";
 import {
@@ -2639,6 +2640,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		const queueMessageId = request.headers.get("X-Ploy-Queue-Message");
 		const queueName = request.headers.get("X-Ploy-Queue-Name");
 		if (queueMessageId && queueName && ${handlerSource}.message) {
+			const __ployQueueMessageFailureBody = ${queueMessageFailureBody.toString()};
 			try {
 				const body = await request.json();
 				const event = {
@@ -2648,7 +2650,14 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				await ${handlerSource}.message(event, userEnv, ctx);
+				const __ployQueueResult = await ${handlerSource}.message(event, userEnv, ctx);
+				const __ployQueueFailure = __ployQueueMessageFailureBody(__ployQueueResult, false);
+				if (__ployQueueFailure) {
+					return new Response(JSON.stringify(__ployQueueFailure), {
+						status: 500,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2656,7 +2665,8 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				if (isServiceUnavailableError(error)) {
 					return createServiceUnavailableResponse(error, request);
 				}
-				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
+				const __ployQueueFailure = __ployQueueMessageFailureBody(error, true);
+				return new Response(JSON.stringify(__ployQueueFailure || { success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});

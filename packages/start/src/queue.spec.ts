@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ploy, z } from "./index.js";
 
+import type { QueueHandlerFn } from "./types.js";
 import type { ExecutionContext, QueueMessageEvent } from "@meetploy/types";
 
 const ctx: ExecutionContext = {
@@ -87,16 +88,56 @@ describe("queue handler control flow", () => {
 		return { ...messageEvent("tasks"), attempt };
 	}
 
-	it("fails the delivery on ctx.retry() before maxRetries", async () => {
+	/** The delivery failure the handler threw, and the result attached to it. */
+	async function thrownResult(
+		handler: QueueHandlerFn<unknown, unknown, { task: string }>,
+		attempt: number,
+	): Promise<{ message: string; result: unknown }> {
 		const worker = ploy()
-			.queue("tasks", { payload, maxRetries: 3 }, (queueCtx) => {
-				queueCtx.retry(5000);
-			})
+			.queue("tasks", { payload, maxRetries: 3 }, handler)
 			.build();
+		const thrown: unknown = await Promise.resolve()
+			.then(() => worker.message?.(attemptEvent(attempt), {}, ctx))
+			.then(
+				() => null,
+				(error: unknown) => error,
+			);
+		expect(thrown).toBeInstanceOf(Error);
+		const error = thrown as Error & Record<symbol, unknown>;
+		return {
+			message: error.message,
+			result: error[Symbol.for("ploy.queue.result")],
+		};
+	}
 
-		await expect(worker.message?.(attemptEvent(2), {}, ctx)).rejects.toThrow(
-			"Retry requested (attempt 2/3)",
-		);
+	it("fails the delivery on ctx.retry() before maxRetries with its delay", async () => {
+		await expect(
+			thrownResult((queueCtx) => {
+				queueCtx.retry(5000);
+			}, 2),
+		).resolves.toEqual({
+			message: "Retry requested (attempt 2/3)",
+			result: {
+				action: "retry",
+				delayMs: 5000,
+				reason: "Retry requested (attempt 2/3)",
+			},
+		});
+	});
+
+	it("fails the delivery on ctx.retry() without a delay", async () => {
+		await expect(
+			thrownResult((queueCtx) => {
+				queueCtx.retry();
+			}, 1),
+		).resolves.toEqual({
+			message: "Retry requested (attempt 1/3)",
+			result: {
+				action: "retry",
+				delayMs: undefined,
+				reason: "Retry requested (attempt 1/3)",
+			},
+		});
 	});
 
 	it("acknowledges on ctx.retry() once maxRetries is reached", async () => {
@@ -116,22 +157,38 @@ describe("queue handler control flow", () => {
 		error.mockRestore();
 	});
 
-	it("acknowledges and logs on ctx.deadLetter()", async () => {
-		const error = vi.spyOn(console, "error").mockImplementation(() => {});
-		const worker = ploy()
-			.queue("tasks", { payload }, (queueCtx) => {
+	it("dead-letters on ctx.deadLetter(), ignoring a later error", async () => {
+		await expect(
+			thrownResult((queueCtx) => {
 				queueCtx.deadLetter("Invalid payload");
 				throw new Error("ignored after deadLetter");
-			})
-			.build();
+			}, 1),
+		).resolves.toEqual({
+			message: "Invalid payload",
+			result: { action: "deadLetter", reason: "Invalid payload" },
+		});
+	});
 
+	it("dead-letters on ctx.deadLetter() without a reason", async () => {
 		await expect(
-			worker.message?.(attemptEvent(1), {}, ctx),
-		).resolves.toBeUndefined();
-		expect(error).toHaveBeenCalledWith(
-			"Dead-lettering message msg_1: Invalid payload",
-		);
-		error.mockRestore();
+			thrownResult((queueCtx) => {
+				queueCtx.deadLetter();
+			}, 1),
+		).resolves.toEqual({
+			message: "Dead-lettered by the queue handler",
+			result: {
+				action: "deadLetter",
+				reason: "Dead-lettered by the queue handler",
+			},
+		});
+	});
+
+	it("prefers ctx.deadLetter() over ctx.retry()", async () => {
+		const { result } = await thrownResult((queueCtx) => {
+			queueCtx.retry(1000);
+			queueCtx.deadLetter("give up");
+		}, 1);
+		expect(result).toEqual({ action: "deadLetter", reason: "give up" });
 	});
 
 	it("propagates a thrown error so the message is retried", async () => {

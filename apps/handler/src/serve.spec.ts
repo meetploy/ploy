@@ -838,7 +838,7 @@ describe("PLOY_CONTEXT_RUNTIME_CODE", () => {
 interface WorkerModuleLike {
 	fetch?: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
 	scheduled?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
-	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<unknown>;
 	timer?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
 	workflows?: Record<
 		string,
@@ -1138,6 +1138,77 @@ describe("generateWrapperCode worker boundary", () => {
 		const handlerEnv = message.mock.calls[0]?.[1] as Record<string, unknown>;
 		expect(Object.keys(handlerEnv).sort()).toEqual(["QUEUE", "vars"]);
 		expect(handlerEnv.vars).toEqual({ PUBLIC_VALUE: "visible" });
+	});
+
+	describe("queue handler results", () => {
+		const deadLetterError = new Error("Invalid order");
+		Object.defineProperty(deadLetterError, Symbol.for("ploy.queue.result"), {
+			value: { action: "deadLetter", reason: "Invalid order" },
+		});
+
+		async function deliver(message: () => Promise<unknown>): Promise<Response> {
+			const wrapper = instantiateWrapper(
+				baseWrapperConfig({
+					queueBindings: [
+						{
+							bindingName: "QUEUE",
+							queueId: "queue-id",
+							queueName: "orders",
+						},
+					],
+				}),
+				{ userWorkerModule: { message } },
+			);
+			return await wrapper.fetch(
+				new Request("https://example.com/_ploy/queue/message", {
+					method: "POST",
+					headers: {
+						"X-Ploy-Queue-Message": "message-id",
+						"X-Ploy-Queue-Name": "orders",
+					},
+					body: JSON.stringify({ payload: {} }),
+				}),
+				{ __ployBroker: { fetch: vi.fn() }, __ployDb: { fetch: vi.fn() } },
+				{},
+			);
+		}
+
+		it("answers a returned retry with its delay", async () => {
+			const response = await deliver(async () => ({
+				action: "retry",
+				delayMs: 5000,
+				reason: "rate limited",
+			}));
+			expect(response.status).toBe(500);
+			expect(await response.json()).toEqual({
+				success: false,
+				error: "rate limited",
+				retryDelayMs: 5000,
+			});
+		});
+
+		it("answers a dead-letter attached to a thrown error", async () => {
+			const response = await deliver(async () => {
+				throw deadLetterError;
+			});
+			expect(response.status).toBe(500);
+			expect(await response.json()).toEqual({
+				success: false,
+				error: "Invalid order",
+				deadLetter: true,
+			});
+		});
+
+		it("answers a plain thrown error as before", async () => {
+			const response = await deliver(async () => {
+				throw new Error("upstream down");
+			});
+			expect(response.status).toBe(500);
+			const body = (await response.json()) as Record<string, unknown>;
+			expect(body.success).toBe(false);
+			expect(body).not.toHaveProperty("retryDelayMs");
+			expect(body).not.toHaveProperty("deadLetter");
+		});
 	});
 
 	it("preserves scoped raw AI credentials in the public worker environment", async () => {

@@ -8,6 +8,11 @@ import {
 } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import {
+	QUEUE_MAX_RETRY_DELAY_MS,
+	readQueueDelivery,
+	type QueueDeliveryFailure,
+} from "@meetploy/shared";
 import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
@@ -240,10 +245,8 @@ export async function processQueueMessage(
 		return;
 	}
 
-	const maxAttempts = message.maxAttempts;
-
+	let failure: QueueDeliveryFailure | null;
 	try {
-		// Call the handler to deliver the message
 		const response = await handlerInternalFetch(
 			message.deploymentHost,
 			"/_ploy/queue/message",
@@ -264,17 +267,12 @@ export async function processQueueMessage(
 			},
 		);
 
-		if (!response.ok) {
-			const errorText = await response.text();
-			throw new Error(`Handler returned ${response.status}: ${errorText}`);
-		}
+		failure = await readQueueDelivery(response);
+	} catch (error) {
+		failure = { error: error instanceof Error ? error.message : String(error) };
+	}
 
-		const result = await response.json();
-		if (!result.success) {
-			throw new Error(result.error || "Message processing failed");
-		}
-
-		// Message processed successfully - mark as acknowledged
+	if (failure === null) {
 		await recordQueueOutcome(
 			message.id,
 			"success",
@@ -289,20 +287,22 @@ export async function processQueueMessage(
 			messageId: message.id,
 			queueName: message.queueName,
 		});
-	} catch (error) {
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		logger.error("Queue message processing error", {
-			messageId: message.id,
-			error: errorMessage,
-		});
-
-		await recordQueueOutcome(
-			message.id,
-			"failure",
-			failedDeliveryValues(message.attempt, maxAttempts, errorMessage),
-			message.attempt,
-		);
+		return;
 	}
+
+	logger.error("Queue message processing error", {
+		messageId: message.id,
+		error: failure.error,
+		retryDelayMs: failure.retryDelayMs,
+		deadLetter: failure.deadLetter,
+	});
+
+	await recordQueueOutcome(
+		message.id,
+		"failure",
+		failedDeliveryValues(message.attempt, message.maxAttempts, failure),
+		message.attempt,
+	);
 }
 
 /**
@@ -370,32 +370,40 @@ export function startQueuePolling(): () => Promise<void> {
 	};
 }
 /**
- * The outcome of a failed delivery: another attempt after an exponential
- * backoff, or the dead-letter state once the queue's attempts are used up.
+ * The outcome of a failed delivery: another attempt after the delay its
+ * handler asked for (clamped to QUEUE_MAX_RETRY_DELAY_MS) or else an
+ * exponential backoff, or the dead-letter state once the queue's attempts are
+ * used up or the handler asked for it.
  */
 export function failedDeliveryValues(
 	attempt: number,
 	maxAttempts: number,
-	error: string,
+	failure: string | QueueDeliveryFailure,
 	now = Date.now(),
 ): Partial<typeof tables.queueMessage.$inferInsert> {
-	if (attempt >= maxAttempts) {
+	const { error, retryDelayMs, deadLetter }: QueueDeliveryFailure =
+		typeof failure === "string" ? { error: failure } : failure;
+	if (deadLetter || attempt >= maxAttempts) {
 		return {
 			status: MessageStatus.DEAD_LETTER,
 			deadLetteredAt: new Date(now),
 			lastError: error,
 		};
 	}
-	const backoffMs = Math.min(
-		QUEUE_RETRY_BASE_DELAY_MS * Math.pow(2, Math.max(0, attempt - 1)),
-		QUEUE_RETRY_MAX_DELAY_MS,
-	);
+	const delayMs =
+		retryDelayMs === undefined
+			? Math.min(
+					QUEUE_RETRY_BASE_DELAY_MS * Math.pow(2, Math.max(0, attempt - 1)),
+					QUEUE_RETRY_MAX_DELAY_MS,
+				)
+			: Math.min(Math.max(retryDelayMs, 0), QUEUE_MAX_RETRY_DELAY_MS);
 	return {
 		status: MessageStatus.PENDING,
-		visibleAt: new Date(now + backoffMs),
+		visibleAt: new Date(now + delayMs),
 		lastError: error,
 	};
 }
+
 /**
  * Returns deliveries whose broker stopped before recording the handler's
  * result (a restart, rollout or crash) to the queue. A message counts as

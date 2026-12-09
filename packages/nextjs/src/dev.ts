@@ -13,7 +13,10 @@ import { initializeFileStorage } from "./fs-binding-runtime.js";
 import { ensurePloyHandlerRoute } from "./handler-route.js";
 import { registerHandlers } from "./handler.js";
 import { importPloyHandlers } from "./handlers-source.js";
-import { queueDeliveryError } from "./queue-delivery.js";
+import {
+	readQueueDelivery,
+	type QueueDeliveryFailure,
+} from "./queue-delivery.js";
 
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
 import type {
@@ -174,7 +177,7 @@ function startQueueProcessor(
 
 			// Process each message by calling the handler URL
 			for (const message of receiveResult.messages) {
-				let error: string | null;
+				let failure: QueueDeliveryFailure | null;
 				try {
 					const handlerResponse = await fetch(handlerUrl, {
 						method: "POST",
@@ -190,18 +193,18 @@ function startQueueProcessor(
 						body: JSON.stringify(message.payload),
 					});
 
-					error = await queueDeliveryError(handlerResponse);
+					failure = await readQueueDelivery(handlerResponse);
 				} catch (err) {
-					error = err instanceof Error ? err.message : String(err);
+					failure = { error: err instanceof Error ? err.message : String(err) };
 				}
 
-				await fetch(`${apiUrl}/queue/${error === null ? "ack" : "retry"}`, {
+				await fetch(`${apiUrl}/queue/${failure === null ? "ack" : "retry"}`, {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({
 						messageId: message.id,
 						deliveryId: message.deliveryId,
-						...(error === null ? {} : { error }),
+						...failure,
 					}),
 				}).catch(() => {});
 			}

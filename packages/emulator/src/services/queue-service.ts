@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 
 import { warn } from "@/utils/logger.js";
 
-import { queueDeliveryError } from "@meetploy/shared";
+import {
+	QUEUE_MAX_RETRY_DELAY_MS,
+	readQueueDelivery,
+	type QueueDeliveryFailure,
+} from "@meetploy/shared";
 
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
@@ -50,9 +54,21 @@ function nowInSeconds(): number {
 export type QueueFailureOutcome = "retry" | "dead_letter";
 
 /**
+ * The delay before redelivering a failed message: the one its handler asked
+ * for, clamped to QUEUE_MAX_RETRY_DELAY_MS, or `backoffMs` otherwise.
+ */
+function requestedRetryDelayMs(requested: unknown, backoffMs: number): number {
+	if (typeof requested !== "number" || !Number.isFinite(requested)) {
+		return backoffMs;
+	}
+	return Math.min(Math.max(requested, 0), QUEUE_MAX_RETRY_DELAY_MS);
+}
+
+/**
  * Records a failed delivery of a message in `processing`: requeues it after
- * `retryDelayMs`, or dead-letters it once it has used all its attempts.
- * Returns `null` when the message is not (or no longer) in this delivery.
+ * `retryDelayMs`, or dead-letters it once it has used all its attempts or its
+ * handler asked for it (`deadLetter`). Returns `null` when the message is not
+ * (or no longer) in this delivery.
  */
 function recordQueueFailure(
 	db: SqliteDatabase,
@@ -62,10 +78,11 @@ function recordQueueFailure(
 		attempt: number;
 		error: string;
 		retryDelayMs: number;
+		deadLetter?: boolean;
 	},
 ): QueueFailureOutcome | null {
 	const now = nowInSeconds();
-	if (failure.attempt >= QUEUE_MAX_ATTEMPTS) {
+	if (failure.deadLetter || failure.attempt >= QUEUE_MAX_ATTEMPTS) {
 		const result = db
 			.prepare(
 				`UPDATE queue_messages
@@ -92,9 +109,13 @@ function warnDeadLetter(
 	messageId: string,
 	attempt: number,
 	error: string,
+	requested = false,
 ): void {
+	const when = requested
+		? `at its handler's request on attempt ${String(attempt)}`
+		: `after ${String(attempt)} attempts`;
 	warn(
-		`Queue ${queueName} dead-lettered message ${messageId} after ${String(attempt)} attempts: ${error}`,
+		`Queue ${queueName} dead-lettered message ${messageId} ${when}: ${error}`,
 	);
 }
 
@@ -302,6 +323,8 @@ export function createQueueHandlers(db: SqliteDatabase) {
 				messageId: string;
 				deliveryId: string;
 				error?: string;
+				retryDelayMs?: number;
+				deadLetter?: boolean;
 			} = await c.req.json();
 			const { messageId, deliveryId } = body;
 
@@ -316,13 +339,18 @@ export function createQueueHandlers(db: SqliteDatabase) {
 				| undefined;
 
 			const error = body.error ?? "Message processing failed";
+			const deadLetter = body.deadLetter === true;
 			const outcome = row
 				? recordQueueFailure(db, {
 						messageId,
 						deliveryId,
 						attempt: row.attempt,
 						error,
-						retryDelayMs: queueConsumerRetryDelayMs(row.attempt),
+						retryDelayMs: requestedRetryDelayMs(
+							body.retryDelayMs,
+							queueConsumerRetryDelayMs(row.attempt),
+						),
+						deadLetter,
 					})
 				: null;
 
@@ -334,7 +362,13 @@ export function createQueueHandlers(db: SqliteDatabase) {
 			}
 
 			if (outcome === "dead_letter") {
-				warnDeadLetter(row.queue_name, messageId, row.attempt, error);
+				warnDeadLetter(
+					row.queue_name,
+					messageId,
+					row.attempt,
+					error,
+					deadLetter,
+				);
 			}
 
 			return c.json({ success: true, outcome });
@@ -412,7 +446,7 @@ export function createQueueProcessor(
 
 		for (const row of rows) {
 			const attempt = row.attempt + 1;
-			let error: string | null;
+			let failure: QueueDeliveryFailure | null;
 			try {
 				const response = await fetch(workerUrl, {
 					method: "POST",
@@ -427,12 +461,12 @@ export function createQueueProcessor(
 					},
 					body: row.payload,
 				});
-				error = await queueDeliveryError(response);
+				failure = await readQueueDelivery(response);
 			} catch (err) {
-				error = err instanceof Error ? err.message : String(err);
+				failure = { error: err instanceof Error ? err.message : String(err) };
 			}
 
-			if (error === null) {
+			if (failure === null) {
 				db.prepare(
 					`UPDATE queue_messages
 					 SET status = 'acknowledged', updated_at = ?
@@ -445,11 +479,21 @@ export function createQueueProcessor(
 				messageId: row.id,
 				deliveryId,
 				attempt,
-				error,
-				retryDelayMs: queueDeliveryRetryDelayMs(attempt),
+				error: failure.error,
+				retryDelayMs: requestedRetryDelayMs(
+					failure.retryDelayMs,
+					queueDeliveryRetryDelayMs(attempt),
+				),
+				deadLetter: failure.deadLetter,
 			});
 			if (outcome === "dead_letter") {
-				warnDeadLetter(queueName, row.id, attempt, error);
+				warnDeadLetter(
+					queueName,
+					row.id,
+					attempt,
+					failure.error,
+					failure.deadLetter,
+				);
 			}
 		}
 	}

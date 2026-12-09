@@ -15,7 +15,22 @@ import type {
 	QueueMessageEvent,
 	ExecutionContext,
 	MessageHandler,
+	QueueMessageResult,
 } from "@meetploy/types";
+
+/**
+ * Fails the delivery with a result the platform reads from the thrown error:
+ * a retry after a chosen delay, or an immediate dead-letter. A platform that
+ * predates these results treats it as any thrown error and retries the message
+ * with the queue's backoff, so the message is never lost.
+ */
+function queueResultError(result: QueueMessageResult): Error {
+	const error = new Error(result.reason);
+	Object.defineProperty(error, Symbol.for("ploy.queue.result"), {
+		value: result,
+	});
+	return error;
+}
 
 /**
  * Build a message handler from registered queue handlers.
@@ -57,6 +72,7 @@ export function buildMessageHandler<TEnv, TState>(
 			acknowledged: false,
 			shouldRetry: false,
 			retryDelayMs: undefined as number | undefined,
+			deadLettered: false,
 			deadLetterReason: undefined as string | undefined,
 		};
 
@@ -79,6 +95,7 @@ export function buildMessageHandler<TEnv, TState>(
 				flow.retryDelayMs = delayMs;
 			},
 			deadLetter: (reason) => {
+				flow.deadLettered = true;
 				flow.deadLetterReason = reason;
 				flow.acknowledged = true;
 			},
@@ -93,24 +110,21 @@ export function buildMessageHandler<TEnv, TState>(
 			}
 		}
 
-		// Handle dead-letter
-		if (flow.deadLetterReason !== undefined) {
-			// eslint-disable-next-line no-console
-			console.error(
-				`Dead-lettering message ${event.id}: ${flow.deadLetterReason}`,
-			);
-			// In a real implementation, this would send to a DLQ
-			return;
+		if (flow.deadLettered) {
+			throw queueResultError({
+				action: "deadLetter",
+				reason: flow.deadLetterReason || "Dead-lettered by the queue handler",
+			});
 		}
 
-		// Handle retry request
 		if (flow.shouldRetry) {
 			const maxRetries = config.maxRetries ?? 3;
 			if (event.attempt < maxRetries) {
-				// Throw to trigger retry
-				throw new Error(
-					`Retry requested (attempt ${String(event.attempt)}/${String(maxRetries)})`,
-				);
+				throw queueResultError({
+					action: "retry",
+					delayMs: flow.retryDelayMs,
+					reason: `Retry requested (attempt ${String(event.attempt)}/${String(maxRetries)})`,
+				});
 			} else {
 				// eslint-disable-next-line no-console
 				console.error(
