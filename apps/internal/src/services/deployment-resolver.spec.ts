@@ -629,14 +629,64 @@ describe("resolveRuntimeDeployment", () => {
 			project: { findFirst: vi.fn().mockResolvedValue(undefined) },
 		};
 
-		await expect(
-			resolveRuntimeDeployment("proj", "dep", "Unknown.Example.com"),
-		).rejects.toMatchObject({ status: 404 });
+		const result = await resolveRuntimeDeployment(
+			"proj",
+			"dep",
+			"Unknown.Example.com",
+		);
 
+		expect(result).toMatchObject({ projectId: "proj", deploymentId: "dep" });
 		expect(getSWRCacheMock.mock.calls.map((call) => call[0])).toEqual([
 			"deployment-resolver-runtime-project:proj:dep",
 			"deployment-resolver-target:unknown.example.com",
+			"deployment-resolver:runtime:proj:dep:unknown",
 		]);
+	});
+
+	it("refuses a source host that now serves another project", async () => {
+		(
+			db as unknown as {
+				query: Record<
+					string,
+					{
+						findFirst: ReturnType<typeof vi.fn>;
+						findMany?: ReturnType<typeof vi.fn>;
+					}
+				>;
+			}
+		).query = {
+			deployment: {
+				findFirst: vi.fn().mockResolvedValue({
+					id: "dep",
+					project: {
+						id: "proj",
+						kind: "dynamic",
+						organizationId: "org",
+						deploymentUrl: "app",
+						status: "active",
+						ai: false,
+						logLevel: "info",
+						organization: { status: "active" },
+					},
+				}),
+			},
+			organizationDomain: {
+				findFirst: vi.fn().mockResolvedValue(undefined),
+				findMany: vi.fn().mockResolvedValue([]),
+			},
+			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			project: {
+				findFirst: vi.fn().mockResolvedValue({
+					id: "other-project",
+					deploymentUrl: "taken",
+					latestDeploymentId: "other-dep",
+				}),
+			},
+		};
+
+		await expect(
+			resolveRuntimeDeployment("proj", "dep", "taken"),
+		).rejects.toMatchObject({ status: 404 });
 	});
 });
 

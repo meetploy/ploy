@@ -81,6 +81,19 @@ function cronIdentityTests() {
 		});
 		expect(options).not.toHaveProperty("body");
 	});
+	it("follows the project's current URL instead of a stale binding host", async () => {
+		const binding = {
+			...cronBinding(),
+			deploymentHost: "renamed-away",
+		};
+		await triggerCronBinding(binding);
+		const [host, , options] = mocks.delivery.mock.calls[0];
+		expect(host).toBe("stored-host");
+		expect(options.headers).toMatchObject({ "X-Ploy-Host": "stored-host" });
+		expect(mocks.insert).toHaveBeenCalledWith(
+			expect.objectContaining({ deploymentHost: "stored-host" }),
+		);
+	});
 	it("does not dispatch a deleted project", async () => {
 		mocks.project.mockResolvedValue(null);
 		await expect(triggerCronBinding(cronBinding())).rejects.toThrow(
