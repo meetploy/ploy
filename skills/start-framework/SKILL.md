@@ -442,8 +442,15 @@ const worker = ploy<PloyEnv>()
       console.log("Processing:", ctx.message.payload.type);
 
       // Throwing retries the message with the queue's backoff and
-      // dead-letters it after the queue's Max attempts. ctx.retry() ignores
-      // its delay, and ctx.deadLetter() only logs and acknowledges.
+      // dead-letters it after the queue's Max attempts.
+      if (!isValid(ctx.message.payload)) {
+        ctx.deadLetter("Invalid payload"); // dead-letter now and alert
+        return;
+      }
+      if (!(await isUpstreamReady())) {
+        ctx.retry(30_000); // redeliver in 30 s (max 12 h), counts as an attempt
+        return;
+      }
       await processTask(ctx.message.payload);
       ctx.ack();
     },
