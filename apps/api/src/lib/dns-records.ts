@@ -377,27 +377,49 @@ export async function lookupExternalNameservers(
 const ADDRESS_TYPES = new Set(["a", "aaaa", "cname"]);
 
 /**
- * Records the previous provider still serves that Ploy does not. An address
- * record (A/AAAA/CNAME) only counts as missing when Ploy has no address record
- * at that name at all, so deliberately re-pointing a name at Ploy is not
- * reported.
+ * Records the previous provider still serves that Ploy does not. Records that
+ * belong to a setup the user replaced in Ploy are not reported:
+ * - an address record (A/AAAA/CNAME) only counts as missing when Ploy has no
+ *   address record at that name, so re-pointing a name at Ploy is deliberate;
+ * - an MX only counts as missing when Ploy has no MX at that name, so moving
+ *   mail elsewhere does not bring the old mail servers back;
+ * - an SPF TXT only counts as missing when Ploy has neither an SPF TXT nor an
+ *   MX at that name, because SPF describes the mail setup that was replaced.
+ * Registrars often keep answering with leftovers such as email forwarding
+ * after the domain moved away, which the user cannot remove there.
  */
 export function findRecordsMissingInPloy(
 	previous: DnsRecordCandidate[],
 	ploy: ExistingDnsRecord[],
 ): DnsRecordCandidate[] {
 	const ployKeys = new Set(ploy.map(dnsRecordKey));
-	const namesWithAddress = new Set(
-		ploy
-			.filter((record) => ADDRESS_TYPES.has(record.type))
-			.map((record) => record.name.toLowerCase()),
+	const namesWith = (match: (record: ExistingDnsRecord) => boolean) =>
+		new Set(ploy.filter(match).map((record) => record.name.toLowerCase()));
+	const namesWithAddress = namesWith((record) =>
+		ADDRESS_TYPES.has(record.type),
 	);
+	const namesWithMx = namesWith((record) => record.type === "mx");
+	const namesWithSpf = namesWith(isSpfRecord);
 	return previous.filter((record) => {
 		if (ployKeys.has(dnsRecordKey(record))) {
 			return false;
 		}
-		return !(
-			ADDRESS_TYPES.has(record.type) && namesWithAddress.has(record.name)
-		);
+		const name = record.name.toLowerCase();
+		if (ADDRESS_TYPES.has(record.type)) {
+			return !namesWithAddress.has(name);
+		}
+		if (record.type === "mx") {
+			return !namesWithMx.has(name);
+		}
+		if (isSpfRecord(record)) {
+			return !namesWithSpf.has(name) && !namesWithMx.has(name);
+		}
+		return true;
 	});
+}
+
+function isSpfRecord(record: { type: string; content: string }): boolean {
+	return (
+		record.type === "txt" && /^"?v=spf1(\s|"|$)/i.test(record.content.trim())
+	);
 }
