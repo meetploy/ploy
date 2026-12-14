@@ -34,6 +34,7 @@ import {
 	cachedBlockedEmailDomains,
 	isAbusiveIp,
 	isDisposableEmailDomainOrMailHost,
+	turnstileChallenge,
 } from "@meetploy/tools/signup-screening";
 
 import type { Context } from "hono";
@@ -264,6 +265,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		blockedEmailDomains: cachedBlockedEmailDomains,
 		isDisposableEmailDomain: isDisposableEmailDomainOrMailHost,
 		isAbusiveIp,
+		humanChallenge: turnstileChallenge(projectId),
 		hooks: binding.hooksEnabled
 			? deploymentAuthHooks({
 					projectId,

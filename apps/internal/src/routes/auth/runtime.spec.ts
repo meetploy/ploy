@@ -32,6 +32,7 @@ vi.mock("@meetploy/tools/signup-screening", () => ({
 	cachedBlockedEmailDomains: () => getAuthBlockedEmailDomains(),
 	isAbusiveIp,
 	isDisposableEmailDomainOrMailHost: isDisposableEmailDomain,
+	turnstileChallenge: () => null,
 }));
 
 vi.mock("@meetploy/tools", async (importOriginal) => ({
@@ -266,6 +267,7 @@ describe("deployment auth runtime", () => {
 			magicLink: false,
 			emailCode: false,
 			providers: [{ id: "github", name: "GitHub" }],
+			turnstileSiteKey: null,
 		});
 		expect(findBinding).toHaveBeenCalledWith(
 			expect.objectContaining({ where: { projectId: "proj_1" } }),

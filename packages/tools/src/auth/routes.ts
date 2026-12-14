@@ -350,6 +350,39 @@ function readEmail(body: Record<string, unknown>): string {
 	return email;
 }
 
+/**
+ * Require the project's human-verification challenge on a browser request that
+ * emails a typed-in address. The token comes as `turnstileToken`, or as the
+ * widget's own `cf-turnstile-response` field. The app's server code, calling
+ * through its binding, is trusted.
+ */
+async function assertHumanChallenge(
+	c: AuthContext,
+	rt: AuthRuntime,
+	body: Record<string, unknown>,
+): Promise<void> {
+	if (!rt.humanChallenge || !isBrowserRequest(c)) {
+		return;
+	}
+	const token =
+		optionalString(body, "turnstileToken") ??
+		optionalString(body, "cf-turnstile-response");
+	if (!token) {
+		throw new AuthHttpError(
+			400,
+			"Complete the verification challenge and try again.",
+			"challenge_required",
+		);
+	}
+	if (!(await rt.humanChallenge.verify(token, rt.clientIp))) {
+		throw new AuthHttpError(
+			400,
+			"The verification challenge failed. Please try again.",
+			"challenge_failed",
+		);
+	}
+}
+
 function readMetadata(
 	body: Record<string, unknown>,
 	requireName: boolean,
@@ -1365,6 +1398,7 @@ async function requestSignInEmail(
 ): Promise<Response> {
 	const body = await readJson(c);
 	const email = readEmail(body);
+	await assertHumanChallenge(c, rt, body);
 	const metadata = readMetadata(body, false);
 	const user = await findUserByEmail(rt, email);
 	const signup = !user && rt.settings.allowSignups;
@@ -2382,6 +2416,9 @@ export function createAuthRoutes(
 					magicLink: magicLinkEnabled(rt),
 					emailCode: emailCodeEnabled(rt),
 					providers,
+					// Sign-up, verification resends and sign-in emails need a
+					// Turnstile token from a widget rendered with this key.
+					turnstileSiteKey: rt.humanChallenge?.siteKey ?? null,
 				}),
 			);
 		}),
@@ -2408,10 +2445,13 @@ export function createAuthRoutes(
 						passwordResetEnabled: passwordResetEnabled(rt),
 						magicLinkEnabled: magicLinkEnabled(rt),
 						emailCodeEnabled: emailCodeEnabled(rt),
+						turnstileSiteKey: rt.humanChallenge?.siteKey ?? null,
 						nonce,
 					}),
 					200,
-					hostedPageHeaders(nonce),
+					hostedPageHeaders(nonce, {
+						turnstile: Boolean(rt.humanChallenge),
+					}),
 				);
 			}),
 		);
@@ -2464,6 +2504,7 @@ export function createAuthRoutes(
 			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const body = await readJson(c);
 			const email = readEmail(body);
+			await assertHumanChallenge(c, rt, body);
 			await assertSignupAllowed(rt, email);
 			const password = requireString(body, "password", "Password");
 			const passwordError = validatePasswordStrength(password);
@@ -2556,6 +2597,7 @@ export function createAuthRoutes(
 			requireEmailSender(rt);
 			const body = await readJson(c);
 			const email = readEmail(body);
+			await assertHumanChallenge(c, rt, body);
 			await rateLimitEmailRequest(rt, email);
 			const user = await findUserByEmail(rt, email);
 			if (user && user.email_verified !== 1) {

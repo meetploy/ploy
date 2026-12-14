@@ -245,6 +245,7 @@ describe("config", () => {
 			magicLink: false,
 			emailCode: false,
 			providers: [{ id: "github", name: "GitHub" }],
+			turnstileSiteKey: null,
 		});
 		expect(body).not.toContain("secret");
 	});
