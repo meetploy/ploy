@@ -1,17 +1,17 @@
 import { describe, expect, test, vi } from "vitest";
 
+import {
+	isTurnstileEnabledFor,
+	turnstileChallenge,
+	verifyTurnstileToken,
+} from "./turnstile.js";
+
 vi.mock("@meetploy/cache", () => ({
 	redisClient: {
 		get: () => Promise.resolve(null),
 		set: () => Promise.resolve("OK"),
 	},
 }));
-
-import {
-	isTurnstileEnabledFor,
-	turnstileChallenge,
-	verifyTurnstileToken,
-} from "./turnstile.js";
 
 const keys = {
 	AUTH_TURNSTILE_SITE_KEY: "site",
