@@ -2,6 +2,7 @@ import { formatMailbox, parseMailbox } from "@/addresses.js";
 import { EmailError } from "@/errors.js";
 import { isInboxAddress } from "@/inbox.js";
 import {
+	decodeHeaderWords,
 	messageHeader,
 	replyReferences,
 	rewriteForwardedMessage,
@@ -14,6 +15,7 @@ import {
 	MAX_FORWARD_EMAIL_BYTES,
 	parseEmailHeaders,
 	parseWorkerEmail,
+	tagEmailSubject,
 	WorkerEmailError,
 } from "@meetploy/shared";
 
@@ -130,6 +132,9 @@ export async function replyToInboundEmail(
  * With `relayReplies`, Reply-To is a private relay address instead, To is the
  * forward target and Cc is dropped: the target's reply goes back through Ploy
  * and on to the original sender, from the address the email was received at.
+ *
+ * With `subjectTag`, the subject starts with the sender replies go to, e.g.
+ * `[Jane <jane@example.com>]`. Relayed replies have the tag removed.
  */
 export async function forwardInboundEmail(
 	row: InboundRow & { projectId: string },
@@ -138,6 +143,7 @@ export async function forwardInboundEmail(
 		raw: Uint8Array;
 		headers: unknown;
 		relayReplies?: boolean;
+		subjectTag?: boolean;
 	},
 ): Promise<{ id: string }> {
 	assertSendsFromRecipient(row, "forwarded");
@@ -171,7 +177,14 @@ export async function forwardInboundEmail(
 		throw new EmailError("invalid_sender", "The receiving address is invalid.");
 	}
 	const from = formatMailbox({ ...recipient, name });
-	const subject = messageHeader(input.raw, "subject") ?? row.subject;
+	const rawSubject = messageHeader(input.raw, "subject");
+	const subject = input.subjectTag
+		? tagEmailSubject(
+				rawSubject === null ? row.subject : decodeHeaderWords(rawSubject),
+				replyMailbox(row),
+			)
+		: (rawSubject ?? row.subject);
+	const newSubject = input.subjectTag ? subject : undefined;
 
 	if (!input.relayReplies) {
 		const sent = await sendRawEmail({
@@ -179,12 +192,13 @@ export async function forwardInboundEmail(
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			purpose: EmailPurpose.WORKER,
-			from: recipient.address,
+			from,
 			to: [target.address],
 			subject,
 			raw: rewriteForwardedMessage(input.raw, {
 				from,
 				replyTo: original ? formatMailbox(original) : null,
+				subject: newSubject,
 				headers,
 			}),
 		});
@@ -201,19 +215,25 @@ export async function forwardInboundEmail(
 		inReplyTo: parentId,
 		references: replyReferences(input.raw, parentId),
 	});
+	const relayFrom = formatMailbox({
+		...recipient,
+		address: relay.address,
+		name,
+	});
 	try {
 		const sent = await sendRawEmail({
 			inboundId: row.id,
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			purpose: EmailPurpose.WORKER,
-			from: relay.address,
+			from: relayFrom,
 			to: [target.address],
 			subject,
 			raw: rewriteForwardedMessage(input.raw, {
-				from: formatMailbox({ ...recipient, address: relay.address, name }),
+				from: relayFrom,
 				replyTo: relay.address,
 				to: target.address,
+				subject: newSubject,
 				headers,
 			}),
 		});

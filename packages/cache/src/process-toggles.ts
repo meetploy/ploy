@@ -93,6 +93,19 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "email-dmarc-reports",
+		label: "DMARC report processing",
+		description:
+			"Reads DMARC aggregate reports received at email domains' report addresses into the database.",
+		kind: "job",
+	},
+	{
+		id: "email-dmarc-retention",
+		label: "DMARC report retention",
+		description: "Deletes DMARC aggregate reports older than 90 days.",
+		kind: "job",
+	},
+	{
 		id: "error-alerts",
 		label: "Error alerts",
 		description:
@@ -131,6 +144,13 @@ export const WORKER_PROCESSES = [
 		label: "DNS delegation check",
 		description:
 			"Verifies managed-zone domains once their nameservers point at Ploy.",
+		kind: "job",
+	},
+	{
+		id: "dns-nameservers",
+		label: "Branded nameserver addresses",
+		description:
+			"Keeps the branded nameserver hosts pointed at the addresses of their Google Cloud DNS twins.",
 		kind: "job",
 	},
 	{

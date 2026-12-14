@@ -141,7 +141,7 @@ describe("emulator email", () => {
 		vi.unstubAllGlobals();
 
 		const forward = await routes().request(
-			`http://localhost/inbound/${id}/forward?to=me%40example.org&relay=1`,
+			`http://localhost/inbound/${id}/forward?to=me%40example.org&relay=1&tag=1`,
 			{
 				method: "POST",
 				headers: { "Content-Type": "message/rfc822" },
@@ -154,6 +154,7 @@ describe("emulator email", () => {
 			listEmulatorEmails(manager.emulatorDb)[0].id,
 		);
 		expect(forwarded?.to).toBe("me@example.org");
+		expect(forwarded?.subject).toBe("[jane@example.com] Help");
 		const relayAddress = forwarded?.replyTo;
 		expect(relayAddress).toMatch(
 			/^support\+ploy-[0-9a-f]{20}@acme\.ploy\.email$/,
@@ -171,7 +172,7 @@ describe("emulator email", () => {
 			relayTestReply(manager.emulatorDb, {
 				from: "Me@Example.org",
 				to: relayAddress!,
-				subject: "Re: Help",
+				subject: "Re: [jane@example.com] Help",
 				text: "It ships today",
 			})?.result,
 		).toEqual({ success: true, relayed: true });

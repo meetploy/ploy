@@ -1,0 +1,75 @@
+---
+title: ploy init
+seoTitle: "ploy init: Create a New Project — Ploy CLI"
+description: Scaffold a new Ploy worker, Next.js app, or Next.js app with Ploy Auth from a template with ploy init, then run it locally with ploy dev.
+icon: FolderPlus
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# ploy init
+
+Create a new Ploy project from a template. The templates ship with the CLI, so `ploy init` works offline and matches the CLI version you run.
+
+```bash
+npx @meetploy/cli init my-app
+```
+
+```bash
+ploy init [directory] [options]
+```
+
+`directory` defaults to the current directory. It is created if it does not exist.
+
+## Options
+
+| Flag                    | Description                              | Default  |
+| ----------------------- | ---------------------------------------- | -------- |
+| `-t, --template <name>` | Template to use                          | `worker` |
+| `-f, --force`           | Write into a directory that is not empty | `false`  |
+| `-l, --list`            | List the available templates and exit    | —        |
+
+## Templates
+
+| Template      | What you get                                                                       |
+| ------------- | ---------------------------------------------------------------------------------- |
+| `worker`      | A TypeScript worker (`src/index.ts`) with `kind: dynamic` in `ploy.yaml`           |
+| `nextjs`      | A Next.js App Router app with `kind: nextjs`                                       |
+| `nextjs-auth` | A Next.js app with [Ploy Auth](/auth) enabled, a sign-in link and a protected page |
+
+```bash
+ploy init my-worker
+ploy init my-site -t nextjs
+ploy init my-app -t nextjs-auth
+```
+
+## What it does
+
+- Copies the template's files, including `ploy.yaml`, `package.json`, `tsconfig.json` and a `.gitignore` that excludes the local `ploy dev` data in `.ploy/`.
+- Sets the `name` in `package.json` to the directory name, converted to a valid package name (`My App` becomes `my-app`).
+- Prints the next steps:
+
+```bash
+ploy init my-worker
+# Created my-worker from the worker template in /path/to/my-worker
+#
+# Next steps:
+#   cd my-worker
+#   pnpm install
+#   pnpm types
+#   pnpm dev
+```
+
+Every template has a `dev` script that runs [`ploy dev`](/cli/dev). The worker template also has `types` ([`ploy types`](/cli/types)) and `build` (`ploy build`); the Next.js templates build with `next build`.
+
+<Callout type="warn">
+	`ploy init` refuses to write into a directory that already contains files, so
+	it never mixes a template into an existing project by accident. A directory
+	that only holds a `.git` folder counts as empty. Pass `--force` to write into
+	a non-empty directory; files with the same name as a template file are
+	overwritten.
+</Callout>
+
+## Deploy it
+
+Push the project to a Git repository and connect it to a project in the Ploy dashboard, or push it to Ploy Git with [`ploy push`](/cli/git).

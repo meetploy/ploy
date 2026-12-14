@@ -6,10 +6,22 @@ import {
 	apiAuth,
 	redisClient,
 	SIGNUP_DOMAIN_LIMIT,
+	signupBlockResponse,
 	signupEmailDomain,
 } from "./config.js";
 
 import type { BetterAuthOptions } from "better-auth";
+
+// Signups are limited to one per IP per minute in a Redis store shared by every
+// spec, so a random address can collide; clear its record before use.
+async function signupIp(subnet: number): Promise<string> {
+	const ip = `192.168.${subnet}.${Math.floor(Math.random() * 255)}`;
+	await redisClient.del(
+		`signup_rate_limit:${ip}`,
+		`signup_rate_limit_attempts:${ip}`,
+	);
+	return ip;
+}
 
 describe("API auth configuration", () => {
 	test("should inherit basic auth configuration", () => {
@@ -163,7 +175,7 @@ describe("API auth hooks functionality", () => {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"CF-Connecting-IP": `192.168.20.${Math.floor(Math.random() * 255)}`,
+					"CF-Connecting-IP": await signupIp(20),
 				},
 				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
@@ -203,7 +215,7 @@ describe("API auth hooks functionality", () => {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"CF-Connecting-IP": `192.168.10.${Math.floor(Math.random() * 255)}`,
+					"CF-Connecting-IP": await signupIp(10),
 				},
 				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
@@ -233,7 +245,7 @@ describe("API auth hooks functionality", () => {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"CF-Connecting-IP": `192.168.11.${Math.floor(Math.random() * 255)}`,
+					"CF-Connecting-IP": await signupIp(11),
 				},
 				body: JSON.stringify({
 					name: "Test User",
@@ -332,7 +344,7 @@ describe("API auth hooks functionality", () => {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						"CF-Connecting-IP": `192.168.30.${Math.floor(Math.random() * 255)}`,
+						"CF-Connecting-IP": await signupIp(30),
 						Cookie: `ploy_org_invitation=${token}`,
 					},
 					body: JSON.stringify({
@@ -686,5 +698,23 @@ describe("signupEmailDomain", () => {
 		expect(signupEmailDomain("no-at-sign")).toBeNull();
 		expect(signupEmailDomain("@example.com")).toBeNull();
 		expect(signupEmailDomain("user@")).toBeNull();
+	});
+});
+
+describe("signupBlockResponse", () => {
+	test("returns the refusal as JSON the sign-up page can show", async () => {
+		const response = signupBlockResponse({
+			status: 400,
+			error: "invalid_email",
+			reason: "email_mail_host_disposable",
+			message: "Use a different email address.",
+		});
+		expect(response.status).toBe(400);
+		expect(response.headers.get("Content-Type")).toBe("application/json");
+		expect(await response.json()).toEqual({
+			error: "invalid_email",
+			code: "email_mail_host_disposable",
+			message: "Use a different email address.",
+		});
 	});
 });

@@ -32,4 +32,14 @@ describe("production secrets", () => {
 			"AUTH_SECRET, GITHUB_WEBHOOK_SECRET must be set in production",
 		);
 	});
+
+	it("rejects sample secrets from the installer and docs", () => {
+		vi.stubEnv("NODE_ENV", "production");
+		vi.stubEnv("AUTH_SECRET", "change_me_to_a_secure_random_string");
+		vi.stubEnv("GITHUB_WEBHOOK_SECRET", "configured-webhook-secret");
+
+		expect(() => validateProductionSecrets()).toThrow(
+			"AUTH_SECRET still use a sample value",
+		);
+	});
 });

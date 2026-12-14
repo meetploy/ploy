@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import {
 	findForbiddenSqlStatement,
+	isReadOnlySql,
 	splitSqlStatements,
 } from "./sql-statements.js";
 
@@ -120,5 +121,44 @@ describe("findForbiddenSqlStatement", () => {
 		"INSERT INTO notes (body) VALUES ('it''s attach time')",
 	])("allows %s", (sql) => {
 		expect(findForbiddenSqlStatement(sql)).toBeNull();
+	});
+});
+
+describe("isReadOnlySql", () => {
+	test.each([
+		"select 1",
+		"SELECT * FROM users WHERE name = 'DROP TABLE users'",
+		"  -- note\n  select replace(name, 'a', 'b') from users",
+		"values (1), (2)",
+		"explain query plan delete from users",
+		"with recent as (select * from users) select * from recent",
+		"pragma table_info(users)",
+		"PRAGMA main.index_list(users)",
+		"select 1; select 2;",
+		'select "update" from t',
+	])("treats %s as a read", (sql) => {
+		expect(isReadOnlySql(sql)).toBe(true);
+	});
+
+	test.each([
+		"insert into users (id) values (1)",
+		"update users set name = 'x'",
+		"delete from users",
+		"drop table users",
+		"alter table users add column age integer",
+		"create table t (id integer)",
+		"replace into users (id) values (1)",
+		"with old as (select id from users) delete from users where id in old",
+		"with v as (select 1) replace into t select * from v",
+		"pragma foreign_keys = on",
+		"pragma user_version",
+		"pragma journal_mode(wal)",
+		"vacuum",
+		"select 1; drop table users",
+		"/* select */ delete from users",
+		"",
+		"-- only a comment",
+	])("treats %s as a write", (sql) => {
+		expect(isReadOnlySql(sql)).toBe(false);
 	});
 });

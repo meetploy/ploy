@@ -390,6 +390,11 @@ projects.openapi(updateProject, async (c) => {
 					.where(eq(tables.deployment.id, dep.id));
 			}
 
+			await tx
+				.update(tables.projectCronBinding)
+				.set({ deploymentHost: deploymentUrl })
+				.where(eq(tables.projectCronBinding.projectId, id));
+
 			logger.info("Updated deployment URLs for project", {
 				projectId: id,
 				newDeploymentUrl: deploymentUrl,
@@ -1281,6 +1286,7 @@ projects.openapi(createProject, async (c) => {
 	} = body;
 
 	const organization = await assertOrganizationAccess(user.id, organizationId);
+	await assertOrganizationMember(user.id, organizationId);
 
 	if (ployConfigPath !== undefined && !isSafePloyConfigPath(ployConfigPath)) {
 		throw new HTTPException(400, {
@@ -1471,6 +1477,7 @@ async function finishProjectCreation(
 	if (ployConfigPath) {
 		const existing = await db.query.project.findFirst({
 			where: {
+				organizationId: { eq: organizationId },
 				repositoryId: { eq: repository.id },
 				ployConfigPath: { eq: ployConfigPath },
 				status: { ne: ProjectStatus.DELETED },
@@ -1764,6 +1771,8 @@ projects.openapi(deployProject, async (c) => {
 			message: "Project not found",
 		});
 	}
+
+	await assertOrganizationMember(user.id, project.organizationId);
 
 	if (!project.repository) {
 		throw new HTTPException(400, {
@@ -2141,6 +2150,10 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		return c.json({ logs: [], total: 0, limit });
 	}
 
+	if (targetDeploymentId && !deploymentIds.includes(targetDeploymentId)) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
 	const conditions = [];
@@ -2335,6 +2348,10 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 
 	if (deploymentIds.length === 0) {
 		return c.json({ logs: [], total: 0, limit });
+	}
+
+	if (targetDeploymentId && !deploymentIds.includes(targetDeploymentId)) {
+		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
 	const conditions = [];

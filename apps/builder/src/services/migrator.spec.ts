@@ -53,6 +53,7 @@ const IDENTITY_TOKEN_COLUMNS = [
 	"token_client_id",
 ].map((name) => ({ name }));
 const SESSION_COLUMNS = ["transport"].map((name) => ({ name }));
+const USER_COLUMNS = ["screening_exempt"].map((name) => ({ name }));
 
 vi.mock("./db-service.js", () => ({
 	execDatabaseQuery: execDatabaseQueryMock,
@@ -225,9 +226,11 @@ beforeEach(() => {
 				? IDENTITY_TOKEN_COLUMNS
 				: query.includes("pragma_table_info('ploy_sessions')")
 					? SESSION_COLUMNS
-					: query.includes("pragma_table_info")
-						? [{ name: "filename" }, { name: "checksum" }]
-						: [],
+					: query.includes("pragma_table_info('ploy_users')")
+						? USER_COLUMNS
+						: query.includes("pragma_table_info")
+							? [{ name: "filename" }, { name: "checksum" }]
+							: [],
 			success: true,
 			meta: { duration: 0, rows_read: 0, rows_written: 0 },
 		}),

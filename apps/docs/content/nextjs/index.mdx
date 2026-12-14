@@ -1,6 +1,7 @@
 ---
 title: Next.js
-description: Deploy Next.js applications with Ploy's serverless runtime.
+seoTitle: Deploy Next.js on Ploy's Serverless Runtime
+description: "Deploy Next.js apps on Ploy: install the CLI and @meetploy/nextjs, configure ploy.yaml and next.config.ts, and use getPloyContext() to reach your bindings."
 icon: Box
 ---
 
@@ -109,6 +110,16 @@ writable cache, or add service bindings.
 Without custom configuration, omit `nextjs.cache` or set it to `disabled` to retain
 the default behavior. `ploy dev` continues to use Next.js's development server;
 validate production caching with a deployment preview.
+
+## Images
+
+`next/image` requests are served without resizing or format conversion.
+Local images (for example files in `public/`) are read from your deployment's
+assets. Remote images are fetched from their origin and must be served with an
+`image/*` content type; any other response, including one without a content
+type, returns `400`. Remote images are delivered with `X-Content-Type-Options:
+nosniff` and a sandboxing `Content-Security-Policy`, so scripts inside SVGs do
+not run.
 
 ## Usage
 

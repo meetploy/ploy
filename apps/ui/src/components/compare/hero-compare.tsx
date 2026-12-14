@@ -91,7 +91,10 @@ export function HeroCompare({ content }: HeroCompareProps) {
 						/>
 						<div className="mx-auto max-w-7xl px-6">
 							<div className="text-center sm:mx-auto lg:mr-auto lg:mt-0">
-								<AnimatedGroup variants={transitionVariants}>
+								<AnimatedGroup
+									variants={transitionVariants}
+									animateOnMount={false}
+								>
 									<h1 className="mt-8 max-w-4xl mx-auto text-balance text-6xl md:text-7xl lg:mt-16 xl:text-[5.25rem]">
 										{heroContent.heading}
 									</h1>
@@ -114,17 +117,8 @@ export function HeroCompare({ content }: HeroCompareProps) {
 								</AnimatedGroup>
 
 								<AnimatedGroup
-									variants={{
-										container: {
-											visible: {
-												transition: {
-													staggerChildren: 0.05,
-													delayChildren: 0.75,
-												},
-											},
-										},
-										...transitionVariants,
-									}}
+									variants={transitionVariants}
+									animateOnMount={false}
 									className="mt-12 flex flex-col items-center justify-center gap-2 md:flex-row"
 								>
 									<Button

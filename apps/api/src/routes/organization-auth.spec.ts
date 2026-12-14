@@ -45,6 +45,10 @@ interface AuthBindingBody {
 		magicLinkEnabled: boolean;
 		emailCodeEnabled: boolean;
 		hooksEnabled: boolean;
+		blockAbusiveIps: boolean;
+		blockDisposableEmails: boolean;
+		blockedEmailDomains: string[];
+		allowedSignupEmails: string[];
 		emailTemplates: Record<string, Record<string, string>> | null;
 		sessionExpiry: number;
 		sessionUpdateAge: number;
@@ -489,6 +493,67 @@ describe("organization auth binding settings", () => {
 		expect(
 			((await disabled.json()) as AuthBindingBody).authBinding,
 		).toMatchObject({ hooksEnabled: false });
+	});
+
+	test("screens sign-ups by default and saves the screening settings", async () => {
+		const initial = await patch(ownerId, {});
+		expect(
+			((await initial.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({
+			blockAbusiveIps: true,
+			blockDisposableEmails: true,
+			blockedEmailDomains: [],
+			allowedSignupEmails: [],
+		});
+
+		const saved = await patch(adminId, {
+			blockAbusiveIps: false,
+			blockedEmailDomains: [" B.example ", "@a.example", "b.example"],
+		});
+		expect(saved.status).toBe(200);
+		expect(((await saved.json()) as AuthBindingBody).authBinding).toMatchObject(
+			{
+				blockAbusiveIps: false,
+				blockedEmailDomains: ["a.example", "b.example"],
+			},
+		);
+
+		const invalid = await patch(adminId, {
+			blockedEmailDomains: ["not a domain"],
+		});
+		expect(invalid.status).toBe(400);
+
+		const denied = await patch(developerId, { blockedEmailDomains: [] });
+		expect(denied.status).toBe(403);
+
+		const allowed = await patch(adminId, {
+			allowedSignupEmails: [
+				" Jane@Example.com ",
+				"@Corp.Example",
+				"jane@example.com",
+			],
+		});
+		expect(
+			((await allowed.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({
+			allowedSignupEmails: ["@corp.example", "jane@example.com"],
+		});
+		expect(
+			(await patch(adminId, { allowedSignupEmails: ["nope"] })).status,
+		).toBe(400);
+
+		const cleared = await patch(ownerId, {
+			blockAbusiveIps: true,
+			blockedEmailDomains: [],
+			allowedSignupEmails: [],
+		});
+		expect(
+			((await cleared.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({
+			blockAbusiveIps: true,
+			blockedEmailDomains: [],
+			allowedSignupEmails: [],
+		});
 	});
 
 	test("saves email templates, dropping empty fields, and resets them", async () => {

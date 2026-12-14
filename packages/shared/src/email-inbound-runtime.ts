@@ -52,7 +52,7 @@ export interface InboundEmailMessage {
 	forward: (
 		rcptTo: string,
 		headers?: Headers | Record<string, string>,
-		options?: { relayReplies?: boolean },
+		options?: { relayReplies?: boolean; subjectTag?: boolean },
 	) => Promise<void>;
 	reply: (options?: unknown) => Promise<{ id: string; messageId: string }>;
 }
@@ -153,6 +153,9 @@ export async function createInboundEmailMessage(
 			const query = new URLSearchParams({ to: String(rcptTo) });
 			if (options?.relayReplies) {
 				query.set("relay", "1");
+			}
+			if (options?.subjectTag) {
+				query.set("tag", "1");
 			}
 			await platform(`${base}forward?${query.toString()}`, {
 				method: "POST",

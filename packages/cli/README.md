@@ -15,6 +15,28 @@ npm install -D @meetploy/cli
 
 ## Commands
 
+### `ploy init`
+
+Create a new project from a bundled template (`worker`, `nextjs` or `nextjs-auth`).
+
+```bash
+npx @meetploy/cli init my-app            # worker template
+ploy init my-app -t nextjs               # Next.js app
+ploy init --list                         # list the templates
+```
+
+**Options:**
+
+| Flag                    | Description                              | Default  |
+| ----------------------- | ---------------------------------------- | -------- |
+| `-t, --template <name>` | Template to use                          | `worker` |
+| `-f, --force`           | Write into a directory that is not empty | `false`  |
+| `-l, --list`            | List the available templates             | —        |
+
+The target directory defaults to the current directory and must be empty (a lone `.git` folder is fine) unless `--force` is passed. The `package.json` name is set from the directory name.
+
+---
+
 ### `ploy dev`
 
 Start the local development server with hot reloading. Automatically detects whether your project is a worker or a Next.js app.
@@ -167,6 +189,8 @@ ploy api repository delete <repository-id> --org <organization-id>
 ploy api db list
 ploy api db tables <database>
 ploy api db analytics <database>
+ploy api db query <database> "select * from users limit 10" --org <organization-id>
+ploy api db query <database> --file changes.sql --org <organization-id> --yes
 
 # Email (access and sending domains)
 ploy api email show --org <organization-id>
@@ -174,6 +198,8 @@ ploy api email request-access --org <organization-id> --use-case "Sign-in emails
 ploy api email domain add mail.example.com --org <organization-id>
 ploy api email domain verify mail.example.com --org <organization-id>
 ploy api email domain receiving mail.example.com on --org <organization-id>
+ploy api email domain dmarc mail.example.com --org <organization-id>
+ploy api email domain dmarc mail.example.com reject --org <organization-id>
 ploy api email domain remove mail.example.com --org <organization-id> --yes
 
 # Auth settings (one auth binding per project with auth)

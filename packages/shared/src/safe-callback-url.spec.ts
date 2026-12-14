@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { getSafeCallbackUrl, toAbsoluteCallbackUrl } from "./safe-callback-url";
+import {
+	getSafeCallbackUrl,
+	toAbsoluteCallbackUrl,
+} from "./safe-callback-url.js";
 
 describe("getSafeCallbackUrl", () => {
 	it("keeps internal paths with query parameters", () => {

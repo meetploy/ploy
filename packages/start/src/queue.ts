@@ -15,7 +15,22 @@ import type {
 	QueueMessageEvent,
 	ExecutionContext,
 	MessageHandler,
+	QueueMessageResult,
 } from "@meetploy/types";
+
+/**
+ * Fails the delivery with a result the platform reads from the thrown error:
+ * a retry after a chosen delay, or an immediate dead-letter. A platform that
+ * predates these results treats it as any thrown error and retries the message
+ * with the queue's backoff, so the message is never lost.
+ */
+function queueResultError(result: QueueMessageResult): Error {
+	const error = new Error(result.reason);
+	Object.defineProperty(error, Symbol.for("ploy.queue.result"), {
+		value: result,
+	});
+	return error;
+}
 
 /**
  * Build a message handler from registered queue handlers.
@@ -29,15 +44,7 @@ export function buildMessageHandler<TEnv, TState>(
 		env: TEnv,
 		ctx: ExecutionContext,
 	): Promise<void> => {
-		const registration = queues.get(event.queueName);
-
-		if (!registration) {
-			// eslint-disable-next-line no-console
-			console.warn(`No handler registered for queue: ${event.queueName}`);
-			return;
-		}
-
-		const { config, handler } = registration;
+		const { config, handler } = resolveQueueHandler(queues, event.queueName);
 
 		// Validate payload
 		const parseResult = config.payload.safeParse(event.payload);
@@ -65,6 +72,7 @@ export function buildMessageHandler<TEnv, TState>(
 			acknowledged: false,
 			shouldRetry: false,
 			retryDelayMs: undefined as number | undefined,
+			deadLettered: false,
 			deadLetterReason: undefined as string | undefined,
 		};
 
@@ -87,6 +95,7 @@ export function buildMessageHandler<TEnv, TState>(
 				flow.retryDelayMs = delayMs;
 			},
 			deadLetter: (reason) => {
+				flow.deadLettered = true;
 				flow.deadLetterReason = reason;
 				flow.acknowledged = true;
 			},
@@ -101,24 +110,21 @@ export function buildMessageHandler<TEnv, TState>(
 			}
 		}
 
-		// Handle dead-letter
-		if (flow.deadLetterReason !== undefined) {
-			// eslint-disable-next-line no-console
-			console.error(
-				`Dead-lettering message ${event.id}: ${flow.deadLetterReason}`,
-			);
-			// In a real implementation, this would send to a DLQ
-			return;
+		if (flow.deadLettered) {
+			throw queueResultError({
+				action: "deadLetter",
+				reason: flow.deadLetterReason || "Dead-lettered by the queue handler",
+			});
 		}
 
-		// Handle retry request
 		if (flow.shouldRetry) {
 			const maxRetries = config.maxRetries ?? 3;
 			if (event.attempt < maxRetries) {
-				// Throw to trigger retry
-				throw new Error(
-					`Retry requested (attempt ${String(event.attempt)}/${String(maxRetries)})`,
-				);
+				throw queueResultError({
+					action: "retry",
+					delayMs: flow.retryDelayMs,
+					reason: `Retry requested (attempt ${String(event.attempt)}/${String(maxRetries)})`,
+				});
 			} else {
 				// eslint-disable-next-line no-console
 				console.error(
@@ -139,4 +145,37 @@ export interface RegisterQueueHandler<
 > {
 	config: QueueConfig<TPayload>;
 	handler: QueueHandlerFn<TEnv, TState, z.infer<TPayload>>;
+}
+/**
+ * Find the handler registered for a delivered message. Messages carry the
+ * queue name from ploy.yaml (`TASKS: tasks` delivers "tasks"), so handlers are
+ * matched by queue name, falling back to a unique case-insensitive match so
+ * `.queue("TASKS")` keeps working for `TASKS: tasks`.
+ *
+ * Throws when no handler matches, so the message is retried and dead-lettered
+ * instead of being acknowledged without running any handler.
+ */
+export function resolveQueueHandler(
+	queues: Map<string, QueueDefinition>,
+	queueName: string,
+): QueueDefinition {
+	const exact = queues.get(queueName);
+	if (exact) {
+		return exact;
+	}
+
+	const lowerName = queueName.toLowerCase();
+	const matches = [...queues.entries()].filter(
+		([name]) => name.toLowerCase() === lowerName,
+	);
+	if (matches.length === 1) {
+		return matches[0][1];
+	}
+
+	const registered = [...queues.keys()].map((name) => `"${name}"`).join(", ");
+	throw new Error(
+		matches.length > 1
+			? `Queue "${queueName}" matches several handlers (${registered}); register it with .queue("${queueName}")`
+			: `No handler registered for queue "${queueName}" (registered: ${registered || "none"}). Pass the queue name from ploy.yaml to .queue(), e.g. .queue("${queueName}")`,
+	);
 }

@@ -1,4 +1,7 @@
-import { SIGNUP_EMAIL_RESTRICTION_MESSAGES } from "@meetploy/shared";
+import {
+	SIGNUP_EMAIL_RESTRICTION_MESSAGES,
+	SIGNUP_IP_BLOCKED_MESSAGE,
+} from "@meetploy/shared";
 
 import { OAUTH_PROVIDERS } from "./oauth.js";
 import { MIN_PASSWORD_LENGTH } from "./password.js";
@@ -25,7 +28,11 @@ export interface HostedPageOptions {
 	magicLinkEnabled?: boolean;
 	/** Offer a sign-in code with a code entry step: on and email is configured. */
 	emailCodeEnabled?: boolean;
+	/** Render a Cloudflare Turnstile widget with this site key. */
+	turnstileSiteKey?: string | null;
 }
+
+const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
 
 export interface PasswordPageOptions {
 	appName: string;
@@ -43,6 +50,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 	signups_disabled: "Sign-ups are disabled for this app.",
 	signup_blocked: "Sign-up is not allowed for this account.",
 	...SIGNUP_EMAIL_RESTRICTION_MESSAGES,
+	ip_blocked: SIGNUP_IP_BLOCKED_MESSAGE,
 	signin_blocked: "Sign-in is not allowed for this account.",
 	hook_failed: "Sign-in is temporarily unavailable. Please try again.",
 	email_required: "The provider did not share a verified email address.",
@@ -114,13 +122,23 @@ const buttons = () => document.querySelectorAll("button");
 function showError(message) { noticeBox.hidden = true; errorBox.textContent = message; errorBox.hidden = false; }
 function showNotice(message) { errorBox.hidden = true; noticeBox.textContent = message; noticeBox.hidden = false; }
 function setBusy(busy) { buttons().forEach((b) => { b.disabled = busy; }); }
+const challenged = ["signup", "email/verify/request", "magic-link", "email-code"];
 async function api(path, body) {
-  const res = await fetch(new URL(path, base), {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  // A Turnstile token is single-use: send it where one is checked, then renew it.
+  const challenge = challenged.includes(path) ? document.querySelector('[name="cf-turnstile-response"]') : null;
+  if (challenge && !challenge.value) throw new Error("Complete the verification challenge and try again.");
+  if (challenge) body = { ...body, turnstileToken: challenge.value };
+  let res;
+  try {
+    res = await fetch(new URL(path, base), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } finally {
+    if (challenge && window.turnstile) window.turnstile.reset();
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const err = new Error(data.error || data.message || "Something went wrong"); err.code = data.code; throw err; }
   return data;
@@ -258,14 +276,20 @@ function jsonForScript(value: unknown): string {
 		.replace(/&/g, "\\u0026");
 }
 
-export function hostedPageHeaders(nonce: string): Record<string, string> {
+export function hostedPageHeaders(
+	nonce: string,
+	options: { turnstile?: boolean } = {},
+): Record<string, string> {
+	// Turnstile loads its script and runs its challenge in a frame from Cloudflare.
+	const turnstile = options.turnstile ? ` ${TURNSTILE_ORIGIN}` : "";
 	return {
 		"Content-Security-Policy": [
 			"default-src 'none'",
-			`script-src 'nonce-${nonce}'`,
+			`script-src 'nonce-${nonce}'${turnstile}`,
 			`style-src 'nonce-${nonce}'`,
 			"img-src 'self' data:",
 			"connect-src 'self'",
+			...(options.turnstile ? [`frame-src ${TURNSTILE_ORIGIN}`] : []),
 			"form-action 'self'",
 			"frame-ancestors 'none'",
 			"base-uri 'none'",
@@ -292,9 +316,14 @@ function renderDocument(options: {
 	footer: string;
 	config: Record<string, unknown>;
 	nonce: string;
+	/** Load the Turnstile script for a widget in `body`. */
+	turnstile?: boolean;
 }): string {
 	const { nonce } = options;
 	const appName = escapeHtml(options.appName);
+	const turnstileScript = options.turnstile
+		? `\n<script nonce="${nonce}" src="${TURNSTILE_ORIGIN}/turnstile/v0/api.js" async defer></script>`
+		: "";
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -315,7 +344,7 @@ ${options.footer}
 <div class="branding">Secured by Ploy Auth</div>
 </main>
 <script type="application/json" id="ploy-auth-config">${jsonForScript(options.config)}</script>
-<script nonce="${nonce}">${SCRIPT}</script>
+<script nonce="${nonce}">${SCRIPT}</script>${turnstileScript}
 </body>
 </html>`;
 }
@@ -326,6 +355,7 @@ ${options.footer}
  */
 export function renderHostedPage(options: HostedPageOptions): string {
 	const { mode, settings, nonce } = options;
+	const turnstileSiteKey = options.turnstileSiteKey ?? null;
 	const isSignIn = mode === "sign-in";
 	const signupsOpen = settings.allowSignups;
 	const providers = Object.keys(settings.providers) as AuthProviderId[];
@@ -392,6 +422,9 @@ export function renderHostedPage(options: HostedPageOptions): string {
 		settings.passwordEnabled
 			? `<div><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="${isSignIn ? "current-password" : "new-password"}" ${isSignIn ? "" : `minlength="${MIN_PASSWORD_LENGTH}"`} required>${forgotLink}</div>`
 			: "",
+		turnstileSiteKey
+			? `<div class="cf-turnstile" data-sitekey="${escapeHtml(turnstileSiteKey)}" data-size="flexible"></div>`
+			: "",
 	].join("");
 
 	const submitLabel = magicLinkPrimary
@@ -434,6 +467,7 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			redirectTo: options.redirectTo,
 		},
 		nonce,
+		turnstile: Boolean(turnstileSiteKey) && showForm,
 	});
 }
 

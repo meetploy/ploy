@@ -1,11 +1,13 @@
 import { queueOwnerFailure, queueSenderFailure } from "@/delivery-failures.js";
 import { enforceReputation } from "@/reputation.js";
+import { autoBlockBouncingSignupDomains } from "@/signup-domain-autoblock.js";
 
 import {
 	and,
 	db,
 	EmailInboundStatus,
 	EmailMessageStatus,
+	EmailPurpose,
 	EmailSuppressionReason,
 	eq,
 	tables,
@@ -116,6 +118,7 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 			id: tables.emailMessage.id,
 			organizationId: tables.emailMessage.organizationId,
 			inboundId: tables.emailMessage.inboundId,
+			purpose: tables.emailMessage.purpose,
 		})
 		.from(tables.emailMessage)
 		.where(
@@ -185,6 +188,13 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 	}
 	if (event.eventType === "Bounce" || event.eventType === "Complaint") {
 		await enforceReputation(organizationId);
+	}
+	// Sign-up emails to invented addresses on throwaway domains.
+	if (
+		event.eventType === "Bounce" &&
+		messages.some((message) => message.purpose === EmailPurpose.AUTH)
+	) {
+		await autoBlockBouncingSignupDomains(organizationId, recipients);
 	}
 
 	if (["Bounce", "Reject", "RenderingFailure"].includes(event.eventType)) {

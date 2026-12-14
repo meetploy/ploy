@@ -4,7 +4,11 @@ declare module "mailauth/lib/dkim/verify.js" {
 		algo?: string;
 		canonBodyLengthLimited?: boolean;
 		signingHeaders?: { keys: string };
-		status?: { result: string };
+		status?: {
+			result: string;
+			comment?: string;
+			policy?: Record<string, string>;
+		};
 	}
 	export function dkimVerify(
 		raw: Buffer,

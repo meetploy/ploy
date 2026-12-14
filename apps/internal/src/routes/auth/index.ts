@@ -4,20 +4,12 @@ import { resolveAuthAnalyticsRuntime } from "@/services/analytics-identity.js";
 import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
-import { consumeRateLimit } from "@meetploy/cache";
-import {
-	db,
-	EmailAccessStatus,
-	EmailDomainKind,
-	EmailDomainStatus,
-	EmailPurpose,
-	getAuthBlockedEmailDomains,
-} from "@meetploy/db";
-import { EmailError, sendEmail } from "@meetploy/email";
+import { db, EmailDomainKind, EmailDomainStatus } from "@meetploy/db";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	deploymentAuthHookCall,
+	redisAuthRateLimiter,
 	projectCookieDomainError,
 	recordAuthHookFailure,
 	sendAuthAfterHook,
@@ -29,53 +21,23 @@ import {
 	isHostWithinDomain,
 	isOriginWithinCookieDomain,
 	PLOY_AUTH_TABLES,
-	type AuthEmailSender,
 	type AuthHooksRuntime,
 	type AuthRuntime,
 	type AuthSettings,
 	type AuthStore,
-	type RateLimiter,
 } from "@meetploy/tools/auth";
+import {
+	authEmailSender,
+	logAuthEmailError,
+} from "@meetploy/tools/auth-email-sender";
+import {
+	cachedBlockedEmailDomains,
+	isAbusiveIp,
+	isDisposableEmailDomainOrMailHost,
+	turnstileChallenge,
+} from "@meetploy/tools/signup-screening";
 
 import type { Context } from "hono";
-/** Email requests fail closed; ordinary sign-in remains available during outages. */
-export const redisRateLimiter: RateLimiter = {
-	hit(key, limit, windowSeconds) {
-		return consumeRateLimit(
-			key,
-			limit,
-			windowSeconds,
-			1,
-			!key.includes(":email"),
-		);
-	},
-};
-
-/** Admin edits reach sign-ups within this long. */
-const BLOCKED_EMAIL_DOMAINS_TTL_MS = 60_000;
-let blockedEmailDomainsCache: {
-	value: Promise<readonly string[]>;
-	expiresAt: number;
-} | null = null;
-
-/** The platform's blocked registration domains, cached briefly per process. */
-export function cachedBlockedEmailDomains(): Promise<readonly string[]> {
-	const now = Date.now();
-	if (!blockedEmailDomainsCache || blockedEmailDomainsCache.expiresAt <= now) {
-		const value = getAuthBlockedEmailDomains();
-		blockedEmailDomainsCache = {
-			value,
-			expiresAt: now + BLOCKED_EMAIL_DOMAINS_TTL_MS,
-		};
-		// A failed read must not be served for the rest of the window.
-		value.catch(() => {
-			if (blockedEmailDomainsCache?.value === value) {
-				blockedEmailDomainsCache = null;
-			}
-		});
-	}
-	return blockedEmailDomainsCache.value;
-}
 
 function databaseStore(databaseId: string): AuthStore {
 	return {
@@ -99,65 +61,6 @@ export function parsePublicOrigin(raw: string | undefined): string | null {
 	} catch {
 		return null;
 	}
-}
-
-export interface AuthEmailSenderInput {
-	organizationId: string;
-	projectId: string;
-	projectName: string;
-	emailAccessStatus: EmailAccessStatus | null;
-	/** The organization's verified <org>.ploy.email domain, if any. */
-	platformDomain: string | null;
-	binding: {
-		emailFromLocalPart: string;
-		emailFromName: string | null;
-		emailDomain: {
-			organizationId: string;
-			domain: string;
-			status: EmailDomainStatus;
-		} | null;
-	};
-}
-
-/**
- * Sends a project's auth emails through Ploy Email, from the binding's domain
- * when it is a verified domain of the organization and from the platform
- * domain otherwise. Null while the organization may not send email.
- */
-export function authEmailSender(
-	input: AuthEmailSenderInput,
-): AuthEmailSender | null {
-	if (input.emailAccessStatus !== EmailAccessStatus.APPROVED) {
-		return null;
-	}
-	const custom = input.binding.emailDomain;
-	const domain =
-		custom?.organizationId === input.organizationId &&
-		custom.status === EmailDomainStatus.VERIFIED
-			? custom.domain
-			: input.platformDomain;
-	if (!domain) {
-		return null;
-	}
-	const name = (input.binding.emailFromName ?? input.projectName)
-		.replace(/[\r\n<>]+/g, " ")
-		.trim();
-	const address = `${input.binding.emailFromLocalPart}@${domain}`;
-	const from = name ? `${name} <${address}>` : address;
-	return {
-		async send(message) {
-			await sendEmail({
-				organizationId: input.organizationId,
-				projectId: input.projectId,
-				purpose: EmailPurpose.AUTH,
-				from,
-				to: message.to,
-				subject: message.subject,
-				html: message.html,
-				text: message.text,
-			});
-		},
-	};
 }
 
 /** Revalidate even without a public origin: binding calls must reject sessions issued for a domain that has lost trust. */
@@ -184,20 +87,6 @@ async function validatedCookieDomain(input: {
 		return null;
 	}
 	return cookieDomain;
-}
-
-function logEmailError(projectId: string) {
-	return (error: unknown, kind: string) => {
-		if (error instanceof EmailError) {
-			logger.warn("Auth email not sent", { projectId, kind, code: error.code });
-			return;
-		}
-		logger.error("Auth email failed", {
-			projectId,
-			kind,
-			err: error instanceof Error ? error : new Error(String(error)),
-		});
-	};
 }
 
 /**
@@ -328,6 +217,9 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			requireName: binding.requireName,
 			allowPlusAddresses: binding.allowPlusAddresses,
 			blockDisposableEmails: binding.blockDisposableEmails,
+			blockedEmailDomains: binding.blockedEmailDomains,
+			blockAbusiveIps: binding.blockAbusiveIps,
+			allowedSignupEmails: binding.allowedSignupEmails,
 			sessionExpiry: binding.sessionExpiry,
 			sessionUpdateAge: binding.sessionUpdateAge,
 			sessionMaxLifetime: binding.sessionMaxLifetime,
@@ -350,7 +242,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		secureCookies: origin
 			? origin.startsWith("https:")
 			: process.env.NODE_ENV === "production",
-		rateLimiter: redisRateLimiter,
+		rateLimiter: redisAuthRateLimiter,
 		rpName: deployment.project.name,
 		email: authEmailSender({
 			organizationId: deployment.project.organizationId,
@@ -366,11 +258,14 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 				emailDomain: binding.emailDomain ?? null,
 			},
 		}),
-		onEmailError: logEmailError(projectId),
+		onEmailError: logAuthEmailError(projectId),
 		onWarning: (message, details) => {
 			logger.warn(message, { projectId, ...details });
 		},
 		blockedEmailDomains: cachedBlockedEmailDomains,
+		isDisposableEmailDomain: isDisposableEmailDomainOrMailHost,
+		isAbusiveIp,
+		humanChallenge: turnstileChallenge(projectId, deploymentId),
 		hooks: binding.hooksEnabled
 			? deploymentAuthHooks({
 					projectId,

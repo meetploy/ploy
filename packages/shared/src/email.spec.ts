@@ -9,6 +9,8 @@ import {
 	parseEmailHeaders,
 	parseMailbox,
 	parseWorkerEmail,
+	removeEmailSubjectTag,
+	tagEmailSubject,
 	untaggedEmailAddress,
 	WorkerEmailError,
 	type WorkerEmailSenderPolicy,
@@ -28,6 +30,40 @@ function errorCode(run: () => unknown): string | undefined {
 	}
 	return undefined;
 }
+
+describe("email subject tags", () => {
+	const jane = parseMailbox('"Jane [Doe]" <jane@example.com>')!;
+
+	it("puts the sender in front of the subject", () => {
+		expect(tagEmailSubject(" Hi ", jane)).toBe(
+			"[Jane Doe <jane@example.com>] Hi",
+		);
+		expect(tagEmailSubject("Hi", parseMailbox("jane@example.com")!)).toBe(
+			"[jane@example.com] Hi",
+		);
+	});
+
+	it("removes the tag of the address from a reply subject", () => {
+		expect(
+			removeEmailSubjectTag(
+				"Re: [Jane Doe <JANE@example.com>] Hi",
+				"jane@example.com",
+			),
+		).toBe("Re: Hi");
+		expect(
+			removeEmailSubjectTag("RE: [jane@example.com] Hi", "jane@example.com"),
+		).toBe("RE: Hi");
+	});
+
+	it("keeps other bracketed text", () => {
+		expect(
+			removeEmailSubjectTag(
+				"Re: [Ticket 4] [notjane@example.com] Hi",
+				"jane@example.com",
+			),
+		).toBe("Re: [Ticket 4] [notjane@example.com] Hi");
+	});
+});
 
 describe("parseMailbox", () => {
 	it("parses bare and named addresses", () => {

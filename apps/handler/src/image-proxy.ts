@@ -1,9 +1,12 @@
 import { formatError } from "@/error.js";
 import {
+	assetObjectKey,
 	createS3Client,
 	getS3Config,
+	hasDotSegment,
 	MIME_TYPES,
 	type S3EnvBindings,
+	isPrivateNextJsCachePath,
 } from "@/load.js";
 
 interface InternetBinding {
@@ -19,6 +22,51 @@ interface ImageProxyOptions {
 			fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 		};
 	};
+}
+
+const LOCAL_IMAGE_ORIGIN = "http://image.local";
+
+/**
+ * Path of a relative image inside the deployment's assets, or null when the
+ * URL could leave them: another origin (`//host`), a dot segment (decoded
+ * from `%2F..%2F` too), or the private Next.js cache.
+ */
+export function localImageAssetPath(imageUrl: string): string | null {
+	if (!imageUrl.startsWith("/")) {
+		return null;
+	}
+	let url: URL;
+	let path: string;
+	try {
+		url = new URL(imageUrl, LOCAL_IMAGE_ORIGIN);
+		path = decodeURIComponent(url.pathname);
+	} catch {
+		return null;
+	}
+	if (
+		url.origin !== LOCAL_IMAGE_ORIGIN ||
+		hasDotSegment(path) ||
+		isPrivateNextJsCachePath(url.pathname)
+	) {
+		return null;
+	}
+	return path;
+}
+
+const IMAGE_CONTENT_TYPE = /^\s*(image\/[a-z0-9][\w!#$&^.+-]*)\s*(?:;|$)/i;
+
+/**
+ * The bare image MIME type of an external response, or null when it is not
+ * exactly one image type. Browsers read a list such as
+ * `image/png, text/html` (also what duplicate headers combine into) as its
+ * last type, so a list never passes and only the parsed type is forwarded.
+ */
+export function externalImageContentType(header: string | null): string | null {
+	if (!header || header.includes(",")) {
+		return null;
+	}
+	const match = IMAGE_CONTENT_TYPE.exec(header);
+	return match?.[1] ? match[1].toLowerCase() : null;
 }
 
 /**
@@ -45,18 +93,33 @@ export async function handleImageProxy(
 		try {
 			const response = await env.internet.fetch(imageUrl);
 			if (!response.ok) {
+				await response.body?.cancel();
 				return new Response("External image not found", { status: 404 });
 			}
 
+			// The response is served from the deployment's own origin, so only
+			// images pass: anything else (HTML, scripts) would run as that site.
+			// Like Next.js, trust the bytes over the header: buckets often serve
+			// images as `binary/octet-stream` or without a content type.
 			const content = await response.arrayBuffer();
 			const contentType =
-				response.headers.get("content-type") ?? "application/octet-stream";
+				detectImageContentType(new Uint8Array(content)) ??
+				externalImageContentType(response.headers.get("content-type"));
+			if (!contentType) {
+				return new Response("The requested resource isn't a valid image", {
+					status: 400,
+				});
+			}
 
 			return new Response(content, {
 				status: 200,
 				headers: {
 					"Content-Type": contentType,
 					"Cache-Control": "public, max-age=31536000, immutable",
+					// SVG may carry script; keep it inert like Next.js does.
+					"Content-Security-Policy":
+						"script-src 'none'; frame-src 'none'; sandbox;",
+					"X-Content-Type-Options": "nosniff",
 				},
 			});
 		} catch (error) {
@@ -67,14 +130,23 @@ export async function handleImageProxy(
 		}
 	}
 
+	const imagePath = localImageAssetPath(imageUrl);
+	if (!imagePath) {
+		return new Response("Invalid url parameter", { status: 400 });
+	}
+
 	// For internal images, fetch from assets
 	const s3Config = getS3Config(env);
 	if (!s3Config) {
 		throw new Error("S3 configuration is required");
 	}
 
+	const assetPath = assetObjectKey(fsDir, imagePath);
+	if (!assetPath) {
+		return new Response("Image not found", { status: 404 });
+	}
+
 	const s3Client = createS3Client(s3Config, env.s3);
-	const assetPath = fsDir + "assets" + imageUrl;
 
 	let body: ReadableStream<Uint8Array> | null = null;
 	let contentEncoding: string | null = null;
@@ -94,7 +166,7 @@ export async function handleImageProxy(
 		return new Response("Image not found", { status: 404 });
 	}
 
-	const ext = imageUrl.substring(imageUrl.lastIndexOf("."));
+	const ext = imagePath.substring(imagePath.lastIndexOf("."));
 	const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
 
 	const headers: Record<string, string> = {
@@ -110,4 +182,89 @@ export async function handleImageProxy(
 		status: 200,
 		headers,
 	});
+}
+function startsWith(
+	bytes: Uint8Array,
+	signature: readonly (number | null)[],
+	offset = 0,
+): boolean {
+	return signature.every(
+		(byte, index) => byte === null || bytes[offset + index] === byte,
+	);
+}
+
+function hasFtypBrand(bytes: Uint8Array, brand: string): boolean {
+	if (bytes.byteLength < 12) {
+		return false;
+	}
+	const boxSize = new DataView(
+		bytes.buffer,
+		bytes.byteOffset,
+		bytes.byteLength,
+	).getUint32(0);
+	return (
+		boxSize >= 16 &&
+		boxSize <= bytes.byteLength &&
+		startsWith(bytes, [0x66, 0x74, 0x79, 0x70], 4) &&
+		startsWith(bytes, Array.from(new TextEncoder().encode(brand)), 8)
+	);
+}
+
+/**
+ * Image type from the file signature, mirroring Next.js's image optimizer,
+ * which ignores the upstream content type.
+ */
+export function detectImageContentType(bytes: Uint8Array): string | null {
+	if (startsWith(bytes, [0xff, 0xd8, 0xff])) {
+		return "image/jpeg";
+	}
+	if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+		return "image/png";
+	}
+	if (startsWith(bytes, [0x47, 0x49, 0x46, 0x38])) {
+		return "image/gif";
+	}
+	if (
+		startsWith(bytes, [
+			0x52,
+			0x49,
+			0x46,
+			0x46,
+			null,
+			null,
+			null,
+			null,
+			0x57,
+			0x45,
+			0x42,
+			0x50,
+		])
+	) {
+		return "image/webp";
+	}
+	if (
+		startsWith(bytes, [0x3c, 0x3f, 0x78, 0x6d, 0x6c]) ||
+		startsWith(bytes, [0x3c, 0x73, 0x76, 0x67])
+	) {
+		return "image/svg+xml";
+	}
+	if (hasFtypBrand(bytes, "avif")) {
+		return "image/avif";
+	}
+	if (startsWith(bytes, [0x00, 0x00, 0x01, 0x00])) {
+		return "image/x-icon";
+	}
+	if (startsWith(bytes, [0x69, 0x63, 0x6e, 0x73])) {
+		return "image/x-icns";
+	}
+	if (startsWith(bytes, [0x49, 0x49, 0x2a, 0x00])) {
+		return "image/tiff";
+	}
+	if (startsWith(bytes, [0x42, 0x4d])) {
+		return "image/bmp";
+	}
+	if (hasFtypBrand(bytes, "heic")) {
+		return "image/heic";
+	}
+	return null;
 }

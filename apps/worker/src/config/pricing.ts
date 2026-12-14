@@ -1,5 +1,7 @@
 import { Decimal } from "decimal.js";
 
+import { dbUsagePrice } from "@meetploy/shared";
+
 Decimal.set({ precision: 20, rounding: Decimal.ROUND_HALF_UP });
 
 export const PRICING = {
@@ -9,11 +11,6 @@ export const PRICING = {
 	},
 	LIVE_LOG: {
 		BASE_PRICE: new Decimal("0.00005"),
-	},
-	// DB pricing: ~$0.001 per million reads, ~$1 per million writes
-	DB: {
-		ROWS_READ_RATE: new Decimal("0.000000001"), // $0.001 / 1,000,000
-		ROWS_WRITTEN_RATE: new Decimal("0.000001"), // $1 / 1,000,000
 	},
 } as const;
 
@@ -38,9 +35,7 @@ export function calculateDBCost(
 	rowsRead: number,
 	rowsWritten: number,
 ): Decimal {
-	const readCost = PRICING.DB.ROWS_READ_RATE.mul(rowsRead);
-	const writeCost = PRICING.DB.ROWS_WRITTEN_RATE.mul(rowsWritten);
-	return readCost.plus(writeCost);
+	return new Decimal(dbUsagePrice(rowsRead, rowsWritten));
 }
 
 export type { Decimal };

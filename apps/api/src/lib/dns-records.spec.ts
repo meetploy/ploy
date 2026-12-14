@@ -5,6 +5,7 @@ import { DnsProvider } from "@meetploy/db";
 import {
 	classifyImportCandidates,
 	createDnsRecordSchema,
+	DUPLICATE_DMARC_ERROR,
 	findRecordsMissingInPloy,
 	getDnsRecordConflict,
 	requiresExclusiveCname,
@@ -61,6 +62,30 @@ describe("getDnsRecordConflict", () => {
 				[{ type: "cname", flattenCname: true }],
 				true,
 			),
+		).toBeNull();
+	});
+
+	test("allows one customer DMARC record per name", () => {
+		const dmarc = {
+			name: "_dmarc",
+			type: "txt",
+			content: "v=DMARC1; p=reject",
+		};
+		expect(
+			getDnsRecordConflict(dmarc, [
+				{ type: "txt", content: "v=DMARC1; p=none;" },
+			]),
+		).toBe(DUPLICATE_DMARC_ERROR);
+		expect(
+			getDnsRecordConflict(dmarc, [
+				{ type: "txt", content: "v=DMARC1; p=none;", emailDomainId: "ed_1" },
+				{ type: "txt", content: "unrelated" },
+			]),
+		).toBeNull();
+		expect(
+			getDnsRecordConflict({ ...dmarc, content: "unrelated" }, [
+				{ type: "txt", content: "v=DMARC1; p=none;" },
+			]),
 		).toBeNull();
 	});
 });
@@ -184,5 +209,81 @@ describe("findRecordsMissingInPloy", () => {
 			candidate("@", "mx", "mx1.mailhost.net", 10),
 			candidate("blog", "cname", "blogs.host.net"),
 		]);
+	});
+
+	test("ignores the old mail setup once Ploy serves the domain's mail", () => {
+		const previous = [
+			candidate("@", "mx", "eforward1.registrar-servers.com", 10),
+			candidate("@", "mx", "eforward2.registrar-servers.com", 10),
+			candidate("@", "mx", "eforward3.registrar-servers.com", 10),
+			candidate("@", "mx", "eforward4.registrar-servers.com", 15),
+			candidate("@", "mx", "eforward5.registrar-servers.com", 20),
+			candidate(
+				"@",
+				"txt",
+				"v=spf1 include:spf.efwd.registrar-servers.com ~all",
+			),
+		];
+		const ploy = [
+			{
+				name: "@",
+				type: "mx",
+				content: "inbound-smtp.us-east-1.amazonaws.com",
+				priority: 10,
+			},
+			{
+				name: "bounce",
+				type: "mx",
+				content: "feedback-smtp.us-east-1.amazonses.com",
+				priority: 10,
+			},
+			{
+				name: "bounce",
+				type: "txt",
+				content: "v=spf1 include:amazonses.com ~all",
+				priority: null,
+			},
+		];
+
+		expect(findRecordsMissingInPloy(previous, ploy)).toEqual([]);
+	});
+
+	test("ignores an old SPF record when Ploy has its own", () => {
+		const previous = [candidate("@", "txt", "v=spf1 include:old.host ~all")];
+		const ploy = [
+			{
+				name: "@",
+				type: "txt",
+				content: "v=spf1 include:new.host ~all",
+				priority: null,
+			},
+		];
+
+		expect(findRecordsMissingInPloy(previous, ploy)).toEqual([]);
+	});
+
+	test("still reports mail records that were not moved to Ploy", () => {
+		const previous = [
+			candidate("@", "mx", "mx1.mailhost.net", 10),
+			candidate("@", "txt", "v=spf1 include:mailhost.net ~all"),
+			candidate("@", "txt", "google-site-verification=abc"),
+		];
+		const ploy = [
+			{ name: "@", type: "a", content: "192.0.2.10", priority: null },
+			{
+				name: "@",
+				type: "txt",
+				content: "google-site-verification=other",
+				priority: null,
+			},
+			{
+				name: "bounce",
+				type: "mx",
+				content: "feedback-smtp.us-east-1.amazonses.com",
+				priority: 10,
+			},
+		];
+
+		expect(findRecordsMissingInPloy(previous, ploy)).toEqual(previous);
 	});
 });

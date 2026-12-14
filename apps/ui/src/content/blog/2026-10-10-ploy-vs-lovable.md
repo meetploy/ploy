@@ -2,9 +2,10 @@
 id: "8"
 slug: "ploy-vs-lovable"
 date: "2026-10-10"
-title: "Ploy vs Lovable: where to run the app Lovable built"
+updated: "2026-11-18"
+title: "Hosting a Lovable app on Ploy: from generated code to production"
 summary: "Lovable generates the app; Ploy is where you deploy and run it. How hosting Lovable-generated apps on Ploy gives them a real database, queues, cron, auth, and preview deployments, on hosted Ploy or your own servers."
-categories: ["Comparisons"]
+categories: ["Guides", "Comparisons"]
 image:
   src: "/blog/ploy-vs-lovable.png"
   alt: "Abstract indigo glow on a dark background representing a Ploy versus Lovable comparison"
@@ -14,7 +15,7 @@ image:
 
 Lovable is good at the part that used to take weeks: describe an app, get a working React frontend. The part it does not solve is what happens when that app needs to run for real users for a long time, with data you own, background jobs, scheduled work, and a deployment pipeline your team controls.
 
-That is the comparison. **Lovable** generates the application. **Ploy** is an open-source serverless cloud where you deploy and run it, with a database, queues, cron, durable workflows, managed auth, and an AI gateway included, and with the option to self-host all of it. They are not competitors so much as two halves of a workflow, and this post explains how to put them together.
+That is the comparison. **Lovable** generates the application. **Ploy** is an open-source serverless cloud where you deploy and run it, with a database, queues, cron, durable workflows, managed auth, and an AI gateway included, and with the option to self-host all of it. They are not competitors so much as two halves of a workflow, and this post explains how to put them together. For the side-by-side table, see the [Ploy vs Lovable comparison](/compare/lovable).
 
 ## The short version
 

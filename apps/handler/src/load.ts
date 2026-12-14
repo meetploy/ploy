@@ -4,9 +4,38 @@ import { formatError } from "@/error.js";
 
 import {
 	decodeModulePack,
+	dynamicWorkerBinaryModuleKeys,
 	isWorkerJavaScriptModulePath,
 	MODULE_PACK_OBJECT_NAME,
 } from "@meetploy/shared";
+
+/**
+ * Whether an object key has a `.` or `..` segment. The S3 client puts keys
+ * into a URL path, which resolves those segments, so such a key would read an
+ * object outside the deployment's own prefix.
+ */
+export function hasDotSegment(key: string): boolean {
+	return key.split("/").some((segment) => segment === "." || segment === "..");
+}
+
+export function isPrivateNextJsCachePath(pathname: string): boolean {
+	try {
+		const parts: string[] = [];
+		for (const part of decodeURIComponent(pathname).split("/")) {
+			if (part === "..") {
+				parts.pop();
+			} else if (part && part !== ".") {
+				parts.push(part);
+			}
+		}
+		const path = parts.join("/");
+		return (
+			path === "cdn-cgi/_next_cache" || path.startsWith("cdn-cgi/_next_cache/")
+		);
+	} catch {
+		return false;
+	}
+}
 
 const MODULE_DOWNLOAD_CONCURRENCY = 8;
 
@@ -69,6 +98,29 @@ export function getS3Config(env: S3EnvBindings): S3Config | null {
 	};
 }
 
+// eslint-disable-next-line no-control-regex
+const UNSAFE_ASSET_PATH_CHARACTERS = /[\u0000-\u001f\u007f\\]/;
+
+/**
+ * The object key of a deployment asset, or null when `assetPath` could leave
+ * the deployment's `assets/` prefix. URL parsing collapses `.` and `..`
+ * segments before the storage request is signed, so they must never reach a
+ * key built from request input.
+ */
+export function assetObjectKey(
+	fsDir: string,
+	assetPath: string,
+): string | null {
+	if (
+		!assetPath.startsWith("/") ||
+		UNSAFE_ASSET_PATH_CHARACTERS.test(assetPath) ||
+		hasDotSegment(assetPath)
+	) {
+		return null;
+	}
+	return `${fsDir}assets${assetPath}`;
+}
+
 export function createS3Client(
 	config: S3Config,
 	s3Service?: {
@@ -126,12 +178,10 @@ function registerBinaryModule(
 	key: string,
 	content: ArrayBuffer,
 ): void {
-	if (key.endsWith(".wasm")) {
-		modules[key] = { wasm: content };
-		modules[`${key}?module`] = { wasm: content };
-		return;
+	const isWasm = key.endsWith(".wasm");
+	for (const moduleKey of dynamicWorkerBinaryModuleKeys(key)) {
+		modules[moduleKey] = isWasm ? { wasm: content } : { data: content };
 	}
-	modules[key] = { data: content };
 }
 
 export interface BuildManifest {

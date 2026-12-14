@@ -89,6 +89,10 @@ import {
 	getServiceProject,
 } from "./ploy-config.js";
 import {
+	DeploymentPreflightError,
+	verifyDeploymentStarts,
+} from "./preflight.js";
+import {
 	parseServiceBindingTargetId,
 	resolveServiceBindingTargets,
 	serviceBindingTargetId,
@@ -1687,6 +1691,11 @@ async function performDeployment(
 			baseUrl: uploadResult.baseUrl,
 		});
 
+		// Only a deployment that starts may replace the one serving traffic.
+		if (effectiveProjectKind === "dynamic") {
+			await verifyDeploymentStarts({ projectId, deploymentId });
+		}
+
 		await throwIfCancelled(deploymentId);
 		const completed = await db
 			.update(tables.deployment)
@@ -2118,7 +2127,10 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				? builderShutdownMessage()
 				: reason;
 		const errorStack =
-			!interrupted && !redeployed && error instanceof Error
+			!interrupted &&
+			!redeployed &&
+			error instanceof Error &&
+			!(error instanceof DeploymentPreflightError)
 				? error.stack
 				: undefined;
 

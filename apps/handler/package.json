@@ -26,6 +26,6 @@
 		"workerd": "1.20261012.1"
 	},
 	"devDependencies": {
-		"esbuild": "0.24.2"
+		"esbuild": "0.25.12"
 	}
 }

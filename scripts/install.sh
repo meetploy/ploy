@@ -249,6 +249,15 @@ get_public_ip() {
 }
 
 # Download and setup docker-compose files
+# Print a random 64-character hex secret
+generate_secret() {
+    if command -v openssl &> /dev/null; then
+        openssl rand -hex 32
+    else
+        od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
+    fi
+}
+
 setup_compose_files() {
     local mode=$1
 
@@ -306,7 +315,16 @@ GITHUB_CLIENT_SECRET=your_github_client_secret
 # STRIPE_SECRET_KEY=
 # STRIPE_WEBHOOK_SECRET=
 ENVEOF
-        print_warning "Created .env file with sample values. Please edit it with your configuration!"
+        # Never start with the sample secrets above: they are public, and a
+        # known AUTH_SECRET lets anyone forge sessions.
+        sed -i.bak \
+            -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(generate_secret)/" \
+            -e "s/^REDIS_PASSWORD=.*/REDIS_PASSWORD=$(generate_secret)/" \
+            -e "s/^AUTH_SECRET=.*/AUTH_SECRET=$(generate_secret)/" \
+            .env
+        rm -f .env.bak
+        chmod 600 .env
+        print_warning "Created .env file with generated secrets. Please edit it with the rest of your configuration!"
     fi
 
     print_success "Compose files downloaded to $INSTALL_DIR"

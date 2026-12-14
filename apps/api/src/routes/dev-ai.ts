@@ -16,6 +16,7 @@ import {
 import {
 	db,
 	DeploymentStatus,
+	OrganizationRole,
 	ProjectKind,
 	ProjectStatus,
 	ProjectVisibility,
@@ -345,6 +346,16 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 	if (!targetOrganization) {
 		throw new HTTPException(404, {
 			message: "Organization not found",
+		});
+	}
+
+	const targetMembership = userOrgs.find(
+		(userOrganization) =>
+			userOrganization.organizationId === targetOrganizationId,
+	);
+	if (targetMembership?.role === OrganizationRole.VIEWER) {
+		throw new HTTPException(403, {
+			message: "Viewers cannot use AI in local dev for this organization",
 		});
 	}
 

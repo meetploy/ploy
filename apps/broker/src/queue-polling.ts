@@ -1,8 +1,18 @@
 import { sql, type SQL } from "drizzle-orm";
 
-import { db, MessageStatus, tables } from "@meetploy/db";
+import {
+	db,
+	isDatabaseUnavailableError,
+	MessageStatus,
+	tables,
+} from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import {
+	QUEUE_MAX_RETRY_DELAY_MS,
+	readQueueDelivery,
+	type QueueDeliveryFailure,
+} from "@meetploy/shared";
 import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
@@ -10,6 +20,12 @@ import { jobConcurrencySql, usageHeldSql } from "./admission.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 import { recordQueueOutcome } from "./operation-outcomes.js";
 import { measureBrokerPoll } from "./poll-metrics.js";
+
+const QUEUE_RETRY_BASE_DELAY_MS = 1000;
+const QUEUE_RETRY_MAX_DELAY_MS = 60_000;
+
+export const ABANDONED_DELIVERY_ERROR =
+	"Delivery abandoned: no handler result was recorded before the delivery lease expired";
 
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
 const QUEUE_POLL_BATCH_SIZE = Math.max(
@@ -229,10 +245,8 @@ export async function processQueueMessage(
 		return;
 	}
 
-	const maxAttempts = message.maxAttempts;
-
+	let failure: QueueDeliveryFailure | null;
 	try {
-		// Call the handler to deliver the message
 		const response = await handlerInternalFetch(
 			message.deploymentHost,
 			"/_ploy/queue/message",
@@ -253,17 +267,12 @@ export async function processQueueMessage(
 			},
 		);
 
-		if (!response.ok) {
-			const errorText = await response.text();
-			throw new Error(`Handler returned ${response.status}: ${errorText}`);
-		}
+		failure = await readQueueDelivery(response);
+	} catch (error) {
+		failure = { error: error instanceof Error ? error.message : String(error) };
+	}
 
-		const result = await response.json();
-		if (!result.success) {
-			throw new Error(result.error || "Message processing failed");
-		}
-
-		// Message processed successfully - mark as acknowledged
+	if (failure === null) {
 		await recordQueueOutcome(
 			message.id,
 			"success",
@@ -278,48 +287,43 @@ export async function processQueueMessage(
 			messageId: message.id,
 			queueName: message.queueName,
 		});
-	} catch (error) {
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		logger.error("Queue message processing error", {
-			messageId: message.id,
-			error: errorMessage,
-		});
-
-		// Check if we should retry or dead-letter
-		const currentAttempt = message.attempt;
-		if (currentAttempt >= maxAttempts) {
-			// Max attempts reached - dead letter
-			await recordQueueOutcome(
-				message.id,
-				"failure",
-				{
-					status: MessageStatus.DEAD_LETTER,
-					deadLetteredAt: new Date(),
-					lastError: errorMessage,
-				},
-				message.attempt,
-			);
-		} else {
-			// Retry with exponential backoff
-			const backoffMs = Math.min(1000 * Math.pow(2, currentAttempt - 1), 60000);
-			await recordQueueOutcome(
-				message.id,
-				"failure",
-				{
-					status: MessageStatus.PENDING,
-					visibleAt: new Date(Date.now() + backoffMs),
-					lastError: errorMessage,
-				},
-				message.attempt,
-			);
-		}
+		return;
 	}
+
+	logger.error("Queue message processing error", {
+		messageId: message.id,
+		error: failure.error,
+		retryDelayMs: failure.retryDelayMs,
+		deadLetter: failure.deadLetter,
+	});
+
+	await recordQueueOutcome(
+		message.id,
+		"failure",
+		failedDeliveryValues(message.attempt, message.maxAttempts, failure),
+		message.attempt,
+	);
 }
 
-async function pollQueueMessages(): Promise<void> {
+/**
+ * Recovers abandoned deliveries, then claims and delivers the next batch. A
+ * failed recovery must not stop deliveries, so its error is raised only after
+ * the claim, unless the database itself is unreachable.
+ */
+export async function pollQueueMessages(): Promise<void> {
 	// Stop polling during shutdown
 	if (isShuttingDown) {
 		return;
+	}
+
+	let recoveryError: unknown = null;
+	try {
+		await recoverAbandonedQueueMessages();
+	} catch (error) {
+		if (isDatabaseUnavailableError(error)) {
+			throw error;
+		}
+		recoveryError = error;
 	}
 
 	const pendingMessages = await claimPendingQueueMessages();
@@ -337,6 +341,13 @@ async function pollQueueMessages(): Promise<void> {
 				error: error instanceof Error ? error.message : String(error),
 			});
 		});
+	}
+
+	if (recoveryError !== null) {
+		throw new Error(
+			`Recovering abandoned queue messages failed: ${recoveryError instanceof Error ? recoveryError.message : String(recoveryError)}`,
+			{ cause: recoveryError },
+		);
 	}
 }
 
@@ -357,4 +368,86 @@ export function startQueuePolling(): () => Promise<void> {
 		isShuttingDown = true;
 		await loop.stop();
 	};
+}
+/**
+ * The outcome of a failed delivery: another attempt after the delay its
+ * handler asked for (clamped to QUEUE_MAX_RETRY_DELAY_MS) or else an
+ * exponential backoff, or the dead-letter state once the queue's attempts are
+ * used up or the handler asked for it.
+ */
+export function failedDeliveryValues(
+	attempt: number,
+	maxAttempts: number,
+	failure: string | QueueDeliveryFailure,
+	now = Date.now(),
+): Partial<typeof tables.queueMessage.$inferInsert> {
+	const { error, retryDelayMs, deadLetter }: QueueDeliveryFailure =
+		typeof failure === "string" ? { error: failure } : failure;
+	if (deadLetter || attempt >= maxAttempts) {
+		return {
+			status: MessageStatus.DEAD_LETTER,
+			deadLetteredAt: new Date(now),
+			lastError: error,
+		};
+	}
+	const delayMs =
+		retryDelayMs === undefined
+			? Math.min(
+					QUEUE_RETRY_BASE_DELAY_MS * Math.pow(2, Math.max(0, attempt - 1)),
+					QUEUE_RETRY_MAX_DELAY_MS,
+				)
+			: Math.min(Math.max(retryDelayMs, 0), QUEUE_MAX_RETRY_DELAY_MS);
+	return {
+		status: MessageStatus.PENDING,
+		visibleAt: new Date(now + delayMs),
+		lastError: error,
+	};
+}
+
+/**
+ * Returns deliveries whose broker stopped before recording the handler's
+ * result (a restart, rollout or crash) to the queue. A message counts as
+ * abandoned once it is past its visibility timeout and was claimed at least
+ * QUEUE_IN_FLIGHT_GRACE_SECONDS ago, the same point at which it stops holding
+ * its project's slot. It is retried like a failed delivery, or dead-lettered if
+ * that was its last attempt. A late result of the abandoned attempt is
+ * discarded, since outcomes are only recorded for the attempt still processing.
+ */
+export async function recoverAbandonedQueueMessages(
+	now = Date.now(),
+): Promise<number> {
+	const abandoned = await db.query.queueMessage.findMany({
+		where: {
+			status: MessageStatus.PROCESSING,
+			visibleAt: { lte: new Date(now) },
+			updatedAt: {
+				lte: new Date(now - QUEUE_IN_FLIGHT_GRACE_SECONDS * 1000),
+			},
+		},
+		columns: { id: true, attempt: true },
+		with: { queue: { columns: { maxAttempts: true } } },
+		orderBy: (qm, { asc }) => asc(qm.visibleAt),
+		limit: QUEUE_POLL_BATCH_SIZE,
+	});
+
+	for (const message of abandoned) {
+		logger.warn("Recovering abandoned queue message delivery", {
+			messageId: message.id,
+			attempt: message.attempt,
+		});
+		await recordQueueOutcome(
+			message.id,
+			"failure",
+			// A message whose queue was deleted cannot be delivered again.
+			failedDeliveryValues(
+				message.attempt,
+				message.queue?.maxAttempts ?? 0,
+				ABANDONED_DELIVERY_ERROR,
+				now,
+			),
+			message.attempt,
+		);
+	}
+
+	return abandoned.length;
 }

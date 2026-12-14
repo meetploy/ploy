@@ -27,6 +27,41 @@ const PACKAGE_MANAGERS: PackageManagerConfig[] = [
 	},
 ];
 
+const UNSUPPORTED_LOCKFILES = ["bun.lock", "bun.lockb"];
+
+async function fileExists(path: string): Promise<boolean> {
+	try {
+		await access(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Returns the package manager whose lockfile is in `dir`, or null when the
+ * directory has no supported lockfile.
+ */
+export async function findPackageManager(
+	dir: string,
+): Promise<PackageManagerConfig | null> {
+	for (const pm of PACKAGE_MANAGERS) {
+		if (await fileExists(join(dir, pm.lockfile))) {
+			return pm;
+		}
+	}
+	return null;
+}
+
+async function findUnsupportedLockfile(dir: string): Promise<string | null> {
+	for (const lockfile of UNSUPPORTED_LOCKFILES) {
+		if (await fileExists(join(dir, lockfile))) {
+			return lockfile;
+		}
+	}
+	return null;
+}
+
 /**
  * Detects the package manager being used in the project directory
  * by checking for the presence of lockfiles.
@@ -49,25 +84,26 @@ export async function detectPackageManager(
 		);
 	}
 
-	// Check for lockfiles
-	for (const pm of PACKAGE_MANAGERS) {
-		const lockfilePath = join(projectDir, pm.lockfile);
-		try {
-			await access(lockfilePath);
-			logger.info("Detected package manager", {
-				name: pm.name,
-				lockfile: pm.lockfile,
-			});
-			return pm;
-		} catch {
-			// Lockfile doesn't exist, continue checking
-		}
+	const pm = await findPackageManager(projectDir);
+	if (pm) {
+		logger.info("Detected package manager", {
+			name: pm.name,
+			lockfile: pm.lockfile,
+		});
+		return pm;
 	}
 
 	// In test mode, default to pnpm since dependencies are already installed
 	if (process.env.TEST === "true") {
 		logger.info("Test mode: defaulting to pnpm");
 		return PACKAGE_MANAGERS[0];
+	}
+
+	const unsupported = await findUnsupportedLockfile(projectDir);
+	if (unsupported) {
+		throw new Error(
+			`Found ${unsupported}, but Bun is not supported for installing dependencies. Commit a pnpm-lock.yaml, yarn.lock, or package-lock.json instead.`,
+		);
 	}
 
 	throw new Error(

@@ -12,6 +12,11 @@ interface DbServicePayload {
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
+	/**
+	 * Run the query on a connection the database keeps read-only, so the
+	 * database itself refuses any write. A refused write answers 403.
+	 */
+	readOnly?: boolean;
 }
 
 interface DbServiceContext {
@@ -241,6 +246,65 @@ export async function postToDbService(
 
 	throw new Error(
 		`DB service request failed for ${context.operation}: ${formatAttemptSummary(attempts)}`,
+		{
+			cause: lastError instanceof Error ? lastError : undefined,
+		},
+	);
+}
+
+/**
+ * Drops a database's backing storage (Turso database or local SQLite files).
+ * Safe to repeat. Throws when no DB service confirms the deletion.
+ */
+export async function deleteDatabaseStorage(
+	databaseId: string,
+	options: Pick<HttpClientOptions, "timeout"> = {},
+): Promise<void> {
+	const attempts: DbServiceAttemptError[] = [];
+	let lastError: unknown;
+
+	for (const baseUrl of getDbServiceBaseUrls()) {
+		const requestUrl = `${baseUrl.replace(/\/$/, "")}/databases/${encodeURIComponent(databaseId)}`;
+
+		let response: Response;
+		try {
+			response = await httpClient(requestUrl, {
+				method: "DELETE",
+				timeout: options.timeout,
+			});
+		} catch (error) {
+			lastError = error;
+			const details = getDbTransportErrorDetails(error);
+			attempts.push({
+				url: requestUrl,
+				message: details.message,
+				cause: details.cause,
+				code: details.code,
+			});
+			continue;
+		}
+
+		if (response.ok) {
+			return;
+		}
+
+		// The service answered, so another base URL would not do better.
+		const payload = (await response.json().catch(() => null)) as {
+			error?: string;
+		} | null;
+		throw new Error(
+			`DB service failed to delete storage for database ${databaseId}: ${payload?.error ?? `HTTP ${String(response.status)}`}`,
+		);
+	}
+
+	logger.error("DB service storage deletion failed", {
+		databaseId,
+		configuredDbUrl: process.env.DB_URL ?? null,
+		attempts,
+	});
+
+	throw new Error(
+		`DB service request failed for delete database storage: ${formatAttemptSummary(attempts)}`,
 		{
 			cause: lastError instanceof Error ? lastError : undefined,
 		},

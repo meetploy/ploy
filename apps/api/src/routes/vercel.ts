@@ -13,6 +13,7 @@ import {
 	listVercelTeams,
 	VercelApiError,
 } from "@/lib/vercel.js";
+import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import {
 	assertOrganizationAccess,
 	assertProjectLimit,
@@ -350,6 +351,7 @@ vercel.openapi(migrateRoute, async (c) => {
 	} = c.req.valid("json");
 
 	const organization = await assertOrganizationAccess(user.id, organizationId);
+	await assertOrganizationMember(user.id, organizationId);
 	await assertProjectLimit(organizationId, organization.plan);
 
 	let vercelProject;

@@ -4,8 +4,9 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmailAccessStatus, EmailDomainStatus } from "@meetploy/db";
+import { authEmailSender } from "@meetploy/tools/auth-email-sender";
 
-import { authEmailSender, authRoutes } from "./index.js";
+import { authRoutes } from "./index.js";
 
 const {
 	sqlite,
@@ -14,6 +15,8 @@ const {
 	sendEmail,
 	cookieDomainError,
 	getAuthBlockedEmailDomains,
+	isAbusiveIp,
+	isDisposableEmailDomain,
 } = vi.hoisted(() => ({
 	sqlite: { db: null as DatabaseSync | null },
 	findDeployment: vi.fn(),
@@ -21,9 +24,19 @@ const {
 	sendEmail: vi.fn(),
 	cookieDomainError: vi.fn(),
 	getAuthBlockedEmailDomains: vi.fn(() => Promise.resolve(["duck.com"])),
+	isAbusiveIp: vi.fn((_ip: string) => Promise.resolve(false)),
+	isDisposableEmailDomain: vi.fn((_domain: string) => Promise.resolve(false)),
 }));
 
-vi.mock("@meetploy/tools", () => ({
+vi.mock("@meetploy/tools/signup-screening", () => ({
+	cachedBlockedEmailDomains: () => getAuthBlockedEmailDomains(),
+	isAbusiveIp,
+	isDisposableEmailDomainOrMailHost: isDisposableEmailDomain,
+	turnstileChallenge: () => null,
+}));
+
+vi.mock("@meetploy/tools", async (importOriginal) => ({
+	...(await importOriginal<object>()),
 	projectCookieDomainError: cookieDomainError,
 }));
 
@@ -254,6 +267,7 @@ describe("deployment auth runtime", () => {
 			magicLink: false,
 			emailCode: false,
 			providers: [{ id: "github", name: "GitHub" }],
+			turnstileSiteKey: null,
 		});
 		expect(findBinding).toHaveBeenCalledWith(
 			expect.objectContaining({ where: { projectId: "proj_1" } }),
@@ -682,7 +696,10 @@ describe("deployment auth sign-up email restrictions", () => {
 	const signup = (email: string) =>
 		app.request("/runtime/proj_1/dep_1/auth/signup", {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: {
+				"Content-Type": "application/json",
+				"X-Ploy-Client-Ip": "203.0.113.9",
+			},
 			body: JSON.stringify({ email, password: credential }),
 		});
 
@@ -718,5 +735,84 @@ describe("deployment auth sign-up email restrictions", () => {
 		);
 		expect((await signup("a+1@gmail.com")).status).toBe(200);
 		expect((await signup("me@duck.com")).status).toBe(200);
+	});
+
+	it("refuses the project's own blocked domains with their subdomains", async () => {
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				blockDisposableEmails: false,
+				blockedEmailDomains: ["competitor.example"],
+			}),
+		);
+		for (const email of ["a@competitor.example", "a@eu.competitor.example"]) {
+			const refused = await signup(email);
+			expect(refused.status).toBe(400);
+			expect(await refused.json()).toMatchObject({
+				code: "email_domain_blocked",
+			});
+		}
+		expect((await signup("a@example.com")).status).toBe(200);
+	});
+
+	it("refuses domains whose mail servers are disposable", async () => {
+		isDisposableEmailDomain.mockImplementation((domain) =>
+			Promise.resolve(domain === "fresh-inbox.test"),
+		);
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				blockDisposableEmails: true,
+			}),
+		);
+		const refused = await signup("a@fresh-inbox.test");
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toMatchObject({
+			code: "email_domain_blocked",
+		});
+		expect(isDisposableEmailDomain).toHaveBeenCalledWith("fresh-inbox.test", [
+			"duck.com",
+		]);
+		isDisposableEmailDomain.mockResolvedValue(false);
+	});
+
+	it("refuses sign-ups from abusive IPs unless the project allows them", async () => {
+		isAbusiveIp.mockResolvedValue(true);
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				blockAbusiveIps: true,
+			}),
+		);
+		const refused = await signup("a@example.com");
+		expect(refused.status).toBe(403);
+		expect(await refused.json()).toMatchObject({
+			code: "ip_blocked",
+			message: expect.stringContaining("different connection") as string,
+		});
+		expect(isAbusiveIp).toHaveBeenCalledWith("203.0.113.9");
+
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				blockAbusiveIps: false,
+			}),
+		);
+		expect((await signup("b@example.com")).status).toBe(200);
+		isAbusiveIp.mockResolvedValue(false);
+	});
+
+	it("lets the project's allowed sign-up emails through", async () => {
+		isAbusiveIp.mockResolvedValue(true);
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				blockAbusiveIps: true,
+				allowedSignupEmails: ["@example.com"],
+			}),
+		);
+		expect((await signup("a@example.com")).status).toBe(200);
+		expect((await signup("a@example.org")).status).toBe(403);
+		isAbusiveIp.mockResolvedValue(false);
 	});
 });

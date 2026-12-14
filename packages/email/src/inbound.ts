@@ -6,6 +6,10 @@ import {
 	SES_BOUNCE_WINDOW_MS,
 } from "@/config.js";
 import { queueSenderFailure } from "@/delivery-failures.js";
+import {
+	isDmarcReportAddress,
+	recordDmarcReportEmail,
+} from "@/dmarc-reports.js";
 import { isReceivingDomain } from "@/domains.js";
 import { consumeInboxQuota, INBOX_DAILY_LIMIT } from "@/quotas.js";
 import {
@@ -111,6 +115,7 @@ export interface InboundNotification {
 	/** SES verdicts: `PASS`, `FAIL`, `GRAY` or `PROCESSING_FAILED`. */
 	spf: string | null;
 	dmarc: string | null;
+	dkim?: string | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -191,6 +196,7 @@ export function parseInboundNotification(
 		virus: verdictFailed(receipt, "virusVerdict"),
 		spf: stringField(receipt.spfVerdict, "status"),
 		dmarc: stringField(receipt.dmarcVerdict, "status"),
+		dkim: stringField(receipt.dkimVerdict, "status"),
 	};
 }
 
@@ -371,6 +377,10 @@ export async function recordInboundEmail(
 	for (const raw of notification.recipients) {
 		const recipient = parseMailbox(raw)?.address.toLowerCase();
 		if (!recipient) {
+			continue;
+		}
+		if (isDmarcReportAddress(recipient)) {
+			await recordDmarcReportEmail(notification, recipient);
 			continue;
 		}
 		const target = await resolveInboundRecipient(recipient);

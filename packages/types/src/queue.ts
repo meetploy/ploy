@@ -97,3 +97,27 @@ export interface QueueMessageEvent {
 	 */
 	timestamp: Date;
 }
+
+/**
+ * What a queue message handler may return instead of succeeding or throwing.
+ *
+ * - `{ action: "retry", delayMs?, reason? }` fails this delivery and
+ *   redelivers the message after `delayMs` (at most 12 hours) instead of the
+ *   queue's backoff. The message is still dead-lettered once it has used the
+ *   queue's Max attempts.
+ * - `{ action: "deadLetter", reason? }` moves the message to the dead-letter
+ *   state right away, with `reason` as its last error.
+ */
+export type QueueMessageResult =
+	| {
+			action: "retry";
+			/** Delay before the next attempt; the queue's backoff when omitted. */
+			delayMs?: number;
+			/** Recorded as the message's last error. */
+			reason?: string;
+	  }
+	| {
+			action: "deadLetter";
+			/** Recorded as the message's last error. */
+			reason?: string;
+	  };

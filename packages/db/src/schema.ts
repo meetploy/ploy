@@ -595,6 +595,15 @@ export enum EmailDomainStatus {
 	FAILED = "failed",
 }
 
+// DMARC policy of a custom email domain. AUTO picks reject when its Ploy DNS
+// zone shows no mail senders other than Ploy, none otherwise.
+export enum EmailDmarcPolicy {
+	AUTO = "auto",
+	NONE = "none",
+	QUARANTINE = "quarantine",
+	REJECT = "reject",
+}
+
 export enum EmailPurpose {
 	AUTH = "auth",
 	WORKER = "worker",
@@ -606,6 +615,14 @@ export enum EmailMessageStatus {
 	BOUNCED = "bounced",
 	COMPLAINED = "complained",
 	REJECTED = "rejected",
+	FAILED = "failed",
+}
+
+export enum EmailDmarcMessageStatus {
+	/** Waiting for the worker to read its aggregate reports. */
+	RECEIVED = "received",
+	PROCESSED = "processed",
+	/** Unreadable, or not a valid aggregate report. */
 	FAILED = "failed",
 }
 
@@ -784,6 +801,10 @@ export const emailDomainStatusEnum = pgEnum(
 	"email_domain_status",
 	enumToPgEnum(EmailDomainStatus),
 );
+export const emailDmarcPolicyEnum = pgEnum(
+	"email_dmarc_policy",
+	enumToPgEnum(EmailDmarcPolicy),
+);
 export const emailPurposeEnum = pgEnum(
 	"email_purpose",
 	enumToPgEnum(EmailPurpose),
@@ -791,6 +812,10 @@ export const emailPurposeEnum = pgEnum(
 export const emailMessageStatusEnum = pgEnum(
 	"email_message_status",
 	enumToPgEnum(EmailMessageStatus),
+);
+export const emailDmarcMessageStatusEnum = pgEnum(
+	"email_dmarc_message_status",
+	enumToPgEnum(EmailDmarcMessageStatus),
 );
 export const emailInboundStatusEnum = pgEnum(
 	"email_inbound_status",
@@ -1900,6 +1925,9 @@ export const database = snakeCase.table(
 			.notNull()
 			.unique("database_tursoCloudId_unique")
 			.$defaultFn(lowercaseId),
+		// Set once a delete starts; placement resolution refuses the database so
+		// nothing recreates its storage while it is dropped.
+		deletingAt: timestamp(),
 	},
 	(table) => [
 		index("database_organization_id_idx").on(table.organizationId),
@@ -2497,6 +2525,12 @@ export const projectAuthBinding = snakeCase.table(
 		allowPlusAddresses: boolean().notNull().default(false),
 		// Refuse sign-ups from the platform's blocked registration domains.
 		blockDisposableEmails: boolean().notNull().default(true),
+		// Refuse sign-ups from client IPs AbuseIPDB scores as abusive.
+		blockAbusiveIps: boolean().notNull().default(true),
+		// The project's own blocked sign-up domains, subdomains included.
+		blockedEmailDomains: text().array().notNull().default([]),
+		// Addresses and @domains that skip sign-up screening.
+		allowedSignupEmails: text().array().notNull().default([]),
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
 		magicLinkEnabled: boolean().notNull().default(false),
@@ -4155,6 +4189,19 @@ export interface EmailDomainRecordChecks {
 	records: EmailRecordCheck[];
 }
 
+// A record in an email domain's Ploy DNS zone showing that a service other
+// than Ploy sends mail as the domain or one of its subdomains.
+export interface EmailDmarcSender {
+	kind: "spf" | "dkim" | "mx" | "subdomain_spf" | "subdomain_cname";
+	// Fully qualified record name.
+	name: string;
+	value: string;
+	// The part of the record that authorizes the sender, e.g. an SPF include.
+	detail: string;
+	// The service the record belongs to, when recognized.
+	service: string | null;
+}
+
 // A domain an organization sends email from: its <org>.ploy.email subdomain
 // or a custom domain it verified.
 export const emailDomain = snakeCase.table(
@@ -4185,10 +4232,128 @@ export const emailDomain = snakeCase.table(
 		lastError: text(),
 		// Public DNS check of each record, in record order; custom domains only.
 		recordChecks: jsonb().$type<EmailDomainRecordChecks>(),
+		// Custom domains only: the policy of the `_dmarc` record Ploy writes.
+		dmarcPolicy: emailDmarcPolicyEnum()
+			.notNull()
+			.default(EmailDmarcPolicy.AUTO),
+		// Other mail senders found in the domain's Ploy DNS zone at the last
+		// change of the zone. Null when Ploy does not host the zone.
+		dmarcSenders: jsonb().$type<EmailDmarcSender[]>(),
+		// Collect DMARC aggregate reports (rua) at the domain's report address.
+		dmarcReportsEnabled: boolean().notNull().default(true),
+		// When the owners were told the reports show the domain is ready for reject.
+		dmarcReadyNotifiedAt: timestamp(),
+		// Routes reports to the domain: dmarc-<token>@<inbox domain>. Public
+		// once published in DNS, so it only needs to be unique.
+		dmarcReportToken: text()
+			.notNull()
+			.unique()
+			.default(sql`substr(md5(gen_random_uuid()::text), 1, 20)`),
 	},
 	(table) => [
 		index("email_domain_org_id_idx").on(table.organizationId),
 		index("email_domain_status_idx").on(table.status),
+	],
+);
+
+/** One row of a DMARC aggregate report (RFC 7489 appendix C), validated. */
+export interface EmailDmarcReportRecord {
+	sourceIp: string;
+	/** Reverse DNS of the source, looked up when the report was stored. */
+	ptr: string | null;
+	count: number;
+	disposition: "none" | "quarantine" | "reject";
+	/** DMARC-aligned results as evaluated by the reporter. */
+	dkim: "pass" | "fail";
+	spf: "pass" | "fail";
+	/** Policy override reasons, e.g. `forwarded` or `mailing_list`. */
+	reasons: string[];
+	headerFrom: string;
+	envelopeFrom: string | null;
+	dkimResults: { domain: string; selector: string | null; result: string }[];
+	spfResults: { domain: string; scope: string | null; result: string }[];
+}
+
+// A received email addressed to an email domain's DMARC report address. The
+// worker reads its attachments into email_dmarc_report rows.
+export const emailDmarcMessage = snakeCase.table(
+	"email_dmarc_message",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		emailDomainId: cText()
+			.notNull()
+			.references(() => emailDomain.id, { onDelete: "cascade" }),
+		sesMessageId: text().notNull(),
+		fromAddress: text(),
+		s3Bucket: text().notNull(),
+		s3Key: text().notNull(),
+		status: emailDmarcMessageStatusEnum()
+			.notNull()
+			.default(EmailDmarcMessageStatus.RECEIVED),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp(),
+		// Aggregate reports stored from this message (duplicates excluded).
+		reports: integer().notNull().default(0),
+		error: text(),
+		processedAt: timestamp(),
+	},
+	(table) => [
+		uniqueIndex("email_dmarc_message_ses_domain_unique").on(
+			table.sesMessageId,
+			table.emailDomainId,
+		),
+		index("email_dmarc_message_status_next_attempt_idx").on(
+			table.status,
+			table.nextAttemptAt,
+		),
+		index("email_dmarc_message_domain_created_idx").on(
+			table.emailDomainId,
+			table.createdAt,
+		),
+	],
+);
+
+// A DMARC aggregate report about an email domain, deduplicated per reporter.
+export const emailDmarcReport = snakeCase.table(
+	"email_dmarc_report",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		emailDomainId: cText()
+			.notNull()
+			.references(() => emailDomain.id, { onDelete: "cascade" }),
+		reporterOrg: text().notNull(),
+		reporterEmail: text(),
+		reportId: text().notNull(),
+		beginAt: timestamp().notNull(),
+		endAt: timestamp().notNull(),
+		// The policy the reporter saw published (`policy_published`).
+		policyDomain: text().notNull(),
+		policy: text().notNull(),
+		subdomainPolicy: text(),
+		pct: integer(),
+		adkim: text(),
+		aspf: text(),
+		messageCount: integer().notNull(),
+		passCount: integer().notNull(),
+		records: jsonb().$type<EmailDmarcReportRecord[]>().notNull(),
+	},
+	(table) => [
+		uniqueIndex("email_dmarc_report_reporter_unique").on(
+			table.emailDomainId,
+			table.reporterOrg,
+			table.reportId,
+		),
+		index("email_dmarc_report_domain_end_idx").on(
+			table.emailDomainId,
+			table.endAt,
+		),
+		index("email_dmarc_report_end_idx").on(table.endAt),
 	],
 );
 

@@ -13,6 +13,10 @@ import { initializeFileStorage } from "./fs-binding-runtime.js";
 import { ensurePloyHandlerRoute } from "./handler-route.js";
 import { registerHandlers } from "./handler.js";
 import { importPloyHandlers } from "./handlers-source.js";
+import {
+	readQueueDelivery,
+	type QueueDeliveryFailure,
+} from "./queue-delivery.js";
 
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
 import type {
@@ -173,6 +177,7 @@ function startQueueProcessor(
 
 			// Process each message by calling the handler URL
 			for (const message of receiveResult.messages) {
+				let failure: QueueDeliveryFailure | null;
 				try {
 					const handlerResponse = await fetch(handlerUrl, {
 						method: "POST",
@@ -188,38 +193,20 @@ function startQueueProcessor(
 						body: JSON.stringify(message.payload),
 					});
 
-					if (handlerResponse.ok) {
-						// Acknowledge successful processing
-						await fetch(`${apiUrl}/queue/ack`, {
-							method: "POST",
-							headers: { "Content-Type": "application/json" },
-							body: JSON.stringify({
-								messageId: message.id,
-								deliveryId: message.deliveryId,
-							}),
-						});
-					} else {
-						// Retry on failure
-						await fetch(`${apiUrl}/queue/retry`, {
-							method: "POST",
-							headers: { "Content-Type": "application/json" },
-							body: JSON.stringify({
-								messageId: message.id,
-								deliveryId: message.deliveryId,
-							}),
-						});
-					}
-				} catch {
-					// Retry on error
-					await fetch(`${apiUrl}/queue/retry`, {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
-							messageId: message.id,
-							deliveryId: message.deliveryId,
-						}),
-					}).catch(() => {});
+					failure = await readQueueDelivery(handlerResponse);
+				} catch (err) {
+					failure = { error: err instanceof Error ? err.message : String(err) };
 				}
+
+				await fetch(`${apiUrl}/queue/${failure === null ? "ack" : "retry"}`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						messageId: message.id,
+						deliveryId: message.deliveryId,
+						...failure,
+					}),
+				}).catch(() => {});
 			}
 		} catch {
 			// Ignore errors in queue polling

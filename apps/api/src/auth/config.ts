@@ -7,6 +7,10 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { Redis } from "ioredis";
 
+import {
+	checkSignupAllowed,
+	hasPendingOrganizationInvitation,
+} from "@/auth/signup-guard.js";
 import { authSecret } from "@/lib/secrets.js";
 import { hasAdminFullAccess } from "@/middleware/admin.js";
 import { ensureDefaultOrganization } from "@/utils/default-organization.js";
@@ -16,6 +20,8 @@ import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 import { db, eq, InvitationStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { getClientIp, getTrustedClientIpHeader } from "@meetploy/shared";
+
+import type { SignupBlock } from "@/auth/signup-guard.js";
 
 const apiUrl = process.env.API_URL ?? "http://localhost:4002";
 const cookieDomain = process.env.COOKIE_DOMAIN ?? "localhost";
@@ -33,20 +39,22 @@ async function emailCarriesPrivileges(email: string): Promise<boolean> {
 		return true;
 	}
 
-	return await hasPendingInvitation(email);
+	return await hasPendingOrganizationInvitation(email);
 }
 
-async function hasPendingInvitation(email: string): Promise<boolean> {
-	const pendingInvitation = await db.query.organizationInvitation.findFirst({
-		where: {
-			// Invitation emails are stored lowercased
-			email: email.trim().toLowerCase(),
-			status: InvitationStatus.PENDING,
+/** JSON refusal the sign-up page shows through `result.error.message`. */
+export function signupBlockResponse(block: SignupBlock): Response {
+	return new Response(
+		JSON.stringify({
+			error: block.error,
+			code: block.reason,
+			message: block.message,
+		}),
+		{
+			status: block.status,
+			headers: { "Content-Type": "application/json" },
 		},
-		columns: { id: true },
-	});
-
-	return pendingInvitation !== undefined;
+	);
 }
 
 export const redisClient = new Redis({
@@ -691,12 +699,26 @@ export const apiAuth = betterAuth({
 				}
 
 				const email = (ctx.body as { email?: unknown } | undefined)?.email;
+				// Refused addresses never count toward their domain's limit.
+				if (isHosted) {
+					const block = await checkSignupAllowed({
+						email: typeof email === "string" ? email : undefined,
+						ip: ipAddress,
+					});
+					if (block) {
+						return signupBlockResponse(block);
+					}
+				}
+
 				const domain = signupEmailDomain(email);
 				if (domain) {
 					const domainResult = await checkAndRecordSignupDomain(domain);
 					if (
 						!domainResult.allowed &&
-						!(typeof email === "string" && (await hasPendingInvitation(email)))
+						!(
+							typeof email === "string" &&
+							(await hasPendingOrganizationInvitation(email))
+						)
 					) {
 						logger.warn("Signup domain rate limit exceeded", {
 							domain,

@@ -4,6 +4,7 @@
 	"icon": "Cloud",
 	"pages": [
 		"configuration",
+		"team",
 		"ploy-git",
 		"move-source",
 		"env-vars",

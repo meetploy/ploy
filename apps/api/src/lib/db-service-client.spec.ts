@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import {
+	deleteDatabaseStorage,
 	getDbServiceBaseUrls,
 	getDbTransportErrorDetails,
 	postToDbService,
@@ -86,5 +87,41 @@ describe("db-service-client", () => {
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 		expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:4004/");
 		expect(fetchMock.mock.calls[1]?.[0]).toBe("http://db:80/");
+	});
+
+	test("deletes database storage through the DB service", async () => {
+		process.env.DB_URL = "http://custom-db:8080/";
+		const fetchMock = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ success: true }), { status: 200 }),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await deleteDatabaseStorage("db_123");
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(fetchMock.mock.calls[0]?.[0]).toBe(
+			"http://custom-db:8080/databases/db_123",
+		);
+		expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("DELETE");
+	});
+
+	test("fails without trying other URLs when the DB service rejects the deletion", async () => {
+		delete process.env.DB_URL;
+		const fetchMock = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({ success: false, error: "Turso API down" }),
+					{ status: 500 },
+				),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await expect(deleteDatabaseStorage("db_123")).rejects.toThrow(
+			"DB service failed to delete storage for database db_123: Turso API down",
+		);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 });

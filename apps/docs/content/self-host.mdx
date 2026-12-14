@@ -1,6 +1,7 @@
 ---
 title: Self Host Ploy
-description: Deploy Ploy on your own infrastructure using Docker.
+seoTitle: Self-Host Ploy with Docker and Docker Compose
+description: Run Ploy on your own infrastructure with Docker Compose or the unified Docker image, then configure the GitHub OAuth App, GitHub App, and environment variables.
 icon: Server
 ---
 
@@ -57,10 +58,10 @@ docker run -d \
   -p 4002:4002 \
   -v ~/ploy_data:/var/lib/postgresql/data \
   -v ~/ploy_fs:/app/fs \
-  -e AUTH_SECRET=your-secret-key-here \
+  -e AUTH_SECRET="$(openssl rand -hex 32)" \
   -e GITHUB_CLIENT_ID=your-github-client-id \
   -e GITHUB_CLIENT_SECRET=your-github-client-secret \
-  -e GITHUB_WEBHOOK_SECRET=your-webhook-secret \
+  -e GITHUB_WEBHOOK_SECRET="$(openssl rand -hex 32)" \
   ghcr.io/meetploy/ploy-unified:latest
 ```
 
@@ -130,8 +131,9 @@ docker compose -f infra/docker-compose.split.local.yml exec internal \
 
 For Kubernetes or another orchestrator, enforce the same boundary with firewall
 rules or NetworkPolicies: only platform services may reach the private service
-ports, and only the API, broker, and cron worker may reach the handler's
-internal delivery port (`8081`).
+ports, only the API, broker, and cron worker may reach the handler's
+internal delivery port (`8081`), and only the builder may reach its preflight
+port (`8082`).
 
 ## Required Configuration
 
@@ -299,11 +301,23 @@ The handler streams [File Storage](/workers/file-storage) objects to the S3-comp
 
 A separate files origin keeps user uploads off your apps' domains. Exclude signed URL paths from any caching proxy that adds `Cache-Control` by file extension.
 
+## Sign-up screening
+
+[Sign-up screening](/auth#sign-up-screening) for dashboard and project sign-ups checks client IP addresses against [AbuseIPDB](https://www.abuseipdb.com) when `ABUSE_IPDB_API_KEY` is set on the API and the internal auth service. Without it, the IP check is skipped. `ABUSE_IPDB_SCORE_THRESHOLD` (default `50`) sets the confidence score that counts as abusive.
+
+Project sign-ups can also require a [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) challenge. Set `AUTH_TURNSTILE_SITE_KEY` and `AUTH_TURNSTILE_SECRET_KEY` on the internal auth service, and list the project IDs that require it in `AUTH_TURNSTILE_PROJECT_IDS` (comma-separated, or `*` for all). Browser requests that email a typed-in address (sign-up, verification resends and sign-in links or codes) then need a token from a widget rendered with the site key, sent as `turnstileToken`. `GET /_ploy/auth/config` returns the key as `turnstileSiteKey`, and the hosted sign-in and sign-up pages render the widget themselves. Add every project hostname to the widget in Cloudflare. Turning it on never locks out an app that does not render the widget yet: a request without a token is refused only after the serving deployment has sent a valid token, so each deployment starts enforcing once its pages show the widget. A token that is sent is always checked, and if Cloudflare is unreachable, sign-ups are let through.
+
+Set `EMAIL_BOUNCE_DOMAIN_AUTOBLOCK=true` on the API to add sign-up domains to the blocked registration domains automatically when their auth emails keep bouncing: at least 3 different addresses bounced in 30 days, and at least half of the domain's email bounces. Large mailbox providers such as Gmail are never added. Each added domain is logged as an error and emailed to the `ADMIN_FULL_ACCESS_EMAILS` admins.
+
 ## Auth hook connectivity
 
 [Auth lifecycle hooks](/auth/hooks) require the internal auth service to call the handler. Set `HANDLER_URL` on that service to the handler's trusted internal listener, for example `http://handler:8081` in split Compose. Permit **internal-service → handler TCP 8081** in network policies and service routing; a policy allowing only API, broker, or worker callers is insufficient. Keep this listener private and inaccessible to customer workers. Do not substitute the public listener on port `8080`: public ingress strips the trusted invocation headers.
 
 Without an explicit URL, the local-development fallback is `http://localhost:8081`, which does not reach a separate handler container or pod. Optional pod affinity also requires `HANDLER_HEADLESS_HOST`, the correct `HANDLER_INTERNAL_PORT`, DNS access, and connectivity to discovered handler pods. Use the same `CUSTOM_DOMAIN` as the handler for calls without a public origin. Deploy and verify this connectivity before enabling hooks on a project; failed before-hook calls return `503 hook_failed`.
+
+## Deployment startup check
+
+Before a dynamic deployment goes live, the builder has the handler load it and run its top-level code. A deployment that cannot start fails with the startup error in its build log, and the previous deployment keeps serving. Set `HANDLER_PREFLIGHT_URL` on the builder to the handler's preflight listener on port `8082`, for example `http://handler:8082`, and allow only the builder to reach that port. Without the variable the check is off. When the handler cannot be reached or answers with a server error, the deployment proceeds and its build log shows a warning.
 
 ## Sandbox Provider
 
@@ -485,6 +499,37 @@ shows the nameservers that zone was given.
 
 The provider is recorded per domain when its zone is created, so changing
 `DNS_PROVIDER` later only affects domains delegated after the change.
+
+#### Branded nameservers
+
+With `google_cloud_dns`, the dashboard can show nameservers under your own
+domain (`d1.ns.example.com`) instead of Google's (`ns-cloud-d1.googledomains.com`).
+Each zone is still served by the Google nameserver set it was assigned; only the
+names change.
+
+```bash
+# API and worker: hand out branded names for new zones
+GOOGLE_CLOUD_DNS_NAMESERVER_DOMAIN=ns.example.com
+
+# Worker: the Cloud DNS zone for ns.example.com that holds the branded hosts
+GOOGLE_CLOUD_DNS_NAMESERVER_ZONE=ploy-nameservers
+# Optional: the project of that zone (defaults to GOOGLE_CLOUD_DNS_PROJECT)
+GOOGLE_CLOUD_DNS_NAMESERVER_PROJECT=your-project-id
+```
+
+Create a dedicated public zone for the nameserver domain and delegate it from
+its parent (with a DS record if the parent is signed). The worker owns every
+record in that zone: every 15 minutes it resolves the first two hosts of each of
+Google's five nameserver sets and keeps `a1`, `a2` … `e1`, `e2` pointed at their
+current addresses. When a lookup fails, the host keeps its last known addresses.
+New zones get the two branded names of their set, with the zone apex NS and SOA
+rewritten to match, only once those names resolve. Until then, and for zones
+created before, the dashboard shows Google's names.
+
+`.com` and `.net` domains can only delegate to nameserver hosts registered at
+their registry, so register the ten hosts as glue records with your nameserver
+domain's registrar. Two per set keeps this within registrars' limits (Cloud
+Domains accepts at most 13).
 
 ### SSL/TLS Certificates
 

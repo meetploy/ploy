@@ -17,12 +17,20 @@ import {
 import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
+	assetObjectKey,
 	getS3Config,
+	hasDotSegment,
 	loadBuildManifest,
 	loadModulesFromFiles,
 	MIME_TYPES,
 	type LoadModulesResult,
+	isPrivateNextJsCachePath,
 } from "@/load.js";
+import {
+	handlePreflightRequest,
+	PREFLIGHT_ENTRYPOINT,
+	resolvePreflightDeployment,
+} from "@/preflight.js";
 import {
 	aiScopeCredential,
 	type AiTokenScope,
@@ -69,6 +77,7 @@ import {
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
 	AUTH_HOOK_HEADER,
+	queueMessageFailureBody,
 	runAuthHook,
 } from "@meetploy/shared";
 import {
@@ -98,6 +107,7 @@ import {
 	WORKFLOW_RUNTIME_CODE,
 } from "./workflow-runtime-code.js";
 
+import type { RequestTimer } from "./request-timing.js";
 import type {
 	TimerBinding,
 	DatabaseBinding,
@@ -1243,6 +1253,479 @@ export function workerStartupLimits(
 	}
 	return limitMs > 0 ? { limits: { startupCpuMs: limitMs } } : {};
 }
+type LoadableDeployment = ResolvedDeployment & { deploymentId: string };
+
+/**
+ * The loader id of a deployment's cached worker. A cached worker keeps the
+ * service-binding targets it was loaded with, so those targets are part of its
+ * identity: a new deployment of a bound project loads a fresh copy of this
+ * worker instead of invoking the retired deployment.
+ */
+function deploymentLoaderId(deployment: LoadableDeployment): string {
+	const serviceTargets = [
+		...(deployment.serviceBindings ?? []).map(
+			(b) => `${b.bindingName}:${b.targetDeploymentId}`,
+		),
+		...(deployment.unavailableServiceBindings ?? []).map(
+			(name) => `${name}:none`,
+		),
+	].join(",");
+	return [
+		userWorkerId(deployment.projectId, deployment.deploymentId),
+		`bindings:${workerBindingIdentity(deployment)}`,
+		serviceTargets ? `sv:${serviceTargets}` : null,
+	]
+		.filter((part) => part !== null)
+		.join("-");
+}
+
+interface LoadDeploymentWorkerOptions {
+	/** Null loads a worker of its own that the loader never caches or shares. */
+	loaderId: string | null;
+	timer?: RequestTimer;
+	/** Report the worker's logs and usage to the tail worker. */
+	tail: boolean;
+}
+
+/**
+ * Loads a deployment's worker: its modules from storage, the platform runtime
+ * modules and wrapper, its env, and its startup limits. Serving and the build
+ * preflight both load through here, so a deployment that cannot start fails
+ * its preflight exactly where it would fail serving traffic.
+ */
+function loadDeploymentWorker(
+	env: Env,
+	ctx: HandlerContext,
+	deployment: LoadableDeployment,
+	dynamicBuildManifest: BuildManifest | null,
+	options: LoadDeploymentWorkerOptions,
+): Worker {
+	const { projectId, deploymentId, environmentVariables, ai } = deployment;
+	const fsDir = `sites/${projectId}/${deploymentId}/`;
+	const currentRegion = env.REGION ?? "us-central1";
+	const dbPrimaryRegion = env.DB_PRIMARY_REGION ?? "us-central1";
+	const databaseBindings = deployment.databaseBindings ?? [];
+	const queueBindings = deployment.queueBindings ?? [];
+	const cacheBindings = deployment.cacheBindings ?? [];
+	const stateBindings = deployment.stateBindings ?? [];
+	const fsBindings = deployment.fsBindings ?? [];
+	const workflowBindings = deployment.workflowBindings ?? [];
+	const timerBindings = deployment.timerBindings ?? [];
+	const sandboxBindings = deployment.sandboxBindings ?? [];
+	const serviceBindings = deployment.serviceBindings ?? [];
+	const unavailableServiceBindings =
+		deployment.unavailableServiceBindings ?? [];
+	const hasDBBindings = databaseBindings.length > 0;
+	const hasQueueBindings = queueBindings.length > 0;
+	const hasCacheBindings = cacheBindings.length > 0;
+	const hasStateBindings = stateBindings.length > 0;
+	const hasFsBindings = fsBindings.length > 0;
+	const hasWorkflowBindings = workflowBindings.length > 0;
+	const hasTimerBindings = timerBindings.length > 0;
+	const hasSandboxBindings = sandboxBindings.length > 0;
+	const hasServiceBindings =
+		serviceBindings.length > 0 || unavailableServiceBindings.length > 0;
+	const hasAI = ai === true;
+
+	return env.loader.get(options.loaderId, async () => {
+		const { modules, hasHandlers, entrypointKey } = await timeWorkerLoad(
+			options.timer,
+			() => loadModulesFromFiles(fsDir, env, dynamicBuildManifest),
+		)();
+
+		const workerKey = entrypointKey;
+
+		if (!workerKey) {
+			throw new Error("Bundled worker entrypoint not found in modules");
+		}
+
+		// Find handlers.js key if present (for Next.js queue/workflow handlers)
+		const handlersKey = hasHandlers
+			? Object.keys(modules).find((key) => key.endsWith("handlers.js"))
+			: undefined;
+
+		// Only inject runtimes if in primary region (for DB) or we have any bindings
+		const shouldInjectDB = currentRegion === dbPrimaryRegion && hasDBBindings;
+		const hasAuthBinding = !!deployment.authBinding;
+		// Receive-only projects need the runtime too: forward() and
+		// reply() go through the same scoped endpoint.
+		const hasEmailBinding = !!deployment.emailBinding;
+		const aiCredential = hasAI
+			? await aiScopeCredential({ projectId, deploymentId })
+			: undefined;
+		const moduleEnvironmentVariables = {
+			...(environmentVariables ?? {}),
+			...(hasAI
+				? {
+						PLOY_AI_URL: "http://ai/v1",
+						PLOY_AI_TOKEN: aiCredential!.token,
+					}
+				: {}),
+		};
+		const hasEnvVars = Object.keys(moduleEnvironmentVariables).length > 0;
+		const shouldInjectBindings =
+			shouldInjectDB ||
+			hasQueueBindings ||
+			hasCacheBindings ||
+			hasStateBindings ||
+			hasFsBindings ||
+			hasWorkflowBindings ||
+			hasTimerBindings ||
+			hasSandboxBindings ||
+			hasServiceBindings ||
+			hasAI ||
+			hasAuthBinding ||
+			hasEmailBinding ||
+			hasEnvVars;
+
+		// Always inject worker-console and context-runtime for every worker,
+		// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
+		modules["__ploy_runtime/worker-console.js"] = {
+			js: buildWorkerConsoleCode(
+				deployment.logLevel,
+				deployment.maxLogLineChars,
+			),
+		};
+		modules["__ploy_runtime/context-runtime.js"] = {
+			js: PLOY_CONTEXT_RUNTIME_CODE,
+		};
+
+		if (shouldInjectBindings) {
+			// Add runtime modules as needed (worker-console and context-runtime always injected above)
+			if (shouldInjectDB) {
+				modules["__ploy_runtime/db-runtime.js"] = {
+					js: DB_RUNTIME_CODE_PRODUCTION,
+				};
+			}
+			if (hasQueueBindings) {
+				modules["__ploy_runtime/queue-runtime.js"] = {
+					js: QUEUE_RUNTIME_CODE,
+				};
+			}
+			if (hasCacheBindings || hasStateBindings) {
+				modules["__ploy_runtime/broker-retry.js"] = {
+					js: BROKER_RETRY_CODE,
+				};
+			}
+			if (hasCacheBindings) {
+				modules["__ploy_runtime/cache-runtime.js"] = {
+					js: CACHE_RUNTIME_CODE,
+				};
+			}
+			if (hasStateBindings) {
+				modules["__ploy_runtime/state-runtime.js"] = {
+					js: STATE_RUNTIME_CODE,
+				};
+			}
+			if (hasFsBindings) {
+				modules["__ploy_runtime/fs-runtime.js"] = {
+					js: FS_RUNTIME_CODE,
+				};
+			}
+			if (hasWorkflowBindings) {
+				modules["__ploy_runtime/workflow-runtime.js"] = {
+					js: WORKFLOW_RUNTIME_CODE,
+				};
+			}
+			if (hasTimerBindings) {
+				modules["__ploy_runtime/timer-runtime.js"] = {
+					js: TIMER_RUNTIME_CODE,
+				};
+			}
+			if (aiCredential) {
+				modules["__ploy_runtime/ai-runtime.js"] = {
+					js: AI_RUNTIME_CODE,
+				};
+				modules["__ploy_runtime/ai-credential.js"] = {
+					js: aiCredentialRuntimeCode(aiCredential),
+				};
+			}
+			if (hasSandboxBindings) {
+				modules["__ploy_runtime/sandbox-runtime.js"] = {
+					js: SANDBOX_RUNTIME_CODE,
+				};
+			}
+			if (hasServiceBindings) {
+				modules["__ploy_runtime/service-runtime.js"] = {
+					js: SERVICE_RUNTIME_CODE,
+				};
+			}
+			if (hasAuthBinding) {
+				modules["__ploy_runtime/auth-runtime.js"] = {
+					js: AUTH_RUNTIME_CODE,
+				};
+			}
+			if (hasEmailBinding) {
+				modules["__ploy_runtime/email-runtime.js"] = {
+					js: EMAIL_RUNTIME_CODE,
+				};
+			}
+			if (hasEnvVars) {
+				// Generate env-inject module that sets process.env before user code.
+				// This is a separate module so ESM import ordering guarantees
+				// it runs before the user worker module is evaluated.
+				const envInjectCode = `if (typeof process !== "undefined" && process.env) {\n${Object.entries(
+					moduleEnvironmentVariables,
+				)
+					.map(
+						([key, value]) =>
+							`\tprocess.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
+					)
+					.join("\n")}\n}`;
+				modules["__ploy_runtime/env-inject.js"] = {
+					js: envInjectCode,
+				};
+			}
+		}
+
+		// Always create wrapper (even without bindings) so worker-console is applied to all workers
+		const wrapperCode = generateWrapperCode({
+			workerKey,
+			projectId,
+			deploymentId,
+			organizationId: deployment.organizationId,
+			hasAI,
+			databaseBindings: shouldInjectDB ? databaseBindings : [],
+			queueBindings,
+			cacheBindings,
+			stateBindings,
+			fsBindings,
+			fsStringBody: deployment.fsStringBody === true,
+			workflowBindings,
+			timerBindings,
+			sandboxBindings,
+			serviceBindings,
+			unavailableServiceBindings,
+			authBinding: deployment.authBinding,
+			emailBinding: deployment.emailBinding,
+			handlersKey,
+			assetsBinding: dynamicBuildManifest?.assets?.binding,
+			environmentVariables: moduleEnvironmentVariables,
+			publicProtocol: resolvePublicProtocol(env),
+		});
+		modules["__ploy_wrapper.js"] = { js: wrapperCode };
+
+		const scopes = runtimeServiceScopes({
+			organizationId: deployment.organizationId,
+			projectId,
+			deploymentId,
+			databaseIds: databaseBindings.map((b) => b.databaseId),
+			brokerResources: [
+				...queueBindings.map((b) => ({
+					type: "queue" as const,
+					id: b.queueId,
+					name: b.queueName,
+				})),
+				...cacheBindings.map((b) => ({
+					type: "cache" as const,
+					id: b.cacheId,
+					name: b.cacheName,
+				})),
+				...stateBindings.map((b) => ({
+					type: "state" as const,
+					id: b.stateId,
+					name: b.stateName,
+				})),
+				...workflowBindings.map((b) => ({
+					type: "workflow" as const,
+					id: b.workflowId,
+					name: b.workflowName,
+				})),
+				...timerBindings.map((b) => ({
+					type: "timer" as const,
+					id: b.timerId,
+					name: b.timerName,
+				})),
+			],
+			hasAuthBinding,
+			hasEmailBinding,
+			hasAssetsBinding: !!dynamicBuildManifest?.assets?.binding,
+			hasSandboxBindings,
+			fileStorages: fsBindings.map((b) => ({
+				fsId: b.fsId,
+				fsName: b.fsName,
+				maxObjectSize: resolveFsMaxObjectSize(
+					b.maxObjectSize,
+					env.FS_MAX_OBJECT_SIZE ? Number(env.FS_MAX_OBJECT_SIZE) : undefined,
+				),
+			})),
+		});
+		const scopedService = (props: ScopedServiceProps) =>
+			ctx.exports.PloyScopedService({ props });
+
+		return {
+			compatibilityDate: "2025-09-15",
+			// The build side (wrangler's @cloudflare/unenv-preset) keys off the
+			// project's own compatibility date and leaves every node module it
+			// considers runtime-provided as a bare import in the bundle. Since
+			// the date here is pinned, each of those modules must be enabled
+			// explicitly or workers built with a newer project date fail to
+			// start with `No such module "node:x"`. Keep this list in sync
+			// with the preset's date-gated native modules (see its
+			// get*Overrides functions).
+			compatibilityFlags: [
+				// The wrapper and customer code share this isolate. Without
+				// this flag `import { env } from "cloudflare:workers"` hands
+				// customer code the wrapper's private platform bindings.
+				"disallow_importable_env",
+				"nodejs_compat",
+				"nodejs_als",
+				"enable_nodejs_http_modules",
+				"enable_nodejs_http_server_modules",
+				"enable_nodejs_http2_module",
+				"enable_nodejs_fs_module",
+				"enable_nodejs_os_module",
+				"enable_nodejs_vm_module",
+				"enable_nodejs_process_v2",
+				"enable_nodejs_tty_module",
+				"enable_nodejs_punycode_module",
+				"enable_nodejs_console_module",
+				"enable_nodejs_cluster_module",
+				"enable_nodejs_domain_module",
+				"enable_nodejs_wasi_module",
+				"enable_nodejs_trace_events_module",
+				"enable_nodejs_inspector_module",
+				"enable_nodejs_sqlite_module",
+				"enable_nodejs_dgram_module",
+				"enable_nodejs_stream_wrap_module",
+				"enable_nodejs_repl_module",
+				"enable_nodejs_v8_module",
+				"enable_nodejs_child_process_module",
+				"enable_nodejs_worker_threads_module",
+				"enable_nodejs_readline_module",
+				"enable_nodejs_perf_hooks_module",
+				"experimental",
+			],
+
+			allowExperimental: true,
+			mainModule: "__ploy_wrapper.js",
+
+			...workerStartupLimits(env.WORKER_STARTUP_CPU_LIMIT_MS),
+
+			modules,
+
+			env: {
+				// Platform services reach the isolate only through loopback
+				// entrypoints pinned to this deployment's own resources.
+				...(scopes.db ? { __ployDb: scopedService(scopes.db) } : {}),
+				...(scopes.broker
+					? { __ployBroker: scopedService(scopes.broker) }
+					: {}),
+				...(scopes.fs ? { __ployFs: scopedService(scopes.fs) } : {}),
+				...(scopes.internal
+					? { __ployInternal: scopedService(scopes.internal) }
+					: {}),
+				...(scopes.primary
+					? { __ployPrimary: scopedService(scopes.primary) }
+					: {}),
+				// Inject AI bindings only if ai: true in ploy.yaml
+				...(hasAI
+					? {
+							__ployAi: env.ai,
+							__ployAiToken: ctx.exports.PloyAiTokenService({
+								props: { aiTokenScope: { projectId, deploymentId } },
+							}),
+						}
+					: {}),
+				// The loopback signs the deployment's scope into every sandbox
+				// call, so the control plane trusts it instead of the body.
+				...(scopes.sandbox
+					? { __ploySandbox: scopedService(scopes.sandbox) }
+					: {}),
+				// One private fetcher per service binding, each pinned by its
+				// props to the deployment that binding targets.
+				...Object.fromEntries(
+					serviceBindings.map((b) => [
+						`__ployService_${b.bindingName}`,
+						ctx.exports.PloyDeploymentService({
+							props: {
+								bindingName: b.bindingName,
+								targetProjectId: b.targetProjectId,
+								targetDeploymentId: b.targetDeploymentId,
+								targetHost: b.targetHost,
+								callerProjectId: projectId,
+								callerDeploymentId: deploymentId,
+								callerOrganizationId: deployment.organizationId,
+							},
+						}),
+					]),
+				),
+				// Environment variables are injected under env.vars. Always
+				// bound, even when empty: the generated types declare `vars`
+				// unconditionally, since a variable can reach the worker
+				// without being declared in ploy.yaml.
+				vars: environmentVariables ?? {},
+			},
+
+			// Outbound worker handles AI routing and internet access
+			globalOutbound: env.outbound,
+
+			tails: options.tail ? [env.tail] : [],
+		};
+	});
+}
+
+/**
+ * Builds a deployment's worker the way serving would and runs its startup,
+ * through the wrapper's preflight entrypoint, which answers by itself: no
+ * customer handler runs. The worker is loaded under no loader id, so the
+ * cache that serves traffic never holds it, and without a tail, so the load is
+ * not reported as one of the deployment's requests.
+ */
+async function startDeploymentWorker(
+	env: Env,
+	ctx: HandlerContext,
+	deployment: LoadableDeployment,
+): Promise<void> {
+	if (!getS3Config(env)) {
+		throw createServiceUnavailableError("storage");
+	}
+	// Read directly rather than through the serving cache: a failed read here
+	// must not be cached as a deployment without a manifest.
+	const manifest = await loadBuildManifest(
+		`sites/${deployment.projectId}/${deployment.deploymentId}/`,
+		env,
+	);
+	const worker = loadDeploymentWorker(env, ctx, deployment, manifest, {
+		loaderId: null,
+		tail: false,
+	});
+	const response = await worker
+		.getEntrypoint(PREFLIGHT_ENTRYPOINT)
+		.fetch(new Request("http://preflight/"));
+	await response.body?.cancel();
+}
+
+/**
+ * The reason a deployment failed its preflight, as its build log shows it.
+ */
+function preflightFailureMessage(env: Env, error: unknown): string {
+	if (isCpuLimitExceededError(error)) {
+		const startup = workerStartupLimits(env.WORKER_STARTUP_CPU_LIMIT_MS);
+		return cpuLimitExceededLogMessage(error, "request", {
+			startup: "limits" in startup ? startup.limits.startupCpuMs : undefined,
+		});
+	}
+	return error instanceof Error ? error.message : String(error);
+}
+
+// noinspection JSUnusedGlobalSymbols
+// Served on the handler's own preflight socket (workerd.capnp), which only the
+// builder can reach. No customer worker holds a binding to it.
+export const PloyPreflightService = {
+	async fetch(
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> {
+		return await handlePreflightRequest(request, {
+			resolve: (target) => resolvePreflightDeployment(env.internal, target),
+			start: (deployment) => startDeploymentWorker(env, ctx, deployment),
+			isUnavailable: isServiceUnavailableError,
+			describe: (error) => preflightFailureMessage(env, error),
+		});
+	},
+};
 
 /**
  * `RESPONSE_COMPRESSION=edge` leaves compression to the edge proxy, which
@@ -1301,7 +1784,7 @@ interface Fetcher {
 
 interface Env extends DiagnosticEnv {
 	loader: {
-		get: (id: string, factory: () => Promise<WorkerConfig>) => Worker;
+		get: (id: string | null, factory: () => Promise<WorkerConfig>) => Worker;
 	};
 	internal: Fetcher;
 	ai: Fetcher;
@@ -1591,6 +2074,11 @@ async function fetchAssetFromS3(
 	s3Client: Pick<S3mini, "getObjectResponse">,
 	assetPath: string,
 ): Promise<AssetResponse | null> {
+	// Request paths are percent-decoded, so `%2F..%2F` can smuggle dot
+	// segments past URL normalization into the key.
+	if (hasDotSegment(assetPath)) {
+		return null;
+	}
 	try {
 		const response = await s3Client.getObjectResponse(assetPath);
 		if (!response) {
@@ -1745,7 +2233,8 @@ export async function tryServeDynamicAsset(
 	}
 	// Fetch-cache keys are extensionless exact objects, never HTML/SPA fallbacks.
 	if (isPrivateNextJsCachePath(pathname)) {
-		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${pathname}`);
+		const assetKey = assetObjectKey(fsDir, pathname);
+		const asset = assetKey ? await fetchAssetFromS3(s3Client, assetKey) : null;
 		return asset ? buildAssetResponse(asset, pathname, 200, request) : null;
 	}
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
@@ -2151,6 +2640,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		const queueMessageId = request.headers.get("X-Ploy-Queue-Message");
 		const queueName = request.headers.get("X-Ploy-Queue-Name");
 		if (queueMessageId && queueName && ${handlerSource}.message) {
+			const __ployQueueMessageFailureBody = ${queueMessageFailureBody.toString()};
 			try {
 				const body = await request.json();
 				const event = {
@@ -2160,7 +2650,14 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				await ${handlerSource}.message(event, userEnv, ctx);
+				const __ployQueueResult = await ${handlerSource}.message(event, userEnv, ctx);
+				const __ployQueueFailure = __ployQueueMessageFailureBody(__ployQueueResult, false);
+				if (__ployQueueFailure) {
+					return new Response(JSON.stringify(__ployQueueFailure), {
+						status: 500,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2168,7 +2665,8 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				if (isServiceUnavailableError(error)) {
 					return createServiceUnavailableResponse(error, request);
 				}
-				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
+				const __ployQueueFailure = __ployQueueMessageFailureBody(error, true);
+				return new Response(JSON.stringify(__ployQueueFailure || { success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2374,6 +2872,15 @@ function extractPloyTraceId(request) {
 	}
 	return crypto.randomUUID().replaceAll("-", "");
 }
+
+// Invoked only by the build preflight. Loading the worker evaluates every
+// module above, including the customer's; this answers without running any of
+// the customer's handlers.
+export const ${PREFLIGHT_ENTRYPOINT} = {
+	async fetch() {
+		return new Response(null, { status: 204 });
+	}
+};
 
 function ensureTraceRequest(request) {
 	if (request.headers.get("X-Trace-Id") || request.headers.get("x-trace-id")) {
@@ -2834,6 +3341,20 @@ const handler = {
 				});
 			}
 
+			// An ASSETS binding fetch names its host itself, so it may only reach
+			// its own project's deployments; otherwise it would read another
+			// tenant's protected deployment as a trusted internal request.
+			if (
+				trustedInternal &&
+				event.headers.has("X-Ploy-Asset-Fetch") &&
+				event.headers.get("X-Ploy-Asset-Project") !== deployment.projectId
+			) {
+				return new Response("Deployment not found", {
+					status: 404,
+					headers: { "Cache-Control": "no-store" },
+				});
+			}
+
 			const signedFile = await handleAppSignedFileRequest(
 				event,
 				env,
@@ -2913,8 +3434,7 @@ const handler = {
 				return usageLimitedResponse();
 			}
 
-			const { projectId, deploymentId, projectKind, environmentVariables, ai } =
-				deployment;
+			const { projectId, deploymentId, projectKind } = deployment;
 
 			if (!deploymentId || !projectKind) {
 				return new Response("Deployment not found", {
@@ -2948,7 +3468,6 @@ const handler = {
 			console.info({ __ployRequestScope: { requestId, deploymentId } });
 			phase = "assets";
 			timer?.enter("assets");
-			const id = userWorkerId(projectId, deploymentId);
 			const fsDir = `sites/${projectId}/${deploymentId}/`;
 
 			const publicOrigin = `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`;
@@ -3049,39 +3568,7 @@ const handler = {
 				const currentRegion = env.REGION ?? "us-central1";
 				const dbPrimaryRegion = env.DB_PRIMARY_REGION ?? "us-central1";
 
-				// Check if this deployment uses bindings
-				const databaseBindings = deployment.databaseBindings ?? [];
-				const queueBindings = deployment.queueBindings ?? [];
-				const cacheBindings = deployment.cacheBindings ?? [];
-				const stateBindings = deployment.stateBindings ?? [];
-				const fsBindings = deployment.fsBindings ?? [];
-				const workflowBindings = deployment.workflowBindings ?? [];
-				const timerBindings = deployment.timerBindings ?? [];
-				const sandboxBindings = deployment.sandboxBindings ?? [];
-				const serviceBindings = deployment.serviceBindings ?? [];
-				const unavailableServiceBindings =
-					deployment.unavailableServiceBindings ?? [];
-				const hasDBBindings = databaseBindings.length > 0;
-				const hasQueueBindings = queueBindings.length > 0;
-				const hasCacheBindings = cacheBindings.length > 0;
-				const hasStateBindings = stateBindings.length > 0;
-				const hasFsBindings = fsBindings.length > 0;
-				const hasWorkflowBindings = workflowBindings.length > 0;
-				const hasTimerBindings = timerBindings.length > 0;
-				const hasSandboxBindings = sandboxBindings.length > 0;
-				const hasServiceBindings =
-					serviceBindings.length > 0 || unavailableServiceBindings.length > 0;
-				const hasAI = ai === true;
-				const _hasAnyBindings =
-					hasDBBindings ||
-					hasQueueBindings ||
-					hasCacheBindings ||
-					hasStateBindings ||
-					hasFsBindings ||
-					hasWorkflowBindings ||
-					hasTimerBindings ||
-					hasSandboxBindings ||
-					hasServiceBindings;
+				const hasDBBindings = (deployment.databaseBindings ?? []).length > 0;
 
 				// Forward to primary region if deployment uses databases and we're not in primary region
 				if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
@@ -3242,23 +3729,8 @@ const handler = {
 					}
 				}
 
-				// A worker the loader has cached keeps the service-binding targets it
-				// was loaded with, so those targets are part of its identity: a new
-				// deployment of a bound project loads a fresh copy of this worker
-				// instead of invoking the retired deployment.
-				const serviceTargets = [
-					...serviceBindings.map(
-						(b) => `${b.bindingName}:${b.targetDeploymentId}`,
-					),
-					...unavailableServiceBindings.map((name) => `${name}:none`),
-				].join(",");
-				const loaderId = [
-					id,
-					`bindings:${workerBindingIdentity(deployment)}`,
-					serviceTargets ? `sv:${serviceTargets}` : null,
-				]
-					.filter((part) => part !== null)
-					.join("-");
+				const loadable = { ...deployment, deploymentId };
+				const loaderId = deploymentLoaderId(loadable);
 				if (
 					parseTenantCpuShareLimit(env.TENANT_CPU_SHARE_LIMIT) !== undefined &&
 					invocationKind(event) === "request"
@@ -3272,345 +3744,13 @@ const handler = {
 					}
 				}
 				phase = "load";
-				const worker = env.loader.get(loaderId, async () => {
-					const { modules, hasHandlers, entrypointKey } = await timeWorkerLoad(
-						timer,
-						() => loadModulesFromFiles(fsDir, env, dynamicBuildManifest),
-					)();
-
-					const workerKey = entrypointKey;
-
-					if (!workerKey) {
-						throw new Error("Bundled worker entrypoint not found in modules");
-					}
-
-					// Find handlers.js key if present (for Next.js queue/workflow handlers)
-					const handlersKey = hasHandlers
-						? Object.keys(modules).find((key) => key.endsWith("handlers.js"))
-						: undefined;
-
-					// Only inject runtimes if in primary region (for DB) or we have any bindings
-					const shouldInjectDB =
-						currentRegion === dbPrimaryRegion && hasDBBindings;
-					const hasAuthBinding = !!deployment.authBinding;
-					// Receive-only projects need the runtime too: forward() and
-					// reply() go through the same scoped endpoint.
-					const hasEmailBinding = !!deployment.emailBinding;
-					const aiCredential = hasAI
-						? await aiScopeCredential({ projectId, deploymentId })
-						: undefined;
-					const moduleEnvironmentVariables = {
-						...(environmentVariables ?? {}),
-						...(hasAI
-							? {
-									PLOY_AI_URL: "http://ai/v1",
-									PLOY_AI_TOKEN: aiCredential!.token,
-								}
-							: {}),
-					};
-					const hasEnvVars = Object.keys(moduleEnvironmentVariables).length > 0;
-					const shouldInjectBindings =
-						shouldInjectDB ||
-						hasQueueBindings ||
-						hasCacheBindings ||
-						hasStateBindings ||
-						hasFsBindings ||
-						hasWorkflowBindings ||
-						hasTimerBindings ||
-						hasSandboxBindings ||
-						hasServiceBindings ||
-						hasAI ||
-						hasAuthBinding ||
-						hasEmailBinding ||
-						hasEnvVars;
-
-					// Always inject worker-console and context-runtime for every worker,
-					// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
-					modules["__ploy_runtime/worker-console.js"] = {
-						js: buildWorkerConsoleCode(
-							deployment.logLevel,
-							deployment.maxLogLineChars,
-						),
-					};
-					modules["__ploy_runtime/context-runtime.js"] = {
-						js: PLOY_CONTEXT_RUNTIME_CODE,
-					};
-
-					if (shouldInjectBindings) {
-						// Add runtime modules as needed (worker-console and context-runtime always injected above)
-						if (shouldInjectDB) {
-							modules["__ploy_runtime/db-runtime.js"] = {
-								js: DB_RUNTIME_CODE_PRODUCTION,
-							};
-						}
-						if (hasQueueBindings) {
-							modules["__ploy_runtime/queue-runtime.js"] = {
-								js: QUEUE_RUNTIME_CODE,
-							};
-						}
-						if (hasCacheBindings || hasStateBindings) {
-							modules["__ploy_runtime/broker-retry.js"] = {
-								js: BROKER_RETRY_CODE,
-							};
-						}
-						if (hasCacheBindings) {
-							modules["__ploy_runtime/cache-runtime.js"] = {
-								js: CACHE_RUNTIME_CODE,
-							};
-						}
-						if (hasStateBindings) {
-							modules["__ploy_runtime/state-runtime.js"] = {
-								js: STATE_RUNTIME_CODE,
-							};
-						}
-						if (hasFsBindings) {
-							modules["__ploy_runtime/fs-runtime.js"] = {
-								js: FS_RUNTIME_CODE,
-							};
-						}
-						if (hasWorkflowBindings) {
-							modules["__ploy_runtime/workflow-runtime.js"] = {
-								js: WORKFLOW_RUNTIME_CODE,
-							};
-						}
-						if (hasTimerBindings) {
-							modules["__ploy_runtime/timer-runtime.js"] = {
-								js: TIMER_RUNTIME_CODE,
-							};
-						}
-						if (aiCredential) {
-							modules["__ploy_runtime/ai-runtime.js"] = {
-								js: AI_RUNTIME_CODE,
-							};
-							modules["__ploy_runtime/ai-credential.js"] = {
-								js: aiCredentialRuntimeCode(aiCredential),
-							};
-						}
-						if (hasSandboxBindings) {
-							modules["__ploy_runtime/sandbox-runtime.js"] = {
-								js: SANDBOX_RUNTIME_CODE,
-							};
-						}
-						if (hasServiceBindings) {
-							modules["__ploy_runtime/service-runtime.js"] = {
-								js: SERVICE_RUNTIME_CODE,
-							};
-						}
-						if (hasAuthBinding) {
-							modules["__ploy_runtime/auth-runtime.js"] = {
-								js: AUTH_RUNTIME_CODE,
-							};
-						}
-						if (hasEmailBinding) {
-							modules["__ploy_runtime/email-runtime.js"] = {
-								js: EMAIL_RUNTIME_CODE,
-							};
-						}
-						if (hasEnvVars) {
-							// Generate env-inject module that sets process.env before user code.
-							// This is a separate module so ESM import ordering guarantees
-							// it runs before the user worker module is evaluated.
-							const envInjectCode = `if (typeof process !== "undefined" && process.env) {\n${Object.entries(
-								moduleEnvironmentVariables,
-							)
-								.map(
-									([key, value]) =>
-										`\tprocess.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
-								)
-								.join("\n")}\n}`;
-							modules["__ploy_runtime/env-inject.js"] = {
-								js: envInjectCode,
-							};
-						}
-					}
-
-					// Always create wrapper (even without bindings) so worker-console is applied to all workers
-					const wrapperCode = generateWrapperCode({
-						workerKey,
-						projectId,
-						deploymentId,
-						organizationId: deployment.organizationId,
-						hasAI,
-						databaseBindings: shouldInjectDB ? databaseBindings : [],
-						queueBindings,
-						cacheBindings,
-						stateBindings,
-						fsBindings,
-						fsStringBody: deployment.fsStringBody === true,
-						workflowBindings,
-						timerBindings,
-						sandboxBindings,
-						serviceBindings,
-						unavailableServiceBindings,
-						authBinding: deployment.authBinding,
-						emailBinding: deployment.emailBinding,
-						handlersKey,
-						assetsBinding: dynamicBuildManifest?.assets?.binding,
-						environmentVariables: moduleEnvironmentVariables,
-						publicProtocol: resolvePublicProtocol(env),
-					});
-					modules["__ploy_wrapper.js"] = { js: wrapperCode };
-
-					const scopes = runtimeServiceScopes({
-						organizationId: deployment.organizationId,
-						projectId,
-						deploymentId,
-						databaseIds: databaseBindings.map((b) => b.databaseId),
-						brokerResources: [
-							...queueBindings.map((b) => ({
-								type: "queue" as const,
-								id: b.queueId,
-								name: b.queueName,
-							})),
-							...cacheBindings.map((b) => ({
-								type: "cache" as const,
-								id: b.cacheId,
-								name: b.cacheName,
-							})),
-							...stateBindings.map((b) => ({
-								type: "state" as const,
-								id: b.stateId,
-								name: b.stateName,
-							})),
-							...workflowBindings.map((b) => ({
-								type: "workflow" as const,
-								id: b.workflowId,
-								name: b.workflowName,
-							})),
-							...timerBindings.map((b) => ({
-								type: "timer" as const,
-								id: b.timerId,
-								name: b.timerName,
-							})),
-						],
-						hasAuthBinding,
-						hasEmailBinding,
-						hasAssetsBinding: !!dynamicBuildManifest?.assets?.binding,
-						hasSandboxBindings,
-						fileStorages: fsBindings.map((b) => ({
-							fsId: b.fsId,
-							fsName: b.fsName,
-							maxObjectSize: resolveFsMaxObjectSize(
-								b.maxObjectSize,
-								env.FS_MAX_OBJECT_SIZE
-									? Number(env.FS_MAX_OBJECT_SIZE)
-									: undefined,
-							),
-						})),
-					});
-					const scopedService = (props: ScopedServiceProps) =>
-						ctx.exports.PloyScopedService({ props });
-
-					return {
-						compatibilityDate: "2025-09-15",
-						// The build side (wrangler's @cloudflare/unenv-preset) keys off the
-						// project's own compatibility date and leaves every node module it
-						// considers runtime-provided as a bare import in the bundle. Since
-						// the date here is pinned, each of those modules must be enabled
-						// explicitly or workers built with a newer project date fail to
-						// start with `No such module "node:x"`. Keep this list in sync
-						// with the preset's date-gated native modules (see its
-						// get*Overrides functions).
-						compatibilityFlags: [
-							// The wrapper and customer code share this isolate. Without
-							// this flag `import { env } from "cloudflare:workers"` hands
-							// customer code the wrapper's private platform bindings.
-							"disallow_importable_env",
-							"nodejs_compat",
-							"nodejs_als",
-							"enable_nodejs_http_modules",
-							"enable_nodejs_http_server_modules",
-							"enable_nodejs_http2_module",
-							"enable_nodejs_fs_module",
-							"enable_nodejs_os_module",
-							"enable_nodejs_vm_module",
-							"enable_nodejs_process_v2",
-							"enable_nodejs_tty_module",
-							"enable_nodejs_punycode_module",
-							"enable_nodejs_console_module",
-							"enable_nodejs_cluster_module",
-							"enable_nodejs_domain_module",
-							"enable_nodejs_wasi_module",
-							"enable_nodejs_trace_events_module",
-							"enable_nodejs_inspector_module",
-							"enable_nodejs_sqlite_module",
-							"enable_nodejs_dgram_module",
-							"enable_nodejs_stream_wrap_module",
-							"enable_nodejs_repl_module",
-							"enable_nodejs_v8_module",
-							"enable_nodejs_child_process_module",
-							"enable_nodejs_worker_threads_module",
-							"enable_nodejs_readline_module",
-							"enable_nodejs_perf_hooks_module",
-							"experimental",
-						],
-
-						allowExperimental: true,
-						mainModule: "__ploy_wrapper.js",
-
-						...workerStartupLimits(env.WORKER_STARTUP_CPU_LIMIT_MS),
-
-						modules,
-
-						env: {
-							// Platform services reach the isolate only through loopback
-							// entrypoints pinned to this deployment's own resources.
-							...(scopes.db ? { __ployDb: scopedService(scopes.db) } : {}),
-							...(scopes.broker
-								? { __ployBroker: scopedService(scopes.broker) }
-								: {}),
-							...(scopes.fs ? { __ployFs: scopedService(scopes.fs) } : {}),
-							...(scopes.internal
-								? { __ployInternal: scopedService(scopes.internal) }
-								: {}),
-							...(scopes.primary
-								? { __ployPrimary: scopedService(scopes.primary) }
-								: {}),
-							// Inject AI bindings only if ai: true in ploy.yaml
-							...(hasAI
-								? {
-										__ployAi: env.ai,
-										__ployAiToken: ctx.exports.PloyAiTokenService({
-											props: { aiTokenScope: { projectId, deploymentId } },
-										}),
-									}
-								: {}),
-							// The loopback signs the deployment's scope into every sandbox
-							// call, so the control plane trusts it instead of the body.
-							...(scopes.sandbox
-								? { __ploySandbox: scopedService(scopes.sandbox) }
-								: {}),
-							// One private fetcher per service binding, each pinned by its
-							// props to the deployment that binding targets.
-							...Object.fromEntries(
-								serviceBindings.map((b) => [
-									`__ployService_${b.bindingName}`,
-									ctx.exports.PloyDeploymentService({
-										props: {
-											bindingName: b.bindingName,
-											targetProjectId: b.targetProjectId,
-											targetDeploymentId: b.targetDeploymentId,
-											targetHost: b.targetHost,
-											callerProjectId: projectId,
-											callerDeploymentId: deploymentId,
-											callerOrganizationId: deployment.organizationId,
-										},
-									}),
-								]),
-							),
-							// Environment variables are injected under env.vars. Always
-							// bound, even when empty: the generated types declare `vars`
-							// unconditionally, since a variable can reach the worker
-							// without being declared in ploy.yaml.
-							vars: environmentVariables ?? {},
-						},
-
-						// Outbound worker handles AI routing and internet access
-						globalOutbound: env.outbound,
-
-						tails: [env.tail],
-					};
-				});
+				const worker = loadDeploymentWorker(
+					env,
+					ctx,
+					loadable,
+					dynamicBuildManifest,
+					{ loaderId, timer, tail: true },
+				);
 
 				phase = "invoke";
 				timer?.enter("invoke");
@@ -3793,24 +3933,6 @@ const platformDependencyFailure: ResponseAttribution = {
 export function aiRuntimeCode(): string {
 	return AI_RUNTIME_CODE;
 }
-export function isPrivateNextJsCachePath(pathname: string): boolean {
-	try {
-		const parts: string[] = [];
-		for (const part of decodeURIComponent(pathname).split("/")) {
-			if (part === "..") {
-				parts.pop();
-			} else if (part && part !== ".") {
-				parts.push(part);
-			}
-		}
-		const path = parts.join("/");
-		return (
-			path === "cdn-cgi/_next_cache" || path.startsWith("cdn-cgi/_next_cache/")
-		);
-	} catch {
-		return false;
-	}
-}
 
 /**
  * Runtime module holding an AI-enabled worker's AI token. The worker is loaded
@@ -3935,7 +4057,10 @@ async function serveStoredAsset(
 	if (index && !index.has(filePath)) {
 		return null;
 	}
-	const assetPath = `${fsDir}assets${filePath}`;
+	const assetPath = assetObjectKey(fsDir, filePath);
+	if (!assetPath) {
+		return null;
+	}
 	const etag = await assetEntityTag(assetPath);
 	const notModified =
 		status === 200 &&

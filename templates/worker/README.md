@@ -16,6 +16,14 @@ Generate Ploy types:
 pnpm types
 ```
 
+Run the development server:
+
+```bash
+pnpm dev
+```
+
+Open [http://localhost:8787](http://localhost:8787) in your browser.
+
 ## Project Structure
 
 ```
@@ -26,8 +34,9 @@ ploy.yaml       # Ploy configuration
 
 ## Scripts
 
-- `pnpm types` - Generate Ploy types
-- `pnpm build` - Type check the project
+- `pnpm dev` - Start the development server
+- `pnpm types` - Generate Ploy types into `env.d.ts`
+- `pnpm build` - Build the worker
 
 ## Learn More
 

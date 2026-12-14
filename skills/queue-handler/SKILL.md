@@ -89,7 +89,7 @@ export default {
     if (url.pathname === "/send-delayed") {
       const { messageId } = await env.TASKS.send(
         { type: "reminder", data: { userId: "456" }, timestamp: Date.now() },
-        { delaySeconds: 60 } // Process after 60 seconds
+        { delaySeconds: 60 }, // Process after 60 seconds
       );
       return Response.json({ success: true, messageId, delay: 60 });
     }
@@ -99,7 +99,10 @@ export default {
       const { messageIds } = await env.TASKS.sendBatch([
         { payload: { type: "task-1", data: {}, timestamp: Date.now() } },
         { payload: { type: "task-2", data: {}, timestamp: Date.now() } },
-        { payload: { type: "task-3", data: {}, timestamp: Date.now() }, delaySeconds: 30 },
+        {
+          payload: { type: "task-3", data: {}, timestamp: Date.now() },
+          delaySeconds: 30,
+        },
       ]);
       return Response.json({ success: true, messageIds });
     }
@@ -197,11 +200,11 @@ const { messageIds } = await env.TASKS.sendBatch([
 
 ```typescript
 interface QueueMessageEvent<T = unknown> {
-  id: string;           // Unique message ID
-  queueName: string;    // Name of the queue
-  payload: T;           // Message payload
-  attempt: number;      // Retry attempt number (starts at 1)
-  timestamp: Date;      // When message was sent
+  id: string; // Unique message ID
+  queueName: string; // Name of the queue
+  payload: T; // Message payload
+  attempt: number; // Retry attempt number (starts at 1)
+  timestamp: Date; // When message was sent
 }
 ```
 
@@ -242,23 +245,24 @@ async message(event: QueueMessageEvent<QueueMessage<unknown>>) {
 
 ### Retry Logic
 
+A thrown error retries the message with the queue's backoff (1 s, 2 s, 4 s… up
+to 60 s) and dead-letters it after the queue's Max attempts (3), raising an
+error alert. Return a `QueueMessageResult` to choose the outcome instead:
+
 ```typescript
-async message(event: QueueMessageEvent) {
-  const MAX_RETRIES = 3;
+import type { QueueMessageEvent, QueueMessageResult } from "@meetploy/types";
 
-  if (event.attempt > MAX_RETRIES) {
-    console.error(`Max retries exceeded for message ${event.id}`);
-    // Send to dead letter queue or log
-    await sendToDeadLetter(event);
-    return; // Don't throw, message is discarded
+async message(event: QueueMessageEvent): Promise<QueueMessageResult | void> {
+  if (!isValid(event.payload)) {
+    // Dead-letter now with this reason as the last error; raises an error alert
+    return { action: "deadLetter", reason: "Invalid payload" };
   }
-
-  try {
-    await processMessage(event.payload);
-  } catch (error) {
-    console.error(`Attempt ${event.attempt} failed:`, error);
-    throw error; // Will be retried
+  if (!(await isUpstreamReady())) {
+    // Redeliver after 30 s instead of the backoff (max 12 h). Still counts as
+    // an attempt, so the last attempt dead-letters the message.
+    return { action: "retry", delayMs: 30_000, reason: "Upstream not ready" };
   }
+  await processMessage(event.payload); // throws → retried with backoff
 }
 ```
 
@@ -310,10 +314,7 @@ const targetTime = new Date("2024-12-25T00:00:00Z");
 const delaySeconds = Math.floor((targetTime.getTime() - Date.now()) / 1000);
 
 if (delaySeconds > 0) {
-  await env.TASKS.send(
-    { type: "scheduled-task", data: {} },
-    { delaySeconds }
-  );
+  await env.TASKS.send({ type: "scheduled-task", data: {} }, { delaySeconds });
 }
 ```
 
@@ -341,11 +342,11 @@ const worker = ploy<PloyEnv>()
         timestamp: Date.now(),
       });
       return { success: true, messageId };
-    }
+    },
   )
 
   .queue(
-    "TASKS",
+    "tasks", // queue name from ploy.yaml (TASKS: tasks), not the binding
     {
       payload: z.object({
         type: z.string(),
@@ -356,17 +357,19 @@ const worker = ploy<PloyEnv>()
     async (ctx) => {
       console.log("Processing:", ctx.message.payload.type);
 
-      try {
-        await processTask(ctx.message.payload);
-        ctx.ack(); // Acknowledge message
-      } catch (error) {
-        if (ctx.message.attempt < 3) {
-          ctx.retry(5000); // Retry in 5 seconds
-        } else {
-          ctx.deadLetter("Max retries exceeded");
-        }
+      // Throwing retries the message with the queue's backoff and
+      // dead-letters it after the queue's Max attempts.
+      if (!isValid(ctx.message.payload)) {
+        ctx.deadLetter("Invalid payload"); // dead-letter now and alert
+        return;
       }
-    }
+      if (!(await isUpstreamReady())) {
+        ctx.retry(30_000); // redeliver in 30 s (max 12 h), counts as an attempt
+        return;
+      }
+      await processTask(ctx.message.payload);
+      ctx.ack(); // Acknowledge message
+    },
   )
 
   .build();

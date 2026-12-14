@@ -6,6 +6,7 @@ import {
 	EMAIL_RUNTIME_CODE,
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
+	queueMessageFailureBody,
 	runAuthHook,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_RUNTIME_CODE,
@@ -501,19 +502,28 @@ export function generateWorkerWrapperCode(
 
     if (queueName && messageId && userWorker.message) {
       const payload = await request.json();
+      const __ployQueueMessageFailureBody = ${queueMessageFailureBody.toString()};
       try {
-        await userWorker.message({
+        const result = await userWorker.message({
           id: messageId,
           queueName,
           payload,
           attempt,
           timestamp: Date.now()
         }, injectedEnv, ctx);
+        const failure = __ployQueueMessageFailureBody(result, false);
+        if (failure) {
+          return new Response(JSON.stringify(failure), {
+            status: 500,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }
         });
       } catch (error) {
-        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+        const failure = __ployQueueMessageFailureBody(error, true);
+        return new Response(JSON.stringify(failure || { success: false, error: String(error) }), {
           status: 500,
           headers: { "Content-Type": "application/json" }
         });

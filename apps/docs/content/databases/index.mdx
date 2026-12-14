@@ -1,6 +1,7 @@
 ---
 title: Databases
-description: Add SQLite databases to your workers with Ploy.
+seoTitle: SQLite Databases for Serverless Workers
+description: Add a SQLite database binding to your Ploy worker in ploy.yaml, generate types with ploy types, and query it with prepare(), all(), first(), and run().
 icon: Database
 ---
 
@@ -137,6 +138,26 @@ console.log(result.meta.changes); // 1
 console.log(result.meta.last_row_id); // 1
 ```
 
+### RETURNING - Read Back Written Rows
+
+Add a `RETURNING` clause to an `INSERT`, `UPDATE` or `DELETE` to get the rows it
+wrote in `results`, with `meta.changes` still counting the affected rows. ORMs
+rely on this for calls such as Drizzle's `.returning()`.
+
+```typescript
+const { results, meta } = await env.DB.prepare(
+	"INSERT INTO users (name) VALUES (?) RETURNING id, name",
+)
+	.bind("Carol")
+	.all<{ id: number; name: string }>();
+
+console.log(results); // [{ id: 2, name: "Carol" }]
+console.log(meta.changes); // 1
+```
+
+Any statement that produces rows returns them, including `WITH … SELECT`
+queries and statements preceded by a comment.
+
 ### exec() - Run Raw SQL
 
 ```typescript
@@ -173,8 +194,8 @@ const result = await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?")
 result.meta;
 // {
 //   duration: 0.42,     // milliseconds spent executing the statement
-//   rows_read: 0,       // rows the statement read
-//   rows_written: 1,    // rows the statement wrote
+//   rows_read: 1,       // rows the statement scanned
+//   rows_written: 1,    // rows the statement wrote, including index entries
 //   changes: 1,         // rows the statement affected
 //   last_row_id: 1,     // rowid of the last inserted row, 0 if none
 //   changed_db: true    // whether the statement modified the database
@@ -198,7 +219,12 @@ if (meta.changes === 0) {
 ```
 
 `rows_read` and `rows_written` are usage counters that drive billing, so treat
-them as metering data rather than as an affected-row count.
+them as metering data rather than as an affected-row count. `rows_read` counts
+every row the database scans to answer a query, not only the rows it returns: a
+`SELECT` that filters on a column without an index reads the whole table even
+when it matches nothing. `rows_written` also counts each index entry a write
+updates. Query Insights shows the same counters per query, so sort it by rows
+read to find the scans worth an index.
 
 ## Vector search
 

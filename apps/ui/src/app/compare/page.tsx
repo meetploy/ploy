@@ -6,15 +6,18 @@ import Footer from "@/components/landing/footer";
 import { Navbar } from "@/components/landing/navbar";
 import { JsonLd } from "@/components/seo/json-ld";
 import { comparisons } from "@/lib/comparisons";
-import { canonical, SITE_NAME } from "@/lib/seo";
+import { breadcrumbList, canonical, SITE_ENTITY, SITE_NAME } from "@/lib/seo";
 
 import { Tag } from "@meetploy/storybook";
 
 import type { Metadata } from "next";
 
-const title = "Compare Ploy — the open serverless cloud vs the alternatives";
-const description =
-	"Side-by-side comparisons of Ploy against Vercel, Netlify, and Lovable: what is included, what is an add-on, and what you can run on your own infrastructure.";
+const title = "Compare Ploy with Vercel, Netlify, Railway, and more";
+const description = `Side-by-side comparisons of Ploy against ${comparisons
+	.map((comparison) => comparison.competitor)
+	.join(
+		", ",
+	)}: what is included, what is an add-on, and what you can run on your own infrastructure.`;
 
 export const metadata: Metadata = {
 	title: `${title} | ${SITE_NAME}`,
@@ -33,24 +36,7 @@ export default function CompareIndexPage() {
 		<>
 			<JsonLd
 				id="ld-compare-index-breadcrumb"
-				data={{
-					"@context": "https://schema.org",
-					"@type": "BreadcrumbList",
-					itemListElement: [
-						{
-							"@type": "ListItem",
-							position: 1,
-							name: SITE_NAME,
-							item: canonical("/"),
-						},
-						{
-							"@type": "ListItem",
-							position: 2,
-							name: "Compare",
-							item: canonical("/compare"),
-						},
-					],
-				}}
+				data={breadcrumbList([{ name: "Compare", path: "/compare" }])}
 			/>
 			<JsonLd
 				id="ld-compare-index-list"
@@ -79,10 +65,17 @@ export default function CompareIndexPage() {
 						</h1>
 						<p className="text-lg leading-relaxed text-muted-foreground">
 							Honest, feature-by-feature comparisons based on each
-							platform&apos;s public documentation. Ploy is an open-source
-							serverless cloud with databases, queues, cron, durable workflows,
-							sandboxes, auth, and model access included, and you can run all of
-							it yourself.
+							platform&apos;s public pricing and documentation, including what
+							Ploy does not do. {SITE_ENTITY} Databases, queues, cron, durable
+							workflows, sandboxes, auth, and model access are included, and you
+							can run all of it yourself. Looking for a wider list? See the{" "}
+							<Link
+								href="/alternatives"
+								className="underline underline-offset-4"
+							>
+								alternatives pages
+							</Link>
+							.
 						</p>
 					</div>
 				</section>

@@ -5,14 +5,17 @@ import { z } from "zod";
 import {
 	classifyImportCandidates,
 	createDnsRecordSchema,
+	dmarcOwnershipUpdate,
 	dnsRecordNameSchema,
 	dnsRecordTypeInputSchema,
 	dnsRecordTypeSchema,
+	DUPLICATE_DMARC_ERROR,
 	findRecordsMissingInPloy,
 	getDnsRecordConflict,
 	getFlattenCnameError,
 	insertDnsRecords,
 	lookupExternalNameservers,
+	replaceManagedDmarc,
 	requiresExclusiveCname,
 } from "@/lib/dns-records.js";
 import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
@@ -25,7 +28,12 @@ import {
 	tables,
 	type DnsProvider,
 } from "@meetploy/db";
-import { queueDomainSync, dnsRecordContentError } from "@meetploy/dns";
+import {
+	dnsRecordContentError,
+	isDmarcRecord,
+	queueDomainSync,
+} from "@meetploy/dns";
+import { syncZoneDmarc } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { getEdgeCnameTarget } from "@meetploy/shared";
 import {
@@ -54,6 +62,10 @@ const dnsRecordSchema = z.object({
 	projectId: z.string().nullable(),
 	branch: z.string().nullable(),
 	proxied: z.boolean(),
+	emailDomainId: z.string().nullable().openapi({
+		description:
+			"Set when Ploy Email manages the record for an email domain; such records are rewritten by Ploy.",
+	}),
 });
 
 const importCandidateSchema = z.object({
@@ -139,10 +151,16 @@ async function verifyDomainAccess(
 	return domain;
 }
 
-// Reject a record that would break the CNAME rules at its name
+// Reject a record that would break the CNAME rules at its name, or add a
+// second DMARC record there
 async function assertNoRecordConflict(
 	domain: { id: string; dnsProvider: DnsProvider },
-	record: { name: string; type: string; flattenCname: boolean },
+	record: {
+		name: string;
+		type: string;
+		content?: string;
+		flattenCname: boolean;
+	},
 	ignoreRecordId?: string,
 ) {
 	const existingAtName = await db.query.dnsRecord.findMany({
@@ -258,7 +276,7 @@ dnsRecords.openapi(createDnsRecordRoute, async (c) => {
 	}
 
 	assertValidRecordContent({ type, content });
-	await assertNoRecordConflict(domain, { name, type, flattenCname });
+	await assertNoRecordConflict(domain, { name, type, content, flattenCname });
 
 	const [newRecord] = await insertDnsRecords(domain, [
 		{ name, type, content, ttl, priority, flattenCname, proxied },
@@ -350,15 +368,51 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 		);
 	}
 
-	const [updatedRecord] = await db
-		.update(tables.dnsRecord)
-		.set(updateData)
-		.where(eq(tables.dnsRecord.id, recordId))
-		.returning();
+	const next = {
+		type: existingRecord.type,
+		content: updateData.content ?? existingRecord.content,
+	};
+	if (updateData.content !== undefined && isDmarcRecord(next)) {
+		const others = await db.query.dnsRecord.findMany({
+			where: {
+				organizationDomainId: { eq: domainId },
+				name: { eq: existingRecord.name },
+				id: { ne: existingRecord.id },
+			},
+		});
+		const conflict = getDnsRecordConflict(
+			{ name: existingRecord.name, ...next },
+			others,
+		);
+		if (conflict === DUPLICATE_DMARC_ERROR) {
+			throw new HTTPException(409, { message: conflict });
+		}
+	}
 
+	// Editing Ploy Email's default DMARC record hands it to the customer, and
+	// a customer DMARC record replaces Ploy's default at the same name.
+	const ownership = dmarcOwnershipUpdate(existingRecord);
+	const updatedRecord = await db.transaction(async (tx) => {
+		const [updated] = await tx
+			.update(tables.dnsRecord)
+			.set({ ...updateData, ...ownership })
+			.where(eq(tables.dnsRecord.id, recordId))
+			.returning();
+		if (isDmarcRecord(updated)) {
+			await replaceManagedDmarc(tx, domainId, [updated.name]);
+		}
+		return updated;
+	});
+
+	await syncZoneDmarc(domain);
 	queueDomainSync(domainId);
 
-	logger.info("DNS record updated", { domainId, recordId, updateData });
+	logger.info("DNS record updated", {
+		domainId,
+		recordId,
+		updateData,
+		detachedFromEmailDomain: ownership.emailDomainId === null,
+	});
 
 	return c.json({
 		message: "DNS record updated successfully",
@@ -396,7 +450,7 @@ dnsRecords.openapi(deleteDnsRecordRoute, async (c) => {
 	const { orgId, domainId, recordId } = c.req.param();
 
 	await verifyOrgAccess(user.id, orgId);
-	await verifyDomainAccess(orgId, domainId);
+	const domain = await verifyDomainAccess(orgId, domainId);
 
 	const record = await db.query.dnsRecord.findFirst({
 		where: {
@@ -411,6 +465,9 @@ dnsRecords.openapi(deleteDnsRecordRoute, async (c) => {
 
 	await db.delete(tables.dnsRecord).where(eq(tables.dnsRecord.id, recordId));
 
+	// An email domain is never left without DMARC: deleting its DMARC record
+	// brings back Ploy's, and deleting another sender's record can raise it.
+	await syncZoneDmarc(domain);
 	queueDomainSync(domainId);
 
 	logger.info("DNS record deleted", {

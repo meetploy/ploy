@@ -131,6 +131,7 @@ describe("runtime service scopes", () => {
 		expect(isScopedPathAllowed(db, "/runtime/other-org/db-1")).toBe(false);
 		expect(isScopedPathAllowed(db, "/runtime/org/db-1/extra")).toBe(false);
 		expect(isScopedPathAllowed(db, "/invalidate/db-1")).toBe(false);
+		expect(isScopedPathAllowed(db, "/databases/db-1")).toBe(false);
 	});
 
 	it("rejects other broker resources and direct broker routes", () => {
@@ -344,6 +345,7 @@ describe("fetchScopedService", () => {
 		);
 		const headers = t.calls[0].request.headers;
 		expect(headers.get("X-Ploy-Asset-Fetch")).toBe("deployment");
+		expect(headers.get("X-Ploy-Asset-Project")).toBe("project");
 		expect(headers.get("X-Ploy-Host")).toBe("app.example");
 		expect(headers.get("X-Ploy-Cron-Trigger")).toBeNull();
 		expect(headers.get("X-Ploy-Project-Id")).toBeNull();

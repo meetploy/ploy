@@ -5,7 +5,7 @@
 
 import type { AuthHooks } from "./auth.js";
 import type { EmailHandler } from "./email.js";
-import type { QueueMessageEvent } from "./queue.js";
+import type { QueueMessageEvent, QueueMessageResult } from "./queue.js";
 import type { ScheduledHandler } from "./scheduled.js";
 import type { TimerEvent } from "./timer.js";
 import type { WorkflowHandlerConfig } from "./workflow.js";
@@ -20,13 +20,18 @@ export type FetchHandler<TEnv = unknown> = (
 ) => Response | Promise<Response>;
 
 /**
- * The message handler function signature for queue consumers.
+ * The message handler function signature for queue consumers. Returning
+ * normally acknowledges the message and throwing retries it with the queue's
+ * backoff. Return a QueueMessageResult to retry after a chosen delay or to
+ * dead-letter the message right away.
  */
 export type MessageHandler<TEnv = unknown> = (
 	event: QueueMessageEvent,
 	env: TEnv,
 	ctx: ExecutionContext,
-) => void | Promise<void>;
+	// Handlers that return nothing are typed `void`, so it stays in the union.
+	// eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+) => void | QueueMessageResult | Promise<void | QueueMessageResult>;
 
 /**
  * The timer handler function signature for durable timers.

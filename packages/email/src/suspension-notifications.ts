@@ -101,6 +101,22 @@ function adminUrl(): URL {
 	);
 }
 
+/** Emails Ploy's admins about a platform-wide change an organization's email caused. */
+export async function notifyPlatformAdmins(
+	organizationId: string,
+	subject: string,
+	text: string,
+): Promise<void> {
+	await deliverNotices(organizationId, [
+		{
+			audience: "admins",
+			recipients: async () => platformAdminRecipients(),
+			subject: `[Ploy admin] ${subject}`,
+			text,
+		},
+	]);
+}
+
 /** Sends each notice on its own, so one audience failing never blocks the other. */
 async function deliverNotices(
 	organizationId: string,
@@ -213,6 +229,32 @@ export async function notifyEmailBounceWarning(
 			recipients: async () => platformAdminRecipients(),
 			subject: `[Ploy admin] Email bounce rate ${rate} for ${name}`,
 			text: adminText,
+		},
+	]);
+}
+
+/**
+ * Tells the organization's owners and admins that a custom domain's DMARC
+ * reports show every sender passing, so it can switch to `p=reject`. Called
+ * once per domain. Never throws.
+ */
+export async function notifyDmarcReady(
+	organizationId: string,
+	domain: string,
+	summary: { daysCovered: number; messages: number; sources: string[] },
+): Promise<void> {
+	const name = await organizationName(organizationId);
+	const text = [
+		`DMARC reports for ${domain} show that every service sending as the domain passes DMARC: ${summary.messages} messages over ${summary.daysCovered} days of reports.`,
+		`Senders: ${summary.sources.join(", ")}.`,
+		`You can now switch the domain's DMARC policy to reject, so receivers refuse mail that pretends to come from ${domain}. Review the report and switch in the email settings: ${dashboardUrl(organizationId)}`,
+	].join("\n\n");
+	await deliverNotices(organizationId, [
+		{
+			audience: "owners",
+			recipients: () => ownerRecipients(organizationId),
+			subject: `${domain} is ready for DMARC p=reject (${name})`,
+			text,
 		},
 	]);
 }

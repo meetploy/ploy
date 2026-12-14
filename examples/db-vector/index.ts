@@ -34,7 +34,7 @@ export default {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/chunks" && request.method === "POST") {
-			const chunks = (await request.json()) as ChunkInput[];
+			const chunks = await request.json<ChunkInput[]>();
 			const results = await env.DB.batch(
 				chunks.map((chunk) =>
 					env.DB.prepare(
@@ -54,7 +54,7 @@ export default {
 		}
 
 		if (url.pathname === "/search" && request.method === "POST") {
-			const input = (await request.json()) as SearchInput;
+			const input = await request.json<SearchInput>();
 			const threshold = input.threshold ?? 0.3;
 			const limit = Math.min(input.limit ?? 5, 50);
 			const { results } = await env.DB.prepare(SEARCH_SQL)

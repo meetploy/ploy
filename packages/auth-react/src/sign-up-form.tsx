@@ -14,6 +14,11 @@ import {
 	PasskeyIcon,
 	ShieldCheckIcon,
 } from "./icons.js";
+import {
+	signUpFields,
+	signUpFieldsError,
+	signUpMetadata,
+} from "./sign-up-fields.js";
 import { rootProps, styles, useStyles } from "./styles.js";
 
 import type { PloyUser, SignUpFormProps } from "./types.js";
@@ -52,6 +57,10 @@ export function SignUpForm({
 	const emailOptions = emailSignInOptions(config);
 	const [emailSentTo, setEmailSentTo] = useState<string | null>(null);
 	const shownError = error ?? describeRedirectError(redirectError);
+	const requireName = config?.requireName ?? false;
+	const shownFields = signUpFields(fields, requireName);
+	const fieldMetadata = signUpMetadata(shownFields, metadata);
+	const fieldsError = signUpFieldsError(metadata, requireName);
 
 	const run = useCallback(
 		async (action: () => Promise<PloyUser>, withPassword = false) => {
@@ -92,15 +101,21 @@ export function SignUpForm({
 			setError("Enter your email address first");
 			return;
 		}
-		await run(() =>
-			signUpWithPasskey(email, fields.length > 0 ? metadata : undefined),
-		);
-	}, [email, fields, metadata, run, signUpWithPasskey]);
+		if (fieldsError) {
+			setError(fieldsError);
+			return;
+		}
+		await run(() => signUpWithPasskey(email, fieldMetadata));
+	}, [email, fieldsError, fieldMetadata, run, signUpWithPasskey]);
 
 	/** Sign up with a link or code by email: the account is created on use. */
 	const signUpWithEmail = useCallback(async () => {
 		if (!email) {
 			setError("Enter your email address first");
+			return;
+		}
+		if (fieldsError) {
+			setError(fieldsError);
 			return;
 		}
 		setError(null);
@@ -110,7 +125,7 @@ export function SignUpForm({
 			const send = emailOptions.code ? sendEmailCode : sendMagicLink;
 			await send(email, {
 				redirectTo,
-				metadata: fields.length > 0 ? metadata : undefined,
+				metadata: fieldMetadata,
 			});
 			setEmailSentTo(email);
 		} catch (err) {
@@ -124,8 +139,8 @@ export function SignUpForm({
 	}, [
 		email,
 		emailOptions.code,
-		fields,
-		metadata,
+		fieldsError,
+		fieldMetadata,
 		onError,
 		redirectTo,
 		sendEmailCode,
@@ -145,16 +160,21 @@ export function SignUpForm({
 				setError("Password must be at least 8 characters");
 				return;
 			}
+			if (fieldsError) {
+				setError(fieldsError);
+				return;
+			}
 			await run(
-				() => signUp(email, password, fields.length > 0 ? metadata : undefined),
+				() => signUp(email, password, fieldMetadata, { redirectTo }),
 				true,
 			);
 		},
 		[
 			email,
 			password,
-			metadata,
-			fields,
+			fieldsError,
+			fieldMetadata,
+			redirectTo,
 			signUp,
 			run,
 			passwordEnabled,
@@ -283,7 +303,7 @@ export function SignUpForm({
 								</div>
 							)}
 
-							{fields.map((field) => (
+							{shownFields.map((field) => (
 								<div key={field} className={styles.field}>
 									<label
 										htmlFor={`ploy-signup-${field}`}
@@ -299,6 +319,8 @@ export function SignUpForm({
 										onChange={(e) => {
 											handleMetadataChange(field, e.target.value);
 										}}
+										required={requireName && field === "name"}
+										autoComplete={field === "name" ? "name" : undefined}
 										disabled={isSubmitting}
 										className={styles.input}
 									/>

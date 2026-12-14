@@ -311,7 +311,7 @@ export interface BlockedAddress {
  */
 export async function listBlockedAddresses(
 	organizationId: string,
-	limit = 100,
+	{ limit = 100, offset = 0 }: { limit?: number; offset?: number } = {},
 ): Promise<{ total: number; addresses: BlockedAddress[] }> {
 	const ownRecipients = db
 		.select({ email: tables.emailMessage.toAddress })
@@ -342,8 +342,12 @@ export async function listBlockedAddresses(
 			})
 			.from(tables.emailSuppression)
 			.where(visible)
-			.orderBy(desc(tables.emailSuppression.createdAt))
-			.limit(limit),
+			.orderBy(
+				desc(tables.emailSuppression.createdAt),
+				desc(tables.emailSuppression.id),
+			)
+			.limit(limit)
+			.offset(offset),
 		db
 			.select({ total: sql<number>`count(*)::int` })
 			.from(tables.emailSuppression)

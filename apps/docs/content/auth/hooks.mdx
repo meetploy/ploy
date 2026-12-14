@@ -1,5 +1,6 @@
 ---
 title: Hooks
+seoTitle: "Auth Hooks: Run Code on Sign-Up and Sign-In"
 description: Run your own code when users sign up, sign in, verify their email, or change their password. Refuse sign-ups, edit new accounts, and sync users to other systems.
 icon: Webhook
 ---
@@ -39,6 +40,13 @@ export default {
 ```
 
 Hooks run in your deployment, with the same `env` bindings as `fetch`. Ploy calls them over its internal network; they are not reachable from the internet.
+
+<Callout type="info">
+	You do not need hooks to refuse plus addresses, disposable email providers,
+	your own blocked domains, or sign-ups from abusive IP addresses. Ploy Auth
+	does this itself, for every sign-up method; see [Sign-up
+	screening](/auth#sign-up-screening).
+</Callout>
 
 ## Turn hooks on
 

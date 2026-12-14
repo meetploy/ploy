@@ -180,6 +180,88 @@ describe("email command", () => {
 		);
 	});
 
+	it("shows other senders and sets the DMARC policy", async () => {
+		const googleDmarc = {
+			setting: "auto",
+			policy: "none",
+			owner: "ploy",
+			record: "v=DMARC1; p=none;",
+			recordPolicy: "none",
+			otherSenders: [
+				{
+					kind: "mx",
+					name: "mail.example.com",
+					value: "aspmx.l.google.com",
+					detail: "aspmx.l.google.com",
+					service: "Google Workspace",
+				},
+			],
+		};
+		const onPloyDns = {
+			domains: [{ ...domain, managedDns: true, dmarc: googleDmarc }],
+		};
+		mockClient.GET.mockResolvedValue(ok({ ...overview, ...onPloyDns }));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({
+				domain: {
+					...domain,
+					managedDns: true,
+					dmarc: {
+						...googleDmarc,
+						setting: "reject",
+						policy: "reject",
+						record: "v=DMARC1; p=reject; sp=reject; adkim=r; aspf=r",
+					},
+				},
+			}),
+		);
+
+		await runEmail(["domain", "dmarc", "mail.example.com", "--org", "org1"]);
+		const shown = output.join("\n");
+		expect(shown).toContain("DMARC: p=none (automatic), written to Ploy DNS");
+		expect(shown).toContain(
+			"- Google Workspace: aspmx.l.google.com (MX at mail.example.com)",
+		);
+		expect(shown).toContain("Ploy set DMARC to p=none");
+
+		output = [];
+		await runEmail([
+			"domain",
+			"dmarc",
+			"mail.example.com",
+			"reject",
+			"--org",
+			"org1",
+		]);
+		expect(mockClient.PATCH).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/domains/{domainId}",
+			{
+				params: { path: { orgId: "org1", domainId: "dom1" } },
+				body: { dmarcPolicy: "reject" },
+			},
+		);
+		expect(output.join("\n")).toContain("DMARC is set to p=reject anyway");
+	});
+
+	it("hands a DMARC record back to Ploy", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok(overview));
+		mockClient.POST.mockResolvedValueOnce(ok({ domain }));
+
+		await runEmail(["domain", "dmarc", "dom1", "--restore", "--org", "org1"]);
+
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/domains/{domainId}/dmarc/restore",
+			{ params: { path: { orgId: "org1", domainId: "dom1" } } },
+		);
+	});
+
+	it("rejects an unknown DMARC policy", async () => {
+		await expect(
+			runEmail(["domain", "dmarc", "dom1", "strict", "--org", "org1"]),
+		).rejects.toThrow("process.exit(1)");
+		expect(mockClient.PATCH).not.toHaveBeenCalled();
+	});
+
 	it("rejects an unknown receiving state", async () => {
 		await expect(
 			runEmail(["domain", "receiving", "dom1", "maybe", "--org", "org1"]),

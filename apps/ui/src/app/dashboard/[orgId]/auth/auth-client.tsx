@@ -19,10 +19,14 @@ import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 import {
+	AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS,
 	AUTH_SCOPE_LIMITS,
 	canManageOrganization,
 	isValidAuthScope,
 	parseAuthScopes,
+	AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS,
+	parseAllowedSignupEmailInput,
+	parseBlockedEmailDomainInput,
 } from "@meetploy/shared";
 import {
 	Card,
@@ -54,6 +58,7 @@ import {
 	SessionSettings,
 } from "./session-settings";
 import { SettingRow } from "./setting-row";
+import { UsersPanel } from "./users-panel";
 
 import type { paths } from "@/lib/api/v1";
 
@@ -739,6 +744,36 @@ function AuthSettingsPanel({
 	const [blockDisposableEmails, setBlockDisposableEmails] = useState(
 		authBinding.blockDisposableEmails,
 	);
+	const [blockAbusiveIps, setBlockAbusiveIps] = useState(
+		authBinding.blockAbusiveIps,
+	);
+	const [blockedDomainsDraft, setBlockedDomainsDraft] = useState(() =>
+		authBinding.blockedEmailDomains.join("\n"),
+	);
+	const blockedDomains = parseBlockedEmailDomainInput(blockedDomainsDraft);
+	const blockedDomainsError =
+		blockedDomains.errors[0] ??
+		(blockedDomains.domains.length >
+		AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS.projectCount
+			? `Block at most ${AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS.projectCount} domains.`
+			: null);
+	const savedBlockedDomains = [...blockedDomains.domains].sort();
+	const blockedDomainsChanged =
+		savedBlockedDomains.join(",") !==
+		[...authBinding.blockedEmailDomains].sort().join(",");
+	const [allowedEmailsDraft, setAllowedEmailsDraft] = useState(() =>
+		authBinding.allowedSignupEmails.join("\n"),
+	);
+	const allowedEmails = parseAllowedSignupEmailInput(allowedEmailsDraft);
+	const allowedEmailsError =
+		allowedEmails.errors[0] ??
+		(allowedEmails.entries.length > AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS.count
+			? `Allow at most ${AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS.count} entries.`
+			: null);
+	const savedAllowedEmails = [...allowedEmails.entries].sort();
+	const allowedEmailsChanged =
+		savedAllowedEmails.join(",") !==
+		[...authBinding.allowedSignupEmails].sort().join(",");
 	const [previewsEnabled, setPreviewsEnabled] = useState(
 		authBinding.previewsEnabled,
 	);
@@ -779,6 +814,9 @@ function AuthSettingsPanel({
 		requireName !== authBinding.requireName ||
 		allowPlusAddresses !== authBinding.allowPlusAddresses ||
 		blockDisposableEmails !== authBinding.blockDisposableEmails ||
+		blockAbusiveIps !== authBinding.blockAbusiveIps ||
+		blockedDomainsChanged ||
+		allowedEmailsChanged ||
 		previewsEnabled !== authBinding.previewsEnabled ||
 		hooksEnabled !== authBinding.hooksEnabled ||
 		sessionChanged ||
@@ -833,6 +871,13 @@ function AuthSettingsPanel({
 				requireName,
 				allowPlusAddresses,
 				blockDisposableEmails,
+				blockAbusiveIps,
+				...(blockedDomainsChanged
+					? { blockedEmailDomains: savedBlockedDomains }
+					: {}),
+				...(allowedEmailsChanged
+					? { allowedSignupEmails: savedAllowedEmails }
+					: {}),
 				previewsEnabled,
 				hooksEnabled,
 				...sessionFields(session),
@@ -978,11 +1023,70 @@ function AuthSettingsPanel({
 					/>
 					<SettingRow
 						title="Block disposable emails"
-						description="Refuse sign-ups from disposable and forwarding email providers such as mailinator.com and duck.com. Existing accounts can still sign in."
+						description="Refuse sign-ups from disposable and forwarding email providers such as mailinator.com and duck.com, and from domains whose mail goes to one. Existing accounts can still sign in."
 						checked={blockDisposableEmails}
 						onCheckedChange={setBlockDisposableEmails}
 						disabled={disabled}
 					/>
+					<SettingRow
+						title="Block abusive IP addresses"
+						description="Refuse sign-ups and email verifications from IP addresses with a record of abuse, such as spam or attack sources. Those users are asked to try another network. Existing accounts can still sign in."
+						checked={blockAbusiveIps}
+						onCheckedChange={setBlockAbusiveIps}
+						disabled={disabled}
+					/>
+					<div className="space-y-2">
+						<Label htmlFor="auth-blocked-email-domains">
+							Blocked email domains
+						</Label>
+						<Textarea
+							id="auth-blocked-email-domains"
+							value={blockedDomainsDraft}
+							rows={3}
+							className="font-mono text-xs"
+							placeholder={"example.com\nexample.org"}
+							aria-invalid={Boolean(blockedDomainsError)}
+							disabled={disabled}
+							onChange={(e) => {
+								setBlockedDomainsDraft(e.target.value);
+							}}
+						/>
+						{blockedDomainsError ? (
+							<p className="text-xs text-destructive">{blockedDomainsError}</p>
+						) : (
+							<p className="text-xs text-muted-foreground">
+								Refuse sign-ups from these domains and their subdomains, one per
+								line. Existing accounts can still sign in.
+							</p>
+						)}
+					</div>
+					<div className="space-y-2">
+						<Label htmlFor="auth-allowed-signup-emails">
+							Allowed sign-up emails
+						</Label>
+						<Textarea
+							id="auth-allowed-signup-emails"
+							value={allowedEmailsDraft}
+							rows={3}
+							className="font-mono text-xs"
+							placeholder={"jane@example.com\n@partner.example"}
+							aria-invalid={Boolean(allowedEmailsError)}
+							disabled={disabled}
+							onChange={(e) => {
+								setAllowedEmailsDraft(e.target.value);
+							}}
+						/>
+						{allowedEmailsError ? (
+							<p className="text-xs text-destructive">{allowedEmailsError}</p>
+						) : (
+							<p className="text-xs text-muted-foreground">
+								These addresses, and every address of an @domain entry, skip all
+								of the checks above, including the network check when they
+								verify their email. Use it to let in someone whose sign-up was
+								refused; they can then sign up again.
+							</p>
+						)}
+					</div>
 					<SettingRow
 						title="Enable on previews"
 						description="Previews use production users, sessions and database. Only trusted repository branches may deploy. Changes to preview database bindings apply after redeployment."
@@ -1045,7 +1149,9 @@ function AuthSettingsPanel({
 						!sessionValid ||
 						!hasSignInMethod ||
 						!emailValid ||
-						!scopesValid
+						!scopesValid ||
+						Boolean(blockedDomainsError) ||
+						Boolean(allowedEmailsError)
 					}
 				>
 					{isUpdating ? "Saving..." : "Save settings"}
@@ -1385,6 +1491,12 @@ export function OrganizationAuthClient({
 								</span>
 							</Button>
 						</section>
+						<UsersPanel
+							key={currentAuthBinding.id}
+							orgId={orgId}
+							authBindingId={currentAuthBinding.id}
+							canManage={canManage}
+						/>
 						<AuthSettingsPanel
 							key={`${currentAuthBinding.id}:${currentAuthBinding.updatedAt}`}
 							orgId={orgId}

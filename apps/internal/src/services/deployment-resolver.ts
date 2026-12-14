@@ -651,18 +651,19 @@ async function resolveCachedProjectBindings(
 }
 
 /**
- * The active project owning a successful deployment, or null. Returns null
- * rather than throwing so a refused deployment is cached too.
+ * The active project owning a deployment in the given status, or null.
+ * Returns null rather than throwing so a refused deployment is cached too.
  */
 async function findActiveRuntimeProject(
 	projectId: string,
 	deploymentId: string,
+	status: DeploymentStatus = DeploymentStatus.SUCCESS,
 ): Promise<ResolvedTarget["project"] | null> {
 	const deployment = await db.query.deployment.findFirst({
 		where: {
 			id: { eq: deploymentId },
 			projectId: { eq: projectId },
-			status: { eq: DeploymentStatus.SUCCESS },
+			status: { eq: status },
 		},
 		columns: { id: true },
 		with: {
@@ -700,6 +701,29 @@ async function findActiveRuntimeProject(
 }
 
 /**
+ * A deployment the builder has uploaded but not yet marked successful,
+ * resolved like a runtime deployment so the handler can load it for the build
+ * preflight. Uncached: nothing serves it yet, and the next lookup must see the
+ * deployment's current status.
+ */
+export async function resolvePreflightDeployment(
+	projectId: string,
+	deploymentId: string,
+): Promise<ResolvedResult | null> {
+	const project = await findActiveRuntimeProject(
+		projectId,
+		deploymentId,
+		DeploymentStatus.UPLOADING,
+	);
+	if (!project) {
+		return null;
+	}
+	return await resolveProjectBindings(project, deploymentId, {
+		logContext: { resolver: "preflight", projectId, deploymentId },
+	});
+}
+
+/**
  * Every cron, queue, timer and workflow delivery resolves through here, so the
  * deployment check shares the host resolver's cache window: a deleted project
  * stops receiving deliveries as quickly as it stops serving requests.
@@ -723,13 +747,20 @@ export async function resolveRuntimeDeployment(
 			message: "Runtime deployment not found",
 		});
 	}
-	const sourceTarget = sourceHost
+	const resolvedSource = sourceHost
 		? await getCachedDeploymentTarget(sourceHost.toLowerCase())
 		: undefined;
+	// The project and deployment ids are the delivery's authority; the host only
+	// adds custom-domain context. A host that no longer resolves (the project was
+	// renamed after the message was queued) is ignored rather than failing every
+	// pending delivery; one that now serves another project is still refused.
+	const sourceTarget =
+		resolvedSource && !isInactiveTarget(resolvedSource)
+			? resolvedSource
+			: undefined;
 	if (
 		sourceTarget &&
-		(isInactiveTarget(sourceTarget) ||
-			isRedirectTarget(sourceTarget) ||
+		(isRedirectTarget(sourceTarget) ||
 			isBuildingTarget(sourceTarget) ||
 			sourceTarget.project.id !== projectId)
 	) {
@@ -750,7 +781,7 @@ export async function resolveRuntimeDeployment(
 				deploymentId,
 			},
 		},
-		`deployment-resolver:runtime:${projectId}:${deploymentId}:${sourceHost ?? "unknown"}`,
+		`deployment-resolver:runtime:${projectId}:${deploymentId}:${sourceTarget && sourceHost ? sourceHost : "unknown"}`,
 	);
 }
 

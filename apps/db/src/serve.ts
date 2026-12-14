@@ -1,20 +1,21 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { serve } from "@hono/node-server";
 import Database from "better-sqlite3";
-import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
 import { publishDbUsageLogEntry } from "@meetploy/cache";
 import {
 	StorageMode,
+	deleteTursoDatabaseStorage,
 	ensureDatabasePlacement,
 	getStorageMode,
 	getDatabasePlacementWithPrimary,
 	getTursoPitrOldestTimestamp,
+	getTursoReadOnlyGroupAuthToken,
 } from "@meetploy/db";
 import {
 	createDiagnosticMiddleware,
@@ -26,6 +27,7 @@ import { logger } from "@meetploy/logger";
 import {
 	DbLimitError,
 	decodeDbParams,
+	dbUsagePrice,
 	dependencyFailureAttribution,
 	requestId,
 	REQUEST_ID_HEADER,
@@ -35,10 +37,11 @@ import {
 	validateExec,
 	validateStatement,
 	isLocalDevelopment,
-	normalizeDbRows,
 	registerVectorFunctions,
 } from "@meetploy/shared";
 
+import { executeBasicPreparedQuery } from "./basic-query.js";
+import { isDeletableDatabaseId } from "./database-id.js";
 import {
 	type DbResult,
 	dumpNamespace,
@@ -49,6 +52,12 @@ import {
 	extractErrorCode,
 } from "./libsql.js";
 import { executeBasicMigration } from "./migration.js";
+import {
+	READ_ONLY_METHODS,
+	READ_ONLY_VIOLATION_MESSAGE,
+	isReadOnlyViolation,
+	openReadOnlyDatabase,
+} from "./read-only.js";
 import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
 
 import type { Context } from "hono";
@@ -61,21 +70,11 @@ function resolveDbLimits() {
 	});
 }
 
-// DB pricing constants (inline to avoid circular deps with worker)
-const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
-const DB_ROWS_WRITTEN_RATE = new Decimal("0.000001"); // $1 / 1M
-
 // Query insights sampling rate (0.0 to 1.0, default 1.0 = 100%)
 const QUERY_INSIGHTS_SAMPLE_RATE = parseFloat(
 	process.env.QUERY_INSIGHTS_SAMPLE_RATE || "1.0",
 );
 const MAX_QUERY_TEXT_LENGTH = 2000;
-
-function calculateDBPrice(rowsRead: number, rowsWritten: number): string {
-	const readCost = DB_ROWS_READ_RATE.mul(rowsRead);
-	const writeCost = DB_ROWS_WRITTEN_RATE.mul(rowsWritten);
-	return readCost.plus(writeCost).toString();
-}
 
 function normalizeQuery(query: string): string {
 	let normalized = query
@@ -117,7 +116,7 @@ function enqueueDBUsage(
 	metadata?: Record<string, unknown>,
 	queryInsights?: QueryInsightsData,
 ): void {
-	const price = calculateDBPrice(rowsRead, rowsWritten);
+	const price = dbUsagePrice(rowsRead, rowsWritten);
 	const enhancedMetadata: Record<string, unknown> = { ...metadata };
 
 	if (queryInsights && shouldSampleQuery()) {
@@ -146,6 +145,23 @@ function enqueueDBUsage(
 			error: error instanceof Error ? error.message : String(error),
 		});
 	});
+}
+
+function enqueueBatchUsage(
+	organizationId: string,
+	databaseId: string,
+	results: DbResult[],
+	metadata: Record<string, unknown>,
+): void {
+	let rowsRead = 0;
+	let rowsWritten = 0;
+	for (const result of results) {
+		if (result.success) {
+			rowsRead += result.meta.rows_read;
+			rowsWritten += result.meta.rows_written;
+		}
+	}
+	enqueueDBUsage(organizationId, databaseId, rowsRead, rowsWritten, metadata);
 }
 
 /**
@@ -233,6 +249,10 @@ interface DBRequest {
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
+	// Run on a connection the database itself keeps read-only: a local SQLite
+	// file opened read-only, or a read-only libSQL token. Set by the API for
+	// members who may not change the database.
+	readOnly?: boolean;
 }
 
 // Query plan sampling rate (separate from insights sampling, lower rate for plans)
@@ -259,12 +279,16 @@ function getStorageDir(): string {
 	return dir;
 }
 
-function getDatabasePath(databaseId: string): string {
+function getDatabaseDir(databaseId: string): string {
 	if (!databaseId || databaseId.includes("..") || databaseId.includes("/")) {
 		throw new Error("Invalid databaseId format");
 	}
 
-	const databaseDir = join(getStorageDir(), "databases", databaseId);
+	return join(getStorageDir(), "databases", databaseId);
+}
+
+function getDatabasePath(databaseId: string): string {
+	const databaseDir = getDatabaseDir(databaseId);
 	if (!existsSync(databaseDir)) {
 		mkdirSync(databaseDir, { recursive: true });
 	}
@@ -305,20 +329,6 @@ function getDatabase(databaseId: string): Database.Database {
 	return sqliteDb;
 }
 
-function getBasicQueryPlan(
-	sqliteDb: Database.Database,
-	query: string,
-	params?: unknown[],
-): string | undefined {
-	try {
-		const stmt = sqliteDb.prepare(`EXPLAIN QUERY PLAN ${query}`);
-		const rows = stmt.all(...(params ?? [])) as Array<{ detail: string }>;
-		return rows.map((row) => row.detail).join("\n");
-	} catch {
-		return undefined;
-	}
-}
-
 // D1 reports the affected-row count under `changes` as well as `rows_written`,
 // and also returns `last_row_id`/`changed_db`. Keep all of them populated,
 // including on the empty results returned for `exec` and for failures, so a
@@ -332,59 +342,6 @@ function emptyMeta(duration = 0): DbResult["meta"] {
 		last_row_id: 0,
 		changed_db: false,
 	};
-}
-
-function executeBasicPreparedQuery(
-	sqliteDb: Database.Database,
-	query: string,
-	params?: unknown[],
-	captureQueryPlan = false,
-): DbResult {
-	const startTime = performance.now();
-	const stmt = sqliteDb.prepare(query);
-
-	let result: unknown[];
-	let rowsRead = 0;
-	let rowsWritten = 0;
-	let lastRowId = 0;
-
-	const trimmedQuery = query.trim().toUpperCase();
-	if (
-		trimmedQuery.startsWith("SELECT") ||
-		trimmedQuery.startsWith("PRAGMA") ||
-		trimmedQuery.startsWith("EXPLAIN")
-	) {
-		result = stmt.all(...(params ?? []));
-		rowsRead = result.length;
-	} else {
-		const info = stmt.run(...(params ?? []));
-		rowsWritten = info.changes;
-		lastRowId = Number(info.lastInsertRowid);
-		result = [];
-	}
-
-	const response: DbResult = {
-		results: normalizeDbRows(result),
-		success: true,
-		meta: {
-			duration: performance.now() - startTime,
-			rows_read: rowsRead,
-			rows_written: rowsWritten,
-			changes: rowsWritten,
-			last_row_id: lastRowId,
-			changed_db: rowsWritten > 0,
-		},
-	};
-
-	if (
-		captureQueryPlan &&
-		trimmedQuery.startsWith("SELECT") &&
-		!trimmedQuery.startsWith("EXPLAIN")
-	) {
-		response.meta.query_plan = getBasicQueryPlan(sqliteDb, query, params);
-	}
-
-	return response;
 }
 
 async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
@@ -476,6 +433,7 @@ async function handleDbRequest(
 ) {
 	let req: DBRequest | undefined;
 	let placement: LibsqlPlacement | undefined;
+	let readOnlyDb: Database.Database | undefined;
 	const requestStart = performance.now();
 	const correlationId = requestId(c.req.header(REQUEST_ID_HEADER));
 	c.header(REQUEST_ID_HEADER, correlationId);
@@ -514,8 +472,26 @@ async function handleDbRequest(
 			validateBatch(req.statements, limits);
 		}
 
+		const readOnly = req.readOnly === true;
+		if (readOnly && !READ_ONLY_METHODS.has(req.method)) {
+			return c.json(
+				{
+					results: [],
+					success: false,
+					meta: emptyMeta(),
+					error: `Method '${req.method}' is not available to read-only requests`,
+				},
+				400,
+			);
+		}
+
 		if (STORAGE_MODE === StorageMode.BASIC) {
-			const sqliteDb = getDatabase(req.databaseId);
+			// getDatabase creates the file on first use, so the read-only
+			// connection always has one to open. It is closed when the request
+			// ends (see `finally`).
+			const writableDb = getDatabase(req.databaseId);
+			readOnlyDb = readOnly ? openReadOnlyDatabase(writableDb.name) : undefined;
+			const sqliteDb = readOnlyDb ?? writableDb;
 
 			switch (req.method) {
 				case "prepare": {
@@ -575,6 +551,10 @@ async function handleDbRequest(
 
 							results.push(result);
 						} catch (error) {
+							// A refused write fails the whole read-only request.
+							if (readOnly && isReadOnlyViolation(error)) {
+								throw error;
+							}
 							results.push({
 								results: [],
 								success: false,
@@ -619,21 +599,10 @@ async function handleDbRequest(
 					)(req.statements ?? []);
 
 					if (req.organizationId) {
-						let totalRowsRead = 0;
-						let totalRowsWritten = 0;
-
-						for (const result of results) {
-							totalRowsRead += result.meta.rows_read;
-							totalRowsWritten += result.meta.rows_written;
-						}
-
-						enqueueDBUsage(
-							req.organizationId,
-							req.databaseId,
-							totalRowsRead,
-							totalRowsWritten,
-							{ method: "batch", statementCount: req.statements?.length ?? 0 },
-						);
+						enqueueBatchUsage(req.organizationId, req.databaseId, results, {
+							method: "batch",
+							statementCount: req.statements?.length ?? 0,
+						});
 					}
 
 					return c.json(results);
@@ -652,6 +621,14 @@ async function handleDbRequest(
 		}
 
 		placement = await resolvePlacement(req.databaseId);
+		if (readOnly) {
+			// Turso enforces the token's access level on every statement; there
+			// is no fallback to the full-access token if minting one fails.
+			placement = {
+				...placement,
+				authToken: await getTursoReadOnlyGroupAuthToken(),
+			};
+		}
 
 		switch (req.method) {
 			case "prepare": {
@@ -711,6 +688,10 @@ async function handleDbRequest(
 
 						results.push(result);
 					} catch (error) {
+						// A refused write fails the whole read-only request.
+						if (readOnly && isReadOnlyViolation(error)) {
+							throw error;
+						}
 						results.push({
 							results: [],
 							success: false,
@@ -735,10 +716,17 @@ async function handleDbRequest(
 				const startTime = performance.now();
 
 				if (statements.length > 0) {
-					await executeBatch(
+					const results = await executeBatch(
 						placement,
 						statements.map((query) => ({ query, params: [] })),
 					);
+
+					if (req.organizationId) {
+						enqueueBatchUsage(req.organizationId, req.databaseId, results, {
+							method: "exec",
+							statementCount: statements.length,
+						});
+					}
 				}
 
 				const duration = performance.now() - startTime;
@@ -754,23 +742,10 @@ async function handleDbRequest(
 				const results = await executeBatch(placement, req.statements ?? []);
 
 				if (req.organizationId) {
-					let totalRowsRead = 0;
-					let totalRowsWritten = 0;
-
-					for (const result of results) {
-						if (result.success) {
-							totalRowsRead += result.meta.rows_read;
-							totalRowsWritten += result.meta.rows_written;
-						}
-					}
-
-					enqueueDBUsage(
-						req.organizationId,
-						req.databaseId,
-						totalRowsRead,
-						totalRowsWritten,
-						{ method: "batch", statementCount: req.statements?.length ?? 0 },
-					);
+					enqueueBatchUsage(req.organizationId, req.databaseId, results, {
+						method: "batch",
+						statementCount: req.statements?.length ?? 0,
+					});
 				}
 
 				return c.json(results);
@@ -787,6 +762,27 @@ async function handleDbRequest(
 				return c.text("Unknown method", 400);
 		}
 	} catch (error) {
+		if (req?.readOnly === true && isReadOnlyViolation(error)) {
+			logger.info("Read-only DB request refused a write", {
+				request_id: correlationId,
+				databaseId: req.databaseId,
+				method: req.method,
+				storageMode: STORAGE_MODE,
+				error: formatErrorChain(error),
+			});
+			c.header("X-Ploy-Error-Code", "read_only");
+			return c.json(
+				{
+					results: [],
+					success: false,
+					meta: emptyMeta(),
+					error: READ_ONLY_VIOLATION_MESSAGE,
+					errorCode: "read_only",
+				},
+				403,
+			);
+		}
+
 		const message = formatErrorChain(error);
 		const durationMs = Math.round(performance.now() - requestStart);
 		const errorCode = extractErrorCode(error);
@@ -854,6 +850,8 @@ async function handleDbRequest(
 			},
 			isUserError ? 400 : 500,
 		);
+	} finally {
+		readOnlyDb?.close();
 	}
 }
 
@@ -909,6 +907,50 @@ app.post("/invalidate/:databaseId", (c) => {
 	}
 
 	return c.json({ success: true, message: "No cache entry found" });
+});
+
+// Drops a database's backing storage for good. Only platform services reach
+// this route: the handler's scoped DB binding allows runtime paths only.
+app.delete("/databases/:databaseId", async (c) => {
+	const databaseId = c.req.param("databaseId");
+	// Strict: "." would otherwise resolve to the whole databases directory.
+	if (!isDeletableDatabaseId(databaseId)) {
+		return c.json({ success: false, error: "Invalid databaseId format" }, 400);
+	}
+
+	const cachedDb = dbCache.get(databaseId);
+	if (cachedDb) {
+		try {
+			cachedDb.close();
+		} catch {
+			// Ignore close errors
+		}
+		dbCache.delete(databaseId);
+	}
+	placementCache.delete(databaseId);
+
+	try {
+		let namespace: string | null = null;
+		if (STORAGE_MODE === StorageMode.BASIC) {
+			rmSync(getDatabaseDir(databaseId), { recursive: true, force: true });
+		} else {
+			namespace = await deleteTursoDatabaseStorage(databaseId);
+		}
+		logger.info("Deleted database storage", {
+			databaseId,
+			storageMode: STORAGE_MODE,
+			namespace,
+		});
+		return c.json({ success: true });
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		logger.error("Failed to delete database storage", {
+			databaseId,
+			storageMode: STORAGE_MODE,
+			error: message,
+		});
+		return c.json({ success: false, error: message }, 500);
+	}
 });
 
 const port = Number(process.env.PORT) || 4004;

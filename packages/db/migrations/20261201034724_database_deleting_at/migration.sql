@@ -1,0 +1,1 @@
+ALTER TABLE "database" ADD COLUMN "deleting_at" timestamp;

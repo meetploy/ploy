@@ -10,7 +10,13 @@ import { cookieDomainError } from "./cookie-domain.js";
 import { createAuthHooks } from "./hooks.js";
 import { normalizeImportedPasswordHash } from "./password.js";
 import { createMemoryRateLimiter } from "./rate-limit.js";
-import { createAuthRoutes, resolveRedirect } from "./routes.js";
+import {
+	createAuthRoutes,
+	listAuthUsersForAdmin,
+	markEmailVerifiedAsAdmin,
+	resolveRedirect,
+	sendVerificationEmailAsAdmin,
+} from "./routes.js";
 import { PLOY_AUTH_TABLES } from "./schema.js";
 import {
 	FLOW_COOKIE,
@@ -239,6 +245,7 @@ describe("config", () => {
 			magicLink: false,
 			emailCode: false,
 			providers: [{ id: "github", name: "GitHub" }],
+			turnstileSiteKey: null,
 		});
 		expect(body).not.toContain("secret");
 	});
@@ -1309,6 +1316,25 @@ describe("redirects", () => {
 		expect(resolveRedirect(runtime, "https://app.example.com/a?b=1")).toBe(
 			"https://app.example.com/a?b=1",
 		);
+		expect(resolveRedirect(runtime, "/\t/evil.com")).toBe(
+			"https://app.example.com/",
+		);
+	});
+
+	it("rejects protocol-relative paths without an app origin", () => {
+		const { runtime } = setup({}, { appOrigin: null });
+		expect(resolveRedirect(runtime, "/dashboard?a=1")).toBe("/dashboard?a=1");
+		expect(resolveRedirect(runtime, "/")).toBe("/");
+		for (const raw of [
+			"//evil.com",
+			"/\\evil.com",
+			"/\t/evil.com",
+			"/\n\\evil.com",
+			"\t//evil.com",
+			"/\r/evil.com",
+		]) {
+			expect(resolveRedirect(runtime, raw)).toBe("/");
+		}
 	});
 });
 
@@ -3839,5 +3865,349 @@ describe("sign-up email restrictions", () => {
 		expect(linked.headers.get("Location")).toBe(
 			"https://app.example.com/welcome",
 		);
+	});
+});
+
+describe("sign-up screening", () => {
+	const abusive = (ip: string) => Promise.resolve(ip === "203.0.113.4");
+
+	it("refuses the project's blocked domains whatever the disposable setting", async () => {
+		const { app } = setup({
+			blockDisposableEmails: false,
+			blockedEmailDomains: ["competitor.example"],
+		});
+		for (const email of ["a@competitor.example", "a@EU.competitor.example"]) {
+			const refused = await app.request("/signup", signupBody(email));
+			expect(refused.status).toBe(400);
+			expect(await refused.json()).toMatchObject({
+				code: "email_domain_blocked",
+			});
+		}
+		expect(
+			(await app.request("/signup", signupBody("a@notcompetitor.example")))
+				.status,
+		).toBe(200);
+	});
+
+	it("asks about disposable mail hosts only while disposable emails are blocked", async () => {
+		const isDisposableEmailDomain = vi.fn((domain: string) =>
+			Promise.resolve(domain === "fresh-inbox.test"),
+		);
+		const blockedEmailDomains = () => Promise.resolve(["duck.com"]);
+		const on = setup(
+			{ blockDisposableEmails: true },
+			{ isDisposableEmailDomain, blockedEmailDomains },
+		);
+		const refused = await on.app.request(
+			"/signup",
+			signupBody("a@fresh-inbox.test"),
+		);
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toMatchObject({
+			code: "email_domain_blocked",
+		});
+		expect(isDisposableEmailDomain).toHaveBeenCalledWith("fresh-inbox.test", [
+			"duck.com",
+		]);
+
+		isDisposableEmailDomain.mockClear();
+		const off = setup(
+			{ blockDisposableEmails: false },
+			{ isDisposableEmailDomain, blockedEmailDomains },
+		);
+		expect(
+			(await off.app.request("/signup", signupBody("a@fresh-inbox.test")))
+				.status,
+		).toBe(200);
+		expect(isDisposableEmailDomain).not.toHaveBeenCalled();
+	});
+
+	it("refuses password sign-ups from abusive IPs while the project blocks them", async () => {
+		const isAbusiveIp = vi.fn(abusive);
+		const on = setup({ blockAbusiveIps: true }, { isAbusiveIp });
+		const refused = await on.app.request(
+			"/signup",
+			signupBody("a@example.com"),
+		);
+		expect(refused.status).toBe(403);
+		expect(await refused.json()).toMatchObject({
+			code: "ip_blocked",
+			message: expect.stringContaining("different connection") as string,
+		});
+		expect(isAbusiveIp).toHaveBeenCalledWith("203.0.113.4");
+		expect(
+			on.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+
+		const clean = setup(
+			{ blockAbusiveIps: true },
+			{ isAbusiveIp, clientIp: "198.51.100.7" },
+		);
+		expect(
+			(await clean.app.request("/signup", signupBody("a@example.com"))).status,
+		).toBe(200);
+
+		isAbusiveIp.mockClear();
+		const off = setup({ blockAbusiveIps: false }, { isAbusiveIp });
+		expect(
+			(await off.app.request("/signup", signupBody("a@example.com"))).status,
+		).toBe(200);
+		expect(isAbusiveIp).not.toHaveBeenCalled();
+	});
+
+	it("still signs in existing accounts from abusive IPs", async () => {
+		const { app, runtime } = setup({}, { isAbusiveIp: abusive });
+		await app.request("/signup", signupBody("a@example.com"));
+		runtime.settings.blockAbusiveIps = true;
+		const signin = await app.request(
+			"/signin",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		expect(signin.status).toBe(200);
+	});
+
+	it("refuses sign-in links and passkeys that would create an account from an abusive IP", async () => {
+		const context = withInbox(
+			{ magicLinkEnabled: true, blockAbusiveIps: true },
+			{ isAbusiveIp: abusive },
+		);
+		const link = await context.app.request(
+			"/magic-link",
+			json({ email: "a@example.com" }),
+		);
+		await settle();
+		expect(link.status).toBe(403);
+		expect(context.inbox).toHaveLength(0);
+
+		const passkey = await context.app.request(
+			"/passkey/register/options",
+			json({ email: "a@example.com" }, { Origin: "https://app.example.com" }),
+		);
+		expect(passkey.status).toBe(403);
+		expect(await passkey.json()).toMatchObject({ code: "ip_blocked" });
+	});
+
+	it("refuses social sign-ups from abusive IPs", async () => {
+		const { app, store } = setup(
+			{
+				blockAbusiveIps: true,
+				providers: {
+					google: { clientId: "google-client", clientSecret: "google-key" },
+				},
+			},
+			{
+				isAbusiveIp: abusive,
+				fetch: googleFetch({
+					sub: "g-abusive",
+					email: "a@example.com",
+					email_verified: true,
+				}),
+			},
+		);
+		const refused = await googleSignIn(app);
+		expect(refused.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=ip_blocked",
+		);
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("refuses to verify a new address from an abusive IP", async () => {
+		const { app, inbox, runtime, store } = withInbox(
+			{},
+			{ isAbusiveIp: abusive },
+		);
+		await app.request("/signup", signupBody("a@example.com"));
+		runtime.settings.blockAbusiveIps = true;
+		const link = linkIn(inbox[0]);
+		const refused = await app.request(routeOf(link));
+		expect(refused.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=ip_blocked",
+		);
+		expect(
+			store.db.prepare("SELECT email_verified FROM ploy_users").get(),
+		).toEqual({ email_verified: 0 });
+
+		runtime.clientIp = "198.51.100.7";
+		const verified = await app.request(routeOf(link));
+		expect(verified.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_status=email_verified",
+		);
+	});
+});
+
+describe("allowed sign-up emails", () => {
+	const abusive = () => Promise.resolve(true);
+
+	it("lets listed addresses and domains past every sign-up screen", async () => {
+		const { app } = setup(
+			{
+				allowPlusAddresses: false,
+				blockDisposableEmails: true,
+				blockAbusiveIps: true,
+				blockedEmailDomains: ["corp.example"],
+				allowedSignupEmails: ["a+1@duck.com", "@corp.example"],
+			},
+			{
+				isAbusiveIp: abusive,
+				blockedEmailDomains: () => Promise.resolve(["duck.com"]),
+				isDisposableEmailDomain: () => Promise.resolve(true),
+			},
+		);
+		for (const email of ["a+1@duck.com", "bob@corp.example"]) {
+			expect((await app.request("/signup", signupBody(email))).status).toBe(
+				200,
+			);
+		}
+		const other = await app.request("/signup", signupBody("c@corp2.example"));
+		expect(other.status).toBe(400);
+	});
+
+	it("lets a listed address verify from an abusive IP", async () => {
+		const { app, inbox, runtime, store } = withInbox(
+			{},
+			{ isAbusiveIp: abusive },
+		);
+		await app.request("/signup", signupBody("a@example.com"));
+		runtime.settings.blockAbusiveIps = true;
+		runtime.settings.allowedSignupEmails = ["a@example.com"];
+		const verified = await app.request(routeOf(linkIn(inbox[0])));
+		expect(verified.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_status=email_verified",
+		);
+		expect(
+			store.db.prepare("SELECT email_verified FROM ploy_users").get(),
+		).toEqual({ email_verified: 1 });
+	});
+});
+
+describe("admin user management", () => {
+	async function seededUsers() {
+		const context = withInbox({}, { isAbusiveIp: () => Promise.resolve(true) });
+		for (const email of ["old@example.com", "new@example.com", "a_b@x.com"]) {
+			await context.app.request("/signup", signupBody(email));
+			await settle();
+		}
+		const ids = Object.fromEntries(
+			(
+				context.store.db.prepare("SELECT id, email FROM ploy_users").all() as {
+					id: string;
+					email: string;
+				}[]
+			).map((row) => [row.email, row.id]),
+		);
+		context.store.db
+			.prepare("UPDATE ploy_users SET created_at = ? WHERE email = ?")
+			.run("2026-01-01 00:00:00", "old@example.com");
+		// The dashboard admin's own address, not the sign-ups'.
+		context.runtime.clientIp = "198.51.100.20";
+		return { ...context, ids };
+	}
+
+	it("lists users newest first with their sign-in methods, searchable", async () => {
+		const { runtime } = await seededUsers();
+		const page = await listAuthUsersForAdmin(runtime, { limit: 2, offset: 0 });
+		expect(page.hasMore).toBe(true);
+		expect(page.users).toHaveLength(2);
+		expect(page.users[0]).toMatchObject({
+			emailVerified: false,
+			screeningExempt: false,
+			signInMethods: ["password"],
+		});
+		const rest = await listAuthUsersForAdmin(runtime, { limit: 2, offset: 2 });
+		expect(rest).toMatchObject({
+			hasMore: false,
+			users: [{ email: "old@example.com" }],
+		});
+		const found = await listAuthUsersForAdmin(runtime, {
+			search: "A_B",
+			limit: 10,
+			offset: 0,
+		});
+		expect(found.users.map((user) => user.email)).toEqual(["a_b@x.com"]);
+		const literal = await listAuthUsersForAdmin(runtime, {
+			search: "_",
+			limit: 10,
+			offset: 0,
+		});
+		expect(literal.users.map((user) => user.email)).toEqual(["a_b@x.com"]);
+	});
+
+	it("resends the verification email and exempts the user from IP screening", async () => {
+		const { runtime, inbox, ids, app, store } = await seededUsers();
+		inbox.length = 0;
+		expect(
+			await sendVerificationEmailAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("sent");
+		expect(inbox).toHaveLength(1);
+		expect(inbox[0]).toMatchObject({
+			to: "new@example.com",
+			subject: "Verify your email for Test App",
+		});
+		runtime.settings.blockAbusiveIps = true;
+		const verified = await app.request(routeOf(linkIn(inbox[0])));
+		expect(verified.headers.get("Location")).toContain(
+			"ploy_auth_status=email_verified",
+		);
+		expect(
+			store.db
+				.prepare(
+					"SELECT email_verified, screening_exempt FROM ploy_users WHERE email = ?",
+				)
+				.get("new@example.com"),
+		).toEqual({ email_verified: 1, screening_exempt: 1 });
+		expect(
+			await sendVerificationEmailAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("already_verified");
+		expect(await sendVerificationEmailAsAdmin(runtime, "missing")).toBe(
+			"not_found",
+		);
+	});
+
+	it("reports when the project cannot send email", async () => {
+		const { runtime, ids } = await seededUsers();
+		runtime.email = null;
+		expect(
+			await sendVerificationEmailAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("email_unavailable");
+	});
+
+	it("applies the email rate limits", async () => {
+		const { runtime, ids } = await seededUsers();
+		const send = () =>
+			sendVerificationEmailAsAdmin(runtime, ids["old@example.com"]);
+		await send();
+		await send();
+		await expect(send()).rejects.toMatchObject({ status: 429 });
+	});
+
+	it("marks an email verified and announces it", async () => {
+		const after = vi.fn(() => Promise.resolve());
+		const { runtime, ids, store } = await seededUsers();
+		runtime.hooks = {
+			before: () => Promise.resolve({ allow: true, message: null }),
+			after,
+		};
+		expect(
+			await markEmailVerifiedAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("verified");
+		expect(
+			store.db
+				.prepare("SELECT email_verified FROM ploy_users WHERE email = ?")
+				.get("new@example.com"),
+		).toEqual({ email_verified: 1 });
+		expect(after).toHaveBeenCalledWith(
+			"afterEmailVerified",
+			expect.objectContaining({
+				user: expect.objectContaining({
+					email: "new@example.com",
+					emailVerified: true,
+				}) as unknown,
+			}),
+		);
+		expect(
+			await markEmailVerifiedAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("already_verified");
 	});
 });

@@ -65,6 +65,14 @@ services:
       - PIERRE_GITHUB_SYNC_ENABLED=${PIERRE_GITHUB_SYNC_ENABLED:-false}
       - CODE_STORAGE_ENABLED=${CODE_STORAGE_ENABLED:-false}
 
+      # Sign-up IP reputation checks (optional)
+      - ABUSE_IPDB_API_KEY=${ABUSE_IPDB_API_KEY:-}
+      # Sign-up Turnstile challenge and bounce-driven domain blocking (optional)
+      - AUTH_TURNSTILE_SITE_KEY=${AUTH_TURNSTILE_SITE_KEY:-}
+      - AUTH_TURNSTILE_SECRET_KEY=${AUTH_TURNSTILE_SECRET_KEY:-}
+      - AUTH_TURNSTILE_PROJECT_IDS=${AUTH_TURNSTILE_PROJECT_IDS:-}
+      - EMAIL_BOUNCE_DOMAIN_AUTOBLOCK=${EMAIL_BOUNCE_DOMAIN_AUTOBLOCK:-}
+
       # Analytics (optional)
       - POSTHOG_KEY=${POSTHOG_KEY:-}
       - POSTHOG_HOST=${POSTHOG_HOST:-}

@@ -1,6 +1,7 @@
 ---
 title: Monorepos
-description: Deploy multiple Ploy projects from one repository and share local emulator state across them.
+seoTitle: "Monorepos: Deploy Many Ploy Projects from One Repo"
+description: Deploy several Ploy projects from one repository, one per ploy.yaml, share databases and other resources between them, and share local emulator state.
 icon: FolderTree
 ---
 
@@ -185,7 +186,7 @@ This means adding a deploy target to an existing monorepo is just `git add apps/
 
 ## How `base` interacts with monorepos
 
-In a monorepo, the build runs from the project's directory (the directory containing its `ploy.yaml`). Dependencies are installed from the **repo root** so workspace packages resolve. You don't need to set `base:` — it's inferred from the `ploy.yaml` location.
+In a monorepo, the build runs from the project's directory (the directory containing its `ploy.yaml`). Dependencies are installed from the **repo root** so workspace packages resolve, including for projects whose base directory is set in the project settings, as long as the app directory has no lockfile of its own. You don't need to set `base:` — it's inferred from the `ploy.yaml` location.
 
 The `base:` field is only required if your `ploy.yaml` lives at the **repo root** but the deployable code lives in a subdirectory. In that case `base:` tells the builder where to run the build:
 

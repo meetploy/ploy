@@ -765,3 +765,359 @@ test("DKIM-equivalent header whitespace leaves authenticated recipient and dedup
 		originalInput.subject,
 	]);
 });
+
+describe("real mail client shapes", () => {
+	const sentAt = "Wed, 2 Dec 2026 20:57:05 +0800";
+	const now = Date.parse(sentAt) + 60_000;
+	const gmailHeaders =
+		"content-type:to:subject:message-id:date:from:mime-version:from:to:cc:subject:date:message-id:reply-to:content-type";
+	const appleHeaders =
+		"to:date:message-id:subject:mime-version:content-type:from";
+	const gmailBody = [
+		"Hi team,",
+		"",
+		"The listing at https://directory.test/tool/service?ref=listing&utm=1 links",
+		'with rel="noopener noreferrer nofollow sponsored", not the advertised',
+		"dofollow backlink.",
+		"",
+		"Best regards,",
+		"Owner",
+		"",
+	].join("\r\n");
+	/** Gmail web, Plain text mode: no transfer encoding, folded subject, MIME headers signed. */
+	function gmailPlain(
+		body = gmailBody,
+		subject = "[to:customer@customer.test] Paid listing is nofollow, not the\r\n advertised dofollow backlink",
+	) {
+		return Buffer.from(
+			[
+				"MIME-Version: 1.0",
+				"From: Private Owner <owner@example.com>",
+				"Date: " + sentAt,
+				"Message-ID: <CAAH1WHyZeCdgo+LFYkZqs2vrNa6@mail.gmail.com>",
+				"Subject: " + subject,
+				"To: " + config.receive,
+				'Content-Type: text/plain; charset="UTF-8"',
+				"",
+				body,
+			].join("\r\n"),
+		);
+	}
+	/** Apple Mail rich text: multipart/alternative, its own Return-Path, quoted-printable parts. */
+	function appleRich(plainPart: string, extraPart = "") {
+		const boundary = "Apple-Mail=_F8E68F89-74CA-4C0D-BFF9-A471DD6C68AA";
+		return Buffer.from(
+			[
+				"Return-Path: <owner@example.com>",
+				"Received: from smtpclient.apple ([192.0.2.1])",
+				"\tby smtp.example.com with ESMTPSA id abc",
+				"From: Private Owner <owner@example.com>",
+				"Content-Type: multipart/alternative;",
+				'\tboundary="' + boundary + '"',
+				"Mime-Version: 1.0 (Mac OS X Mail 16.0 \\(3864.600.51.1.1\\))",
+				"Subject: [to:customer@customer.test] Paid listing is nofollow, not the",
+				" advertised dofollow backlink",
+				"Message-Id: <AEBCA4C0-FFE4-4A9E-8E33-DAC462B8E20D@example.com>",
+				"Date: " + sentAt,
+				"To: " + config.receive,
+				"X-Mailer: Apple Mail (2.3864.600.51.1.1)",
+				"",
+				"",
+				"--" + boundary,
+				plainPart,
+				...(extraPart ? ["--" + boundary, extraPart] : []),
+				"--" + boundary,
+				"Content-Transfer-Encoding: quoted-printable",
+				"Content-Type: text/html;",
+				"\tcharset=utf-8",
+				"",
+				// Apple Mail ends a part with a soft line break before the delimiter.
+				'<html><body><a href=3D"https://evil.test">Hidden HTML link</a></body></h=',
+				"tml>=",
+				"--" + boundary + "--",
+				"",
+			].join("\r\n"),
+		);
+	}
+	const applePlain = [
+		"Content-Transfer-Encoding: quoted-printable",
+		"Content-Type: text/plain;",
+		"\tcharset=utf-8",
+		"",
+		"Hi team,",
+		"=20",
+		'The listing links with rel=3D"noopener nofollow" instead of a dofollow =',
+		"backlink. Caf=C3=A9 regards.",
+	].join("\r\n");
+	const bodyOf = (message: Uint8Array) =>
+		Buffer.from(splitMessage(message).body).toString().slice(4);
+
+	test("accepts Gmail plain text with a folded subject and = in links", async () => {
+		const raw = await signed(gmailPlain(), gmailHeaders);
+		const input = await authenticateCompose(raw, fixedConfig, now, resolver);
+		expect(input.recipient).toBe("customer@customer.test");
+		expect(input.subject).toBe(
+			"Paid listing is nofollow, not the advertised dofollow backlink",
+		);
+		const output = buildComposedMessage(raw, fixedConfig, input);
+		expect(messageHeader(output, "content-transfer-encoding")).toBe("7bit");
+		expect(bodyOf(output)).toBe(gmailBody);
+	});
+
+	test("refuses Gmail plain text whose = sequences also read as quoted-printable", async () => {
+		await expect(
+			authenticateCompose(
+				await signed(
+					gmailPlain("Use code A=3D5 at checkout.\r\n"),
+					gmailHeaders,
+				),
+				fixedConfig,
+				now,
+				resolver,
+			),
+		).rejects.toThrow(/also read as quoted-printable/);
+	});
+
+	test("an unsigned transfer encoding added to Gmail plain text cannot change its text", async () => {
+		const raw = await signed(gmailPlain(), gmailHeaders);
+		for (const encoding of ["quoted-printable", "base64"]) {
+			const changed = Buffer.from(
+				raw
+					.toString("latin1")
+					.replace(
+						'charset="UTF-8"\r\n',
+						'charset="UTF-8"\r\nContent-Transfer-Encoding: ' +
+							encoding +
+							"\r\n",
+					),
+				"latin1",
+			);
+			await expect(
+				authenticateCompose(changed, fixedConfig, now, resolver),
+			).rejects.toThrow();
+		}
+	});
+
+	test("accepts Gmail plain text with an encoded-word subject", async () => {
+		const raw = await signed(
+			gmailPlain(
+				gmailBody,
+				"=?UTF-8?Q?=5Bto=3Acustomer=40customer=2Etest=5D_Caf=C3=A9_question?=",
+			),
+			gmailHeaders,
+		);
+		const input = await authenticateCompose(raw, fixedConfig, now, resolver);
+		expect(input.recipient).toBe("customer@customer.test");
+		expect(input.subject).toBe("Café question");
+		expect(
+			messageHeader(buildComposedMessage(raw, fixedConfig, input), "subject"),
+		).toMatch(/^=\?UTF-8\?B\?/);
+	});
+
+	test("uses the plain part of Apple Mail rich text and drops its HTML", async () => {
+		const raw = await signed(appleRich(applePlain), appleHeaders);
+		const input = await authenticateCompose(raw, fixedConfig, now, resolver);
+		const output = buildComposedMessage(raw, fixedConfig, input);
+		expect(messageHeader(output, "content-type")).toBe(
+			"text/plain; charset=utf-8",
+		);
+		expect(messageHeader(output, "content-transfer-encoding")).toBe(
+			"quoted-printable",
+		);
+		const text = Buffer.from(
+			bodyOf(output)
+				.replace(/=\r\n/g, "")
+				.replace(/=([0-9A-F]{2})/g, "%$1"),
+		).toString();
+		expect(decodeURIComponent(text)).toBe(
+			'Hi team,\r\n \r\nThe listing links with rel="noopener nofollow" instead of a dofollow backlink. Café regards.',
+		);
+		expect(Buffer.from(output).toString()).not.toContain("Hidden HTML link");
+		expect(Buffer.from(output).toString()).not.toContain("Apple-Mail");
+	});
+
+	test("decodes a base64 plain part of a Gmail rich-text message", async () => {
+		const boundary = "000000000000a1b2c3d4e5f6";
+		const raw = await signed(
+			Buffer.from(
+				[
+					"MIME-Version: 1.0",
+					"From: Private Owner <owner@example.com>",
+					"Date: " + sentAt,
+					"Message-ID: <CAAH1WHy-rich@mail.gmail.com>",
+					"Subject: [to:customer@customer.test] Hello",
+					"To: " + config.receive,
+					'Content-Type: multipart/alternative; boundary="' + boundary + '"',
+					"",
+					"--" + boundary,
+					'Content-Type: text/plain; charset="UTF-8"',
+					"Content-Transfer-Encoding: base64",
+					"",
+					Buffer.from("Grüße aus Berlin.\r\n").toString("base64"),
+					"--" + boundary,
+					'Content-Type: text/html; charset="UTF-8"',
+					"Content-Transfer-Encoding: quoted-printable",
+					"",
+					'<div dir=3D"ltr">Gr=C3=BC=C3=9Fe aus Berlin.</div>',
+					"",
+					"--" + boundary + "--",
+					"",
+				].join("\r\n"),
+			),
+			gmailHeaders,
+		);
+		const input = await authenticateCompose(raw, fixedConfig, now, resolver);
+		expect(input.plain?.text).toBe("Grüße aus Berlin.\r\n");
+	});
+
+	test("refuses rich text when DKIM does not sign Content-Type", async () => {
+		await expect(
+			authenticateCompose(
+				await signed(appleRich(applePlain), identityHeaders),
+				fixedConfig,
+				now,
+				resolver,
+			),
+		).rejects.toThrow(/DKIM signs their Content-Type/);
+	});
+
+	test("refuses attachments and inline images inside rich text", async () => {
+		for (const extra of [
+			"Content-Type: image/png; name=logo.png\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=",
+			"Content-Type: text/plain; charset=utf-8\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nNotes",
+			'Content-Type: multipart/related; boundary=inner\r\n\r\n--inner\r\nContent-Type: text/html\r\n\r\n<img src=3D"cid:logo">\r\n--inner--',
+		]) {
+			await expect(
+				authenticateCompose(
+					await signed(appleRich(applePlain, extra), appleHeaders),
+					fixedConfig,
+					now,
+					resolver,
+				),
+			).rejects.toThrow(/Attachments/);
+		}
+	});
+
+	test("refuses tampering with the plain part of signed rich text", async () => {
+		const raw = await signed(appleRich(applePlain), appleHeaders);
+		await expect(
+			authenticateCompose(
+				Buffer.from(
+					raw.toString("latin1").replace("Hi team", "Hi there"),
+					"latin1",
+				),
+				fixedConfig,
+				now,
+				resolver,
+			),
+		).rejects.toThrow(/Aligned DKIM.*body hash did not verify/);
+	});
+
+	test("a signed Content-Transfer-Encoding selects the decoder", async () => {
+		const raw = await signed(
+			Buffer.from(
+				gmailPlain(Buffer.from("Grüße, A=3D5.\r\n").toString("base64") + "\r\n")
+					.toString()
+					.replace(
+						'charset="UTF-8"',
+						'charset="UTF-8"\r\nContent-Transfer-Encoding: base64',
+					),
+			),
+			gmailHeaders + ":content-transfer-encoding",
+		);
+		const input = await authenticateCompose(raw, fixedConfig, now, resolver);
+		expect(input.plain?.text).toBe("Grüße, A=3D5.\r\n");
+	});
+
+	test("keeps format=flowed only from a signed Content-Type", async () => {
+		const flowed = (raw: Buffer) =>
+			Buffer.from(
+				raw
+					.toString()
+					.replace('charset="UTF-8"', 'charset="UTF-8"; format=flowed'),
+			);
+		const signedFlowed = await signed(flowed(gmailPlain()), gmailHeaders);
+		const input = await authenticateCompose(
+			signedFlowed,
+			fixedConfig,
+			now,
+			resolver,
+		);
+		expect(
+			messageHeader(
+				buildComposedMessage(signedFlowed, fixedConfig, input),
+				"content-type",
+			),
+		).toBe("text/plain; charset=utf-8; format=flowed");
+		const unsignedFlowed = flowed(await signed(gmailPlain(), identityHeaders));
+		const unsignedInput = await authenticateCompose(
+			unsignedFlowed,
+			fixedConfig,
+			now,
+			resolver,
+		);
+		expect(unsignedInput.plain?.flowed).toBeNull();
+	});
+
+	test("names the failed check in refusals", async () => {
+		const raw = gmailPlain();
+		const cases: [() => Promise<unknown>, RegExp][] = [
+			[
+				async () =>
+					await authenticateCompose(
+						await signed(raw, gmailHeaders, "gappssmtp.test"),
+						fixedConfig,
+						now,
+						resolver,
+					),
+				/signed by gappssmtp\.test, not example\.com/,
+			],
+			[
+				async () =>
+					await authenticateCompose(
+						await signed(raw, "from:to:date:message-id"),
+						fixedConfig,
+						now,
+						resolver,
+					),
+				/does not sign subject/,
+			],
+			[
+				async () =>
+					await authenticateCompose(
+						await signed(raw, gmailHeaders),
+						fixedConfig,
+						now + 2 * 3_600_000,
+						resolver,
+					),
+				/121 minutes old/,
+			],
+			[
+				async () =>
+					await authenticateCompose(
+						await signed(raw, gmailHeaders),
+						{ ...fixedConfig, senders: ["other@example.com"] },
+						now,
+						resolver,
+					),
+				/owner@example\.com is not an allowed compose sender/,
+			],
+			[
+				async () =>
+					await authenticateCompose(
+						await signed(
+							gmailPlain(gmailBody, "Paid listing is nofollow"),
+							gmailHeaders,
+						),
+						fixedConfig,
+						now,
+						resolver,
+					),
+				/must start with \[to:/,
+			],
+		];
+		for (const [run, message] of cases) {
+			await expect(run()).rejects.toThrow(message);
+		}
+	});
+});

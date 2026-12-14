@@ -52,7 +52,12 @@ const config :Workerd.Config = (
   ],
   sockets = [
     (name = "http", address = "*:8080", http = (), service = "publicIngress"),
-    (name = "internal", address = "*:8081", http = (), service = "internalIngress")
+    (name = "internal", address = "*:8081", http = (), service = "internalIngress"),
+    # Build preflight, for the builder only. Customer code can get requests
+    # onto the trusted 8081 path (ASSETS fetches, region forwarding), so the
+    # preflight gets its own socket, which no binding or outbound route reaches.
+    (name = "preflight", address = "*:8082", http = (),
+      service = (name = "main", entrypoint = "PloyPreflightService"))
   ],
   logging = (
     structuredLogging = true

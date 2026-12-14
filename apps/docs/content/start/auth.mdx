@@ -1,6 +1,7 @@
 ---
 title: Authentication
-description: Add user authentication to your Next.js application with Ploy Auth.
+seoTitle: Authentication with Ploy Auth — Ploy Start
+description: "Add user sign-in to your Next.js app with Ploy Auth: install @meetploy/auth-react, bind AUTH_DB in ploy.yaml, wrap the app in AuthProvider, and use useAuth."
 icon: Lock
 ---
 
@@ -191,6 +192,7 @@ interface AuthContextValue {
 		email: string,
 		password: string,
 		metadata?: Record<string, unknown>,
+		options?: { redirectTo?: string }, // where the verification link returns
 	) => Promise<PloyUser>;
 	signIn: (email: string, password: string) => Promise<PloyUser>;
 	requestPasswordReset: (
@@ -337,26 +339,27 @@ export function CustomSignInForm() {
 
 Common error responses from auth endpoints:
 
-| Status | `code`                     | Description                                                                    |
-| ------ | -------------------------- | ------------------------------------------------------------------------------ |
-| 400    | `invalid_email`            | Email validation failed                                                        |
-| 400    | `weak_password`            | Password shorter than 8 characters                                             |
-| 401    | `invalid_credentials`      | Wrong email or password                                                        |
-| 401    | `unauthorized`             | Missing, expired, or revoked session                                           |
-| 400    | `invalid_token`            | Reset, verification, or sign-in link is invalid, expired, or used              |
-| 400    | `name_required`            | The project requires a name for new accounts                                   |
-| 400    | `plus_address_not_allowed` | The project refuses new accounts with a `+` tag in the address                 |
-| 400    | `email_domain_blocked`     | The project refuses new accounts from disposable or forwarding email providers |
-| 403    | `email_not_verified`       | The project requires a verified email; `SignInForm` offers to resend it        |
-| 403    | `password_disabled`        | Email and password sign-in is turned off                                       |
-| 403    | `signups_disabled`         | Sign-ups are turned off                                                        |
-| 403    | `magic_link_disabled`      | Sign-in links are turned off                                                   |
-| 403    | `email_unavailable`        | Auth emails are off until email is enabled for the organization                |
-| 403    | `signup_blocked`           | An [auth hook](/auth/hooks) refused the sign-up                                |
-| 403    | `signin_blocked`           | An [auth hook](/auth/hooks) refused the sign-in                                |
-| 503    | `hook_failed`              | An [auth hook](/auth/hooks) failed or timed out, so the request failed         |
-| 409    | `user_exists`              | Email already registered                                                       |
-| 429    | `rate_limited`             | Too many attempts; see `Retry-After`                                           |
+| Status | `code`                     | Description                                                             |
+| ------ | -------------------------- | ----------------------------------------------------------------------- |
+| 400    | `invalid_email`            | Email validation failed                                                 |
+| 400    | `weak_password`            | Password shorter than 8 characters                                      |
+| 401    | `invalid_credentials`      | Wrong email or password                                                 |
+| 401    | `unauthorized`             | Missing, expired, or revoked session                                    |
+| 400    | `invalid_token`            | Reset, verification, or sign-in link is invalid, expired, or used       |
+| 400    | `name_required`            | The project requires a name for new accounts                            |
+| 400    | `plus_address_not_allowed` | The project refuses new accounts with a `+` tag in the address          |
+| 400    | `email_domain_blocked`     | The project refuses new accounts from this email domain                 |
+| 403    | `email_not_verified`       | The project requires a verified email; `SignInForm` offers to resend it |
+| 403    | `password_disabled`        | Email and password sign-in is turned off                                |
+| 403    | `signups_disabled`         | Sign-ups are turned off                                                 |
+| 403    | `magic_link_disabled`      | Sign-in links are turned off                                            |
+| 403    | `email_unavailable`        | Auth emails are off until email is enabled for the organization         |
+| 403    | `ip_blocked`               | The sign-up comes from an IP address with a record of abuse             |
+| 403    | `signup_blocked`           | An [auth hook](/auth/hooks) refused the sign-up                         |
+| 403    | `signin_blocked`           | An [auth hook](/auth/hooks) refused the sign-in                         |
+| 503    | `hook_failed`              | An [auth hook](/auth/hooks) failed or timed out, so the request failed  |
+| 409    | `user_exists`              | Email already registered                                                |
+| 429    | `rate_limited`             | Too many attempts; see `Retry-After`                                    |
 
 Handle errors in your components:
 

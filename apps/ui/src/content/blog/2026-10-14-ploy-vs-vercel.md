@@ -2,9 +2,10 @@
 id: "6"
 slug: "ploy-vs-vercel"
 date: "2026-10-14"
-title: "Ploy vs Vercel: open-source serverless cloud or managed hosting?"
-summary: "An honest comparison of Ploy and Vercel: both deploy from GitHub with preview URLs, but Ploy is open source, self-hostable, and ships databases, queues, cron, workflows, auth, and an AI gateway as part of the platform."
-categories: ["Comparisons"]
+updated: "2026-11-18"
+title: "Moving from Vercel to Ploy: a migration guide"
+summary: "How to move a Next.js or Vite app from Vercel to Ploy: import the project and its environment variables, add a ploy.yaml, replace Vercel-specific products with built-in bindings, and repoint the domain. Includes where Vercel is still the better fit."
+categories: ["Guides", "Comparisons"]
 image:
   src: "/blog/ploy-vs-vercel.png"
   alt: "Abstract indigo glow on a dark background representing a Ploy versus Vercel comparison"
@@ -15,6 +16,8 @@ image:
 Vercel is the default answer to "where do I host a Next.js app", and for good reason: push, preview, production, done. The question this post answers is what happens after the frontend is live, when the app needs a database, background jobs, user accounts, and you want the option to run all of it yourself.
 
 **Ploy** is an open-source serverless cloud. It deploys from GitHub with a preview URL per branch like Vercel does, and it also runs SQLite databases, queues, cron, durable workflows, sandboxes, managed auth, and an AI gateway as part of the platform rather than as add-ons. You can use the hosted version or self-host the whole thing for free. We build Ploy, so read this with that in mind; we have tried to keep it fair.
+
+This guide covers the move itself: what maps one to one, what changes, and the steps. For the feature-by-feature table, see the [Ploy vs Vercel comparison](/compare/vercel); for a wider list of options, see [Vercel alternatives](/alternatives/vercel).
 
 ## The short version
 
@@ -33,7 +36,7 @@ Vercel is the default answer to "where do I host a Next.js app", and for good re
 | AI gateway          | Included, OpenAI-compatible, AI SDK default provider       | AI Gateway                           |
 | Authentication      | Included (`auth:` in `ploy.yaml`)                          | Marketplace integrations             |
 | Skew protection     | On by default                                              | Available                            |
-| Hosted entry price  | Free; Pro $10/month                                        | Hobby free; Pro per seat             |
+| Hosted entry price  | Free; Pro $10/month per organization                       | Hobby free; Pro $20/month plus seats |
 
 ## Where Ploy is the better fit
 
@@ -84,9 +87,15 @@ Vercel has years of integrations, templates, and community answers. Ploy is youn
 
 If self-hosting holds no appeal and you are happy with a managed service, Vercel is a polished one.
 
-## Migration is small
+## How to move a project from Vercel to Ploy
 
 For most Next.js apps, moving to Ploy is a `ploy.yaml` and a push. `getPloyContext()` from `@meetploy/nextjs` is only needed when you adopt bindings. Environment variables stay `process.env`. Preview URLs, rollbacks, and build logs work the same way you are used to.
+
+1. **Import the project.** The **Migrate** page in the Ploy dashboard reads your Vercel projects with a Vercel access token and imports their settings and production environment variables. Vercel never returns values marked sensitive, so add those by hand in the project's settings. You can also skip the import and connect the GitHub repository directly.
+2. **Add a `ploy.yaml`.** A Vite or static site needs `kind: static`, the build command, and the output directory; a Next.js app adds the `@meetploy/nextjs` integration. See [Deploy Next.js on Ploy](/blog/deploy-nextjs-on-ploy) and [Deploy a React (Vite) app on Ploy](/blog/deploy-react-vite-app-on-ploy).
+3. **Replace Vercel-specific products.** Cron jobs from `vercel.json` become entries under `cron:`. Key-value and blob storage map to the [state](/features/storage) and [file storage](/features/file-storage) bindings. A marketplace Postgres database can stay where it is and be called from your server code, or you can move the data to a built-in [SQLite database](/features/database).
+4. **Push and check the preview.** Every branch gets its own URL, so verify the app on a preview deployment before touching production.
+5. **Repoint the domain.** Add each domain to the Ploy project, then change its DNS. The Vercel deployment keeps serving traffic until you do, so there is no downtime window to plan around. Custom domains are part of the Pro plan.
 
 ## Frequently Asked Questions
 
@@ -104,10 +113,10 @@ Both platforms have an AI gateway. On Ploy, `ai: true` in `ploy.yaml` gives work
 
 ### Which is cheaper?
 
-It depends on usage. Ploy's hosted plans are flat ($0 and $10 per month) and self-hosting is free. Vercel's pricing is per seat plus usage. Check both pricing pages for your own numbers.
+It depends on usage. Ploy's hosted plans are flat ($0 and $10 per month per organization) and self-hosting is free. Vercel Pro is a $20 monthly platform fee plus $20 per additional seat plus metered usage. See [Vercel pricing explained](/blog/vercel-pricing-explained) and [Ploy pricing](/pricing) for the numbers.
 
 ## Get started
 
 - **[Try Ploy free](https://meetploy.com/signup)**
-- See the full [Ploy vs Vercel comparison](https://meetploy.com/compare/vercel)
+- See the full [Ploy vs Vercel comparison](/compare/vercel) and the list of [Vercel alternatives](/alternatives/vercel)
 - Next: [Deploy Next.js on Ploy](/blog/deploy-nextjs-on-ploy)

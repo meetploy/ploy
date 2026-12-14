@@ -205,9 +205,11 @@ describe("compose durable dispatch", () => {
 	});
 	test("forged email cannot send and cannot create a claim", async () => {
 		const first = await incoming("forged", false);
-		expect(await composeInboundEmail(first.row, first.raw)).toHaveProperty(
-			"dropped",
-		);
+		// History names the failed check instead of one catch-all reason.
+		expect(await composeInboundEmail(first.row, first.raw)).toEqual({
+			dropped:
+				"Compose refused: Aligned DKIM signature required: the message is not DKIM-signed.",
+		});
 		expect(sendRawEmail).not.toHaveBeenCalled();
 		expect(
 			await db.query.emailComposeDispatch.findFirst({

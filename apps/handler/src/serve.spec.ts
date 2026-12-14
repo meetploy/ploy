@@ -288,6 +288,46 @@ describe("tryServeDynamicAsset", () => {
 		});
 	});
 
+	it("never reads storage outside the assets for decoded dot segments", async () => {
+		// `/x%2F..%2F..%2Fworker.js` survives URL normalization and decodes to this.
+		const store = createAssetStore({
+			"worker.js": "server source",
+			"assets/index.html": "home",
+		});
+
+		for (const pathname of ["/x/../../worker.js", "/_next/./../../worker.js"]) {
+			expect(
+				await serve(store, pathname, { version: 1 }, {}, { staticSite: true }),
+			).toBeNull();
+			expect(await serve(store, pathname, { version: 1, assets: {} })).toBe(
+				null,
+			);
+		}
+		expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
+	});
+
+	it("still serves files whose names contain dots", async () => {
+		const files = [
+			"/.well-known/security.txt",
+			"/static/file..name.js",
+			"/.hidden",
+		];
+		const store = createAssetStore(
+			Object.fromEntries(files.map((file) => [`assets${file}`, file])),
+		);
+
+		for (const file of files) {
+			const response = await serve(
+				store,
+				file,
+				{ version: 1 },
+				{},
+				{ staticSite: true },
+			);
+			expect(await response?.text(), file).toBe(file);
+		}
+	});
+
 	it("runs the worker without asset lookups when the index has no match", async () => {
 		const store = createAssetStore(indexed(["/about.html"]));
 
@@ -798,7 +838,7 @@ describe("PLOY_CONTEXT_RUNTIME_CODE", () => {
 interface WorkerModuleLike {
 	fetch?: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
 	scheduled?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
-	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<unknown>;
 	timer?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
 	workflows?: Record<
 		string,
@@ -829,15 +869,16 @@ function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
 	};
 }
 
-function instantiateWrapper(
+function wrapperModuleExports(
 	config: WrapperConfig,
 	modules: {
 		userWorkerModule: WorkerModuleLike;
 		ployHandlers?: WorkerModuleLike;
 	},
-): {
-	fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
-} {
+): Record<
+	string,
+	{ fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> }
+> {
 	// Strip ESM imports (runtime modules and the user worker/handlers modules)
 	// and swap the default export for an assignment so the generated wrapper
 	// can run inside a plain VM context with the modules injected as globals.
@@ -845,7 +886,8 @@ function instantiateWrapper(
 		.split("\n")
 		.filter((line) => !line.trimStart().startsWith("import "))
 		.join("\n")
-		.replace("export default {", "moduleExports.handler = {");
+		.replace("export default {", "moduleExports.handler = {")
+		.replaceAll(/^export const (\w+) =/gm, "moduleExports.$1 =");
 
 	const sandbox: Record<string, unknown> = {
 		moduleExports: {} as { handler?: unknown },
@@ -884,7 +926,7 @@ function instantiateWrapper(
 		currentAiToken: async () => "scoped-ai-token",
 	};
 	runInNewContext(source, sandbox);
-	return (sandbox.moduleExports as { handler: never }).handler;
+	return sandbox.moduleExports as never;
 }
 
 function cronTriggerRequest(headers: Record<string, string> = {}): Request {
@@ -1096,6 +1138,77 @@ describe("generateWrapperCode worker boundary", () => {
 		const handlerEnv = message.mock.calls[0]?.[1] as Record<string, unknown>;
 		expect(Object.keys(handlerEnv).sort()).toEqual(["QUEUE", "vars"]);
 		expect(handlerEnv.vars).toEqual({ PUBLIC_VALUE: "visible" });
+	});
+
+	describe("queue handler results", () => {
+		const deadLetterError = new Error("Invalid order");
+		Object.defineProperty(deadLetterError, Symbol.for("ploy.queue.result"), {
+			value: { action: "deadLetter", reason: "Invalid order" },
+		});
+
+		async function deliver(message: () => Promise<unknown>): Promise<Response> {
+			const wrapper = instantiateWrapper(
+				baseWrapperConfig({
+					queueBindings: [
+						{
+							bindingName: "QUEUE",
+							queueId: "queue-id",
+							queueName: "orders",
+						},
+					],
+				}),
+				{ userWorkerModule: { message } },
+			);
+			return await wrapper.fetch(
+				new Request("https://example.com/_ploy/queue/message", {
+					method: "POST",
+					headers: {
+						"X-Ploy-Queue-Message": "message-id",
+						"X-Ploy-Queue-Name": "orders",
+					},
+					body: JSON.stringify({ payload: {} }),
+				}),
+				{ __ployBroker: { fetch: vi.fn() }, __ployDb: { fetch: vi.fn() } },
+				{},
+			);
+		}
+
+		it("answers a returned retry with its delay", async () => {
+			const response = await deliver(async () => ({
+				action: "retry",
+				delayMs: 5000,
+				reason: "rate limited",
+			}));
+			expect(response.status).toBe(500);
+			expect(await response.json()).toEqual({
+				success: false,
+				error: "rate limited",
+				retryDelayMs: 5000,
+			});
+		});
+
+		it("answers a dead-letter attached to a thrown error", async () => {
+			const response = await deliver(async () => {
+				throw deadLetterError;
+			});
+			expect(response.status).toBe(500);
+			expect(await response.json()).toEqual({
+				success: false,
+				error: "Invalid order",
+				deadLetter: true,
+			});
+		});
+
+		it("answers a plain thrown error as before", async () => {
+			const response = await deliver(async () => {
+				throw new Error("upstream down");
+			});
+			expect(response.status).toBe(500);
+			const body = (await response.json()) as Record<string, unknown>;
+			expect(body.success).toBe(false);
+			expect(body).not.toHaveProperty("retryDelayMs");
+			expect(body).not.toHaveProperty("deadLetter");
+		});
 	});
 
 	it("preserves scoped raw AI credentials in the public worker environment", async () => {
@@ -2112,27 +2225,6 @@ describe("request timing", () => {
 		expect(response.headers.has("Server-Timing")).toBe(false);
 	});
 });
-describe("isPrivateNextJsCachePath", () => {
-	it.each([
-		"/cdn-cgi/_next_cache",
-		"/cdn-cgi/_next_cache/build-id/index.cache",
-		"/cdn-cgi/_next_cache/__fetch/build-id/fetch-key",
-		"/cdn-cgi/%5Fnext_cache/build-id/index.cache",
-		"/cdn-cgi%2F_next_cache/build-id/index.cache",
-		"//cdn-cgi//_next_cache/build-id/index.cache",
-	])("blocks public access to raw prerender and fetch payloads: %s", (path) => {
-		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(true);
-	});
-	it.each([
-		"/",
-		"/_next/static/app.js",
-		"/cdn-cgi/_next_cacheable",
-		"/cdn-cgi/image/logo.png",
-		"/invalid%",
-	])("does not reserve unrelated paths: %s", (path) => {
-		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(false);
-	});
-});
 describe("Next.js static cache scoped assets", () => {
 	it("preserves OpenNext's private cache URL and pins the internal asset fetch", async () => {
 		const url =
@@ -2220,6 +2312,35 @@ describe("public Next.js cache isolation", () => {
 			expect(await response.text()).toBe("Not Found");
 		},
 	);
+});
+
+describe("ASSETS binding host isolation", () => {
+	it("refuses an asset fetch for another project's host", async () => {
+		const memoryRead = vi.fn().mockResolvedValueOnce({
+			deployment: {
+				projectId: "victim-project",
+				organizationId: "victim-org",
+				deploymentId: "victim-deployment",
+				projectKind: "dynamic",
+				accessProtection: { signInUrl: "https://ploy.example/sign-in" },
+			},
+		});
+		const response = await serveModule.default.fetch(
+			new Request("http://handler-internal/private/report?dpl=!", {
+				headers: {
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Host": "victim.example",
+					"X-Ploy-Asset-Fetch": "attacker-deployment",
+					"X-Ploy-Asset-Project": "attacker-project",
+				},
+			}),
+			{ memoryCache: { read: memoryRead } } as never,
+			{} as never,
+		);
+		expect(response.status).toBe(404);
+		expect(await response.text()).toBe("Deployment not found");
+		expect(memoryRead).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe("aiCredentialRuntimeCode", () => {
@@ -2349,5 +2470,178 @@ describe("aiCredentialRuntimeCode", () => {
 		expect(await external.json()).toMatchObject({
 			authorization: "Bearer load-token",
 		});
+	});
+});
+
+function instantiateWrapper(
+	config: WrapperConfig,
+	modules: {
+		userWorkerModule: WorkerModuleLike;
+		ployHandlers?: WorkerModuleLike;
+	},
+): {
+	fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
+} {
+	return wrapperModuleExports(config, modules).handler;
+}
+
+describe("build preflight", () => {
+	const target = { projectId: "project", deploymentId: "deployment" };
+
+	function preflightRequest(body: unknown = target): Request {
+		return new Request("http://handler-preflight/preflight", {
+			method: "POST",
+			body: JSON.stringify(body),
+		});
+	}
+
+	function preflightEnv(start: (factory: () => Promise<unknown>) => unknown) {
+		const getEntrypoint = vi.fn((_name?: string) => ({
+			fetch: async () => {
+				await start(factory);
+				return new Response(null, { status: 204 });
+			},
+		}));
+		let factory: () => Promise<unknown> = async () => undefined;
+		const loader = {
+			get: vi.fn((_id: string | null, load: () => Promise<unknown>) => {
+				factory = load;
+				return { getEntrypoint };
+			}),
+		};
+		const internal = vi.fn(async (_url: string) =>
+			Response.json({
+				...target,
+				projectKind: "dynamic",
+				organizationId: "org",
+				environmentVariables: { API_URL: "https://api.example" },
+			}),
+		);
+		const s3 = vi.fn(async (url: string | Request) =>
+			String(url).endsWith("/sites/project/deployment/index.js")
+				? new Response("export default {};")
+				: new Response("<Error><Code>NoSuchKey</Code></Error>", {
+						status: 404,
+					}),
+		);
+		const memoryCache = { read: vi.fn() };
+		return {
+			getEntrypoint,
+			loader,
+			internal,
+			memoryCache,
+			env: {
+				loader,
+				internal: { fetch: internal },
+				s3: { fetch: s3 },
+				memoryCache,
+				outbound: {},
+				tail: {},
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://s3.local",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "key",
+				S3_SECRET_ACCESS_KEY: "secret",
+				WORKER_STARTUP_CPU_LIMIT_MS: "750",
+			} as never,
+			ctx: {
+				exports: {
+					PloyScopedService: vi.fn(),
+					PloyAiTokenService: vi.fn(),
+					PloyDeploymentService: vi.fn(),
+				},
+			} as never,
+		};
+	}
+
+	it("gives every wrapper an entrypoint that starts the worker without running its handlers", async () => {
+		const userFetch = vi.fn();
+		const exported = wrapperModuleExports(baseWrapperConfig({}), {
+			userWorkerModule: { fetch: userFetch },
+		});
+
+		const response = await exported.PloyPreflight.fetch(
+			new Request("http://preflight/"),
+			{},
+			{},
+		);
+
+		expect(response.status).toBe(204);
+		expect(userFetch).not.toHaveBeenCalled();
+	});
+
+	it("loads the deployment uncached, like serving does, and starts it", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		let config: Record<string, unknown> | undefined;
+		const preflight = preflightEnv(async (factory) => {
+			config = (await factory()) as Record<string, unknown>;
+		});
+
+		const response = await serveModule.PloyPreflightService.fetch(
+			preflightRequest(),
+			preflight.env,
+			preflight.ctx,
+		);
+
+		expect(await response.json()).toEqual({ outcome: "started" });
+		expect(response.status).toBe(200);
+		expect(preflight.internal).toHaveBeenCalledWith(
+			"http://internal/deployment-resolver/preflight/project/deployment",
+			expect.anything(),
+		);
+		expect(preflight.loader.get).toHaveBeenCalledWith(
+			null,
+			expect.any(Function),
+		);
+		expect(preflight.getEntrypoint).toHaveBeenCalledWith("PloyPreflight");
+		expect(preflight.memoryCache.read).not.toHaveBeenCalled();
+		expect(config).toMatchObject({
+			mainModule: "__ploy_wrapper.js",
+			limits: { startupCpuMs: 750 },
+			env: { vars: { API_URL: "https://api.example" } },
+			tails: [],
+		});
+		const modules = config?.modules as Record<string, { js?: string }>;
+		expect(modules["__ploy_runtime/env-inject.js"]?.js).toContain("API_URL");
+		expect(modules["__ploy_wrapper.js"]?.js).toContain(
+			"export const PloyPreflight",
+		);
+	});
+
+	it("reports a worker that throws while starting", async () => {
+		const preflight = preflightEnv(() => {
+			throw new Error(
+				"Failed to start Worker:\nUncaught Error: boom\n  at index.js:1:7",
+			);
+		});
+
+		const response = await serveModule.PloyPreflightService.fetch(
+			preflightRequest(),
+			preflight.env,
+			preflight.ctx,
+		);
+
+		expect(response.status).toBe(422);
+		expect(await response.json()).toEqual({
+			outcome: "startup_failed",
+			error: "Failed to start Worker:\nUncaught Error: boom\n  at index.js:1:7",
+		});
+	});
+
+	it("names the startup CPU limit a worker ran into", async () => {
+		const preflight = preflightEnv(() => {
+			throw new Error("Worker exceeded CPU time limit during startup.");
+		});
+
+		const response = await serveModule.PloyPreflightService.fetch(
+			preflightRequest(),
+			preflight.env,
+			preflight.ctx,
+		);
+
+		expect(response.status).toBe(422);
+		expect(((await response.json()) as { error: string }).error).toContain(
+			"startup CPU time limit of 750 ms",
+		);
 	});
 });

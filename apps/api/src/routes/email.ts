@@ -11,11 +11,16 @@ import {
 	and,
 	db,
 	EmailAccessStatus,
+	EmailDmarcPolicy,
 	EmailDomainKind,
 	EmailDomainStatus,
 	EmailInboundStatus,
+	EmailMessageStatus,
+	EmailPurpose,
 	EmailSuppressionReason,
 	eq,
+	gte,
+	inArray,
 	isNotNull,
 	OrganizationStatus,
 	sql,
@@ -23,6 +28,7 @@ import {
 } from "@meetploy/db";
 import {
 	addCustomDomain,
+	emailDomainDmarc,
 	emailDomainDnsRecords,
 	EmailError,
 	findManagedDnsDomain,
@@ -33,6 +39,8 @@ import {
 	normalizeDomain,
 	refreshEmailDomain,
 	removeEmailDomain,
+	restorePloyDmarc,
+	setEmailDomainDmarcPolicy,
 	setEmailDomainReceiving,
 	storedRecordChecks,
 } from "@meetploy/email";
@@ -66,6 +74,40 @@ const dnsRecordSchema = z.object({
 		.optional(),
 });
 
+const dmarcPolicySchema = z.enum(["none", "quarantine", "reject"]);
+
+const dmarcPolicySettingSchema = z.nativeEnum(EmailDmarcPolicy).openapi({
+	description:
+		"auto (default): reject when the domain's Ploy DNS zone shows no mail senders other than Ploy, none otherwise. none, quarantine and reject are written as set.",
+});
+
+const emailDmarcSenderSchema = z.object({
+	kind: z.enum(["spf", "dkim", "mx", "subdomain_spf", "subdomain_cname"]),
+	/** Fully qualified record name. */
+	name: z.string(),
+	value: z.string(),
+	/** The part of the record that authorizes the sender. */
+	detail: z.string(),
+	/** The service the record belongs to, when recognized. */
+	service: z.string().nullable(),
+});
+
+const emailDomainDmarcSchema = z.object({
+	setting: dmarcPolicySettingSchema,
+	/** The policy Ploy writes on Ploy DNS, or suggests elsewhere. */
+	policy: dmarcPolicySchema,
+	/**
+	 * ploy: Ploy writes the record. customer: the customer's own record in Ploy
+	 * DNS is in effect. external: the domain is not on Ploy DNS.
+	 */
+	owner: z.enum(["ploy", "customer", "external"]),
+	/** The DMARC record in effect in the Ploy DNS zone. */
+	record: z.string().nullable(),
+	recordPolicy: dmarcPolicySchema.nullable(),
+	/** Other mail senders in the zone; null when Ploy does not host it. */
+	otherSenders: z.array(emailDmarcSenderSchema).nullable(),
+});
+
 const emailDomainSchema = z.object({
 	id: z.string(),
 	domain: z.string(),
@@ -82,6 +124,10 @@ const emailDomainSchema = z.object({
 	/** When the per-record DNS checks ran; null when none are stored. */
 	recordsCheckedAt: z.date().nullable(),
 	records: z.array(dnsRecordSchema),
+	dmarc: emailDomainDmarcSchema.nullable().openapi({
+		description:
+			"DMARC policy of a custom domain and the other mail senders it is based on; null for the ploy.email domain.",
+	}),
 });
 
 const emailRouteSchema = z.object({
@@ -138,6 +184,20 @@ function serializeInbound(
 	};
 }
 
+const emailOutboundSchema = z.object({
+	id: z.string(),
+	createdAt: z.date(),
+	updatedAt: z.date(),
+	projectId: z.string().nullable(),
+	projectName: z.string().nullable(),
+	purpose: z.nativeEnum(EmailPurpose),
+	from: z.string(),
+	to: z.string(),
+	subject: z.string(),
+	status: z.nativeEnum(EmailMessageStatus),
+	error: z.string().nullable(),
+});
+
 const projectFilterQuerySchema = z.object({
 	projectId: z.string().min(1).optional(),
 });
@@ -156,7 +216,7 @@ const emailAccessSchema = z.object({
 	reviewedAt: z.date().nullable(),
 });
 
-async function assertMember(userId: string, organizationId: string) {
+export async function assertMember(userId: string, organizationId: string) {
 	const membership = await db.query.userOrganization.findFirst({
 		where: {
 			userId: { eq: userId },
@@ -172,7 +232,7 @@ async function assertMember(userId: string, organizationId: string) {
 	}
 }
 
-function requireUser(user: ServerTypes["Variables"]["user"]) {
+export function requireUser(user: ServerTypes["Variables"]["user"]) {
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
@@ -182,9 +242,11 @@ function requireUser(user: ServerTypes["Variables"]["user"]) {
 async function serializeDomain(
 	row: EmailDomainRow,
 ): Promise<z.infer<typeof emailDomainSchema>> {
-	const managedDns =
-		row.kind === EmailDomainKind.PLATFORM ||
-		(await findManagedDnsDomain(row.organizationId, row.domain)) !== null;
+	const zone =
+		row.kind === EmailDomainKind.CUSTOM
+			? await findManagedDnsDomain(row.organizationId, row.domain)
+			: null;
+	const managedDns = row.kind === EmailDomainKind.PLATFORM || zone !== null;
 	const records = emailDomainDnsRecords(row);
 	const { checkedAt, checks } = storedRecordChecks(row, records);
 	return {
@@ -203,10 +265,11 @@ async function serializeDomain(
 			...record,
 			check: checks[index],
 		})),
+		dmarc: await emailDomainDmarc(row, zone),
 	};
 }
 
-async function findDomain(organizationId: string, domainId: string) {
+export async function findDomain(organizationId: string, domainId: string) {
 	const row = await db.query.emailDomain.findFirst({
 		where: { id: { eq: domainId }, organizationId: { eq: organizationId } },
 	});
@@ -272,7 +335,13 @@ email.openapi(getEmailRoute, async (c) => {
 const deliverabilityRoute = createRoute({
 	method: "get",
 	path: "/{orgId}/email/deliverability",
-	request: { params: z.object({ orgId: z.string() }) },
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: z.object({
+			blockedOffset: z.coerce.number().int().min(0).default(0),
+			blockedLimit: z.coerce.number().int().min(1).max(100).default(10),
+		}),
+	},
 	responses: {
 		200: {
 			content: {
@@ -313,13 +382,106 @@ const deliverabilityRoute = createRoute({
 email.openapi(deliverabilityRoute, async (c) => {
 	const user = requireUser(c.get("user"));
 	const { orgId } = c.req.valid("param");
+	const { blockedOffset, blockedLimit } = c.req.valid("query");
 	await assertMember(user.id, orgId);
 
 	const [reputation, blocked] = await Promise.all([
 		getEmailReputation(orgId),
-		listBlockedAddresses(orgId),
+		listBlockedAddresses(orgId, {
+			limit: blockedLimit,
+			offset: blockedOffset,
+		}),
 	]);
 	return c.json({ reputation, blocked }, 200);
+});
+
+const statsRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/email/stats",
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: projectFilterQuerySchema.extend({
+			days: z.enum(["7", "30"]).default("7"),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						days: z.number(),
+						since: z.date(),
+						sent: z.number(),
+						delivered: z.number(),
+						bounced: z.number(),
+						complained: z.number(),
+						failed: z.number(),
+						received: z.number(),
+					}),
+				},
+			},
+			description:
+				"Emails sent (one per recipient) by delivery status and emails received over the last 7 or 30 days, optionally of one project.",
+		},
+	},
+});
+
+email.openapi(statsRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	const { projectId, days } = c.req.valid("query");
+	await assertMember(user.id, orgId);
+
+	const windowDays = Number(days);
+	const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
+	const message = tables.emailMessage;
+	const inbound = tables.emailInbound;
+	const withStatus = (...statuses: EmailMessageStatus[]) =>
+		sql<number>`count(*) filter (where ${inArray(message.status, statuses)})::int`;
+	const [[outbound], [received]] = await Promise.all([
+		db
+			.select({
+				sent: sql<number>`count(*)::int`,
+				delivered: withStatus(EmailMessageStatus.DELIVERED),
+				bounced: withStatus(EmailMessageStatus.BOUNCED),
+				complained: withStatus(EmailMessageStatus.COMPLAINED),
+				failed: withStatus(
+					EmailMessageStatus.REJECTED,
+					EmailMessageStatus.FAILED,
+				),
+			})
+			.from(message)
+			.where(
+				and(
+					eq(message.organizationId, orgId),
+					gte(message.createdAt, since),
+					projectId ? eq(message.projectId, projectId) : undefined,
+				),
+			),
+		db
+			.select({ count: sql<number>`count(*)::int` })
+			.from(inbound)
+			.where(
+				and(
+					eq(inbound.organizationId, orgId),
+					gte(inbound.createdAt, since),
+					projectId ? eq(inbound.projectId, projectId) : undefined,
+				),
+			),
+	]);
+	return c.json(
+		{
+			days: windowDays,
+			since,
+			sent: outbound?.sent ?? 0,
+			delivered: outbound?.delivered ?? 0,
+			bounced: outbound?.bounced ?? 0,
+			complained: outbound?.complained ?? 0,
+			failed: outbound?.failed ?? 0,
+			received: received?.count ?? 0,
+		},
+		200,
+	);
 });
 
 const requestAccessRoute = createRoute({
@@ -410,7 +572,10 @@ const addDomainRoute = createRoute({
 		body: {
 			content: {
 				"application/json": {
-					schema: z.object({ domain: z.string().trim().min(3).max(253) }),
+					schema: z.object({
+						domain: z.string().trim().min(3).max(253),
+						dmarcPolicy: dmarcPolicySettingSchema.optional(),
+					}),
 				},
 			},
 		},
@@ -427,7 +592,8 @@ const addDomainRoute = createRoute({
 
 email.openapi(addDomainRoute, async (c) => {
 	const { orgId } = c.req.valid("param");
-	const domain = normalizeDomain(c.req.valid("json").domain);
+	const body = c.req.valid("json");
+	const domain = normalizeDomain(body.domain);
 	if (!domain) {
 		throw new EmailError("invalid_domain", "Enter a domain like example.com.");
 	}
@@ -443,7 +609,7 @@ email.openapi(addDomainRoute, async (c) => {
 		);
 	}
 
-	const { row } = await addCustomDomain(orgId, domain);
+	const { row } = await addCustomDomain(orgId, domain, body.dmarcPolicy);
 	return c.json({ domain: await serializeDomain(row) }, 201);
 });
 
@@ -505,7 +671,10 @@ const updateDomainRoute = createRoute({
 		body: {
 			content: {
 				"application/json": {
-					schema: z.object({ receivingEnabled: z.boolean() }),
+					schema: z.object({
+						receivingEnabled: z.boolean().optional(),
+						dmarcPolicy: dmarcPolicySettingSchema.optional(),
+					}),
 				},
 			},
 		},
@@ -515,22 +684,51 @@ const updateDomainRoute = createRoute({
 			content: {
 				"application/json": { schema: z.object({ domain: emailDomainSchema }) },
 			},
-			description: "Receiving turned on or off for a custom domain.",
+			description: "Receiving or the DMARC policy of a custom domain changed.",
 		},
 	},
 });
 
 email.openapi(updateDomainRoute, async (c) => {
 	const { orgId, domainId } = c.req.valid("param");
-	const { receivingEnabled } = c.req.valid("json");
-	const row = await findDomain(orgId, domainId);
+	const { receivingEnabled, dmarcPolicy } = c.req.valid("json");
+	let row = await findDomain(orgId, domainId);
 	if (row.kind !== EmailDomainKind.CUSTOM) {
 		throw new HTTPException(400, {
-			message: "The organization's ploy.email domain always receives email.",
+			message:
+				"The organization's ploy.email domain always receives email and its DMARC record is managed by Ploy.",
 		});
 	}
-	const updated = await setEmailDomainReceiving(row, receivingEnabled);
-	return c.json({ domain: await serializeDomain(updated) }, 200);
+	if (receivingEnabled !== undefined) {
+		row = await setEmailDomainReceiving(row, receivingEnabled);
+	}
+	if (dmarcPolicy !== undefined) {
+		row = await setEmailDomainDmarcPolicy(row, dmarcPolicy);
+	}
+	return c.json({ domain: await serializeDomain(row) }, 200);
+});
+
+const restoreDmarcRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/email/domains/{domainId}/dmarc/restore",
+	request: {
+		params: z.object({ orgId: z.string(), domainId: z.string() }),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": { schema: z.object({ domain: emailDomainSchema }) },
+			},
+			description:
+				"The customer's own `_dmarc` record was removed from Ploy DNS and Ploy writes the domain's DMARC record from its setting again.",
+		},
+	},
+});
+
+email.openapi(restoreDmarcRoute, async (c) => {
+	const { orgId, domainId } = c.req.valid("param");
+	const row = await restorePloyDmarc(await findDomain(orgId, domainId));
+	return c.json({ domain: await serializeDomain(row) }, 200);
 });
 
 const listRoutesRoute = createRoute({
@@ -643,6 +841,58 @@ email.openapi(listInboundRoute, async (c) => {
 			messages: messages.map((message) =>
 				serializeInbound(message, message.project?.name ?? null),
 			),
+		},
+		200,
+	);
+});
+
+const listOutboundRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/email/outbound",
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: projectFilterQuerySchema,
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({ messages: z.array(emailOutboundSchema) }),
+				},
+			},
+			description:
+				"The organization's latest 100 sent emails, one per recipient, optionally of one project.",
+		},
+	},
+});
+
+email.openapi(listOutboundRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	const { projectId } = c.req.valid("query");
+	await assertMember(user.id, orgId);
+
+	const messages = await db.query.emailMessage.findMany({
+		where: { organizationId: { eq: orgId }, ...projectFilter(projectId) },
+		orderBy: { createdAt: "desc" },
+		limit: 100,
+		with: { project: { columns: { name: true } } },
+	});
+	return c.json(
+		{
+			messages: messages.map((message) => ({
+				id: message.id,
+				createdAt: message.createdAt,
+				updatedAt: message.updatedAt,
+				projectId: message.projectId,
+				projectName: message.project?.name ?? null,
+				purpose: message.purpose,
+				from: message.fromAddress,
+				to: message.toAddress,
+				subject: message.subject,
+				status: message.status,
+				error: message.error,
+			})),
 		},
 		200,
 	);
