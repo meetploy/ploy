@@ -10,7 +10,7 @@ import type { AuthEmailMessage, AuthRuntime } from "./types.js";
 
 let scope = 0;
 
-function setup(challenge: boolean) {
+function setup(challenge: boolean, enforced?: () => Promise<boolean>) {
 	const db = new DatabaseSync(":memory:");
 	const sent: AuthEmailMessage[] = [];
 	const verify = vi.fn((token: string) => Promise.resolve(token === "good"));
@@ -56,7 +56,9 @@ function setup(challenge: boolean) {
 				return Promise.resolve();
 			},
 		},
-		humanChallenge: challenge ? { siteKey: "site-key-1", verify } : null,
+		humanChallenge: challenge
+			? { siteKey: "site-key-1", verify, enforced }
+			: null,
 	};
 	return {
 		app: createAuthRoutes({ resolveRuntime: () => runtime }),
@@ -126,6 +128,19 @@ describe("human-verification challenge", () => {
 		expect(passed.status).toBe(200);
 		expect(sent).toHaveLength(1);
 		expect(verify).toHaveBeenLastCalledWith("good", "203.0.113.1");
+	});
+
+	it("lets a frontend without the widget sign up until it is enforced", async () => {
+		const { app, sent } = setup(true, () => Promise.resolve(false));
+		expect((await post(app, "/signup", signup)).status).toBe(200);
+		expect(sent).toHaveLength(1);
+		// A token that is sent is still checked.
+		const failed = await post(app, "/signup", {
+			...signup,
+			email: "other@example.com",
+			turnstileToken: "bad",
+		});
+		expect(await failed.json()).toMatchObject({ code: "challenge_failed" });
 	});
 
 	it("accepts the widget's own form field", async () => {

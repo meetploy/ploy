@@ -1,5 +1,12 @@
 import { describe, expect, test, vi } from "vitest";
 
+vi.mock("@meetploy/cache", () => ({
+	redisClient: {
+		get: () => Promise.resolve(null),
+		set: () => Promise.resolve("OK"),
+	},
+}));
+
 import {
 	isTurnstileEnabledFor,
 	turnstileChallenge,
@@ -53,10 +60,77 @@ describe("isTurnstileEnabledFor", () => {
 
 	test("the challenge carries the site key", () => {
 		expect(
-			turnstileChallenge("p1", { ...keys, AUTH_TURNSTILE_PROJECT_IDS: "p1" })
-				?.siteKey,
+			turnstileChallenge("p1", "d1", {
+				...keys,
+				AUTH_TURNSTILE_PROJECT_IDS: "p1",
+			})?.siteKey,
 		).toBe("site");
-		expect(turnstileChallenge("p1", keys)).toBeNull();
+		expect(turnstileChallenge("p1", "d1", keys)).toBeNull();
+	});
+});
+
+describe("turnstileChallenge enforcement", () => {
+	const env = { ...keys, AUTH_TURNSTILE_PROJECT_IDS: "p1" };
+
+	function memoryStore() {
+		const values = new Map<string, string>();
+		return {
+			get: (key: string) => Promise.resolve(values.get(key) ?? null),
+			set: (key: string, value: string) => {
+				values.set(key, value);
+				return Promise.resolve("OK");
+			},
+		};
+	}
+
+	test("enforces only once the deployment sent a valid token", async () => {
+		const store = memoryStore();
+		const challenge = turnstileChallenge(
+			"p1",
+			"d1",
+			env,
+			store,
+			answering(200, { success: true }),
+		)!;
+		await expect(challenge.enforced()).resolves.toBe(false);
+		await expect(challenge.verify("token", null)).resolves.toBe(true);
+		await expect(challenge.enforced()).resolves.toBe(true);
+
+		// A newer or rolled-back deployment starts unenforced again.
+		const other = turnstileChallenge("p1", "d2", env, store)!;
+		await expect(other.enforced()).resolves.toBe(false);
+	});
+
+	test("a rejected or unchecked token does not enforce", async () => {
+		const store = memoryStore();
+		const rejected = turnstileChallenge(
+			"p1",
+			"d1",
+			env,
+			store,
+			answering(200, {
+				success: false,
+				"error-codes": ["invalid-input-response"],
+			}),
+		)!;
+		await expect(rejected.verify("token", null)).resolves.toBe(false);
+		const offline = turnstileChallenge(
+			"p1",
+			"d1",
+			env,
+			store,
+			answering(503, {}),
+		)!;
+		await expect(offline.verify("token", null)).resolves.toBe(true);
+		await expect(offline.enforced()).resolves.toBe(false);
+	});
+
+	test("an unreachable store never enforces", async () => {
+		const challenge = turnstileChallenge("p1", "d1", env, {
+			get: () => Promise.reject(new Error("down")),
+			set: () => Promise.reject(new Error("down")),
+		})!;
+		await expect(challenge.enforced()).resolves.toBe(false);
 	});
 });
 

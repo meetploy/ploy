@@ -265,7 +265,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		blockedEmailDomains: cachedBlockedEmailDomains,
 		isDisposableEmailDomain: isDisposableEmailDomainOrMailHost,
 		isAbusiveIp,
-		humanChallenge: turnstileChallenge(projectId),
+		humanChallenge: turnstileChallenge(projectId, deploymentId),
 		hooks: binding.hooksEnabled
 			? deploymentAuthHooks({
 					projectId,

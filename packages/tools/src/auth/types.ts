@@ -234,6 +234,11 @@ export interface AuthRuntime {
 		siteKey: string;
 		/** Whether a widget token is valid; must not throw. */
 		verify: (token: string, clientIp: string | null) => Promise<boolean>;
+		/**
+		 * Whether a request without a token is refused, e.g. only once the
+		 * app's pages render the widget; must not throw. Missing refuses.
+		 */
+		enforced?: () => Promise<boolean>;
 	} | null;
 	/** JWKS URLs replacing the providers' own, for the local emulator only. */
 	jwksUrls?: Partial<Record<"google" | "apple", string>>;

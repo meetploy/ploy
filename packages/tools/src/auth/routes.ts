@@ -368,6 +368,10 @@ async function assertHumanChallenge(
 		optionalString(body, "turnstileToken") ??
 		optionalString(body, "cf-turnstile-response");
 	if (!token) {
+		// An app whose pages do not render the widget yet keeps working.
+		if (rt.humanChallenge.enforced && !(await rt.humanChallenge.enforced())) {
+			return;
+		}
 		throw new AuthHttpError(
 			400,
 			"Complete the verification challenge and try again.",
