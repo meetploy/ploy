@@ -18,8 +18,6 @@ import type { InboundNotification } from "@/inbound.js";
 import type { SentEmail } from "@/send.js";
 import type { Mailbox } from "@meetploy/shared";
 
-/** A relay address stops working this long after it was last used. */
-export const REPLY_RELAY_DAYS = 30;
 /** Message-IDs a relay keeps for the References of relayed replies. */
 const MAX_RELAY_REFERENCES = 20;
 const RELAY_ADDRESS = /^[^@+\s]+\+ploy-[0-9a-f]{20}@[^@\s]+$/;
@@ -27,10 +25,6 @@ const RELAY_ADDRESS = /^[^@+\s]+\+ploy-[0-9a-f]{20}@[^@\s]+$/;
 const MAX_LOCAL_PART = 64;
 
 type ReplyRelay = typeof tables.emailReplyRelay.$inferSelect;
-
-function relayExpiry(): Date {
-	return new Date(Date.now() + REPLY_RELAY_DAYS * 24 * 60 * 60 * 1000);
-}
 
 /**
  * Whether `address` is a relay address (`support+ploy-<token>@acme.com`).
@@ -41,14 +35,13 @@ export function isReplyRelayAddress(address: string): boolean {
 	return RELAY_ADDRESS.test(normalized) && !isInboxAddress(normalized);
 }
 
-/** The relay behind `address`, unless it has expired. */
+/** The relay behind `address`. Relays never expire. */
 export async function findReplyRelay(
 	address: string,
 ): Promise<ReplyRelay | undefined> {
 	const relay = await db.query.emailReplyRelay.findFirst({
 		where: {
 			address: { eq: address.trim().toLowerCase() },
-			expiresAt: { gt: new Date() },
 		},
 		with: { project: { columns: { organizationId: true } } },
 	});
@@ -119,7 +112,6 @@ export async function createReplyRelay(input: {
 			recipient: formatMailbox(input.recipient),
 			inReplyTo: input.inReplyTo,
 			references: input.references.join(" "),
-			expiresAt: relayExpiry(),
 		})
 		.returning();
 	return relay;
@@ -173,7 +165,7 @@ export async function relayReply(
 ): Promise<{ dropped: string } | { sent: SentEmail }> {
 	const relay = await findReplyRelay(row.recipient);
 	if (relay?.organizationId !== row.organizationId) {
-		return { dropped: "The reply address has expired." };
+		return { dropped: "The reply address is no longer active." };
 	}
 	if (isAutomaticMessage(raw)) {
 		return { dropped: "Automatic replies are not relayed." };
@@ -209,7 +201,6 @@ export async function relayReply(
 		await db
 			.update(tables.emailReplyRelay)
 			.set({
-				expiresAt: relayExpiry(),
 				inReplyTo: sentId ?? relay.inReplyTo,
 				references: [...new Set([...references, ...messageIds(sentId)])]
 					.slice(-MAX_RELAY_REFERENCES)
