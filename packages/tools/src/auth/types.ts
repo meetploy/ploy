@@ -224,6 +224,22 @@ export interface AuthRuntime {
 	 * false when it cannot tell.
 	 */
 	isAbusiveIp?: (ip: string) => Promise<boolean>;
+	/**
+	 * A human-verification challenge, e.g. Cloudflare Turnstile, that browser
+	 * requests sending email to a typed-in address must pass: sign-up,
+	 * verification resends and sign-in emails. Null or missing when off.
+	 */
+	humanChallenge?: {
+		/** Public key the browser renders the widget with. */
+		siteKey: string;
+		/** Whether a widget token is valid; must not throw. */
+		verify: (token: string, clientIp: string | null) => Promise<boolean>;
+		/**
+		 * Whether a request without a token is refused, e.g. only once the
+		 * app's pages render the widget; must not throw. Missing refuses.
+		 */
+		enforced?: () => Promise<boolean>;
+	} | null;
 	/** JWKS URLs replacing the providers' own, for the local emulator only. */
 	jwksUrls?: Partial<Record<"google" | "apple", string>>;
 	/** Reports a non-fatal problem, e.g. a failed provider code exchange. */

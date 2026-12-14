@@ -59,6 +59,7 @@ services:
       - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
       - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
       - ABUSE_IPDB_API_KEY=${ABUSE_IPDB_API_KEY:-}
+      - EMAIL_BOUNCE_DOMAIN_AUTOBLOCK=${EMAIL_BOUNCE_DOMAIN_AUTOBLOCK:-}
 
   # UI Service
   ui:
@@ -187,6 +188,9 @@ services:
       - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       - ABUSE_IPDB_API_KEY=${ABUSE_IPDB_API_KEY:-}
+      - AUTH_TURNSTILE_SITE_KEY=${AUTH_TURNSTILE_SITE_KEY:-}
+      - AUTH_TURNSTILE_SECRET_KEY=${AUTH_TURNSTILE_SECRET_KEY:-}
+      - AUTH_TURNSTILE_PROJECT_IDS=${AUTH_TURNSTILE_PROJECT_IDS:-}
 
   # Sandbox Control Plane
   # Launches Docker containers via the host daemon (mounted socket), so it is

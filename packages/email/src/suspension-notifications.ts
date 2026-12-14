@@ -101,6 +101,22 @@ function adminUrl(): URL {
 	);
 }
 
+/** Emails Ploy's admins about a platform-wide change an organization's email caused. */
+export async function notifyPlatformAdmins(
+	organizationId: string,
+	subject: string,
+	text: string,
+): Promise<void> {
+	await deliverNotices(organizationId, [
+		{
+			audience: "admins",
+			recipients: async () => platformAdminRecipients(),
+			subject: `[Ploy admin] ${subject}`,
+			text,
+		},
+	]);
+}
+
 /** Sends each notice on its own, so one audience failing never blocks the other. */
 async function deliverNotices(
 	organizationId: string,
