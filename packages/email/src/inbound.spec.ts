@@ -493,20 +493,25 @@ describe("reply relay", () => {
 		expect(row.status).toBe(EmailInboundStatus.RECEIVED);
 	});
 
-	test("ignores unknown and expired relay addresses", async () => {
+	test("ignores unknown relay addresses", async () => {
+		const unknown = replyNotification(
+			`support+ploy-${randomBytes(10).toString("hex")}@${domain}`,
+		);
+		await recordInboundEmail(unknown);
+		expect(await rows(unknown.sesMessageId)).toEqual([]);
+	});
+
+	test("relay addresses never expire", async () => {
 		const relay = await forwardWithRelay();
+		// Rows from before relays stopped expiring still carry a past expiry.
 		await db
 			.update(tables.emailReplyRelay)
 			.set({ expiresAt: new Date(Date.now() - 1000) })
 			.where(eq(tables.emailReplyRelay.id, relay.id));
-		const expired = replyNotification(relay.address);
-		const unknown = replyNotification(
-			`support+ploy-${randomBytes(10).toString("hex")}@${domain}`,
-		);
-		await recordInboundEmail(expired);
-		await recordInboundEmail(unknown);
-		expect(await rows(expired.sesMessageId)).toEqual([]);
-		expect(await rows(unknown.sesMessageId)).toEqual([]);
+		const parsed = replyNotification(relay.address);
+		await recordInboundEmail(parsed);
+		const [row] = await rows(parsed.sesMessageId);
+		expect(row.status).toBe(EmailInboundStatus.RECEIVED);
 	});
 
 	test("relays the reply to the original sender", async () => {
@@ -542,9 +547,6 @@ describe("reply relay", () => {
 		});
 		expect(updated!.references).toContain(result.sent.messageId);
 		expect(updated!.inReplyTo).toBe(result.sent.messageId);
-		expect(updated!.expiresAt.getTime()).toBeGreaterThanOrEqual(
-			relay.expiresAt.getTime(),
-		);
 	});
 
 	test("tags the subject and removes the tag from the relayed reply", async () => {
@@ -720,7 +722,7 @@ describe("reply relay", () => {
 					{ organizationId, recipient: relay.address },
 					forwardRaw,
 				),
-			).toEqual({ dropped: "The reply address has expired." });
+			).toEqual({ dropped: "The reply address is no longer active." });
 		} finally {
 			await db
 				.update(tables.project)
@@ -732,7 +734,7 @@ describe("reply relay", () => {
 		}
 	});
 
-	test("does not relay automatic replies or expired relays", async () => {
+	test("does not relay automatic replies or replies for another organization", async () => {
 		const relay = await forwardWithRelay();
 		const vacation = new TextEncoder().encode(
 			"Auto-Submitted: auto-replied\r\nSubject: Out of office\r\n\r\nAway",
@@ -745,7 +747,7 @@ describe("reply relay", () => {
 				{ organizationId: "someone-else", recipient: relay.address },
 				forwardRaw,
 			),
-		).toEqual({ dropped: "The reply address has expired." });
+		).toEqual({ dropped: "The reply address is no longer active." });
 	});
 });
 
@@ -760,7 +762,6 @@ describe("relay bookkeeping", () => {
 				sender: `support@${domain}`,
 				replier: "me@example.org",
 				recipient: "bookkeeping@example.com",
-				expiresAt: new Date(Date.now() + 60_000),
 			})
 			.returning();
 		const originalUpdate = db.update.bind(db);

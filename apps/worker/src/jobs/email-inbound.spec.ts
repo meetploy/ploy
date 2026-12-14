@@ -511,7 +511,6 @@ describe("email-inbound job", () => {
 				recipient: '"Jane" <jane@example.com>',
 				inReplyTo: "<order-1@example.com>",
 				references: "<order-1@example.com>",
-				expiresAt: new Date(Date.now() + 60_000),
 			});
 			getInboundEmail.mockResolvedValue(
 				new TextEncoder().encode(
@@ -571,18 +570,24 @@ describe("email-inbound job", () => {
 			});
 		});
 
-		test("drops replies to an expired relay", async () => {
-			const row = await seed({ recipient: relayAddress });
+		test("relays replies through a relay whose former expiry has passed", async () => {
+			await db.insert(tables.emailAccess).values({
+				organizationId,
+				useCase: "Support receiving",
+				status: EmailAccessStatus.APPROVED,
+			});
 			await db
 				.update(tables.emailReplyRelay)
 				.set({ expiresAt: new Date(Date.now() - 1000) })
 				.where(eq(tables.emailReplyRelay.address, relayAddress));
+			const row = await seed({ recipient: relayAddress });
 
 			await processEmailInboundJob();
 
 			expect(handlerInternalFetch).not.toHaveBeenCalled();
 			expect(await reload(row.id)).toMatchObject({
-				status: EmailInboundStatus.DROPPED,
+				status: EmailInboundStatus.RELAYED,
+				error: null,
 			});
 		});
 	});
@@ -687,7 +692,6 @@ test.each(["send_failed", "access_not_approved"] as const)(
 			sender: recipient,
 			replier: "reply@example.org",
 			recipient: "sender@example.org",
-			expiresAt: new Date(Date.now() + 60_000),
 		});
 		const relay = vi
 			.spyOn(emailService, "relayReply")

@@ -4617,13 +4617,11 @@ export const emailReplyRelay = snakeCase.table(
 		// Threading headers for relayed replies.
 		inReplyTo: text(),
 		references: text(),
-		// Extended on every relayed reply.
-		expiresAt: timestamp().notNull(),
+		// Unused: relays never expire. Nullable so pods from before that change
+		// keep working during a rollout; drop the column in a later migration.
+		expiresAt: timestamp(),
 	},
-	(table) => [
-		index("email_reply_relay_project_id_idx").on(table.projectId),
-		index("email_reply_relay_expires_at_idx").on(table.expiresAt),
-	],
+	(table) => [index("email_reply_relay_project_id_idx").on(table.projectId)],
 );
 
 // Addresses that must not be emailed. Hard bounces apply platform-wide
