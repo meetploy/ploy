@@ -23,6 +23,18 @@ async function signupIp(subnet: number): Promise<string> {
 	return ip;
 }
 
+/**
+ * One table at a time, children first: deleting users cascades to their
+ * accounts, so deleting both concurrently can deadlock in Postgres.
+ */
+async function clearAuthTables(): Promise<void> {
+	await db.delete(tables.userOrganization);
+	await db.delete(tables.project);
+	await db.delete(tables.account);
+	await db.delete(tables.user);
+	await db.delete(tables.organization);
+}
+
 describe("API auth configuration", () => {
 	test("should inherit basic auth configuration", () => {
 		expect(apiAuth.options).toBeDefined();
@@ -70,31 +82,11 @@ describe("API auth configuration", () => {
 
 describe("API auth hooks functionality", () => {
 	beforeEach(async () => {
-		// Clean up any existing data
-		await Promise.all([
-			db.delete(tables.userOrganization),
-			db.delete(tables.project),
-		]);
-
-		await Promise.all([
-			db.delete(tables.organization),
-			db.delete(tables.user),
-			db.delete(tables.account),
-		]);
+		await clearAuthTables();
 	});
 
 	afterEach(async () => {
-		// Clean up after tests
-		await Promise.all([
-			db.delete(tables.userOrganization),
-			db.delete(tables.project),
-		]);
-
-		await Promise.all([
-			db.delete(tables.organization),
-			db.delete(tables.user),
-			db.delete(tables.account),
-		]);
+		await clearAuthTables();
 	});
 
 	test("canonicalizes emails for auth adapter creates and updates", async () => {
@@ -368,35 +360,13 @@ describe("API auth hooks functionality", () => {
 
 describe("Auth rate limiting", () => {
 	beforeEach(async () => {
-		// Clean up any existing data
-		await Promise.all([
-			db.delete(tables.userOrganization),
-			db.delete(tables.project),
-		]);
-
-		await Promise.all([
-			db.delete(tables.organization),
-			db.delete(tables.user),
-			db.delete(tables.account),
-		]);
-
+		await clearAuthTables();
 		// Clear Redis rate limit data
 		await redisClient.flushdb();
 	});
 
 	afterEach(async () => {
-		// Clean up after tests
-		await Promise.all([
-			db.delete(tables.userOrganization),
-			db.delete(tables.project),
-		]);
-
-		await Promise.all([
-			db.delete(tables.organization),
-			db.delete(tables.user),
-			db.delete(tables.account),
-		]);
-
+		await clearAuthTables();
 		// Clear Redis rate limit data
 		await redisClient.flushdb();
 	});
