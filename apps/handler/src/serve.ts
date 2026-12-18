@@ -2882,6 +2882,39 @@ export const ${PREFLIGHT_ENTRYPOINT} = {
 	}
 };
 
+// Next.js parses the router state header of every RSC request before it
+// renders, and answers one it cannot parse with a 500 it logs as a server
+// error. Browsers never send such a header; scanners probing for Server Action
+// bugs do. Those requests are answered 400 here, so they show as client errors
+// instead of opening error issues and alerts. The checks mirror Next's own:
+// the same size limit, URI-encoded JSON, and the tuple's first two members.
+const __PLOY_MAX_ROUTER_STATE_CHARS = 20 * 2000;
+function __ployHasMalformedRouterState(request) {
+	if (request.headers.get("RSC") !== "1") {
+		return false;
+	}
+	const header = request.headers.get("Next-Router-State-Tree");
+	if (header === null) {
+		return false;
+	}
+	if (header.length > __PLOY_MAX_ROUTER_STATE_CHARS) {
+		return true;
+	}
+	let state;
+	try {
+		state = JSON.parse(decodeURIComponent(header));
+	} catch {
+		return true;
+	}
+	return (
+		!Array.isArray(state) ||
+		(typeof state[0] !== "string" && !Array.isArray(state[0])) ||
+		typeof state[1] !== "object" ||
+		state[1] === null ||
+		Array.isArray(state[1])
+	);
+}
+
 function ensureTraceRequest(request) {
 	if (request.headers.get("X-Trace-Id") || request.headers.get("x-trace-id")) {
 		return request;
@@ -2956,6 +2989,13 @@ export default {
 					headers: { "Content-Type": "application/json" },
 				});
 			}
+		}
+
+		if (__ployHasMalformedRouterState(request)) {
+			return new Response("Invalid Next-Router-State-Tree header", {
+				status: 400,
+				headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+			});
 		}
 
 		// Wrap with Ploy context for getPloyContext() support in Next.js
