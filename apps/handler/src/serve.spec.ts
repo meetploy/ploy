@@ -1397,6 +1397,69 @@ describe("generateWrapperCode worker boundary", () => {
 		});
 	});
 
+	it.each([
+		["not URI-encoded JSON", "%E0%A4%A"],
+		["not JSON", "%7Bnot-json"],
+		["empty", ""],
+		["an object instead of a tuple", encodeURIComponent('{"children":[]}')],
+		["a tuple without parallel routes", encodeURIComponent('["",null]')],
+		["over Next's size limit", "x".repeat(40_001)],
+	])(
+		"answers 400 without running the app when an RSC request's router state is %s",
+		async (_case, header) => {
+			const appFetch = vi.fn(async () => new Response("app"));
+			const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+				userWorkerModule: { fetch: appFetch },
+			});
+
+			const response = await wrapper.fetch(
+				new Request("http://app.example/api?_rsc=abc", {
+					method: "POST",
+					headers: { RSC: "1", "Next-Router-State-Tree": header },
+				}),
+				{ vars: {} },
+				{},
+			);
+
+			expect(response.status).toBe(400);
+			expect(appFetch).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		[
+			"a valid router state",
+			{
+				RSC: "1",
+				"Next-Router-State-Tree": encodeURIComponent(
+					JSON.stringify([
+						"",
+						{ children: ["__PAGE__", {}] },
+						null,
+						null,
+						true,
+					]),
+				),
+			},
+		],
+		["no router state", { RSC: "1" }],
+		["a router state but no RSC header", { "Next-Router-State-Tree": "%7B" }],
+	])("hands the app an RSC request with %s", async (_case, headers) => {
+		const appFetch = vi.fn(async () => new Response("app"));
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { fetch: appFetch },
+		});
+
+		const response = await wrapper.fetch(
+			new Request("http://app.example/docs", { headers }),
+			{ vars: {} },
+			{},
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("app");
+	});
+
 	it("presents the public https URL to user code when the edge terminates TLS", async () => {
 		const appFetch = vi.fn(
 			async (request: Request) =>
