@@ -10,7 +10,7 @@
 // Redis, a timeout or a rejected write answers a JSON miss or rejection with a
 // non-5xx status and the page renders normally.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { Redis } from "ioredis";
 
@@ -30,6 +30,7 @@ import {
 	PROJECTS_KEY,
 	REVALIDATE_TAGS_SCRIPT,
 	SET_ENTRY_SCRIPT,
+	UNLOCK_SCRIPT,
 	entryKey,
 	entryTtlMs,
 	lockKey,
@@ -267,6 +268,7 @@ export function createNextjsCacheStore(
 		async lock(
 			scope: NextjsCacheScope,
 			url: string,
+			token: string,
 		): Promise<"acquired" | "busy" | "rejected"> {
 			const outcome = await runNextjsCacheScript(
 				redis,
@@ -276,10 +278,27 @@ export function createNextjsCacheStore(
 				lockWindowKey(scope.projectId),
 				limits.lockTtlMs,
 				limits.maxLocksPerWindow,
+				token,
 			);
 			return outcome === "acquired" || outcome === "busy"
 				? outcome
 				: "rejected";
+		},
+
+		/** Releases a lock early, only while it still holds the owner's token. */
+		async unlock(
+			scope: NextjsCacheScope,
+			url: string,
+			token: string,
+		): Promise<boolean> {
+			const released = await runNextjsCacheScript(
+				redis,
+				UNLOCK_SCRIPT,
+				1,
+				lockKey(scope.projectId, scope.deploymentId, sha256(url)),
+				token,
+			);
+			return Number(released) === 1;
 		},
 	};
 }
@@ -405,9 +424,11 @@ const ACTION_OPERATIONS: Record<string, NextjsCacheOperation> = {
 	"tags/get": "tags_get",
 	"tags/revalidate": "tags_revalidate",
 	lock: "lock",
+	unlock: "unlock",
 };
 
 const READ_ACTIONS = new Set(["get", "tags/get"]);
+const LOCK_TOKEN_MAX_LENGTH = 64;
 
 class InvalidInputError extends Error {}
 
@@ -559,6 +580,7 @@ export function createNextjsCacheRuntimeHandler(
 					? { stored: false }
 					: {}),
 				...(action === "lock" ? { acquired: false } : {}),
+				...(action === "unlock" ? { released: false } : {}),
 			});
 		}
 	};
@@ -697,9 +719,13 @@ export function createNextjsCacheRuntimeHandler(
 				return c.json({ success: true, stored: true });
 			}
 			case "lock": {
+				// The owner token lets the holder, and only the holder, release
+				// the lock once its revalidation finishes.
+				const token = randomUUID();
 				const outcome = await store.lock(
 					scope,
 					requireString(body, "url", limits.maxKeyLength),
+					token,
 				);
 				if (outcome === "rejected") {
 					record("rejected");
@@ -710,8 +736,18 @@ export function createNextjsCacheRuntimeHandler(
 				return c.json({
 					success: true,
 					acquired: outcome === "acquired",
+					...(outcome === "acquired" ? { token } : {}),
 					...(outcome === "rejected" ? { reason: "locks" } : {}),
 				});
+			}
+			case "unlock": {
+				const released = await store.unlock(
+					scope,
+					requireString(body, "url", limits.maxKeyLength),
+					requireString(body, "token", LOCK_TOKEN_MAX_LENGTH),
+				);
+				record(released ? "ok" : "miss");
+				return c.json({ success: true, released });
 			}
 			default:
 				throw new InvalidInputError("Unsupported action");

@@ -2618,11 +2618,20 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			)}, platformEnv.__ployNextSelf, { observe: __ployNextCacheObserver.observe });`,
 			`Object.defineProperty(userEnv, ${JSON.stringify(NEXTJS_CACHE_FACADE_NAME)}, { value: __ployNextCacheFacade, enumerable: false, writable: false, configurable: false });`,
 			'Object.defineProperty(userEnv, "WORKER_SELF_REFERENCE", { value: createWorkerSelfReference(__ployNextCacheFacade), enumerable: false, writable: false, configurable: false });',
+			"const __ployNextCacheHandlerContext = { env: userEnv, cf: undefined, ctx };",
 		);
 	}
 	const userFetch = config.nextjsCache
 		? "applyNextjsCacheHeaders(await userWorkerModule.fetch(userRequest, userEnv, ctx), userRequest, __ployNextCacheObserver)"
 		: "await userWorkerModule.fetch(userRequest, userEnv, ctx)";
+	// Under isr, cron, queue, workflow and timer handlers run inside the Ploy
+	// context like fetch, so @meetploy/nextjs revalidateTag/revalidatePath
+	// find the cache facade without an env argument. Every other wrapper
+	// calls them exactly as before.
+	const inPloyContext = (call: string) =>
+		config.nextjsCache
+			? `runWithPloyContext(__ployNextCacheHandlerContext, () => ${call})`
+			: call;
 
 	// Determine which module has queue/workflow handlers
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
@@ -2708,7 +2717,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				const __ployQueueResult = await ${handlerSource}.message(event, userEnv, ctx);
+				const __ployQueueResult = await ${inPloyContext(`${handlerSource}.message(event, userEnv, ctx)`)};
 				const __ployQueueFailure = __ployQueueMessageFailureBody(__ployQueueResult, false);
 				if (__ployQueueFailure) {
 					return new Response(JSON.stringify(__ployQueueFailure), {
@@ -2756,7 +2765,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				const input = body.input;
 				const workflowEndpoint = ${brokerEndpoint("workflow", "__runtime__", "__runtime__")}.replace("__runtime__/__runtime__", encodeURIComponent(request.headers.get("X-Ploy-Workflow-Id") || "") + "/" + encodeURIComponent(workflowName));
 				const resume = { suspendable: body.suspendable === true, completedSteps: body.completedSteps };
-				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume);
+				const output = await ${inPloyContext("executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume)")};
 				if (output && output[Symbol.for("ploy.workflow.suspended")]) {
 					return new Response(JSON.stringify({ success: true, suspended: true, resumeAt: output.resumeAt }), {
 						headers: { "Content-Type": "application/json" },
@@ -2799,7 +2808,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					payload: body.payload,
 					intervalMs: body.intervalMs,
 				};
-				await ${handlerSource}.timer(event, userEnv, ctx);
+				await ${inPloyContext(`${handlerSource}.timer(event, userEnv, ctx)`)};
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -3034,7 +3043,7 @@ export default {
 				};
 			}
 			try {
-				await cronHandlerModule.scheduled(event, userEnv, ctx);
+				await ${inPloyContext("cronHandlerModule.scheduled(event, userEnv, ctx)")};
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
 					headers: { "Content-Type": "application/json" },
 				});

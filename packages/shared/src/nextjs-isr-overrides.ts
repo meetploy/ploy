@@ -301,8 +301,10 @@ export function createPloyIsrOverrides({ getCloudflareContext, staticAssetsCache
 				revalidating.add(url);
 				const task = (async () => {
 					let response = null;
+					let locked = false;
 					try {
-						if (!(await facade.lock(url))) return;
+						locked = await facade.lock(url);
+						if (!locked) return;
 						response = await facade.revalidate(url, {
 							"x-prerender-revalidate": (globalThis.process && process.env.NEXT_PREVIEW_MODE_ID) || "",
 							"x-isr": "1",
@@ -317,6 +319,15 @@ export function createPloyIsrOverrides({ getCloudflareContext, staticAssetsCache
 						try {
 							await (response && response.body ? response.body.cancel() : undefined);
 						} catch {}
+						// Release the cross-pod lock now rather than at its TTL, so a
+						// revalidate window shorter than the TTL is honoured.
+						if (locked && typeof facade.unlock === "function") {
+							try {
+								await facade.unlock(url);
+							} catch (error) {
+								warn("revalidation lock was not released", errorMessage(error));
+							}
+						}
 					}
 				})();
 				if (cloudflare.ctx && typeof cloudflare.ctx.waitUntil === "function") {

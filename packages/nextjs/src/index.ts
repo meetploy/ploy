@@ -35,6 +35,8 @@
 export { getPloyContext } from "./context.js";
 export { initPloyForDev } from "./dev.js";
 export { ployFetch } from "./config.js";
+export { revalidatePath, revalidateTag } from "./revalidate.js";
+export type { RevalidatePathType } from "./revalidate.js";
 export type {
 	PloyContext,
 	PloyEnv,

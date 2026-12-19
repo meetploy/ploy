@@ -22,6 +22,7 @@ interface Facade {
 		revalidate: (tags: unknown[]) => Promise<boolean>;
 	};
 	lock: (url: string) => Promise<boolean>;
+	unlock?: (url: string) => Promise<boolean>;
 	revalidate: (
 		path: string,
 		headers?: Record<string, string>,
@@ -462,6 +463,64 @@ describe("ISR revalidation queue", () => {
 		).resolves.toBeUndefined();
 		await expect(Promise.all(tasks)).resolves.toBeDefined();
 		expect(loaded.warn).toHaveBeenCalled();
+	});
+
+	it("releases the lock it took once the revalidation finishes, even when it fails", async () => {
+		const tasks: Promise<unknown>[] = [];
+		const unlock = vi.fn(async () => true);
+		const { facade } = createFacade({ unlock });
+		const { queue } = load({
+			facade,
+			waitUntil: (promise) => tasks.push(promise),
+		});
+		await queue.send({
+			MessageBody: { host: "example.com", url: "/time?x=1" },
+			MessageDeduplicationId: "t",
+		});
+		await Promise.all(tasks);
+		expect(unlock).toHaveBeenCalledWith("/time?x=1");
+		// Released after the render, so the next stale request regenerates
+		// at once instead of waiting out the lock TTL.
+		expect(
+			vi.mocked(facade.revalidate).mock.invocationCallOrder[0],
+		).toBeLessThan(unlock.mock.invocationCallOrder[0]);
+
+		const failingUnlock = vi.fn(async () => {
+			throw new Error("broker down");
+		});
+		const failing = createFacade({
+			unlock: failingUnlock,
+			revalidate: vi.fn(async () => {
+				throw new Error("render failed");
+			}),
+		});
+		const loaded = load({
+			facade: failing.facade,
+			waitUntil: (promise) => tasks.push(promise),
+		});
+		await loaded.queue.send({
+			MessageBody: { host: "example.com", url: "/time" },
+			MessageDeduplicationId: "t",
+		});
+		await expect(Promise.all(tasks)).resolves.toBeDefined();
+		expect(failingUnlock).toHaveBeenCalledWith("/time");
+		expect(loaded.warn).toHaveBeenCalled();
+	});
+
+	it("never releases a lock it did not take", async () => {
+		const tasks: Promise<unknown>[] = [];
+		const unlock = vi.fn(async () => true);
+		const { facade } = createFacade({ lock: vi.fn(async () => false), unlock });
+		const { queue } = load({
+			facade,
+			waitUntil: (promise) => tasks.push(promise),
+		});
+		await queue.send({
+			MessageBody: { host: "example.com", url: "/time" },
+			MessageDeduplicationId: "t",
+		});
+		await Promise.all(tasks);
+		expect(unlock).not.toHaveBeenCalled();
 	});
 
 	it("ignores messages that are not a same-deployment path", async () => {

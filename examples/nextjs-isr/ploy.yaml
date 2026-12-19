@@ -1,3 +1,8 @@
 kind: nextjs
 nextjs:
   cache: isr
+cache:
+  MODELS: models
+cron:
+  # worker/index.ts revalidates the `prices` tag when the model list changes
+  REFRESH_PRICES: "* * * * *"
