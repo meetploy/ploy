@@ -61,6 +61,7 @@ const f = vi.hoisted(() => {
 		githubInstallationId: "installation",
 		fullName: "owner/private",
 		private: true,
+		defaultBranch: "main",
 	};
 	const installation = {
 		id: "installation",
@@ -295,6 +296,33 @@ describe("repository broker durable credential lifecycle", () => {
 			issueRepositoryLease(f.b, { ...input, operation: "push", command }),
 		).rejects.toThrow("already attempted");
 		expect(f.mint).not.toHaveBeenCalled();
+	});
+	it("refuses publish credentials for a command targeting the default branch", async () => {
+		const command = {
+			operation: "push" as const,
+			commandId: "00000000-0000-4000-8000-000000000003",
+			expectedRevision: input.revision,
+			expectedContentHash: "b".repeat(64),
+			confirm: true as const,
+			branch: "main",
+		};
+		await expect(
+			issueRepositoryLease(f.b, { ...input, operation: "push", command }),
+		).rejects.toThrow("default branch");
+		await expect(
+			issueRepositoryLease(f.b, {
+				...input,
+				operation: "pr",
+				command: {
+					...command,
+					operation: "pr",
+					base: "release",
+					title: "Self-targeted",
+				},
+			}),
+		).rejects.toThrow("default branch");
+		expect(f.mint).not.toHaveBeenCalled();
+		expect(f.leases).toHaveLength(0);
 	});
 	it("tombstones a whole task, including source, before a late mint", async () => {
 		expect((await revokeRepositoryCommand(f.b, input)).revoked).toBe(true);
