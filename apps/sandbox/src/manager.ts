@@ -165,9 +165,9 @@ export const dbStore: SandboxStore = {
 		return toRecord(row);
 	},
 	async update(id, patch) {
-		const set: Partial<typeof tables.sandbox.$inferInsert> = {
-			lastActiveAt: new Date(),
-		};
+		// Automatic retirement is not activity; keep the real last-active time.
+		const set: Partial<typeof tables.sandbox.$inferInsert> =
+			patch.destroyedReason ? {} : { lastActiveAt: new Date() };
 		if (patch.status !== undefined) {
 			set.status = patch.status as SandboxStatus;
 			set.destroyedReason =
