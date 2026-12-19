@@ -2,11 +2,16 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 
+import { sandboxListQuery, sandboxStatusWhere } from "@/lib/sandbox-listing.js";
 import { getSandboxAuthToken } from "@/lib/sandbox-service-client.js";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
-import { BUILD_SANDBOX_PREFIX, createSandboxToken } from "@meetploy/shared";
+import {
+	BUILD_SANDBOX_PREFIX,
+	createSandboxToken,
+	isPlatformSandboxId,
+} from "@meetploy/shared";
 import { requestSandbox } from "@meetploy/tools/sandbox-control";
 
 import type { ServerTypes } from "@/vars.js";
@@ -83,6 +88,7 @@ const output = {
 								id: z.string(),
 								externalId: z.string(),
 								status: z.string(),
+								destroyedReason: z.string().nullable(),
 								createdAt: z.string(),
 								lastActiveAt: z.string(),
 							}),
@@ -341,22 +347,28 @@ sandboxOperationRoutes.openapi(
 		path: "/{projectId}/operator-sandboxes",
 		request: {
 			params: z.object({ projectId: id }),
-			query: z.object({ organizationId: id }).strict(),
+			query: z.object({ organizationId: id, ...sandboxListQuery }).strict(),
 		},
 		responses,
 	}),
 	async (c) => {
+		const query = c.req.valid("query");
 		const project = await authorize(
 			c.get("user")?.id,
 			c.req.valid("param").projectId,
-			c.req.valid("query").organizationId,
+			query.organizationId,
 		);
 		const rows = await db.query.sandbox.findMany({
-			where: { projectId: project.id, organizationId: project.organizationId },
+			where: {
+				projectId: project.id,
+				organizationId: project.organizationId,
+				...sandboxStatusWhere(query),
+			},
 			columns: {
 				id: true,
 				externalId: true,
 				status: true,
+				destroyedReason: true,
 				createdAt: true,
 				lastActiveAt: true,
 			},
@@ -365,11 +377,12 @@ sandboxOperationRoutes.openapi(
 		return c.json(
 			{
 				sandboxes: rows
-					.filter((row) => !row.externalId.startsWith(BUILD_SANDBOX_PREFIX))
+					.filter((row) => !isPlatformSandboxId(row.externalId))
 					.map((row) => ({
 						id: row.id,
 						externalId: row.externalId,
 						status: row.status,
+						destroyedReason: row.destroyedReason,
 						createdAt: row.createdAt.toISOString(),
 						lastActiveAt: row.lastActiveAt.toISOString(),
 					})),

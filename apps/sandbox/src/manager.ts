@@ -100,6 +100,7 @@ function toRecord(row: SandboxRow): SandboxRecord {
 		protectedLease:
 			row.protectedLease as unknown as StoredExecutionLease | null,
 		creationAttempt: row.creationAttempt,
+		destroyedReason: row.destroyedReason,
 		lastActiveAt: row.lastActiveAt,
 		projectId: row.projectId,
 		organizationId: row.organizationId,
@@ -169,6 +170,8 @@ export const dbStore: SandboxStore = {
 		};
 		if (patch.status !== undefined) {
 			set.status = patch.status as SandboxStatus;
+			set.destroyedReason =
+				patch.status === "destroyed" ? (patch.destroyedReason ?? null) : null;
 		}
 		if (patch.containerId !== undefined) {
 			set.containerId = patch.containerId;
