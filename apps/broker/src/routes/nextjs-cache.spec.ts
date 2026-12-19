@@ -1,7 +1,3 @@
-import { createServer, type Server } from "node:net";
-
-import { Hono } from "hono";
-import { Redis } from "ioredis";
 import {
 	afterAll,
 	beforeAll,
@@ -21,112 +17,86 @@ import {
 
 import { logger } from "@meetploy/logger";
 
+import { NextjsCacheCircuitBreaker } from "./nextjs-cache-guards.js";
 import {
 	DEFAULT_NEXTJS_CACHE_LIMITS,
+	deploymentIndexKey,
+	entryMember,
 	GLOBAL_BYTES_KEY,
-	PROJECTS_KEY,
+	GLOBAL_STALE_KEY,
 	entryTtlMs,
 	lockWindowKey,
+	memberKey,
 	projectAccountingKeys,
+	PROJECTS_KEY,
 	resolveNextjsCacheLimits,
 	SET_ENTRY_SCRIPT,
+	staleKey,
 	tagKey,
-	type NextjsCacheLimits,
 } from "./nextjs-cache-scripts.js";
 import {
 	connectOnFirstUse,
 	createNextjsCacheRedis,
-	createNextjsCacheRuntimeHandler,
 	createNextjsCacheStore,
 	createScopeVerifier,
-	NEXTJS_CACHE_RUNTIME_ROUTE,
+	markNextjsCacheGloballyStale,
 	type NextjsCacheScope,
 	type NextjsCacheStore,
 } from "./nextjs-cache.js";
+import {
+	createApp as createAppOn,
+	createTestRedis,
+	DEPLOYMENT_A,
+	DEPLOYMENT_B,
+	ORG,
+	PROJECT_A,
+	PROJECT_B,
+	resetTestDb,
+	scopeA,
+	scopeB,
+	sleep,
+	startFakeRedis,
+	testLimits,
+} from "./nextjs-cache.test-helpers.js";
 
-// Runs against the compose Redis on its own logical database, never the ISR
-// database (1) or the platform's (0).
-const TEST_DB = Number(process.env.NEXTJS_CACHE_TEST_REDIS_DB ?? 15);
-const redis = new Redis({
-	host: process.env.REDIS_HOST || "localhost",
-	port: Number(process.env.REDIS_PORT) || 6380,
-	password: process.env.REDIS_PASSWORD,
-	db: TEST_DB,
-	maxRetriesPerRequest: 1,
-});
+const redis = createTestRedis();
 
-const ORG = "org-a";
-const PROJECT_A = "project-a";
-const PROJECT_B = "project-b";
-const DEPLOYMENT_A = "deployment-a";
-const DEPLOYMENT_B = "deployment-b";
-const scopeA: NextjsCacheScope = {
-	organizationId: ORG,
-	projectId: PROJECT_A,
-	deploymentId: DEPLOYMENT_A,
-};
-const scopeB: NextjsCacheScope = {
-	organizationId: ORG,
-	projectId: PROJECT_B,
-	deploymentId: DEPLOYMENT_B,
-};
+const createApp = (options: Parameters<typeof createAppOn>[1] = {}) =>
+	createAppOn(redis, options);
 
-function testLimits(overrides: Partial<NextjsCacheLimits> = {}) {
-	return { ...DEFAULT_NEXTJS_CACHE_LIMITS, redisDb: TEST_DB, ...overrides };
-}
-
-function runtimePath(scope: NextjsCacheScope, action: string): string {
-	return `/runtime/${scope.organizationId}/${scope.projectId}/${scope.deploymentId}/nextjs-cache/${scope.projectId}/isr/${action}`;
-}
-
-function createApp(
-	options: {
-		limits?: NextjsCacheLimits;
-		store?: NextjsCacheStore;
-		active?: (scope: NextjsCacheScope) => boolean | Promise<boolean>;
-		connect?: () => Promise<void>;
-	} = {},
-) {
-	const limits = options.limits ?? testLimits();
-	const store = options.store ?? createNextjsCacheStore(redis, limits);
-	const check = vi.fn(async (scope: NextjsCacheScope) =>
-		options.active ? await options.active(scope) : true,
-	);
-	const app = new Hono();
-	app.post(
-		NEXTJS_CACHE_RUNTIME_ROUTE,
-		createNextjsCacheRuntimeHandler({
-			store,
-			limits,
-			connect: options.connect,
-			verifyScope: createScopeVerifier(check, limits.scopeMemoMs),
-		}),
-	);
-	const call = async (
-		scope: NextjsCacheScope,
-		action: string,
-		body: unknown,
-		path = runtimePath(scope, action),
-	) => {
-		const response = await app.request(path, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(body),
-		});
-		return {
-			status: response.status,
-			json: (await response.json()) as Record<string, unknown>,
-		};
-	};
-	return { app, call, check, limits };
-}
-
-async function seedGlobalCounter(): Promise<void> {
-	await redis.set(GLOBAL_BYTES_KEY, 0);
+function scopeOf(projectId: string, deploymentId: string): NextjsCacheScope {
+	return { organizationId: ORG, projectId, deploymentId };
 }
 
 async function trackedKeys(projectId: string): Promise<string[]> {
 	return await redis.hkeys(projectAccountingKeys(projectId).sizes);
+}
+
+async function projectBytes(projectId: string): Promise<number> {
+	return Number(await redis.get(projectAccountingKeys(projectId).bytes));
+}
+
+async function sizesTotal(projectId: string): Promise<number> {
+	const sizes = await redis.hvals(projectAccountingKeys(projectId).sizes);
+	return sizes.reduce((total, size) => total + Number(size), 0);
+}
+
+/**
+ * What one entry with a value of `valueLength` bytes and its deployment are
+ * charged, measured on an empty database (ids of the same length cost the
+ * same).
+ */
+async function charges(scope: NextjsCacheScope, valueLength: number) {
+	const store = createNextjsCacheStore(redis, testLimits());
+	await store.set(scope, "cache", "/probe", "x".repeat(valueLength), 60);
+	const sizes = await redis.hgetall(
+		projectAccountingKeys(scope.projectId).sizes,
+	);
+	await resetTestDb(redis);
+	return {
+		entry: Number(sizes[entryMember(scope.deploymentId, "cache", "/probe")]),
+		deployment: Number(sizes[`d:${scope.deploymentId}`]),
+	};
 }
 
 beforeAll(async () => {
@@ -134,8 +104,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-	await redis.flushdb();
-	await seedGlobalCounter();
+	await resetTestDb(redis);
 });
 
 afterAll(() => {
@@ -180,6 +149,11 @@ describe("limits", () => {
 			lockTtlMs: 30_000,
 			sweepIntervalMs: 5 * 60 * 1000,
 			scopeMemoMs: 10_000,
+			deploymentIdleMs: 24 * 60 * 60 * 1000,
+			circuitFailureThreshold: 5,
+			circuitOpenMs: 30_000,
+			memorySampleMs: 10_000,
+			maxUsedMemoryRatio: 0.7,
 		});
 	});
 
@@ -221,34 +195,46 @@ describe("nextjs-cache routes", () => {
 		expect((await call(scopeA, "get", { key: "/pricing" })).json).toEqual({
 			success: true,
 			value: '{"html":"<p>1</p>"}',
+			staleBefore: 0,
 		});
 		expect(
 			(await call(scopeA, "get", { key: "/pricing", cacheType: "fetch" })).json,
-		).toEqual({ success: true, value: null });
+		).toEqual({ success: true, value: null, staleBefore: 0 });
 	});
 
-	it("puts a TTL on every entry, tag and lock and none on accounting keys", async () => {
-		const { call, limits } = createApp();
+	it("puts a TTL on every entry, tag, marker and lock and none on accounting keys", async () => {
+		const { call, limits } = createApp({ limits: testLimits({ maxTags: 1 }) });
 		await call(scopeA, "set", { key: "/a", value: "x", revalidate: 60 });
 		await call(scopeA, "set", { key: "/b", value: "x", revalidate: false });
 		await call(scopeA, "tags/revalidate", { tags: ["models"] });
+		// The second tag does not fit and raises the stale marker instead.
+		await call(scopeA, "tags/revalidate", { tags: ["prices"] });
 		await call(scopeA, "lock", { url: "/a?x=1" });
+		await markNextjsCacheGloballyStale(redis, 1, limits);
 
 		const keys = await redis.keys("isr:*");
 		const accounting = new Set<string>([
 			...Object.values(projectAccountingKeys(PROJECT_A)),
+			deploymentIndexKey(PROJECT_A, DEPLOYMENT_A),
 			GLOBAL_BYTES_KEY,
 			PROJECTS_KEY,
 		]);
 		const ttlKeys = keys.filter((key) => !accounting.has(key));
-		// Two entries, one tag record, one lock and the lock window counter.
-		expect(ttlKeys).toHaveLength(5);
+		// Two entries, one tag record, the project and global markers, one
+		// lock and the lock window counter.
+		expect(ttlKeys).toHaveLength(7);
+		expect(ttlKeys).toContain(staleKey(PROJECT_A));
+		expect(ttlKeys).toContain(GLOBAL_STALE_KEY);
 		for (const key of ttlKeys) {
 			const ttl = await redis.pttl(key);
 			expect(ttl, key).toBeGreaterThan(0);
 			if (key.includes(":e:")) {
 				expect(ttl).toBeLessThanOrEqual(limits.maxEntryTtlMs);
-			} else if (key.includes(":t:")) {
+			} else if (
+				key.includes(":t:") ||
+				key.endsWith(":s") ||
+				key === GLOBAL_STALE_KEY
+			) {
 				expect(ttl).toBeLessThanOrEqual(limits.tagTtlMs);
 				expect(ttl).toBeGreaterThan(limits.tagTtlMs - 60_000);
 			} else {
@@ -269,21 +255,35 @@ describe("nextjs-cache routes", () => {
 		}
 	});
 
-	it("accounts value bytes plus overhead in project and global counters", async () => {
-		const { call, limits } = createApp();
+	it("names entries and tags by short hashes, whatever their length", async () => {
+		const { call } = createApp();
+		await call(scopeA, "set", { key: `/${"k".repeat(4000)}`, value: "x" });
+		await call(scopeA, "tags/revalidate", { tags: ["t".repeat(256)] });
+		for (const key of await redis.keys("isr:{project-a}:*")) {
+			expect(key.length, key).toBeLessThan(64);
+		}
+		for (const member of await trackedKeys(PROJECT_A)) {
+			expect(member.length, member).toBeLessThan(32);
+		}
+	});
+
+	it("keeps the project and global counters equal to the charged sizes", async () => {
+		const { call } = createApp();
 		await call(scopeA, "set", { key: "/a", value: "x".repeat(1000) });
-		const accounting = projectAccountingKeys(PROJECT_A);
-		const expected = 1000 + limits.entryOverheadBytes;
-		expect(Number(await redis.get(accounting.bytes))).toBe(expected);
-		expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBe(expected);
-		// Replacing an entry accounts only the difference.
+		const first = await projectBytes(PROJECT_A);
+		expect(first).toBeGreaterThan(1000);
+		expect(first).toBe(await sizesTotal(PROJECT_A));
+		expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBe(first);
+		// Replacing an entry charges only the difference.
 		await call(scopeA, "set", { key: "/a", value: "x".repeat(400) });
-		expect(Number(await redis.get(accounting.bytes))).toBe(
-			400 + limits.entryOverheadBytes,
-		);
+		const second = await projectBytes(PROJECT_A);
+		expect(second).toBeLessThan(first);
+		expect(second).toBe(await sizesTotal(PROJECT_A));
+		// Deleting the last entry also releases its deployment's charge.
 		await call(scopeA, "delete", { key: "/a" });
-		expect(Number(await redis.get(accounting.bytes))).toBe(0);
+		expect(await projectBytes(PROJECT_A)).toBe(0);
 		expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBe(0);
+		expect(await trackedKeys(PROJECT_A)).toEqual([]);
 		expect(await call(scopeA, "get", { key: "/a" })).toMatchObject({
 			json: { value: null },
 		});
@@ -310,38 +310,35 @@ describe("nextjs-cache routes", () => {
 			deploymentId: DEPLOYMENT_A,
 			operation: "set",
 			reason: "size",
-			bytes: 1001 + limits.entryOverheadBytes,
+			bytes: 1001,
 		});
 		warn.mockRestore();
 	});
 
 	it("enforces the entry size in Lua as well", async () => {
-		const accounting = projectAccountingKeys(PROJECT_A);
+		const member = entryMember(DEPLOYMENT_A, "cache", "k");
 		// Called directly, bypassing the Node check: the script still refuses.
-		const raw = await redis.eval(
+		const raw = (await redis.eval(
 			SET_ENTRY_SCRIPT,
-			7,
-			"isr:{project-a}:e:deployment-a:cache:k",
-			accounting.sizes,
-			accounting.entryIndex,
-			accounting.tagIndex,
-			accounting.bytes,
+			3,
 			GLOBAL_BYTES_KEY,
 			PROJECTS_KEY,
+			memberKey(PROJECT_A, member),
+			PROJECT_A,
+			DEPLOYMENT_A,
+			member,
 			"x".repeat(1001),
 			1000,
 			1000,
 			DEFAULT_NEXTJS_CACHE_LIMITS.projectQuotaBytes,
 			DEFAULT_NEXTJS_CACHE_LIMITS.globalCeilingBytes,
 			256,
+			1024,
 			32,
 			32,
-			PROJECT_A,
-		);
-		expect(raw).toEqual(["rejected", "size", 1257, 0, -1]);
-		expect(await redis.exists("isr:{project-a}:e:deployment-a:cache:k")).toBe(
-			0,
-		);
+		)) as unknown[];
+		expect(raw.slice(0, 2)).toEqual(["rejected", "size"]);
+		expect(await redis.exists(memberKey(PROJECT_A, member))).toBe(0);
 	});
 
 	it("refuses an oversized body from its Content-Length before reading it", async () => {
@@ -354,16 +351,19 @@ describe("nextjs-cache routes", () => {
 				controller.enqueue(new TextEncoder().encode("x".repeat(1024)));
 			},
 		});
-		const response = await app.request(runtimePath(scopeA, "set"), {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"Content-Length": String(10 * 1024 * 1024),
+		const response = await app.request(
+			`/runtime/${ORG}/${PROJECT_A}/${DEPLOYMENT_A}/nextjs-cache/${PROJECT_A}/isr/set`,
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"Content-Length": String(10 * 1024 * 1024),
+				},
+				body,
+				// @ts-expect-error Node's fetch needs duplex for a stream body.
+				duplex: "half",
 			},
-			body,
-			// @ts-expect-error Node's fetch needs duplex for a stream body.
-			duplex: "half",
-		});
+		);
 		expect(response.status).toBe(413);
 		expect(await response.json()).toEqual({
 			success: false,
@@ -383,19 +383,22 @@ describe("nextjs-cache routes", () => {
 				controller.enqueue(new TextEncoder().encode("x".repeat(16 * 1024)));
 			},
 		});
-		const response = await app.request(runtimePath(scopeA, "set"), {
-			method: "POST",
-			body,
-			// @ts-expect-error Node's fetch needs duplex for a stream body.
-			duplex: "half",
-		});
+		const response = await app.request(
+			`/runtime/${ORG}/${PROJECT_A}/${DEPLOYMENT_A}/nextjs-cache/${PROJECT_A}/isr/set`,
+			{
+				method: "POST",
+				body,
+				// @ts-expect-error Node's fetch needs duplex for a stream body.
+				duplex: "half",
+			},
+		);
 		expect(response.status).toBe(413);
 		expect(pulled).toBeLessThan(10);
 	});
 
-	it("evicts the project's own soonest-expiring entries to fit its quota", async () => {
-		const overhead = DEFAULT_NEXTJS_CACHE_LIMITS.entryOverheadBytes;
-		const limits = testLimits({ projectQuotaBytes: 3 * (1000 + overhead) });
+	it("evicts the deployment's own soonest-expiring entries to fit its quota", async () => {
+		const { entry, deployment } = await charges(scopeA, 1000);
+		const limits = testLimits({ projectQuotaBytes: 3 * entry + deployment });
 		const { call } = createApp({ limits });
 		await call(scopeA, "set", {
 			key: "/1",
@@ -423,9 +426,47 @@ describe("nextjs-cache routes", () => {
 		for (const key of ["/2", "/3", "/4"]) {
 			expect((await call(scopeA, "get", { key })).json.value).not.toBeNull();
 		}
+		expect(await projectBytes(PROJECT_A)).toBe(3 * entry + deployment);
+	});
+
+	it("evicts other deployments' entries first, oldest-written deployment first, before its own", async () => {
+		const old1 = scopeOf(PROJECT_A, "deployment-1");
+		const old2 = scopeOf(PROJECT_A, "deployment-2");
+		const live = scopeOf(PROJECT_A, "deployment-3");
+		const { entry, deployment } = await charges(live, 1000);
+		const limits = testLimits({
+			projectQuotaBytes: 3 * entry + 3 * deployment,
+		});
+		const { call } = createApp({ limits });
+		const value = "v".repeat(1000);
+		// Older deployments wrote long-lived (7 d) entries first.
+		await call(old1, "set", { key: "/old", value, revalidate: false });
+		await call(old2, "set", { key: "/old", value, revalidate: false });
+		// The live deployment's entries expire in 1 h, far sooner.
+		await call(live, "set", { key: "/1", value, revalidate: 60 });
+		expect(await projectBytes(PROJECT_A)).toBe(3 * entry + 3 * deployment);
+
 		expect(
-			Number(await redis.get(projectAccountingKeys(PROJECT_A).bytes)),
-		).toBe(3 * (1000 + overhead));
+			(await call(live, "set", { key: "/2", value, revalidate: 60 })).json,
+		).toEqual({ success: true, stored: true });
+		// The oldest-written deployment lost its entry, not the live one's
+		// soonest-expiring /1, and its now empty index was dropped.
+		expect((await call(old1, "get", { key: "/old" })).json.value).toBeNull();
+		expect((await call(old2, "get", { key: "/old" })).json.value).toBe(value);
+		expect((await call(live, "get", { key: "/1" })).json.value).toBe(value);
+		expect(
+			await redis.zrange(projectAccountingKeys(PROJECT_A).deployments, 0, -1),
+		).toEqual(["deployment-2", "deployment-3"]);
+
+		await call(live, "set", { key: "/3", value, revalidate: 60 });
+		expect((await call(old2, "get", { key: "/old" })).json.value).toBeNull();
+		for (const key of ["/1", "/2", "/3"]) {
+			expect((await call(live, "get", { key })).json.value).toBe(value);
+		}
+		expect(await projectBytes(PROJECT_A)).toBe(await sizesTotal(PROJECT_A));
+		expect(await projectBytes(PROJECT_A)).toBeLessThanOrEqual(
+			limits.projectQuotaBytes,
+		);
 	});
 
 	it("rejects a write that cannot fit the quota", async () => {
@@ -437,90 +478,203 @@ describe("nextjs-cache routes", () => {
 		expect(await trackedKeys(PROJECT_A)).toEqual([]);
 	});
 
-	it("never evicts another project's entries to fit the global ceiling", async () => {
-		const overhead = DEFAULT_NEXTJS_CACHE_LIMITS.entryOverheadBytes;
-		const limits = testLimits({ globalCeilingBytes: 2 * (1000 + overhead) });
+	it("shares the global ceiling fairly: a new project still writes its fair share and the big projects are trimmed", async () => {
+		const big = ["project-1", "project-2", "project-3", "project-4"].map(
+			(projectId) => scopeOf(projectId, DEPLOYMENT_A),
+		);
+		const newcomer = scopeOf("project-5", DEPLOYMENT_A);
+		const { entry, deployment } = await charges(newcomer, 2000);
+		expect(entry).toBeGreaterThan(deployment);
+		const quota = 4 * entry + deployment;
+		const ceiling = 4 * quota;
+		const limits = testLimits({
+			projectQuotaBytes: quota,
+			globalCeilingBytes: ceiling,
+		});
 		const { call } = createApp({ limits });
-		await call(scopeA, "set", { key: "/1", value: "a".repeat(1000) });
-		await call(scopeA, "set", { key: "/2", value: "a".repeat(1000) });
-		expect(
-			(await call(scopeB, "set", { key: "/1", value: "b".repeat(1000) })).json,
-		).toEqual({ success: true, stored: false, reason: "ceiling" });
-		expect(
-			(await call(scopeA, "get", { key: "/1" })).json.value,
-		).not.toBeNull();
-		expect(
-			(await call(scopeA, "get", { key: "/2" })).json.value,
-		).not.toBeNull();
+		const value = "v".repeat(2000);
+		for (const scope of big) {
+			for (const key of ["/1", "/2", "/3", "/4"]) {
+				expect((await call(scope, "set", { key, value })).json).toEqual({
+					success: true,
+					stored: true,
+				});
+			}
+		}
+		expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBe(ceiling);
+
+		// Fair share: ceiling / 5 projects = 3.2 entries' worth.
+		for (const key of ["/1", "/2", "/3"]) {
+			expect((await call(newcomer, "set", { key, value })).json, key).toEqual({
+				success: true,
+				stored: true,
+			});
+		}
+		// Beyond its fair share the newcomer is refused, not the others.
+		expect((await call(newcomer, "set", { key: "/4", value })).json).toEqual({
+			success: true,
+			stored: false,
+			reason: "ceiling",
+		});
+
+		expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBeLessThanOrEqual(
+			ceiling,
+		);
+		// Every big project was trimmed by exactly one entry, none emptied.
+		for (const scope of big) {
+			expect(
+				await redis.zcard(deploymentIndexKey(scope.projectId, DEPLOYMENT_A)),
+				scope.projectId,
+			).toBe(3);
+		}
 	});
 
-	it("blocks writes while the global counter is missing until a sweep recomputes it", async () => {
-		const { call, limits } = createApp();
+	it("blocks entry writes while the global counter is missing until a sweep recomputes it", async () => {
+		const { call, limits } = createApp({ now: () => 3000 });
 		await call(scopeA, "set", { key: "/a", value: "x".repeat(100) });
 		await redis.del(GLOBAL_BYTES_KEY);
 		expect((await call(scopeA, "set", { key: "/b", value: "y" })).json).toEqual(
 			{ success: true, stored: false, reason: "ceiling" },
 		);
+		// A tag write is not lost: it marks the project stale instead.
 		expect(
 			(await call(scopeA, "tags/revalidate", { tags: ["t"] })).json,
-		).toEqual({ success: true, stored: false, reason: "ceiling" });
+		).toEqual({
+			success: true,
+			stored: false,
+			degraded: "project-stale",
+			reason: "ceiling",
+		});
+		expect((await call(scopeA, "get", { key: "/a" })).json.staleBefore).toBe(
+			3000,
+		);
 
 		await sweepNextjsCache(redis, limits, new Map());
 		expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBe(
-			100 + limits.entryOverheadBytes,
+			await projectBytes(PROJECT_A),
 		);
 		expect((await call(scopeA, "set", { key: "/b", value: "y" })).json).toEqual(
 			{ success: true, stored: true },
 		);
 	});
 
-	it("limits tag length and count, and counts tag records in the quota", async () => {
-		const limits = testLimits({ maxTags: 3 });
-		const { call } = createApp({ limits });
-		expect(
-			(await call(scopeA, "tags/revalidate", { tags: ["x".repeat(257)] })).json,
-		).toEqual({ success: true, stored: false, reason: "tag_length" });
-		expect(
-			(
-				await call(scopeA, "tags/revalidate", {
-					tags: ["a", { tag: "b", stale: 1, expire: 2 }, "c"],
-				})
-			).json,
-		).toEqual({ success: true, stored: true });
-		// Rewriting an existing tag is not a new tag.
-		expect(
-			(await call(scopeA, "tags/revalidate", { tags: ["a"] })).json,
-		).toEqual({ success: true, stored: true });
-		expect(
-			(await call(scopeA, "tags/revalidate", { tags: ["d"] })).json,
-		).toEqual({ success: true, stored: false, reason: "tag_count" });
+	describe("lost invalidations", () => {
+		it("marks the project stale when the tag cap or the tag length refuses a tag", async () => {
+			let now = 1000;
+			const limits = testLimits({ maxTags: 3 });
+			const { call } = createApp({ limits, now: () => now });
+			// Next writes { value, lastModified } entries; the broker stores the
+			// string as is.
+			const lastModified = 1000;
+			await call(scopeA, "set", {
+				key: "/page",
+				value: JSON.stringify({ value: "<p>v1</p>", lastModified }),
+			});
+			expect(
+				(
+					await call(scopeA, "tags/revalidate", {
+						tags: ["a", { tag: "b", stale: 1, expire: 2 }, "c"],
+					})
+				).json,
+			).toEqual({ success: true, stored: true });
+			// Rewriting an existing tag is not a new tag.
+			expect(
+				(await call(scopeA, "tags/revalidate", { tags: ["a"] })).json,
+			).toEqual({ success: true, stored: true });
+			expect(
+				(await call(scopeA, "get", { key: "/page" })).json.staleBefore,
+			).toBe(0);
 
-		const accounting = projectAccountingKeys(PROJECT_A);
-		expect(await redis.zcard(accounting.tagIndex)).toBe(3);
-		expect(Number(await redis.get(accounting.bytes))).toBeGreaterThan(
-			3 * limits.entryOverheadBytes,
-		);
+			now = 2000;
+			expect(
+				(await call(scopeA, "tags/revalidate", { tags: ["d"] })).json,
+			).toEqual({
+				success: true,
+				stored: false,
+				degraded: "project-stale",
+				reason: "tag_count",
+			});
+			const read = (await call(scopeA, "get", { key: "/page" })).json;
+			expect(read.value).not.toBeNull();
+			// lastModified < staleBefore: the entry reads as stale, never fresh.
+			expect(read.staleBefore).toBe(2000);
+			expect(lastModified).toBeLessThan(read.staleBefore as number);
+			const tags = await call(scopeA, "tags/get", {
+				tags: ["a", "b", "d"],
+			});
+			expect(tags.json).toEqual({
+				success: true,
+				tags: {
+					a: { revalidatedAt: 1000 },
+					b: { revalidatedAt: 1000, stale: 1, expire: 2 },
+					d: null,
+				},
+				staleBefore: 2000,
+			});
 
-		const tags = await call(scopeA, "tags/get", {
-			tags: ["a", "b", "missing"],
+			now = 3000;
+			expect(
+				(await call(scopeA, "tags/revalidate", { tags: ["x".repeat(257)] }))
+					.json,
+			).toEqual({
+				success: true,
+				stored: false,
+				degraded: "project-stale",
+				reason: "tag_length",
+			});
+			expect(
+				(await call(scopeA, "get", { key: "/page" })).json.staleBefore,
+			).toBe(3000);
+			// The marker never moves backwards.
+			now = 500;
+			await call(scopeA, "tags/revalidate", { tags: ["e"] });
+			expect(
+				(await call(scopeA, "get", { key: "/page" })).json.staleBefore,
+			).toBe(3000);
+			// It is charged once, in the project's own accounting.
+			expect(await trackedKeys(PROJECT_A)).toContain("s");
+			expect(await projectBytes(PROJECT_A)).toBe(await sizesTotal(PROJECT_A));
 		});
-		expect(tags.json.tags).toEqual({
-			a: { revalidatedAt: expect.any(Number) },
-			b: { revalidatedAt: expect.any(Number), stale: 1, expire: 2 },
-			missing: null,
-		});
-	});
 
-	it("rejects a tag write that does not fit the quota and never evicts tags", async () => {
-		const limits = testLimits({ projectQuotaBytes: 600 });
-		const { call } = createApp({ limits });
-		expect(
-			(await call(scopeA, "tags/revalidate", { tags: ["a"] })).json,
-		).toEqual({ success: true, stored: true });
-		expect(
-			(await call(scopeA, "tags/revalidate", { tags: ["b", "c"] })).json,
-		).toEqual({ success: true, stored: false, reason: "quota" });
-		expect(await redis.exists(tagKey(PROJECT_A, "a"))).toBe(1);
+		it("marks the project stale when the quota refuses a tag, and never evicts tags", async () => {
+			const limits = testLimits({ projectQuotaBytes: 700 });
+			const { call } = createApp({ limits, now: () => 4000 });
+			expect(
+				(await call(scopeA, "tags/revalidate", { tags: ["a"] })).json,
+			).toEqual({ success: true, stored: true });
+			expect(
+				(await call(scopeA, "tags/revalidate", { tags: ["b", "c"] })).json,
+			).toEqual({
+				success: true,
+				stored: false,
+				degraded: "project-stale",
+				reason: "quota",
+			});
+			expect(await redis.exists(tagKey(PROJECT_A, "a"))).toBe(1);
+			expect(await redis.exists(tagKey(PROJECT_A, "b"))).toBe(0);
+			expect(
+				(await call(scopeA, "tags/get", { tags: ["b"] })).json.staleBefore,
+			).toBe(4000);
+		});
+
+		it("reads the platform-wide marker for every project", async () => {
+			const { call, limits } = createApp();
+			await call(scopeA, "set", { key: "/a", value: "x" });
+			expect(await markNextjsCacheGloballyStale(redis, 7000, limits)).toBe(
+				7000,
+			);
+			expect(await markNextjsCacheGloballyStale(redis, 6000, limits)).toBe(
+				7000,
+			);
+			expect((await call(scopeA, "get", { key: "/a" })).json).toEqual({
+				success: true,
+				value: "x",
+				staleBefore: 7000,
+			});
+			expect(
+				(await call(scopeB, "tags/get", { tags: ["t"] })).json.staleBefore,
+			).toBe(7000);
+		});
 	});
 
 	it("takes a lock once per URL and bounds locks per window", async () => {
@@ -587,14 +741,15 @@ describe("nextjs-cache routes", () => {
 	});
 
 	describe("isolation", () => {
-		it("keeps project A away from project B's entries, tags and locks, even with forged input", async () => {
-			const { call, app } = createApp();
+		it("keeps project A away from project B's entries, tags, marker and locks, even with forged input", async () => {
+			const { call, app } = createApp({ limits: testLimits({ maxTags: 1 }) });
 			await call(scopeB, "set", { key: "/secret", value: "b-value" });
 			await call(scopeB, "tags/revalidate", { tags: ["models"] });
 			expect(
 				(await call(scopeB, "lock", { url: "/secret" })).json.acquired,
 			).toBe(true);
 			const bTag = await redis.get(tagKey(PROJECT_B, "models"));
+			const bTracked = (await trackedKeys(PROJECT_B)).sort();
 
 			const forged = {
 				organizationId: ORG,
@@ -612,7 +767,10 @@ describe("nextjs-cache routes", () => {
 				(
 					await call(scopeA, "get", {
 						...forged,
-						key: "isr:{project-b}:e:deployment-b:cache:/secret",
+						key: memberKey(
+							PROJECT_B,
+							entryMember(DEPLOYMENT_B, "cache", "/secret"),
+						),
 					})
 				).json.value,
 			).toBeNull();
@@ -628,19 +786,24 @@ describe("nextjs-cache routes", () => {
 			});
 			await call(scopeA, "delete", { ...forged, key: "/secret" });
 			await call(scopeA, "tags/revalidate", { ...forged, tags: ["models"] });
-			expect((await call(scopeB, "get", { key: "/secret" })).json.value).toBe(
-				"b-value",
-			);
+			// A's tag cap is reached: A's own marker rises, B's does not.
+			await call(scopeA, "tags/revalidate", { ...forged, tags: ["other"] });
+			expect(await redis.exists(staleKey(PROJECT_A))).toBe(1);
+			expect(await redis.exists(staleKey(PROJECT_B))).toBe(0);
+			expect((await call(scopeB, "get", { key: "/secret" })).json).toEqual({
+				success: true,
+				value: "b-value",
+				staleBefore: 0,
+			});
 			expect(await redis.get(tagKey(PROJECT_B, "models"))).toBe(bTag);
 			// Lock: A's lock on the same URL is its own.
 			expect(
 				(await call(scopeA, "lock", { ...forged, url: "/secret" })).json
 					.acquired,
 			).toBe(true);
-			// No A key landed in B's namespace and B's accounting is unchanged.
-			const bKeys = await redis.keys("isr:{project-b}*");
-			expect(bKeys.every((key) => !key.includes(DEPLOYMENT_A))).toBe(true);
-			expect(await trackedKeys(PROJECT_B)).toHaveLength(2);
+			// B's accounting is unchanged.
+			expect((await trackedKeys(PROJECT_B)).sort()).toEqual(bTracked);
+			expect(await projectBytes(PROJECT_B)).toBe(await sizesTotal(PROJECT_B));
 
 			// A path whose resource does not name its own project is refused.
 			const mismatched = await app.request(
@@ -679,6 +842,7 @@ describe("nextjs-cache routes", () => {
 				delete: () => hanging,
 				getTags: () => hanging,
 				revalidateTags: () => hanging,
+				markStale: () => hanging,
 				lock: () => hanging,
 			} as unknown as NextjsCacheStore;
 			const { call } = createApp({ limits, store });
@@ -702,89 +866,19 @@ describe("nextjs-cache routes", () => {
 			expect(Date.now() - started).toBeLessThan(2000);
 		});
 
-		it("answers a miss when the scope check itself fails", async () => {
+		it("answers a miss when the scope check itself fails, without opening the breaker", async () => {
+			const breaker = new NextjsCacheCircuitBreaker(
+				testLimits({ circuitFailureThreshold: 1 }),
+			);
 			const { call } = createApp({
+				breaker,
 				active: () => Promise.reject(new Error("database down")),
 			});
 			expect(await call(scopeA, "get", { key: "/a" })).toEqual({
 				status: 200,
 				json: { success: false, error: "unavailable", value: null },
 			});
-		});
-
-		describe("with an unresponsive Redis", () => {
-			let blackHole: Server;
-			let port = 0;
-			beforeAll(async () => {
-				// Accepts connections and never answers a command.
-				blackHole = createServer((socket) => {
-					socket.on("data", () => undefined);
-				});
-				await new Promise<void>((resolve) =>
-					blackHole.listen(0, "127.0.0.1", resolve),
-				);
-				const address = blackHole.address();
-				port = typeof address === "object" && address ? address.port : 0;
-			});
-			afterAll(async () => {
-				await new Promise<void>((resolve) => blackHole.close(() => resolve()));
-			});
-
-			it("times out each command and answers a miss", async () => {
-				const limits = testLimits({ commandTimeoutMs: 100 });
-				const stalled = new Redis({
-					host: "127.0.0.1",
-					port,
-					enableReadyCheck: false,
-					maxRetriesPerRequest: 1,
-					commandTimeout: limits.commandTimeoutMs,
-				});
-				stalled.on("error", () => undefined);
-				try {
-					const { call } = createApp({
-						limits,
-						store: createNextjsCacheStore(stalled, limits),
-					});
-					const started = Date.now();
-					expect((await call(scopeA, "get", { key: "/a" })).json).toEqual({
-						success: false,
-						error: "unavailable",
-						value: null,
-					});
-					expect(
-						(await call(scopeA, "set", { key: "/a", value: "x" })).json,
-					).toMatchObject({ success: false, stored: false });
-					expect(Date.now() - started).toBeLessThan(1500);
-				} finally {
-					stalled.disconnect();
-				}
-			});
-
-			it("fails fast without queueing while Redis is unreachable", async () => {
-				const limits = testLimits();
-				const offline = new Redis({
-					host: "127.0.0.1",
-					port: 1,
-					enableOfflineQueue: false,
-					maxRetriesPerRequest: 1,
-					commandTimeout: limits.commandTimeoutMs,
-					retryStrategy: () => null,
-				});
-				offline.on("error", () => undefined);
-				try {
-					const { call } = createApp({
-						limits,
-						store: createNextjsCacheStore(offline, limits),
-					});
-					expect((await call(scopeA, "get", { key: "/a" })).json).toEqual({
-						success: false,
-						error: "unavailable",
-						value: null,
-					});
-				} finally {
-					offline.disconnect();
-				}
-			});
+			expect(breaker.state).toBe("closed");
 		});
 	});
 });
@@ -795,20 +889,25 @@ describe("sweepNextjsCache", () => {
 		await call(scopeA, "set", { key: "/a", value: "x".repeat(100) });
 		await call(scopeA, "set", { key: "/b", value: "x".repeat(100) });
 		await call(scopeB, "set", { key: "/a", value: "x".repeat(100) });
+		const aBytes = await projectBytes(PROJECT_A);
 		// Simulate an eviction the scripts never saw.
-		const [evicted] = await trackedKeys(PROJECT_B);
-		await redis.del(evicted);
+		const evicted = (await trackedKeys(PROJECT_B)).find((member) =>
+			member.startsWith("e:"),
+		);
+		await redis.del(memberKey(PROJECT_B, evicted ?? ""));
 		await redis.incrby(GLOBAL_BYTES_KEY, 12345);
 
 		const info = vi.spyOn(logger, "info");
 		const previous = new Map<string, ProjectUsage>();
 		const result = await sweepNextjsCache(redis, limits, previous);
-		const entry = 100 + limits.entryOverheadBytes;
-		expect(result).toEqual({ bytes: 2 * entry, projects: 1 });
+		expect(result).toEqual({ bytes: aBytes, projects: 1 });
 		expect(await redis.smembers(PROJECTS_KEY)).toEqual([PROJECT_A]);
 		expect(await redis.exists(projectAccountingKeys(PROJECT_B).bytes)).toBe(0);
+		expect(
+			await redis.exists(deploymentIndexKey(PROJECT_B, DEPLOYMENT_B)),
+		).toBe(0);
 		expect(previous.get(PROJECT_A)).toEqual({
-			bytes: 2 * entry,
+			bytes: aBytes,
 			entries: 2,
 			tags: 0,
 		});
@@ -820,7 +919,7 @@ describe("sweepNextjsCache", () => {
 				{
 					event: "nextjs_cache_usage",
 					projectId: PROJECT_A,
-					bytes: 2 * entry,
+					bytes: aBytes,
 					entries: 2,
 					tags: 0,
 					quotaBytes: limits.projectQuotaBytes,
@@ -848,14 +947,93 @@ describe("sweepNextjsCache", () => {
 	it("recomputes a missing project counter from its sizes", async () => {
 		const { call, limits } = createApp();
 		await call(scopeA, "set", { key: "/a", value: "x".repeat(100) });
+		const before = await projectBytes(PROJECT_A);
 		await redis.del(projectAccountingKeys(PROJECT_A).bytes);
 		expect((await call(scopeA, "set", { key: "/b", value: "y" })).json).toEqual(
 			{ success: true, stored: false, reason: "quota" },
 		);
 		await sweepNextjsCache(redis, limits, new Map());
+		expect(await projectBytes(PROJECT_A)).toBe(before);
+	});
+
+	it("drops a superseded deployment's entries once it sat idle, and keeps the live one", async () => {
+		const { call } = createApp();
+		const old = scopeOf(PROJECT_A, "deployment-1");
+		const live = scopeOf(PROJECT_A, "deployment-2");
+		const lone = scopeOf(PROJECT_B, "deployment-3");
+		await call(old, "set", { key: "/a", value: "old" });
+		await call(old, "set", { key: "/b", value: "old" });
+		await call(lone, "set", { key: "/a", value: "lone" });
+		await sleep(5);
+		await call(live, "set", { key: "/a", value: "live" });
+
+		// Not idle long enough yet: nothing is dropped.
+		await sweepNextjsCache(
+			redis,
+			testLimits({ deploymentIdleMs: 60_000 }),
+			new Map(),
+		);
+		expect((await call(old, "get", { key: "/a" })).json.value).toBe("old");
+
+		await sleep(30);
+		await sweepNextjsCache(
+			redis,
+			testLimits({ deploymentIdleMs: 20 }),
+			new Map(),
+		);
+		expect((await call(old, "get", { key: "/a" })).json.value).toBeNull();
+		expect((await call(old, "get", { key: "/b" })).json.value).toBeNull();
 		expect(
-			Number(await redis.get(projectAccountingKeys(PROJECT_A).bytes)),
-		).toBe(100 + limits.entryOverheadBytes);
+			await redis.exists(deploymentIndexKey(PROJECT_A, "deployment-1")),
+		).toBe(0);
+		expect(
+			await redis.zrange(projectAccountingKeys(PROJECT_A).deployments, 0, -1),
+		).toEqual(["deployment-2"]);
+		// The newest deployment and a project's only deployment stay, idle or not.
+		expect((await call(live, "get", { key: "/a" })).json.value).toBe("live");
+		expect((await call(lone, "get", { key: "/a" })).json.value).toBe("lone");
+		expect(await projectBytes(PROJECT_A)).toBe(await sizesTotal(PROJECT_A));
+	});
+
+	it("deletes every key of a deleted project, accounting included, and keeps the others", async () => {
+		const { call, limits } = createApp({
+			limits: testLimits({ maxTags: 1 }),
+		});
+		for (const scope of [scopeA, scopeB]) {
+			await call(scope, "set", { key: "/a", value: "x" });
+			await call(scope, "tags/revalidate", { tags: ["t"] });
+			// Over the tag cap: raises the project's stale marker too.
+			await call(scope, "tags/revalidate", { tags: ["u"] });
+		}
+		expect(await redis.exists(staleKey(PROJECT_B))).toBe(1);
+		const aKeys = (await redis.keys("isr:{project-a}*")).sort();
+
+		// A failing project lookup deletes nothing.
+		await sweepNextjsCache(redis, limits, new Map(), async () => {
+			throw new Error("database down");
+		});
+		expect(await redis.keys("isr:{project-b}*")).not.toEqual([]);
+
+		const info = vi.spyOn(logger, "info");
+		const result = await sweepNextjsCache(
+			redis,
+			limits,
+			new Map(),
+			async (ids) => new Set(ids.filter((id) => id === PROJECT_A)),
+		);
+		expect(await redis.keys("isr:{project-b}*")).toEqual([]);
+		expect((await redis.keys("isr:{project-a}*")).sort()).toEqual(aKeys);
+		expect(await redis.smembers(PROJECTS_KEY)).toEqual([PROJECT_A]);
+		expect(result).toEqual({
+			bytes: await projectBytes(PROJECT_A),
+			projects: 1,
+		});
+		expect(info).toHaveBeenCalledWith("nextjs_cache_project_purged", {
+			event: "nextjs_cache_project_purged",
+			projectId: PROJECT_B,
+			removed: 2,
+		});
+		info.mockRestore();
 	});
 });
 
@@ -879,6 +1057,7 @@ describe("lazy connection", () => {
 			expect((await call(scopeA, "get", { key: "/a" })).json).toEqual({
 				success: true,
 				value: null,
+				staleBefore: 0,
 			});
 			expect(lazy.status).toBe("ready");
 			await vi.waitFor(() => expect(sweeps).toHaveBeenCalled());
@@ -904,7 +1083,7 @@ describe("lazy connection", () => {
 				(await call(scopeA, "set", { key: "/a", value: "x" })).json,
 			).toEqual({ success: true, stored: true });
 			expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBe(
-				1 + limits.entryOverheadBytes,
+				await projectBytes(PROJECT_A),
 			);
 		} finally {
 			lazy.disconnect();
@@ -913,13 +1092,9 @@ describe("lazy connection", () => {
 
 	it("fails open when the first connection is refused", async () => {
 		const limits = testLimits();
-		const unreachable = new Redis({
+		const unreachable = createNextjsCacheRedis(limits, {
 			host: "127.0.0.1",
 			port: 1,
-			lazyConnect: true,
-			enableOfflineQueue: false,
-			maxRetriesPerRequest: 1,
-			retryStrategy: () => null,
 		});
 		unreachable.on("error", () => undefined);
 		try {
@@ -934,6 +1109,46 @@ describe("lazy connection", () => {
 			});
 		} finally {
 			unreachable.disconnect();
+		}
+	});
+
+	it("answers at once while the first connect is pending, and opens the breaker when it outlives the timeout", async () => {
+		const fake = await startFakeRedis("silent");
+		const limits = testLimits({ operationTimeoutMs: 300 });
+		const stalled = createNextjsCacheRedis(limits, {
+			host: "127.0.0.1",
+			port: fake.port,
+		});
+		stalled.on("error", () => undefined);
+		try {
+			const breaker = new NextjsCacheCircuitBreaker(limits);
+			const { call } = createApp({
+				limits,
+				breaker,
+				store: createNextjsCacheStore(stalled, limits),
+				connect: connectOnFirstUse(stalled),
+			});
+			const first = call(scopeA, "get", { key: "/a" });
+			await sleep(10);
+			const started = Date.now();
+			expect((await call(scopeA, "get", { key: "/b" })).json).toEqual({
+				success: false,
+				error: "connecting",
+				value: null,
+			});
+			expect(Date.now() - started).toBeLessThan(50);
+			expect((await first).json).toEqual({
+				success: false,
+				error: "timeout",
+				value: null,
+			});
+			expect(breaker.state).toBe("open");
+			expect((await call(scopeA, "get", { key: "/c" })).json.error).toBe(
+				"circuit_open",
+			);
+		} finally {
+			stalled.disconnect();
+			await fake.close();
 		}
 	});
 });
