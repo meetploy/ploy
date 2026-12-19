@@ -61,7 +61,7 @@ printf tampered > "$2"
 				}),
 			).rejects.toMatchObject({ code: 1 });
 			expect(await readFile(join(root, "download-args"), "utf8")).toContain(
-				`https://dl.empryo.com/v4.0.0/empryo-4.0.0-linux-${variant}.tar.gz`,
+				`https://dl.empryo.com/v4.1.3/empryo-4.1.3-linux-${variant}.tar.gz`,
 			);
 			expect(await readdir(root)).not.toContain("extracted");
 			expect(await readdir(scratch)).toEqual([]);
