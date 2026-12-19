@@ -140,6 +140,7 @@ export const NEXTJS_CACHE_OUTCOMES = [
 	"acquired",
 	"busy",
 	"error",
+	"disabled",
 ] as const;
 export type NextjsCacheOutcome = (typeof NEXTJS_CACHE_OUTCOMES)[number];
 

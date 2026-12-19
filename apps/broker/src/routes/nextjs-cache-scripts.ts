@@ -154,6 +154,17 @@ export function resolveNextjsCacheLimits(
 	return limits;
 }
 
+/**
+ * `NEXTJS_CACHE_DISABLED=true` (or `1`) turns the ISR cache off: the broker
+ * then answers every call as a failed one and never opens the ISR client.
+ */
+export function nextjsCacheDisabled(
+	env: Record<string, string | undefined> = process.env,
+): boolean {
+	const value = env.NEXTJS_CACHE_DISABLED?.trim().toLowerCase();
+	return value === "true" || value === "1";
+}
+
 /** clamp(2 × revalidate, min, max); entries without a revalidate get max. */
 export function entryTtlMs(
 	revalidateSeconds: unknown,

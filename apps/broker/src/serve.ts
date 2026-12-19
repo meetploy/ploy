@@ -27,7 +27,10 @@ import {
 import { startQueuePolling } from "./queue-polling.js";
 import { cacheRoutes } from "./routes/cache.js";
 import { fsRoutes } from "./routes/fs.js";
-import { resolveNextjsCacheLimits } from "./routes/nextjs-cache-scripts.js";
+import {
+	nextjsCacheDisabled,
+	resolveNextjsCacheLimits,
+} from "./routes/nextjs-cache-scripts.js";
 import {
 	connectOnFirstUse,
 	createNextjsCacheRedis,
@@ -143,6 +146,7 @@ app.post(
 	createNextjsCacheRuntimeHandler({
 		store: createNextjsCacheStore(nextjsCacheRedis, nextjsCacheLimits),
 		limits: nextjsCacheLimits,
+		disabled: nextjsCacheDisabled(),
 		connect: connectOnFirstUse(nextjsCacheRedis, () =>
 			recomputeNextjsCacheGlobal(nextjsCacheRedis),
 		),

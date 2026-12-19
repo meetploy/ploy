@@ -475,6 +475,29 @@ export interface NextjsCacheRouteOptions {
 	now?: () => number;
 	/** Awaited before the store is used, e.g. {@link connectOnFirstUse}. */
 	connect?: () => Promise<void>;
+	/**
+	 * Emergency off switch ({@link nextjsCacheDisabled}): every call answers
+	 * the fail-open shape without touching Postgres or Redis, so apps render.
+	 */
+	disabled?: boolean;
+}
+
+/** The miss shape the facade treats as a failed call, so the app renders. */
+function failOpenBody(
+	action: string,
+	error: "timeout" | "unavailable" | "disabled",
+): Record<string, unknown> {
+	return {
+		success: false,
+		error,
+		...(action === "get" ? { value: null } : {}),
+		...(action === "tags/get" ? { tags: {} } : {}),
+		...(action === "set" || action === "tags/revalidate"
+			? { stored: false }
+			: {}),
+		...(action === "lock" ? { acquired: false } : {}),
+		...(action === "unlock" ? { released: false } : {}),
+	};
 }
 
 function logRejection(
@@ -530,6 +553,11 @@ export function createNextjsCacheRuntimeHandler(
 		const record = (outcome: NextjsCacheOutcome) =>
 			recordNextjsCacheOperation(operation, outcome);
 
+		if (options.disabled) {
+			record("disabled");
+			return c.json(failOpenBody(action, "disabled"));
+		}
+
 		const body = await readBoundedJson(c.req.raw, maxBodyBytes).catch(
 			(): BodyResult => ({ ok: false, reason: "invalid", bytes: 0 }),
 		);
@@ -570,18 +598,12 @@ export function createNextjsCacheRuntimeHandler(
 				operation,
 				error: error instanceof Error ? error.message : String(error),
 			});
-			return c.json({
-				success: false,
-				error:
+			return c.json(
+				failOpenBody(
+					action,
 					error instanceof OperationTimeoutError ? "timeout" : "unavailable",
-				...(action === "get" ? { value: null } : {}),
-				...(action === "tags/get" ? { tags: {} } : {}),
-				...(action === "set" || action === "tags/revalidate"
-					? { stored: false }
-					: {}),
-				...(action === "lock" ? { acquired: false } : {}),
-				...(action === "unlock" ? { released: false } : {}),
-			});
+				),
+			);
 		}
 	};
 

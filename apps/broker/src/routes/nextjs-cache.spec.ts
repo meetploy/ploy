@@ -32,6 +32,7 @@ import {
 	SET_ENTRY_SCRIPT,
 	tagKey,
 	type NextjsCacheLimits,
+	nextjsCacheDisabled,
 } from "./nextjs-cache-scripts.js";
 import {
 	connectOnFirstUse,
@@ -85,6 +86,7 @@ function createApp(
 		store?: NextjsCacheStore;
 		active?: (scope: NextjsCacheScope) => boolean | Promise<boolean>;
 		connect?: () => Promise<void>;
+		disabled?: boolean;
 	} = {},
 ) {
 	const limits = options.limits ?? testLimits();
@@ -99,6 +101,7 @@ function createApp(
 			store,
 			limits,
 			connect: options.connect,
+			disabled: options.disabled,
 			verifyScope: createScopeVerifier(check, limits.scopeMemoMs),
 		}),
 	);
@@ -840,6 +843,47 @@ describe("nextjs-cache routes", () => {
 				}
 			});
 		});
+	});
+});
+
+describe("emergency off switch", () => {
+	it("reads NEXTJS_CACHE_DISABLED as true or 1 only", () => {
+		expect(nextjsCacheDisabled({})).toBe(false);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: "true" })).toBe(true);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: " TRUE " })).toBe(true);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: "1" })).toBe(true);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: "false" })).toBe(false);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: "0" })).toBe(false);
+	});
+
+	it("answers every call with the fail-open shape and never touches Redis or Postgres", async () => {
+		const seeded = createApp();
+		expect(
+			(await seeded.call(scopeA, "set", { key: "/a", value: "x" })).json,
+		).toEqual({ success: true, stored: true });
+
+		const connect = vi.fn(async () => undefined);
+		const { call, check } = createApp({ disabled: true, connect });
+		const cases: [string, Record<string, unknown>, Record<string, unknown>][] =
+			[
+				["get", { key: "/a" }, { value: null }],
+				["set", { key: "/b", value: "y" }, { stored: false }],
+				["delete", { key: "/a" }, {}],
+				["tags/get", { tags: ["t"] }, { tags: {} }],
+				["tags/revalidate", { tags: ["t"] }, { stored: false }],
+				["lock", { url: "/a" }, { acquired: false }],
+				["unlock", { url: "/a", token: "t" }, { released: false }],
+			];
+		for (const [action, body, shape] of cases) {
+			expect(await call(scopeA, action, body)).toEqual({
+				status: 200,
+				json: { success: false, error: "disabled", ...shape },
+			});
+		}
+		expect(check).not.toHaveBeenCalled();
+		expect(connect).not.toHaveBeenCalled();
+		expect(await trackedKeys(PROJECT_A)).toHaveLength(1);
+		expect(await redis.exists(tagKey(PROJECT_A, "t"))).toBe(0);
 	});
 });
 
