@@ -71,10 +71,37 @@ export function sleep(ms: number): Promise<void> {
 export async function revalidatePrices(
 	baseUrl: string,
 	secret = REVALIDATE_SECRET,
+	tag?: string,
 ) {
-	return await fetch(`${baseUrl}/api/revalidate`, {
+	const query = tag === undefined ? "" : `?tag=${encodeURIComponent(tag)}`;
+	return await fetch(`${baseUrl}/api/revalidate${query}`, {
 		method: "POST",
 		headers: { "x-revalidate-secret": secret },
+	});
+}
+
+/**
+ * Submits the /actions form the way a browser without JavaScript does: a
+ * multipart POST carrying the server action's id field.
+ */
+export async function revalidatePricesWithAction(
+	baseUrl: string,
+	secret = REVALIDATE_SECRET,
+) {
+	const page = await fetch(`${baseUrl}/actions`);
+	const html = await page.text();
+	const actionField = /name="(\$ACTION_ID_[^"]+)"/.exec(html)?.[1];
+	if (!actionField) {
+		throw new Error(`No server action on /actions: ${html.slice(0, 500)}`);
+	}
+	const form = new FormData();
+	form.set(actionField, "");
+	form.set("secret", secret);
+	return await fetch(`${baseUrl}/actions`, {
+		method: "POST",
+		body: form,
+		redirect: "manual",
+		signal: AbortSignal.timeout(30_000),
 	});
 }
 

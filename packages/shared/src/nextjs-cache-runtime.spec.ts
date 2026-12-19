@@ -28,6 +28,9 @@ interface NextjsCacheFacade {
 		revalidate: (
 			tags: (string | { tag: string; stale?: number; expire?: number })[],
 		) => Promise<boolean>;
+		write: (
+			tags: string[],
+		) => Promise<{ ok: boolean; degraded?: string; reason?: string }>;
 	};
 	lock: (url: string) => Promise<boolean>;
 	revalidate: (
@@ -37,6 +40,7 @@ interface NextjsCacheFacade {
 }
 
 const warn = vi.fn();
+const errorLog = vi.fn();
 const initialize = runInNewContext(
 	`${NEXTJS_CACHE_RUNTIME_CODE.replaceAll("export function ", "function ")}\ninitializeNextjsCache;`,
 	{
@@ -268,7 +272,7 @@ interface Observer {
 
 const runtime = runInNewContext(
 	`${NEXTJS_CACHE_RUNTIME_CODE.replaceAll("export function ", "function ")}
-({ initializeNextjsCache, createNextjsCacheObserver, createWorkerSelfReference, applyNextjsCacheHeaders });`,
+({ initializeNextjsCache, createNextjsCacheObserver, createWorkerSelfReference, applyNextjsCacheHeaders, settleNextjsCacheRevalidations });`,
 	{
 		AbortController,
 		Headers,
@@ -281,7 +285,7 @@ const runtime = runInNewContext(
 		String,
 		URL,
 		clearTimeout,
-		console: { warn },
+		console: { warn, error: errorLog },
 		setTimeout,
 	},
 ) as {
@@ -300,6 +304,10 @@ const runtime = runInNewContext(
 		request: Request,
 		observer: Observer,
 	) => Response;
+	settleNextjsCacheRevalidations: (
+		response: Response,
+		observer: Observer,
+	) => Promise<Response>;
 };
 
 describe("ISR request observation", () => {
@@ -477,5 +485,109 @@ describe("applyNextjsCacheHeaders", () => {
 				{ state: { bypass: false }, observe: () => undefined },
 			),
 		).toBe(original);
+	});
+});
+
+describe("ISR tag writes", () => {
+	it.each([
+		[
+			"stored",
+			() => Response.json({ success: true, stored: true }),
+			{ ok: true },
+		],
+		[
+			"degraded to project-stale",
+			() =>
+				Response.json({
+					success: true,
+					stored: false,
+					degraded: "project-stale",
+					reason: "tag_count",
+				}),
+			{ ok: true, degraded: "project-stale", reason: "tag_count" },
+		],
+		[
+			"refused by an open circuit",
+			() => Response.json({ success: false, error: "circuit_open" }),
+			{ ok: false, reason: "circuit_open" },
+		],
+		[
+			"not stored",
+			() => Response.json({ success: true, stored: false, reason: "quota" }),
+			{ ok: false, reason: "quota" },
+		],
+		[
+			"unreachable",
+			() => {
+				throw new Error("broker down");
+			},
+			{ ok: false, reason: "broker unreachable or timed out" },
+		],
+	])("reports a tag write that was %s", async (_name, answer, outcome) => {
+		const cache = runtime.initializeNextjsCache(
+			{ fetch: vi.fn(async () => answer()) },
+			ENDPOINT,
+			undefined,
+		);
+		expect(await cache.tags.write(["prices"])).toEqual(outcome);
+		expect(await cache.tags.revalidate(["prices"])).toBe(outcome.ok);
+	});
+
+	it("turns the response into a retryable 503 when a tag write of the request failed", async () => {
+		errorLog.mockClear();
+		const observer = runtime.createNextjsCacheObserver();
+		const cache = runtime.initializeNextjsCache(
+			{
+				fetch: vi.fn(async () =>
+					Response.json({ success: false, error: "disabled" }),
+				),
+			},
+			ENDPOINT,
+			undefined,
+			{ observe: observer.observe },
+		);
+		const ok = new Response("ok");
+		expect(await runtime.settleNextjsCacheRevalidations(ok, observer)).toBe(ok);
+
+		void cache.tags.revalidate(["prices"]);
+		const response = await runtime.settleNextjsCacheRevalidations(
+			new Response("revalidated"),
+			observer,
+		);
+		expect(response.status).toBe(503);
+		expect(response.headers.get("retry-after")).toBe("1");
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(await response.text()).toBe(
+			"Cache revalidation failed (disabled). Nothing was invalidated; retry the request.\n",
+		);
+		expect(observer.state.bypass).toBe(true);
+		expect(errorLog).toHaveBeenCalledWith(
+			expect.stringContaining("did not take effect (disabled)"),
+		);
+	});
+
+	it("keeps the response when every tag write took effect, degraded or not", async () => {
+		const observer = runtime.createNextjsCacheObserver();
+		const answers = [
+			{ success: true, stored: true },
+			{
+				success: true,
+				stored: false,
+				degraded: "project-stale",
+				reason: "ceiling",
+			},
+		];
+		const cache = runtime.initializeNextjsCache(
+			{ fetch: vi.fn(async () => Response.json(answers.shift())) },
+			ENDPOINT,
+			undefined,
+			{ observe: observer.observe },
+		);
+		void cache.tags.revalidate(["a"]);
+		void cache.tags.write(["b"]);
+		const response = new Response("revalidated");
+		expect(
+			await runtime.settleNextjsCacheRevalidations(response, observer),
+		).toBe(response);
 	});
 });

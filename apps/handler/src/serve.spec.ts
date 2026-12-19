@@ -2727,7 +2727,7 @@ describe("Next.js ISR cache wiring", () => {
 	const plainUserFetch =
 		"return await userWorkerModule.fetch(userRequest, userEnv, ctx);";
 	const isrUserFetch =
-		"return applyNextjsCacheHeaders(await userWorkerModule.fetch(userRequest, userEnv, ctx), userRequest, __ployNextCacheObserver);";
+		"return applyNextjsCacheHeaders(await settleNextjsCacheRevalidations(await userWorkerModule.fetch(userRequest, userEnv, ctx), __ployNextCacheObserver), userRequest, __ployNextCacheObserver);";
 
 	// Each snapshot is the wrapper as generated before the ISR cache existed
 	// (on feat/nextjs-isr-plan). An intended change to the non-ISR wrapper
@@ -2801,7 +2801,7 @@ describe("Next.js ISR cache wiring", () => {
 			.replace("export default {", "moduleExports.handler = {")
 			.replaceAll(/^export const (\w+) =/gm, "moduleExports.$1 =");
 		const nextjsCacheRuntime = runInNewContext(
-			`${NEXTJS_CACHE_RUNTIME_CODE.replaceAll("export function ", "function ")}\n({ initializeNextjsCache, createNextjsCacheObserver, createWorkerSelfReference, applyNextjsCacheHeaders });`,
+			`${NEXTJS_CACHE_RUNTIME_CODE.replaceAll("export function ", "function ")}\n({ initializeNextjsCache, createNextjsCacheObserver, createWorkerSelfReference, applyNextjsCacheHeaders, settleNextjsCacheRevalidations });`,
 			{
 				AbortController,
 				Headers,
@@ -2839,6 +2839,76 @@ describe("Next.js ISR cache wiring", () => {
 			}
 		).handler;
 	}
+
+	it.each([
+		["an unreachable broker", null, 503],
+		["an open circuit", { success: false, error: "circuit_open" }, 503],
+		[
+			"a tag write that was not stored",
+			{ success: true, stored: false, reason: "quota" },
+			503,
+		],
+		[
+			"a degraded project-stale write",
+			{
+				success: true,
+				stored: false,
+				degraded: "project-stale",
+				reason: "tag_count",
+			},
+			200,
+		],
+		["a stored tag write", { success: true, stored: true }, 200],
+	])(
+		"labels a request whose revalidateTag met %s with the right status",
+		async (_name, reply, status) => {
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const wrapper = instantiateIsrWrapper({
+				fetch: async (_request: Request, env: unknown) => {
+					const facade = (env as Record<string, unknown>)[
+						NEXTJS_CACHE_FACADE_NAME
+					] as { tags: { revalidate: (tags: string[]) => Promise<boolean> } };
+					// Like Next.js: the tag write runs after the handler returned.
+					void facade.tags.revalidate(["prices"]);
+					return Response.json({ revalidated: true });
+				},
+			});
+			const platformEnv = {
+				__ployNextCache: {
+					fetch: vi.fn(async () => {
+						if (reply === null) {
+							throw new Error("broker down");
+						}
+						return Response.json(reply);
+					}),
+				},
+				__ployNextSelf: { fetch: vi.fn() },
+			};
+			try {
+				const response = await wrapper.fetch(
+					new Request("https://example.com/api/revalidate", {
+						method: "POST",
+					}),
+					platformEnv,
+					{},
+				);
+				expect(response.status).toBe(status);
+				expect(response.headers.get("x-ploy-cache")).toBe("bypass");
+				if (status === 503) {
+					expect(response.headers.get("retry-after")).toBe("1");
+					expect(await response.text()).toContain("Cache revalidation failed");
+					expect(error).toHaveBeenCalledWith(
+						expect.stringContaining("did not take effect"),
+					);
+				} else {
+					expect(await response.json()).toEqual({ revalidated: true });
+					expect(error).not.toHaveBeenCalled();
+				}
+			} finally {
+				error.mockRestore();
+			}
+		},
+	);
 
 	it("exposes only a non-enumerable facade, never the raw bindings", async () => {
 		let userEnv: Record<string, unknown> = {};
