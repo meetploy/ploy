@@ -1,8 +1,9 @@
 // Measures the ISR cache's byte accounting against real Redis memory: the
 // counters must never under-count what the keys really use, and must not
-// over-count by more than about 1.5×. Uses `INFO memory` deltas (the
-// allocator's view, including dict and expiry entries) and the sum of
-// `MEMORY USAGE` over every key the cache created, accounting keys included.
+// over-count by more than about 1.5× on the production layout (Redis 7.2, the
+// Memorystore version). Uses `INFO memory` deltas (the allocator's view,
+// including dict and expiry entries) and the sum of `MEMORY USAGE` over every
+// key the cache created, accounting keys included.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -20,8 +21,18 @@ import {
 } from "./nextjs-cache.test-helpers.js";
 
 const redis = createTestRedis();
-const MAX_OVERCOUNT = 1.5;
 const DICT_SLACK_PER_KEY = 40;
+
+/**
+ * The production bound (1.5×) for Redis before 8.2. From 8.2 Redis stores
+ * keys more compactly (CI runs the newest 8.x), so the same charges, which
+ * must never under-count on 7.2, over-count there by up to ~2×: the safe
+ * direction, bounded at 2.5×.
+ */
+function maxOvercount(version: string): number {
+	const [major = 0, minor = 0] = version.split(".").map(Number);
+	return major < 8 || (major === 8 && minor < 2) ? 1.5 : 2.5;
+}
 
 // Shortid-shaped (Base62, 22 characters) like real project and deployment ids.
 const PROJECTS = [
@@ -195,6 +206,10 @@ describe("byte accounting against real Redis memory", () => {
 			}),
 		);
 
+		const version =
+			/^redis_version:(\S+)/m.exec(await redis.info("server"))?.[1] ?? "0";
+		const MAX_OVERCOUNT = maxOvercount(version);
+		console.info("nextjs-cache accounting redis", version, MAX_OVERCOUNT);
 		for (const result of results) {
 			// Deterministic: MEMORY USAGE of every key, plus the expiry entry and
 			// bucket slot it leaves out (40 bytes per key, measured on 7.2 and 8).
