@@ -135,6 +135,7 @@ describe("nextjs-isr cron revalidation", () => {
 		await triggerCron(other.deploymentBaseUrl);
 		const bFresh = await getPage(`${other.deploymentBaseUrl}/prices`);
 		expect(bFresh.status).toBe(200);
+		expect(bFresh.ploy).toBe("miss");
 		expect(bFresh.nonce).not.toBe(b.nonce);
 
 		// A's /prices is still the same cached render.
