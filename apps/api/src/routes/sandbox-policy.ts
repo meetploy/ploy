@@ -5,7 +5,11 @@ import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus, sql, tables } from "@meetploy/db";
 import { preserveResourceOwnerGrantProvenance } from "@meetploy/sandbox-core/resource-owner";
-import { isPinnedSandboxImage, sandboxCapabilities } from "@meetploy/shared";
+import {
+	isPinnedSandboxImage,
+	isSandboxCapabilityProfile,
+	sandboxCapabilities,
+} from "@meetploy/shared";
 
 import { resourceOwnerAdminRoutes } from "./resource-owner.js";
 
@@ -14,7 +18,7 @@ import type { SandboxCapabilityProfile } from "@meetploy/shared";
 
 export const sandboxPolicyRoutes = new OpenAPIHono<ServerTypes>();
 const params = z.object({ projectId: z.string().min(1) });
-const profile = z.enum(["isolated", "task-supervisor"]);
+const profile = z.enum(["isolated", "minimal-supervisor", "task-supervisor"]);
 const policySchema = z.object({
 	projectId: z.string(),
 	organizationId: z.string(),
@@ -73,10 +77,7 @@ const deleteBody = z
 function serialize(
 	policy: typeof tables.sandboxProjectPolicy.$inferSelect,
 ): z.infer<typeof policySchema> {
-	if (
-		policy.capabilityProfile !== "isolated" &&
-		policy.capabilityProfile !== "task-supervisor"
-	) {
+	if (!isSandboxCapabilityProfile(policy.capabilityProfile)) {
 		throw new HTTPException(409, {
 			message: "Unsupported stored capability profile",
 		});

@@ -5,7 +5,10 @@
  */
 import { spawn } from "node:child_process";
 
-import { sandboxCapabilities } from "@meetploy/shared";
+import {
+	HARDENED_SANDBOX_PIDS_LIMIT,
+	sandboxCapabilities,
+} from "@meetploy/shared";
 
 import { SandboxOutputBuffer } from "./output.js";
 
@@ -242,7 +245,8 @@ export interface RunContainerOptions {
 /** Create + start a detached, idle container. Returns the container id. */
 export async function runContainer(opts: RunContainerOptions): Promise<string> {
 	const capabilities = sandboxCapabilities(opts.capabilityProfile);
-	if (opts.capabilityProfile === "task-supervisor" && !opts.harden) {
+	// Granted capabilities are only ever added on top of the hardened baseline.
+	if (capabilities.length && !opts.harden) {
 		throw new Error(
 			"Task supervisor capabilities require hardened sandbox execution",
 		);
@@ -267,7 +271,7 @@ export async function runContainer(opts: RunContainerOptions): Promise<string> {
 			"--security-opt",
 			"no-new-privileges",
 			"--pids-limit",
-			String(opts.resources?.pids ?? 512),
+			String(opts.resources?.pids ?? HARDENED_SANDBOX_PIDS_LIMIT),
 		);
 	}
 	for (const capability of capabilities) {
