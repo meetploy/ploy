@@ -16,8 +16,15 @@ interface NextjsCacheFacade {
 		options?: { cacheType?: string; revalidate?: number | false },
 	) => Promise<boolean>;
 	delete: (key: string, cacheType?: string) => Promise<boolean>;
+	read: (
+		key: string,
+		cacheType?: string,
+	) => Promise<{ entry: unknown; staleBefore: number } | null>;
 	tags: {
 		get: (tags: string[]) => Promise<Record<string, unknown> | null>;
+		read: (
+			tags: string[],
+		) => Promise<{ tags: Record<string, unknown>; staleBefore: number } | null>;
 		revalidate: (
 			tags: (string | { tag: string; stale?: number; expire?: number })[],
 		) => Promise<boolean>;
@@ -94,6 +101,50 @@ describe("initializeNextjsCache", () => {
 		});
 	});
 
+	it("passes the stale marker through and counts a project-stale degrade as revalidated", async () => {
+		const { service } = jsonService((action) => {
+			if (action === "get") {
+				return {
+					success: true,
+					value: '{"value":1,"lastModified":10}',
+					staleBefore: 20,
+				};
+			}
+			if (action === "tags/get") {
+				return { success: true, tags: { a: null }, staleBefore: 20 };
+			}
+			return {
+				success: true,
+				stored: false,
+				degraded: "project-stale",
+				reason: "tag_count",
+			};
+		});
+		const cache = initialize(service, ENDPOINT, undefined);
+		expect(await cache.read("/a")).toEqual({
+			entry: { value: 1, lastModified: 10 },
+			staleBefore: 20,
+		});
+		expect(await cache.get("/a")).toEqual({ value: 1, lastModified: 10 });
+		expect(await cache.tags.read(["a"])).toEqual({
+			tags: { a: null },
+			staleBefore: 20,
+		});
+		expect(await cache.tags.revalidate(["a"])).toBe(true);
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining("write degraded to project-stale (tag_count)"),
+		);
+
+		const { service: miss } = jsonService(() => ({
+			success: true,
+			value: null,
+		}));
+		expect(await initialize(miss, ENDPOINT, undefined).read("/b")).toEqual({
+			entry: null,
+			staleBefore: 0,
+		});
+	});
+
 	it("is frozen, so customer code cannot swap its methods", () => {
 		const cache = initialize(undefined, ENDPOINT, undefined);
 		expect(Object.isFrozen(cache)).toBe(true);
@@ -108,9 +159,11 @@ describe("initializeNextjsCache", () => {
 		};
 		const cache = initialize(failing, ENDPOINT, undefined);
 		expect(await cache.get("/a")).toBeNull();
+		expect(await cache.read("/a")).toBeNull();
 		expect(await cache.set("/a", "x")).toBe(false);
 		expect(await cache.delete("/a")).toBe(false);
 		expect(await cache.tags.get(["a"])).toBeNull();
+		expect(await cache.tags.read(["a"])).toBeNull();
 		expect(await cache.tags.revalidate(["a"])).toBe(false);
 		expect(await cache.lock("/a")).toBe(false);
 
@@ -264,6 +317,7 @@ describe("ISR request observation", () => {
 			"delete",
 			"get",
 			"lock",
+			"read",
 			"revalidate",
 			"set",
 			"tags",

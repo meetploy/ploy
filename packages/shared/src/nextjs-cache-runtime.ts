@@ -92,36 +92,59 @@ export function initializeNextjsCache(cacheService, endpoint, selfService, optio
 		cacheService ? __ployNextCacheCall(cacheService, endpoint + action, payload, timeoutMs, onError) : Promise.resolve(null);
 	const stored = (result) => {
 		if (result && result.success === true && result.stored === false && result.reason) {
-			__ployNextCacheWarn("write not stored", result.reason);
+			__ployNextCacheWarn(result.degraded ? "write degraded to " + result.degraded : "write not stored", result.reason);
 			notify({ kind: "bypass", reason: result.reason });
 		}
 		return !!(result && result.success === true && result.stored === true);
 	};
+	const staleBefore = (result) =>
+		typeof result.staleBefore === "number" && Number.isFinite(result.staleBefore) ? result.staleBefore : 0;
+	const readTags = async (tagList) => {
+		if (!Array.isArray(tagList)) return null;
+		const result = await call("tags/get", { tags: tagList }, timeouts.read);
+		return result && result.success === true && result.tags && typeof result.tags === "object"
+			? { tags: result.tags, staleBefore: staleBefore(result) }
+			: null;
+	};
+	const readEntry = async (key, cacheType) => {
+		const result = await call("get", { key, cacheType }, timeouts.read);
+		if (!result || result.success !== true) return null;
+		let entry = null;
+		if (typeof result.value === "string") {
+			try {
+				entry = JSON.parse(result.value);
+			} catch {}
+		}
+		return { entry, staleBefore: staleBefore(result) };
+	};
 
 	const tags = Object.freeze({
 		async get(tagList) {
-			if (!Array.isArray(tagList)) return null;
-			if (tagList.length === 0) return {};
-			const result = await call("tags/get", { tags: tagList }, timeouts.read);
-			return result && result.success === true && result.tags && typeof result.tags === "object"
-				? result.tags
-				: null;
+			if (Array.isArray(tagList) && tagList.length === 0) return {};
+			const result = await readTags(tagList);
+			return result ? result.tags : null;
 		},
+		// Records plus the project's staleBefore marker (ms, 0 if none): any
+		// entry with lastModified < staleBefore is stale. Null on failure.
+		read: readTags,
+		// True once the tags are revalidated, including when the broker could
+		// not store them and marked the whole project stale instead.
 		async revalidate(tagList) {
 			if (!Array.isArray(tagList) || tagList.length === 0) return false;
-			return stored(await call("tags/revalidate", { tags: tagList }, timeouts.write));
+			const result = await call("tags/revalidate", { tags: tagList }, timeouts.write);
+			return stored(result) || !!(result && result.success === true && result.degraded === "project-stale");
 		},
 	});
 
 	const facade = {
 		async get(key, cacheType = "cache") {
-			const result = await call("get", { key, cacheType }, timeouts.read);
-			if (!result || result.success !== true || typeof result.value !== "string") return null;
-			try {
-				return JSON.parse(result.value);
-			} catch {
-				return null;
-			}
+			const result = await readEntry(key, cacheType);
+			return result ? result.entry : null;
+		},
+		// { entry, staleBefore } even on a miss (entry null), so a build-time
+		// seed can be checked against the marker too. Null on failure.
+		async read(key, cacheType = "cache") {
+			return await readEntry(key, cacheType);
 		},
 		async set(key, value, setOptions = {}) {
 			let serialized;

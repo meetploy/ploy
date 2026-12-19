@@ -11,6 +11,7 @@ import {
 	recordPlatformHttpRequest,
 	recordPlatformOperation,
 	renderPlatformMetrics,
+	setNextjsCacheRedisMemory,
 	setNextjsCacheUsage,
 	startPlatformMetrics,
 	stopPlatformMetrics,
@@ -226,10 +227,22 @@ it("exports Next.js ISR cache aggregates with fixed labels only once used", () =
 	recordNextjsCacheOperation("get", "hit");
 	recordNextjsCacheOperation("project-secret" as NextjsCacheOperation, "hit");
 	recordNextjsCacheOperation("get", "project-secret" as NextjsCacheOutcome);
+	recordNextjsCacheOperation("get", "circuit_open");
+	recordNextjsCacheOperation("tags_revalidate", "degraded");
 	setNextjsCacheUsage(4096, 3);
 	setNextjsCacheUsage(Number.NaN, 1);
+	setNextjsCacheRedisMemory(700, 1000);
+	setNextjsCacheRedisMemory(Number.NaN, 1);
 
 	const body = renderPlatformMetrics();
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="get",outcome="circuit_open"} 1',
+	);
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="tags_revalidate",outcome="degraded"} 1',
+	);
+	expect(body).toContain("ploy_nextjs_cache_redis_used_memory_bytes 700");
+	expect(body).toContain("ploy_nextjs_cache_redis_maxmemory_bytes 1000");
 	expect(body).toContain(
 		'ploy_nextjs_cache_operations_total{op="set",outcome="rejected"} 2',
 	);

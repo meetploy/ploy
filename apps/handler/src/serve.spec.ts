@@ -2895,6 +2895,7 @@ describe("Next.js ISR cache wiring", () => {
 			"delete",
 			"get",
 			"lock",
+			"read",
 			"revalidate",
 			"set",
 			"tags",
