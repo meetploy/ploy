@@ -14,7 +14,6 @@ import {
 import { resourceOwnerAdminRoutes } from "./resource-owner.js";
 
 import type { ServerTypes } from "@/vars.js";
-import type { SandboxCapabilityProfile } from "@meetploy/shared";
 
 export const sandboxPolicyRoutes = new OpenAPIHono<ServerTypes>();
 const params = z.object({ projectId: z.string().min(1) });
@@ -98,7 +97,7 @@ function serialize(
 		image: policy.image,
 		templateName: policy.templateName,
 		templateSnapshotId: policy.templateSnapshotId,
-		capabilityProfile: policy.capabilityProfile as SandboxCapabilityProfile,
+		capabilityProfile: policy.capabilityProfile,
 		capabilities:
 			policy.provider === "docker"
 				? [...sandboxCapabilities(policy.capabilityProfile)]

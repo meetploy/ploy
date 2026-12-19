@@ -77,8 +77,7 @@ function configuredPolicies(
 			image: policy.image,
 			...(policy.capabilityProfile
 				? {
-						capabilityProfile:
-							policy.capabilityProfile as SandboxCapabilityProfile,
+						capabilityProfile: policy.capabilityProfile,
 					}
 				: {}),
 		});
