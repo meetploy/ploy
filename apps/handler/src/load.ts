@@ -196,6 +196,17 @@ export interface BuildManifest {
 		/** Object listing every uploaded asset path; see ASSET_INDEX_OBJECT_NAME. */
 		index?: string;
 	};
+	/** Next.js options the builder recorded; `cache: "isr"` enables the ISR cache. */
+	nextjs?: {
+		cache?: string;
+	};
+}
+
+/** Whether a deployment opted into the Next.js ISR cache (`nextjs.cache: isr`). */
+export function usesNextjsIsrCache(
+	manifest: BuildManifest | null | undefined,
+): boolean {
+	return manifest?.nextjs?.cache === "isr";
 }
 
 interface WorkerModuleKeyOptions {

@@ -125,6 +125,12 @@ export {
 
 // Re-export hono logger
 export {
+	NEXTJS_CACHE_OPERATIONS,
+	NEXTJS_CACHE_OUTCOMES,
+	recordNextjsCacheOperation,
+	setNextjsCacheUsage,
+	type NextjsCacheOperation,
+	type NextjsCacheOutcome,
 	PLATFORM_OPERATION_KINDS,
 	recordPlatformOperation,
 	recordPlatformHttpRequest,

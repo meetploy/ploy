@@ -20,9 +20,18 @@ import {
 import { logger } from "@meetploy/logger";
 
 import { startCronPolling } from "./cron-polling.js";
+import { startNextjsCacheSweeper } from "./nextjs-cache-sweeper.js";
 import { startQueuePolling } from "./queue-polling.js";
 import { cacheRoutes } from "./routes/cache.js";
 import { fsRoutes } from "./routes/fs.js";
+import { resolveNextjsCacheLimits } from "./routes/nextjs-cache-scripts.js";
+import {
+	createNextjsCacheRedis,
+	createNextjsCacheRuntimeHandler,
+	createNextjsCacheStore,
+	createScopeVerifier,
+	NEXTJS_CACHE_RUNTIME_ROUTE,
+} from "./routes/nextjs-cache.js";
 import { queueRoutes } from "./routes/queue.js";
 import { stateRoutes } from "./routes/state.js";
 import { timerRoutes } from "./routes/timer.js";
@@ -91,6 +100,37 @@ const runtimeResourceFields: Record<string, { id: string; name: string }> = {
 
 // Health check
 app.get("/", (c) => c.text("Broker Service OK"));
+
+// The Next.js ISR cache runs on its own Redis client and answers failures with
+// a JSON miss, so it is registered ahead of the generic runtime route.
+const nextjsCacheLimits = resolveNextjsCacheLimits();
+const nextjsCacheRedis = createNextjsCacheRedis(nextjsCacheLimits);
+app.post(
+	NEXTJS_CACHE_RUNTIME_ROUTE,
+	createNextjsCacheRuntimeHandler({
+		store: createNextjsCacheStore(nextjsCacheRedis, nextjsCacheLimits),
+		limits: nextjsCacheLimits,
+		verifyScope: createScopeVerifier(async (scope) => {
+			const project = await db.query.project.findFirst({
+				where: {
+					id: scope.projectId,
+					organizationId: scope.organizationId,
+					status: ProjectStatus.ACTIVE,
+					organization: { status: OrganizationStatus.ACTIVE },
+				},
+				columns: { id: true },
+			});
+			if (!project) {
+				return false;
+			}
+			const deployment = await db.query.deployment.findFirst({
+				where: { id: scope.deploymentId, projectId: scope.projectId },
+				columns: { id: true },
+			});
+			return deployment !== undefined;
+		}, nextjsCacheLimits.scopeMemoMs),
+	}),
+);
 
 app.all(
 	"/runtime/:organizationId/:projectId/:deploymentId/:resourceType/:resourceId/:resourceName/*",
@@ -202,6 +242,10 @@ const cleanupWorkflowPolling = startWorkflowPolling();
 const cleanupQueuePolling = startQueuePolling();
 const cleanupCronPolling = startCronPolling();
 const cleanupTimerPolling = startTimerPolling();
+const cleanupNextjsCacheSweeper = startNextjsCacheSweeper(
+	nextjsCacheRedis,
+	nextjsCacheLimits,
+);
 
 const port = Number(process.env.PORT) || 4005;
 const hostname = process.env.HOST ?? "127.0.0.1";
@@ -226,7 +270,9 @@ async function gracefulShutdown(signal: string) {
 		cleanupQueuePolling(),
 		cleanupCronPolling(),
 		cleanupTimerPolling(),
+		cleanupNextjsCacheSweeper(),
 	]);
+	nextjsCacheRedis.disconnect();
 	await shutdownInstrumentation(sdk);
 
 	logger.info("Graceful shutdown complete");
