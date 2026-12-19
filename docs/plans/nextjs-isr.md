@@ -316,3 +316,98 @@ M3 implementation notes (where the code differs from or adds to the bullets abov
 - `apps/docs/content/nextjs/index.mdx` (`:79-112`; state that Pages Router `res.revalidate` works only with `cache: isr`), `packages/cli/docs/index.md` (`:29-34`), `apps/ui/src/content/changelog/…` (new entry).
 - Infra follow-up PR (separate repo, `polarlightsllc/infra`): extend the keep regex in `k8s/base/ploy/platform-podmonitoring.yaml:24`.
 - Tests: `platform-metrics.spec.ts`, header assertions in `examples/nextjs-isr/isr.e2e.ts`.
+
+M4 implementation notes (where the code differs from or adds to the bullets above):
+
+- **Metrics were already registered in M1**, so M4 adds no new names. `platform-metrics.spec.ts` now also checks that all three series carry `HELP`/`TYPE` lines with the right type and that `operations_total` never exceeds ops × outcomes series.
+- **Emergency off switch (addition).** M1 had none: every `NEXTJS_CACHE_*` limit ignores values below 1 (so a typo cannot lift a limit), which means `NEXTJS_CACHE_GLOBAL_CEILING_BYTES=0` silently keeps 256 MiB, and a ceiling of 1 byte would refuse writes but keep serving reads. The broker now reads `NEXTJS_CACHE_DISABLED` (`true` or `1`, `nextjsCacheDisabled` in `nextjs-cache-scripts.ts`); when set, the `nextjs-cache` route answers every action with the existing fail-open shape (`{ success: false, error: "disabled", … }`) before reading the body, checking the scope or connecting to Redis, and counts it as `outcome="disabled"`. The facade treats that like a Redis outage, which M2's e2e already proves renders 200 with `x-ploy-cache: bypass`. Covered in `nextjs-cache.spec.ts`.
+- **Header assertions** per state (`miss`, `hit` with `age`, `stale` with `age`, `bypass` for `POST` and draft mode, no `age` on `miss`/`bypass`) are in `isr.e2e.ts`; `build.e2e.ts` keeps its M2 assertions.
+- **Infra PR:** https://github.com/polarlightsllc/infra/pull/1857 extends the keep regex in `k8s/base/ploy/platform-podmonitoring.yaml` (the broker's scrape target; `ploy-persistence/kustomization.yaml` only adds the port) and its offline test.
+
+## Operating the ISR cache
+
+### Signals
+
+| Signal                                                 | Where                                                                                                                                                                                       |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ploy_nextjs_cache_bytes`                              | `/metrics` on the broker (`:9464`), GMP via `ploy-platform`. Bytes accounted to all ISR entries and tags (value + 256 B overhead each); compare with the 256 MiB ceiling. Updated by the sweeper every 5 min and on first connect |
+| `ploy_nextjs_cache_projects`                           | Same. Projects that hold ISR keys                                                                                                                                                           |
+| `ploy_nextjs_cache_operations_total{op,outcome}`       | Same. `op` get, set, delete, tags_get, tags_revalidate, lock, unlock; `outcome` hit, miss, ok, stored, rejected, acquired, busy, error, disabled. A rising `error` share means Redis or Postgres trouble; `rejected` means limits |
+| `nextjs_cache_usage { projectId, bytes, entries, tags, quotaBytes }` | Broker log (INFO), once per sweep for each project whose usage changed, and once with zeros when a project's keys are gone                                                       |
+| `nextjs_cache_rejected { projectId, deploymentId, operation, reason, bytes }` | Broker log (WARNING) on every refused write; `reason` is size, quota, ceiling, tag_count, tag_length or locks                                                              |
+
+The metrics only appear once the broker has served an ISR request (a broker without `isr` deployments exports none), and only after the infra keep-regex PR is applied.
+
+Cloud Logging queries (project `polar-lights-llc`, namespace `default`):
+
+```text
+resource.type="k8s_container"
+resource.labels.namespace_name="default"
+labels."k8s-pod/app"="ploy-broker"
+jsonPayload.event="nextjs_cache_usage"
+```
+
+```text
+resource.type="k8s_container"
+resource.labels.namespace_name="default"
+labels."k8s-pod/app"="ploy-broker"
+jsonPayload.event="nextjs_cache_rejected"
+```
+
+Add `jsonPayload.projectId="<id>"` for one project, `jsonPayload.reason="ceiling"` for platform pressure, or `jsonPayload.bytes>=50000000` on the usage log for projects near the 64 MiB quota. Cache failures that fail open log `Next.js cache operation failed open` (WARNING, with `projectId`, `operation`, `error`) and failed sweeps `Next.js cache sweep failed`.
+
+### Limits and their overrides
+
+Set on the broker StatefulSet; malformed or out-of-range values keep the default.
+
+| Env                                  | Default                | Meaning                                                     |
+| ------------------------------------ | ---------------------- | ----------------------------------------------------------- |
+| `NEXTJS_CACHE_DISABLED`              | unset                  | `true`/`1`: off switch (below)                              |
+| `NEXTJS_CACHE_PROJECT_QUOTA_BYTES`   | 67108864 (64 MiB)      | entries + tag records per project                           |
+| `NEXTJS_CACHE_MAX_ENTRY_BYTES`       | 1048576 (1 MiB)        | largest stored value                                        |
+| `NEXTJS_CACHE_GLOBAL_CEILING_BYTES`  | 268435456 (256 MiB)    | all ISR bytes; writes past it are refused as `ceiling`      |
+| `NEXTJS_CACHE_MAX_TAGS`              | 10000                  | tag records per project                                     |
+| `NEXTJS_CACHE_MAX_TAG_LENGTH`        | 256                    | characters per tag                                          |
+| `NEXTJS_CACHE_MAX_TAGS_PER_REQUEST`  | 512                    | tags read or revalidated in one call                        |
+| `NEXTJS_CACHE_MAX_KEY_LENGTH`        | 8192                   | cache key or lock URL, before hashing                       |
+| `NEXTJS_CACHE_MIN_ENTRY_TTL_MS`      | 3600000 (1 h)          | entry TTL = clamp(2 × revalidate, min, max)                 |
+| `NEXTJS_CACHE_MAX_ENTRY_TTL_MS`      | 604800000 (7 d)        | also the TTL of entries without `revalidate`                |
+| `NEXTJS_CACHE_TAG_TTL_MS`            | 2592000000 (30 d)      | tag records                                                 |
+| `NEXTJS_CACHE_LOCK_TTL_MS`           | 30000                  | regeneration locks                                          |
+| `NEXTJS_CACHE_MAX_LOCKS_PER_WINDOW`  | 1000                   | locks per project per lock TTL window                       |
+| `NEXTJS_CACHE_ENTRY_OVERHEAD_BYTES`  | 256                    | accounted per entry or tag on top of its value              |
+| `NEXTJS_CACHE_PURGE_LIMIT`           | 32                     | expired index members a write purges                        |
+| `NEXTJS_CACHE_EVICT_LIMIT`           | 32                     | own entries a write may evict to fit the quota              |
+| `NEXTJS_CACHE_REDIS_DB`              | 1                      | logical DB of every ISR key                                 |
+| `NEXTJS_CACHE_COMMAND_TIMEOUT_MS`    | 500                    | per Redis command                                           |
+| `NEXTJS_CACHE_OPERATION_TIMEOUT_MS`  | 1500                   | whole route                                                 |
+| `NEXTJS_CACHE_SCOPE_MEMO_MS`         | 10000                  | positive scope check memo for reads                         |
+| `NEXTJS_CACHE_SWEEP_INTERVAL_MS`     | 300000 (5 min)         | sweeper and usage logs                                      |
+
+Limits can only be tightened to 1 or more (0 is ignored, except for `NEXTJS_CACHE_REDIS_DB` and the purge/evict limits), so they cannot be used as an off switch.
+
+### Emergency off switch
+
+Without a Ploy deploy, turn the cache off for every project at once:
+
+```bash
+kubectl set env statefulset/ploy-broker NEXTJS_CACHE_DISABLED=true
+kubectl rollout status statefulset/ploy-broker
+```
+
+This restarts the single broker replica (queues and workflows pause for the restart, as on any broker rollout). Afterwards every ISR read is a miss, every write and revalidation is refused, and no Redis connection is opened, so `isr` apps render on every request with `x-ploy-cache: bypass`, serving build-time prerenders where the page has one. Watch `ploy_nextjs_cache_operations_total{outcome="disabled"}`. `./apply` resets the StatefulSet's env, so commit the variable to `infra` if the switch must survive the next infra deploy, and remove it (`kubectl set env statefulset/ploy-broker NEXTJS_CACHE_DISABLED-`) to turn the cache back on.
+
+To also free the memory, flush only the ISR database from the broker pod (never DB 0, which holds streams and queues):
+
+```bash
+kubectl exec ploy-broker-0 -- node -e 'const R=require("ioredis");const r=new R({host:process.env.REDIS_HOST,port:Number(process.env.REDIS_PORT||6379),db:1});r.flushdb().then(x=>{console.log(x);r.quit()})'
+```
+
+With the cache still enabled, a flush leaves the global counter missing, so writes are refused as `ceiling` until the next sweep (at most 5 min) recomputes it; reads just miss.
+
+### Rollback
+
+1. **One app:** remove `nextjs.cache: isr` (or set `static`/`disabled`) and redeploy. The new deployment gets no cache binding; its old entries expire by TTL (at most 7 d, tags 30 d).
+2. **All apps, now:** the off switch above.
+3. **The code:** reverting the Ploy release is safe for running deployments. An older handler ignores the manifest flag and binds no facade, and the generated overrides then serve build-time prerenders read-only. An older builder rejects `nextjs.cache: isr`, so `isr` projects cannot build until they drop the setting.
+4. **Metrics:** reverting the infra keep-regex PR only drops the series; nothing depends on them yet.
