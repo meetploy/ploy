@@ -26,6 +26,7 @@ import { cacheRoutes } from "./routes/cache.js";
 import { fsRoutes } from "./routes/fs.js";
 import { resolveNextjsCacheLimits } from "./routes/nextjs-cache-scripts.js";
 import {
+	connectOnFirstUse,
 	createNextjsCacheRedis,
 	createNextjsCacheRuntimeHandler,
 	createNextjsCacheStore,
@@ -102,7 +103,8 @@ const runtimeResourceFields: Record<string, { id: string; name: string }> = {
 app.get("/", (c) => c.text("Broker Service OK"));
 
 // The Next.js ISR cache runs on its own Redis client and answers failures with
-// a JSON miss, so it is registered ahead of the generic runtime route.
+// a JSON miss, so it is registered ahead of the generic runtime route. The
+// client connects, and the sweeper starts, on the first ISR request.
 const nextjsCacheLimits = resolveNextjsCacheLimits();
 const nextjsCacheRedis = createNextjsCacheRedis(nextjsCacheLimits);
 app.post(
@@ -110,6 +112,7 @@ app.post(
 	createNextjsCacheRuntimeHandler({
 		store: createNextjsCacheStore(nextjsCacheRedis, nextjsCacheLimits),
 		limits: nextjsCacheLimits,
+		connect: connectOnFirstUse(nextjsCacheRedis),
 		verifyScope: createScopeVerifier(async (scope) => {
 			const project = await db.query.project.findFirst({
 				where: {

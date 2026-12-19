@@ -447,6 +447,8 @@ export interface NextjsCacheRouteOptions {
 		access: ScopeAccess,
 	) => Promise<boolean>;
 	now?: () => number;
+	/** Awaited before the store is used, e.g. {@link connectOnFirstUse}. */
+	connect?: () => Promise<void>;
 }
 
 function logRejection(
@@ -526,6 +528,7 @@ export function createNextjsCacheRuntimeHandler(
 							404,
 						);
 					}
+					await options.connect?.();
 					return await runAction(c, action, operation, scope, body.body);
 				})(),
 				limits.operationTimeoutMs,
@@ -714,7 +717,8 @@ export function createNextjsCacheRuntimeHandler(
 /**
  * The ISR cache's own client on its logical database: it never queues
  * commands while disconnected and gives up on a slow command quickly, so a
- * Redis outage turns into fast misses instead of piling up requests.
+ * Redis outage turns into fast misses instead of piling up requests. It stays
+ * unconnected until {@link connectOnFirstUse} sees the first ISR request.
  */
 export function createNextjsCacheRedis(limits: NextjsCacheLimits): Redis {
 	const client = new Redis({
@@ -725,6 +729,7 @@ export function createNextjsCacheRedis(limits: NextjsCacheLimits): Redis {
 		enableOfflineQueue: false,
 		maxRetriesPerRequest: 1,
 		commandTimeout: limits.commandTimeoutMs,
+		lazyConnect: true,
 	});
 	client.on("error", (error: unknown) =>
 		logger.warn("Next.js cache Redis error", {
@@ -732,4 +737,22 @@ export function createNextjsCacheRedis(limits: NextjsCacheLimits): Redis {
 		}),
 	);
 	return client;
+}
+
+/**
+ * Connects a lazy client on the first cache request, so a broker that serves
+ * no `isr` deployment never opens it. Callers bound the wait with the
+ * operation timeout; a failed connect is left to the client's retry strategy
+ * and the commands that follow fail open.
+ */
+export function connectOnFirstUse(
+	client: Pick<Redis, "status" | "connect">,
+): () => Promise<void> {
+	let connecting: Promise<void> | undefined;
+	return () => {
+		if (client.status === "wait") {
+			connecting = client.connect().catch(() => undefined);
+		}
+		return connecting ?? Promise.resolve();
+	};
 }

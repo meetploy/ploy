@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { runInContext, runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 
@@ -2723,6 +2724,18 @@ describe("Next.js ISR cache wiring", () => {
 					line.includes("initializeNextjsCache("),
 			);
 
+	// SHA-256 of each wrapper as generated before the ISR cache existed (on
+	// feat/nextjs-isr-plan). Only an intended change to the non-ISR wrapper
+	// may update these.
+	const wrapperHashesBeforeIsr: Record<string, string> = {
+		"bare worker":
+			"480730d32b3cbcad4f43f0fa8f0f500ca750cd9fa638a221d2b7a06c9543e8db",
+		"worker with bindings":
+			"68d1226982e64671eeb68396dcab81f0921deaf8ef5414c8f277d98ff543eb18",
+		"Next.js app with handlers over https":
+			"9abfeb653ba4597bb9a8a40b4cb5f3307b55a60b6a5c127a402584cf68650fe9",
+	};
+
 	const configs: [string, WrapperConfig][] = [
 		["bare worker", baseWrapperConfig({})],
 		[
@@ -2749,8 +2762,11 @@ describe("Next.js ISR cache wiring", () => {
 
 	it.each(configs)(
 		"leaves the %s wrapper byte-identical unless the deployment opted in",
-		(_name, config) => {
+		(name, config) => {
 			const plain = generateWrapperCode(config);
+			expect(createHash("sha256").update(plain).digest("hex")).toBe(
+				wrapperHashesBeforeIsr[name],
+			);
 			expect(generateWrapperCode({ ...config, nextjsCache: false })).toBe(
 				plain,
 			);

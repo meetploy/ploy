@@ -22,7 +22,7 @@ interface NextCacheFacade {
 	) => Promise<Response | null>;
 }
 
-const REGENERATE_DELAY_MS = 500;
+const REGENERATE_DELAY_MS = 3000;
 
 function nextCache(env: PloyEnv): NextCacheFacade | undefined {
 	return (env as unknown as { __PLOY_NEXT_CACHE?: NextCacheFacade })

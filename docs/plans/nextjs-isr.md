@@ -249,7 +249,7 @@ Each PR targets the previous branch. The existing tests (`apps/builder/src/servi
 - `apps/broker/src/routes/nextjs-cache.ts` (new): DB 1 client with timeouts, `get`/`set`/`delete`/`tags/get`/`tags/revalidate`/`lock`, body size check before parsing, Lua scripts for quota, ceiling, TTL and counters, fail-open JSON errors (never 5xx for cache misses or rejections).
 - `apps/broker/src/routes/nextjs-cache-scripts.ts` (new): the Lua sources and limits (`NEXTJS_CACHE_*` env overrides with the defaults above).
 - `apps/broker/src/nextjs-cache-sweeper.ts` (new): counter reconciliation and `nextjs_cache_usage` logs.
-- `apps/broker/src/serve.ts`: register the `nextjs-cache` runtime resource type and actions, the read-only scope memo, the route and the sweeper.
+- `apps/broker/src/serve.ts`: register the `nextjs-cache` runtime resource type and actions, the read-only scope memo, the route and the sweeper. The DB 1 client is created with `lazyConnect` and connects on the first ISR request (bounded by the operation timeout); the sweeper idles until that client is ready, so a broker that serves no `isr` deployment opens no connection and runs no sweep.
 - `apps/handler/src/scoped-service.ts`: `nextjsCacheRuntimePath`, an optional `nextjsCache` in `RuntimeScopeConfig` adding the broker prefix.
 - `apps/handler/src/load.ts`: `BuildManifest.nextjs?: { cache?: "isr" }`.
 - `apps/handler/src/serve.ts`: when the manifest says `isr`, bind `__ployNextCache` (scoped broker) and `__ployNextSelf` (`PloyDeploymentService` pinned to itself) and inject the facade in `generateWrapperCode`.

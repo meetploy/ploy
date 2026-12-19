@@ -88,8 +88,9 @@ describe("worker-isr-cache build", () => {
 		const miss = await fetch(pageUrl);
 		const elapsed = Date.now() - started;
 		expect(await miss.json()).toEqual({ state: "MISS" });
-		// The regeneration sleeps 500 ms; the response did not wait for it.
-		expect(elapsed).toBeLessThan(500);
+		// The regeneration sleeps 3 s; the response did not wait for it. The
+		// margin keeps a slow CI runner from flaking.
+		expect(elapsed).toBeLessThan(2000);
 
 		const hit = await waitFor(
 			async () =>

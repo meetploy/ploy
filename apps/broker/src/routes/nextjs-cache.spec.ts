@@ -12,7 +12,13 @@ import {
 	vi,
 } from "vitest";
 
-import { sweepNextjsCache, type ProjectUsage } from "@/nextjs-cache-sweeper.js";
+import {
+	startNextjsCacheSweeper,
+	sweepNextjsCache,
+	type ProjectUsage,
+} from "@/nextjs-cache-sweeper.js";
+
+import { logger } from "@meetploy/logger";
 
 import {
 	DEFAULT_NEXTJS_CACHE_LIMITS,
@@ -27,6 +33,8 @@ import {
 	type NextjsCacheLimits,
 } from "./nextjs-cache-scripts.js";
 import {
+	connectOnFirstUse,
+	createNextjsCacheRedis,
 	createNextjsCacheRuntimeHandler,
 	createNextjsCacheStore,
 	createScopeVerifier,
@@ -75,6 +83,7 @@ function createApp(
 		limits?: NextjsCacheLimits;
 		store?: NextjsCacheStore;
 		active?: (scope: NextjsCacheScope) => boolean | Promise<boolean>;
+		connect?: () => Promise<void>;
 	} = {},
 ) {
 	const limits = options.limits ?? testLimits();
@@ -88,6 +97,7 @@ function createApp(
 		createNextjsCacheRuntimeHandler({
 			store,
 			limits,
+			connect: options.connect,
 			verifyScope: createScopeVerifier(check, limits.scopeMemoMs),
 		}),
 	);
@@ -256,6 +266,7 @@ describe("nextjs-cache routes", () => {
 	});
 
 	it("rejects an oversized entry and logs it", async () => {
+		const warn = vi.spyOn(logger, "warn");
 		const limits = testLimits({ maxEntryBytes: 1000 });
 		const { call } = createApp({ limits });
 		const result = await call(scopeA, "set", {
@@ -269,6 +280,15 @@ describe("nextjs-cache routes", () => {
 			reason: "size",
 		});
 		expect(await trackedKeys(PROJECT_A)).toEqual([]);
+		expect(warn).toHaveBeenCalledWith("nextjs_cache_rejected", {
+			event: "nextjs_cache_rejected",
+			projectId: PROJECT_A,
+			deploymentId: DEPLOYMENT_A,
+			operation: "set",
+			reason: "size",
+			bytes: 1001 + limits.entryOverheadBytes,
+		});
+		warn.mockRestore();
 	});
 
 	it("enforces the entry size in Lua as well", async () => {
@@ -756,6 +776,7 @@ describe("sweepNextjsCache", () => {
 		await redis.del(evicted);
 		await redis.incrby(GLOBAL_BYTES_KEY, 12345);
 
+		const info = vi.spyOn(logger, "info");
 		const previous = new Map<string, ProjectUsage>();
 		const result = await sweepNextjsCache(redis, limits, previous);
 		const entry = 100 + limits.entryOverheadBytes;
@@ -767,6 +788,37 @@ describe("sweepNextjsCache", () => {
 			entries: 2,
 			tags: 0,
 		});
+		const usageLogs = () =>
+			info.mock.calls.filter(([message]) => message === "nextjs_cache_usage");
+		expect(usageLogs()).toEqual([
+			[
+				"nextjs_cache_usage",
+				{
+					event: "nextjs_cache_usage",
+					projectId: PROJECT_A,
+					bytes: 2 * entry,
+					entries: 2,
+					tags: 0,
+					quotaBytes: limits.projectQuotaBytes,
+				},
+			],
+			// The emptied project logs its drop to zero once.
+			[
+				"nextjs_cache_usage",
+				{
+					event: "nextjs_cache_usage",
+					projectId: PROJECT_B,
+					bytes: 0,
+					entries: 0,
+					tags: 0,
+					quotaBytes: limits.projectQuotaBytes,
+				},
+			],
+		]);
+		// Unchanged usage is not logged again.
+		await sweepNextjsCache(redis, limits, previous);
+		expect(usageLogs()).toHaveLength(2);
+		info.mockRestore();
 	});
 
 	it("recomputes a missing project counter from its sizes", async () => {
@@ -780,5 +832,61 @@ describe("sweepNextjsCache", () => {
 		expect(
 			Number(await redis.get(projectAccountingKeys(PROJECT_A).bytes)),
 		).toBe(100 + limits.entryOverheadBytes);
+	});
+});
+
+describe("lazy connection", () => {
+	it("opens no connection and runs no sweep until the first cache request", async () => {
+		const limits = testLimits({ sweepIntervalMs: 20 });
+		const lazy = createNextjsCacheRedis(limits);
+		const sweeps = vi.spyOn(lazy, "smembers");
+		const stopSweeper = startNextjsCacheSweeper(lazy, limits);
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(lazy.status).toBe("wait");
+			expect(sweeps).not.toHaveBeenCalled();
+
+			const { call } = createApp({
+				limits,
+				store: createNextjsCacheStore(lazy, limits),
+				connect: connectOnFirstUse(lazy),
+			});
+			// The first request waits for the connection instead of failing.
+			expect((await call(scopeA, "get", { key: "/a" })).json).toEqual({
+				success: true,
+				value: null,
+			});
+			expect(lazy.status).toBe("ready");
+			await vi.waitFor(() => expect(sweeps).toHaveBeenCalled());
+		} finally {
+			await stopSweeper();
+			lazy.disconnect();
+		}
+	});
+
+	it("fails open when the first connection is refused", async () => {
+		const limits = testLimits();
+		const unreachable = new Redis({
+			host: "127.0.0.1",
+			port: 1,
+			lazyConnect: true,
+			enableOfflineQueue: false,
+			maxRetriesPerRequest: 1,
+			retryStrategy: () => null,
+		});
+		unreachable.on("error", () => undefined);
+		try {
+			const { call } = createApp({
+				limits,
+				store: createNextjsCacheStore(unreachable, limits),
+				connect: connectOnFirstUse(unreachable),
+			});
+			expect(await call(scopeA, "get", { key: "/a" })).toEqual({
+				status: 200,
+				json: { success: false, error: "unavailable", value: null },
+			});
+		} finally {
+			unreachable.disconnect();
+		}
 	});
 });

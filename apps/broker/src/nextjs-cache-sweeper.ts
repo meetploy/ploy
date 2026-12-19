@@ -132,9 +132,10 @@ function logUsageIfChanged(
 }
 
 /**
- * Sweeps now (and again whenever the client reconnects) and then every
- * `sweepIntervalMs`. Runs never overlap, and a failed sweep is logged and
- * retried on the next tick. Returns a cleanup that waits for a running sweep.
+ * Sweeps once the client is ready (and again whenever it reconnects) and then
+ * every `sweepIntervalMs`; it never connects the client itself. Runs never
+ * overlap, and a failed sweep is logged and retried on the next tick. Returns
+ * a cleanup that waits for a running sweep.
  */
 export function startNextjsCacheSweeper(
 	redis: Redis,
@@ -145,7 +146,9 @@ export function startNextjsCacheSweeper(
 	let stopped = false;
 
 	const run = () => {
-		if (running || stopped) {
+		// A lazy client that no ISR request has connected yet has nothing to
+		// sweep; its first `ready` starts the sweeps.
+		if (running || stopped || redis.status === "wait") {
 			return;
 		}
 		running = sweepNextjsCache(redis, limits, previous)
