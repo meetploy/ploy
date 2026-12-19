@@ -153,6 +153,8 @@ export interface E2ETestContext {
 	internalEnv?: Record<string, string>;
 	/** Start the broker even without broker bindings (e.g. for the ISR cache). */
 	startBroker?: boolean;
+	/** Extra environment for the broker process (e.g. REDIS_PORT). */
+	brokerEnv?: Record<string, string>;
 }
 
 export function waitForService(url: string, timeout = 30000): Promise<boolean> {
@@ -905,6 +907,7 @@ export function createE2EContext(options: {
 	handlerEnv?: Record<string, string>;
 	internalEnv?: Record<string, string>;
 	startBroker?: boolean;
+	brokerEnv?: Record<string, string>;
 }): E2ETestContext {
 	const projectDir = options.projectDirname;
 	const distDir = join(projectDir, "dist");
@@ -939,6 +942,7 @@ export function createE2EContext(options: {
 		handlerEnv: options.handlerEnv,
 		internalEnv: options.internalEnv,
 		startBroker: options.startBroker,
+		brokerEnv: options.brokerEnv,
 	};
 }
 
@@ -1167,6 +1171,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 				S3_REGION: "us-east-1",
 				S3_ACCESS_KEY_ID: "minioadmin",
 				S3_SECRET_ACCESS_KEY: "minioadmin",
+				...ctx.brokerEnv,
 			},
 			logPrefix: "[broker]",
 		});

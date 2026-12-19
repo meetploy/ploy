@@ -245,8 +245,13 @@ export function applyNextjsCacheHeaders(response, request, observer) {
 			(response.headers.get("x-opennext-cache") || response.headers.get("x-nextjs-cache") || "").toUpperCase()
 		];
 		const state = __ployNextCacheBypassed(request) || observer.state.bypass ? "bypass" : reported;
-		if (!state) return response;
+		if (!state && !response.headers.has("x-ploy-cache")) return response;
 		const headers = new Headers(response.headers);
+		// Only the platform labels a response; the app's own value is dropped.
+		headers.delete("x-ploy-cache");
+		if (!state) {
+			return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+		}
 		headers.set("x-ploy-cache", state);
 		const lastModified = observer.state.lastModified;
 		if ((state === "hit" || state === "stale") && typeof lastModified === "number") {

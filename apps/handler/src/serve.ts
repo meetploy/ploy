@@ -3215,6 +3215,9 @@ const handler = {
 		let responseAttemptId: string = attemptId;
 		let responseSource: DiagnosticEvent["responseSource"] = "platform";
 		let phase: DiagnosticEvent["phase"] = "resolve";
+		// An `isr` deployment's wrapper sets x-ploy-cache itself (and drops any
+		// the app sets), so only then does it pass the x-ploy-* filter below.
+		let keepsNextjsCacheHeader = false;
 		let scope: Pick<
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
@@ -3853,6 +3856,7 @@ const handler = {
 				phase = "invoke";
 				timer?.enter("invoke");
 				responseSource = "application";
+				keepsNextjsCacheHeader = usesNextjsIsrCache(dynamicBuildManifest);
 				Object.assign(observation, {
 					response_source: "application",
 					failure_domain: "unknown",
@@ -3959,7 +3963,8 @@ const handler = {
 			for (const key of Array.from(observedResponse.headers.keys())) {
 				if (
 					key.startsWith("x-ploy-") &&
-					!["x-ploy-project-id", "x-ploy-deployment-id"].includes(key)
+					!["x-ploy-project-id", "x-ploy-deployment-id"].includes(key) &&
+					!(keepsNextjsCacheHeader && key === "x-ploy-cache")
 				) {
 					observedResponse.headers.delete(key);
 				}

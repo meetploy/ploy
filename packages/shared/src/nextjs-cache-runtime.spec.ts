@@ -403,6 +403,17 @@ describe("applyNextjsCacheHeaders", () => {
 		expect(response.headers.get("x-ploy-cache")).toBe("bypass");
 	});
 
+	it("drops an x-ploy-cache the app set itself", () => {
+		expect(
+			apply({ "x-ploy-cache": "hit" }).headers.get("x-ploy-cache"),
+		).toBeNull();
+		expect(
+			apply({ "x-ploy-cache": "hit", "x-nextjs-cache": "MISS" }).headers.get(
+				"x-ploy-cache",
+			),
+		).toBe("miss");
+	});
+
 	it("leaves responses the cache never saw untouched", () => {
 		const original = new Response("asset");
 		expect(

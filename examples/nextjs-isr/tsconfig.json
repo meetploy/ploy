@@ -1,0 +1,35 @@
+{
+	"compilerOptions": {
+		"target": "ESNext",
+		"noEmit": true,
+		"moduleResolution": "bundler",
+		"module": "esnext",
+		"jsx": "react-jsx",
+		"declaration": false,
+		"esModuleInterop": true,
+		"strict": true,
+		"allowJs": true,
+		"skipLibCheck": true,
+		"isolatedModules": true,
+		"incremental": true,
+		"paths": {
+			"@/*": ["./*"]
+		},
+		"plugins": [
+			{
+				"name": "next"
+			}
+		],
+		"lib": ["dom", "dom.iterable", "esnext"],
+		"resolveJsonModule": true
+	},
+	"include": [
+		"**/*.ts",
+		"**/*.tsx",
+		"env.d.ts",
+		".next/types/**/*.ts",
+		".next-dev/types/**/*.ts",
+		".next/dev/types/**/*.ts"
+	],
+	"exclude": ["node_modules", "*.e2e.ts", "e2e"]
+}
