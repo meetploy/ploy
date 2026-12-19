@@ -8,9 +8,42 @@
 // cannot evict the counters admission depends on. See
 // docs/plans/nextjs-isr.md, "M0 findings" d.
 
+import { createHash } from "node:crypto";
+
+import type { Redis } from "ioredis";
+
 const MIB = 1024 * 1024;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+
+export type NextjsCacheScriptRedis = Pick<Redis, "eval" | "evalsha">;
+
+const scriptShas = new Map<string, string>();
+
+/**
+ * Runs a script by its SHA1 so a call sends only the arguments, and loads it
+ * with EVAL once Redis reports it unknown (first use, restart, SCRIPT FLUSH).
+ */
+export async function runNextjsCacheScript(
+	redis: NextjsCacheScriptRedis,
+	script: string,
+	numKeys: number,
+	...args: (string | number)[]
+): Promise<unknown> {
+	let sha = scriptShas.get(script);
+	if (!sha) {
+		sha = createHash("sha1").update(script).digest("hex");
+		scriptShas.set(script, sha);
+	}
+	try {
+		return await redis.evalsha(sha, numKeys, ...args);
+	} catch (error) {
+		if (error instanceof Error && error.message.startsWith("NOSCRIPT")) {
+			return await redis.eval(script, numKeys, ...args);
+		}
+		throw error;
+	}
+}
 
 export interface NextjsCacheLimits {
 	/** Logical Redis database holding every ISR key. */

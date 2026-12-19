@@ -37,6 +37,7 @@ import {
 	projectAccountingKeys,
 	tagKey,
 	type NextjsCacheLimits,
+	runNextjsCacheScript,
 } from "./nextjs-cache-scripts.js";
 
 import type { Context } from "hono";
@@ -55,7 +56,7 @@ export interface NextjsCacheScope {
 }
 
 /** The Redis commands the cache uses; a test can pass a stub. */
-export type NextjsCacheRedis = Pick<Redis, "eval" | "get" | "mget">;
+export type NextjsCacheRedis = Pick<Redis, "eval" | "evalsha" | "get" | "mget">;
 
 export type RejectionReason =
 	| "size"
@@ -156,7 +157,8 @@ export function createNextjsCacheStore(
 				};
 			}
 			const accounting = projectAccountingKeys(scope.projectId);
-			const raw = await redis.eval(
+			const raw = await runNextjsCacheScript(
+				redis,
 				SET_ENTRY_SCRIPT,
 				7,
 				entryKey(scope.projectId, scope.deploymentId, cacheType, sha256(key)),
@@ -185,7 +187,8 @@ export function createNextjsCacheStore(
 			key: string,
 		): Promise<void> {
 			const accounting = projectAccountingKeys(scope.projectId);
-			await redis.eval(
+			await runNextjsCacheScript(
+				redis,
 				DELETE_ENTRY_SCRIPT,
 				5,
 				entryKey(scope.projectId, scope.deploymentId, cacheType, sha256(key)),
@@ -236,7 +239,8 @@ export function createNextjsCacheStore(
 				}
 				tagArgs.push(tag, JSON.stringify(record));
 			}
-			const raw = await redis.eval(
+			const raw = await runNextjsCacheScript(
+				redis,
 				REVALIDATE_TAGS_SCRIPT,
 				6 + byTag.size,
 				accounting.sizes,
@@ -264,7 +268,8 @@ export function createNextjsCacheStore(
 			scope: NextjsCacheScope,
 			url: string,
 		): Promise<"acquired" | "busy" | "rejected"> {
-			const outcome = await redis.eval(
+			const outcome = await runNextjsCacheScript(
+				redis,
 				LOCK_SCRIPT,
 				2,
 				lockKey(scope.projectId, scope.deploymentId, sha256(url)),
@@ -741,17 +746,28 @@ export function createNextjsCacheRedis(limits: NextjsCacheLimits): Redis {
 
 /**
  * Connects a lazy client on the first cache request, so a broker that serves
- * no `isr` deployment never opens it. Callers bound the wait with the
- * operation timeout; a failed connect is left to the client's retry strategy
- * and the commands that follow fail open.
+ * no `isr` deployment never opens it. `prepare` runs once after the first
+ * connect, before any command, e.g. to recompute a global counter that a
+ * fresh or flushed database lacks. Callers bound the wait with the operation
+ * timeout; a failed connect is left to the client's retry strategy and the
+ * commands that follow fail open.
  */
 export function connectOnFirstUse(
 	client: Pick<Redis, "status" | "connect">,
+	prepare?: () => Promise<unknown>,
 ): () => Promise<void> {
 	let connecting: Promise<void> | undefined;
 	return () => {
 		if (client.status === "wait") {
-			connecting = client.connect().catch(() => undefined);
+			connecting = client
+				.connect()
+				.then(() => prepare?.())
+				.then(() => undefined)
+				.catch((error: unknown) => {
+					logger.warn("Next.js cache Redis connect failed", {
+						error: error instanceof Error ? error.message : String(error),
+					});
+				});
 		}
 		return connecting ?? Promise.resolve();
 	};

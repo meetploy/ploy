@@ -20,7 +20,10 @@ import {
 import { logger } from "@meetploy/logger";
 
 import { startCronPolling } from "./cron-polling.js";
-import { startNextjsCacheSweeper } from "./nextjs-cache-sweeper.js";
+import {
+	recomputeNextjsCacheGlobal,
+	startNextjsCacheSweeper,
+} from "./nextjs-cache-sweeper.js";
 import { startQueuePolling } from "./queue-polling.js";
 import { cacheRoutes } from "./routes/cache.js";
 import { fsRoutes } from "./routes/fs.js";
@@ -99,6 +102,34 @@ const runtimeResourceFields: Record<string, { id: string; name: string }> = {
 	timer: { id: "timerId", name: "timerName" },
 };
 
+// A soft-deleted project or organization keeps its rows until cleanup; its
+// workers must lose access to their resources immediately.
+async function findActiveRuntimeProject(
+	organizationId: string,
+	projectId: string,
+) {
+	return await db.query.project.findFirst({
+		where: {
+			id: projectId,
+			organizationId,
+			status: ProjectStatus.ACTIVE,
+			organization: { status: OrganizationStatus.ACTIVE },
+		},
+		columns: { deploymentUrl: true },
+	});
+}
+
+async function runtimeDeploymentExists(
+	deploymentId: string,
+	projectId: string,
+): Promise<boolean> {
+	const deployment = await db.query.deployment.findFirst({
+		where: { id: deploymentId, projectId },
+		columns: { id: true },
+	});
+	return deployment !== undefined;
+}
+
 // Health check
 app.get("/", (c) => c.text("Broker Service OK"));
 
@@ -112,26 +143,18 @@ app.post(
 	createNextjsCacheRuntimeHandler({
 		store: createNextjsCacheStore(nextjsCacheRedis, nextjsCacheLimits),
 		limits: nextjsCacheLimits,
-		connect: connectOnFirstUse(nextjsCacheRedis),
-		verifyScope: createScopeVerifier(async (scope) => {
-			const project = await db.query.project.findFirst({
-				where: {
-					id: scope.projectId,
-					organizationId: scope.organizationId,
-					status: ProjectStatus.ACTIVE,
-					organization: { status: OrganizationStatus.ACTIVE },
-				},
-				columns: { id: true },
-			});
-			if (!project) {
-				return false;
-			}
-			const deployment = await db.query.deployment.findFirst({
-				where: { id: scope.deploymentId, projectId: scope.projectId },
-				columns: { id: true },
-			});
-			return deployment !== undefined;
-		}, nextjsCacheLimits.scopeMemoMs),
+		connect: connectOnFirstUse(nextjsCacheRedis, () =>
+			recomputeNextjsCacheGlobal(nextjsCacheRedis),
+		),
+		verifyScope: createScopeVerifier(
+			async (scope) =>
+				(await findActiveRuntimeProject(
+					scope.organizationId,
+					scope.projectId,
+				)) !== undefined &&
+				(await runtimeDeploymentExists(scope.deploymentId, scope.projectId)),
+			nextjsCacheLimits.scopeMemoMs,
+		),
 	}),
 );
 
@@ -177,25 +200,16 @@ app.all(
 			}
 		}
 
-		// A soft-deleted project or organization keeps its rows until cleanup;
-		// its workers must lose access to their resources immediately.
-		const project = await db.query.project.findFirst({
-			where: {
-				id: projectId,
-				organizationId: c.req.param("organizationId"),
-				status: ProjectStatus.ACTIVE,
-				organization: { status: OrganizationStatus.ACTIVE },
-			},
-			columns: { deploymentUrl: true },
-		});
+		const project = await findActiveRuntimeProject(
+			c.req.param("organizationId"),
+			projectId,
+		);
 		if (!project) {
 			return c.json({ success: false, error: "Project not found" }, 404);
 		}
-		const deployment = await db.query.deployment.findFirst({
-			where: { id: c.req.param("deploymentId"), projectId },
-			columns: { id: true },
-		});
-		if (!deployment) {
+		if (
+			!(await runtimeDeploymentExists(c.req.param("deploymentId"), projectId))
+		) {
 			return c.json({ success: false, error: "Deployment not found" }, 404);
 		}
 

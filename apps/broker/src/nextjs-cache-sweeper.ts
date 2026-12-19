@@ -14,6 +14,8 @@ import {
 	SWEEP_PROJECT_SCRIPT,
 	projectAccountingKeys,
 	type NextjsCacheLimits,
+	runNextjsCacheScript,
+	type NextjsCacheScriptRedis,
 } from "./routes/nextjs-cache-scripts.js";
 
 import type { Redis } from "ioredis";
@@ -30,7 +32,7 @@ export interface ProjectUsage {
 
 export type NextjsCacheSweepRedis = Pick<
 	Redis,
-	"eval" | "smembers" | "get" | "zcard"
+	"eval" | "evalsha" | "smembers" | "get" | "zcard"
 >;
 
 export interface SweepResult {
@@ -57,7 +59,8 @@ export async function sweepNextjsCache(
 		const keys = projectAccountingKeys(projectId);
 		let cursor = "0";
 		for (let step = 0; step < MAX_SCAN_STEPS; step++) {
-			const [next] = (await redis.eval(
+			const [next] = (await runNextjsCacheScript(
+				redis,
 				SWEEP_PROJECT_SCRIPT,
 				6,
 				keys.sizes,
@@ -94,15 +97,7 @@ export async function sweepNextjsCache(
 			previous.delete(projectId);
 		}
 	}
-	const [bytes, count] = (await redis.eval(
-		RECOMPUTE_GLOBAL_SCRIPT,
-		2,
-		GLOBAL_BYTES_KEY,
-		PROJECTS_KEY,
-	)) as [number, number];
-	const result = { bytes: Number(bytes) || 0, projects: Number(count) || 0 };
-	setNextjsCacheUsage(result.bytes, result.projects);
-	return result;
+	return await recomputeNextjsCacheGlobal(redis);
 }
 
 function logUsageIfChanged(
@@ -176,4 +171,23 @@ export function startNextjsCacheSweeper(
 		redis.off("ready", run);
 		await running;
 	};
+}
+/**
+ * Recomputes the global counter from the project counters and publishes the
+ * aggregate metric. Also run once when the client first connects, so a fresh
+ * or flushed database admits writes without waiting for the first sweep.
+ */
+export async function recomputeNextjsCacheGlobal(
+	redis: NextjsCacheScriptRedis,
+): Promise<SweepResult> {
+	const [bytes, count] = (await runNextjsCacheScript(
+		redis,
+		RECOMPUTE_GLOBAL_SCRIPT,
+		2,
+		GLOBAL_BYTES_KEY,
+		PROJECTS_KEY,
+	)) as [number, number];
+	const result = { bytes: Number(bytes) || 0, projects: Number(count) || 0 };
+	setNextjsCacheUsage(result.bytes, result.projects);
+	return result;
 }

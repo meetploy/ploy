@@ -13,6 +13,7 @@ import {
 } from "vitest";
 
 import {
+	recomputeNextjsCacheGlobal,
 	startNextjsCacheSweeper,
 	sweepNextjsCache,
 	type ProjectUsage,
@@ -139,6 +140,29 @@ beforeEach(async () => {
 
 afterAll(() => {
 	redis.disconnect();
+});
+
+describe("script loading", () => {
+	it("runs scripts by SHA and loads them with EVAL only when Redis lacks them", async () => {
+		const { call } = createApp();
+		await redis.script("FLUSH");
+		const evalSpy = vi.spyOn(redis, "eval");
+		const evalshaSpy = vi.spyOn(redis, "evalsha");
+		try {
+			expect(
+				(await call(scopeA, "set", { key: "/a", value: "x" })).json,
+			).toEqual({ success: true, stored: true });
+			expect(evalSpy).toHaveBeenCalledTimes(1);
+			expect(
+				(await call(scopeA, "set", { key: "/b", value: "y" })).json,
+			).toEqual({ success: true, stored: true });
+			expect(evalSpy).toHaveBeenCalledTimes(1);
+			expect(evalshaSpy).toHaveBeenCalledTimes(2);
+		} finally {
+			evalSpy.mockRestore();
+			evalshaSpy.mockRestore();
+		}
+	});
 });
 
 describe("limits", () => {
@@ -860,6 +884,29 @@ describe("lazy connection", () => {
 			await vi.waitFor(() => expect(sweeps).toHaveBeenCalled());
 		} finally {
 			await stopSweeper();
+			lazy.disconnect();
+		}
+	});
+
+	it("recomputes a missing global counter before the first request on a fresh database", async () => {
+		await redis.del(GLOBAL_BYTES_KEY);
+		const limits = testLimits();
+		const lazy = createNextjsCacheRedis(limits);
+		try {
+			const { call } = createApp({
+				limits,
+				store: createNextjsCacheStore(lazy, limits),
+				connect: connectOnFirstUse(lazy, () =>
+					recomputeNextjsCacheGlobal(lazy),
+				),
+			});
+			expect(
+				(await call(scopeA, "set", { key: "/a", value: "x" })).json,
+			).toEqual({ success: true, stored: true });
+			expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBe(
+				1 + limits.entryOverheadBytes,
+			);
+		} finally {
 			lazy.disconnect();
 		}
 	});
