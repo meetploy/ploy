@@ -45,7 +45,7 @@ async function __ployNextCacheRace(start, timeoutMs) {
 	}
 }
 
-async function __ployNextCacheCall(service, url, payload, timeoutMs) {
+async function __ployNextCacheCall(service, url, payload, timeoutMs, onError) {
 	try {
 		const body = JSON.stringify(payload);
 		const result = await __ployNextCacheRace(async (signal) => {
@@ -64,23 +64,36 @@ async function __ployNextCacheCall(service, url, payload, timeoutMs) {
 		}, timeoutMs);
 		if (result && result.timedOut) {
 			__ployNextCacheWarn("request timed out, treated as a miss");
+			onError();
 			return null;
 		}
 		const json = result ? result.json : null;
+		if (!json || typeof json !== "object" || json.success !== true) onError();
 		return json && typeof json === "object" ? json : null;
 	} catch (error) {
 		__ployNextCacheWarn("request failed, treated as a miss", error instanceof Error ? error.message : String(error));
+		onError();
 		return null;
 	}
 }
 
+function __ployNextCacheNotify(observe, event) {
+	if (typeof observe !== "function") return;
+	try {
+		observe(event);
+	} catch {}
+}
+
 export function initializeNextjsCache(cacheService, endpoint, selfService, options = {}) {
 	const timeouts = { ...__PLOY_NEXT_CACHE_DEFAULT_TIMEOUTS, ...(options.timeouts || {}) };
+	const notify = (event) => __ployNextCacheNotify(options.observe, event);
+	const onError = () => notify({ kind: "error" });
 	const call = (action, payload, timeoutMs) =>
-		cacheService ? __ployNextCacheCall(cacheService, endpoint + action, payload, timeoutMs) : Promise.resolve(null);
+		cacheService ? __ployNextCacheCall(cacheService, endpoint + action, payload, timeoutMs, onError) : Promise.resolve(null);
 	const stored = (result) => {
 		if (result && result.success === true && result.stored === false && result.reason) {
 			__ployNextCacheWarn("write not stored", result.reason);
+			notify({ kind: "bypass", reason: result.reason });
 		}
 		return !!(result && result.success === true && result.stored === true);
 	};
@@ -100,7 +113,7 @@ export function initializeNextjsCache(cacheService, endpoint, selfService, optio
 		},
 	});
 
-	return Object.freeze({
+	const facade = {
 		async get(key, cacheType = "cache") {
 			const result = await call("get", { key, cacheType }, timeouts.read);
 			if (!result || result.success !== true || typeof result.value !== "string") return null;
@@ -158,6 +171,90 @@ export function initializeNextjsCache(cacheService, endpoint, selfService, optio
 				return null;
 			}
 		},
+	};
+	// Lets Ploy's OpenNext overrides tell the wrapper what they served, for
+	// the x-ploy-cache and age headers. It only labels this request's own
+	// response, so it grants nothing in customer hands.
+	Object.defineProperty(facade, "report", {
+		value(event) {
+			if (!event || typeof event !== "object") return;
+			if (event.kind === "bypass") {
+				notify({ kind: "bypass" });
+			} else if (event.kind === "entry" && Number.isFinite(event.lastModified)) {
+				notify({ kind: "entry", lastModified: event.lastModified });
+			}
+		},
+		enumerable: false,
 	});
+	return Object.freeze(facade);
+}
+
+// What the cache did for one request, as observed through the facade.
+export function createNextjsCacheObserver() {
+	const state = { bypass: false, lastModified: undefined };
+	return {
+		state,
+		observe(event) {
+			if (event.kind === "error" || event.kind === "bypass") state.bypass = true;
+			else if (event.kind === "entry") state.lastModified = event.lastModified;
+		},
+	};
+}
+
+// env.WORKER_SELF_REFERENCE for Pages Router res.revalidate, which OpenNext
+// rewrites into WORKER_SELF_REFERENCE.fetch(url, { method: "HEAD", headers }).
+// Only a HEAD carrying x-prerender-revalidate passes; the URL's host is
+// ignored because the facade always targets this same deployment. Errors
+// become a 500 response, so res.revalidate rejects normally.
+export function createWorkerSelfReference(facade) {
+	return Object.freeze({
+		async fetch(input, init) {
+			try {
+				const request = new Request(input, init);
+				if (request.method !== "HEAD" || !request.headers.get("x-prerender-revalidate")) {
+					return new Response("Only revalidation requests are allowed", { status: 403 });
+				}
+				const url = new URL(request.url);
+				const response = await facade.revalidate(url.pathname + url.search, request.headers);
+				return response || new Response("Revalidation failed", { status: 500 });
+			} catch {
+				return new Response("Revalidation failed", { status: 500 });
+			}
+		},
+	});
+}
+
+const __PLOY_NEXT_CACHE_STATES = { HIT: "hit", STALE: "stale", MISS: "miss", REVALIDATED: "miss" };
+
+function __ployNextCacheBypassed(request) {
+	if (request.method !== "GET" && request.method !== "HEAD") return true;
+	if (request.headers.get("x-prerender-revalidate")) return true;
+	const cookie = request.headers.get("cookie") || "";
+	return cookie.includes("__prerender_bypass") || cookie.includes("__next_preview_data");
+}
+
+// Adds x-ploy-cache: hit|stale|miss|bypass (and age on hits and stale
+// answers) to a response of an isr deployment. Unsafe methods, draft mode,
+// revalidation renders and any cache failure or rejected write answer
+// bypass; otherwise a response the cache never saw (an asset, a dynamic
+// route) is returned unchanged.
+export function applyNextjsCacheHeaders(response, request, observer) {
+	try {
+		if (!response || response.status === 101 || response.webSocket) return response;
+		const reported = __PLOY_NEXT_CACHE_STATES[
+			(response.headers.get("x-opennext-cache") || response.headers.get("x-nextjs-cache") || "").toUpperCase()
+		];
+		const state = __ployNextCacheBypassed(request) || observer.state.bypass ? "bypass" : reported;
+		if (!state) return response;
+		const headers = new Headers(response.headers);
+		headers.set("x-ploy-cache", state);
+		const lastModified = observer.state.lastModified;
+		if ((state === "hit" || state === "stale") && typeof lastModified === "number") {
+			headers.set("age", String(Math.max(0, Math.floor((Date.now() - lastModified) / 1000))));
+		}
+		return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+	} catch {
+		return response;
+	}
 }
 `;

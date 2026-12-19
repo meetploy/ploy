@@ -2604,16 +2604,25 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// bindings, defined non-enumerable so env enumeration (e.g. OpenNext's
 	// process.env population) never sees it. Absent unless the deployment
 	// opted in, so every other wrapper is unchanged.
+	// The observer records what the cache served for the x-ploy-cache and age
+	// headers. WORKER_SELF_REFERENCE serves Pages Router res.revalidate over
+	// the same facade: HEAD revalidations of this deployment only.
 	if (config.nextjsCache) {
 		imports.push(
-			'import { initializeNextjsCache } from "./__ploy_runtime/nextjs-cache-runtime.js";',
+			'import { applyNextjsCacheHeaders, createNextjsCacheObserver, createWorkerSelfReference, initializeNextjsCache } from "./__ploy_runtime/nextjs-cache-runtime.js";',
 		);
 		envInjections.push(
-			`Object.defineProperty(userEnv, ${JSON.stringify(NEXTJS_CACHE_FACADE_NAME)}, { value: initializeNextjsCache(withDiagnosticContext(platformEnv.__ployNextCache, request), ${JSON.stringify(
+			"const __ployNextCacheObserver = createNextjsCacheObserver();",
+			`const __ployNextCacheFacade = initializeNextjsCache(withDiagnosticContext(platformEnv.__ployNextCache, request), ${JSON.stringify(
 				`http://broker${nextjsCacheRuntimePath(config.organizationId, config.projectId, config.deploymentId)}`,
-			)}, platformEnv.__ployNextSelf), enumerable: false, writable: false, configurable: false });`,
+			)}, platformEnv.__ployNextSelf, { observe: __ployNextCacheObserver.observe });`,
+			`Object.defineProperty(userEnv, ${JSON.stringify(NEXTJS_CACHE_FACADE_NAME)}, { value: __ployNextCacheFacade, enumerable: false, writable: false, configurable: false });`,
+			'Object.defineProperty(userEnv, "WORKER_SELF_REFERENCE", { value: createWorkerSelfReference(__ployNextCacheFacade), enumerable: false, writable: false, configurable: false });',
 		);
 	}
+	const userFetch = config.nextjsCache
+		? "applyNextjsCacheHeaders(await userWorkerModule.fetch(userRequest, userEnv, ctx), userRequest, __ployNextCacheObserver)"
+		: "await userWorkerModule.fetch(userRequest, userEnv, ctx)";
 
 	// Determine which module has queue/workflow handlers
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
@@ -3060,7 +3069,7 @@ export default {
 		const ployContext = { env: userEnv, cf: userRequest.cf, ctx, request: userRequest };
 		try {
 			return await runWithPloyContext(ployContext, async () => {
-				return await userWorkerModule.fetch(userRequest, userEnv, ctx);
+				return ${userFetch};
 			});
 		} catch (error) {
 			if (isServiceUnavailableError(error)) {

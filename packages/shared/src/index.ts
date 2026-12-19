@@ -38,6 +38,7 @@ export * from "./memory-cache.js";
 export * from "./module-pack.js";
 export * from "./org-role.js";
 export * from "./nextjs-cache-runtime.js";
+export * from "./nextjs-isr-overrides.js";
 export * from "./plan.js";
 export * from "./private-ip.js";
 export * from "./queue-delivery.js";
