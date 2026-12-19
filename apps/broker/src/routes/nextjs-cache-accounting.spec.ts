@@ -21,6 +21,7 @@ import {
 
 const redis = createTestRedis();
 const MAX_OVERCOUNT = 1.5;
+const DICT_SLACK_PER_KEY = 40;
 
 // Shortid-shaped (Base62, 22 characters) like real project and deployment ids.
 const PROJECTS = [
@@ -33,6 +34,7 @@ const DEPLOYMENT = "Dp4kT9wXm2QvB7nLc1RzYs";
 interface Snapshot {
 	used: number;
 	keys: number;
+	keyCount: number;
 	counted: number;
 }
 
@@ -77,6 +79,7 @@ async function snapshot(): Promise<Snapshot> {
 	return {
 		used: await usedMemory(),
 		keys,
+		keyCount: await redis.dbsize(),
 		counted: Number(await redis.get(GLOBAL_BYTES_KEY)) || 0,
 	};
 }
@@ -108,6 +111,7 @@ async function measure(label: string, phase: () => Promise<void>) {
 		counted,
 		usedMemory: used,
 		memoryUsage: keys,
+		keysAdded: after.keyCount - before.keyCount,
 		countedPerUsedMemory: Number((counted / used).toFixed(3)),
 		countedPerMemoryUsage: Number((counted / keys).toFixed(3)),
 	};
@@ -192,15 +196,30 @@ describe("byte accounting against real Redis memory", () => {
 		);
 
 		for (const result of results) {
+			// Deterministic: MEMORY USAGE of every key, plus the expiry entry and
+			// bucket slot it leaves out (40 bytes per key, measured on 7.2 and 8).
 			expect(result.counted, result.label).toBeGreaterThanOrEqual(
-				result.usedMemory,
-			);
-			expect(result.counted, result.label).toBeGreaterThanOrEqual(
-				result.memoryUsage,
+				result.memoryUsage + result.keysAdded * DICT_SLACK_PER_KEY,
 			);
 			expect(result.counted, result.label).toBeLessThanOrEqual(
-				result.usedMemory * MAX_OVERCOUNT,
+				result.memoryUsage * MAX_OVERCOUNT,
 			);
+			// used_memory is instance-wide: on a shared Redis, keys of other
+			// test files expiring meanwhile can lower it below what the new keys
+			// alone use. Compare against it only when it is undisturbed.
+			if (result.usedMemory >= result.memoryUsage) {
+				expect(result.counted, result.label).toBeGreaterThanOrEqual(
+					result.usedMemory,
+				);
+				expect(result.counted, result.label).toBeLessThanOrEqual(
+					result.usedMemory * MAX_OVERCOUNT,
+				);
+			} else {
+				console.warn(
+					"nextjs-cache accounting: used_memory disturbed by other activity",
+					result.label,
+				);
+			}
 		}
 	}, 180_000);
 });
