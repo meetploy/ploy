@@ -80,17 +80,17 @@ describe("worker-isr-cache build", () => {
 
 	test("answers at once and regenerates through waitUntil and the self-binding", async () => {
 		const key = `/page-${String(Date.now())}`;
-		const pageUrl = `${ctx.testConfig.deploymentBaseUrl}/page?key=${encodeURIComponent(key)}`;
-		// Warm the worker so the timing below measures only the request.
-		await fetch(`${ctx.testConfig.deploymentBaseUrl}/env`);
+		const query = `key=${encodeURIComponent(key)}`;
+		const pageUrl = `${ctx.testConfig.deploymentBaseUrl}/page?${query}`;
 
-		const started = Date.now();
+		// The background render stays parked until it is released below, so
+		// this answer can only arrive if the request did not wait for it.
 		const miss = await fetch(pageUrl);
-		const elapsed = Date.now() - started;
 		expect(await miss.json()).toEqual({ state: "MISS" });
-		// The regeneration sleeps 3 s; the response did not wait for it. The
-		// margin keeps a slow CI runner from flaking.
-		expect(elapsed).toBeLessThan(2000);
+		const release = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/release?${query}`,
+		);
+		expect(await release.json()).toEqual({ released: true });
 
 		const hit = await waitFor(
 			async () =>
@@ -102,7 +102,6 @@ describe("worker-isr-cache build", () => {
 		);
 		expect(hit.state).toBe("HIT");
 		expect(hit.entry?.source).toBe("background");
-		expect(hit.entry?.renderedAt).toBeGreaterThanOrEqual(started);
 	}, 60000);
 
 	test("writes and reads tags and takes a lock once", async () => {

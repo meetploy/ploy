@@ -22,11 +22,33 @@ interface NextCacheFacade {
 	) => Promise<Response | null>;
 }
 
-const REGENERATE_DELAY_MS = 3000;
+// A background render waits for the test to release it, so the test can
+// prove the request answered before the render finished without timing it.
+// The wait stays under the facade's 10 s revalidate timeout.
+const RELEASE_WAIT_MS = 8000;
+const RELEASE_POLL_MS = 100;
 
 function nextCache(env: PloyEnv): NextCacheFacade | undefined {
 	return (env as unknown as { __PLOY_NEXT_CACHE?: NextCacheFacade })
 		.__PLOY_NEXT_CACHE;
+}
+
+function releaseKey(key: string): string {
+	return `release:${key}`;
+}
+
+async function waitForRelease(
+	cache: NextCacheFacade,
+	key: string,
+): Promise<boolean> {
+	const deadline = Date.now() + RELEASE_WAIT_MS;
+	while (Date.now() < deadline) {
+		if (await cache.get(releaseKey(key))) {
+			return true;
+		}
+		await new Promise((resolve) => setTimeout(resolve, RELEASE_POLL_MS));
+	}
+	return false;
 }
 
 export default {
@@ -54,9 +76,12 @@ export default {
 			if (request.method !== "HEAD") {
 				return new Response("HEAD only", { status: 405 });
 			}
-			await new Promise((resolve) => setTimeout(resolve, REGENERATE_DELAY_MS));
+			const key = url.searchParams.get("key") ?? "/page";
+			if (!(await waitForRelease(cache, key))) {
+				return new Response(null, { headers: { "x-nextjs-cache": "MISS" } });
+			}
 			const stored = await cache.set(
-				url.searchParams.get("key") ?? "/page",
+				key,
 				{
 					renderedAt: Date.now(),
 					source: request.headers.get("x-isr-source"),
@@ -82,6 +107,14 @@ export default {
 				}),
 			);
 			return Response.json({ state: "MISS" });
+		}
+
+		// Lets a parked background render finish.
+		if (url.pathname === "/release") {
+			const key = url.searchParams.get("key") ?? "/page";
+			return Response.json({
+				released: await cache.set(releaseKey(key), { released: true }),
+			});
 		}
 
 		if (url.pathname === "/tags") {
