@@ -21,7 +21,7 @@ import {
 	type SandboxRuntime,
 	type SandboxStore,
 } from "@meetploy/sandbox-core";
-import { createAIToken } from "@meetploy/shared";
+import { createAIToken, isSandboxCapabilityProfile } from "@meetploy/shared";
 
 import { resolveNativeProjectLaunch } from "./boat-project-policy.js";
 import { BoatRuntime, validateBoatEnv } from "./boat-runtime.js";
@@ -39,6 +39,7 @@ import {
 
 import type { StoredExecutionLease } from "@meetploy/sandbox-core";
 import type {
+	SandboxCapabilityProfile,
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
 	SandboxScope,
@@ -469,11 +470,7 @@ export async function resolveBaseProjectLaunch(
 			"Project recipe requires provider-native verification before execution",
 		);
 	}
-	if (
-		stored &&
-		stored.capabilityProfile !== "isolated" &&
-		stored.capabilityProfile !== "task-supervisor"
-	) {
+	if (stored && !isSandboxCapabilityProfile(stored.capabilityProfile)) {
 		throw new Error("Unsupported stored sandbox capability profile");
 	}
 	return resolveProjectLaunch(
@@ -486,9 +483,8 @@ export async function resolveBaseProjectLaunch(
 			? {
 					...stored,
 					image: stored.image!,
-					capabilityProfile: stored.capabilityProfile as
-						| "isolated"
-						| "task-supervisor",
+					capabilityProfile:
+						stored.capabilityProfile as SandboxCapabilityProfile,
 				}
 			: undefined,
 	);
