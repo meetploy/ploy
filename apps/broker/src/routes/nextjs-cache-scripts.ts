@@ -96,6 +96,14 @@ export interface NextjsCacheLimits {
 	 * how long one script may run.
 	 */
 	trimLimit: number;
+	/**
+	 * How long a refused write of a project within its fair share keeps the
+	 * project counted in the fair share without holding entries. Each refused
+	 * retry refreshes it.
+	 */
+	pendingTtlMs: number;
+	/** Projects that can be pending at once (bounds the pending set). */
+	maxPendingProjects: number;
 	/** How long a positive scope check serves read actions. */
 	scopeMemoMs: number;
 	sweepIntervalMs: number;
@@ -132,6 +140,8 @@ export const DEFAULT_NEXTJS_CACHE_LIMITS: NextjsCacheLimits = {
 	purgeLimit: 32,
 	evictLimit: 32,
 	trimLimit: 256,
+	pendingTtlMs: 30_000,
+	maxPendingProjects: 1000,
 	scopeMemoMs: 10_000,
 	sweepIntervalMs: 5 * 60 * 1000,
 	deploymentIdleMs: DAY_MS,
@@ -164,6 +174,8 @@ const LIMIT_ENV: Record<IntegerLimit, string> = {
 	purgeLimit: "NEXTJS_CACHE_PURGE_LIMIT",
 	evictLimit: "NEXTJS_CACHE_EVICT_LIMIT",
 	trimLimit: "NEXTJS_CACHE_TRIM_LIMIT",
+	pendingTtlMs: "NEXTJS_CACHE_PENDING_TTL_MS",
+	maxPendingProjects: "NEXTJS_CACHE_MAX_PENDING_PROJECTS",
 	scopeMemoMs: "NEXTJS_CACHE_SCOPE_MEMO_MS",
 	sweepIntervalMs: "NEXTJS_CACHE_SWEEP_INTERVAL_MS",
 	deploymentIdleMs: "NEXTJS_CACHE_DEPLOYMENT_IDLE_MS",
@@ -255,12 +267,15 @@ export function entryTtlMs(
 //   isr:{p}:bytes       the project's charged bytes
 //   isr:global:bytes    all charged bytes
 //   isr:global:projects set of project ids with tracked keys
+//   isr:global:pending  sorted set: projects refused within their fair share,
+//                       by registration expiry (ms), at most maxPendingProjects
 //   isr:global:stale    platform-wide staleBefore marker (ms), TTL
 
 const projectPrefix = (projectId: string) => `isr:{${projectId}}`;
 
 export const GLOBAL_BYTES_KEY = "isr:global:bytes";
 export const PROJECTS_KEY = "isr:global:projects";
+export const PENDING_KEY = "isr:global:pending";
 export const GLOBAL_STALE_KEY = "isr:global:stale";
 
 function shortHash(...parts: string[]): string {
@@ -356,6 +371,7 @@ export function lockWindowKey(projectId: string): string {
 const LUA_HELPERS = `
 local GLOBAL = KEYS[1]
 local PROJECTS = KEYS[2]
+local PENDING = '${PENDING_KEY}'
 local function server_now()
   local t = redis.call('TIME')
   return tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -416,6 +432,11 @@ local function forget_size(p, field)
   redis.call('HDEL', p.sizes, field)
   decr_if_present(p.bytes, size)
   decr_if_present(GLOBAL, size)
+  -- A project with nothing tracked leaves PROJECTS at once.
+  if redis.call('HLEN', p.sizes) == 0 then
+    redis.call('DEL', p.tags, p.deps, p.bytes)
+    redis.call('SREM', PROJECTS, p.id)
+  end
   return size
 end
 local function untrack(p, index, member)
@@ -489,9 +510,41 @@ local function evict_own(p, dep, protected, needed, quota, limit)
   end
   return evicted
 end
+-- The projects the fair share divides the ceiling between: members of
+-- PROJECTS that hold entries (their deployment registry exists), projects
+-- with a fresh pending registration, and the writer. A project holding only
+-- tag records or its stale marker, or nothing, does not count. PENDING is a
+-- sorted set of project ids scored by expiry (ms); it holds at most
+-- maxPendingProjects members, so pruning it here is bounded.
+local function active_projects(p, now, members)
+  redis.call('ZREMRANGEBYSCORE', PENDING, '-inf', now)
+  local counted = {}
+  local active = 0
+  for _, id in ipairs(members) do
+    if redis.call('EXISTS', 'isr:{' .. id .. '}:deps') == 1 then
+      counted[id] = true
+      active = active + 1
+    end
+  end
+  for _, id in ipairs(redis.call('ZRANGE', PENDING, 0, -1)) do
+    if not counted[id] then
+      counted[id] = true
+      active = active + 1
+    end
+  end
+  if not counted[p.id] then active = active + 1 end
+  return active
+end
+-- Registers (or refreshes) the writer as pending for ttl ms, unless ttl is 0
+-- or the pending set is full.
+local function register_pending(p, now, ttl, cap)
+  if ttl <= 0 then return end
+  if redis.call('ZSCORE', PENDING, p.id) or redis.call('ZCARD', PENDING) < cap then
+    redis.call('ZADD', PENDING, now + ttl, p.id)
+  end
+end
 -- Fits delta under the global ceiling. The fair share is the ceiling divided
--- by the active projects: the members of PROJECTS, plus the writer if it is
--- not one yet.
+-- by the active projects (active_projects above).
 --
 -- Near the ceiling, once the write would bring the charged bytes above
 -- ceiling - headroom, a writer that would end over its fair share is refused
@@ -499,14 +552,19 @@ end
 -- can add, so a project over its share can never take the room another
 -- project's entry needs.
 --
--- A writer within its share is added to PROJECTS here, before it trims, even
--- when it holds nothing yet and the write is then refused. From then on every
--- other project divides the ceiling by one more, so projects that were within
--- a share that left the writer out are now over it and are refused near the
--- ceiling. An empty member is charged no bytes but counts as active until the
--- sweep, every sweepIntervalMs (5 min), forgets projects with nothing tracked.
+-- An entry write within the writer's share that still does not fit after the
+-- trim below registers the writer in PENDING for pending_ttl (each refused
+-- retry refreshes it), so it counts while it holds nothing yet. From then on
+-- every other project divides the ceiling by one more, so projects that were
+-- within a share that left the writer out are now over it and are refused
+-- near the ceiling. A stored write removes the registration; it then counts
+-- by holding entries. A project whose last tracked member is deleted,
+-- evicted, expired or purged leaves PROJECTS in that script (forget_size),
+-- so a project that gave up holds a share for at most pending_ttl (30 s),
+-- not until a sweep. Tag writes pass pending_ttl 0: a refused one marks the
+-- project stale instead, which does not make it count.
 --
--- The writer then trims projects over their share, largest first. A victim
+-- The writer trims projects over their share, largest first. A victim
 -- loses one entry at a time while it is still over the share, so it ends
 -- within one entry of it. The trim evicts until the write fits, capped at
 -- 'budget' entries because Redis runs the script atomically; a write the cap
@@ -521,17 +579,14 @@ end
 -- most 512 charged bytes each (98-byte record, 36-character project id) and
 -- one 352-byte marker, so the retry bound grows by that much per over-share
 -- project (see docs/plans/nextjs-isr.md, "Fair share at the ceiling").
-local function make_room(p, writer_bytes, delta, ceiling, headroom, budget)
+local function make_room(p, writer_bytes, delta, ceiling, headroom, budget, now, pending_ttl, pending_cap)
   local total = tonumber(redis.call('GET', GLOBAL) or '0') or 0
   if total + delta <= ceiling and (delta <= 0 or total + delta <= ceiling - headroom) then
     return true, 0
   end
   local members = redis.call('SMEMBERS', PROJECTS)
-  local active = #members
-  if redis.call('SISMEMBER', PROJECTS, p.id) == 0 then active = active + 1 end
-  local fair = math.floor(ceiling / active)
+  local fair = math.floor(ceiling / active_projects(p, now, members))
   if writer_bytes + delta > fair then return false, 0 end
-  redis.call('SADD', PROJECTS, p.id)
   if total + delta <= ceiling then return true, 0 end
   local over = {}
   for _, id in ipairs(members) do
@@ -551,7 +606,9 @@ local function make_room(p, writer_bytes, delta, ceiling, headroom, budget)
     end
     if total + delta <= ceiling or evicted >= budget then break end
   end
-  return total + delta <= ceiling, evicted
+  local fits = total + delta <= ceiling
+  if not fits then register_pending(p, now, pending_ttl, pending_cap) end
+  return fits, evicted
 end
 -- Raises the project's staleBefore marker to at least 'at'. Constant size,
 -- charged once, and never refused: it is what keeps a lost tag write from
@@ -576,7 +633,7 @@ end
  * KEYS: global, projects, entry
  * ARGV: projectId, deploymentId, member, value, ttlMs, maxEntryBytes, quota,
  *       ceiling, overhead, deploymentOverhead, purgeLimit, evictLimit,
- *       trimLimit
+ *       trimLimit, pendingTtlMs, maxPendingProjects
  * Returns {outcome, reason, chargedBytes, evicted, projectBytes}.
  */
 export const SET_ENTRY_SCRIPT = `${LUA_HELPERS}
@@ -616,7 +673,7 @@ end
 -- and deployment name of 256 bytes each (the broker's are shorter) and a
 -- first write to its deployment.
 local headroom = charge(tonumber(ARGV[6]), 256, 256, overhead) + tonumber(ARGV[10]) + 3 * sds(256)
-local fits, trimmed = make_room(p, bytes, delta, ceiling, headroom, tonumber(ARGV[13]))
+local fits, trimmed = make_room(p, bytes, delta, ceiling, headroom, tonumber(ARGV[13]), now, tonumber(ARGV[14]), tonumber(ARGV[15]))
 if not fits then
   return {'rejected', 'ceiling', size, evicted + trimmed, bytes}
 end
@@ -630,6 +687,7 @@ end
 redis.call('INCRBY', p.bytes, delta)
 redis.call('INCRBY', GLOBAL, delta)
 redis.call('SADD', PROJECTS, p.id)
+redis.call('ZREM', PENDING, p.id)
 return {'stored', '', size, evicted + trimmed, bytes + delta}
 `;
 
@@ -691,7 +749,7 @@ local bytes = project_bytes(p) or 0
 if bytes + delta > quota then
   return degrade('quota', delta, evicted)
 end
-local fits, trimmed = make_room(p, bytes, delta, ceiling, 0, tonumber(ARGV[12]))
+local fits, trimmed = make_room(p, bytes, delta, ceiling, 0, tonumber(ARGV[12]), now, 0, 0)
 if not fits then
   return degrade('ceiling', delta, evicted + trimmed)
 end
@@ -894,6 +952,7 @@ for _, field in ipairs(redis.call('HKEYS', p.sizes)) do
 end
 redis.call('DEL', p.stale, p.prefix .. ':lock-window', p.sizes, p.tags, p.deps, p.bytes)
 redis.call('SREM', PROJECTS, p.id)
+redis.call('ZREM', PENDING, p.id)
 return {removed, 1}
 `;
 

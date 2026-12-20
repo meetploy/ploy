@@ -27,6 +27,7 @@ import {
 	entryTtlMs,
 	lockWindowKey,
 	memberKey,
+	PENDING_KEY,
 	projectAccountingKeys,
 	PROJECTS_KEY,
 	resolveNextjsCacheLimits,
@@ -582,6 +583,7 @@ describe("nextjs-cache routes", () => {
 		const competitors = { refused: 0, storedOverShare: 0 };
 		let stored = 0;
 		for (let attempt = 0; attempt < attempts; attempt++) {
+			let storedAfter = 0;
 			for (let tries = 1; tries <= retryBudget; tries++) {
 				const result = await store.set(
 					newcomer,
@@ -606,15 +608,20 @@ describe("nextjs-cache routes", () => {
 					}
 				}
 				if (result.stored) {
-					stored++;
+					storedAfter = tries;
 					break;
 				}
 				expect(result.reason).toBe("ceiling");
 			}
+			expect(
+				storedAfter,
+				`attempt ${attempt + 1} of ${attempts} was not stored within its budget of ${retryBudget} tries`,
+			).toBeGreaterThan(0);
+			stored++;
 		}
 
 		expect(attempts).toBeGreaterThanOrEqual(10);
-		expect(stored / attempts).toBeGreaterThanOrEqual(0.9);
+		expect(stored).toBe(attempts);
 		expect(await projectBytes(newcomer.projectId)).toBeLessThanOrEqual(fair);
 		expect(competitors.storedOverShare).toBe(0);
 		expect(competitors.refused).toBeGreaterThan(0);
@@ -686,14 +693,17 @@ describe("nextjs-cache routes", () => {
 			for (const scope of big) {
 				expect(await projectBytes(scope.projectId)).toBeGreaterThan(fair);
 			}
-			// Every attempt starts from nothing: the newcomer's previous entry is
-			// deleted, the sweep forgets it, and the four refill the ceiling.
+			// Every attempt starts from nothing: deleting the newcomer's previous
+			// entry removes it from the projects at once (no sweep), and the four
+			// refill the ceiling.
 			const triesTaken: number[] = [];
-			let registeredWhileRefused = 0;
+			let pendingWhileRefused = 0;
 			for (let attempt = 0; attempt < attempts; attempt++) {
 				await fill();
 				expect(await redis.sismember(PROJECTS_KEY, newcomer.projectId)).toBe(0);
+				expect(await redis.zscore(PENDING_KEY, newcomer.projectId)).toBeNull();
 				newcomerWaiting = true;
+				let storedAfter = 0;
 				for (let tries = 1; tries <= retryBudget; tries++) {
 					const result = await store.set(
 						newcomer,
@@ -703,28 +713,156 @@ describe("nextjs-cache routes", () => {
 						60,
 					);
 					if (result.stored) {
-						triesTaken.push(tries);
+						storedAfter = tries;
 						break;
 					}
 					expect(result.reason).toBe("ceiling");
-					registeredWhileRefused += await redis.sismember(
-						PROJECTS_KEY,
-						newcomer.projectId,
-					);
+					if ((await redis.zscore(PENDING_KEY, newcomer.projectId)) !== null) {
+						pendingWhileRefused++;
+					}
 					await compete(400);
 				}
 				newcomerWaiting = false;
+				expect(
+					storedAfter,
+					`attempt ${attempt + 1} of ${attempts} was not stored within its budget of ${retryBudget} tries`,
+				).toBeGreaterThan(0);
+				triesTaken.push(storedAfter);
 				await store.delete(newcomer, "cache", "/large");
-				await sweepNextjsCache(redis, limits, new Map());
 			}
 
-			expect(triesTaken.length / attempts).toBeGreaterThanOrEqual(0.9);
+			expect(triesTaken).toHaveLength(attempts);
 			expect(overShare).toEqual([]);
-			expect(registeredWhileRefused).toBeGreaterThan(0);
-			expect(Math.max(...triesTaken)).toBeLessThanOrEqual(retryBudget);
+			expect(pendingWhileRefused).toBeGreaterThan(0);
 		},
 		600_000,
 	);
+
+	it("removes a project from the fair share as soon as its last entry is deleted", async () => {
+		const store = createNextjsCacheStore(redis, testLimits());
+		await store.set(scopeA, "cache", "/a", "x".repeat(100), 60);
+		await store.set(scopeB, "cache", "/b", "y".repeat(100), 60);
+		expect((await redis.smembers(PROJECTS_KEY)).sort()).toEqual([
+			PROJECT_A,
+			PROJECT_B,
+		]);
+
+		await store.delete(scopeA, "cache", "/a");
+		expect(await redis.smembers(PROJECTS_KEY)).toEqual([PROJECT_B]);
+		expect(await redis.keys(`isr:{${PROJECT_A}}*`)).toEqual([]);
+		expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBe(
+			await projectBytes(PROJECT_B),
+		);
+	});
+
+	it("stops counting projects that hold no entries once their pending registration expires, without a sweep", async () => {
+		const pendingTtlMs = 3000;
+		const big = ["project-1", "project-2", "project-3", "project-4"].map(
+			(projectId) => scopeOf(projectId, DEPLOYMENT_A),
+		);
+		const empties = Array.from({ length: 20 }, (_, index) =>
+			scopeOf(`project-empty-${index + 1}`, DEPLOYMENT_A),
+		);
+		const markerOnly = Array.from({ length: 5 }, (_, index) =>
+			scopeOf(`project-marker-${index + 1}`, DEPLOYMENT_A),
+		);
+		const small = "s".repeat(800);
+		const large = "L".repeat(1_000_000);
+		const victim = await charges(big[0], small.length);
+		// The four fill the ceiling exactly, one fair share each.
+		const perProject = Math.ceil((30 * 1024 * 1024) / 4 / victim.entry);
+		const ceiling = 4 * (perProject * victim.entry + victim.deployment);
+		const limits = testLimits({ globalCeilingBytes: ceiling, pendingTtlMs });
+		const store = createNextjsCacheStore(redis, limits);
+		const { call } = createApp({ limits });
+		let written = 0;
+		const write = (scope: NextjsCacheScope) =>
+			store.set(scope, "cache", `/small/${written++}`, small, 60);
+		for (const scope of big) {
+			for (let done = 0; done < perProject; done += 500) {
+				const results = await Promise.all(
+					Array.from({ length: Math.min(500, perProject - done) }, () =>
+						write(scope),
+					),
+				);
+				expect(results.filter((result) => !result.stored)).toEqual([]);
+			}
+		}
+		expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBe(ceiling);
+
+		// Projects holding only a stale marker are members but never count.
+		for (const scope of markerOnly) {
+			expect(
+				(await call(scope, "tags/revalidate", { tags: ["t".repeat(257)] }))
+					.json,
+			).toMatchObject({ stored: false, degraded: "project-stale" });
+		}
+		// Twenty projects each write one 1 MB entry and delete it. Those refused
+		// are pending; none stays a member.
+		const refused: string[] = [];
+		for (const scope of empties) {
+			const result = await store.set(scope, "cache", "/large", large, 60);
+			if (!result.stored) {
+				expect(result.reason).toBe("ceiling");
+				refused.push(scope.projectId);
+			}
+			await store.delete(scope, "cache", "/large");
+		}
+		expect(refused.length).toBeGreaterThan(0);
+		expect(refused.length).toBeLessThan(empties.length);
+		const members = await redis.smembers(PROJECTS_KEY);
+		const pending = await redis.zrange(PENDING_KEY, 0, -1);
+
+		// While the registrations are fresh the four are over their share and
+		// are held near the ceiling.
+		for (const scope of big) {
+			const probe = await write(scope);
+			expect(probe.stored ? "stored" : probe.reason, scope.projectId).toBe(
+				"ceiling",
+			);
+		}
+
+		// Right after the last registration expires, the four refill.
+		const scores = await redis.zrange(PENDING_KEY, 0, -1, "WITHSCORES");
+		const expiry = Math.max(
+			...scores.filter((_, index) => index % 2 === 1).map(Number),
+		);
+		const [seconds, micros] = await redis.time();
+		const serverNow =
+			Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
+		expect(expiry - serverNow).toBeLessThanOrEqual(pendingTtlMs);
+		await sleep(Math.max(0, expiry - serverNow) + 50);
+
+		// 400 refills, each by a project with room left in its share of four.
+		const refills = 400;
+		const room = ceiling - Number(await redis.get(GLOBAL_BYTES_KEY));
+		expect(room).toBeGreaterThanOrEqual(refills * victim.entry);
+		const left = await Promise.all(
+			big.map(
+				async (scope) =>
+					Math.floor(ceiling / big.length) -
+					(await projectBytes(scope.projectId)),
+			),
+		);
+		const writers: NextjsCacheScope[] = [];
+		for (let turn = 0; writers.length < refills; turn++) {
+			const index = turn % big.length;
+			if (left[index] >= victim.entry) {
+				left[index] -= victim.entry;
+				writers.push(big[index]);
+			} else if (left.every((bytes) => bytes < victim.entry)) {
+				break;
+			}
+		}
+		expect(writers).toHaveLength(refills);
+		const results = await Promise.all(writers.map((scope) => write(scope)));
+		expect(results.filter((result) => !result.stored)).toEqual([]);
+		expect(await redis.zcard(PENDING_KEY)).toBe(0);
+		expect(members.sort()).toEqual(
+			[...big, ...markerOnly].map((scope) => scope.projectId).sort(),
+		);
+		expect(pending.sort()).toEqual([...refused].sort());
+	}, 300_000);
 
 	it("blocks entry writes while the global counter is missing until a sweep recomputes it", async () => {
 		const { call, limits } = createApp({ now: () => 3000 });
