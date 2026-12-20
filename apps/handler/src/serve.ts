@@ -25,6 +25,7 @@ import {
 	MIME_TYPES,
 	type LoadModulesResult,
 	isPrivateNextJsCachePath,
+	usesNextjsIsrCache,
 } from "@/load.js";
 import {
 	handlePreflightRequest,
@@ -49,6 +50,8 @@ import {
 	type ServiceCallMarker,
 	type ScopedServiceProps,
 	type ScopeCredential,
+	nextjsCacheRuntimePath,
+	nextjsSelfServiceProps,
 } from "@/scoped-service.js";
 import {
 	handleWebAnalyticsRequest,
@@ -79,6 +82,8 @@ import {
 	AUTH_HOOK_HEADER,
 	queueMessageFailureBody,
 	runAuthHook,
+	NEXTJS_CACHE_FACADE_NAME,
+	NEXTJS_CACHE_RUNTIME_CODE,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -1336,6 +1341,8 @@ function loadDeploymentWorker(
 	const hasServiceBindings =
 		serviceBindings.length > 0 || unavailableServiceBindings.length > 0;
 	const hasAI = ai === true;
+	// Only a deployment whose manifest opts in gets the ISR cache bindings.
+	const nextjsCache = usesNextjsIsrCache(dynamicBuildManifest);
 
 	return env.loader.get(options.loaderId, async () => {
 		const { modules, hasHandlers, entrypointKey } = await timeWorkerLoad(
@@ -1399,6 +1406,11 @@ function loadDeploymentWorker(
 		modules["__ploy_runtime/context-runtime.js"] = {
 			js: PLOY_CONTEXT_RUNTIME_CODE,
 		};
+		if (nextjsCache) {
+			modules["__ploy_runtime/nextjs-cache-runtime.js"] = {
+				js: NEXTJS_CACHE_RUNTIME_CODE,
+			};
+		}
 
 		if (shouldInjectBindings) {
 			// Add runtime modules as needed (worker-console and context-runtime always injected above)
@@ -1512,6 +1524,7 @@ function loadDeploymentWorker(
 			assetsBinding: dynamicBuildManifest?.assets?.binding,
 			environmentVariables: moduleEnvironmentVariables,
 			publicProtocol: resolvePublicProtocol(env),
+			...(nextjsCache ? { nextjsCache } : {}),
 		});
 		modules["__ploy_wrapper.js"] = { js: wrapperCode };
 
@@ -1559,6 +1572,7 @@ function loadDeploymentWorker(
 					env.FS_MAX_OBJECT_SIZE ? Number(env.FS_MAX_OBJECT_SIZE) : undefined,
 				),
 			})),
+			nextjsCache,
 		});
 		const scopedService = (props: ScopedServiceProps) =>
 			ctx.exports.PloyScopedService({ props });
@@ -1660,6 +1674,21 @@ function loadDeploymentWorker(
 						}),
 					]),
 				),
+				// Next.js ISR cache: the broker cache pinned to this deployment
+				// and a binding to the deployment itself for background
+				// revalidation. The wrapper exposes only a facade over both.
+				...(scopes.nextjsCache
+					? {
+							__ployNextCache: scopedService(scopes.nextjsCache),
+							__ployNextSelf: ctx.exports.PloyDeploymentService({
+								props: nextjsSelfServiceProps(
+									deployment.organizationId,
+									projectId,
+									deploymentId,
+								),
+							}),
+						}
+					: {}),
 				// Environment variables are injected under env.vars. Always
 				// bound, even when empty: the generated types declare `vars`
 				// unconditionally, since a variable can reach the worker
@@ -2374,6 +2403,11 @@ export interface WrapperConfig {
 	 * sees an https:// request URL even though workerd is reached over plain HTTP.
 	 */
 	publicProtocol?: "http" | "https";
+	/**
+	 * The deployment opted into the Next.js ISR cache: the wrapper defines the
+	 * non-enumerable cache facade over its private bindings.
+	 */
+	nextjsCache?: boolean;
 	/** Log level threshold — console calls below this level become noops */
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
@@ -2607,6 +2641,21 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				`userEnv.${bindingName} = initializeService(undefined, null, { name: ${JSON.stringify(bindingName)} });`,
 			);
 		}
+	}
+
+	// Next.js ISR cache: one facade over the private broker cache and self
+	// bindings, defined non-enumerable so env enumeration (e.g. OpenNext's
+	// process.env population) never sees it. Absent unless the deployment
+	// opted in, so every other wrapper is unchanged.
+	if (config.nextjsCache) {
+		imports.push(
+			'import { initializeNextjsCache } from "./__ploy_runtime/nextjs-cache-runtime.js";',
+		);
+		envInjections.push(
+			`Object.defineProperty(userEnv, ${JSON.stringify(NEXTJS_CACHE_FACADE_NAME)}, { value: initializeNextjsCache(withDiagnosticContext(platformEnv.__ployNextCache, request), ${JSON.stringify(
+				`http://broker${nextjsCacheRuntimePath(config.organizationId, config.projectId, config.deploymentId)}`,
+			)}, platformEnv.__ployNextSelf), enumerable: false, writable: false, configurable: false });`,
+		);
 	}
 
 	// Determine which module has queue/workflow handlers

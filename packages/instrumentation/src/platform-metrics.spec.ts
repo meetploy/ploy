@@ -4,12 +4,19 @@ import { connect as connectSocket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+	NEXTJS_CACHE_OPERATIONS,
+	NEXTJS_CACHE_OUTCOMES,
 	PLATFORM_OPERATION_KINDS,
+	recordNextjsCacheOperation,
 	recordPlatformHttpRequest,
 	recordPlatformOperation,
 	renderPlatformMetrics,
+	setNextjsCacheRedisMemory,
+	setNextjsCacheUsage,
 	startPlatformMetrics,
 	stopPlatformMetrics,
+	type NextjsCacheOperation,
+	type NextjsCacheOutcome,
 	type PlatformOperationKind,
 	type PlatformOperationOutcome,
 } from "./platform-metrics.js";
@@ -210,4 +217,49 @@ it("exports zero-initialized last completion timestamps and updates polling live
 	expect(renderPlatformMetrics()).toContain(
 		'ploy_platform_operations_total{kind="timer_poll",outcome="failure"} 1',
 	);
+});
+
+it("exports Next.js ISR cache aggregates with fixed labels only once used", () => {
+	expect(renderPlatformMetrics()).not.toContain("ploy_nextjs_cache");
+
+	recordNextjsCacheOperation("set", "rejected");
+	recordNextjsCacheOperation("set", "rejected");
+	recordNextjsCacheOperation("get", "hit");
+	recordNextjsCacheOperation("project-secret" as NextjsCacheOperation, "hit");
+	recordNextjsCacheOperation("get", "project-secret" as NextjsCacheOutcome);
+	recordNextjsCacheOperation("get", "circuit_open");
+	recordNextjsCacheOperation("tags_revalidate", "degraded");
+	setNextjsCacheUsage(4096, 3);
+	setNextjsCacheUsage(Number.NaN, 1);
+	setNextjsCacheRedisMemory(700, 1000);
+	setNextjsCacheRedisMemory(Number.NaN, 1);
+
+	const body = renderPlatformMetrics();
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="get",outcome="circuit_open"} 1',
+	);
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="tags_revalidate",outcome="degraded"} 1',
+	);
+	expect(body).toContain("ploy_nextjs_cache_redis_used_memory_bytes 700");
+	expect(body).toContain("ploy_nextjs_cache_redis_maxmemory_bytes 1000");
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="set",outcome="rejected"} 2',
+	);
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="get",outcome="hit"} 1',
+	);
+	expect(body).toContain("ploy_nextjs_cache_bytes 4096");
+	expect(body).toContain("ploy_nextjs_cache_projects 3");
+	expect(body).not.toContain("project-secret");
+	for (const line of body
+		.split("\n")
+		.filter((entry) =>
+			entry.startsWith("ploy_nextjs_cache_operations_total"),
+		)) {
+		const [, op, outcome] =
+			/\{op="([^"]+)",outcome="([^"]+)"\}/.exec(line) ?? [];
+		expect(NEXTJS_CACHE_OPERATIONS).toContain(op);
+		expect(NEXTJS_CACHE_OUTCOMES).toContain(outcome);
+	}
 });
