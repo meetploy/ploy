@@ -515,8 +515,9 @@ end
 -- a fresh pending registration, and the writer. The registry key can outlive
 -- the project's last entry, so such a project still counts: an entry that
 -- expires by TTL or that Redis evicts at maxmemory runs no script. A write
--- purges up to 32 expired members (the purge limit); only the sweep
--- removes members of evicted entries, which are not expired yet. A project
+-- purges up to 32 expired members (the purge limit). For the member of an
+-- evicted entry, a write's purge skips it until its original expiry;
+-- delete, eviction, rollover or the sweep remove it sooner. A project
 -- holding only tag records or its stale marker, or nothing, does not count.
 -- PENDING is a sorted set of project ids scored by expiry (ms); it holds
 -- at most maxPendingProjects members, so pruning it here is bounded.
@@ -568,9 +569,10 @@ end
 -- pending_ttl (30 s), not until a sweep. An entry that expires by TTL, or
 -- that Redis evicts at maxmemory, runs no script: its project keeps its
 -- share until its next writes purge the expired members (up to 32 each) or
--- the next sweep removes them, at most 5 minutes after the previous sweep
--- finished (sweeps never overlap). Tag writes pass pending_ttl 0: a refused
--- one marks the project stale instead, which does not make it count.
+-- the next sweep removes them; that sweep starts at most 5 minutes after the
+-- previous one finished (sweeps never overlap). Tag writes pass pending_ttl
+-- 0: a refused one marks the project stale instead, which does not make it
+-- count.
 --
 -- The writer trims projects over their share, largest first. A victim
 -- loses one entry at a time while it is still over the share, so it ends
