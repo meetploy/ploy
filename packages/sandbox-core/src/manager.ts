@@ -28,6 +28,7 @@ import type {
 	RuntimeExecStream,
 	SandboxRuntime,
 	RuntimeExecOptions,
+	SandboxInspectionState,
 } from "./runtime.js";
 import type {
 	ExecOptions,
@@ -108,6 +109,8 @@ export interface SandboxRecord {
 	launchPolicyKey?: string | null;
 	protectedLease?: StoredExecutionLease | null;
 	creationAttempt?: SandboxCreationAttempt | null;
+	/** Why the record was retired without an explicit destroy. */
+	destroyedReason?: string | null;
 	/** Last time a command/file op ran; used to tell active from idle. */
 	lastActiveAt: Date;
 	/** Owning project/org, so the idle sweeper can take the lifecycle lock. */
@@ -1703,6 +1706,52 @@ export class SandboxManager {
 			});
 			this.logger.info("Sandbox destroyed", { sandboxId: existing.id });
 			return true;
+		});
+	}
+
+	/**
+	 * Retire a record whose provider machine is gone according to read-only
+	 * provider evidence. Never deletes provider resources. Skips records whose
+	 * handle changed, that are busy, protected, touched or created at/after
+	 * `settledBefore`, or whose creation outcome is still unknown.
+	 */
+	async retireMissing(
+		scope: SandboxScope,
+		handle: string,
+		settledBefore: Date,
+		inspect: (handle: string) => Promise<SandboxInspectionState>,
+	): Promise<"missing" | "destroyed" | null> {
+		return await this.withLifecycleLock(scope, async () => {
+			const existing = await this.store.find(scope);
+			if (
+				!existing ||
+				existing.status === "destroyed" ||
+				existing.containerId !== handle ||
+				existing.protectedLease ||
+				existing.creationAttempt?.allocatedHandle === null ||
+				(existing.creationAttempt &&
+					existing.creationAttempt.createdAt >= settledBefore.getTime()) ||
+				existing.lastActiveAt >= settledBefore ||
+				this.isBusy(existing.id)
+			) {
+				return null;
+			}
+			const state = await inspect(handle);
+			if (state !== "missing" && state !== "destroyed") {
+				return null;
+			}
+			this.runtimeEnv.delete(existing.id);
+			await this.store.update(existing.id, {
+				status: "destroyed",
+				containerId: null,
+				creationAttempt: null,
+				destroyedReason: `provider_${state}`,
+			});
+			this.logger.info("Sandbox retired: provider machine gone", {
+				sandboxId: existing.id,
+				providerState: state,
+			});
+			return state;
 		});
 	}
 

@@ -5,7 +5,10 @@
  */
 import { spawn } from "node:child_process";
 
-import { sandboxCapabilities } from "@meetploy/shared";
+import {
+	HARDENED_SANDBOX_PIDS_LIMIT,
+	sandboxCapabilities,
+} from "@meetploy/shared";
 
 import { SandboxOutputBuffer } from "./output.js";
 
@@ -225,6 +228,11 @@ export async function containerState(
 	return result.stdout.trim() === "true" ? "running" : "exited";
 }
 
+/** Default memory bound (MiB) for hardened sandboxes created without `resources`. */
+export const HARDENED_SANDBOX_MEMORY_MB = 4096;
+/** Default CPU bound for hardened sandboxes created without `resources`. */
+export const HARDENED_SANDBOX_CPUS = 2;
+
 export interface RunContainerOptions {
 	resources?: { memoryMb: number; cpus: number; pids: number };
 	name: string;
@@ -242,7 +250,8 @@ export interface RunContainerOptions {
 /** Create + start a detached, idle container. Returns the container id. */
 export async function runContainer(opts: RunContainerOptions): Promise<string> {
 	const capabilities = sandboxCapabilities(opts.capabilityProfile);
-	if (opts.capabilityProfile === "task-supervisor" && !opts.harden) {
+	// Granted capabilities are only ever added on top of the hardened baseline.
+	if (capabilities.length && !opts.harden) {
 		throw new Error(
 			"Task supervisor capabilities require hardened sandbox execution",
 		);
@@ -267,19 +276,38 @@ export async function runContainer(opts: RunContainerOptions): Promise<string> {
 			"--security-opt",
 			"no-new-privileges",
 			"--pids-limit",
-			String(opts.resources?.pids ?? 512),
+			String(opts.resources?.pids ?? HARDENED_SANDBOX_PIDS_LIMIT),
+			// RLIMIT_NPROC is counted per kernel UID across every container on the
+			// host, so a daemon-inherited finite value is a cross-tenant budget. The
+			// per-container pids cgroup above is the process bound instead.
+			"--ulimit",
+			"nproc=-1:-1",
 		);
 	}
 	for (const capability of capabilities) {
 		args.push("--cap-add", capability);
 	}
-	if (opts.resources) {
+	// Hardened sandboxes are never unbounded: callers without explicit resources
+	// get the default memory and CPU limits.
+	const resources =
+		opts.resources ??
+		(opts.harden
+			? {
+					memoryMb: HARDENED_SANDBOX_MEMORY_MB,
+					cpus: HARDENED_SANDBOX_CPUS,
+				}
+			: undefined);
+	if (resources) {
 		args.push(
 			"--memory",
-			`${String(opts.resources.memoryMb)}m`,
+			`${String(resources.memoryMb)}m`,
 			"--cpus",
-			String(opts.resources.cpus),
+			String(resources.cpus),
 		);
+		if (opts.harden) {
+			// Equal swap limit: a hardened sandbox cannot spill past its memory bound.
+			args.push("--memory-swap", `${String(resources.memoryMb)}m`);
+		}
 	}
 	for (const [key, value] of Object.entries(opts.env)) {
 		args.push("-e", `${key}=${value}`);

@@ -530,9 +530,11 @@ local function evict_own(p, dep, protected, needed, quota, limit)
   return evicted
 end
 -- The projects the fair share divides the ceiling between: members of
--- PROJECTS that hold entries (their deployment registry exists), projects
--- with a fresh pending registration, and the writer. A project holding only
--- tag records or its stale marker, or nothing, does not count. PENDING is a
+-- PROJECTS whose deployment registry key isr:{p}:deps exists, projects with
+-- a fresh pending registration, and the writer. The registry key can outlive
+-- the TTL of the project's last entry until its next write or the sweep
+-- purges the expired member, so such a project still counts. A project
+-- holding only tag records or its stale marker, or nothing, does not count. PENDING is a
 -- sorted set of project ids scored by expiry (ms); it holds at most
 -- maxPendingProjects members, so pruning it here is bounded.
 local function active_projects(p, now, members)
@@ -578,9 +580,11 @@ end
 -- within a share that left the writer out are now over it and are refused
 -- near the ceiling. A stored write removes the registration; it then counts
 -- by holding entries. A project whose last tracked member is deleted,
--- evicted, expired or purged leaves PROJECTS in that script (forget_size),
--- so a project that gave up holds a share for at most pending_ttl (30 s),
--- not until a sweep. Tag writes pass pending_ttl 0: a refused one marks the
+-- evicted or purged leaves PROJECTS in that script (forget_size), so a
+-- project that deleted its entries and gave up holds a share for at most
+-- pending_ttl (30 s), not until a sweep. An entry that expires by TTL runs
+-- no script: its project keeps its share until its own next write purges
+-- the expired member or the sweep does, within 5 minutes. Tag writes pass pending_ttl 0: a refused one marks the
 -- project stale instead, which does not make it count.
 --
 -- The writer trims projects over their share, largest first. A victim

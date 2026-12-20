@@ -10,7 +10,7 @@ interface PolicyOptions {
 }
 interface SetOptions extends PolicyOptions {
 	image: string;
-	capabilityProfile: "isolated" | "task-supervisor";
+	capabilityProfile: "isolated" | "minimal-supervisor" | "task-supervisor";
 	confirm: string;
 }
 
@@ -59,7 +59,7 @@ export function createSandboxPolicyCommand(): Command {
 				"--capability-profile <profile>",
 				"Explicit hardened runtime capability profile",
 			)
-				.choices(["isolated", "task-supervisor"])
+				.choices(["isolated", "minimal-supervisor", "task-supervisor"])
 				.default("isolated"),
 		)
 		.requiredOption(
