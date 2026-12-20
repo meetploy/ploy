@@ -72,10 +72,15 @@ if (
 	process.argv[1] &&
 	import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-	main().catch((error: unknown) => {
-		process.stderr.write(
-			`nextjs-cache-purge: ${error instanceof Error ? error.message : String(error)}\n`,
-		);
-		process.exitCode = 1;
-	});
+	// Exit explicitly once the output is flushed: the broker's logger and
+	// instrumentation keep handles open that would hold the process.
+	main().then(
+		() => process.stdout.write("", () => process.exit(0)),
+		(error: unknown) => {
+			process.stderr.write(
+				`nextjs-cache-purge: ${error instanceof Error ? error.message : String(error)}\n`,
+				() => process.exit(1),
+			);
+		},
+	);
 }
