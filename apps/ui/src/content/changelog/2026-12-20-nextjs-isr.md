@@ -50,7 +50,7 @@ export default {
 | `x-ploy-cache: miss`   | Rendered now and cached for the next request                         |
 | `x-ploy-cache: bypass` | Rendered without the cache: non-`GET` requests, draft mode, oversize |
 
-Entries are limited to 1 MiB and each project to 64 MiB. A page that does not fit renders every time, and if the cache is unavailable, pages render as before instead of failing. `nextjs.cache: static` and the default behave exactly as they did.
+Entries are limited to 1 MiB and each project to 64 MiB. A page that does not fit renders every time, and if the cache is unavailable, pages render as before instead of failing. A revalidation that cannot be recorded answers `503` so you can retry it, rather than leaving stale pages behind. `nextjs.cache: static` and the default behave exactly as they did.
 
 ---
 

@@ -356,21 +356,32 @@ M3 implementation notes (where the code differs from or adds to the bullets abov
 M4 implementation notes (where the code differs from or adds to the bullets above):
 
 - **Metrics were already registered in M1**, so M4 adds no new names. `platform-metrics.spec.ts` now also checks that all three series carry `HELP`/`TYPE` lines with the right type and that `operations_total` never exceeds ops × outcomes series.
-- **Emergency off switch (addition).** M1 had none: every `NEXTJS_CACHE_*` limit ignores values below 1 (so a typo cannot lift a limit), which means `NEXTJS_CACHE_GLOBAL_CEILING_BYTES=0` silently keeps 256 MiB, and a ceiling of 1 byte would refuse writes but keep serving reads. The broker now reads `NEXTJS_CACHE_DISABLED` (`true` or `1`, `nextjsCacheDisabled` in `nextjs-cache-scripts.ts`); when set, the `nextjs-cache` route answers every action with the existing fail-open shape (`{ success: false, error: "disabled", … }`) before reading the body, checking the scope or connecting to Redis, and counts it as `outcome="disabled"`. The facade treats that like a Redis outage, which M2's e2e already proves renders 200 with `x-ploy-cache: bypass`. Covered in `nextjs-cache.spec.ts`.
+- **Emergency off switch (addition).** M1 had none: every `NEXTJS_CACHE_*` limit ignores values below 1 (so a typo cannot lift a limit), which means `NEXTJS_CACHE_GLOBAL_CEILING_BYTES=0` silently keeps 256 MiB, and a ceiling of 1 byte would refuse writes but keep serving reads. While the switch is on, the `nextjs-cache` route answers every action with the existing fail-open shape (`{ success: false, error: "disabled", … }`) before reading the body, checking the scope or connecting to Redis, and counts it as `outcome="disabled"`. The facade treats that like a Redis outage, which M2's e2e already proves renders 200 with `x-ploy-cache: bypass`. Covered in `nextjs-cache.spec.ts`. The first version read `NEXTJS_CACHE_DISABLED` once at startup; the review fix below made it a runtime switch.
 - **Header assertions** per state (`miss`, `hit` with `age`, `stale` with `age`, `bypass` for `POST` and draft mode, no `age` on `miss`/`bypass`) are in `isr.e2e.ts`; `build.e2e.ts` keeps its M2 assertions.
 - **Infra PR:** https://github.com/polarlightsllc/infra/pull/1857 extends the keep regex in `k8s/base/ploy/platform-podmonitoring.yaml` (the broker's scrape target; `ploy-persistence/kustomization.yaml` only adds the port) and its offline test.
+
+M4 review fixes (round 1). Opt-in, isolation and the limits are unchanged.
+
+- **Runtime off switch, no broker restart.** Reading `NEXTJS_CACHE_DISABLED` once at startup meant turning ISR off restarted the single shared broker replica and interrupted every tenant's queues, workflows, crons, timers, state and cache bindings. `apps/broker/src/nextjs-cache-switch.ts` now reads a file, `/etc/ploy/nextjs-cache/disabled` (`NEXTJS_CACHE_DISABLED_FILE` overrides the path), once synchronously at startup and then every 5 s (`NEXTJS_CACHE_SWITCH_POLL_MS`) in process, independent of Redis. `true` or `1` (case and whitespace ignored) disables the cache, any other content enables it, and a missing file falls back to `NEXTJS_CACHE_DISABLED`, which stays as the startup default (unset, so enabled). A read error other than "missing" keeps the last known value and logs `nextjs_cache_switch_unreadable`. Every change logs `nextjs_cache_switch { disabled, source }`. The sweeper skips its ticks while the cache is off. In production the file is the `disabled` key of the plain ConfigMap `ploy-broker-nextjs-cache`, mounted as a directory (never `subPath`) and `optional`, so the broker still starts without it (infra https://github.com/polarlightsllc/infra/pull/1857). The kubelet refreshes a mounted ConfigMap in the running pod within its sync period plus cache TTL, about 60 s and rarely up to ~90 s; with the 5 s poll a flip takes effect within ~95 s, without a restart.
+- **Re-enabling raises the global `staleBefore`.** On a disabled → enabled transition the switch keeps the cache off and calls `markNextjsCacheGloballyStale(redis, undefined)`, which sets `isr:global:stale` to Redis `TIME` (never lowered, TTL = tag TTL 30 d). Only once that succeeds (`nextjs_cache_reenabled { staleBefore }`) does the cache answer again, so every entry written before or during the off period has `lastModified < staleBefore` and is served stale and regenerated, or missed, never as fresh (M2 applies the marker in the overrides). If Redis is unreachable at that moment, the switch logs `nextjs_cache_reenable_pending` (ERROR) and keeps answering every call with the fail-open `disabled` shape, retrying on every poll until the bump succeeds. Tests: `apps/broker/src/nextjs-cache-switch.spec.ts` ("turns the cache off and on by the file alone, without a restart", "re-enabling raises the global staleBefore, so a hit from before the toggle comes back stale", "polls the file on its own and starts enabled without it", "keeps the cache off until the staleBefore bump succeeds", "keeps the last known value when the file cannot be read", "reads the file at startup and uses NEXTJS_CACHE_DISABLED while it is missing").
+- **Purge script for a code rollback.** `apps/broker/src/scripts/nextjs-cache-purge.ts` (compiled to `dist/scripts/nextjs-cache-purge.js`, so it ships in the broker image; it lives under `src/` rather than `apps/broker/scripts/` for that reason) deletes every `isr:` key, accounting keys included, from the configured ISR DB with `SCAN MATCH isr:* COUNT 500` + `UNLINK` in batches, with a 10 ms pause between batches. It is a dry run unless `--execute` is given, connects with `REDIS_HOST`/`REDIS_PORT`/`REDIS_PASSWORD` and `NEXTJS_CACHE_REDIS_DB` like the broker, and refuses DB 0 before connecting. `apps/broker/src/nextjs-cache-purge.spec.ts` runs it against the compose Redis: a dry run deletes nothing, `--execute` removes every ISR key (entries, tags, locks, sizes hashes, indexes, registries, counters, markers) and leaves non-ISR keys in the same DB, and DB 0 is refused and left untouched.
+- **Runbook** below: the ConfigMap switch with its delay and how to confirm it, the automatic `staleBefore` bump, the purge script instead of a hardcoded `FLUSHDB` on `db:1`, and real `used_memory` against `maxmemory` (the 70% valve) next to the charged bytes. The infra keep regex and `scripts/test-platform-monitoring.py` now include `ploy_nextjs_cache_redis_used_memory_bytes` and `ploy_nextjs_cache_redis_maxmemory_bytes`.
+- **Public docs** (`apps/docs/content/nextjs/index.mdx`): a `revalidateTag`/`revalidatePath` in a route handler or server action that did not take effect answers `503` (retry it), the handler helpers return `false` and log an error, and what happens at each limit.
 
 ## Operating the ISR cache
 
 ### Signals
 
-| Signal                                                 | Where                                                                                                                                                                                       |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ploy_nextjs_cache_bytes`                              | `/metrics` on the broker (`:9464`), GMP via `ploy-platform`. Bytes accounted to all ISR entries and tags (value + 256 B overhead each); compare with the 256 MiB ceiling. Updated by the sweeper every 5 min and on first connect |
-| `ploy_nextjs_cache_projects`                           | Same. Projects that hold ISR keys                                                                                                                                                           |
-| `ploy_nextjs_cache_operations_total{op,outcome}`       | Same. `op` get, set, delete, tags_get, tags_revalidate, lock, unlock; `outcome` hit, miss, ok, stored, rejected, acquired, busy, error, disabled. A rising `error` share means Redis or Postgres trouble; `rejected` means limits |
-| `nextjs_cache_usage { projectId, bytes, entries, tags, quotaBytes }` | Broker log (INFO), once per sweep for each project whose usage changed, and once with zeros when a project's keys are gone                                                       |
-| `nextjs_cache_rejected { projectId, deploymentId, operation, reason, bytes }` | Broker log (WARNING) on every refused write; `reason` is size, quota, ceiling, tag_count, tag_length or locks                                                              |
+| Signal                                                                                                             | Where                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ploy_nextjs_cache_redis_used_memory_bytes`, `ploy_nextjs_cache_redis_maxmemory_bytes`                             | `/metrics` on the broker (`:9464`), GMP via `ploy-platform`. The shared Redis's real `used_memory` and `maxmemory` from `INFO memory`, sampled at most every 10 s while ISR writes happen. **This is the safety signal**: ISR entry writes stop while `used_memory` > 70% of `maxmemory` (tag writes then degrade to the project stale marker), whatever the counters say                          |
+| `ploy_nextjs_cache_bytes`                                                                                          | Same. Bytes **charged** to all ISR entries, tags and deployments (jemalloc size classes of every stored string plus per-object overhead, measured to over-count real memory by 1.03-1.24× on Redis 7.2); compare with the 256 MiB ceiling. Updated by the sweeper every 5 min and on first connect. It is the ISR share; `used_memory` is the whole instance                                       |
+| `ploy_nextjs_cache_projects`                                                                                       | Same. Projects that hold ISR keys                                                                                                                                                                                                                                                                                                                                                                  |
+| `ploy_nextjs_cache_operations_total{op,outcome}`                                                                   | Same. `op` get, set, delete, tags_get, tags_revalidate, lock, unlock; `outcome` hit, miss, ok, stored, rejected, acquired, busy, error, degraded, circuit_open, disabled. A rising `error` share means Redis or Postgres trouble, `circuit_open` that the breaker is shedding load, `rejected` limits, `degraded` tag writes that fell back to the project stale marker, `disabled` the off switch |
+| `nextjs_cache_usage { projectId, bytes, entries, tags, quotaBytes }`                                               | Broker log (INFO), once per sweep for each project whose usage changed, and once with zeros when a project's keys are gone                                                                                                                                                                                                                                                                         |
+| `nextjs_cache_rejected { projectId, deploymentId, operation, reason, bytes }`                                      | Broker log (WARNING) on every refused or degraded write; `reason` is size, quota, ceiling, memory, tag_count, tag_length or locks; `degraded: "project-stale"` on tag writes                                                                                                                                                                                                                       |
+| `nextjs_cache_switch`, `nextjs_cache_reenabled`, `nextjs_cache_reenable_pending`, `nextjs_cache_switch_unreadable` | Broker log: off-switch changes (`disabled`, `source` file or default), the `staleBefore` bump after re-enabling (WARNING), a bump that failed and is retried every 5 s (ERROR), an unreadable switch file (WARNING)                                                                                                                                                                                |
+| `nextjs_cache_circuit_open`, `nextjs_cache_project_purged`, `nextjs_cache_disabled`                                | Broker log: the breaker opened, a deleted project's keys were removed, the cache refused to start (DB 0)                                                                                                                                                                                                                                                                                           |
 
 The metrics only appear once the broker has served an ISR request (a broker without `isr` deployments exports none), and only after the infra keep-regex PR is applied.
 
@@ -396,54 +407,106 @@ Add `jsonPayload.projectId="<id>"` for one project, `jsonPayload.reason="ceiling
 
 Set on the broker StatefulSet; malformed or out-of-range values keep the default.
 
-| Env                                  | Default                | Meaning                                                     |
-| ------------------------------------ | ---------------------- | ----------------------------------------------------------- |
-| `NEXTJS_CACHE_DISABLED`              | unset                  | `true`/`1`: off switch (below)                              |
-| `NEXTJS_CACHE_PROJECT_QUOTA_BYTES`   | 67108864 (64 MiB)      | entries + tag records per project                           |
-| `NEXTJS_CACHE_MAX_ENTRY_BYTES`       | 1048576 (1 MiB)        | largest stored value                                        |
-| `NEXTJS_CACHE_GLOBAL_CEILING_BYTES`  | 268435456 (256 MiB)    | all ISR bytes; writes past it are refused as `ceiling`      |
-| `NEXTJS_CACHE_MAX_TAGS`              | 10000                  | tag records per project                                     |
-| `NEXTJS_CACHE_MAX_TAG_LENGTH`        | 256                    | characters per tag                                          |
-| `NEXTJS_CACHE_MAX_TAGS_PER_REQUEST`  | 512                    | tags read or revalidated in one call                        |
-| `NEXTJS_CACHE_MAX_KEY_LENGTH`        | 8192                   | cache key or lock URL, before hashing                       |
-| `NEXTJS_CACHE_MIN_ENTRY_TTL_MS`      | 3600000 (1 h)          | entry TTL = clamp(2 × revalidate, min, max)                 |
-| `NEXTJS_CACHE_MAX_ENTRY_TTL_MS`      | 604800000 (7 d)        | also the TTL of entries without `revalidate`                |
-| `NEXTJS_CACHE_TAG_TTL_MS`            | 2592000000 (30 d)      | tag records                                                 |
-| `NEXTJS_CACHE_LOCK_TTL_MS`           | 30000                  | regeneration locks                                          |
-| `NEXTJS_CACHE_MAX_LOCKS_PER_WINDOW`  | 1000                   | locks per project per lock TTL window                       |
-| `NEXTJS_CACHE_ENTRY_OVERHEAD_BYTES`  | 256                    | accounted per entry or tag on top of its value              |
-| `NEXTJS_CACHE_PURGE_LIMIT`           | 32                     | expired index members a write purges                        |
-| `NEXTJS_CACHE_EVICT_LIMIT`           | 32                     | own entries a write may evict to fit the quota              |
-| `NEXTJS_CACHE_REDIS_DB`              | 1                      | logical DB of every ISR key                                 |
-| `NEXTJS_CACHE_COMMAND_TIMEOUT_MS`    | 500                    | per Redis command                                           |
-| `NEXTJS_CACHE_OPERATION_TIMEOUT_MS`  | 1500                   | whole route                                                 |
-| `NEXTJS_CACHE_SCOPE_MEMO_MS`         | 10000                  | positive scope check memo for reads                         |
-| `NEXTJS_CACHE_SWEEP_INTERVAL_MS`     | 300000 (5 min)         | sweeper and usage logs                                      |
+| Env                                      | Default                           | Meaning                                                                                                                                 |
+| ---------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEXTJS_CACHE_DISABLED`                  | unset                             | off switch default while the switch file is missing (below)                                                                             |
+| `NEXTJS_CACHE_DISABLED_FILE`             | `/etc/ploy/nextjs-cache/disabled` | the runtime off switch file                                                                                                             |
+| `NEXTJS_CACHE_SWITCH_POLL_MS`            | 5000                              | how often the broker re-reads the switch file                                                                                           |
+| `NEXTJS_CACHE_MAX_USED_MEMORY_RATIO`     | 0.7                               | entry writes stop while Redis `used_memory` > ratio × `maxmemory`                                                                       |
+| `NEXTJS_CACHE_MEMORY_SAMPLE_MS`          | 10000                             | minimum age of the `INFO memory` sample                                                                                                 |
+| `NEXTJS_CACHE_CIRCUIT_FAILURE_THRESHOLD` | 5                                 | consecutive Redis failures that open the breaker                                                                                        |
+| `NEXTJS_CACHE_CIRCUIT_OPEN_MS`           | 30000                             | how long an open breaker answers a miss without Redis                                                                                   |
+| `NEXTJS_CACHE_DEPLOYMENT_IDLE_MS`        | 86400000 (24 h)                   | idle time after which a superseded deployment's entries go                                                                              |
+| `NEXTJS_CACHE_DEPLOYMENT_OVERHEAD_BYTES` | 1024                              | charged for a deployment's index and registry member                                                                                    |
+| `NEXTJS_CACHE_PROJECT_QUOTA_BYTES`       | 67108864 (64 MiB)                 | entries + tag records per project                                                                                                       |
+| `NEXTJS_CACHE_MAX_ENTRY_BYTES`           | 1048576 (1 MiB)                   | largest stored value                                                                                                                    |
+| `NEXTJS_CACHE_GLOBAL_CEILING_BYTES`      | 268435456 (256 MiB)               | all ISR bytes; writes past it are refused as `ceiling`                                                                                  |
+| `NEXTJS_CACHE_MAX_TAGS`                  | 10000                             | tag records per project                                                                                                                 |
+| `NEXTJS_CACHE_MAX_TAG_LENGTH`            | 256                               | characters per tag                                                                                                                      |
+| `NEXTJS_CACHE_MAX_TAGS_PER_REQUEST`      | 512                               | tags read or revalidated in one call                                                                                                    |
+| `NEXTJS_CACHE_MAX_KEY_LENGTH`            | 8192                              | cache key or lock URL, before hashing                                                                                                   |
+| `NEXTJS_CACHE_MIN_ENTRY_TTL_MS`          | 3600000 (1 h)                     | entry TTL = clamp(2 × revalidate, min, max)                                                                                             |
+| `NEXTJS_CACHE_MAX_ENTRY_TTL_MS`          | 604800000 (7 d)                   | also the TTL of entries without `revalidate`                                                                                            |
+| `NEXTJS_CACHE_TAG_TTL_MS`                | 2592000000 (30 d)                 | tag records                                                                                                                             |
+| `NEXTJS_CACHE_LOCK_TTL_MS`               | 30000                             | regeneration locks                                                                                                                      |
+| `NEXTJS_CACHE_MAX_LOCKS_PER_WINDOW`      | 1000                              | locks per project per lock TTL window                                                                                                   |
+| `NEXTJS_CACHE_ENTRY_OVERHEAD_BYTES`      | 256                               | per-object overhead charged per entry or tag on top of the size classes of its strings (recalibrate if Memorystore moves to Redis 8.2+) |
+| `NEXTJS_CACHE_PURGE_LIMIT`               | 32                                | expired index members a write purges                                                                                                    |
+| `NEXTJS_CACHE_EVICT_LIMIT`               | 32                                | own entries a write may evict to fit the quota                                                                                          |
+| `NEXTJS_CACHE_REDIS_DB`                  | 1                                 | logical DB of every ISR key                                                                                                             |
+| `NEXTJS_CACHE_COMMAND_TIMEOUT_MS`        | 500                               | per Redis command                                                                                                                       |
+| `NEXTJS_CACHE_OPERATION_TIMEOUT_MS`      | 1500                              | whole route                                                                                                                             |
+| `NEXTJS_CACHE_SCOPE_MEMO_MS`             | 10000                             | positive scope check memo for reads                                                                                                     |
+| `NEXTJS_CACHE_SWEEP_INTERVAL_MS`         | 300000 (5 min)                    | sweeper and usage logs                                                                                                                  |
 
 Limits can only be tightened to 1 or more (0 is ignored, except for `NEXTJS_CACHE_REDIS_DB` and the purge/evict limits), so they cannot be used as an off switch.
 
+### Memory pressure on the shared Redis
+
+`ploy_nextjs_cache_bytes` is only what ISR is charged for. What protects streams and queues is the instance's real memory, so watch both:
+
+```promql
+# Share of maxmemory in use, whole instance. ISR entry writes stop above 0.7.
+max(ploy_nextjs_cache_redis_used_memory_bytes) / max(ploy_nextjs_cache_redis_maxmemory_bytes)
+
+# ISR's part of it (charged bytes over-count real memory by 3-24% on 7.2).
+max(ploy_nextjs_cache_bytes) / max(ploy_nextjs_cache_redis_used_memory_bytes)
+```
+
+Alert on the first above 0.6, before the valve engages. The gauges are refreshed only when an ISR entry is written (at most every 10 s), so after a quiet period they can be old; read the live values from the broker pod:
+
+```bash
+kubectl exec ploy-broker-0 -- node -e 'const{Redis}=require("ioredis");const r=new Redis({host:process.env.REDIS_HOST,port:Number(process.env.REDIS_PORT),password:process.env.REDIS_PASSWORD||undefined});r.info("memory").then(i=>{console.log(i.split("\r\n").filter(l=>/^(used_memory|maxmemory|maxmemory_policy):/.test(l)).join("\n"));return r.quit()})'
+```
+
+- `used_memory` above 70% of `maxmemory` and ISR a small share: the pressure is elsewhere (streams, other TTL keys); ISR has already stopped writing entries and will not add to it. Treat it as a Redis incident.
+- ISR a large share: turn the cache off (below) and, if memory must come back now, purge it. Lowering `NEXTJS_CACHE_GLOBAL_CEILING_BYTES` also works but is an env change, so it restarts the broker.
+
 ### Emergency off switch
 
-Without a Ploy deploy, turn the cache off for every project at once:
+The switch is the `disabled` key of the ConfigMap `ploy-broker-nextjs-cache`, mounted into the broker at `/etc/ploy/nextjs-cache`. Flipping it does **not** restart the broker. Turn the cache off for every project at once:
 
 ```bash
-kubectl set env statefulset/ploy-broker NEXTJS_CACHE_DISABLED=true
-kubectl rollout status statefulset/ploy-broker
+kubectl patch configmap ploy-broker-nextjs-cache --type merge -p '{"data":{"disabled":"true"}}'
+# or: kubectl edit configmap ploy-broker-nextjs-cache
 ```
 
-This restarts the single broker replica (queues and workflows pause for the restart, as on any broker rollout). Afterwards every ISR read is a miss, every write and revalidation is refused, and no Redis connection is opened, so `isr` apps render on every request with `x-ploy-cache: bypass`, serving build-time prerenders where the page has one. Watch `ploy_nextjs_cache_operations_total{outcome="disabled"}`. `./apply` resets the StatefulSet's env, so commit the variable to `infra` if the switch must survive the next infra deploy, and remove it (`kubectl set env statefulset/ploy-broker NEXTJS_CACHE_DISABLED-`) to turn the cache back on.
+The kubelet refreshes the mounted file within about 60 s (rarely up to ~90 s) and the broker re-reads it every 5 s, so allow up to ~95 s. Confirm:
 
-To also free the memory, flush only the ISR database from the broker pod (never DB 0, which holds streams and queues):
+1. The file in the pod: `kubectl exec ploy-broker-0 -- cat /etc/ploy/nextjs-cache/disabled` prints `true`.
+2. The broker log `nextjs_cache_switch` with `disabled: true` (query `jsonPayload.event="nextjs_cache_switch"` on `ploy-broker`).
+3. `sum by (outcome) (rate(ploy_nextjs_cache_operations_total[5m]))` shows `disabled` rising and every other outcome falling to zero (only while `isr` apps get traffic).
+
+While off, every ISR read is a miss, every entry write is refused, the sweeper pauses and the broker sends ISR nothing, so `isr` apps render on every request with `x-ploy-cache: bypass`, serving build-time prerenders where the page has one. A `revalidateTag`/`revalidatePath` in a route handler or server action answers `503` (the caller retries), and the handler helpers return `false`.
+
+Turn it back on with `"disabled":"false"` (or delete the key). On re-enabling, the broker first raises the global `staleBefore` marker (`isr:global:stale`) to Redis's current time, so every entry cached before or during the off period is served stale and regenerated (or missed), never as fresh; revalidations refused while it was off are covered by that too. Until the bump succeeds the cache stays off: confirm `nextjs_cache_reenabled` in the broker log, and if instead `nextjs_cache_reenable_pending` (ERROR) repeats every 5 s, Redis is unreachable and the cache keeps failing open until it is back. `./apply` re-applies the ConfigMap from `infra` (`disabled: "false"`), so commit the change to `infra` if the switch must survive the next infra deploy. The broker starts with the cache enabled if the ConfigMap or the key is missing (`NEXTJS_CACHE_DISABLED=true` in the env overrides that default, at the cost of a restart).
+
+### Purging the ISR keys
+
+Never `FLUSHDB` by hand, and never on DB 0, which holds the platform's streams and queues. Use the purge script shipped in the broker image. It connects like the broker (`REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`), uses the configured `NEXTJS_CACHE_REDIS_DB` (default 1), refuses DB 0, and deletes only keys starting with `isr:` (entries, tags, locks and every accounting key) with `SCAN` + `UNLINK` in batches of 500:
 
 ```bash
-kubectl exec ploy-broker-0 -- node -e 'const R=require("ioredis");const r=new R({host:process.env.REDIS_HOST,port:Number(process.env.REDIS_PORT||6379),db:1});r.flushdb().then(x=>{console.log(x);r.quit()})'
+# 1. Off switch first (above), so nothing writes while it runs.
+# 2. Dry run: prints {"db":1,"dryRun":true,"matched":<n>,"unlinked":0}
+kubectl exec ploy-broker-0 -- node dist/scripts/nextjs-cache-purge.js
+# 3. Delete
+kubectl exec ploy-broker-0 -- node dist/scripts/nextjs-cache-purge.js --execute
 ```
 
-With the cache still enabled, a flush leaves the global counter missing, so writes are refused as `ceiling` until the next sweep (at most 5 min) recomputes it; reads just miss.
+`--batch=<n>` and `--pause-ms=<n>` (default 10 ms between batches) tune the load. After a purge the global counter is gone, so with the cache re-enabled writes are refused as `ceiling` until the sweeper recomputes it (at most 5 min); reads just miss.
 
 ### Rollback
 
-1. **One app:** remove `nextjs.cache: isr` (or set `static`/`disabled`) and redeploy. The new deployment gets no cache binding; its old entries expire by TTL (at most 7 d, tags 30 d).
+1. **One app:** remove `nextjs.cache: isr` (or set `static`/`disabled`) and redeploy. The new deployment gets no cache binding; its old entries expire by TTL (at most 7 d, tags 30 d), and the sweeper drops its accounting.
 2. **All apps, now:** the off switch above.
-3. **The code:** reverting the Ploy release is safe for running deployments. An older handler ignores the manifest flag and binds no facade, and the generated overrides then serve build-time prerenders read-only. An older builder rejects `nextjs.cache: isr`, so `isr` projects cannot build until they drop the setting.
-4. **Metrics:** reverting the infra keep-regex PR only drops the series; nothing depends on them yet.
+3. **The code:** reverting the Ploy release is safe for running deployments. An older handler ignores the manifest flag and binds no facade, and the generated overrides then serve build-time prerenders read-only. An older builder rejects `nextjs.cache: isr`, so `isr` projects cannot build until they drop the setting. An older broker never touches DB 1, so its accounting keys (no TTL) would stay forever: before rolling back, turn the switch off and run the purge above with `--execute` from the current broker. If the broker was already rolled back, run the script once from a temporary pod of the ISR-era image (dry run first, then add `--execute`):
+
+   ```bash
+   kubectl run nextjs-cache-purge --rm -i --restart=Never \
+     --image=ghcr.io/meetploy/ploy-broker:<isr tag> \
+     --env=REDIS_HOST="$(kubectl get configmap redis-config -o jsonpath='{.data.host}')" \
+     --env=REDIS_PORT=6379 \
+     --command -- node dist/scripts/nextjs-cache-purge.js
+   ```
+
+4. **Metrics and switch:** reverting the infra PR drops the series and the mount; the broker then runs with the cache enabled (the `NEXTJS_CACHE_DISABLED` default).
