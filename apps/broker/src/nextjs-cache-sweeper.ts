@@ -241,6 +241,8 @@ export function startNextjsCacheSweeper(
 	redis: Redis,
 	limits: NextjsCacheLimits,
 	activeProjects?: ActiveProjectsCheck,
+	/** While true (the off switch), ticks are skipped. */
+	paused?: () => boolean,
 ): () => Promise<void> {
 	const previous = new Map<string, ProjectUsage>();
 	let running: Promise<void> | undefined;
@@ -249,7 +251,7 @@ export function startNextjsCacheSweeper(
 	const run = () => {
 		// A lazy client that no ISR request has connected yet has nothing to
 		// sweep; its first `ready` starts the sweeps.
-		if (running || stopped || redis.status === "wait") {
+		if (running || stopped || redis.status === "wait" || paused?.()) {
 			return;
 		}
 		running = sweepNextjsCache(redis, limits, previous, activeProjects)
