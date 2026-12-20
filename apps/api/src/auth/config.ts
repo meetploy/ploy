@@ -19,7 +19,11 @@ import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 
 import { db, eq, InvitationStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { getClientIp, getTrustedClientIpHeader } from "@meetploy/shared";
+import {
+	clientIpRateLimitKey,
+	getClientIp,
+	getTrustedClientIpHeader,
+} from "@meetploy/shared";
 
 import type { SignupBlock } from "@/auth/signup-guard.js";
 
@@ -683,8 +687,12 @@ export const apiAuth = betterAuth({
 				const ipAddress =
 					(ctx.headers && getClientIp(ctx.headers, process.env)) ?? "unknown";
 
-				// Check and record signup attempt with exponential backoff
-				const rateLimitResult = await checkAndRecordSignupAttempt(ipAddress);
+				// Check and record signup attempt with exponential backoff, keyed
+				// on the client's bucket (IPv6 by /64, so rotating addresses within
+				// one assignment does not reset the backoff).
+				const rateLimitResult = await checkAndRecordSignupAttempt(
+					clientIpRateLimitKey(ipAddress) ?? "unknown",
+				);
 
 				if (!rateLimitResult.allowed) {
 					logger.warn("Signup rate limit exceeded", {

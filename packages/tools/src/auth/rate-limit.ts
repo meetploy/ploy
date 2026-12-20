@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { clientIpRateLimitKey } from "@meetploy/shared";
+
 import type { RateLimiter } from "./types.js";
 
 export interface RateLimitRule {
@@ -80,9 +82,11 @@ export async function checkAuthEmailRateLimit(
 	const address = createHash("sha256")
 		.update(email.trim().toLowerCase())
 		.digest("hex");
+	// IPv6 clients share their /64's bucket; see clientIpRateLimitKey.
+	const ip = clientIpRateLimitKey(clientIp) ?? "unknown";
 	const subjects = [
-		["emailBurstPerIp", clientIp ?? "unknown"],
-		["emailPerIp", clientIp ?? "unknown"],
+		["emailBurstPerIp", ip],
+		["emailPerIp", ip],
 		["emailPerAddress", address],
 	] as const;
 	for (const [name, subject] of subjects) {

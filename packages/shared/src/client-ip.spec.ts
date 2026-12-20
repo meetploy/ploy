@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	canonicalIp,
 	canonicalPeerIp,
+	clientIpRateLimitKey,
 	getClientIp,
 	ipInCidrs,
 	normalizeClientIp,
@@ -111,6 +112,42 @@ describe("canonicalIp", () => {
 		expect(canonicalIp("198.51.100.7:80")).toBeNull();
 		expect(canonicalIp("[::1]")).toBeNull();
 		expect(canonicalIp("198.51.100.7,10.0.0.1")).toBeNull();
+	});
+});
+
+describe("clientIpRateLimitKey", () => {
+	it("puts two addresses in one IPv6 /64 into the same bucket", () => {
+		const a = clientIpRateLimitKey("2001:db8:1:2::1");
+		const b = clientIpRateLimitKey("2001:DB8:1:2:ffff:ffff:ffff:fffe");
+		expect(a).toBe("2001:db8:1:2::/64");
+		expect(b).toBe(a);
+	});
+
+	it("keeps different IPv6 /64s in different buckets", () => {
+		expect(clientIpRateLimitKey("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+		expect(clientIpRateLimitKey("2001:db8:1:2::1")).not.toBe(
+			clientIpRateLimitKey("2001:db8:1:3::1"),
+		);
+	});
+
+	it("keeps IPv4 and IPv4-mapped IPv6 as the IPv4 address", () => {
+		expect(clientIpRateLimitKey("198.51.100.7")).toBe("198.51.100.7");
+		expect(clientIpRateLimitKey("::ffff:198.51.100.7")).toBe("198.51.100.7");
+		expect(clientIpRateLimitKey("::ffff:c633:6407")).toBe("198.51.100.7");
+		expect(clientIpRateLimitKey("198.51.100.8")).not.toBe(
+			clientIpRateLimitKey("198.51.100.7"),
+		);
+	});
+
+	it.each([
+		null,
+		undefined,
+		"",
+		"unknown",
+		"198.51.100.7, 10.0.0.1",
+		"2001:db8::/64",
+	])("rejects %j", (input) => {
+		expect(clientIpRateLimitKey(input)).toBeNull();
 	});
 });
 
