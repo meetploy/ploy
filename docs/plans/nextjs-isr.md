@@ -475,6 +475,18 @@ kubectl exec ploy-broker-0 -- node -e 'const{Redis}=require("ioredis");const r=n
 - `used_memory` above 70% of `maxmemory` and ISR a small share: the pressure is elsewhere (streams, other TTL keys); ISR has already stopped writing entries and will not add to it. Treat it as a Redis incident.
 - ISR a large share: turn the cache off (below) and, if memory must come back now, purge it. Lowering `NEXTJS_CACHE_GLOBAL_CEILING_BYTES` also works but is an env change, so it restarts the broker.
 
+### Many small projects holding the ceiling
+
+Every project that holds an entry counts as one full fair share, whatever it holds ("Known limits of the fair share" in M0 finding d). Near the ceiling, many projects that each keep one small entry can refuse the large projects' new keys for as long as those entries live (1 h minimum TTL), at one write per project per hour. In review round 5, 20 projects with one 100 B entry each (about 1.6 KB charged) let 0 of 400 refills of the big projects store over 45 s. It only happens within the last 1.28 MiB below the 256 MiB ceiling, and refused writes fail open, so pages still render, uncached. A project whose entries expired keeps counting until its next write or the sweep purges them, so it can take up to 5 min to clear after the small entries expire.
+
+Signs, together:
+
+- `ploy_nextjs_cache_projects` jumps while `ploy_nextjs_cache_bytes` stays near the ceiling (both refreshed by the sweep, every 5 min).
+- `sum by (op) (rate(ploy_nextjs_cache_operations_total{outcome="rejected"}[5m]))` rises for `set` (the metric has no reason label).
+- `nextjs_cache_rejected` logs with `jsonPayload.reason="ceiling"` come from the big projects.
+
+It needs no action for safety: the big projects render uncached until the small entries expire and are purged. A purge ("Purging the ISR keys" below) clears it at once, for every project.
+
 ### Emergency off switch
 
 The switch is the `disabled` key of the ConfigMap `ploy-broker-nextjs-cache`, mounted into the broker at `/etc/ploy/nextjs-cache`. Flipping it does **not** restart the broker. Turn the cache off for every project at once:
