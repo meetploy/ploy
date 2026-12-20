@@ -533,15 +533,25 @@ describe("nextjs-cache routes", () => {
 	it("lets a newcomer claim its fair share near the ceiling while over-share projects keep writing", async () => {
 		const mib = 1024 * 1024;
 		const ceiling = 15 * mib;
-		const limits = testLimits({ globalCeilingBytes: ceiling });
-		const store = createNextjsCacheStore(redis, limits);
+		// A trim cap this low frees a sixth of one large entry per attempt, so
+		// the newcomer only gets in if what its refused attempts freed stays
+		// free: over-share projects must be refused near the ceiling.
+		const limits = testLimits({ globalCeilingBytes: ceiling, trimLimit: 32 });
 		const big = ["project-1", "project-2", "project-3", "project-4"].map(
 			(projectId) => scopeOf(projectId, DEPLOYMENT_A),
 		);
 		const newcomer = scopeOf("project-5", DEPLOYMENT_A);
 		const small = "s".repeat(800);
 		const large = "L".repeat(200_000);
+		const victim = await charges(big[0], small.length);
 		const { entry, deployment } = await charges(newcomer, large.length);
+		expect(limits.trimLimit * victim.entry).toBeLessThan(entry / 4);
+		// Each refused try frees trimLimit entries that over-share projects
+		// cannot take back, so this many tries free one large entry.
+		const retryBudget = Math.ceil(
+			(entry + deployment) / (limits.trimLimit * victim.entry),
+		);
+		const store = createNextjsCacheStore(redis, limits);
 		const globalBytes = async () => Number(await redis.get(GLOBAL_BYTES_KEY));
 		let written = 0;
 		const writeSmall = async (scope: NextjsCacheScope) => {
@@ -567,35 +577,40 @@ describe("nextjs-cache routes", () => {
 		}
 
 		// The newcomer writes as many large entries as its fair share holds,
-		// one attempt each, while the four keep writing between its attempts.
+		// each retried up to the budget, while the four keep writing between
+		// its tries.
 		const attempts = Math.floor((fair - deployment) / entry);
 		const competitors = { refused: 0, storedOverShare: 0 };
 		let stored = 0;
 		for (let attempt = 0; attempt < attempts; attempt++) {
-			const result = await store.set(
-				newcomer,
-				"cache",
-				`/large/${attempt}`,
-				large,
-				60,
-			);
-			expect(await globalBytes()).toBeLessThanOrEqual(ceiling);
-			if (result.stored) {
-				stored++;
-			}
-			for (let round = 0; round < 50; round++) {
-				for (const scope of big) {
-					const before = await projectBytes(scope.projectId);
-					const competing = await writeSmall(scope);
-					if (competing.stored) {
-						if (before > fair) {
-							competitors.storedOverShare++;
+			for (let tries = 1; tries <= retryBudget; tries++) {
+				const result = await store.set(
+					newcomer,
+					"cache",
+					`/large/${attempt}`,
+					large,
+					60,
+				);
+				expect(await globalBytes()).toBeLessThanOrEqual(ceiling);
+				for (let round = 0; round < 50; round++) {
+					for (const scope of big) {
+						const before = await projectBytes(scope.projectId);
+						const competing = await writeSmall(scope);
+						if (competing.stored) {
+							if (before > fair) {
+								competitors.storedOverShare++;
+							}
+						} else {
+							competitors.refused++;
+							expect(competing.reason).toBe("ceiling");
 						}
-					} else {
-						competitors.refused++;
-						expect(competing.reason).toBe("ceiling");
 					}
 				}
+				if (result.stored) {
+					stored++;
+					break;
+				}
+				expect(result.reason).toBe("ceiling");
 			}
 		}
 
@@ -604,7 +619,113 @@ describe("nextjs-cache routes", () => {
 		expect(await projectBytes(newcomer.projectId)).toBeLessThanOrEqual(fair);
 		expect(competitors.storedOverShare).toBe(0);
 		expect(competitors.refused).toBeGreaterThan(0);
-	}, 120_000);
+	}, 300_000);
+
+	it.each([
+		{ competitorValue: 800, newcomerValue: 1_000_000, attempts: 60 },
+		{ competitorValue: 100, newcomerValue: 1024 * 1024, attempts: 10 },
+	])(
+		"stores a project that holds nothing within its retry budget against over-share projects at the ceiling ($competitorValue B against $newcomerValue B)",
+		async ({ competitorValue, newcomerValue, attempts }) => {
+			const ceiling = 30 * 1024 * 1024;
+			const limits = testLimits({ globalCeilingBytes: ceiling });
+			const big = ["project-1", "project-2", "project-3", "project-4"].map(
+				(projectId) => scopeOf(projectId, DEPLOYMENT_A),
+			);
+			const newcomer = scopeOf("project-5", DEPLOYMENT_A);
+			const small = "s".repeat(competitorValue);
+			const large = "L".repeat(newcomerValue);
+			const victim = await charges(big[0], small.length);
+			const claim = await charges(newcomer, large.length);
+			// Each refused try frees trimLimit entries that over-share projects
+			// cannot take back, so this many tries free the newcomer's write.
+			const retryBudget = Math.ceil(
+				(claim.entry + claim.deployment) / (limits.trimLimit * victim.entry),
+			);
+			const fair = Math.floor(ceiling / 5);
+			const store = createNextjsCacheStore(redis, limits);
+			let written = 0;
+			let newcomerWaiting = false;
+			const overShare: number[] = [];
+			const compete = async (count: number): Promise<number> => {
+				const results = await Promise.all(
+					Array.from({ length: count }, (_, index) =>
+						store.set(
+							big[index % big.length],
+							"cache",
+							`/small/${written++}`,
+							small,
+							60,
+						),
+					),
+				);
+				expect(Number(await redis.get(GLOBAL_BYTES_KEY))).toBeLessThanOrEqual(
+					ceiling,
+				);
+				let stored = 0;
+				for (const result of results) {
+					if (!result.stored) {
+						expect(result.reason).toBe("ceiling");
+						continue;
+					}
+					stored++;
+					if (newcomerWaiting && result.projectBytes > fair) {
+						overShare.push(result.projectBytes);
+					}
+				}
+				return stored;
+			};
+			// Without the newcomer the four share the ceiling and fill it.
+			const fill = async () => {
+				let stored: number;
+				do {
+					stored = await compete(400);
+				} while (stored > 0);
+			};
+
+			await fill();
+			for (const scope of big) {
+				expect(await projectBytes(scope.projectId)).toBeGreaterThan(fair);
+			}
+			// Every attempt starts from nothing: the newcomer's previous entry is
+			// deleted, the sweep forgets it, and the four refill the ceiling.
+			const triesTaken: number[] = [];
+			let registeredWhileRefused = 0;
+			for (let attempt = 0; attempt < attempts; attempt++) {
+				await fill();
+				expect(await redis.sismember(PROJECTS_KEY, newcomer.projectId)).toBe(0);
+				newcomerWaiting = true;
+				for (let tries = 1; tries <= retryBudget; tries++) {
+					const result = await store.set(
+						newcomer,
+						"cache",
+						"/large",
+						large,
+						60,
+					);
+					if (result.stored) {
+						triesTaken.push(tries);
+						break;
+					}
+					expect(result.reason).toBe("ceiling");
+					registeredWhileRefused += await redis.sismember(
+						PROJECTS_KEY,
+						newcomer.projectId,
+					);
+					await compete(400);
+				}
+				newcomerWaiting = false;
+				await store.delete(newcomer, "cache", "/large");
+				await sweepNextjsCache(redis, limits, new Map());
+			}
+
+			expect(triesTaken.length / attempts).toBeGreaterThanOrEqual(0.9);
+			expect(overShare).toEqual([]);
+			expect(registeredWhileRefused).toBeGreaterThan(0);
+			expect(Math.max(...triesTaken)).toBeLessThanOrEqual(retryBudget);
+		},
+		600_000,
+	);
 
 	it("blocks entry writes while the global counter is missing until a sweep recomputes it", async () => {
 		const { call, limits } = createApp({ now: () => 3000 });
