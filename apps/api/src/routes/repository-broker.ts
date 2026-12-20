@@ -9,9 +9,11 @@ import {
 	bindingInput,
 	brokerId,
 	leaseInput,
+	refsInput,
 	repositoryIdentity,
 	repositoryPermissions,
 } from "@/services/repository-broker-policy.js";
+import { listRepositoryRefs } from "@/services/repository-broker-refs.js";
 import {
 	approveRepositoryConsent,
 	authenticateBroker,
@@ -138,6 +140,30 @@ const ok = {
 				z.object({
 					pullRequest: z.object({ number: z.number(), url: z.string().url() }),
 					revocation: revocationResponse,
+				}),
+				z.object({
+					repositoryId: brokerId,
+					kind: z.enum(["branches", "pulls", "commit"]),
+					page: z.number(),
+					nextPage: z.number().nullable(),
+					defaultBranch: z.string().nullable(),
+					refs: z
+						.array(z.object({ name: z.string(), sha: z.string() }))
+						.optional(),
+					pulls: z
+						.array(
+							z.object({
+								number: z.number(),
+								title: z.string(),
+								headRef: z.string(),
+								headSha: z.string(),
+								baseRef: z.string(),
+								draft: z.boolean(),
+								crossRepository: z.boolean(),
+							}),
+						)
+						.optional(),
+					commit: z.object({ sha: z.string() }).nullable().optional(),
 				}),
 			]),
 		},
@@ -349,6 +375,19 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 			c.json(
 				(await authorizeRepository(await service(c), c.req.valid("json")))
 					.selection,
+				200,
+			),
+	);
+	publicRoutes.openapi(
+		createRoute({
+			method: "post",
+			path: "/{brokerId}/grants/refs",
+			request: { params, body: jsonBody(refsInput) },
+			responses: { 200: ok, ...errors },
+		}),
+		async (c) =>
+			c.json(
+				await listRepositoryRefs(await service(c), c.req.valid("json")),
 				200,
 			),
 	);
