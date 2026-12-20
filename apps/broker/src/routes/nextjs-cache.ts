@@ -241,6 +241,7 @@ export function createNextjsCacheStore(
 				limits.deploymentOverheadBytes,
 				limits.purgeLimit,
 				limits.evictLimit,
+				limits.trimLimit,
 			);
 			return parseWriteResult(raw);
 		},
@@ -326,6 +327,7 @@ export function createNextjsCacheStore(
 				limits.evictLimit,
 				now,
 				limits.tagTtlMs,
+				limits.trimLimit,
 				...tagArgs,
 			);
 			const { outcome, reason, bytes, projectBytes } = parseOutcome(raw);

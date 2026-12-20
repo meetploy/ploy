@@ -529,6 +529,82 @@ describe("nextjs-cache routes", () => {
 		}
 	});
 
+	it("lets a newcomer claim its fair share near the ceiling while over-share projects keep writing", async () => {
+		const mib = 1024 * 1024;
+		const ceiling = 15 * mib;
+		const limits = testLimits({ globalCeilingBytes: ceiling });
+		const store = createNextjsCacheStore(redis, limits);
+		const big = ["project-1", "project-2", "project-3", "project-4"].map(
+			(projectId) => scopeOf(projectId, DEPLOYMENT_A),
+		);
+		const newcomer = scopeOf("project-5", DEPLOYMENT_A);
+		const small = "s".repeat(800);
+		const large = "L".repeat(200_000);
+		const { entry, deployment } = await charges(newcomer, large.length);
+		const globalBytes = async () => Number(await redis.get(GLOBAL_BYTES_KEY));
+		let written = 0;
+		const writeSmall = async (scope: NextjsCacheScope) => {
+			const result = await store.set(
+				scope,
+				"cache",
+				`/small/${written++}`,
+				small,
+				60,
+			);
+			expect(await globalBytes()).toBeLessThanOrEqual(ceiling);
+			return result;
+		};
+
+		// The four fill the cache round-robin until the ceiling refuses each.
+		for (let refused = 0, turn = 0; refused < big.length; turn++) {
+			const result = await writeSmall(big[turn % big.length]);
+			refused = result.stored ? 0 : refused + 1;
+		}
+		const fair = Math.floor(ceiling / 5);
+		for (const scope of big) {
+			expect(await projectBytes(scope.projectId)).toBeGreaterThan(fair);
+		}
+
+		// The newcomer writes as many large entries as its fair share holds,
+		// one attempt each, while the four keep writing between its attempts.
+		const attempts = Math.floor((fair - deployment) / entry);
+		const competitors = { refused: 0, storedOverShare: 0 };
+		let stored = 0;
+		for (let attempt = 0; attempt < attempts; attempt++) {
+			const result = await store.set(
+				newcomer,
+				"cache",
+				`/large/${attempt}`,
+				large,
+				60,
+			);
+			expect(await globalBytes()).toBeLessThanOrEqual(ceiling);
+			if (result.stored) {
+				stored++;
+			}
+			for (let round = 0; round < 50; round++) {
+				for (const scope of big) {
+					const before = await projectBytes(scope.projectId);
+					const competing = await writeSmall(scope);
+					if (competing.stored) {
+						if (before > fair) {
+							competitors.storedOverShare++;
+						}
+					} else {
+						competitors.refused++;
+						expect(competing.reason).toBe("ceiling");
+					}
+				}
+			}
+		}
+
+		expect(attempts).toBeGreaterThanOrEqual(10);
+		expect(stored / attempts).toBeGreaterThanOrEqual(0.9);
+		expect(await projectBytes(newcomer.projectId)).toBeLessThanOrEqual(fair);
+		expect(competitors.storedOverShare).toBe(0);
+		expect(competitors.refused).toBeGreaterThan(0);
+	}, 120_000);
+
 	it("blocks entry writes while the global counter is missing until a sweep recomputes it", async () => {
 		const { call, limits } = createApp({ now: () => 3000 });
 		await call(scopeA, "set", { key: "/a", value: "x".repeat(100) });
