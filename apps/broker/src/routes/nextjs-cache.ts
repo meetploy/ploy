@@ -242,6 +242,8 @@ export function createNextjsCacheStore(
 				limits.purgeLimit,
 				limits.evictLimit,
 				limits.trimLimit,
+				limits.pendingTtlMs,
+				limits.maxPendingProjects,
 			);
 			return parseWriteResult(raw);
 		},
