@@ -1,4 +1,5 @@
 import { getGitHubAppInstallationCredential } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 export async function issueSelectedRepositoryCredential(
 	installationId: number,
@@ -6,7 +7,8 @@ export async function issueSelectedRepositoryCredential(
 	operation: "read" | "push" | "pr" | "refs",
 	mintDeadline?: number,
 ) {
-	// "refs" lists branch heads and open pull requests: read-only, no contents.
+	// "refs" lists branch heads and open pull requests: read-only. GitHub needs
+	// contents:read for the branch list; nothing here writes.
 	const permissions: Record<string, "read" | "write"> =
 		operation === "pr"
 			? { contents: "read", metadata: "read", pull_requests: "write" }
@@ -49,6 +51,16 @@ export async function issueSelectedRepositoryCredential(
 		expiresAt <= Date.now() ||
 		expiresAt > Date.now() + 3_900_000
 	) {
+		// The token was minted: give it back before refusing it, never just drop it.
+		const revoked = await revokeSelectedRepositoryCredential(
+			credential.token,
+		).catch(() => false);
+		if (!revoked) {
+			logger.error(
+				"Could not revoke a GitHub credential refused for its expiry",
+				{ installationId, repositoryId, operation },
+			);
+		}
 		throw new Error("Invalid GitHub credential expiry");
 	}
 	return { token: credential.token, credentialExpiresAt: expiresAt };

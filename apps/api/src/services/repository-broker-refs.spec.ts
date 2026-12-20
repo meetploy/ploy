@@ -5,6 +5,7 @@ import { refsInput } from "./repository-broker-policy.js";
 import {
 	listRepositoryRefs,
 	REFS_RATE_LIMIT_PER_MINUTE,
+	refsRevokeFailureCount,
 	repositoryRefsRateLimit,
 } from "./repository-broker-refs.js";
 
@@ -13,8 +14,12 @@ const f = vi.hoisted(() => ({
 	selected: vi.fn(),
 	mint: vi.fn(),
 	revoke: vi.fn(),
+	logError: vi.fn(),
 	counters: new Map<string, number>(),
 	redisDown: false,
+}));
+vi.mock("@meetploy/logger", () => ({
+	logger: { error: f.logError, warn: vi.fn(), info: vi.fn() },
 }));
 vi.mock("./repository-broker.js", () => ({
 	authorizeRepository: f.authorize,
@@ -251,6 +256,53 @@ describe("repository ref lookup", () => {
 		]) {
 			expect(refsInput.safeParse(bad).success).toBe(false);
 		}
+	});
+
+	it("revokes the credential when GitHub throws or times out mid-lookup", async () => {
+		for (const failure of [
+			new TypeError("fetch failed"),
+			new DOMException(
+				"The operation was aborted due to timeout",
+				"TimeoutError",
+			),
+		]) {
+			f.revoke.mockClear();
+			let calls = 0;
+			const fetch = vi.fn(async () => {
+				calls++;
+				if (calls === 1) {
+					return meta();
+				}
+				throw failure;
+			}) as unknown as typeof globalThis.fetch;
+			await expect(
+				listRepositoryRefs(broker, input, { rateLimit: async () => {}, fetch }),
+			).rejects.toMatchObject({ status: 502 });
+			expect(f.revoke).toHaveBeenCalledWith("ghs_refs_token");
+		}
+	});
+
+	it("counts and logs a credential GitHub did not revoke, never the token", async () => {
+		f.logError.mockClear();
+		const before = refsRevokeFailureCount();
+		for (const revoke of [
+			() => f.revoke.mockResolvedValue(false),
+			() => f.revoke.mockRejectedValue(new Error("network down")),
+		]) {
+			revoke();
+			const gh = github({ "": meta, "/branches": () => json([]) });
+			await listRepositoryRefs(broker, input, {
+				rateLimit: async () => {},
+				fetch: gh.fetch,
+			});
+		}
+		expect(refsRevokeFailureCount()).toBe(before + 2);
+		expect(f.logError).toHaveBeenCalledTimes(2);
+		expect(JSON.stringify(f.logError.mock.calls)).not.toContain("ghs_");
+		expect(f.logError.mock.calls[0][1]).toMatchObject({
+			brokerId: "broker",
+			repositoryId: "github_99",
+		});
 	});
 
 	it("requires read permission on the grant", async () => {

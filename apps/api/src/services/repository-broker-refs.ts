@@ -1,6 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 
 import { redisClient } from "@meetploy/cache";
+import { logger } from "@meetploy/logger";
 import {
 	issueSelectedRepositoryCredential,
 	revokeSelectedRepositoryCredential,
@@ -267,8 +268,33 @@ export async function listRepositoryRefs(
 					message: "GitHub did not return the repository refs",
 				});
 	} finally {
-		await revokeSelectedRepositoryCredential(credential.token).catch(
-			() => false,
-		);
+		await revokeRefsCredential(credential.token, b.id, input.repositoryId);
 	}
+}
+
+let refsRevokeFailures = 0;
+/** Ref-lookup credentials GitHub did not confirm as revoked since this process started. */
+export function refsRevokeFailureCount(): number {
+	return refsRevokeFailures;
+}
+/**
+ * Revokes the lookup's credential. A failure is counted and logged (never with the
+ * token): the credential then stays valid until GitHub expires it, within an hour.
+ */
+async function revokeRefsCredential(
+	token: string,
+	brokerId: string,
+	repositoryId: string,
+): Promise<void> {
+	const revoked = await revokeSelectedRepositoryCredential(token).catch(
+		() => false,
+	);
+	if (revoked) {
+		return;
+	}
+	refsRevokeFailures++;
+	logger.error(
+		"Repository ref lookup credential was not revoked; it expires within an hour",
+		{ brokerId, repositoryId, failures: refsRevokeFailures },
+	);
 }
