@@ -7,10 +7,10 @@
 // from the body, and every Redis key is derived from it.
 //
 // The cache is an optimization, so every failure here fails open: a broken
-// Redis, a timeout or a rejected write answers a JSON miss or rejection with a
-// non-5xx status and the page renders normally.
+// Redis, a timeout, an open circuit breaker or a rejected write answers a
+// JSON miss or rejection with a non-5xx status and the page renders normally.
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { Redis } from "ioredis";
 
@@ -24,19 +24,29 @@ import {
 import { logger } from "@meetploy/logger";
 
 import {
+	NextjsCacheCircuitBreaker,
+	type CircuitVerdict,
+	type NextjsCacheMemoryGuard,
+} from "./nextjs-cache-guards.js";
+import {
 	DELETE_ENTRY_SCRIPT,
 	GLOBAL_BYTES_KEY,
+	GLOBAL_STALE_KEY,
 	LOCK_SCRIPT,
+	MARK_GLOBAL_STALE_SCRIPT,
+	MARK_PROJECT_STALE_SCRIPT,
 	PROJECTS_KEY,
 	REVALIDATE_TAGS_SCRIPT,
 	SET_ENTRY_SCRIPT,
 	UNLOCK_SCRIPT,
-	entryKey,
+	entryMember,
 	entryTtlMs,
 	lockKey,
 	lockWindowKey,
-	projectAccountingKeys,
-	tagKey,
+	memberKey,
+	nextjsCacheConfigError,
+	staleKey,
+	tagMember,
 	type NextjsCacheLimits,
 	runNextjsCacheScript,
 } from "./nextjs-cache-scripts.js";
@@ -57,7 +67,7 @@ export interface NextjsCacheScope {
 }
 
 /** The Redis commands the cache uses; a test can pass a stub. */
-export type NextjsCacheRedis = Pick<Redis, "eval" | "evalsha" | "get" | "mget">;
+export type NextjsCacheRedis = Pick<Redis, "eval" | "evalsha" | "mget">;
 
 export type RejectionReason =
 	| "size"
@@ -65,11 +75,26 @@ export type RejectionReason =
 	| "ceiling"
 	| "tag_count"
 	| "tag_length"
-	| "locks";
+	| "locks"
+	| "memory";
 
 export type WriteResult =
 	| { stored: true; projectBytes: number }
 	| { stored: false; reason: RejectionReason; bytes: number };
+
+/**
+ * A tag write is never refused: when it cannot be stored, the project's
+ * staleBefore marker is raised instead, so every entry written before it
+ * reads as stale.
+ */
+export type TagWriteResult =
+	| { stored: true; projectBytes: number }
+	| {
+			stored: false;
+			degraded: "project-stale";
+			reason: RejectionReason;
+			bytes: number;
+	  };
 
 export interface TagRevalidation {
 	tag: string;
@@ -83,8 +108,15 @@ export interface TagRecord {
 	expire?: number;
 }
 
-function sha256(value: string): string {
-	return createHash("sha256").update(value).digest("hex");
+export interface EntryRead {
+	value: string | null;
+	/** Entries with `lastModified < staleBefore` are stale (0: no marker). */
+	staleBefore: number;
+}
+
+export interface TagsRead {
+	tags: Record<string, TagRecord | null>;
+	staleBefore: number;
 }
 
 function toNumber(value: unknown): number {
@@ -92,20 +124,25 @@ function toNumber(value: unknown): number {
 	return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function parseWriteResult(raw: unknown): WriteResult {
+function parseOutcome(raw: unknown) {
 	const [outcome, reason, bytes, , projectBytes] = Array.isArray(raw)
 		? (raw as unknown[])
 		: [];
-	if (outcome === "stored") {
-		return { stored: true, projectBytes: toNumber(projectBytes) };
-	}
 	return {
-		stored: false,
+		outcome,
 		reason: (typeof reason === "string" && reason
 			? reason
 			: "quota") as RejectionReason,
 		bytes: toNumber(bytes),
+		projectBytes: toNumber(projectBytes),
 	};
+}
+
+function parseWriteResult(raw: unknown): WriteResult {
+	const { outcome, reason, bytes, projectBytes } = parseOutcome(raw);
+	return outcome === "stored"
+		? { stored: true, projectBytes }
+		: { stored: false, reason, bytes };
 }
 
 function parseTagRecord(raw: string | null): TagRecord | null {
@@ -127,19 +164,50 @@ function parseTagRecord(raw: string | null): TagRecord | null {
 	return null;
 }
 
+function staleBefore(...markers: (string | null | undefined)[]): number {
+	return Math.max(0, ...markers.map((marker) => toNumber(marker ?? 0)));
+}
+
 export function createNextjsCacheStore(
 	redis: NextjsCacheRedis,
 	limits: NextjsCacheLimits,
 ) {
+	const markStale = async (
+		scope: NextjsCacheScope,
+		at: number,
+	): Promise<number> =>
+		toNumber(
+			await runNextjsCacheScript(
+				redis,
+				MARK_PROJECT_STALE_SCRIPT,
+				2,
+				GLOBAL_BYTES_KEY,
+				PROJECTS_KEY,
+				scope.projectId,
+				at,
+				limits.tagTtlMs,
+				limits.entryOverheadBytes,
+			),
+		);
+
 	return {
 		async get(
 			scope: NextjsCacheScope,
 			cacheType: string,
 			key: string,
-		): Promise<string | null> {
-			return await redis.get(
-				entryKey(scope.projectId, scope.deploymentId, cacheType, sha256(key)),
+		): Promise<EntryRead> {
+			const [value, projectStale, globalStale] = await redis.mget(
+				memberKey(
+					scope.projectId,
+					entryMember(scope.deploymentId, cacheType, key),
+				),
+				staleKey(scope.projectId),
+				GLOBAL_STALE_KEY,
 			);
+			return {
+				value: value ?? null,
+				staleBefore: staleBefore(projectStale, globalStale),
+			};
 		},
 
 		async set(
@@ -151,33 +219,28 @@ export function createNextjsCacheStore(
 		): Promise<WriteResult> {
 			const valueBytes = Buffer.byteLength(value);
 			if (valueBytes > limits.maxEntryBytes) {
-				return {
-					stored: false,
-					reason: "size",
-					bytes: valueBytes + limits.entryOverheadBytes,
-				};
+				return { stored: false, reason: "size", bytes: valueBytes };
 			}
-			const accounting = projectAccountingKeys(scope.projectId);
+			const member = entryMember(scope.deploymentId, cacheType, key);
 			const raw = await runNextjsCacheScript(
 				redis,
 				SET_ENTRY_SCRIPT,
-				7,
-				entryKey(scope.projectId, scope.deploymentId, cacheType, sha256(key)),
-				accounting.sizes,
-				accounting.entryIndex,
-				accounting.tagIndex,
-				accounting.bytes,
+				3,
 				GLOBAL_BYTES_KEY,
 				PROJECTS_KEY,
+				memberKey(scope.projectId, member),
+				scope.projectId,
+				scope.deploymentId,
+				member,
 				value,
 				entryTtlMs(revalidate, limits),
 				limits.maxEntryBytes,
 				limits.projectQuotaBytes,
 				limits.globalCeilingBytes,
 				limits.entryOverheadBytes,
+				limits.deploymentOverheadBytes,
 				limits.purgeLimit,
 				limits.evictLimit,
-				scope.projectId,
 			);
 			return parseWriteResult(raw);
 		},
@@ -187,49 +250,52 @@ export function createNextjsCacheStore(
 			cacheType: string,
 			key: string,
 		): Promise<void> {
-			const accounting = projectAccountingKeys(scope.projectId);
+			const member = entryMember(scope.deploymentId, cacheType, key);
 			await runNextjsCacheScript(
 				redis,
 				DELETE_ENTRY_SCRIPT,
-				5,
-				entryKey(scope.projectId, scope.deploymentId, cacheType, sha256(key)),
-				accounting.sizes,
-				accounting.entryIndex,
-				accounting.bytes,
+				3,
 				GLOBAL_BYTES_KEY,
+				PROJECTS_KEY,
+				memberKey(scope.projectId, member),
+				scope.projectId,
+				scope.deploymentId,
+				member,
 			);
 		},
 
-		async getTags(
-			scope: NextjsCacheScope,
-			tags: string[],
-		): Promise<Record<string, TagRecord | null>> {
+		async getTags(scope: NextjsCacheScope, tags: string[]): Promise<TagsRead> {
 			const unique = [...new Set(tags)];
-			if (unique.length === 0) {
-				return {};
-			}
 			const values = await redis.mget(
-				...unique.map((tag) => tagKey(scope.projectId, tag)),
+				...unique.map((tag) => memberKey(scope.projectId, tagMember(tag))),
+				staleKey(scope.projectId),
+				GLOBAL_STALE_KEY,
 			);
-			return Object.fromEntries(
-				unique.map((tag, index) => [
-					tag,
-					parseTagRecord(values[index] ?? null),
-				]),
-			);
+			return {
+				tags: Object.fromEntries(
+					unique.map((tag, index) => [
+						tag,
+						parseTagRecord(values[index] ?? null),
+					]),
+				),
+				staleBefore: staleBefore(
+					values[unique.length],
+					values[unique.length + 1],
+				),
+			};
 		},
 
 		async revalidateTags(
 			scope: NextjsCacheScope,
 			revalidations: TagRevalidation[],
 			now: number,
-		): Promise<WriteResult> {
+		): Promise<TagWriteResult> {
 			const byTag = new Map(revalidations.map((entry) => [entry.tag, entry]));
 			if (byTag.size === 0) {
 				return { stored: true, projectBytes: 0 };
 			}
-			const accounting = projectAccountingKeys(scope.projectId);
 			const tagArgs: string[] = [];
+			const keys: string[] = [];
 			for (const { tag, stale, expire } of byTag.values()) {
 				const record: TagRecord = { revalidatedAt: now };
 				if (stale !== undefined) {
@@ -238,32 +304,38 @@ export function createNextjsCacheStore(
 				if (expire !== undefined) {
 					record.expire = expire;
 				}
-				tagArgs.push(tag, JSON.stringify(record));
+				const member = tagMember(tag);
+				keys.push(memberKey(scope.projectId, member));
+				tagArgs.push(member, JSON.stringify(record));
 			}
 			const raw = await runNextjsCacheScript(
 				redis,
 				REVALIDATE_TAGS_SCRIPT,
-				6 + byTag.size,
-				accounting.sizes,
-				accounting.entryIndex,
-				accounting.tagIndex,
-				accounting.bytes,
+				2 + keys.length,
 				GLOBAL_BYTES_KEY,
 				PROJECTS_KEY,
-				...[...byTag.keys()].map((tag) => tagKey(scope.projectId, tag)),
+				...keys,
 				scope.projectId,
+				scope.deploymentId,
 				limits.tagTtlMs,
 				limits.projectQuotaBytes,
 				limits.globalCeilingBytes,
 				limits.entryOverheadBytes,
 				limits.maxTags,
-				limits.maxTagLength * 4,
 				limits.purgeLimit,
 				limits.evictLimit,
+				now,
+				limits.tagTtlMs,
 				...tagArgs,
 			);
-			return parseWriteResult(raw);
+			const { outcome, reason, bytes, projectBytes } = parseOutcome(raw);
+			return outcome === "stored"
+				? { stored: true, projectBytes }
+				: { stored: false, degraded: "project-stale", reason, bytes };
 		},
+
+		/** Raises the project's staleBefore marker to `at`; never refused. */
+		markStale,
 
 		async lock(
 			scope: NextjsCacheScope,
@@ -274,7 +346,7 @@ export function createNextjsCacheStore(
 				redis,
 				LOCK_SCRIPT,
 				2,
-				lockKey(scope.projectId, scope.deploymentId, sha256(url)),
+				lockKey(scope.projectId, scope.deploymentId, url),
 				lockWindowKey(scope.projectId),
 				limits.lockTtlMs,
 				limits.maxLocksPerWindow,
@@ -295,7 +367,7 @@ export function createNextjsCacheStore(
 				redis,
 				UNLOCK_SCRIPT,
 				1,
-				lockKey(scope.projectId, scope.deploymentId, sha256(url)),
+				lockKey(scope.projectId, scope.deploymentId, url),
 				token,
 			);
 			return Number(released) === 1;
@@ -304,6 +376,28 @@ export function createNextjsCacheStore(
 }
 
 export type NextjsCacheStore = ReturnType<typeof createNextjsCacheStore>;
+
+/**
+ * Raises the platform-wide staleBefore marker, so every entry of every
+ * project written before `at` reads as stale. The runtime off switch calls it
+ * when ISR is re-enabled (M4).
+ */
+export async function markNextjsCacheGloballyStale(
+	redis: Pick<Redis, "eval" | "evalsha">,
+	at: number,
+	limits: Pick<NextjsCacheLimits, "tagTtlMs">,
+): Promise<number> {
+	return toNumber(
+		await runNextjsCacheScript(
+			redis,
+			MARK_GLOBAL_STALE_SCRIPT,
+			1,
+			GLOBAL_STALE_KEY,
+			at,
+			limits.tagTtlMs,
+		),
+	);
+}
 
 export type ScopeAccess = "read" | "write";
 
@@ -465,6 +559,11 @@ function optionalTime(value: unknown, field: string): number | undefined {
 	return value;
 }
 
+/** Connects the cache's client; `pending` reports a connect in progress. */
+export type NextjsCacheConnector = (() => Promise<void>) & {
+	pending?: () => boolean;
+};
+
 export interface NextjsCacheRouteOptions {
 	store: NextjsCacheStore;
 	limits: NextjsCacheLimits;
@@ -474,7 +573,11 @@ export interface NextjsCacheRouteOptions {
 	) => Promise<boolean>;
 	now?: () => number;
 	/** Awaited before the store is used, e.g. {@link connectOnFirstUse}. */
-	connect?: () => Promise<void>;
+	connect?: NextjsCacheConnector;
+	/** Process-wide breaker; one per handler by default. */
+	breaker?: NextjsCacheCircuitBreaker;
+	/** Real-memory valve for writes; none means writes are never refused. */
+	memory?: NextjsCacheMemoryGuard;
 }
 
 function logRejection(
@@ -482,6 +585,7 @@ function logRejection(
 	operation: NextjsCacheOperation,
 	reason: RejectionReason,
 	bytes: number,
+	degraded?: "project-stale",
 ): void {
 	logger.warn("nextjs_cache_rejected", {
 		event: "nextjs_cache_rejected",
@@ -490,7 +594,63 @@ function logRejection(
 		operation,
 		reason,
 		bytes,
+		...(degraded ? { degraded } : {}),
 	});
+}
+
+/** The JSON a failed or skipped action answers: a miss, never data. */
+function failOpenBody(action: string, error: string) {
+	return {
+		success: false,
+		error,
+		...(action === "get" ? { value: null } : {}),
+		...(action === "tags/get" ? { tags: {} } : {}),
+		...(action === "set" || action === "tags/revalidate"
+			? { stored: false }
+			: {}),
+		...(action === "lock" ? { acquired: false } : {}),
+		...(action === "unlock" ? { released: false } : {}),
+	};
+}
+
+function parseRoute(c: Context) {
+	const action = extractRuntimeAction(new URL(c.req.url).pathname);
+	const operation = ACTION_OPERATIONS[action] as
+		| NextjsCacheOperation
+		| undefined;
+	const scope: NextjsCacheScope = {
+		organizationId: c.req.param("organizationId") ?? "",
+		projectId: c.req.param("projectId") ?? "",
+		deploymentId: c.req.param("deploymentId") ?? "",
+	};
+	const valid =
+		operation !== undefined &&
+		c.req.method === "POST" &&
+		SCOPE_ID_PATTERN.test(scope.organizationId) &&
+		SCOPE_ID_PATTERN.test(scope.projectId) &&
+		SCOPE_ID_PATTERN.test(scope.deploymentId) &&
+		c.req.param("resourceId") === scope.projectId &&
+		c.req.param("resourceName") === NEXTJS_CACHE_RESOURCE_NAME;
+	return valid ? { action, operation, scope } : undefined;
+}
+
+/**
+ * Handler used when the cache must not start (see
+ * {@link nextjsCacheConfigError}): every call answers a miss without Redis.
+ */
+export function createDisabledNextjsCacheHandler() {
+	return async (c: Context): Promise<Response> => {
+		const route = parseRoute(c);
+		if (!route) {
+			return c.json(
+				{ success: false, error: "Unsupported runtime operation" },
+				404,
+			);
+		}
+		await c.req.raw.body?.cancel().catch(() => undefined);
+		recordNextjsCacheOperation(route.operation, "error");
+		return c.json(failOpenBody(route.action, "disabled"));
+	};
 }
 
 /**
@@ -502,31 +662,18 @@ export function createNextjsCacheRuntimeHandler(
 ) {
 	const { store, limits, verifyScope } = options;
 	const now = options.now ?? Date.now;
+	const breaker = options.breaker ?? new NextjsCacheCircuitBreaker(limits);
 	const maxBodyBytes = limits.maxEntryBytes * 2 + 64 * 1024;
 
 	return async (c: Context): Promise<Response> => {
-		const action = extractRuntimeAction(new URL(c.req.url).pathname);
-		const operation = ACTION_OPERATIONS[action];
-		const scope: NextjsCacheScope = {
-			organizationId: c.req.param("organizationId") ?? "",
-			projectId: c.req.param("projectId") ?? "",
-			deploymentId: c.req.param("deploymentId") ?? "",
-		};
-		if (
-			!operation ||
-			c.req.method !== "POST" ||
-			!SCOPE_ID_PATTERN.test(scope.organizationId) ||
-			!SCOPE_ID_PATTERN.test(scope.projectId) ||
-			!SCOPE_ID_PATTERN.test(scope.deploymentId) ||
-			c.req.param("resourceId") !== scope.projectId ||
-			c.req.param("resourceName") !== NEXTJS_CACHE_RESOURCE_NAME
-		) {
+		const route = parseRoute(c);
+		if (!route) {
 			return c.json(
 				{ success: false, error: "Unsupported runtime operation" },
 				404,
 			);
 		}
-
+		const { action, operation, scope } = route;
 		const record = (outcome: NextjsCacheOutcome) =>
 			recordNextjsCacheOperation(operation, outcome);
 
@@ -543,6 +690,16 @@ export function createNextjsCacheRuntimeHandler(
 			return c.json({ success: false, error: "Invalid JSON body" }, 400);
 		}
 
+		// An open breaker answers at once, before the scope check and Redis.
+		const ticket = breaker.acquire();
+		if (ticket === "open") {
+			record("circuit_open");
+			return c.json(failOpenBody(action, "circuit_open"));
+		}
+		const call: {
+			phase: "scope" | "connect" | "redis";
+			verdict: CircuitVerdict;
+		} = { phase: "scope", verdict: undefined };
 		try {
 			return await withTimeout(
 				(async () => {
@@ -554,8 +711,27 @@ export function createNextjsCacheRuntimeHandler(
 							404,
 						);
 					}
+					// While another request waits for the first connect, answer
+					// without queueing behind it; a probe counts it as a failure.
+					if (options.connect?.pending?.()) {
+						if (ticket === "probe") {
+							call.verdict = "failure";
+						}
+						record("circuit_open");
+						return c.json(failOpenBody(action, "connecting"));
+					}
+					call.phase = "connect";
 					await options.connect?.();
-					return await runAction(c, action, operation, scope, body.body);
+					call.phase = "redis";
+					const response = await runAction(
+						c,
+						action,
+						operation,
+						scope,
+						body.body,
+					);
+					call.verdict = "success";
+					return response;
 				})(),
 				limits.operationTimeoutMs,
 			);
@@ -564,24 +740,34 @@ export function createNextjsCacheRuntimeHandler(
 				record("error");
 				return c.json({ success: false, error: error.message }, 400);
 			}
+			if (call.phase === "connect" && error instanceof OperationTimeoutError) {
+				// A connect that outlives the operation timeout opens the breaker
+				// at once instead of making every request wait for it.
+				breaker.trip();
+			} else if (call.phase !== "scope") {
+				call.verdict = "failure";
+			}
 			record("error");
 			logger.warn("Next.js cache operation failed open", {
 				projectId: scope.projectId,
 				operation,
 				error: error instanceof Error ? error.message : String(error),
 			});
-			return c.json({
-				success: false,
-				error:
+			return c.json(
+				failOpenBody(
+					action,
 					error instanceof OperationTimeoutError ? "timeout" : "unavailable",
-				...(action === "get" ? { value: null } : {}),
-				...(action === "tags/get" ? { tags: {} } : {}),
-				...(action === "set" || action === "tags/revalidate"
-					? { stored: false }
-					: {}),
-				...(action === "lock" ? { acquired: false } : {}),
-				...(action === "unlock" ? { released: false } : {}),
-			});
+				),
+			);
+		} finally {
+			const previous = breaker.state;
+			breaker.settle(ticket, call.verdict);
+			if (previous !== "open" && breaker.state === "open") {
+				logger.warn("nextjs_cache_circuit_open", {
+					event: "nextjs_cache_circuit_open",
+					openMs: limits.circuitOpenMs,
+				});
+			}
 		}
 	};
 
@@ -595,15 +781,27 @@ export function createNextjsCacheRuntimeHandler(
 		const record = (outcome: NextjsCacheOutcome) =>
 			recordNextjsCacheOperation(operation, outcome);
 
+		const degrade = async (reason: RejectionReason, bytes: number) => {
+			await store.markStale(scope, now());
+			record("degraded");
+			logRejection(scope, operation, reason, bytes, "project-stale");
+			return c.json({
+				success: true,
+				stored: false,
+				degraded: "project-stale",
+				reason,
+			});
+		};
+
 		switch (action) {
 			case "get": {
-				const value = await store.get(
+				const result = await store.get(
 					scope,
 					requireCacheType(body),
 					requireString(body, "key", limits.maxKeyLength),
 				);
-				record(value === null ? "miss" : "hit");
-				return c.json({ success: true, value });
+				record(result.value === null ? "miss" : "hit");
+				return c.json({ success: true, ...result });
 			}
 			case "set": {
 				const cacheType = requireCacheType(body);
@@ -620,13 +818,13 @@ export function createNextjsCacheRuntimeHandler(
 				) {
 					throw new InvalidInputError("revalidate must be a number or false");
 				}
-				const result = await store.set(
-					scope,
-					cacheType,
-					key,
-					body.value,
-					revalidate,
-				);
+				const result: WriteResult = (await options.memory?.writesRefused())
+					? {
+							stored: false,
+							reason: "memory",
+							bytes: Buffer.byteLength(body.value),
+						}
+					: await store.set(scope, cacheType, key, body.value, revalidate);
 				if (!result.stored) {
 					record("rejected");
 					logRejection(scope, operation, result.reason, result.bytes);
@@ -664,7 +862,7 @@ export function createNextjsCacheRuntimeHandler(
 				}
 				const result = await store.getTags(scope, tags as string[]);
 				record("ok");
-				return c.json({ success: true, tags: result });
+				return c.json({ success: true, ...result });
 			}
 			case "tags/revalidate": {
 				const tags = body.tags;
@@ -676,6 +874,7 @@ export function createNextjsCacheRuntimeHandler(
 					throw new InvalidInputError("tags must be a non-empty list");
 				}
 				const revalidations: TagRevalidation[] = [];
+				let tooLong = 0;
 				for (const entry of tags as unknown[]) {
 					const tag =
 						typeof entry === "string"
@@ -687,13 +886,8 @@ export function createNextjsCacheRuntimeHandler(
 						throw new InvalidInputError("each tag must be a non-empty string");
 					}
 					if (tag.length > limits.maxTagLength) {
-						record("rejected");
-						logRejection(scope, operation, "tag_length", tag.length);
-						return c.json({
-							success: true,
-							stored: false,
-							reason: "tag_length",
-						});
+						tooLong = Math.max(tooLong, tag.length);
+						continue;
 					}
 					const fields =
 						typeof entry === "object" && entry
@@ -705,13 +899,26 @@ export function createNextjsCacheRuntimeHandler(
 						expire: optionalTime(fields.expire, "expire"),
 					});
 				}
+				if (tooLong > 0) {
+					return await degrade("tag_length", tooLong);
+				}
+				if (await options.memory?.writesRefused()) {
+					return await degrade("memory", 0);
+				}
 				const result = await store.revalidateTags(scope, revalidations, now());
 				if (!result.stored) {
-					record("rejected");
-					logRejection(scope, operation, result.reason, result.bytes);
+					record("degraded");
+					logRejection(
+						scope,
+						operation,
+						result.reason,
+						result.bytes,
+						result.degraded,
+					);
 					return c.json({
 						success: true,
 						stored: false,
+						degraded: result.degraded,
 						reason: result.reason,
 					});
 				}
@@ -755,17 +962,38 @@ export function createNextjsCacheRuntimeHandler(
 	}
 }
 
-/**
- * The ISR cache's own client on its logical database: it never queues
- * commands while disconnected and gives up on a slow command quickly, so a
- * Redis outage turns into fast misses instead of piling up requests. It stays
- * unconnected until {@link connectOnFirstUse} sees the first ISR request.
- */
-export function createNextjsCacheRedis(limits: NextjsCacheLimits): Redis {
-	const client = new Redis({
+export interface NextjsCacheConnection {
+	host: string;
+	port: number;
+	password?: string;
+}
+
+function connectionFromEnv(): NextjsCacheConnection {
+	return {
 		host: process.env.REDIS_HOST || "localhost",
 		port: Number(process.env.REDIS_PORT) || 6380,
 		password: process.env.REDIS_PASSWORD,
+	};
+}
+
+/**
+ * The ISR cache's own client on its logical database: it never queues
+ * commands while disconnected (`enableOfflineQueue: false`), gives up on a
+ * slow command quickly (`commandTimeout`) and retries a command at most once
+ * across a reconnect (`maxRetriesPerRequest: 1`), so a Redis outage turns
+ * into fast misses instead of piling up requests. It stays unconnected until
+ * {@link connectOnFirstUse} sees the first ISR request. Refuses DB 0.
+ */
+export function createNextjsCacheRedis(
+	limits: NextjsCacheLimits,
+	connection: NextjsCacheConnection = connectionFromEnv(),
+): Redis {
+	const configError = nextjsCacheConfigError(limits);
+	if (configError) {
+		throw new Error(configError);
+	}
+	const client = new Redis({
+		...connection,
 		db: limits.redisDb,
 		enableOfflineQueue: false,
 		maxRetriesPerRequest: 1,
@@ -786,15 +1014,18 @@ export function createNextjsCacheRedis(limits: NextjsCacheLimits): Redis {
  * connect, before any command, e.g. to recompute a global counter that a
  * fresh or flushed database lacks. Callers bound the wait with the operation
  * timeout; a failed connect is left to the client's retry strategy and the
- * commands that follow fail open.
+ * commands that follow fail open. `pending()` is true while that first
+ * connect runs, so other requests can answer at once instead of waiting.
  */
 export function connectOnFirstUse(
 	client: Pick<Redis, "status" | "connect">,
 	prepare?: () => Promise<unknown>,
-): () => Promise<void> {
+): NextjsCacheConnector {
 	let connecting: Promise<void> | undefined;
-	return () => {
+	let pending = false;
+	const connect = () => {
 		if (client.status === "wait") {
+			pending = true;
 			connecting = client
 				.connect()
 				.then(() => prepare?.())
@@ -803,8 +1034,12 @@ export function connectOnFirstUse(
 					logger.warn("Next.js cache Redis connect failed", {
 						error: error instanceof Error ? error.message : String(error),
 					});
+				})
+				.finally(() => {
+					pending = false;
 				});
 		}
 		return connecting ?? Promise.resolve();
 	};
+	return Object.assign(connect, { pending: () => pending });
 }

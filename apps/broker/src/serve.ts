@@ -20,22 +20,11 @@ import {
 import { logger } from "@meetploy/logger";
 
 import { startCronPolling } from "./cron-polling.js";
-import {
-	recomputeNextjsCacheGlobal,
-	startNextjsCacheSweeper,
-} from "./nextjs-cache-sweeper.js";
+import { createNextjsCacheService } from "./nextjs-cache-service.js";
 import { startQueuePolling } from "./queue-polling.js";
 import { cacheRoutes } from "./routes/cache.js";
 import { fsRoutes } from "./routes/fs.js";
-import { resolveNextjsCacheLimits } from "./routes/nextjs-cache-scripts.js";
-import {
-	connectOnFirstUse,
-	createNextjsCacheRedis,
-	createNextjsCacheRuntimeHandler,
-	createNextjsCacheStore,
-	createScopeVerifier,
-	NEXTJS_CACHE_RUNTIME_ROUTE,
-} from "./routes/nextjs-cache.js";
+import { NEXTJS_CACHE_RUNTIME_ROUTE } from "./routes/nextjs-cache.js";
 import { queueRoutes } from "./routes/queue.js";
 import { stateRoutes } from "./routes/state.js";
 import { timerRoutes } from "./routes/timer.js";
@@ -133,30 +122,37 @@ async function runtimeDeploymentExists(
 // Health check
 app.get("/", (c) => c.text("Broker Service OK"));
 
+// Projects (of an active organization) that are still active, from a batch of
+// ids. The ISR sweeper deletes the cache keys of every other project.
+async function activeProjectIds(projectIds: string[]): Promise<Set<string>> {
+	const active = new Set<string>();
+	for (let index = 0; index < projectIds.length; index += 500) {
+		const projects = await db.query.project.findMany({
+			where: {
+				id: { in: projectIds.slice(index, index + 500) },
+				status: ProjectStatus.ACTIVE,
+				organization: { status: OrganizationStatus.ACTIVE },
+			},
+			columns: { id: true },
+		});
+		for (const project of projects) {
+			active.add(project.id);
+		}
+	}
+	return active;
+}
+
 // The Next.js ISR cache runs on its own Redis client and answers failures with
 // a JSON miss, so it is registered ahead of the generic runtime route. The
 // client connects, and the sweeper starts, on the first ISR request.
-const nextjsCacheLimits = resolveNextjsCacheLimits();
-const nextjsCacheRedis = createNextjsCacheRedis(nextjsCacheLimits);
-app.post(
-	NEXTJS_CACHE_RUNTIME_ROUTE,
-	createNextjsCacheRuntimeHandler({
-		store: createNextjsCacheStore(nextjsCacheRedis, nextjsCacheLimits),
-		limits: nextjsCacheLimits,
-		connect: connectOnFirstUse(nextjsCacheRedis, () =>
-			recomputeNextjsCacheGlobal(nextjsCacheRedis),
-		),
-		verifyScope: createScopeVerifier(
-			async (scope) =>
-				(await findActiveRuntimeProject(
-					scope.organizationId,
-					scope.projectId,
-				)) !== undefined &&
-				(await runtimeDeploymentExists(scope.deploymentId, scope.projectId)),
-			nextjsCacheLimits.scopeMemoMs,
-		),
-	}),
-);
+const nextjsCache = createNextjsCacheService({
+	checkScope: async (scope) =>
+		(await findActiveRuntimeProject(scope.organizationId, scope.projectId)) !==
+			undefined &&
+		(await runtimeDeploymentExists(scope.deploymentId, scope.projectId)),
+	activeProjects: activeProjectIds,
+});
+app.post(NEXTJS_CACHE_RUNTIME_ROUTE, nextjsCache.handler);
 
 app.all(
 	"/runtime/:organizationId/:projectId/:deploymentId/:resourceType/:resourceId/:resourceName/*",
@@ -259,10 +255,7 @@ const cleanupWorkflowPolling = startWorkflowPolling();
 const cleanupQueuePolling = startQueuePolling();
 const cleanupCronPolling = startCronPolling();
 const cleanupTimerPolling = startTimerPolling();
-const cleanupNextjsCacheSweeper = startNextjsCacheSweeper(
-	nextjsCacheRedis,
-	nextjsCacheLimits,
-);
+const cleanupNextjsCacheSweeper = nextjsCache.startSweeper();
 
 const port = Number(process.env.PORT) || 4005;
 const hostname = process.env.HOST ?? "127.0.0.1";
@@ -289,7 +282,7 @@ async function gracefulShutdown(signal: string) {
 		cleanupTimerPolling(),
 		cleanupNextjsCacheSweeper(),
 	]);
-	nextjsCacheRedis.disconnect();
+	nextjsCache.redis?.disconnect();
 	await shutdownInstrumentation(sdk);
 
 	logger.info("Graceful shutdown complete");
