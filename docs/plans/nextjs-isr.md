@@ -477,7 +477,7 @@ kubectl exec ploy-broker-0 -- node -e 'const{Redis}=require("ioredis");const r=n
 
 ### Many small projects holding the ceiling
 
-Every project that holds an entry counts as one full fair share, whatever it holds ("Known limits of the fair share" in M0 finding d). Near the ceiling, many projects that each keep one small entry can refuse the large projects' new keys for as long as those entries live (1 h minimum TTL), at one write per project per hour. In review round 5, 20 projects with one 100 B entry each (about 1.6 KB charged) let 0 of 400 refills of the big projects store over 45 s. It only happens within the last 1.28 MiB below the 256 MiB ceiling, and refused writes fail open, so pages still render, uncached. A project whose entries expired keeps counting until its next write or the sweep purges them, so it can take up to 5 min to clear after the small entries expire.
+Every project that holds an entry counts as one full fair share, whatever it holds ("Known limits of the fair share" in M0 finding d). Near the ceiling, many projects that each keep one small entry can refuse the large projects' new keys for as long as those entries live (1 h minimum TTL), at one write per project per hour. In review round 5, 20 projects with one 100 B entry each (about 1.6 KB charged) let 0 of 400 refills of the big projects store over 45 s. It only happens within the last 1.28 MiB below the 256 MiB ceiling, and refused writes fail open, so pages still render, uncached. A project whose entries expired keeps counting until its next write purges up to 32 of them or the next sweep removes the rest, so after the small entries expire it can take until the next sweep to clear, at most 5 min after the previous sweep finished (sweep bound in M0 finding d).
 
 Signs, together:
 
@@ -485,7 +485,12 @@ Signs, together:
 - `sum by (op) (rate(ploy_nextjs_cache_operations_total{outcome="rejected"}[5m]))` rises for `set` (the metric has no reason label).
 - `nextjs_cache_rejected` logs with `jsonPayload.reason="ceiling"` come from the big projects.
 
-It needs no action for safety: the big projects render uncached until the small entries expire and are purged. A purge ("Purging the ISR keys" below) clears it at once, for every project.
+It needs no action for safety, and the gentlest step is to leave it alone: the big projects' refused writes fail open, so they render uncached until the small entries expire (1 h minimum TTL) and are purged as above. There is no per-project purge. Do not run the purge ("Purging the ISR keys" below) to clear this; it makes it worse before it gets better:
+
+- every project loses all its entries, tags and `staleBefore` markers, and every `isr` app renders uncached until it refills;
+- it also deletes the global counter `isr:global:bytes`, and without it every entry write of every project is refused as `ceiling` until the sweeper recomputes the counter at the end of its next sweep. Sweeps are skipped while the cache is off and turning it back on does not recompute the counter, so that is at most 5 min after you turn the cache back on, or after the previous sweep finished if one was still running.
+
+Use the purge only when ISR's share of memory must come back now ("Memory pressure on the shared Redis" above).
 
 ### Emergency off switch
 
@@ -518,7 +523,7 @@ kubectl exec ploy-broker-0 -- node dist/scripts/nextjs-cache-purge.js
 kubectl exec ploy-broker-0 -- node dist/scripts/nextjs-cache-purge.js --execute
 ```
 
-`--batch=<n>` and `--pause-ms=<n>` (default 10 ms between batches) tune the load. After a purge the global counter is gone, so with the cache re-enabled writes are refused as `ceiling` until the sweeper recomputes it (at most 5 min); reads just miss.
+`--batch=<n>` and `--pause-ms=<n>` (default 10 ms between batches) tune the load. After a purge the global counter is gone, so with the cache re-enabled every entry write is refused as `ceiling` until the sweeper recomputes it at the end of its next sweep (at most 5 min after re-enabling, since sweeps are skipped while the cache is off and re-enabling does not recompute it); reads just miss.
 
 ### Rollback
 
