@@ -6,6 +6,7 @@ import {
 	ISR_WINDOW_SECONDS,
 	isrEnvironment,
 	revalidatePrices,
+	revalidatePricesWithAction,
 	sleep,
 	startRedisProxy,
 	waitForPage,
@@ -214,7 +215,22 @@ describe("nextjs-isr isolation", () => {
 		await posted.body?.cancel();
 	}, 60_000);
 
-	test("with Redis stopped, pages still render 200 with x-ploy-cache: bypass", async () => {
+	test("a server action's revalidateTag makes /prices fresh", async () => {
+		const prices = await waitForPage(
+			`${base()}/prices`,
+			(page) => page.ploy === "hit",
+		);
+		expectCached(prices);
+		const action = await revalidatePricesWithAction(base());
+		expect(action.status).toBeLessThan(400);
+		await action.body?.cancel();
+		const fresh = await getPage(`${base()}/prices`);
+		expect(fresh.status).toBe(200);
+		expect(fresh.ploy).not.toBe("hit");
+		expect(fresh.nonce).not.toBe(prices.nonce);
+	}, 60_000);
+
+	test("with Redis stopped, pages render 200 and revalidations answer 503", async () => {
 		const path = `/time/outage-${run}`;
 		await warm(`${base()}${path}`);
 		await redis.stop();
@@ -229,8 +245,20 @@ describe("nextjs-isr isolation", () => {
 			expect(page.ploy, url).toBe("bypass");
 			expect(page.nonce, url).toBeDefined();
 		}
+
+		// A revalidation that cannot be applied is never reported as done:
+		// Next.js runs it after the route handler returned and OpenNext
+		// swallows the PloyIsrRevalidateError, so the platform answers a
+		// retryable 503 instead of the app's 200.
 		const revalidated = await revalidatePrices(base());
-		expect(revalidated.status).toBeLessThan(500);
-		await revalidated.body?.cancel();
+		expect(revalidated.status).toBe(503);
+		expect(revalidated.headers.get("retry-after")).toBe("1");
+		expect(revalidated.headers.get("x-ploy-cache")).toBe("bypass");
+		expect(await revalidated.text()).toContain("Cache revalidation failed");
+
+		const action = await revalidatePricesWithAction(base());
+		expect(action.status).toBe(503);
+		expect(action.headers.get("x-ploy-cache")).toBe("bypass");
+		await action.body?.cancel();
 	}, 60_000);
 });

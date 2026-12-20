@@ -4,6 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { NEXTJS_ISR_OVERRIDES_CODE } from "./nextjs-isr-overrides.js";
 
+interface TagWriteOutcome {
+	ok: boolean;
+	degraded?: string;
+	reason?: string;
+}
+
 interface Entry {
 	value: unknown;
 	lastModified: number;
@@ -11,6 +17,10 @@ interface Entry {
 
 interface Facade {
 	get: (key: string, cacheType?: string) => Promise<Entry | null>;
+	read?: (
+		key: string,
+		cacheType?: string,
+	) => Promise<{ entry: Entry | null; staleBefore: number } | null>;
 	set: (
 		key: string,
 		value: Entry,
@@ -20,6 +30,7 @@ interface Facade {
 	tags: {
 		get: (tags: string[]) => Promise<Record<string, unknown> | null>;
 		revalidate: (tags: unknown[]) => Promise<boolean>;
+		write?: (tags: unknown[]) => Promise<TagWriteOutcome>;
 	};
 	lock: (url: string) => Promise<boolean>;
 	unlock?: (url: string) => Promise<boolean>;
@@ -114,7 +125,7 @@ function load(options: {
 		get: vi.fn(options.seed ?? (async () => null)),
 	};
 	const create = runInNewContext(
-		`${NEXTJS_ISR_OVERRIDES_CODE.replace("export function createPloyIsrOverrides", "function createPloyIsrOverrides")}\ncreatePloyIsrOverrides;`,
+		`${NEXTJS_ISR_OVERRIDES_CODE.replace("export function createPloyIsrOverrides", "function createPloyIsrOverrides").replace("export class PloyIsrRevalidateError", "class PloyIsrRevalidateError")}\ncreatePloyIsrOverrides;`,
 		{
 			console: { warn },
 			Date,
@@ -206,6 +217,58 @@ describe("ISR incremental cache", () => {
 		expect(Date.now() - (stale?.lastModified ?? 0)).toBeGreaterThan(60_000);
 		expect(Date.now() - (stale?.lastModified ?? 0)).toBeLessThan(TAG_TTL_MS);
 		expect(await incrementalCache.get("/on-demand", "cache")).toBeNull();
+	});
+
+	it("never serves an entry written before staleBefore as a fresh hit", async () => {
+		const now = Date.now();
+		const entries: Record<string, Entry> = {
+			"/timed": {
+				value: { type: "app", html: "old", revalidate: 60 },
+				lastModified: now - 5_000,
+			},
+			"/on-demand": {
+				value: { type: "app", html: "old", revalidate: false },
+				lastModified: now - 5_000,
+			},
+			"/fresh": {
+				value: { type: "app", html: "new", revalidate: 60 },
+				lastModified: now - 500,
+			},
+			prices: {
+				value: { kind: "FETCH", revalidate: 60 },
+				lastModified: now - 5_000,
+			},
+		};
+		const read = vi.fn(async (key: string) => ({
+			entry: entries[key] ?? null,
+			staleBefore: now - 1_000,
+		}));
+		const { facade, reports } = createFacade({ read });
+		const { incrementalCache } = load({
+			facade,
+			seed: async () => ({
+				value: { type: "app", html: "seed", revalidate: false },
+				lastModified: now - 60_000,
+			}),
+		});
+
+		// A page with a time window is served stale, and so regenerated.
+		const stale = await incrementalCache.get("/timed", "cache");
+		expect(stale?.value).toEqual(entries["/timed"].value);
+		expect(Date.now() - (stale?.lastModified ?? 0)).toBeGreaterThan(60_000);
+		expect(reports).toContainEqual({
+			kind: "entry",
+			lastModified: entries["/timed"].lastModified,
+		});
+		// On-demand pages, data entries and older seeds render or refetch now.
+		expect(await incrementalCache.get("/on-demand", "cache")).toBeNull();
+		expect(await incrementalCache.get("prices", "fetch")).toBeNull();
+		expect(await incrementalCache.get("/seeded", "cache")).toBeNull();
+		// Entries written after the marker are untouched.
+		expect(await incrementalCache.get("/fresh", "cache")).toEqual(
+			entries["/fresh"],
+		);
+		expect(facade.get).not.toHaveBeenCalled();
 	});
 
 	it("fails open when the facade or the seed throws", async () => {
@@ -349,6 +412,79 @@ describe("ISR tag cache", () => {
 		expect(await tagCache.isStale(["expired"], now - 1_000)).toBe(false);
 	});
 
+	it.each<[string, Partial<Facade["tags"]> | undefined, string]>([
+		[
+			"the broker is unreachable",
+			{
+				write: vi.fn(async () => ({
+					ok: false,
+					reason: "broker unreachable or timed out",
+				})),
+			},
+			"broker unreachable or timed out",
+		],
+		[
+			"the circuit breaker is open",
+			{ write: vi.fn(async () => ({ ok: false, reason: "circuit_open" })) },
+			"circuit_open",
+		],
+		[
+			"the cache is switched off",
+			{ write: vi.fn(async () => ({ ok: false, reason: "disabled" })) },
+			"disabled",
+		],
+		[
+			"the facade throws",
+			{
+				write: vi.fn(async () => {
+					throw new Error("boom");
+				}),
+			},
+			"boom",
+		],
+		[
+			"an older facade answers false",
+			{ revalidate: vi.fn(async () => false) },
+			"not revalidated",
+		],
+		["there is no facade", undefined, "the cache is unavailable"],
+	])(
+		"writeTags throws PloyIsrRevalidateError when %s",
+		async (_name, tags, reason) => {
+			const base = createFacade().facade;
+			const facade = tags
+				? { ...base, tags: { ...base.tags, ...tags } }
+				: undefined;
+			const { tagCache } = load({ facade, store: memoStore() });
+			const error = await tagCache.writeTags(["prices"]).then(
+				() => undefined,
+				(thrown: unknown) => thrown as Error & { reason?: string },
+			);
+			expect(error?.name).toBe("PloyIsrRevalidateError");
+			expect(error?.reason).toBe(reason);
+			expect(error?.message).toContain(reason);
+		},
+	);
+
+	it("treats a degraded project-stale write as revalidated, and logs it", async () => {
+		const write = vi.fn(async () => ({
+			ok: true,
+			degraded: "project-stale",
+			reason: "tag_count",
+		}));
+		const base = createFacade().facade;
+		const { tagCache, warn } = load({
+			facade: { ...base, tags: { ...base.tags, write } },
+			store: memoStore(),
+		});
+		await expect(tagCache.writeTags(["prices"])).resolves.toBeUndefined();
+		expect(write).toHaveBeenCalledWith(["prices"]);
+		expect(base.tags.revalidate).not.toHaveBeenCalled();
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining("marked stale instead (tag_count)"),
+		);
+	});
+
 	it("treats unknown tags as revalidated so the page renders fresh", async () => {
 		const { facade, reports } = createFacade({
 			tags: {
@@ -373,7 +509,7 @@ describe("ISR tag cache", () => {
 			.mockResolvedValueOnce({
 				prices: { revalidatedAt: Date.now() + 60_000 },
 			});
-		const revalidate = vi.fn(async () => false);
+		const revalidate = vi.fn(async () => true);
 		const { facade } = createFacade({ tags: { get, revalidate } });
 		const { tagCache, warn } = load({ facade, store: memoStore() });
 		expect(await tagCache.hasBeenRevalidated(["prices"], Date.now())).toBe(
@@ -382,7 +518,7 @@ describe("ISR tag cache", () => {
 		const tags = [{ tag: "prices", expire: 0 }, "_N_T_/time"];
 		await expect(tagCache.writeTags(tags)).resolves.toBeUndefined();
 		expect(revalidate).toHaveBeenCalledWith(tags);
-		expect(warn).toHaveBeenCalled();
+		expect(warn).not.toHaveBeenCalled();
 		expect(await tagCache.hasBeenRevalidated(["prices"], Date.now())).toBe(
 			true,
 		);

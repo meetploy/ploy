@@ -14,7 +14,9 @@ export const NEXTJS_CACHE_FACADE_NAME = "__PLOY_NEXT_CACHE";
  * The cache is an optimization, so the facade fails open: every call has its
  * own timeout, and an error, a timeout or a non-JSON answer reads as a miss
  * (`get`), as unknown (`tags.get` → null), or as not done (writes → false).
- * Nothing it does throws.
+ * Nothing it does throws. The one failure that is not silent is a tag write
+ * that did not take effect: `settleNextjsCacheRevalidations` turns the
+ * request's response into a retryable 503.
  */
 export const NEXTJS_CACHE_RUNTIME_CODE = `
 const __PLOY_NEXT_CACHE_DEFAULT_TIMEOUTS = { read: 750, write: 1500, revalidate: 10000 };
@@ -92,10 +94,48 @@ export function initializeNextjsCache(cacheService, endpoint, selfService, optio
 		cacheService ? __ployNextCacheCall(cacheService, endpoint + action, payload, timeoutMs, onError) : Promise.resolve(null);
 	const stored = (result) => {
 		if (result && result.success === true && result.stored === false && result.reason) {
-			__ployNextCacheWarn("write not stored", result.reason);
+			__ployNextCacheWarn(result.degraded ? "write degraded to " + result.degraded : "write not stored", result.reason);
 			notify({ kind: "bypass", reason: result.reason });
 		}
 		return !!(result && result.success === true && result.stored === true);
+	};
+	const staleBefore = (result) =>
+		typeof result.staleBefore === "number" && Number.isFinite(result.staleBefore) ? result.staleBefore : 0;
+	const readTags = async (tagList) => {
+		if (!Array.isArray(tagList)) return null;
+		const result = await call("tags/get", { tags: tagList }, timeouts.read);
+		return result && result.success === true && result.tags && typeof result.tags === "object"
+			? { tags: result.tags, staleBefore: staleBefore(result) }
+			: null;
+	};
+	const writeTagsNow = async (tagList) => {
+		if (!Array.isArray(tagList) || tagList.length === 0) return { ok: false, reason: "no tags" };
+		if (!cacheService) return { ok: false, reason: "cache unavailable" };
+		const result = await call("tags/revalidate", { tags: tagList }, timeouts.write);
+		if (!result) return { ok: false, reason: "broker unreachable or timed out" };
+		if (result.success !== true) return { ok: false, reason: typeof result.error === "string" ? result.error : "rejected" };
+		if (stored(result)) return { ok: true };
+		if (result.degraded === "project-stale") return { ok: true, degraded: result.degraded, reason: result.reason };
+		return { ok: false, reason: typeof result.reason === "string" ? result.reason : "not stored" };
+	};
+	const writeTags = (tagList) => {
+		const outcome = writeTagsNow(tagList).catch((error) => ({
+			ok: false,
+			reason: error instanceof Error ? error.message : String(error),
+		}));
+		if (Array.isArray(tagList) && tagList.length > 0) notify({ kind: "tags", outcome });
+		return outcome;
+	};
+	const readEntry = async (key, cacheType) => {
+		const result = await call("get", { key, cacheType }, timeouts.read);
+		if (!result || result.success !== true) return null;
+		let entry = null;
+		if (typeof result.value === "string") {
+			try {
+				entry = JSON.parse(result.value);
+			} catch {}
+		}
+		return { entry, staleBefore: staleBefore(result) };
 	};
 
 	// Owner tokens of the regeneration locks this facade took, so it can
@@ -104,28 +144,32 @@ export function initializeNextjsCache(cacheService, endpoint, selfService, optio
 
 	const tags = Object.freeze({
 		async get(tagList) {
-			if (!Array.isArray(tagList)) return null;
-			if (tagList.length === 0) return {};
-			const result = await call("tags/get", { tags: tagList }, timeouts.read);
-			return result && result.success === true && result.tags && typeof result.tags === "object"
-				? result.tags
-				: null;
+			if (Array.isArray(tagList) && tagList.length === 0) return {};
+			const result = await readTags(tagList);
+			return result ? result.tags : null;
 		},
+		// Records plus the project's staleBefore marker (ms, 0 if none): any
+		// entry with lastModified < staleBefore is stale. Null on failure.
+		read: readTags,
+		// { ok, degraded?, reason? }: ok once the tags are revalidated,
+		// including when the broker could not store them and marked the whole
+		// project stale instead (degraded). The wrapper awaits every write of
+		// the request and answers 503 when one did not take effect.
+		write: writeTags,
 		async revalidate(tagList) {
-			if (!Array.isArray(tagList) || tagList.length === 0) return false;
-			return stored(await call("tags/revalidate", { tags: tagList }, timeouts.write));
+			return (await writeTags(tagList)).ok;
 		},
 	});
 
 	const facade = {
 		async get(key, cacheType = "cache") {
-			const result = await call("get", { key, cacheType }, timeouts.read);
-			if (!result || result.success !== true || typeof result.value !== "string") return null;
-			try {
-				return JSON.parse(result.value);
-			} catch {
-				return null;
-			}
+			const result = await readEntry(key, cacheType);
+			return result ? result.entry : null;
+		},
+		// { entry, staleBefore } even on a miss (entry null), so a build-time
+		// seed can be checked against the marker too. Null on failure.
+		async read(key, cacheType = "cache") {
+			return await readEntry(key, cacheType);
 		},
 		async set(key, value, setOptions = {}) {
 			let serialized;
@@ -211,14 +255,53 @@ export function initializeNextjsCache(cacheService, endpoint, selfService, optio
 
 // What the cache did for one request, as observed through the facade.
 export function createNextjsCacheObserver() {
-	const state = { bypass: false, lastModified: undefined };
+	const state = { bypass: false, lastModified: undefined, tagWrites: [] };
 	return {
 		state,
 		observe(event) {
 			if (event.kind === "error" || event.kind === "bypass") state.bypass = true;
 			else if (event.kind === "entry") state.lastModified = event.lastModified;
+			else if (event.kind === "tags" && event.outcome) state.tagWrites.push(event.outcome);
 		},
 	};
+}
+
+// Next.js runs revalidateTag/revalidatePath after the route handler or
+// server action has returned (in waitUntil), and OpenNext logs and swallows
+// a failed tag write, so the app never sees it. The wrapper therefore waits
+// for the request's tag writes (each bounded by the facade's write timeout)
+// and replaces the response with a retryable 503 when one did not take
+// effect, so a lost invalidation is never reported as a success.
+export function settleNextjsCacheRevalidations(response, observer) {
+	return __ployNextCacheSettle(response, observer);
+}
+
+async function __ployNextCacheSettle(response, observer) {
+	const writes = observer.state.tagWrites;
+	if (writes.length === 0) return response;
+	let failure;
+	try {
+		for (const outcome of await Promise.all(writes)) {
+			if (!outcome || outcome.ok !== true) {
+				failure = (outcome && outcome.reason) || "not revalidated";
+				break;
+			}
+		}
+	} catch (error) {
+		failure = error instanceof Error ? error.message : String(error);
+	}
+	if (failure === undefined) return response;
+	observer.state.bypass = true;
+	try {
+		console.error("[ploy] Next.js cache: revalidateTag/revalidatePath did not take effect (" + failure + "); answering 503 so the caller retries");
+	} catch {}
+	try {
+		if (response && response.body) response.body.cancel().catch(() => undefined);
+	} catch {}
+	return new Response("Cache revalidation failed (" + failure + "). Nothing was invalidated; retry the request.\\n", {
+		status: 503,
+		headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "retry-after": "1" },
+	});
 }
 
 // env.WORKER_SELF_REFERENCE for Pages Router res.revalidate, which OpenNext

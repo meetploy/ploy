@@ -140,13 +140,20 @@ export const NEXTJS_CACHE_OUTCOMES = [
 	"acquired",
 	"busy",
 	"error",
+	"degraded",
+	"circuit_open",
 	"disabled",
 ] as const;
 export type NextjsCacheOutcome = (typeof NEXTJS_CACHE_OUTCOMES)[number];
 
 let nextjsCacheActive = false;
 const nextjsCacheOperations = new Map<string, number>();
-const nextjsCacheUsage = { bytes: 0, projects: 0 };
+const nextjsCacheUsage = {
+	bytes: 0,
+	projects: 0,
+	redisUsedMemory: 0,
+	redisMaxMemory: 0,
+};
 
 /** Fail-open, like {@link recordPlatformOperation}: unknown labels are dropped. */
 export function recordNextjsCacheOperation(
@@ -199,6 +206,12 @@ function renderNextjsCacheMetrics(): string[] {
 		"# HELP ploy_nextjs_cache_projects Projects with Next.js ISR cache entries.",
 		"# TYPE ploy_nextjs_cache_projects gauge",
 		`ploy_nextjs_cache_projects ${nextjsCacheUsage.projects}`,
+		"# HELP ploy_nextjs_cache_redis_used_memory_bytes used_memory of the Redis holding the Next.js ISR cache.",
+		"# TYPE ploy_nextjs_cache_redis_used_memory_bytes gauge",
+		`ploy_nextjs_cache_redis_used_memory_bytes ${nextjsCacheUsage.redisUsedMemory}`,
+		"# HELP ploy_nextjs_cache_redis_maxmemory_bytes maxmemory of the Redis holding the Next.js ISR cache (0: unlimited).",
+		"# TYPE ploy_nextjs_cache_redis_maxmemory_bytes gauge",
+		`ploy_nextjs_cache_redis_maxmemory_bytes ${nextjsCacheUsage.redisMaxMemory}`,
 	);
 	return lines;
 }
@@ -305,4 +318,16 @@ export async function stopPlatformMetrics(): Promise<void> {
 		stopping = undefined;
 	});
 	return await stopping;
+}
+/** Last `INFO memory` sample of the ISR cache's Redis. */
+export function setNextjsCacheRedisMemory(
+	usedMemory: number,
+	maxMemory: number,
+): void {
+	if (!Number.isFinite(usedMemory) || !Number.isFinite(maxMemory)) {
+		return;
+	}
+	nextjsCacheActive = true;
+	nextjsCacheUsage.redisUsedMemory = usedMemory;
+	nextjsCacheUsage.redisMaxMemory = maxMemory;
 }

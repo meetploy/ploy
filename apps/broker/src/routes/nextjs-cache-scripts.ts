@@ -2,11 +2,18 @@
 //
 // The cache shares one Redis instance with broker streams and queues, so every
 // write is admitted by a Lua script that enforces, atomically: a maximum entry
-// size, a per-project byte quota (entries and tag records), a per-project tag
-// count, and a global ceiling for all ISR bytes. Entries, tag records and
+// size, a per-project byte quota (entries, tag records and the stale marker),
+// a per-project tag count, and a global ceiling for all ISR bytes shared
+// fairly between the projects that use it. Entries, tag records, markers and
 // locks always carry a TTL; the accounting keys never do, so `volatile-lru`
 // cannot evict the counters admission depends on. See
-// docs/plans/nextjs-isr.md, "M0 findings" d.
+// docs/plans/nextjs-isr.md, "M0 findings" d and the M1 review notes.
+//
+// Accounting follows real Redis memory: every write is charged the jemalloc
+// size class of each string it stores (value, key name, hash field and sorted
+// set member) plus a per-object constant for the robj, dict entries, expiry
+// entry and skiplist node, calibrated against Redis 7.2 by the measured test
+// in nextjs-cache.spec.ts.
 
 import { createHash } from "node:crypto";
 
@@ -46,7 +53,7 @@ export async function runNextjsCacheScript(
 }
 
 export interface NextjsCacheLimits {
-	/** Logical Redis database holding every ISR key. */
+	/** Logical Redis database holding every ISR key; never 0 (platform data). */
 	redisDb: number;
 	/** Per-command timeout of the ISR Redis client. */
 	commandTimeoutMs: number;
@@ -54,12 +61,17 @@ export interface NextjsCacheLimits {
 	operationTimeoutMs: number;
 	/** Largest stored value, in bytes. */
 	maxEntryBytes: number;
-	/** Bytes one project may hold: entries plus tag records. */
+	/** Bytes one project may hold: entries, tag records and its marker. */
 	projectQuotaBytes: number;
 	/** Bytes all projects together may hold. */
 	globalCeilingBytes: number;
-	/** Accounted per entry or tag record on top of its value. */
+	/**
+	 * Charged per entry or tag record on top of the size classes of its
+	 * strings: robj, main and expiry dict entries, hash and sorted-set entries.
+	 */
 	entryOverheadBytes: number;
+	/** Charged once per deployment with entries (its index and registry). */
+	deploymentOverheadBytes: number;
 	/** Tag records one project may hold. */
 	maxTags: number;
 	/** Longest tag, in characters (Next's own limit). */
@@ -76,11 +88,21 @@ export interface NextjsCacheLimits {
 	maxLocksPerWindow: number;
 	/** Expired index members a write purges. */
 	purgeLimit: number;
-	/** Own entries a write may evict to fit the project quota. */
+	/** Entries a write may evict, own and other projects' together. */
 	evictLimit: number;
 	/** How long a positive scope check serves read actions. */
 	scopeMemoMs: number;
 	sweepIntervalMs: number;
+	/** Idle time after which a superseded deployment's entries are dropped. */
+	deploymentIdleMs: number;
+	/** Consecutive Redis failures that open the circuit breaker. */
+	circuitFailureThreshold: number;
+	/** How long an open breaker answers without touching Redis. */
+	circuitOpenMs: number;
+	/** Minimum age of the cached `INFO memory` sample before a new one. */
+	memorySampleMs: number;
+	/** Writes are refused while used_memory exceeds this share of maxmemory. */
+	maxUsedMemoryRatio: number;
 }
 
 export const DEFAULT_NEXTJS_CACHE_LIMITS: NextjsCacheLimits = {
@@ -91,6 +113,7 @@ export const DEFAULT_NEXTJS_CACHE_LIMITS: NextjsCacheLimits = {
 	projectQuotaBytes: 64 * MIB,
 	globalCeilingBytes: 256 * MIB,
 	entryOverheadBytes: 256,
+	deploymentOverheadBytes: 1024,
 	maxTags: 10_000,
 	maxTagLength: 256,
 	maxTagsPerRequest: 512,
@@ -104,9 +127,16 @@ export const DEFAULT_NEXTJS_CACHE_LIMITS: NextjsCacheLimits = {
 	evictLimit: 32,
 	scopeMemoMs: 10_000,
 	sweepIntervalMs: 5 * 60 * 1000,
+	deploymentIdleMs: DAY_MS,
+	circuitFailureThreshold: 5,
+	circuitOpenMs: 30_000,
+	memorySampleMs: 10_000,
+	maxUsedMemoryRatio: 0.7,
 };
 
-const LIMIT_ENV: Record<keyof NextjsCacheLimits, string> = {
+type IntegerLimit = Exclude<keyof NextjsCacheLimits, "maxUsedMemoryRatio">;
+
+const LIMIT_ENV: Record<IntegerLimit, string> = {
 	redisDb: "NEXTJS_CACHE_REDIS_DB",
 	commandTimeoutMs: "NEXTJS_CACHE_COMMAND_TIMEOUT_MS",
 	operationTimeoutMs: "NEXTJS_CACHE_OPERATION_TIMEOUT_MS",
@@ -114,6 +144,7 @@ const LIMIT_ENV: Record<keyof NextjsCacheLimits, string> = {
 	projectQuotaBytes: "NEXTJS_CACHE_PROJECT_QUOTA_BYTES",
 	globalCeilingBytes: "NEXTJS_CACHE_GLOBAL_CEILING_BYTES",
 	entryOverheadBytes: "NEXTJS_CACHE_ENTRY_OVERHEAD_BYTES",
+	deploymentOverheadBytes: "NEXTJS_CACHE_DEPLOYMENT_OVERHEAD_BYTES",
 	maxTags: "NEXTJS_CACHE_MAX_TAGS",
 	maxTagLength: "NEXTJS_CACHE_MAX_TAG_LENGTH",
 	maxTagsPerRequest: "NEXTJS_CACHE_MAX_TAGS_PER_REQUEST",
@@ -127,17 +158,25 @@ const LIMIT_ENV: Record<keyof NextjsCacheLimits, string> = {
 	evictLimit: "NEXTJS_CACHE_EVICT_LIMIT",
 	scopeMemoMs: "NEXTJS_CACHE_SCOPE_MEMO_MS",
 	sweepIntervalMs: "NEXTJS_CACHE_SWEEP_INTERVAL_MS",
+	deploymentIdleMs: "NEXTJS_CACHE_DEPLOYMENT_IDLE_MS",
+	circuitFailureThreshold: "NEXTJS_CACHE_CIRCUIT_FAILURE_THRESHOLD",
+	circuitOpenMs: "NEXTJS_CACHE_CIRCUIT_OPEN_MS",
+	memorySampleMs: "NEXTJS_CACHE_MEMORY_SAMPLE_MS",
 };
+
+const MAX_USED_MEMORY_RATIO_ENV = "NEXTJS_CACHE_MAX_USED_MEMORY_RATIO";
 
 /**
  * Limits from `NEXTJS_CACHE_*` overrides. A missing or malformed value keeps
  * its default, so a typo never lifts a limit. Every TTL stays positive.
+ * `NEXTJS_CACHE_REDIS_DB=0` is kept as given so that
+ * {@link nextjsCacheConfigError} can refuse it.
  */
 export function resolveNextjsCacheLimits(
 	env: Record<string, string | undefined> = process.env,
 ): NextjsCacheLimits {
 	const limits = { ...DEFAULT_NEXTJS_CACHE_LIMITS };
-	for (const field of Object.keys(LIMIT_ENV) as (keyof NextjsCacheLimits)[]) {
+	for (const field of Object.keys(LIMIT_ENV) as IntegerLimit[]) {
 		const raw = env[LIMIT_ENV[field]];
 		if (raw === undefined || !/^\d+$/.test(raw.trim())) {
 			continue;
@@ -148,6 +187,11 @@ export function resolveNextjsCacheLimits(
 			limits[field] = value;
 		}
 	}
+	const rawRatio = env[MAX_USED_MEMORY_RATIO_ENV]?.trim();
+	const ratio = Number(rawRatio);
+	if (rawRatio && Number.isFinite(ratio) && ratio > 0 && ratio <= 1) {
+		limits.maxUsedMemoryRatio = ratio;
+	}
 	if (limits.minEntryTtlMs > limits.maxEntryTtlMs) {
 		limits.minEntryTtlMs = limits.maxEntryTtlMs;
 	}
@@ -155,14 +199,36 @@ export function resolveNextjsCacheLimits(
 }
 
 /**
- * `NEXTJS_CACHE_DISABLED=true` (or `1`) turns the ISR cache off: the broker
- * then answers every call as a failed one and never opens the ISR client.
+ * Whether an off-switch value (`NEXTJS_CACHE_DISABLED` or the switch file)
+ * means "disabled": only `true` or `1`, case and whitespace ignored.
+ */
+export function parseNextjsCacheDisabled(value: string | undefined): boolean {
+	const normalized = value?.trim().toLowerCase();
+	return normalized === "true" || normalized === "1";
+}
+
+/**
+ * `NEXTJS_CACHE_DISABLED=true` (or `1`): the off switch's startup default,
+ * used until the switch file says otherwise (see `nextjs-cache-switch.ts`).
  */
 export function nextjsCacheDisabled(
 	env: Record<string, string | undefined> = process.env,
 ): boolean {
-	const value = env.NEXTJS_CACHE_DISABLED?.trim().toLowerCase();
-	return value === "true" || value === "1";
+	return parseNextjsCacheDisabled(env.NEXTJS_CACHE_DISABLED);
+}
+
+/**
+ * A configuration the cache must not start with, or undefined. DB 0 holds the
+ * platform's streams and queues, so the cache refuses it rather than mixing
+ * its keys (and an emergency FLUSHDB) with them.
+ */
+export function nextjsCacheConfigError(
+	limits: Pick<NextjsCacheLimits, "redisDb">,
+): string | undefined {
+	if (limits.redisDb === 0) {
+		return "NEXTJS_CACHE_REDIS_DB=0 is the platform database; the Next.js ISR cache needs its own logical database (default 1)";
+	}
+	return undefined;
 }
 
 /** clamp(2 × revalidate, min, max); entries without a revalidate get max. */
@@ -183,19 +249,46 @@ export function entryTtlMs(
 	);
 }
 
+// Key layout. Every per-project key shares the `isr:{<projectId>}` prefix
+// (one hash slot). Entries and tag records are named by a short hash so a key
+// name costs ~40 bytes however long the cache key or tag is; the same short
+// member names the key in the sizes hash and in its sorted set:
+//
+//   isr:{p}:e:<h>       entry value, h = hash(deployment, cacheType, key), TTL
+//   isr:{p}:t:<h>       tag record, h = hash(tag), TTL
+//   isr:{p}:s           project staleBefore marker (ms), TTL
+//   isr:{p}:l:<h>       revalidation lock, TTL
+//   isr:{p}:lock-window lock rate counter, TTL
+//   isr:{p}:sizes       hash: member → charged bytes ("e:…", "t:…", "s", "d:<dep>")
+//   isr:{p}:x:<dep>     sorted set: a deployment's entry members by expiry
+//   isr:{p}:deps        sorted set: deployments by last write (ms)
+//   isr:{p}:tags        sorted set: tag members by expiry
+//   isr:{p}:bytes       the project's charged bytes
+//   isr:global:bytes    all charged bytes
+//   isr:global:projects set of project ids with tracked keys
+//   isr:global:stale    platform-wide staleBefore marker (ms), TTL
+
 const projectPrefix = (projectId: string) => `isr:{${projectId}}`;
 
 export const GLOBAL_BYTES_KEY = "isr:global:bytes";
 export const PROJECTS_KEY = "isr:global:projects";
+export const GLOBAL_STALE_KEY = "isr:global:stale";
+
+function shortHash(...parts: string[]): string {
+	return createHash("sha256")
+		.update(parts.join("\n"))
+		.digest("base64url")
+		.slice(0, 22);
+}
 
 export interface ProjectAccountingKeys {
-	/** Hash: tracked key → accounted bytes. */
+	/** Hash: tracked member → charged bytes. */
 	sizes: string;
-	/** Sorted set of entry keys by expiry (ms). */
-	entryIndex: string;
-	/** Sorted set of tag record keys by expiry (ms). */
+	/** Sorted set of deployments by last write (ms). */
+	deployments: string;
+	/** Sorted set of tag members by expiry (ms). */
 	tagIndex: string;
-	/** Counter of the project's accounted bytes. */
+	/** Counter of the project's charged bytes. */
 	bytes: string;
 }
 
@@ -205,171 +298,355 @@ export function projectAccountingKeys(
 	const prefix = projectPrefix(projectId);
 	return {
 		sizes: `${prefix}:sizes`,
-		entryIndex: `${prefix}:entries`,
+		deployments: `${prefix}:deps`,
 		tagIndex: `${prefix}:tags`,
 		bytes: `${prefix}:bytes`,
 	};
+}
+
+/** Sorted set of one deployment's entry members by expiry (ms). */
+export function deploymentIndexKey(
+	projectId: string,
+	deploymentId: string,
+): string {
+	return `${projectPrefix(projectId)}:x:${deploymentId}`;
+}
+
+export function entryMember(
+	deploymentId: string,
+	cacheType: string,
+	key: string,
+): string {
+	return `e:${shortHash(deploymentId, cacheType, key)}`;
+}
+
+export function tagMember(tag: string): string {
+	return `t:${shortHash(tag)}`;
+}
+
+/** The Redis key a tracked member names. */
+export function memberKey(projectId: string, member: string): string {
+	return `${projectPrefix(projectId)}:${member}`;
 }
 
 export function entryKey(
 	projectId: string,
 	deploymentId: string,
 	cacheType: string,
-	keyHash: string,
+	key: string,
 ): string {
-	return `${projectPrefix(projectId)}:e:${deploymentId}:${cacheType}:${keyHash}`;
+	return memberKey(projectId, entryMember(deploymentId, cacheType, key));
 }
 
 export function tagKey(projectId: string, tag: string): string {
-	return `${projectPrefix(projectId)}:t:${tag}`;
+	return memberKey(projectId, tagMember(tag));
+}
+
+export function staleKey(projectId: string): string {
+	return `${projectPrefix(projectId)}:s`;
 }
 
 export function lockKey(
 	projectId: string,
 	deploymentId: string,
-	urlHash: string,
+	url: string,
 ): string {
-	return `${projectPrefix(projectId)}:l:${deploymentId}:${urlHash}`;
+	return `${projectPrefix(projectId)}:l:${shortHash(deploymentId, url)}`;
 }
 
 export function lockWindowKey(projectId: string): string {
 	return `${projectPrefix(projectId)}:lock-window`;
 }
 
-// Shared helpers. `now` is Redis server time so index scores and PX expiry
-// use one clock. A counter is only decremented while it exists, so a missing
-// counter is never recreated with a negative value.
+// Shared helpers. Every script that uses them takes KEYS[1] = global byte
+// counter and KEYS[2] = project set; per-project keys are derived from the
+// project id (all in its hash slot; the platform Redis is not clustered).
+// `now` is Redis server time so index scores and PX expiry share one clock. A
+// counter is only decremented while it exists, so a missing counter is never
+// recreated with a negative value.
 const LUA_HELPERS = `
+local GLOBAL = KEYS[1]
+local PROJECTS = KEYS[2]
 local function server_now()
   local t = redis.call('TIME')
   return tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 end
+-- jemalloc size class of an n-byte allocation (4 classes per doubling).
+local function alloc(n)
+  if n <= 8 then return 8 end
+  if n <= 128 then return math.ceil(n / 16) * 16 end
+  local p = 256
+  while p < n do p = p * 2 end
+  local step = p / 8
+  return math.ceil(n / step) * step
+end
+-- An sds string of n bytes: header, bytes and the terminating NUL. Large
+-- (page-backed) allocations also get 1/32 for extent slack, which Redis 8
+-- reports in used_memory (up to 1.6% measured) beyond the size class.
+local function sds(n)
+  local header = 3
+  if n >= 65536 then header = 9 elseif n >= 256 then header = 5 end
+  local size = alloc(n + header + 1)
+  if n > 16384 then size = size + math.ceil(n / 32) end
+  return size
+end
+-- Bytes a stored string adds: value, key name, and the member naming it in
+-- the sizes hash and in its sorted set, plus the per-object constant.
+local function charge(value_len, key_len, member_len, overhead)
+  return sds(value_len) + sds(key_len) + 2 * sds(member_len) + overhead
+end
 local function decr_if_present(key, amount)
-  if amount > 0 and redis.call('EXISTS', key) == 1 then
+  if amount ~= 0 and redis.call('EXISTS', key) == 1 then
     redis.call('DECRBY', key, amount)
   end
 end
-local function untrack(sizes, index, bytes, global, member)
-  local size = tonumber(redis.call('HGET', sizes, member) or '0') or 0
-  redis.call('HDEL', sizes, member)
-  redis.call('ZREM', index, member)
-  redis.call('DEL', member)
-  decr_if_present(bytes, size)
-  decr_if_present(global, size)
-  return size
+local function project(id)
+  local prefix = 'isr:{' .. id .. '}'
+  return {
+    id = id,
+    prefix = prefix,
+    sizes = prefix .. ':sizes',
+    bytes = prefix .. ':bytes',
+    deps = prefix .. ':deps',
+    tags = prefix .. ':tags',
+    stale = prefix .. ':s',
+  }
 end
-local function purge(sizes, index, bytes, global, now, limit)
-  if limit <= 0 then return 0 end
-  local expired = redis.call('ZRANGEBYSCORE', index, '-inf', now, 'LIMIT', 0, limit)
-  for _, member in ipairs(expired) do
-    untrack(sizes, index, bytes, global, member)
-  end
-  return #expired
+local function dep_index(p, dep)
+  return p.prefix .. ':x:' .. dep
 end
-local function project_bytes(sizes, bytes)
-  local raw = redis.call('GET', bytes)
+-- nil when the counter is missing while members are tracked.
+local function project_bytes(p)
+  local raw = redis.call('GET', p.bytes)
   if raw then return tonumber(raw) end
-  if redis.call('HLEN', sizes) > 0 then return nil end
+  if redis.call('HLEN', p.sizes) > 0 then return nil end
   return 0
 end
-local function evict_entries(sizes, entries, bytes, global, protected, needed, quota, limit)
+local function forget_size(p, field)
+  local size = tonumber(redis.call('HGET', p.sizes, field) or '0') or 0
+  redis.call('HDEL', p.sizes, field)
+  decr_if_present(p.bytes, size)
+  decr_if_present(GLOBAL, size)
+  return size
+end
+local function untrack(p, index, member)
+  redis.call('ZREM', index, member)
+  redis.call('DEL', p.prefix .. ':' .. member)
+  return forget_size(p, member)
+end
+local function drop_dep_if_empty(p, dep)
+  if redis.call('ZCARD', dep_index(p, dep)) == 0 then
+    redis.call('ZREM', p.deps, dep)
+    forget_size(p, 'd:' .. dep)
+    return true
+  end
+  return false
+end
+-- Expired members of the 16 oldest-written deployments, then expired tags.
+local function purge(p, now, limit)
+  local removed = 0
+  if limit <= 0 then return 0 end
+  for _, dep in ipairs(redis.call('ZRANGE', p.deps, 0, 15)) do
+    if removed >= limit then break end
+    local index = dep_index(p, dep)
+    for _, member in ipairs(redis.call('ZRANGEBYSCORE', index, '-inf', now, 'LIMIT', 0, limit - removed)) do
+      untrack(p, index, member)
+      removed = removed + 1
+    end
+    drop_dep_if_empty(p, dep)
+  end
+  if removed < limit then
+    for _, member in ipairs(redis.call('ZRANGEBYSCORE', p.tags, '-inf', now, 'LIMIT', 0, limit - removed)) do
+      untrack(p, p.tags, member)
+      removed = removed + 1
+    end
+  end
+  return removed
+end
+-- Evicts one entry of the oldest-written deployment other than skip_dep,
+-- soonest expiry first. Tag records and the marker are never evicted.
+local function evict_one(p, skip_dep)
+  for _, dep in ipairs(redis.call('ZRANGE', p.deps, 0, -1)) do
+    if dep ~= skip_dep then
+      local index = dep_index(p, dep)
+      local victim = redis.call('ZRANGE', index, 0, 0)[1]
+      if victim then
+        untrack(p, index, victim)
+        drop_dep_if_empty(p, dep)
+        return true
+      end
+      drop_dep_if_empty(p, dep)
+    end
+  end
+  return false
+end
+-- Makes room in the writer's own quota: other deployments' entries first
+-- (oldest-written deployment first, then by expiry), then the writer's own
+-- deployment by expiry, never the protected member.
+local function evict_own(p, dep, protected, needed, quota, limit)
   local evicted = 0
-  local current = project_bytes(sizes, bytes) or 0
+  local current = project_bytes(p) or 0
   while current + needed > quota and evicted < limit do
-    local victims = redis.call('ZRANGE', entries, 0, 1)
-    local victim = victims[1]
-    if victim == protected then victim = victims[2] end
-    if not victim then break end
-    untrack(sizes, entries, bytes, global, victim)
+    if not evict_one(p, dep) then
+      local index = dep_index(p, dep)
+      local victims = redis.call('ZRANGE', index, 0, 1)
+      local victim = victims[1]
+      if victim == protected then victim = victims[2] end
+      if not victim then break end
+      untrack(p, index, victim)
+    end
     evicted = evicted + 1
-    current = project_bytes(sizes, bytes) or 0
+    current = project_bytes(p) or 0
   end
   return evicted
 end
+-- Fits delta under the global ceiling. The fair share is the ceiling divided
+-- by the active projects (the writer included). A writer over its fair share
+-- is refused; otherwise projects over their fair share are trimmed, largest
+-- first, within the eviction budget.
+local function make_room(p, writer_bytes, delta, ceiling, budget)
+  local total = tonumber(redis.call('GET', GLOBAL) or '0') or 0
+  if total + delta <= ceiling then return true, 0 end
+  local members = redis.call('SMEMBERS', PROJECTS)
+  local active = #members
+  if redis.call('SISMEMBER', PROJECTS, p.id) == 0 then active = active + 1 end
+  local fair = math.floor(ceiling / active)
+  if writer_bytes + delta > fair then return false, 0 end
+  local over = {}
+  for _, id in ipairs(members) do
+    if id ~= p.id then
+      local bytes = tonumber(redis.call('GET', 'isr:{' .. id .. '}:bytes') or '0') or 0
+      if bytes > fair then table.insert(over, { id, bytes }) end
+    end
+  end
+  table.sort(over, function(a, b) return a[2] > b[2] end)
+  local evicted = 0
+  for _, item in ipairs(over) do
+    local victim = project(item[1])
+    while total + delta > ceiling and evicted < budget and (project_bytes(victim) or 0) > fair do
+      if not evict_one(victim, nil) then break end
+      evicted = evicted + 1
+      total = tonumber(redis.call('GET', GLOBAL) or '0') or 0
+    end
+    if total + delta <= ceiling or evicted >= budget then break end
+  end
+  return total + delta <= ceiling, evicted
+end
+-- Raises the project's staleBefore marker to at least 'at'. Constant size,
+-- charged once, and never refused: it is what keeps a lost tag write from
+-- leaving entries fresh.
+local function mark_stale(p, at, ttl, overhead)
+  local current = tonumber(redis.call('GET', p.stale) or '0') or 0
+  if current > at then at = current end
+  local counted = project_bytes(p)
+  redis.call('SET', p.stale, at, 'PX', ttl)
+  if not redis.call('HGET', p.sizes, 's') then
+    local cost = charge(16, #p.stale, 1, overhead)
+    redis.call('HSET', p.sizes, 's', cost)
+    if counted ~= nil then redis.call('INCRBY', p.bytes, cost) end
+    if redis.call('EXISTS', GLOBAL) == 1 then redis.call('INCRBY', GLOBAL, cost) end
+    redis.call('SADD', PROJECTS, p.id)
+  end
+  return at
+end
 `;
 
 /**
- * KEYS: entry, sizes, entryIndex, tagIndex, bytes, global, projects
- * ARGV: value, ttlMs, maxEntryBytes, quota, ceiling, overhead, purgeLimit,
- *       evictLimit, projectId
- * Returns {outcome, reason, accountedBytes, evicted, projectBytes}.
+ * KEYS: global, projects, entry
+ * ARGV: projectId, deploymentId, member, value, ttlMs, maxEntryBytes, quota,
+ *       ceiling, overhead, deploymentOverhead, purgeLimit, evictLimit
+ * Returns {outcome, reason, chargedBytes, evicted, projectBytes}.
  */
 export const SET_ENTRY_SCRIPT = `${LUA_HELPERS}
-local value = ARGV[1]
-local ttl = tonumber(ARGV[2])
-local max_entry = tonumber(ARGV[3])
-local quota = tonumber(ARGV[4])
-local ceiling = tonumber(ARGV[5])
-local size = #value + tonumber(ARGV[6])
-if #value > max_entry then
+local p = project(ARGV[1])
+local dep = ARGV[2]
+local member = ARGV[3]
+local value = ARGV[4]
+local ttl = tonumber(ARGV[5])
+local quota = tonumber(ARGV[7])
+local ceiling = tonumber(ARGV[8])
+local overhead = tonumber(ARGV[9])
+local limit = tonumber(ARGV[12])
+local size = charge(#value, #KEYS[3], #member, overhead)
+if #value > tonumber(ARGV[6]) then
   return {'rejected', 'size', size, 0, -1}
 end
-if not redis.call('GET', KEYS[6]) then
+if not redis.call('GET', GLOBAL) then
   return {'rejected', 'ceiling', size, 0, -1}
 end
 local now = server_now()
-purge(KEYS[2], KEYS[3], KEYS[5], KEYS[6], now, tonumber(ARGV[7]))
-purge(KEYS[2], KEYS[4], KEYS[5], KEYS[6], now, tonumber(ARGV[7]))
-if project_bytes(KEYS[2], KEYS[5]) == nil then
+purge(p, now, tonumber(ARGV[11]))
+if project_bytes(p) == nil then
   return {'rejected', 'quota', size, 0, -1}
 end
-local old = tonumber(redis.call('HGET', KEYS[2], KEYS[1]) or '0') or 0
-local delta = size - old
-local evicted = evict_entries(KEYS[2], KEYS[3], KEYS[5], KEYS[6], KEYS[1], delta, quota, tonumber(ARGV[8]))
-local bytes = project_bytes(KEYS[2], KEYS[5]) or 0
+local dep_cost = 0
+if not redis.call('ZSCORE', p.deps, dep) then
+  dep_cost = tonumber(ARGV[10]) + sds(#dep_index(p, dep)) + 2 * sds(#dep + 2)
+end
+local old = tonumber(redis.call('HGET', p.sizes, member) or '0') or 0
+local delta = size - old + dep_cost
+local evicted = evict_own(p, dep, member, delta, quota, limit)
+local bytes = project_bytes(p) or 0
 if bytes + delta > quota then
   return {'rejected', 'quota', size, evicted, bytes}
 end
-local global = tonumber(redis.call('GET', KEYS[6]) or '0') or 0
-if global + delta > ceiling then
-  return {'rejected', 'ceiling', size, evicted, bytes}
+local fits, trimmed = make_room(p, bytes, delta, ceiling, limit - evicted)
+if not fits then
+  return {'rejected', 'ceiling', size, evicted + trimmed, bytes}
 end
-redis.call('SET', KEYS[1], value, 'PX', ttl)
-redis.call('HSET', KEYS[2], KEYS[1], size)
-redis.call('ZADD', KEYS[3], now + ttl, KEYS[1])
-redis.call('INCRBY', KEYS[5], delta)
-redis.call('INCRBY', KEYS[6], delta)
-redis.call('SADD', KEYS[7], ARGV[9])
-return {'stored', '', size, evicted, bytes + delta}
+redis.call('SET', KEYS[3], value, 'PX', ttl)
+redis.call('HSET', p.sizes, member, size)
+redis.call('ZADD', dep_index(p, dep), now + ttl, member)
+redis.call('ZADD', p.deps, now, dep)
+if dep_cost > 0 then
+  redis.call('HSET', p.sizes, 'd:' .. dep, dep_cost)
+end
+redis.call('INCRBY', p.bytes, delta)
+redis.call('INCRBY', GLOBAL, delta)
+redis.call('SADD', PROJECTS, p.id)
+return {'stored', '', size, evicted + trimmed, bytes + delta}
 `;
 
 /**
- * KEYS: sizes, entryIndex, tagIndex, bytes, global, projects, tag keys…
- * ARGV: projectId, ttlMs, quota, ceiling, overhead, maxTags, maxTagBytes,
- *       purgeLimit, evictLimit, then per tag: name, record
- * All tags are written or none is. Node checks the tag length in characters;
- * the script re-checks the UTF-8 bound (4 bytes per character).
+ * KEYS: global, projects, tag keys…
+ * ARGV: projectId, deploymentId, ttlMs, quota, ceiling, overhead, maxTags,
+ *       purgeLimit, evictLimit, nowMs, markerTtlMs, then per tag: member,
+ *       record
+ * All tags are written or none is. A write that cannot be stored (tag count,
+ * quota, ceiling, missing counter) raises the project's staleBefore marker to
+ * nowMs instead and answers 'degraded', so no invalidation is ever lost.
  */
 export const REVALIDATE_TAGS_SCRIPT = `${LUA_HELPERS}
-local ttl = tonumber(ARGV[2])
-local quota = tonumber(ARGV[3])
-local ceiling = tonumber(ARGV[4])
-local overhead = tonumber(ARGV[5])
-local max_tags = tonumber(ARGV[6])
-local max_tag_bytes = tonumber(ARGV[7])
-local count = #KEYS - 6
-for i = 1, count do
-  if #ARGV[9 + (i - 1) * 2 + 1] > max_tag_bytes then
-    return {'rejected', 'tag_length', 0, 0, -1}
-  end
+local p = project(ARGV[1])
+local dep = ARGV[2]
+local ttl = tonumber(ARGV[3])
+local quota = tonumber(ARGV[4])
+local ceiling = tonumber(ARGV[5])
+local overhead = tonumber(ARGV[6])
+local limit = tonumber(ARGV[9])
+local at = tonumber(ARGV[10])
+local marker_ttl = tonumber(ARGV[11])
+local count = #KEYS - 2
+local function degrade(reason, delta, evicted)
+  mark_stale(p, at, marker_ttl, overhead)
+  return {'degraded', reason, delta, evicted, -1}
 end
-if not redis.call('GET', KEYS[5]) then
-  return {'rejected', 'ceiling', 0, 0, -1}
+if not redis.call('GET', GLOBAL) then
+  return degrade('ceiling', 0, 0)
 end
 local now = server_now()
-purge(KEYS[1], KEYS[2], KEYS[4], KEYS[5], now, tonumber(ARGV[8]))
-purge(KEYS[1], KEYS[3], KEYS[4], KEYS[5], now, tonumber(ARGV[8]))
-if project_bytes(KEYS[1], KEYS[4]) == nil then
-  return {'rejected', 'quota', 0, 0, -1}
+purge(p, now, tonumber(ARGV[8]))
+if project_bytes(p) == nil then
+  return degrade('quota', 0, 0)
 end
 local delta = 0
 local added = 0
 local sizes = {}
 for i = 1, count do
-  local key = KEYS[6 + i]
-  local size = #ARGV[9 + (i - 1) * 2 + 2] + overhead
+  local member = ARGV[11 + (i - 1) * 2 + 1]
+  local size = charge(#ARGV[11 + (i - 1) * 2 + 2], #KEYS[2 + i], #member, overhead)
   sizes[i] = size
-  local old = redis.call('HGET', KEYS[1], key)
+  local old = redis.call('HGET', p.sizes, member)
   if old then
     delta = delta + size - (tonumber(old) or 0)
   else
@@ -377,33 +654,65 @@ for i = 1, count do
     added = added + 1
   end
 end
-if redis.call('ZCARD', KEYS[3]) + added > max_tags then
-  return {'rejected', 'tag_count', delta, 0, -1}
+if redis.call('ZCARD', p.tags) + added > tonumber(ARGV[7]) then
+  return degrade('tag_count', delta, 0)
 end
-local evicted = evict_entries(KEYS[1], KEYS[2], KEYS[4], KEYS[5], '', delta, quota, tonumber(ARGV[9]))
-local bytes = project_bytes(KEYS[1], KEYS[4]) or 0
+local evicted = evict_own(p, dep, '', delta, quota, limit)
+drop_dep_if_empty(p, dep)
+local bytes = project_bytes(p) or 0
 if bytes + delta > quota then
-  return {'rejected', 'quota', delta, evicted, bytes}
+  return degrade('quota', delta, evicted)
 end
-local global = tonumber(redis.call('GET', KEYS[5]) or '0') or 0
-if global + delta > ceiling then
-  return {'rejected', 'ceiling', delta, evicted, bytes}
+local fits, trimmed = make_room(p, bytes, delta, ceiling, limit - evicted)
+if not fits then
+  return degrade('ceiling', delta, evicted + trimmed)
 end
 for i = 1, count do
-  local key = KEYS[6 + i]
-  redis.call('SET', key, ARGV[9 + (i - 1) * 2 + 2], 'PX', ttl)
-  redis.call('HSET', KEYS[1], key, sizes[i])
-  redis.call('ZADD', KEYS[3], now + ttl, key)
+  local member = ARGV[11 + (i - 1) * 2 + 1]
+  redis.call('SET', KEYS[2 + i], ARGV[11 + (i - 1) * 2 + 2], 'PX', ttl)
+  redis.call('HSET', p.sizes, member, sizes[i])
+  redis.call('ZADD', p.tags, now + ttl, member)
 end
-redis.call('INCRBY', KEYS[4], delta)
-redis.call('INCRBY', KEYS[5], delta)
-redis.call('SADD', KEYS[6], ARGV[1])
-return {'stored', '', delta, evicted, bytes + delta}
+redis.call('INCRBY', p.bytes, delta)
+redis.call('INCRBY', GLOBAL, delta)
+redis.call('SADD', PROJECTS, p.id)
+return {'stored', '', delta, evicted + trimmed, bytes + delta}
 `;
 
-/** KEYS: entry, sizes, entryIndex, bytes, global. Returns freed bytes. */
+/**
+ * KEYS: global, projects. ARGV: projectId, atMs, markerTtlMs, overhead.
+ * Raises the project's staleBefore marker; returns the marker.
+ */
+export const MARK_PROJECT_STALE_SCRIPT = `${LUA_HELPERS}
+return mark_stale(project(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3]), tonumber(ARGV[4]))
+`;
+
+/**
+ * KEYS: global stale marker. ARGV: atMs ('' for Redis TIME), ttlMs. Raises
+ * the platform-wide staleBefore marker (set when ISR is re-enabled after an
+ * off switch). Returns the marker.
+ */
+export const MARK_GLOBAL_STALE_SCRIPT = `
+local at = tonumber(ARGV[1])
+if not at then
+  local t = redis.call('TIME')
+  at = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+end
+local current = tonumber(redis.call('GET', KEYS[1]) or '0') or 0
+if current > at then at = current end
+redis.call('SET', KEYS[1], at, 'PX', tonumber(ARGV[2]))
+return at
+`;
+
+/**
+ * KEYS: global, projects, entry. ARGV: projectId, deploymentId, member.
+ * Returns freed bytes.
+ */
 export const DELETE_ENTRY_SCRIPT = `${LUA_HELPERS}
-return untrack(KEYS[2], KEYS[3], KEYS[4], KEYS[5], KEYS[1])
+local p = project(ARGV[1])
+local freed = untrack(p, dep_index(p, ARGV[2]), ARGV[3])
+drop_dep_if_empty(p, ARGV[2])
+return freed
 `;
 
 /**
@@ -439,40 +748,130 @@ return 0
 `;
 
 /**
- * One sweep step for a project. KEYS: sizes, entryIndex, tagIndex, bytes,
- * global, projects. ARGV: projectId, cursor, count, purgeLimit.
- * Purges expired members, drops members whose key is gone (evicted or
- * expired before their purge), recomputes a missing project counter, and
- * forgets a project with nothing tracked. Returns {cursor, removed}.
+ * One sweep step for a project. KEYS: global, projects. ARGV: projectId,
+ * cursor, count, purgeLimit. Purges expired members, drops members whose key
+ * is gone (evicted or expired before their purge) and empty deployments,
+ * recomputes a missing project counter, and forgets a project with nothing
+ * tracked. Returns {cursor, removed}.
  */
 export const SWEEP_PROJECT_SCRIPT = `${LUA_HELPERS}
-local removed = 0
-local now = server_now()
-removed = removed + purge(KEYS[1], KEYS[2], KEYS[4], KEYS[5], now, tonumber(ARGV[4]))
-removed = removed + purge(KEYS[1], KEYS[3], KEYS[4], KEYS[5], now, tonumber(ARGV[4]))
-if ARGV[2] == '0' and not redis.call('GET', KEYS[4]) then
+local p = project(ARGV[1])
+local removed = purge(p, server_now(), tonumber(ARGV[4]))
+if ARGV[2] == '0' and not redis.call('GET', p.bytes) then
   local total = 0
-  for _, size in ipairs(redis.call('HVALS', KEYS[1])) do
+  for _, size in ipairs(redis.call('HVALS', p.sizes)) do
     total = total + (tonumber(size) or 0)
   end
-  redis.call('SET', KEYS[4], total)
+  redis.call('SET', p.bytes, total)
 end
-local scan = redis.call('HSCAN', KEYS[1], ARGV[2], 'COUNT', tonumber(ARGV[3]))
+local scan = redis.call('HSCAN', p.sizes, ARGV[2], 'COUNT', tonumber(ARGV[3]))
 local fields = scan[2]
 for i = 1, #fields, 2 do
-  local member = fields[i]
-  if redis.call('EXISTS', member) == 0 then
-    local index = KEYS[2]
-    if redis.call('ZSCORE', KEYS[3], member) then index = KEYS[3] end
-    untrack(KEYS[1], index, KEYS[4], KEYS[5], member)
+  local field = fields[i]
+  local kind = string.sub(field, 1, 2)
+  if kind == 'd:' then
+    local dep = string.sub(field, 3)
+    if not redis.call('ZSCORE', p.deps, dep) then
+      forget_size(p, field)
+      removed = removed + 1
+    elseif drop_dep_if_empty(p, dep) then
+      removed = removed + 1
+    end
+  elseif redis.call('EXISTS', p.prefix .. ':' .. field) == 0 then
+    if kind == 't:' then
+      untrack(p, p.tags, field)
+    elseif kind == 'e:' then
+      for _, dep in ipairs(redis.call('ZRANGE', p.deps, 0, -1)) do
+        if redis.call('ZREM', dep_index(p, dep), field) == 1 then
+          drop_dep_if_empty(p, dep)
+          break
+        end
+      end
+      forget_size(p, field)
+    else
+      forget_size(p, field)
+    end
     removed = removed + 1
   end
 end
-if redis.call('HLEN', KEYS[1]) == 0 then
-  redis.call('DEL', KEYS[1], KEYS[2], KEYS[3], KEYS[4])
-  redis.call('SREM', KEYS[6], ARGV[1])
+if redis.call('HLEN', p.sizes) == 0 then
+  redis.call('DEL', p.sizes, p.tags, p.deps, p.bytes)
+  redis.call('SREM', PROJECTS, p.id)
 end
 return {scan[1], removed}
+`;
+
+/**
+ * Rollover step. KEYS: global, projects. ARGV: projectId, idleMs, limit.
+ * Drops up to `limit` entries of deployments that a more recently written
+ * deployment of the same project superseded and that wrote nothing for
+ * idleMs. Returns the number of entries dropped.
+ */
+export const ROLLOVER_SCRIPT = `${LUA_HELPERS}
+local p = project(ARGV[1])
+local idle = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local deps = redis.call('ZRANGE', p.deps, 0, -1, 'WITHSCORES')
+local count = #deps / 2
+if count < 2 then return 0 end
+local newest = tonumber(deps[#deps])
+local now = server_now()
+local removed = 0
+for i = 1, count - 1 do
+  local dep = deps[2 * i - 1]
+  local last = tonumber(deps[2 * i])
+  if last < newest and now - last > idle then
+    local index = dep_index(p, dep)
+    while removed < limit do
+      local victim = redis.call('ZRANGE', index, 0, 0)[1]
+      if not victim then break end
+      untrack(p, index, victim)
+      removed = removed + 1
+    end
+    drop_dep_if_empty(p, dep)
+  end
+  if removed >= limit then break end
+end
+return removed
+`;
+
+/**
+ * Deleted-project step. KEYS: global, projects. ARGV: projectId, limit.
+ * Deletes up to `limit` of the project's entries and tag records; once none
+ * is left, deletes its marker, lock window and accounting keys and forgets
+ * it. Returns {removed, done}.
+ */
+export const PURGE_PROJECT_SCRIPT = `${LUA_HELPERS}
+local p = project(ARGV[1])
+local limit = tonumber(ARGV[2])
+local removed = 0
+for _, dep in ipairs(redis.call('ZRANGE', p.deps, 0, -1)) do
+  local index = dep_index(p, dep)
+  if limit - removed > 0 then
+    for _, member in ipairs(redis.call('ZRANGE', index, 0, limit - removed - 1)) do
+      untrack(p, index, member)
+      removed = removed + 1
+    end
+  end
+  drop_dep_if_empty(p, dep)
+  if removed >= limit then return {removed, 0} end
+end
+if limit - removed > 0 then
+  for _, member in ipairs(redis.call('ZRANGE', p.tags, 0, limit - removed - 1)) do
+    untrack(p, p.tags, member)
+    removed = removed + 1
+  end
+end
+if removed >= limit then return {removed, 0} end
+for _, field in ipairs(redis.call('HKEYS', p.sizes)) do
+  if string.sub(field, 1, 2) ~= 'd:' then
+    redis.call('DEL', p.prefix .. ':' .. field)
+  end
+  forget_size(p, field)
+end
+redis.call('DEL', p.stale, p.prefix .. ':lock-window', p.sizes, p.tags, p.deps, p.bytes)
+redis.call('SREM', PROJECTS, p.id)
+return {removed, 1}
 `;
 
 /**

@@ -8,8 +8,11 @@
  * cache facade the Ploy handler defines on the deployment's env. Inside a
  * route handler or server action, keep using `next/cache`.
  *
- * The cache is an optimization: a failed write is logged and reported as
- * `false`, never thrown. Only invalid input throws.
+ * A write that did not take effect is logged as an error and reported as
+ * `false`, never thrown (a handler has no response to fail with a 503, as the
+ * wrapper does for a Next request). A write the broker could not store but
+ * covered by marking the whole project stale counts as done. Only invalid
+ * input throws.
  */
 
 import { getPloyContext } from "./context.js";
@@ -28,8 +31,17 @@ export const MAX_REVALIDATE_TAG_LENGTH = 256;
 
 export type RevalidatePathType = "layout" | "page";
 
+/** What the facade's `tags.write` resolves to (`nextjs-cache-runtime.ts`). */
+interface NextjsCacheTagWrite {
+	ok: boolean;
+	degraded?: string;
+	reason?: string;
+}
+
 interface NextjsCacheTags {
-	/** Resolves to `true` once stored; anything else is a failure. */
+	/** `ok` once the tags took effect, including a `project-stale` degrade. */
+	write?: (tags: string[]) => Promise<NextjsCacheTagWrite>;
+	/** Resolves to `true` once the tags took effect; anything else failed. */
 	revalidate: (tags: string[]) => Promise<unknown>;
 }
 
@@ -134,6 +146,30 @@ function warn(message: string): void {
 	}
 }
 
+function logError(message: string): void {
+	try {
+		// eslint-disable-next-line no-console
+		console.error(`[ploy] ${message}`);
+	} catch {
+		// Logging must never break the caller.
+	}
+}
+
+async function writeTags(
+	tags: NextjsCacheTags,
+	tagList: string[],
+): Promise<NextjsCacheTagWrite> {
+	if (typeof tags.write === "function") {
+		const outcome = await tags.write(tagList);
+		return outcome && typeof outcome === "object"
+			? outcome
+			: { ok: false, reason: "no answer" };
+	}
+	return (await tags.revalidate(tagList)) === true
+		? { ok: true }
+		: { ok: false, reason: "the cache did not store it" };
+}
+
 async function revalidateTags(
 	tags: string[],
 	expression: string,
@@ -159,16 +195,26 @@ async function revalidateTags(
 		}
 		return false;
 	}
+	let outcome: NextjsCacheTagWrite;
 	try {
-		if ((await lookup.facade.tags.revalidate(tags)) === true) {
-			return true;
-		}
-		warn(`${expression} was not applied: the cache did not store it`);
+		outcome = await writeTags(lookup.facade.tags, tags);
 	} catch (error) {
-		warn(
-			`${expression} was not applied: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		outcome = {
+			ok: false,
+			reason: error instanceof Error ? error.message : String(error),
+		};
 	}
+	if (outcome.ok) {
+		if (outcome.degraded) {
+			warn(
+				`${expression} marked every cached page of this project stale instead (${outcome.degraded}: ${outcome.reason ?? "not stored"})`,
+			);
+		}
+		return true;
+	}
+	logError(
+		`${expression} was not applied, retry it: ${outcome.reason ?? "the cache did not store it"}`,
+	);
 	return false;
 }
 

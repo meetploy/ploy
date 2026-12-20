@@ -2606,10 +2606,11 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// opted in, so every other wrapper is unchanged.
 	// The observer records what the cache served for the x-ploy-cache and age
 	// headers. WORKER_SELF_REFERENCE serves Pages Router res.revalidate over
-	// the same facade: HEAD revalidations of this deployment only.
+	// the same facade: HEAD revalidations of this deployment only. A tag write
+	// of the request that did not take effect turns the response into a 503.
 	if (config.nextjsCache) {
 		imports.push(
-			'import { applyNextjsCacheHeaders, createNextjsCacheObserver, createWorkerSelfReference, initializeNextjsCache } from "./__ploy_runtime/nextjs-cache-runtime.js";',
+			'import { applyNextjsCacheHeaders, createNextjsCacheObserver, createWorkerSelfReference, initializeNextjsCache, settleNextjsCacheRevalidations } from "./__ploy_runtime/nextjs-cache-runtime.js";',
 		);
 		envInjections.push(
 			"const __ployNextCacheObserver = createNextjsCacheObserver();",
@@ -2622,7 +2623,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 	}
 	const userFetch = config.nextjsCache
-		? "applyNextjsCacheHeaders(await userWorkerModule.fetch(userRequest, userEnv, ctx), userRequest, __ployNextCacheObserver)"
+		? "applyNextjsCacheHeaders(await settleNextjsCacheRevalidations(await userWorkerModule.fetch(userRequest, userEnv, ctx), __ployNextCacheObserver), userRequest, __ployNextCacheObserver)"
 		: "await userWorkerModule.fetch(userRequest, userEnv, ctx)";
 	// Under isr, cron, queue, workflow and timer handlers run inside the Ploy
 	// context like fetch, so @meetploy/nextjs revalidateTag/revalidatePath
