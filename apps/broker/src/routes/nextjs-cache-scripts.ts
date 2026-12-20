@@ -490,23 +490,30 @@ local function evict_own(p, dep, protected, needed, quota, limit)
   return evicted
 end
 -- Fits delta under the global ceiling. The fair share is the ceiling divided
--- by the active projects (the writer included).
+-- by the active projects: the members of PROJECTS, plus the writer if it is
+-- not one yet.
 --
--- Once the write would bring the charged bytes within 'headroom' (the
--- largest entry) of the ceiling, a writer that would end over its fair share
--- is refused even when the write fits. Without that, projects over their
--- share take back, one small entry at a time, whatever a newcomer's trim
--- freed, and the newcomer never gets in.
+-- Near the ceiling, once the write would bring the charged bytes above
+-- ceiling - headroom, a writer that would end over its fair share is refused
+-- even when the write fits. For entries, headroom is the most one entry write
+-- can add, so a project over its share can never take the room another
+-- project's entry needs.
 --
--- A writer within its share trims projects over their share, largest first,
--- down to no less than the share. The trim is byte-based: it evicts until
--- the write fits, capped at 'budget' entries because Redis runs the script
--- atomically. A fixed count was not enough: 32 small entries free less than
--- one large entry, so a 200 KB write never fit. 256 covers a 200 KB write
--- against ~1 KB entries in one attempt (~190 evictions measured at 2.6 ms on
--- Redis 7.2); a write the cap stops is refused,
--- and what it freed stays free for its retry because over-share projects
--- cannot write that close to the ceiling.
+-- A writer within its share is added to PROJECTS here, before it trims, even
+-- when it holds nothing yet and the write is then refused. From then on every
+-- other project divides the ceiling by one more, so projects that were within
+-- a share that left the writer out are now over it and are refused near the
+-- ceiling. An empty member is charged no bytes but counts as active until the
+-- sweep, every sweepIntervalMs (5 min), forgets projects with nothing tracked.
+--
+-- The writer then trims projects over their share, largest first. A victim
+-- loses one entry at a time while it is still over the share, so it ends
+-- within one entry of it. The trim evicts until the write fits, capped at
+-- 'budget' entries because Redis runs the script atomically; a write the cap
+-- stops is refused. What it freed stays free for its retry: the projects it
+-- trimmed are still over the share or within one entry of it, they are
+-- refused above ceiling - headroom, and the write needs no more than
+-- headroom. Only writers within their own share can take that room.
 local function make_room(p, writer_bytes, delta, ceiling, headroom, budget)
   local total = tonumber(redis.call('GET', GLOBAL) or '0') or 0
   if total + delta <= ceiling and (delta <= 0 or total + delta <= ceiling - headroom) then
@@ -517,6 +524,7 @@ local function make_room(p, writer_bytes, delta, ceiling, headroom, budget)
   if redis.call('SISMEMBER', PROJECTS, p.id) == 0 then active = active + 1 end
   local fair = math.floor(ceiling / active)
   if writer_bytes + delta > fair then return false, 0 end
+  redis.call('SADD', PROJECTS, p.id)
   if total + delta <= ceiling then return true, 0 end
   local over = {}
   for _, id in ipairs(members) do
@@ -597,7 +605,11 @@ local bytes = project_bytes(p) or 0
 if bytes + delta > quota then
   return {'rejected', 'quota', size, evicted, bytes}
 end
-local fits, trimmed = make_room(p, bytes, delta, ceiling, tonumber(ARGV[6]), tonumber(ARGV[13]))
+-- The most one entry write can be charged: the largest value, a key, member
+-- and deployment name of 256 bytes each (the broker's are shorter) and a
+-- first write to its deployment.
+local headroom = charge(tonumber(ARGV[6]), 256, 256, overhead) + tonumber(ARGV[10]) + 3 * sds(256)
+local fits, trimmed = make_room(p, bytes, delta, ceiling, headroom, tonumber(ARGV[13]))
 if not fits then
   return {'rejected', 'ceiling', size, evicted + trimmed, bytes}
 end
