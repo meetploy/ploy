@@ -25,7 +25,7 @@
 		"@vitejs/plugin-react": "4.4.1",
 		"tailwindcss": "4.1.18",
 		"typescript": "5.8.3",
-		"vite": "6.4.5"
+		"vite": "6.4.6"
 	},
 	"dependenciesMeta": {
 		"@meetploy/vite": {

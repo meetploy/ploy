@@ -111,6 +111,7 @@ function projectPolicyTests() {
 		{ aiToken: "broad-token" },
 		{ aiUrl: "https://gateway.test/ai" },
 		{ capabilityProfile: "task-supervisor" as const },
+		{ capabilityProfile: "minimal-supervisor" as const },
 	])("rejects conflicting privileged fields %j", (launch) => {
 		expect(() =>
 			resolveProjectLaunch(scope, launch, null, "docker", config),
@@ -214,6 +215,42 @@ function projectPolicyTests() {
 				revision: 1,
 			}),
 		).toThrow("conflicts");
+	});
+	test("minimal supervisor policy pins the hardened profile and a fresh generation", () => {
+		const config = JSON.stringify({
+			project: {
+				organizationId: "org",
+				image,
+				capabilityProfile: "minimal-supervisor",
+			},
+		});
+		expect(projectSandboxPolicy(scope, config)).toEqual({
+			organizationId: "org",
+			image,
+			capabilityProfile: "minimal-supervisor",
+		});
+		expect(
+			resolveProjectLaunch(scope, undefined, null, "docker", config),
+		).toEqual({
+			image,
+			capabilityProfile: "minimal-supervisor",
+			launchPolicyKey: `env:${image}:minimal-supervisor`,
+		});
+		// A sandbox created under another generation/profile is never adopted.
+		expect(() =>
+			resolveProjectLaunch(scope, undefined, record(image), "docker", config),
+		).toThrow("generation");
+		expect(() =>
+			resolveProjectLaunch(scope, undefined, null, "boat", config),
+		).toThrow("cannot run");
+		expect(() =>
+			projectSandboxPolicy(
+				scope,
+				JSON.stringify({
+					project: { organizationId: "org", image, capabilityProfile: "KILL" },
+				}),
+			),
+		).toThrow();
 	});
 	test("unknown supervisor capabilities cannot reuse an old environment sandbox", () => {
 		const config = JSON.stringify({

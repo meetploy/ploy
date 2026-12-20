@@ -153,6 +153,18 @@ function policyApiTests() {
 			expect.objectContaining({ projectId: "project", organizationId: "org" }),
 		);
 	});
+	test("minimal-supervisor reports only CHOWN, SETUID and SETGID", async () => {
+		const response = await request("PUT", {
+			...input,
+			capabilityProfile: "minimal-supervisor",
+		});
+		expect(response.status).toBe(200);
+		expect((await response.json()).policy).toMatchObject({
+			capabilityProfile: "minimal-supervisor",
+			capabilities: ["CHOWN", "SETUID", "SETGID"],
+			verifiedImageIsolation: false,
+		});
+	});
 	test.each(["GET", "PUT", "DELETE"])(
 		"unauthenticated %s is denied",
 		async (method) => {

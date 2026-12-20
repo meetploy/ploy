@@ -119,6 +119,7 @@ describe("native project-owned recipe selection", () => {
 		{ sourceKind: "docker-image" },
 		{ image: "oci@sha256:fake" },
 		{ capabilityProfile: "task-supervisor" },
+		{ capabilityProfile: "minimal-supervisor" },
 		{ templateSnapshotId: "fake-snapshot" },
 	])("rejects disabled/mismatched/unverified policy %j", async (change) => {
 		await expect(
@@ -162,6 +163,7 @@ describe("native project-owned recipe selection", () => {
 		{ templateSnapshotId: "arbitrary" },
 		{ aiToken: "broad-project-token" },
 		{ capabilityProfile: "task-supervisor" as const },
+		{ capabilityProfile: "minimal-supervisor" as const },
 	])(
 		"worker options cannot override the approved recipe %j",
 		async (launch) => {

@@ -408,6 +408,11 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 		deny();
 	}
 	const { repo, installation } = await selectedRepository(g);
+	// Installation tokens are not branch-scoped, so the trusted service enforces its
+	// branch policy. Refuse to mint for a command that declares the default branch.
+	if (input.command && input.command.branch === repo.defaultBranch) {
+		deny("Publishing to the repository default branch is not allowed");
+	}
 	const scopeHash = taskScopeHash(input);
 	const context = {
 		brokerId: b.id,
