@@ -374,6 +374,57 @@ function confidentialityTests() {
 		});
 		expect(mocks.manager).toHaveBeenCalledWith("user-fixture", "org-fixture");
 	});
+	test("operator listing hides destroyed and private execution sandboxes unless asked", async () => {
+		mocks.sandboxes.mockResolvedValue([
+			{
+				id: "one",
+				externalId: "task-fixture",
+				status: "destroyed",
+				destroyedReason: "provider_destroyed",
+				createdAt: new Date(),
+				lastActiveAt: new Date(),
+			},
+			{
+				id: "private",
+				externalId: "_ploy:private-execution:v2:physical",
+				status: "running",
+				destroyedReason: null,
+				createdAt: new Date(),
+				lastActiveAt: new Date(),
+			},
+		]);
+		const base =
+			"/projects/project-fixture/operator-sandboxes?organizationId=org-fixture";
+		const where = () =>
+			(mocks.sandboxes.mock.calls.at(-1) as [{ where: unknown }])[0].where;
+
+		expect((await app().request(base)).status).toBe(200);
+		expect(where()).toEqual({
+			projectId: "project-fixture",
+			organizationId: "org-fixture",
+			status: { ne: "destroyed" },
+		});
+
+		const history = await app().request(`${base}&includeDestroyed=true`);
+		expect(where()).toEqual({
+			projectId: "project-fixture",
+			organizationId: "org-fixture",
+		});
+		expect(await history.json()).toEqual({
+			sandboxes: [
+				expect.objectContaining({
+					id: "one",
+					status: "destroyed",
+					destroyedReason: "provider_destroyed",
+				}),
+			],
+		});
+
+		expect((await app().request(`${base}&status=sleeping`)).status).toBe(200);
+		expect(where()).toMatchObject({ status: { eq: "sleeping" } });
+		expect((await app().request(`${base}&status=bogus`)).status).toBe(400);
+		expect((await app().request(`${base}&unknown=1`)).status).toBe(400);
+	});
 }
 describe("sandbox operator authorization", authorizationTests);
 describe("sandbox operator confidentiality", confidentialityTests);

@@ -32,7 +32,11 @@ import {
 } from "./manager.js";
 import { ensureEgressProxy, isolationEnabled } from "./network.js";
 import { createPrivateProfileControlRoutes } from "./private-profile-routes.js";
-import { sweepRetention, sweepAbandonedBuilds } from "./retention.js";
+import {
+	reconcileProviderState,
+	sweepRetention,
+	sweepAbandonedBuilds,
+} from "./retention.js";
 import { authorizeSandboxScope } from "./scope.js";
 
 void startPlatformMetrics();
@@ -191,6 +195,7 @@ const stopTasks =
 				every("AI token refresh", 5 * 60_000, refreshAiTokens),
 				every("abandoned builds", 60_000, sweepAbandonedBuilds),
 				every("retention sweep", 60 * 60_000, () => sweepRetention()),
+				every("provider reconcile", 5 * 60_000, () => reconcileProviderState()),
 			]
 		: [];
 

@@ -6,6 +6,8 @@
  *  - every sandbox of a deleted project (project cleanup waits for these),
  *  - with the boat provider, Boat sandboxes this control plane created whose
  *    record is gone or destroyed (e.g. a crash between create and save).
+ * reconcileProviderState separately marks records destroyed when their Boat
+ * machine is already gone.
  */
 import {
 	acquireLock,
@@ -15,6 +17,7 @@ import {
 	SandboxStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "@meetploy/sandbox-core";
 
 import { BoatRuntime } from "./boat-runtime.js";
 import { manager, runtime } from "./manager.js";
@@ -22,8 +25,20 @@ import { manager, runtime } from "./manager.js";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Boat sandboxes younger than this may still be mid-launch; leave them be. */
 const ORPHAN_MIN_AGE_MS = 30 * 60 * 1000;
+const RECONCILE_BATCH = 100;
 
 type SandboxRow = Awaited<ReturnType<typeof db.query.sandbox.findMany>>[number];
+
+function scopeOf(
+	row: Pick<SandboxRow, "organizationId" | "projectId" | "externalId">,
+) {
+	return {
+		organizationId: row.organizationId,
+		projectId: row.projectId,
+		bindingName: "Sandbox",
+		externalId: row.externalId,
+	};
+}
 
 async function destroyRow(
 	row: SandboxRow,
@@ -31,15 +46,7 @@ async function destroyRow(
 	idleBefore?: Date,
 ): Promise<boolean> {
 	try {
-		const destroyed = await manager.destroy(
-			{
-				organizationId: row.organizationId,
-				projectId: row.projectId,
-				bindingName: "Sandbox",
-				externalId: row.externalId,
-			},
-			idleBefore,
-		);
+		const destroyed = await manager.destroy(scopeOf(row), idleBefore);
 		if (!destroyed) {
 			return false;
 		}
@@ -138,6 +145,76 @@ async function reconcileBoat(boat: BoatRuntime): Promise<number> {
 		}
 	}
 	return deleted;
+}
+
+let reconcileCursor = "";
+
+/**
+ * Retire records whose Boat machine is gone (TTL expiry, cancellation or a
+ * deletion outside Ploy). Reads provider state only and never deletes provider
+ * machines. Each run inspects at most `limit` records, walking all of them in
+ * id order across runs. Records touched or created within ORPHAN_MIN_AGE_MS,
+ * protected records and unknown creation outcomes are left alone.
+ */
+export async function reconcileProviderState(
+	limit = RECONCILE_BATCH,
+): Promise<number> {
+	if (!(runtime instanceof BoatRuntime)) {
+		return 0;
+	}
+	const boat = runtime;
+	const settledBefore = new Date(Date.now() - ORPHAN_MIN_AGE_MS);
+	const rows = await db.query.sandbox.findMany({
+		where: {
+			id: { gt: reconcileCursor },
+			status: { ne: SandboxStatus.DESTROYED },
+			containerId: { isNotNull: true },
+			protectedLease: { isNull: true },
+			lastActiveAt: { lt: settledBefore },
+		},
+		orderBy: { id: "asc" },
+		limit,
+		columns: {
+			id: true,
+			organizationId: true,
+			projectId: true,
+			externalId: true,
+			containerId: true,
+			creationAttempt: true,
+		},
+	});
+	reconcileCursor = rows.length < limit ? "" : rows[rows.length - 1].id;
+	let retired = 0;
+	for (const row of rows) {
+		if (
+			!row.containerId ||
+			row.externalId.startsWith(PRIVATE_EXECUTION_SANDBOX_PREFIX) ||
+			row.creationAttempt?.allocatedHandle === null
+		) {
+			continue;
+		}
+		const observed = await boat.inspectState(row.containerId);
+		if (observed !== "missing" && observed !== "destroyed") {
+			continue;
+		}
+		try {
+			const state = await manager.retireMissing(
+				scopeOf(row),
+				row.containerId,
+				settledBefore,
+				(handle) => boat.inspectState(handle),
+			);
+			if (state) {
+				retired++;
+			}
+		} catch (error) {
+			logger.warn("Could not reconcile sandbox provider state", {
+				sandboxId: row.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	return retired;
 }
 
 export async function sweepAbandonedBuilds(): Promise<number> {
