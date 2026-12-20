@@ -204,6 +204,55 @@ describe("repository ref lookup", () => {
 		expect(f.mint).not.toHaveBeenCalled();
 	});
 
+	it("checks that one commit exists, answers null for a SHA that isn't a commit there, and revokes", async () => {
+		const commitInput = refsInput.parse({
+			...input,
+			kind: "commit",
+			sha: sha("c"),
+			page: undefined,
+		});
+		for (const [reply, expected] of [
+			[() => json({ sha: sha("c") }), { sha: sha("c") }],
+			[() => json({ sha: sha("d") }), null],
+			[() => new Response("{}", { status: 422 }), null],
+			[() => new Response("{}", { status: 404 }), null],
+		] as const) {
+			f.revoke.mockClear();
+			const gh = github({ "": meta, [`/commits/${sha("c")}`]: reply });
+			const result = await listRepositoryRefs(broker, commitInput, {
+				rateLimit: async () => {},
+				fetch: gh.fetch,
+			});
+			expect(result).toEqual({
+				repositoryId: "github_99",
+				kind: "commit",
+				page: 1,
+				nextPage: null,
+				defaultBranch: "main",
+				commit: expected,
+			});
+			expect(f.revoke).toHaveBeenCalledWith("ghs_refs_token");
+		}
+		const gh = github({
+			"": meta,
+			[`/commits/${sha("c")}`]: () => new Response("{}", { status: 500 }),
+		});
+		await expect(
+			listRepositoryRefs(broker, commitInput, {
+				rateLimit: async () => {},
+				fetch: gh.fetch,
+			}),
+		).rejects.toMatchObject({ status: 502 });
+		for (const bad of [
+			{ ...input, kind: "commit" },
+			{ ...input, kind: "commit", sha: "abc" },
+			{ ...input, kind: "commit", sha: sha("c"), page: 2 },
+			{ ...input, kind: "branches", sha: sha("c") },
+		]) {
+			expect(refsInput.safeParse(bad).success).toBe(false);
+		}
+	});
+
 	it("requires read permission on the grant", async () => {
 		f.authorize.mockResolvedValue({ g: { ...grant, permissions: [] } });
 		await expect(

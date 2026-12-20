@@ -37,12 +37,14 @@ export interface PullRef {
 }
 export interface RepositoryRefs {
 	repositoryId: string;
-	kind: "branches" | "pulls";
+	kind: "branches" | "pulls" | "commit";
 	page: number;
 	nextPage: number | null;
 	defaultBranch: string | null;
 	refs?: BranchRef[];
 	pulls?: PullRef[];
+	/** kind "commit": the commit when it exists in the repository, else null. */
+	commit?: { sha: string } | null;
 }
 export interface RefsDependencies {
 	rateLimit?: (scope: string) => Promise<void>;
@@ -170,6 +172,39 @@ export async function listRepositoryRefs(
 			? meta.default_branch!
 			: null;
 		const page = input.page;
+		if (input.kind === "commit") {
+			// Whether a pasted commit exists, before a task is created from it. GitHub
+			// answers 404 or 422 for a SHA that is not a commit of this repository.
+			const response = await fetcher(`${api}/commits/${input.sha}`, {
+				headers: {
+					Authorization: `Bearer ${credential.token}`,
+					Accept: "application/vnd.github+json",
+					"X-GitHub-Api-Version": "2022-11-28",
+				},
+				signal: AbortSignal.timeout(10000),
+				redirect: "error",
+			});
+			const base = {
+				repositoryId: input.repositoryId,
+				kind: input.kind,
+				page: 1,
+				nextPage: null,
+				defaultBranch,
+			};
+			if (response.status === 404 || response.status === 422) {
+				return { ...base, commit: null };
+			}
+			if (!response.ok) {
+				throw new HTTPException(502, {
+					message: "GitHub did not return the commit",
+				});
+			}
+			const body = (await response.json()) as { sha?: unknown };
+			return {
+				...base,
+				commit: body.sha === input.sha ? { sha: input.sha! } : null,
+			};
+		}
 		const per = REFS_PER_PAGE[input.kind];
 		const base = {
 			repositoryId: input.repositoryId,

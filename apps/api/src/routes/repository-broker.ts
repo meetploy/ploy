@@ -143,7 +143,7 @@ const ok = {
 				}),
 				z.object({
 					repositoryId: brokerId,
-					kind: z.enum(["branches", "pulls"]),
+					kind: z.enum(["branches", "pulls", "commit"]),
 					page: z.number(),
 					nextPage: z.number().nullable(),
 					defaultBranch: z.string().nullable(),
@@ -163,6 +163,7 @@ const ok = {
 							}),
 						)
 						.optional(),
+					commit: z.object({ sha: z.string() }).nullable().optional(),
 				}),
 			]),
 		},
