@@ -4256,3 +4256,15 @@ describe("binding sign-in client IP", () => {
 		);
 	});
 });
+
+describe("unknown client IP", () => {
+	it("applies per-IP limits through one unknown bucket instead of skipping them", async () => {
+		const { app } = setup({}, { clientIp: null });
+		const attempt = (email: string) =>
+			app.request("/signin", json({ email, password: "wrong-password" }));
+		for (let i = 0; i < 30; i++) {
+			expect((await attempt(`u-${i}@example.com`)).status).toBe(401);
+		}
+		expect((await attempt("u-last@example.com")).status).toBe(429);
+	});
+});
