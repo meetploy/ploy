@@ -1,9 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { NEXTJS_CACHE_FACADE_NAME as SHARED_FACADE_NAME } from "@meetploy/shared";
+import {
+	NEXTJS_CACHE_RUNTIME_CODE,
+	NEXTJS_CACHE_FACADE_NAME as SHARED_FACADE_NAME,
+} from "@meetploy/shared";
 
 import {
 	NEXTJS_CACHE_FACADE_NAME,
@@ -132,11 +136,13 @@ describe("revalidateTag and revalidatePath with the cache facade", () => {
 		expect(revalidate).toHaveBeenLastCalledWith(["prix-%C3%A9"]);
 	});
 
-	it("fails open: a rejected write or a throwing facade resolves false and logs", async () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+	it("fails open: a rejected write or a throwing facade resolves false and logs an error", async () => {
+		const error = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
 		useFacade(async () => false);
 		await expect(revalidateTag("prices")).resolves.toBe(false);
-		expect(warn).toHaveBeenLastCalledWith(
+		expect(error).toHaveBeenLastCalledWith(
 			expect.stringContaining('revalidateTag("prices") was not applied'),
 		);
 
@@ -144,7 +150,7 @@ describe("revalidateTag and revalidatePath with the cache facade", () => {
 			throw new Error("broker down");
 		});
 		await expect(revalidatePath("/prices")).resolves.toBe(false);
-		expect(warn).toHaveBeenLastCalledWith(
+		expect(error).toHaveBeenLastCalledWith(
 			expect.stringContaining("broker down"),
 		);
 	});
@@ -169,6 +175,108 @@ describe("revalidateTag and revalidatePath with the cache facade", () => {
 		).rejects.toThrow(TypeError);
 		expect(revalidate).not.toHaveBeenCalled();
 		await expect(revalidateTag("x".repeat(256))).resolves.toBe(true);
+	});
+});
+
+/** The facade exactly as the handler's wrapper builds it, over a fake broker. */
+function useRuntimeFacade(answer: () => unknown) {
+	const initialize = runInNewContext(
+		`${NEXTJS_CACHE_RUNTIME_CODE.replaceAll("export function ", "function ")}\ninitializeNextjsCache;`,
+		{
+			AbortController,
+			Headers,
+			JSON,
+			Promise,
+			Request,
+			Response,
+			URL,
+			clearTimeout,
+			console: { warn: () => undefined },
+			setTimeout,
+		},
+	) as (cache: unknown, endpoint: string, self: unknown) => unknown;
+	const service = {
+		fetch: vi.fn(async () => {
+			const body = answer();
+			if (body instanceof Error) {
+				throw body;
+			}
+			return Response.json(body);
+		}),
+	};
+	const env: Record<string, unknown> = { vars: {} };
+	Object.defineProperty(env, NEXTJS_CACHE_FACADE_NAME, {
+		value: initialize(service, "http://broker/isr/", undefined),
+		enumerable: false,
+	});
+	useContext({ env, ctx: undefined, cf: undefined });
+	return service.fetch;
+}
+
+describe("the M2 tag-write contract through the handler's facade", () => {
+	it("resolves true and logs no error once the broker stored the tags", async () => {
+		const error = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		const fetch = useRuntimeFacade(() => ({ success: true, stored: true }));
+		await expect(revalidateTag("prices")).resolves.toBe(true);
+		await expect(revalidatePath("/prices")).resolves.toBe(true);
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(error).not.toHaveBeenCalled();
+	});
+
+	it("resolves true for a project-stale degrade, which is logged but not an error", async () => {
+		const error = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		useRuntimeFacade(() => ({
+			success: true,
+			stored: false,
+			degraded: "project-stale",
+			reason: "tag_count",
+		}));
+		await expect(revalidateTag("prices")).resolves.toBe(true);
+		await expect(revalidatePath("/prices", "page")).resolves.toBe(true);
+		expect(error).not.toHaveBeenCalled();
+		expect(warn).toHaveBeenLastCalledWith(
+			expect.stringContaining("project-stale: tag_count"),
+		);
+	});
+
+	it("resolves false and logs an error when the broker failed open", async () => {
+		const error = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		useRuntimeFacade(() => ({ success: false, error: "circuit_open" }));
+		await expect(revalidateTag("prices")).resolves.toBe(false);
+		expect(error).toHaveBeenLastCalledWith(
+			expect.stringContaining(
+				'revalidateTag("prices") was not applied, retry it: circuit_open',
+			),
+		);
+	});
+
+	it("resolves false and logs an error when a write is refused without a degrade", async () => {
+		const error = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		useRuntimeFacade(() => ({ success: true, stored: false, reason: "quota" }));
+		await expect(revalidatePath("/prices")).resolves.toBe(false);
+		expect(error).toHaveBeenLastCalledWith(
+			expect.stringContaining("was not applied, retry it: quota"),
+		);
+	});
+
+	it("resolves false and logs an error when the broker is unreachable", async () => {
+		const error = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		useRuntimeFacade(() => new Error("connection refused"));
+		await expect(revalidateTag("prices")).resolves.toBe(false);
+		expect(error).toHaveBeenLastCalledWith(
+			expect.stringContaining("broker unreachable or timed out"),
+		);
 	});
 });
 
