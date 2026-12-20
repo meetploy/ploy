@@ -32,6 +32,8 @@ export interface SandboxOperatorOptions {
 	maxBytes?: string;
 	revealOutput?: boolean;
 	json?: boolean;
+	status?: string;
+	includeDestroyed?: boolean;
 }
 interface Result {
 	data?: unknown;
@@ -87,6 +89,7 @@ export function sandboxOperatorOutput(
 							"id",
 							"externalId",
 							"status",
+							"destroyedReason",
 							"createdAt",
 							"lastActiveAt",
 						]),
@@ -231,7 +234,15 @@ export async function runSandboxOperator(
 	const client = await getApiClient();
 	const params = {
 		path: { projectId, sandboxId: sandboxId ?? "" },
-		query: { organizationId: options.org },
+		query: {
+			organizationId: options.org,
+			...(action === "list" && options.status
+				? { status: options.status }
+				: {}),
+			...(action === "list" && options.includeDestroyed
+				? { includeDestroyed: "true" }
+				: {}),
+		},
 	};
 	const response =
 		action === "list"
@@ -299,6 +310,11 @@ export function createSandboxCommand(): Command {
 		.command("list <projectId>")
 		.requiredOption("--org <id>", "Pinned owning organization ID")
 		.option("--json", "Metadata JSON")
+		.option(
+			"--status <status>",
+			"Only sandboxes in this status (provisioning, running, sleeping, stopped, destroyed)",
+		)
+		.option("--include-destroyed", "Also list destroyed sandboxes")
 		.action(execute("list"));
 	for (const action of [
 		"launch",

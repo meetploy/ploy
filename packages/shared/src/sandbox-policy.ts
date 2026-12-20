@@ -1,4 +1,39 @@
-export type SandboxCapabilityProfile = "isolated" | "task-supervisor";
+/**
+ * Operator-selected capability profiles for policy-managed Docker sandboxes. Every
+ * profile runs hardened: `--cap-drop ALL`, `no-new-privileges` and a pids limit.
+ *
+ * - `isolated`: no capabilities (default; the only profile Boat accepts).
+ * - `minimal-supervisor`: CHOWN, SETUID, SETGID — the measured minimum for a root
+ *   task supervisor that runs its agent as a separate unprivileged UID (Phantom).
+ *   Production default for such task sandboxes.
+ * - `task-supervisor`: legacy superset that also adds KILL and DAC_OVERRIDE. Kept
+ *   for existing stored policies; prefer `minimal-supervisor`.
+ */
+export type SandboxCapabilityProfile =
+	| "isolated"
+	| "minimal-supervisor"
+	| "task-supervisor";
+
+export const SANDBOX_CAPABILITY_PROFILES: readonly SandboxCapabilityProfile[] =
+	["isolated", "minimal-supervisor", "task-supervisor"];
+
+export function isSandboxCapabilityProfile(
+	value: unknown,
+): value is SandboxCapabilityProfile {
+	return (
+		typeof value === "string" &&
+		(SANDBOX_CAPABILITY_PROFILES as readonly string[]).includes(value)
+	);
+}
+
+/** Pids cgroup limit for hardened Docker sandboxes without explicit resources. */
+export const HARDENED_SANDBOX_PIDS_LIMIT = 512;
+
+export const MINIMAL_SUPERVISOR_CAPABILITIES = [
+	"CHOWN",
+	"SETUID",
+	"SETGID",
+] as const;
 
 export const TASK_SUPERVISOR_CAPABILITIES = [
 	"CHOWN",
@@ -20,6 +55,9 @@ export function sandboxCapabilities(
 ): readonly string[] {
 	if (profile === "isolated") {
 		return [];
+	}
+	if (profile === "minimal-supervisor") {
+		return MINIMAL_SUPERVISOR_CAPABILITIES;
 	}
 	if (profile === "task-supervisor") {
 		return TASK_SUPERVISOR_CAPABILITIES;

@@ -554,8 +554,11 @@ export class BoatRuntime implements SandboxRuntime {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
 		assertAuthority?.();
-		// Boat exposes neither OCI import nor a constrained root-supervisor profile.
-		// Validate before reuse as well: an old machine cannot satisfy a new policy.
+		// Boat exposes neither OCI import nor a constrained root-supervisor profile:
+		// no capability, no-new-privileges, pids or read-only-rootfs controls exist in
+		// its create/command API, so every supervisor profile (minimal-supervisor,
+		// task-supervisor) is refused. Validate before reuse as well: an old machine
+		// cannot satisfy a new policy.
 		if (spec.capabilityProfile && spec.capabilityProfile !== "isolated") {
 			throw new Error(
 				"Boat task-supervisor isolation is not verified or supported",

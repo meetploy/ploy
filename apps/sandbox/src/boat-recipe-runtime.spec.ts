@@ -32,18 +32,22 @@ function fixture() {
 }
 
 describe("Boat recipe launch safety", () => {
-	test("rejects task-supervisor even when an existing machine could be reused", async () => {
-		const { api, runtime } = fixture();
-		await expect(
-			runtime.launch({
-				...spec,
-				capabilityProfile: "task-supervisor",
-				previousHandle: "bx_previous",
-			}),
-		).rejects.toThrow("task-supervisor");
-		expect(api.get).not.toHaveBeenCalled();
-		expect(api.create).not.toHaveBeenCalled();
-	});
+	test.each(["task-supervisor", "minimal-supervisor"] as const)(
+		"rejects %s even when an existing machine could be reused",
+		async (capabilityProfile) => {
+			const { api, runtime } = fixture();
+			// Boat cannot bound guest capabilities, so no supervisor profile is accepted.
+			await expect(
+				runtime.launch({
+					...spec,
+					capabilityProfile,
+					previousHandle: "bx_previous",
+				}),
+			).rejects.toThrow("task-supervisor isolation is not verified");
+			expect(api.get).not.toHaveBeenCalled();
+			expect(api.create).not.toHaveBeenCalled();
+		},
+	);
 
 	test("does not claim that a digest-pinned OCI image runs on Boat", async () => {
 		const { api, runtime } = fixture();
