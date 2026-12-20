@@ -88,8 +88,14 @@ export interface NextjsCacheLimits {
 	maxLocksPerWindow: number;
 	/** Expired index members a write purges. */
 	purgeLimit: number;
-	/** Entries a write may evict, own and other projects' together. */
+	/** Entries a write may evict from its own project to fit its quota. */
 	evictLimit: number;
+	/**
+	 * Entries a write may trim from projects over their fair share to fit the
+	 * global ceiling. The trim stops once the write fits, so this only caps
+	 * how long one script may run.
+	 */
+	trimLimit: number;
 	/** How long a positive scope check serves read actions. */
 	scopeMemoMs: number;
 	sweepIntervalMs: number;
@@ -125,6 +131,7 @@ export const DEFAULT_NEXTJS_CACHE_LIMITS: NextjsCacheLimits = {
 	maxLocksPerWindow: 1000,
 	purgeLimit: 32,
 	evictLimit: 32,
+	trimLimit: 256,
 	scopeMemoMs: 10_000,
 	sweepIntervalMs: 5 * 60 * 1000,
 	deploymentIdleMs: DAY_MS,
@@ -156,6 +163,7 @@ const LIMIT_ENV: Record<IntegerLimit, string> = {
 	maxLocksPerWindow: "NEXTJS_CACHE_MAX_LOCKS_PER_WINDOW",
 	purgeLimit: "NEXTJS_CACHE_PURGE_LIMIT",
 	evictLimit: "NEXTJS_CACHE_EVICT_LIMIT",
+	trimLimit: "NEXTJS_CACHE_TRIM_LIMIT",
 	scopeMemoMs: "NEXTJS_CACHE_SCOPE_MEMO_MS",
 	sweepIntervalMs: "NEXTJS_CACHE_SWEEP_INTERVAL_MS",
 	deploymentIdleMs: "NEXTJS_CACHE_DEPLOYMENT_IDLE_MS",
@@ -482,17 +490,34 @@ local function evict_own(p, dep, protected, needed, quota, limit)
   return evicted
 end
 -- Fits delta under the global ceiling. The fair share is the ceiling divided
--- by the active projects (the writer included). A writer over its fair share
--- is refused; otherwise projects over their fair share are trimmed, largest
--- first, within the eviction budget.
-local function make_room(p, writer_bytes, delta, ceiling, budget)
+-- by the active projects (the writer included).
+--
+-- Once the write would bring the charged bytes within 'headroom' (the
+-- largest entry) of the ceiling, a writer that would end over its fair share
+-- is refused even when the write fits. Without that, projects over their
+-- share take back, one small entry at a time, whatever a newcomer's trim
+-- freed, and the newcomer never gets in.
+--
+-- A writer within its share trims projects over their share, largest first,
+-- down to no less than the share. The trim is byte-based: it evicts until
+-- the write fits, capped at 'budget' entries because Redis runs the script
+-- atomically. A fixed count was not enough: 32 small entries free less than
+-- one large entry, so a 200 KB write never fit. 256 covers a 200 KB write
+-- against ~1 KB entries in one attempt (~190 evictions measured at 2.6 ms on
+-- Redis 7.2); a write the cap stops is refused,
+-- and what it freed stays free for its retry because over-share projects
+-- cannot write that close to the ceiling.
+local function make_room(p, writer_bytes, delta, ceiling, headroom, budget)
   local total = tonumber(redis.call('GET', GLOBAL) or '0') or 0
-  if total + delta <= ceiling then return true, 0 end
+  if total + delta <= ceiling and (delta <= 0 or total + delta <= ceiling - headroom) then
+    return true, 0
+  end
   local members = redis.call('SMEMBERS', PROJECTS)
   local active = #members
   if redis.call('SISMEMBER', PROJECTS, p.id) == 0 then active = active + 1 end
   local fair = math.floor(ceiling / active)
   if writer_bytes + delta > fair then return false, 0 end
+  if total + delta <= ceiling then return true, 0 end
   local over = {}
   for _, id in ipairs(members) do
     if id ~= p.id then
@@ -535,7 +560,8 @@ end
 /**
  * KEYS: global, projects, entry
  * ARGV: projectId, deploymentId, member, value, ttlMs, maxEntryBytes, quota,
- *       ceiling, overhead, deploymentOverhead, purgeLimit, evictLimit
+ *       ceiling, overhead, deploymentOverhead, purgeLimit, evictLimit,
+ *       trimLimit
  * Returns {outcome, reason, chargedBytes, evicted, projectBytes}.
  */
 export const SET_ENTRY_SCRIPT = `${LUA_HELPERS}
@@ -571,7 +597,7 @@ local bytes = project_bytes(p) or 0
 if bytes + delta > quota then
   return {'rejected', 'quota', size, evicted, bytes}
 end
-local fits, trimmed = make_room(p, bytes, delta, ceiling, limit - evicted)
+local fits, trimmed = make_room(p, bytes, delta, ceiling, tonumber(ARGV[6]), tonumber(ARGV[13]))
 if not fits then
   return {'rejected', 'ceiling', size, evicted + trimmed, bytes}
 end
@@ -591,11 +617,13 @@ return {'stored', '', size, evicted + trimmed, bytes + delta}
 /**
  * KEYS: global, projects, tag keys…
  * ARGV: projectId, deploymentId, ttlMs, quota, ceiling, overhead, maxTags,
- *       purgeLimit, evictLimit, nowMs, markerTtlMs, then per tag: member,
- *       record
+ *       purgeLimit, evictLimit, nowMs, markerTtlMs, trimLimit, then per tag:
+ *       member, record
  * All tags are written or none is. A write that cannot be stored (tag count,
  * quota, ceiling, missing counter) raises the project's staleBefore marker to
  * nowMs instead and answers 'degraded', so no invalidation is ever lost.
+ * Tag writes get no near-ceiling headroom: refusing one marks the whole
+ * project stale, and tag records are small and capped per project.
  */
 export const REVALIDATE_TAGS_SCRIPT = `${LUA_HELPERS}
 local p = project(ARGV[1])
@@ -624,8 +652,8 @@ local delta = 0
 local added = 0
 local sizes = {}
 for i = 1, count do
-  local member = ARGV[11 + (i - 1) * 2 + 1]
-  local size = charge(#ARGV[11 + (i - 1) * 2 + 2], #KEYS[2 + i], #member, overhead)
+  local member = ARGV[12 + (i - 1) * 2 + 1]
+  local size = charge(#ARGV[12 + (i - 1) * 2 + 2], #KEYS[2 + i], #member, overhead)
   sizes[i] = size
   local old = redis.call('HGET', p.sizes, member)
   if old then
@@ -644,13 +672,13 @@ local bytes = project_bytes(p) or 0
 if bytes + delta > quota then
   return degrade('quota', delta, evicted)
 end
-local fits, trimmed = make_room(p, bytes, delta, ceiling, limit - evicted)
+local fits, trimmed = make_room(p, bytes, delta, ceiling, 0, tonumber(ARGV[12]))
 if not fits then
   return degrade('ceiling', delta, evicted + trimmed)
 end
 for i = 1, count do
-  local member = ARGV[11 + (i - 1) * 2 + 1]
-  redis.call('SET', KEYS[2 + i], ARGV[11 + (i - 1) * 2 + 2], 'PX', ttl)
+  local member = ARGV[12 + (i - 1) * 2 + 1]
+  redis.call('SET', KEYS[2 + i], ARGV[12 + (i - 1) * 2 + 2], 'PX', ttl)
   redis.call('HSET', p.sizes, member, sizes[i])
   redis.call('ZADD', p.tags, now + ttl, member)
 end
