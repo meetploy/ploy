@@ -453,6 +453,8 @@ export async function waitForBoatState(
 
 export class BoatRuntime implements SandboxRuntime {
 	readonly name = "boat";
+	// `launch` and `resumeArchived` send spec.ttlSeconds as Boat's absolute TTL.
+	readonly enforcesLaunchTtl = true;
 	// Boat command cwd + file paths are relative to the sandbox work directory.
 	readonly workdir = ".";
 	// Boat runs commands as a non-root user, so /var/run isn't writable; keep

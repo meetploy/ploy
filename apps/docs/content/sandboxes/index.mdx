@@ -49,12 +49,16 @@ same `id` across requests resolves the same sandbox, so its files and state
 persist between calls.
 
 To cap how long a sandbox may live, pass `env.SANDBOX.get(id, { ttlSeconds })`.
-If a call through that client launches or resumes the sandbox, it gets that
-absolute lifetime in seconds (a positive integer). The option can only shorten
-the platform default: longer values are capped, and a project sandbox recipe
-refuses values above its approved TTL. It does not change a sandbox that is
-already running. `env.SANDBOX.capabilities.launchTtlSeconds` is `true` where
-the binding supports it.
+If any call through that client (everything except `inspect` and `destroy`)
+launches or resumes the sandbox, it gets that absolute lifetime in seconds (a
+positive integer). The option can only shorten the platform default: longer
+values are capped, and a project sandbox recipe refuses values above its
+approved TTL. It does not change a sandbox that is already running.
+
+The lifetime is only enforced by sandbox providers that support it (the hosted
+Boat provider). Check `env.SANDBOX.capabilities.launchTtlSeconds`: it is `true`
+only there. On other providers, such as self-hosted Docker, it is absent and
+`ttlSeconds` is not applied.
 
 ## Basic Example
 

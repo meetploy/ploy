@@ -640,6 +640,14 @@ export class SandboxManager {
 		return Date.now() - startedAt.getTime() > this.maxContainerAgeMs;
 	}
 
+	/**
+	 * Whether this manager's runtime enforces a per-launch absolute TTL
+	 * (`launch.ttlSeconds`); advertised to workers as `launchTtlSeconds`.
+	 */
+	get launchTtlSeconds(): boolean {
+		return this.runtime.enforcesLaunchTtl === true;
+	}
+
 	async launch(
 		scope: SandboxScope,
 		launch?: SandboxLaunchOptions,
@@ -846,8 +854,9 @@ export class SandboxManager {
 	async createSession(
 		scope: SandboxScope,
 		options?: { cwd?: string; env?: Record<string, string> },
+		launch?: SandboxLaunchOptions,
 	): Promise<{ sessionId: string }> {
-		await this.ensureRunning(scope);
+		await this.ensureRunning(scope, launch);
 		const sessionId = randomUUID();
 		this.sessions.set(this.sessionKey(scope, sessionId), {
 			externalId: scope.externalId,
@@ -1215,11 +1224,14 @@ export class SandboxManager {
 		});
 	}
 
-	async listProcesses(scope: SandboxScope): Promise<SandboxProcessInfo[]> {
+	async listProcesses(
+		scope: SandboxScope,
+		launch?: SandboxLaunchOptions,
+	): Promise<SandboxProcessInfo[]> {
 		const stored = await this.store.find(scope);
 		const record = stored?.protectedLease
 			? stored
-			: await this.ensureRunning(scope);
+			: await this.ensureRunning(scope, launch);
 		if (
 			record.protectedLease &&
 			(!record.containerId ||
@@ -1246,19 +1258,21 @@ export class SandboxManager {
 	async getProcess(
 		scope: SandboxScope,
 		processId: string,
+		launch?: SandboxLaunchOptions,
 	): Promise<SandboxProcessInfo | null> {
-		const all = await this.listProcesses(scope);
+		const all = await this.listProcesses(scope, launch);
 		return all.find((proc) => proc.id === processId) ?? null;
 	}
 
 	async getProcessLogs(
 		scope: SandboxScope,
 		processId: string,
+		launch?: SandboxLaunchOptions,
 	): Promise<{ logs: string }> {
 		const stored = await this.store.find(scope);
 		const record = stored?.protectedLease
 			? stored
-			: await this.ensureRunning(scope);
+			: await this.ensureRunning(scope, launch);
 		if (
 			record.protectedLease &&
 			(!record.containerId ||
@@ -1295,11 +1309,12 @@ export class SandboxManager {
 	async streamProcessLogs(
 		scope: SandboxScope,
 		processId: string,
+		launch?: SandboxLaunchOptions,
 	): Promise<ReadableStream<Uint8Array>> {
 		const stored = await this.store.find(scope);
 		const record = stored?.protectedLease
 			? stored
-			: await this.ensureRunning(scope);
+			: await this.ensureRunning(scope, launch);
 		if (
 			record.protectedLease &&
 			(!record.containerId ||
@@ -1399,8 +1414,12 @@ export class SandboxManager {
 		);
 	}
 
-	async killProcess(scope: SandboxScope, processId: string): Promise<void> {
-		const record = await this.ensureRunning(scope);
+	async killProcess(
+		scope: SandboxScope,
+		processId: string,
+		launch?: SandboxLaunchOptions,
+	): Promise<void> {
+		const record = await this.ensureRunning(scope, launch);
 		if (!record.containerId) {
 			throw new Error("Sandbox container not available");
 		}
@@ -1458,8 +1477,9 @@ export class SandboxManager {
 		scope: SandboxScope,
 		path: string,
 		sessionId?: string,
+		launch?: SandboxLaunchOptions,
 	): Promise<{ content: string }> {
-		const record = await this.ensureRunning(scope);
+		const record = await this.ensureRunning(scope, launch);
 		if (record.protectedLease) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
@@ -1495,8 +1515,9 @@ export class SandboxManager {
 		scope: SandboxScope,
 		path: string,
 		sessionId?: string,
+		launch?: SandboxLaunchOptions,
 	): Promise<void> {
-		const record = await this.ensureRunning(scope);
+		const record = await this.ensureRunning(scope, launch);
 		if (record.protectedLease) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
@@ -1519,8 +1540,9 @@ export class SandboxManager {
 		path: string,
 		options?: { recursive?: boolean },
 		sessionId?: string,
+		launch?: SandboxLaunchOptions,
 	): Promise<void> {
-		const record = await this.ensureRunning(scope);
+		const record = await this.ensureRunning(scope, launch);
 		if (record.protectedLease) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
@@ -1546,8 +1568,9 @@ export class SandboxManager {
 		scope: SandboxScope,
 		path: string,
 		sessionId?: string,
+		launch?: SandboxLaunchOptions,
 	): Promise<FileEntry[]> {
-		const record = await this.ensureRunning(scope);
+		const record = await this.ensureRunning(scope, launch);
 		if (record.protectedLease) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
@@ -1633,8 +1656,9 @@ export class SandboxManager {
 		scope: SandboxScope,
 		vars: Record<string, string>,
 		sessionId?: string,
+		launch?: SandboxLaunchOptions,
 	): Promise<void> {
-		const record = await this.ensureRunning(scope);
+		const record = await this.ensureRunning(scope, launch);
 		if (record.protectedLease) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}

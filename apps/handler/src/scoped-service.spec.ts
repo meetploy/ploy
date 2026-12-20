@@ -603,6 +603,26 @@ describe("sandbox bindings", () => {
 		expect(wrapper).not.toMatch(/Bearer|eyJ/);
 	});
 
+	it("advertises the launch TTL only when the sandbox service enforces it", () => {
+		const enforced = generateWrapperCode({
+			...config,
+			sandboxBindings: [{ bindingName: "Sandbox" }],
+			sandboxLaunchTtl: true,
+		});
+		expect(enforced).toContain(
+			'"http://sandbox/", {"organizationId":"org","projectId":"project","deploymentId":"deployment","capabilities":{"launchTtlSeconds":true}});',
+		);
+		for (const sandboxLaunchTtl of [false, undefined]) {
+			expect(
+				generateWrapperCode({
+					...config,
+					sandboxBindings: [{ bindingName: "Sandbox" }],
+					sandboxLaunchTtl,
+				}),
+			).not.toContain("launchTtlSeconds");
+		}
+	});
+
 	it("signs the pinned scope into every call and replaces a caller's token", async () => {
 		const t = targets();
 		const response = await fetchScopedService(
