@@ -4211,3 +4211,48 @@ describe("admin user management", () => {
 		).toBe("already_verified");
 	});
 });
+
+describe("binding sign-in client IP", () => {
+	it("limits server-side sign-ins per forwarded client IP", async () => {
+		const { app } = setup();
+		const attempt = (email: string, clientIp: string) =>
+			app.request(
+				"/signin",
+				json({
+					email,
+					password: "wrong-password",
+					transport: "token",
+					clientIp,
+				}),
+			);
+		for (let i = 0; i < 30; i++) {
+			expect((await attempt(`a-${i}@example.com`, "198.51.100.1")).status).toBe(
+				401,
+			);
+		}
+		expect((await attempt("a-last@example.com", "198.51.100.1")).status).toBe(
+			429,
+		);
+		expect((await attempt("b-0@example.com", "198.51.100.2")).status).toBe(401);
+	});
+
+	it("ignores a client IP sent by a browser", async () => {
+		const { app } = setup();
+		const attempt = (email: string, clientIp: string) =>
+			app.request(
+				"/signin",
+				json(
+					{ email, password: "wrong-password", clientIp },
+					{ Origin: "https://app.example.com" },
+				),
+			);
+		for (let i = 0; i < 30; i++) {
+			expect(
+				(await attempt(`c-${i}@example.com`, `198.51.100.${i + 10}`)).status,
+			).toBe(401);
+		}
+		expect((await attempt("c-last@example.com", "198.51.100.99")).status).toBe(
+			429,
+		);
+	});
+});
