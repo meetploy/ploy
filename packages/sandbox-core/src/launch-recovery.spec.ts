@@ -116,12 +116,16 @@ function launchRecoveryTests() {
 			runtime: f.runtime,
 			prepareLaunch: async () => ({ env: {} }),
 		});
-		await expect(manager.ensureRunning(scope)).resolves.toMatchObject({
+		await expect(
+			manager.ensureRunning(scope, undefined),
+		).resolves.toMatchObject({
 			containerId: "live",
 		});
 		expect(locks).toBe(0);
 		vi.mocked(f.runtime.state).mockResolvedValue("missing");
-		await expect(manager.ensureRunning(scope)).resolves.toMatchObject({
+		await expect(
+			manager.ensureRunning(scope, undefined),
+		).resolves.toMatchObject({
 			containerId: "created-handle",
 			status: "running",
 		});
@@ -188,7 +192,7 @@ function launchRecoveryTests() {
 			volumeName: "retained-volume",
 			lastActiveAt: new Date(),
 		});
-		await expect(f.manager().ensureRunning(scope)).rejects.toThrow();
+		await expect(f.manager().ensureRunning(scope, undefined)).rejects.toThrow();
 		expect(f.runtime.writeFile).toHaveBeenCalledOnce();
 		expect(f.runtime.launch).not.toHaveBeenCalled();
 	});
@@ -196,7 +200,7 @@ function launchRecoveryTests() {
 		const f = fixture();
 		f.faults.write = 0;
 		f.faults.receipt = 1;
-		await expect(f.manager().ensureRunning(scope)).rejects.toThrow();
+		await expect(f.manager().ensureRunning(scope, undefined)).rejects.toThrow();
 		expect(f.runtime.stop).toHaveBeenCalledWith("created-handle");
 		expect(f.runtime.destroy).not.toHaveBeenCalled();
 	});
@@ -216,7 +220,7 @@ function launchRecoveryTests() {
 		vi.mocked(f.runtime.state).mockResolvedValue("exited");
 		f.faults.write = 0;
 		f.faults.receipt = 1;
-		await expect(f.manager().ensureRunning(scope)).rejects.toThrow();
+		await expect(f.manager().ensureRunning(scope, undefined)).rejects.toThrow();
 		expect(f.runtime.stop).not.toHaveBeenCalled();
 		expect(f.runtime.destroy).not.toHaveBeenCalled();
 	});
@@ -225,7 +229,9 @@ function launchRecoveryTests() {
 		f.faults.write = 0;
 		f.faults.receipt = 1;
 		f.faults.loseDatabase = true;
-		await expect(f.manager().ensureRunning(scope)).rejects.toMatchObject({
+		await expect(
+			f.manager().ensureRunning(scope, undefined),
+		).rejects.toMatchObject({
 			context: expect.objectContaining({
 				containerId: "created-handle",
 				projectId: "project",
@@ -240,12 +246,12 @@ function launchRecoveryTests() {
 		const f = fixture();
 		f.faults.write = 0;
 		f.faults.ready = 1;
-		await expect(f.manager().ensureRunning(scope)).rejects.toThrow();
+		await expect(f.manager().ensureRunning(scope, undefined)).rejects.toThrow();
 		expect(f.row()).toMatchObject({
 			containerId: "created-handle",
 			status: "provisioning",
 		});
-		expect(await f.manager().ensureRunning(scope)).toMatchObject({
+		expect(await f.manager().ensureRunning(scope, undefined)).toMatchObject({
 			status: "running",
 		});
 		expect(f.runtime.launch).toHaveBeenCalledOnce();

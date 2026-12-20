@@ -562,6 +562,35 @@ const WAKING_ROUTES: [string, string, Record<string, unknown>][] = [
 	["processes/kill", "killProcess", { processId: "p" }],
 ];
 
+/**
+ * Routes whose manager method never reaches `ensureRunning`: they read or end
+ * state, or (build/*, files/download) are trusted-only and never wake a
+ * sleeping sandbox. A new route must be listed in one of the two tables.
+ */
+const NON_WAKING_ROUTES = [
+	"capabilities",
+	"active",
+	"info",
+	"inspect",
+	"files/download",
+	"processes/peek",
+	"stop",
+	"build/reuse",
+	"build/release",
+	"destroy",
+];
+
+test("every sandbox route is classified as waking (carries the TTL) or not", () => {
+	const registered = createSandboxRoutes(stubManager)
+		.routes.filter((route) => route.method !== "ALL")
+		.map((route) => route.path.replace(/^\/(:externalId\/)?/, ""));
+	const classified = [
+		...WAKING_ROUTES.map(([action]) => action),
+		...NON_WAKING_ROUTES,
+	];
+	expect([...new Set(registered)].sort()).toEqual([...classified].sort());
+});
+
 describe("launch TTL on every route that can wake the sandbox", () => {
 	const calls: { method: string; args: unknown[] }[] = [];
 	/** A manager whose every method records its arguments. */
@@ -618,6 +647,30 @@ describe("launch TTL on every route that can wake the sandbox", () => {
 			expect(calls[0].method).toBe(method);
 			expect(calls[0].args).toContainEqual(
 				expect.objectContaining({ ttlSeconds: 120 }),
+			);
+		},
+	);
+
+	test.each(
+		WAKING_ROUTES.flatMap(([action, method, body]) => [
+			[action, method, 120, 120, body] as const,
+			[action, method, 86400, 600, body] as const,
+		]),
+	)(
+		"%s gives manager.%s min(worker TTL %s, BOAT_TTL_SECONDS=600) = %s",
+		async (action, method, requested, expected, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			process.env.BOAT_TTL_SECONDS = "600";
+			const routes = createSandboxRoutes(recording(true));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { ttlSeconds: requested },
+			});
+			expect(res.status).toBe(200);
+			expect(calls.map((call) => call.method)).toEqual([method]);
+			expect(calls[0].args).toContainEqual(
+				expect.objectContaining({ ttlSeconds: expected }),
 			);
 		},
 	);

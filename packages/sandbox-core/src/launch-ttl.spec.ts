@@ -18,25 +18,28 @@ const scope = {
 };
 const launch = { ttlSeconds: 120 };
 
-/** A sandbox that went idle: its record holds a stopped handle. */
-function sleeping(enforcesLaunchTtl = true) {
+/**
+ * A sandbox that went idle (its record holds a stopped handle), or with
+ * `awake` one that is already running.
+ */
+function sleeping(enforcesLaunchTtl = true, awake = false) {
 	let row: SandboxRecord = {
 		id: "record",
 		externalId: scope.externalId,
-		containerId: "slept",
-		status: "sleeping",
+		containerId: awake ? "live" : "slept",
+		status: awake ? "running" : "sleeping",
 		image: "image",
 		volumeName: "volume",
 		lastActiveAt: new Date(),
 	};
-	let state: SandboxRuntimeState = "exited";
+	let state: SandboxRuntimeState = awake ? "running" : "exited";
 	const store: SandboxStore = {
 		find: async () => row,
 		create: async () => row,
-		update: async (_id, patch) => {
+		update: vi.fn(async (_id: string, patch: Partial<SandboxRecord>) => {
 			row = { ...row, ...patch };
 			return row;
-		},
+		}),
 		touch: async () => {},
 	};
 	const stream: RuntimeExecStream = {
@@ -71,7 +74,7 @@ function sleeping(enforcesLaunchTtl = true) {
 		runtime,
 		prepareLaunch: async () => ({ env: {} }),
 	});
-	return { manager, runtime };
+	return { manager, runtime, store };
 }
 
 /**
@@ -123,6 +126,16 @@ describe("launch TTL on every manager path that wakes a sandbox", () => {
 				previousHandle: "slept",
 				ttlSeconds: 120,
 			});
+		},
+	);
+
+	test.each(WAKES)(
+		"%s on an already-running sandbox does not relaunch or extend it",
+		async (_name, call) => {
+			const { manager, runtime, store } = sleeping(true, true);
+			await call(manager).catch(() => undefined);
+			expect(runtime.launch).not.toHaveBeenCalled();
+			expect(store.update).not.toHaveBeenCalled();
 		},
 	);
 

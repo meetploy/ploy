@@ -319,10 +319,17 @@ export class SandboxManager {
 	 * both run a container with the same name. Every command and file operation
 	 * passes through here, so a healthy running sandbox is reused without the
 	 * lifecycle lock; anything else takes the lock and re-checks under it.
+	 *
+	 * This is the one place a caller's launch options (including a worker's
+	 * `ttlSeconds`) reach a launch or resume. `launch` is deliberately a
+	 * required parameter: every action that can wake the sandbox has to forward
+	 * its caller's options (or pass `undefined` explicitly), so a new action
+	 * cannot silently drop the TTL. A sandbox that is already running is reused
+	 * as is; its lifetime is never changed here.
 	 */
 	async ensureRunning(
 		scope: SandboxScope,
-		launch?: SandboxLaunchOptions,
+		launch: SandboxLaunchOptions | undefined,
 	): Promise<SandboxRecord> {
 		return (
 			(await this.reuseRunning(scope, launch)) ??
