@@ -101,6 +101,14 @@ export const leaseInput = bindingInput
 		}
 	});
 export type LeaseInput = z.infer<typeof leaseInput>;
+/** Branch heads or open pull requests of one granted repository, one bounded page at a time. */
+export const refsInput = bindingInput
+	.extend({
+		kind: z.enum(["branches", "pulls"]),
+		page: z.number().int().min(1).max(10).default(1),
+	})
+	.strict();
+export type RefsInput = z.infer<typeof refsInput>;
 export interface BrokerPolicy {
 	id: string;
 	organizationId: string;

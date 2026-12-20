@@ -3,13 +3,19 @@ import { getGitHubAppInstallationCredential } from "@meetploy/db";
 export async function issueSelectedRepositoryCredential(
 	installationId: number,
 	repositoryId: number,
-	operation: "read" | "push" | "pr",
+	operation: "read" | "push" | "pr" | "refs",
 	mintDeadline?: number,
 ) {
+	// "refs" lists branch heads and open pull requests: read-only, no contents.
 	const permissions: Record<string, "read" | "write"> =
 		operation === "pr"
 			? { contents: "read", metadata: "read", pull_requests: "write" }
-			: { contents: operation === "push" ? "write" : "read", metadata: "read" };
+			: operation === "refs"
+				? { contents: "read", metadata: "read", pull_requests: "read" }
+				: {
+						contents: operation === "push" ? "write" : "read",
+						metadata: "read",
+					};
 	const deadline: [] | [number] =
 		mintDeadline === undefined ? [] : [mintDeadline];
 	let credential: Awaited<
