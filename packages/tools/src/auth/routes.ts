@@ -425,12 +425,15 @@ async function rateLimit(
 	name: AuthRateLimitName,
 	subject: string | null,
 ): Promise<void> {
-	if (!subject) {
+	// A per-IP rule without a known client address uses one shared "unknown"
+	// bucket (as auth emails do) instead of being skipped.
+	const key = subject || (name.endsWith("PerIp") ? "unknown" : null);
+	if (!key) {
 		return;
 	}
 	const rule = AUTH_RATE_LIMITS[name];
 	const result = await rt.rateLimiter.hit(
-		`ploy-auth:${rt.scope}:${name}:${subject}`,
+		`ploy-auth:${rt.scope}:${name}:${key}`,
 		rule.limit,
 		rule.windowSeconds,
 	);

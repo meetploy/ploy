@@ -2363,6 +2363,9 @@ export const sandbox = snakeCase.table(
 		launchPolicyKey: text(),
 		protectedLease: jsonb().$type<Record<string, unknown>>(),
 		creationAttempt: jsonb().$type<SandboxCreationAttempt>(),
+		// Why a sandbox became destroyed without an explicit destroy (e.g. its
+		// provider machine expired); null for explicit destroys and live rows.
+		destroyedReason: text(),
 		sleepAfterS: integer().notNull().default(600),
 		keepAlive: boolean().notNull().default(false),
 		lastActiveAt: timestamp().notNull().defaultNow(),

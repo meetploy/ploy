@@ -87,6 +87,11 @@ import {
 	trustedResponseAttribution,
 	type ResponseAttribution,
 } from "@meetploy/shared";
+import {
+	canonicalPeerIp,
+	getTrustedClientIpHeader,
+	normalizeClientIp,
+} from "@meetploy/shared";
 
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
@@ -201,8 +206,13 @@ export function initializeAuth(service, endpoint) {
 		async signup(email, password, metadata) {
 			return await makeAuthRequest("/signup", "POST", { email, password, metadata });
 		},
-		async signin(email, password) {
-			return await makeAuthRequest("/signin", "POST", { email, password });
+		async signin(email, password, options) {
+			// Server code signing a visitor in passes the IP of the request it is
+			// serving, so credential limits apply per visitor, not per calling worker.
+			const body = { email, password };
+			if (typeof options?.ip === "string" && options.ip) body.clientIp = options.ip;
+			if (options?.transport === "token") body.transport = "token";
+			return await makeAuthRequest("/signin", "POST", body);
 		},
 		async signout(sessionToken) {
 			return await makeAuthRequest("/signout", "POST", {}, sessionToken);
@@ -1783,6 +1793,8 @@ interface Fetcher {
 }
 
 interface Env extends DiagnosticEnv {
+	/** Header the edge sets to the client address (see public-ingress.ts). */
+	PLOY_CLIENT_IP_HEADER?: string;
 	loader: {
 		get: (id: string | null, factory: () => Promise<WorkerConfig>) => Worker;
 	};
@@ -1902,7 +1914,17 @@ function createBuildingPageResponse(
  */
 export function authProxyHeaders(
 	request: Request,
-	context: { requestId: string; attemptId: string; publicOrigin: string },
+	context: {
+		requestId: string;
+		attemptId: string;
+		publicOrigin: string;
+		/**
+		 * True behind the platform edge (`PLOY_CLIENT_IP_HEADER` set): public
+		 * ingress replaced `X-Real-IP` with the client address the edge observed,
+		 * and the socket peer is only the edge proxy.
+		 */
+		trustedClientIpHeader?: boolean;
+	},
 ): Record<string, string> {
 	const headers: Record<string, string> = {
 		"X-Request-Id": context.requestId,
@@ -1920,9 +1942,15 @@ export function authProxyHeaders(
 			headers[name] = value;
 		}
 	}
-	const clientIp = (request as Request & { cf?: { clientIp?: unknown } }).cf
-		?.clientIp;
-	if (typeof clientIp === "string" && clientIp) {
+	// Ploy Auth keys its per-IP limits on this. Behind the edge the socket peer
+	// is the edge proxy (one shared bucket for every visitor), so only the
+	// ingress-set X-Real-IP counts there; otherwise the peer, without its port.
+	const clientIp = context.trustedClientIpHeader
+		? normalizeClientIp(request.headers.get("X-Real-IP"))
+		: canonicalPeerIp(
+				(request as Request & { cf?: { clientIp?: unknown } }).cf?.clientIp,
+			);
+	if (clientIp) {
 		headers["X-Ploy-Client-Ip"] = clientIp;
 	}
 	return headers;
@@ -3558,6 +3586,7 @@ const handler = {
 									requestId,
 									attemptId,
 									publicOrigin,
+									trustedClientIpHeader: getTrustedClientIpHeader(env) !== null,
 								}),
 								body:
 									event.method !== "GET" && event.method !== "HEAD"

@@ -1,6 +1,16 @@
 import type { SandboxCapabilityProfile } from "./sandbox-policy.js";
 
 export const BUILD_SANDBOX_PREFIX = "ploy-build:";
+// Same value as sandbox-core's PRIVATE_EXECUTION_SANDBOX_PREFIX.
+const PRIVATE_EXECUTION_SANDBOX_ID_PREFIX = "_ploy:private-execution:v2:";
+
+/** Platform-owned sandboxes (builds, private executions) hidden from customer listings. */
+export function isPlatformSandboxId(externalId: string): boolean {
+	return (
+		externalId.startsWith(BUILD_SANDBOX_PREFIX) ||
+		externalId.startsWith(PRIVATE_EXECUTION_SANDBOX_ID_PREFIX)
+	);
+}
 
 /**
  * Public Sandbox API surface, modeled on Cloudflare's Sandbox SDK.
