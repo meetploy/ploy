@@ -529,10 +529,17 @@ end
 -- loses one entry at a time while it is still over the share, so it ends
 -- within one entry of it. The trim evicts until the write fits, capped at
 -- 'budget' entries because Redis runs the script atomically; a write the cap
--- stops is refused. What it freed stays free for its retry: the projects it
--- trimmed are still over the share or within one entry of it, they are
--- refused above ceiling - headroom, and the write needs no more than
--- headroom. Only writers within their own share can take that room.
+-- stops is refused. The trimmed projects cannot take back what it freed with
+-- entry writes: they end over the share or within one entry of it, an entry
+-- write that leaves its writer over the share is refused above
+-- ceiling - headroom, and the retry needs no more than headroom. Two other
+-- writes can take that room: entry writes of projects within their own
+-- share, which are entitled to it, and tag writes and mark_stale of any
+-- project, which get no headroom because refusing them marks the whole
+-- project stale. Those are bounded per project by maxTags tag records of at
+-- most 512 charged bytes each (98-byte record, 36-character project id) and
+-- one 352-byte marker, so the retry bound grows by that much per over-share
+-- project (see docs/plans/nextjs-isr.md, "Fair share at the ceiling").
 local function make_room(p, writer_bytes, delta, ceiling, headroom, budget)
   local total = tonumber(redis.call('GET', GLOBAL) or '0') or 0
   if total + delta <= ceiling and (delta <= 0 or total + delta <= ceiling - headroom) then
