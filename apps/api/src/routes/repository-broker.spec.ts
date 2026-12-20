@@ -48,6 +48,10 @@ vi.mock("../services/repository-broker.js", () => ({
 	revokeRepositoryLease: vi.fn(),
 	revokeRepositoryCommand: vi.fn(),
 }));
+const refs = vi.hoisted(() => vi.fn());
+vi.mock("../services/repository-broker-refs.js", () => ({
+	listRepositoryRefs: refs,
+}));
 vi.mock("@meetploy/db", () => ({ db: {} }));
 vi.mock("../middleware/organization-role.js", () => ({
 	assertOrganizationManager: vi.fn(),
@@ -190,6 +194,52 @@ describe("repository broker HTTP authority", () => {
 				})
 			).status,
 		).toBe(401);
+	});
+	it("serves ref lookups to the service credential only, with a strict bounded body", async () => {
+		const { publicRoutes } = fixture();
+		refs.mockReset().mockResolvedValue({
+			repositoryId: "github_99",
+			kind: "branches",
+			page: 1,
+			nextPage: null,
+			defaultBranch: "main",
+			refs: [{ name: "main", sha: "a".repeat(40) }],
+		});
+		const body = {
+			tenantId: "tenant",
+			repositoryId: "github_99",
+			authorizationId: "grant",
+			version: 1,
+			identity: { issuer: "http://localhost:4002", subject: "canonical-owner" },
+			kind: "branches",
+		};
+		expect(
+			(await publicRoutes.request("/broker/grants/refs", json(body))).status,
+			"a native login is not a service credential",
+		).toBe(403);
+		const ok = await publicRoutes.request(
+			"/broker/grants/refs",
+			json(body, "service-secret"),
+		);
+		expect(ok.status).toBe(200);
+		expect(ok.headers.get("cache-control")).toBe("no-store");
+		expect(refs).toHaveBeenCalledWith(f.b, { ...body, page: 1 });
+		for (const bad of [
+			{ ...body, page: 11 },
+			{ ...body, kind: "tags" },
+			{ ...body, perPage: 1000 },
+			{ ...body, repositoryId: "owner/private" },
+		]) {
+			expect(
+				(
+					await publicRoutes.request(
+						"/broker/grants/refs",
+						json(bad, "service-secret"),
+					)
+				).status,
+			).toBe(400);
+		}
+		expect(refs).toHaveBeenCalledTimes(1);
 	});
 	it("fails closed until the explicit instance flag is enabled", async () => {
 		vi.stubEnv("REPOSITORY_BROKER_ENABLED", "false");
