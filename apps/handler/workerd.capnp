@@ -141,7 +141,10 @@ const worker :Workerd.Worker = (
     (name = "RESPONSE_COMPRESSION", fromEnvironment = "RESPONSE_COMPRESSION"),
     (name = "WORKER_STARTUP_CPU_LIMIT_MS", fromEnvironment = "WORKER_STARTUP_CPU_LIMIT_MS"),
     (name = "TENANT_CPU_SHARE_LIMIT", fromEnvironment = "TENANT_CPU_SHARE_LIMIT"),
-    (name = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS", fromEnvironment = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS")
+    (name = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS", fromEnvironment = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS"),
+    # Must match publicIngressWorker: it overwrites X-Real-IP with the
+    # edge-observed client only when set, and auth trusts X-Real-IP only then.
+    (name = "PLOY_CLIENT_IP_HEADER", fromEnvironment = "PLOY_CLIENT_IP_HEADER")
   ],
   tails = ["log"]
 );
