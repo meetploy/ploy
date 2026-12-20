@@ -1,4 +1,5 @@
 import { db } from "@meetploy/db";
+import { isNativeBoatPolicyTtl } from "@meetploy/shared";
 
 import { boatRecipeProvenance } from "./boat-recipe.js";
 import { SandboxProjectPolicyError } from "./project-policy.js";
@@ -58,10 +59,7 @@ export async function resolveNativeProjectLaunch(
 			: {};
 	if (
 		executionLimits.machineType !== "small" ||
-		typeof executionLimits.ttlSeconds !== "number" ||
-		!Number.isInteger(executionLimits.ttlSeconds) ||
-		executionLimits.ttlSeconds < 1 ||
-		executionLimits.ttlSeconds > 600
+		!isNativeBoatPolicyTtl(executionLimits.ttlSeconds)
 	) {
 		deny(
 			"Native sandbox policy execution limits are missing or invalid; explicitly reactivate its approved bounded recipe",

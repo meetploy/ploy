@@ -202,7 +202,8 @@ describe("approved native execution budget", () => {
 		{ machineType: "large", ttlSeconds: 600 },
 		{ machineType: "small", ttlSeconds: 0 },
 		{ machineType: "small", ttlSeconds: -1 },
-		{ machineType: "small", ttlSeconds: 601 },
+		{ machineType: "small", ttlSeconds: 3601 },
+		{ machineType: "small", ttlSeconds: 86400 },
 		{ machineType: "small", ttlSeconds: 1.5 },
 		{ machineType: "small", ttlSeconds: "600" },
 	])(
@@ -233,6 +234,48 @@ describe("approved native execution budget", () => {
 			resolveNativeProjectLaunch(scope, launch, null, "boat", fixture().policy),
 		).rejects.toThrow("execution limits");
 	});
+	test.each([1800, 3600])(
+		"honours a project's raised approved TTL of %is",
+		async (ttlSeconds) => {
+			const policy = {
+				...fixture().policy,
+				provenance: {
+					...fixture().policy.provenance,
+					executionLimits: { machineType: "small", ttlSeconds },
+				},
+			};
+			const resolved = await resolveNativeProjectLaunch(
+				scope,
+				undefined,
+				null,
+				"boat",
+				policy,
+			);
+			expect(resolved).toMatchObject({
+				machineType: "small",
+				ttlSeconds,
+				launchPolicyKey: `db:project-fixture:7:boat:small:${ttlSeconds}`,
+			});
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds: 600 },
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({ ttlSeconds: 600 });
+			await expect(
+				resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds: ttlSeconds + 1 },
+					null,
+					"boat",
+					policy,
+				),
+			).rejects.toThrow("execution limits");
+		},
+	);
 	test("allows a shorter caller TTL without losing the explicit machine bound", async () => {
 		const resolved = await resolveNativeProjectLaunch(
 			scope,

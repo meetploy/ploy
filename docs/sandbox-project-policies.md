@@ -99,7 +99,7 @@ Commands run as a sudo-capable user. `BoatRuntime` therefore ignores the Docker-
 
 - the completed recipe snapshot;
 - machine type `small`;
-- a TTL of at most 600 s;
+- the project's approved TTL: 600 s unless an organization owner/admin sets another value from 1 to 3600 s with `ploy api project sandbox-policy set-ttl` ([details](boat-native-recipes.md#approved-ttl-per-project)); a launch can only shorten it;
 - `noEnv`;
 - no OCI image.
 

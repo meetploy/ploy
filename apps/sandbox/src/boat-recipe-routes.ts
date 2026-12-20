@@ -6,6 +6,7 @@ import { HTTPException } from "hono/http-exception";
 
 import { db, ProjectStatus, shortid, sql, tables } from "@meetploy/db";
 import { preserveResourceOwnerGrantProvenance } from "@meetploy/sandbox-core/resource-owner";
+import { isNativeBoatPolicyTtl } from "@meetploy/shared";
 
 import { createBoatRecipeMaintenanceRoutes } from "./boat-recipe-maintenance-routes.js";
 import {
@@ -480,6 +481,20 @@ async function activateNativeRecipe(row: Operation, api: BoatApi) {
 		const existingLimits = existing?.provenance?.executionLimits as
 			| Record<string, unknown>
 			| undefined;
+		// The approved TTL is a per-project owner/admin decision, not part of the
+		// recipe: reactivating new software keeps a valid stored value and only
+		// missing/invalid bounds fall back to the default.
+		const executionLimits = {
+			machineType: provenance.executionLimits.machineType,
+			ttlSeconds:
+				existing?.provider === "boat" &&
+				existing.sourceKind === "boat-setup" &&
+				existingLimits?.machineType ===
+					provenance.executionLimits.machineType &&
+				isNativeBoatPolicyTtl(existingLimits.ttlSeconds)
+					? existingLimits.ttlSeconds
+					: provenance.executionLimits.ttlSeconds,
+		};
 		if (
 			existing &&
 			!existing.disabledAt &&
@@ -491,8 +506,8 @@ async function activateNativeRecipe(row: Operation, api: BoatApi) {
 			existing.templateSnapshotId === provenance.templateSnapshotId &&
 			existing.provenance?.recipeHash === provenance.recipeHash &&
 			existing.provenance?.operationId === row.id &&
-			existingLimits?.machineType === provenance.executionLimits.machineType &&
-			existingLimits?.ttlSeconds === provenance.executionLimits.ttlSeconds
+			existingLimits?.machineType === executionLimits.machineType &&
+			existingLimits?.ttlSeconds === executionLimits.ttlSeconds
 		) {
 			return existing;
 		}
@@ -504,7 +519,7 @@ async function activateNativeRecipe(row: Operation, api: BoatApi) {
 			templateName: provenance.templateName,
 			templateSnapshotId: provenance.templateSnapshotId,
 			provenance: preserveResourceOwnerGrantProvenance(
-				provenance,
+				{ ...provenance, executionLimits },
 				existing?.provenance,
 			),
 			capabilityProfile: "isolated",
