@@ -588,6 +588,12 @@ export interface NextjsCacheRouteOptions {
 	 * touching Postgres or Redis, so apps render.
 	 */
 	isDisabled?: () => boolean;
+	/**
+	 * While disabled: true once every stored entry already reads as stale
+	 * (`NextjsCacheSwitch.revalidationsCovered`), so `tags/revalidate` can
+	 * acknowledge without a write instead of failing the caller with a 503.
+	 */
+	revalidationCovered?: () => boolean;
 }
 
 function logRejection(
@@ -690,6 +696,17 @@ export function createNextjsCacheRuntimeHandler(
 		if (options.isDisabled?.()) {
 			await c.req.raw.body?.cancel().catch(() => undefined);
 			record("disabled");
+			if (action === "tags/revalidate" && options.revalidationCovered?.()) {
+				// The global marker was raised after the cache went off and nothing
+				// was written since, so this project's entries are all stale already:
+				// the invalidation holds, the same contract as a project-stale degrade.
+				return c.json({
+					success: true,
+					stored: false,
+					degraded: "project-stale",
+					reason: "disabled",
+				});
+			}
 			return c.json(failOpenBody(action, "disabled"));
 		}
 

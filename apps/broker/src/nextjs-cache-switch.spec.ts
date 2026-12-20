@@ -171,6 +171,62 @@ describe("ISR cache off switch on a running broker", () => {
 		expect(lastModified).toBeLessThan(after.staleBefore as number);
 	});
 
+	it("a broker restarted with the cache back on still serves entries from before the off period as stale", async () => {
+		startService();
+		await cacheSwitch().poll();
+		const [seconds, micros] = await redis.time();
+		const lastModified =
+			Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
+		await call(scopeA, "set", { key: "/a", value: entry(lastModified) });
+
+		// Off, then the broker restarts (deploy, env change) with the switch
+		// already back on: no in-process re-enable ever runs.
+		await writeFile(file, "true");
+		await cacheSwitch().poll();
+		service.redis?.disconnect();
+		await rm(file);
+		startService();
+		await cacheSwitch().poll();
+		expect(cacheSwitch().disabled()).toBe(false);
+
+		const after = (await call(scopeA, "get", { key: "/a" })).json;
+		expect(JSON.parse(after.value as string)).toMatchObject({ lastModified });
+		expect(lastModified).toBeLessThan(after.staleBefore as number);
+	});
+
+	it("acknowledges a revalidation while off once the off period is marked, and it holds after re-enabling", async () => {
+		startService();
+		await cacheSwitch().poll();
+		const [seconds, micros] = await redis.time();
+		const lastModified =
+			Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
+		await call(scopeA, "set", { key: "/a", value: entry(lastModified) });
+
+		await writeFile(file, "true");
+		await cacheSwitch().poll();
+		expect(cacheSwitch().revalidationsCovered()).toBe(true);
+		const keys = await redis.dbsize();
+		expect(
+			(await call(scopeA, "tags/revalidate", { tags: ["models"] })).json,
+		).toEqual({
+			success: true,
+			stored: false,
+			degraded: "project-stale",
+			reason: "disabled",
+		});
+		// Nothing was written for it.
+		expect(await redis.dbsize()).toBe(keys);
+		expect((await call(scopeA, "get", { key: "/a" })).json).toMatchObject({
+			success: false,
+			error: "disabled",
+		});
+
+		await writeFile(file, "false");
+		await cacheSwitch().poll();
+		const after = (await call(scopeA, "get", { key: "/a" })).json;
+		expect(lastModified).toBeLessThan(after.staleBefore as number);
+	});
+
 	it("polls the file on its own and starts enabled without it", async () => {
 		startService({ NEXTJS_CACHE_SWITCH_POLL_MS: "20" });
 		stop = service.startSweeper();
@@ -279,13 +335,55 @@ describe("NextjsCacheSwitch", () => {
 		expect(fromEnv.disabled()).toBe(true);
 
 		// A disabled file holds from the first request after a restart.
+		const markFromFile = vi.fn(async () => 1);
 		const fromFile = createNextjsCacheSwitch(
 			{ NEXTJS_CACHE_DISABLED_FILE: "/switch" },
-			onEnable,
+			markFromFile,
 			async () => "true",
 			(path) => (path === "/switch" ? " true\n" : ""),
 		);
 		expect(fromFile.disabled()).toBe(true);
-		expect(onEnable).not.toHaveBeenCalled();
+		expect(markFromFile).not.toHaveBeenCalled();
+	});
+
+	it("covers revalidations only once the off period is marked, retrying until it is", async () => {
+		quiet();
+		let content = "true";
+		const onEnable = vi.fn(async () => 2);
+		const onDisable = vi
+			.fn<() => Promise<unknown>>()
+			.mockRejectedValueOnce(new Error("Redis unreachable"))
+			.mockResolvedValue(1);
+		const cacheSwitch = new NextjsCacheSwitch({
+			defaultDisabled: false,
+			onEnable,
+			onDisable,
+			readSync: () => content,
+			read: async () => content,
+		});
+		// Started off (e.g. after a restart): not covered until the marker is up.
+		expect(cacheSwitch.disabled()).toBe(true);
+		expect(cacheSwitch.revalidationsCovered()).toBe(false);
+		await cacheSwitch.poll();
+		expect(onDisable).toHaveBeenCalledTimes(1);
+		expect(cacheSwitch.revalidationsCovered()).toBe(false);
+		await cacheSwitch.poll();
+		expect(onDisable).toHaveBeenCalledTimes(2);
+		expect(cacheSwitch.revalidationsCovered()).toBe(true);
+		await cacheSwitch.poll();
+		expect(onDisable).toHaveBeenCalledTimes(2);
+
+		content = "false";
+		await cacheSwitch.poll();
+		expect(onEnable).toHaveBeenCalledTimes(1);
+		expect(cacheSwitch.disabled()).toBe(false);
+		expect(cacheSwitch.revalidationsCovered()).toBe(false);
+
+		// A new off period needs a new marker: writes happened in between.
+		content = "true";
+		onDisable.mockRejectedValueOnce(new Error("Redis unreachable"));
+		await cacheSwitch.poll();
+		expect(cacheSwitch.disabled()).toBe(true);
+		expect(cacheSwitch.revalidationsCovered()).toBe(false);
 	});
 });

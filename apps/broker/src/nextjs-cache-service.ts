@@ -101,6 +101,7 @@ export function createNextjsCacheService(
 		memory: createRedisMemoryGuard(redis, limits),
 		verifyScope: createScopeVerifier(options.checkScope, limits.scopeMemoMs),
 		isDisabled: () => cacheSwitch.disabled(),
+		revalidationCovered: () => cacheSwitch.revalidationsCovered(),
 	});
 	return {
 		handler,
