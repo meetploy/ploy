@@ -151,7 +151,7 @@ export interface SandboxClient {
  */
 export interface SandboxBinding {
 	readonly capabilities?: SandboxInspectionCapabilities;
-	get: (id: string) => SandboxClient;
+	get: (id: string, options?: SandboxGetOptions) => SandboxClient;
 }
 export interface SandboxProcessOptions extends SandboxExecOptions {
 	/** Stable caller-owned id. Reusing it ensures at-most-once launch while sandbox files survive. */
@@ -159,6 +159,17 @@ export interface SandboxProcessOptions extends SandboxExecOptions {
 }
 export interface SandboxInspectionCapabilities {
 	readonly readOnlyInspection: true;
+	/** `get(id, { ttlSeconds })` sends the TTL with every action that may launch. */
+	readonly launchTtlSeconds?: true;
+}
+/** Options of `get(id, options)`, applied when an action launches the sandbox. */
+export interface SandboxGetOptions {
+	/**
+	 * Absolute lifetime of the sandbox VM in seconds if this client launches it.
+	 * Can only shorten the default: project recipe policies refuse values above
+	 * their approved TTL. Ignored when the sandbox is already running.
+	 */
+	ttlSeconds?: number;
 }
 export interface SandboxInspectOptions {
 	processId?: string;

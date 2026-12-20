@@ -67,6 +67,9 @@ export function isProviderUnavailable(error: unknown): boolean {
  * Log the failure with a request id and, in production, return only that id:
  * error text can carry paths, provider responses or command output.
  */
+/** Invalid caller launch options: a 400, never a provider error. */
+export class SandboxLaunchOptionsError extends Error {}
+
 function serverError(
 	action: string,
 	error: unknown,
@@ -75,6 +78,9 @@ function serverError(
 ) {
 	const launchContext =
 		error instanceof SandboxLaunchError ? error.context : {};
+	if (error instanceof SandboxLaunchOptionsError) {
+		return badRequest(error.message);
+	}
 	if (error instanceof ProcessStartError) {
 		const status =
 			error.code === "invalid_process_id"
@@ -173,11 +179,22 @@ interface ResolvedScope {
  * Launch options a customer worker may set. Image, AI credentials and
  * keepAlive are reserved for trusted callers, and the idle timeout is clamped
  * so a worker can't keep a machine (and its billing) alive indefinitely.
+ * `ttlSeconds` can only shorten the absolute sandbox lifetime: it is capped at
+ * the provider default a launch without it gets, and project recipe policies
+ * bound it again by their approved TTL.
  */
 function launchFor(
 	resolved: ResolvedScope,
 	launch: SandboxLaunchOptions | undefined,
 ): SandboxLaunchOptions | undefined {
+	if (
+		launch?.ttlSeconds !== undefined &&
+		(!Number.isSafeInteger(launch.ttlSeconds) || launch.ttlSeconds < 1)
+	) {
+		throw new SandboxLaunchOptionsError(
+			"launch.ttlSeconds must be a positive integer",
+		);
+	}
 	if (!launch || resolved.trusted) {
 		return launch;
 	}
@@ -188,7 +205,23 @@ function launchFor(
 			typeof launch.sleepAfterS === "number"
 				? Math.min(Math.max(launch.sleepAfterS, 60), maxSleepAfterS)
 				: undefined,
+		ttlSeconds:
+			launch.ttlSeconds === undefined
+				? undefined
+				: Math.min(launch.ttlSeconds, workerTtlCeilingSeconds()),
 	};
+}
+
+/**
+ * Longest TTL a worker may request: the absolute TTL a launch without one gets
+ * (`BOAT_TTL_SECONDS`, else the 24 h provider default), so the option never
+ * extends a sandbox's lifetime.
+ */
+function workerTtlCeilingSeconds(): number {
+	const configured = Number(process.env.BOAT_TTL_SECONDS);
+	return Number.isSafeInteger(configured) && configured > 0
+		? configured
+		: 24 * 60 * 60;
 }
 
 function hasScope(scope: unknown): scope is SandboxScope {

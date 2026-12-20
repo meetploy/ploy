@@ -222,6 +222,17 @@ export interface SandboxFileReadRequest {
 }
 export interface SandboxInspectionCapabilities {
 	readonly readOnlyInspection: true;
+	/** `get(id, { ttlSeconds })` sends the TTL with every action that may launch. */
+	readonly launchTtlSeconds?: true;
+}
+/** Options of `get(id, options)`, applied when an action launches the sandbox. */
+export interface SandboxGetOptions {
+	/**
+	 * Absolute lifetime of the sandbox VM in seconds if this client launches it.
+	 * Can only shorten the default: project recipe policies refuse values above
+	 * their approved TTL. Ignored when the sandbox is already running.
+	 */
+	ttlSeconds?: number;
 }
 export interface SandboxInspectOptions {
 	processId?: string;
@@ -247,7 +258,7 @@ export interface SandboxInspection {
 }
 export interface SandboxNamespace {
 	readonly capabilities?: SandboxInspectionCapabilities;
-	get: (id: string) => SandboxClient;
+	get: (id: string, options?: SandboxGetOptions) => SandboxClient;
 }
 
 export interface SandboxInfo {

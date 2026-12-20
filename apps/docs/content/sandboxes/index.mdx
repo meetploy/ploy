@@ -48,6 +48,14 @@ Call `env.SANDBOX.get(id)` to get a client scoped to one sandbox. Reusing the
 same `id` across requests resolves the same sandbox, so its files and state
 persist between calls.
 
+To cap how long a sandbox may live, pass `env.SANDBOX.get(id, { ttlSeconds })`.
+If a call through that client launches or resumes the sandbox, it gets that
+absolute lifetime in seconds (a positive integer). The option can only shorten
+the platform default: longer values are capped, and a project sandbox recipe
+refuses values above its approved TTL. It does not change a sandbox that is
+already running. `env.SANDBOX.capabilities.launchTtlSeconds` is `true` where
+the binding supports it.
+
 ## Basic Example
 
 ```typescript title="src/index.ts"

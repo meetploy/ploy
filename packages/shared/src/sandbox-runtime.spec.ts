@@ -154,6 +154,60 @@ function sdkTests() {
 		await expect(client.inspect()).rejects.toThrow("503");
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
+	test("get(id, { ttlSeconds }) sends the TTL only with actions that may launch", async () => {
+		const fetch = vi.fn(async (url: string, _init: RequestInit) =>
+			url.endsWith("/sessions")
+				? Response.json({ sessionId: "session" })
+				: Response.json({ stdout: "", stderr: "", exitCode: 0, success: true }),
+		);
+		const namespace = initialize("Sandbox", { fetch }, "https://sandbox.test", {
+			organizationId: "org",
+			projectId: "project",
+		});
+		expect(namespace.capabilities?.launchTtlSeconds).toBe(true);
+		const client = namespace.get("task", { ttlSeconds: 120 });
+		await client.exec("true");
+		await client.writeFile("/tmp/a", "x");
+		await client.startProcess("agent", { processId: "p" });
+		await client.gitCheckout("https://example.test/repo.git");
+		await (await client.createSession()).exec("true");
+		await client.readFile("/tmp/a");
+		await client.inspect();
+		const bodies = fetch.mock.calls.map(([url, init]) => [
+			url.replace("https://sandbox.test/v1/sandboxes/task/", ""),
+			(JSON.parse(String(init.body)) as { launch?: unknown }).launch,
+		]);
+		expect(bodies).toEqual([
+			["exec", { ttlSeconds: 120 }],
+			["files/write", { ttlSeconds: 120 }],
+			["processes/start", { ttlSeconds: 120 }],
+			["git-checkout", { ttlSeconds: 120 }],
+			["sessions", undefined],
+			["exec", { ttlSeconds: 120 }],
+			["files/read", undefined],
+			["inspect", undefined],
+		]);
+		await namespace.get("plain").exec("true");
+		expect(
+			JSON.parse(String(fetch.mock.calls.at(-1)![1].body)),
+		).not.toHaveProperty("launch");
+	});
+	test.each([0, -1, 1.5, Number.NaN, "60"])(
+		"get(id, { ttlSeconds: %s }) is refused before any request",
+		(ttlSeconds) => {
+			const fetch = vi.fn();
+			const namespace = initialize(
+				"Sandbox",
+				{ fetch },
+				"https://sandbox.test",
+				{ organizationId: "org", projectId: "project" },
+			);
+			expect(() =>
+				namespace.get("task", { ttlSeconds: ttlSeconds as number }),
+			).toThrow("positive integer");
+			expect(fetch).not.toHaveBeenCalled();
+		},
+	);
 }
 
 describe("injected sandbox process contract", sdkTests);

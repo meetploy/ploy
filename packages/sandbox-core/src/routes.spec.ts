@@ -315,6 +315,58 @@ describe("sandbox HTTP routing", () => {
 		expect(launches[0]).toEqual({ envVars: { FOO: "bar" }, sleepAfterS: 600 });
 	});
 
+	test.each([
+		[undefined, 120, 120],
+		[undefined, 999999, 86400],
+		["900", 600, 600],
+		["900", 3600, 900],
+	])(
+		"a worker can shorten, never extend, the sandbox TTL (BOAT_TTL_SECONDS=%s, %s -> %s)",
+		async (configured, requested, expected) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			if (configured === undefined) {
+				delete process.env.BOAT_TTL_SECONDS;
+			} else {
+				process.env.BOAT_TTL_SECONDS = configured;
+			}
+			try {
+				const token = await createSandboxToken("org", "proj");
+				const res = await app.request("/v1/sandboxes/demo/launch", {
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						authorization: `Bearer ${token}`,
+					},
+					body: JSON.stringify({ scope, launch: { ttlSeconds: requested } }),
+				});
+				expect(res.status).toBe(200);
+				expect(launches[0]).toEqual({ ttlSeconds: expected });
+			} finally {
+				delete process.env.BOAT_TTL_SECONDS;
+			}
+		},
+	);
+
+	test.each([0, -5, 1.5, "60"])(
+		"an invalid launch ttlSeconds (%s) is a 400 and never launches",
+		async (ttlSeconds) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const token = await createSandboxToken("org", "proj");
+			const res = await app.request("/v1/sandboxes/demo/launch", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({ scope, launch: { ttlSeconds } }),
+			});
+			expect(res.status).toBe(400);
+			expect(launches).toEqual([]);
+		},
+	);
+
 	test("a trusted caller keeps its launch options", async () => {
 		process.env.NODE_ENV = "production";
 		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";

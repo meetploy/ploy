@@ -6,7 +6,17 @@
  * the behavior is identical regardless of how the worker is bundled.
  */
 export const SANDBOX_RUNTIME_CODE = `
-const __ploySandboxInspectionCapabilities = Object.freeze({ readOnlyInspection: true });
+const __ploySandboxInspectionCapabilities = Object.freeze({ readOnlyInspection: true, launchTtlSeconds: true });
+
+function __ploySandboxLaunch(options) {
+	if (options === undefined || options === null || options.ttlSeconds === undefined) {
+		return undefined;
+	}
+	if (!Number.isSafeInteger(options.ttlSeconds) || options.ttlSeconds < 1) {
+		throw new TypeError("Sandbox ttlSeconds must be a positive integer");
+	}
+	return Object.freeze({ ttlSeconds: options.ttlSeconds });
+}
 
 function __ploySandboxEndpoint(serviceUrl, id, action) {
 	const base = serviceUrl.endsWith("/") ? serviceUrl : serviceUrl + "/";
@@ -32,22 +42,24 @@ async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, t
 	return response;
 }
 
-function __ploySandboxMethods(service, serviceUrl, id, scope, token, sessionId) {
+function __ploySandboxMethods(service, serviceUrl, id, scope, token, sessionId, launch) {
 	const withSession = (body) => (sessionId ? { ...body, sessionId: sessionId } : body);
+	// Actions that may launch the sandbox carry the launch options of get(id, options).
+	const launching = (body) => withSession(launch ? { ...body, launch: launch } : body);
 	return {
 		async exec(command, options) {
-			const r = await __ploySandboxCall(service, serviceUrl, id, "exec", withSession({ command: command, options: options }), scope, token);
+			const r = await __ploySandboxCall(service, serviceUrl, id, "exec", launching({ command: command, options: options }), scope, token);
 			return await r.json();
 		},
 		async execStream(command, options) {
-			const r = await __ploySandboxCall(service, serviceUrl, id, "exec-stream", withSession({ command: command, options: options }), scope, token);
+			const r = await __ploySandboxCall(service, serviceUrl, id, "exec-stream", launching({ command: command, options: options }), scope, token);
 			if (!r.body) {
 				throw new Error("Sandbox exec-stream response body was empty");
 			}
 			return r.body;
 		},
 		async writeFile(path, content) {
-			await __ploySandboxCall(service, serviceUrl, id, "files/write", withSession({ path: path, content: content }), scope, token);
+			await __ploySandboxCall(service, serviceUrl, id, "files/write", launching({ path: path, content: content }), scope, token);
 		},
 		async readFile(path) {
 			const r = await __ploySandboxCall(service, serviceUrl, id, "files/read", withSession({ path: path }), scope, token);
@@ -65,13 +77,13 @@ function __ploySandboxMethods(service, serviceUrl, id, scope, token, sessionId) 
 			return data.entries;
 		},
 		async gitCheckout(repoUrl, options) {
-			await __ploySandboxCall(service, serviceUrl, id, "git-checkout", withSession({ repoUrl: repoUrl, options: options }), scope, token);
+			await __ploySandboxCall(service, serviceUrl, id, "git-checkout", launching({ repoUrl: repoUrl, options: options }), scope, token);
 		},
 		async setEnvVars(vars) {
 			await __ploySandboxCall(service, serviceUrl, id, "env", withSession({ vars: vars }), scope, token);
 		},
 		async startProcess(command, options) {
-			const r = await __ploySandboxCall(service, serviceUrl, id, "processes/start", withSession({ command: command, options: options }), scope, token);
+			const r = await __ploySandboxCall(service, serviceUrl, id, "processes/start", launching({ command: command, options: options }), scope, token);
 			return await r.json();
 		},
 		async listProcesses() {
@@ -112,7 +124,8 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 	const token = hasServiceBinding ? maybeToken : scopeOrToken;
 	return {
 		get capabilities() { return __ploySandboxInspectionCapabilities; },
-		get(id) {
+		get(id, options) {
+			const launch = __ploySandboxLaunch(options);
 			const scope = {
 				organizationId: scopeBase.organizationId,
 				projectId: scopeBase.projectId,
@@ -130,13 +143,13 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 					}, scope, token);
 					return await r.json();
 				},
-				...__ploySandboxMethods(service, serviceUrl, id, scope, token),
+				...__ploySandboxMethods(service, serviceUrl, id, scope, token, undefined, launch),
 				async createSession(options) {
 					const r = await __ploySandboxCall(service, serviceUrl, id, "sessions", { options: options }, scope, token);
 					const data = await r.json();
 					return {
 						sessionId: data.sessionId,
-						...__ploySandboxMethods(service, serviceUrl, id, scope, token, data.sessionId),
+						...__ploySandboxMethods(service, serviceUrl, id, scope, token, data.sessionId, launch),
 					};
 				},
 				async destroy() {
