@@ -87,8 +87,7 @@ export class DockerRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
-		sandboxCapabilities(spec.capabilityProfile);
-		if (spec.capabilityProfile === "task-supervisor" && !spec.harden) {
+		if (sandboxCapabilities(spec.capabilityProfile).length && !spec.harden) {
 			throw new Error(
 				"Task supervisor capabilities require hardened sandbox execution",
 			);

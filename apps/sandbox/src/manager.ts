@@ -21,7 +21,7 @@ import {
 	type SandboxRuntime,
 	type SandboxStore,
 } from "@meetploy/sandbox-core";
-import { createAIToken } from "@meetploy/shared";
+import { createAIToken, isSandboxCapabilityProfile } from "@meetploy/shared";
 
 import { resolveNativeProjectLaunch } from "./boat-project-policy.js";
 import { BoatRuntime, validateBoatEnv } from "./boat-runtime.js";
@@ -39,6 +39,7 @@ import {
 
 import type { StoredExecutionLease } from "@meetploy/sandbox-core";
 import type {
+	SandboxCapabilityProfile,
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
 	SandboxScope,
@@ -100,6 +101,7 @@ function toRecord(row: SandboxRow): SandboxRecord {
 		protectedLease:
 			row.protectedLease as unknown as StoredExecutionLease | null,
 		creationAttempt: row.creationAttempt,
+		destroyedReason: row.destroyedReason,
 		lastActiveAt: row.lastActiveAt,
 		projectId: row.projectId,
 		organizationId: row.organizationId,
@@ -164,11 +166,13 @@ export const dbStore: SandboxStore = {
 		return toRecord(row);
 	},
 	async update(id, patch) {
-		const set: Partial<typeof tables.sandbox.$inferInsert> = {
-			lastActiveAt: new Date(),
-		};
+		// Automatic retirement is not activity; keep the real last-active time.
+		const set: Partial<typeof tables.sandbox.$inferInsert> =
+			patch.destroyedReason ? {} : { lastActiveAt: new Date() };
 		if (patch.status !== undefined) {
 			set.status = patch.status as SandboxStatus;
+			set.destroyedReason =
+				patch.status === "destroyed" ? (patch.destroyedReason ?? null) : null;
 		}
 		if (patch.containerId !== undefined) {
 			set.containerId = patch.containerId;
@@ -466,11 +470,7 @@ export async function resolveBaseProjectLaunch(
 			"Project recipe requires provider-native verification before execution",
 		);
 	}
-	if (
-		stored &&
-		stored.capabilityProfile !== "isolated" &&
-		stored.capabilityProfile !== "task-supervisor"
-	) {
+	if (stored && !isSandboxCapabilityProfile(stored.capabilityProfile)) {
 		throw new Error("Unsupported stored sandbox capability profile");
 	}
 	return resolveProjectLaunch(
@@ -483,9 +483,8 @@ export async function resolveBaseProjectLaunch(
 			? {
 					...stored,
 					image: stored.image!,
-					capabilityProfile: stored.capabilityProfile as
-						| "isolated"
-						| "task-supervisor",
+					capabilityProfile:
+						stored.capabilityProfile as SandboxCapabilityProfile,
 				}
 			: undefined,
 	);

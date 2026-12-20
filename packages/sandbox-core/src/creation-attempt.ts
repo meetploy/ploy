@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { isSandboxCapabilityProfile } from "@meetploy/shared";
+
 import type {
 	SandboxCreationAttempt,
 	SandboxCreationBinding,
@@ -30,9 +32,7 @@ function validAttempt(value: unknown): value is SandboxCreationAttempt {
 		(attempt.policyKey === null || typeof attempt.policyKey === "string") &&
 		Boolean(binding) &&
 		(binding!.snapshotId === null || typeof binding!.snapshotId === "string") &&
-		(binding!.profile === null ||
-			binding!.profile === "isolated" ||
-			binding!.profile === "task-supervisor")
+		(binding!.profile === null || isSandboxCapabilityProfile(binding!.profile))
 	);
 }
 
