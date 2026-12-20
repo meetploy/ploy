@@ -201,8 +201,13 @@ export function initializeAuth(service, endpoint) {
 		async signup(email, password, metadata) {
 			return await makeAuthRequest("/signup", "POST", { email, password, metadata });
 		},
-		async signin(email, password) {
-			return await makeAuthRequest("/signin", "POST", { email, password });
+		async signin(email, password, options) {
+			// Server code signing a visitor in passes the IP of the request it is
+			// serving, so credential limits apply per visitor, not per calling worker.
+			const body = { email, password };
+			if (typeof options?.ip === "string" && options.ip) body.clientIp = options.ip;
+			if (options?.transport === "token") body.transport = "token";
+			return await makeAuthRequest("/signin", "POST", body);
 		},
 		async signout(sessionToken) {
 			return await makeAuthRequest("/signout", "POST", {}, sessionToken);
