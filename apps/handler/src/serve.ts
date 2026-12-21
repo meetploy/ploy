@@ -1986,6 +1986,21 @@ export function authProxyHeaders(
 }
 
 /**
+ * `authProxyHeaders` as the `/_ploy/auth/*` proxy calls it: X-Real-IP is
+ * trusted exactly when this worker has a `PLOY_CLIENT_IP_HEADER` binding.
+ */
+export function authProxyHeadersForEnv(
+	request: Request,
+	env: { PLOY_CLIENT_IP_HEADER?: string },
+	context: { requestId: string; attemptId: string; publicOrigin: string },
+): Record<string, string> {
+	return authProxyHeaders(request, {
+		...context,
+		trustedClientIpHeader: getTrustedClientIpHeader(env) !== null,
+	});
+}
+
+/**
  * The visitor IP for web analytics: the runtime's socket peer, or the
  * `X-Real-IP` of a peer inside WEB_ANALYTICS_TRUSTED_PROXY_CIDRS (the ingress
  * overwrites that header). A malformed range list trusts no proxy and counts
@@ -3653,11 +3668,10 @@ const handler = {
 							`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 							{
 								method: event.method,
-								headers: authProxyHeaders(event, {
+								headers: authProxyHeadersForEnv(event, env, {
 									requestId,
 									attemptId,
 									publicOrigin,
-									trustedClientIpHeader: getTrustedClientIpHeader(env) !== null,
 								}),
 								body:
 									event.method !== "GET" && event.method !== "HEAD"
