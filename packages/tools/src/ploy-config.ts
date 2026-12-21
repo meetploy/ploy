@@ -1695,8 +1695,12 @@ function validateServiceBindings(
 	}
 }
 export interface PloyNextJsConfig {
-	/** Read-only build-time prerenders; disabled unless explicitly selected. */
-	cache?: "disabled" | "static";
+	/**
+	 * `static`: read-only build-time prerenders. `isr`: a writable incremental
+	 * cache with time-based and on-demand revalidation. Disabled unless
+	 * explicitly selected.
+	 */
+	cache?: "disabled" | "static" | "isr";
 }
 function validateNextJsConfig(
 	config: PloyConfig["nextjs"],
@@ -1718,10 +1722,11 @@ function validateNextJsConfig(
 	if (
 		config.cache !== undefined &&
 		config.cache !== "disabled" &&
-		config.cache !== "static"
+		config.cache !== "static" &&
+		config.cache !== "isr"
 	) {
 		throw new Error(
-			`'nextjs.cache' in ${configFile} must be 'disabled' or 'static' (read-only prerenders, no ISR)`,
+			`'nextjs.cache' in ${configFile} must be 'disabled' or 'static' (read-only prerenders, no ISR), or 'isr' (incremental static regeneration)`,
 		);
 	}
 }

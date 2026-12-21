@@ -28,6 +28,9 @@ interface NextjsCacheFacade {
 		revalidate: (
 			tags: (string | { tag: string; stale?: number; expire?: number })[],
 		) => Promise<boolean>;
+		write: (
+			tags: string[],
+		) => Promise<{ ok: boolean; degraded?: string; reason?: string }>;
 	};
 	lock: (url: string) => Promise<boolean>;
 	revalidate: (
@@ -37,8 +40,9 @@ interface NextjsCacheFacade {
 }
 
 const warn = vi.fn();
+const errorLog = vi.fn();
 const initialize = runInNewContext(
-	`${NEXTJS_CACHE_RUNTIME_CODE.replace("export function initializeNextjsCache", "function initializeNextjsCache")}\ninitializeNextjsCache;`,
+	`${NEXTJS_CACHE_RUNTIME_CODE.replaceAll("export function ", "function ")}\ninitializeNextjsCache;`,
 	{
 		AbortController,
 		Headers,
@@ -258,5 +262,332 @@ describe("initializeNextjsCache", () => {
 		expect(
 			await initialize(undefined, ENDPOINT, undefined).revalidate("/"),
 		).toBeNull();
+	});
+});
+
+interface Observer {
+	state: { bypass: boolean; lastModified?: number };
+	observe: (event: { kind: string; lastModified?: number }) => void;
+}
+
+const runtime = runInNewContext(
+	`${NEXTJS_CACHE_RUNTIME_CODE.replaceAll("export function ", "function ")}
+({ initializeNextjsCache, createNextjsCacheObserver, createWorkerSelfReference, applyNextjsCacheHeaders, settleNextjsCacheRevalidations });`,
+	{
+		AbortController,
+		Headers,
+		JSON,
+		Math,
+		Number,
+		Promise,
+		Request,
+		Response,
+		String,
+		URL,
+		clearTimeout,
+		console: { warn, error: errorLog },
+		setTimeout,
+	},
+) as {
+	initializeNextjsCache: (
+		cache: Fetcher | undefined,
+		endpoint: string,
+		self: Fetcher | undefined,
+		options?: { observe?: Observer["observe"] },
+	) => NextjsCacheFacade & { report: Observer["observe"] };
+	createNextjsCacheObserver: () => Observer;
+	createWorkerSelfReference: (facade: NextjsCacheFacade) => {
+		fetch: (input: RequestInfo, init?: RequestInit) => Promise<Response>;
+	};
+	applyNextjsCacheHeaders: (
+		response: Response,
+		request: Request,
+		observer: Observer,
+	) => Response;
+	settleNextjsCacheRevalidations: (
+		response: Response,
+		observer: Observer,
+	) => Promise<Response>;
+};
+
+describe("ISR request observation", () => {
+	it("records failures and rejections, and keeps report off the facade's keys", async () => {
+		const observer = runtime.createNextjsCacheObserver();
+		const { service } = jsonService((action) =>
+			action === "set"
+				? { success: true, stored: false, reason: "quota" }
+				: { success: true, value: null },
+		);
+		const cache = runtime.initializeNextjsCache(service, ENDPOINT, undefined, {
+			observe: observer.observe,
+		});
+		expect(Object.keys(cache).sort()).toEqual([
+			"delete",
+			"get",
+			"lock",
+			"read",
+			"revalidate",
+			"set",
+			"tags",
+		]);
+		expect(await cache.get("/a")).toBeNull();
+		expect(observer.state.bypass).toBe(false);
+		cache.report({ kind: "entry", lastModified: 1234 });
+		expect(observer.state.lastModified).toBe(1234);
+		expect(await cache.set("/a", "x")).toBe(false);
+		expect(observer.state.bypass).toBe(true);
+
+		const failed = runtime.createNextjsCacheObserver();
+		const down = runtime.initializeNextjsCache(
+			{
+				fetch: async () => {
+					throw new Error("broker down");
+				},
+			},
+			ENDPOINT,
+			undefined,
+			{ observe: failed.observe },
+		);
+		expect(await down.get("/a")).toBeNull();
+		expect(failed.state.bypass).toBe(true);
+	});
+});
+
+describe("WORKER_SELF_REFERENCE", () => {
+	function selfReference() {
+		const revalidate = vi.fn(
+			async () =>
+				new Response(null, { headers: { "x-nextjs-cache": "REVALIDATED" } }),
+		);
+		const facade = { revalidate } as unknown as NextjsCacheFacade;
+		return { revalidate, self: runtime.createWorkerSelfReference(facade) };
+	}
+
+	it("forwards only HEAD revalidations, to the pinned deployment", async () => {
+		const { revalidate, self } = selfReference();
+		const response = await self.fetch(
+			"https://attacker.example/blog/post?x=1",
+			{ method: "HEAD", headers: { "x-prerender-revalidate": "preview-id" } },
+		);
+		expect(response.headers.get("x-nextjs-cache")).toBe("REVALIDATED");
+		const [path, headers] = revalidate.mock.calls[0] as unknown as [
+			string,
+			Headers,
+		];
+		expect(path).toBe("/blog/post?x=1");
+		expect(headers.get("x-prerender-revalidate")).toBe("preview-id");
+	});
+
+	it.each([
+		["GET", { "x-prerender-revalidate": "preview-id" }],
+		["POST", { "x-prerender-revalidate": "preview-id" }],
+		["HEAD", {}],
+	])("refuses %s %j", async (method, headers) => {
+		const { revalidate, self } = selfReference();
+		const response = await self.fetch("https://example.com/blog", {
+			method,
+			headers,
+		});
+		expect(response.status).toBe(403);
+		expect(revalidate).not.toHaveBeenCalled();
+	});
+
+	it("turns failures into a 500 response", async () => {
+		const failing = runtime.createWorkerSelfReference({
+			revalidate: async () => {
+				throw new Error("loop");
+			},
+		} as unknown as NextjsCacheFacade);
+		const headers = { "x-prerender-revalidate": "preview-id" };
+		expect(
+			(await failing.fetch("https://x/a", { method: "HEAD", headers })).status,
+		).toBe(500);
+		const empty = runtime.createWorkerSelfReference({
+			revalidate: async () => null,
+		} as unknown as NextjsCacheFacade);
+		expect(
+			(await empty.fetch("https://x/a", { method: "HEAD", headers })).status,
+		).toBe(500);
+		expect((await failing.fetch("not a url")).status).toBe(500);
+	});
+});
+
+describe("applyNextjsCacheHeaders", () => {
+	function apply(
+		headers: Record<string, string>,
+		request: Request = new Request("https://example.com/time"),
+		state: Observer["state"] = { bypass: false },
+	) {
+		return runtime.applyNextjsCacheHeaders(
+			new Response("body", { headers }),
+			request,
+			{ state, observe: () => undefined },
+		);
+	}
+
+	it.each([
+		[{ "x-opennext-cache": "HIT" }, "hit"],
+		[{ "x-opennext-cache": "STALE" }, "stale"],
+		[{ "x-nextjs-cache": "HIT" }, "hit"],
+		[{ "x-nextjs-cache": "STALE" }, "stale"],
+		[{ "x-nextjs-cache": "MISS" }, "miss"],
+		[{ "x-nextjs-cache": "REVALIDATED" }, "miss"],
+	])("maps %j to %s", async (headers, state) => {
+		const response = apply(headers, undefined, {
+			bypass: false,
+			lastModified: Date.now() - 5_000,
+		});
+		expect(response.headers.get("x-ploy-cache")).toBe(state);
+		expect(response.headers.get("age")).toEqual(
+			state === "miss" ? null : expect.stringMatching(/^[45]$/),
+		);
+		expect(await response.text()).toBe("body");
+	});
+
+	it.each([
+		["POST", {}],
+		["GET", { cookie: "__prerender_bypass=1" }],
+		["GET", { cookie: "__next_preview_data=1" }],
+		["HEAD", { "x-prerender-revalidate": "preview-id" }],
+	])("answers bypass for %s %j", (method, headers) => {
+		const response = apply(
+			{ "x-nextjs-cache": "HIT" },
+			new Request("https://example.com/time", { method, headers }),
+		);
+		expect(response.headers.get("x-ploy-cache")).toBe("bypass");
+		expect(response.headers.get("age")).toBeNull();
+	});
+
+	it("answers bypass after a cache failure or a rejected write", () => {
+		const response = apply({ "x-nextjs-cache": "MISS" }, undefined, {
+			bypass: true,
+		});
+		expect(response.headers.get("x-ploy-cache")).toBe("bypass");
+	});
+
+	it("drops an x-ploy-cache the app set itself", () => {
+		expect(
+			apply({ "x-ploy-cache": "hit" }).headers.get("x-ploy-cache"),
+		).toBeNull();
+		expect(
+			apply({ "x-ploy-cache": "hit", "x-nextjs-cache": "MISS" }).headers.get(
+				"x-ploy-cache",
+			),
+		).toBe("miss");
+	});
+
+	it("leaves responses the cache never saw untouched", () => {
+		const original = new Response("asset");
+		expect(
+			runtime.applyNextjsCacheHeaders(
+				original,
+				new Request("https://example.com/logo.png"),
+				{ state: { bypass: false }, observe: () => undefined },
+			),
+		).toBe(original);
+	});
+});
+
+describe("ISR tag writes", () => {
+	it.each([
+		[
+			"stored",
+			() => Response.json({ success: true, stored: true }),
+			{ ok: true },
+		],
+		[
+			"degraded to project-stale",
+			() =>
+				Response.json({
+					success: true,
+					stored: false,
+					degraded: "project-stale",
+					reason: "tag_count",
+				}),
+			{ ok: true, degraded: "project-stale", reason: "tag_count" },
+		],
+		[
+			"refused by an open circuit",
+			() => Response.json({ success: false, error: "circuit_open" }),
+			{ ok: false, reason: "circuit_open" },
+		],
+		[
+			"not stored",
+			() => Response.json({ success: true, stored: false, reason: "quota" }),
+			{ ok: false, reason: "quota" },
+		],
+		[
+			"unreachable",
+			() => {
+				throw new Error("broker down");
+			},
+			{ ok: false, reason: "broker unreachable or timed out" },
+		],
+	])("reports a tag write that was %s", async (_name, answer, outcome) => {
+		const cache = runtime.initializeNextjsCache(
+			{ fetch: vi.fn(async () => answer()) },
+			ENDPOINT,
+			undefined,
+		);
+		expect(await cache.tags.write(["prices"])).toEqual(outcome);
+		expect(await cache.tags.revalidate(["prices"])).toBe(outcome.ok);
+	});
+
+	it("turns the response into a retryable 503 when a tag write of the request failed", async () => {
+		errorLog.mockClear();
+		const observer = runtime.createNextjsCacheObserver();
+		const cache = runtime.initializeNextjsCache(
+			{
+				fetch: vi.fn(async () =>
+					Response.json({ success: false, error: "disabled" }),
+				),
+			},
+			ENDPOINT,
+			undefined,
+			{ observe: observer.observe },
+		);
+		const ok = new Response("ok");
+		expect(await runtime.settleNextjsCacheRevalidations(ok, observer)).toBe(ok);
+
+		void cache.tags.revalidate(["prices"]);
+		const response = await runtime.settleNextjsCacheRevalidations(
+			new Response("revalidated"),
+			observer,
+		);
+		expect(response.status).toBe(503);
+		expect(response.headers.get("retry-after")).toBe("1");
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(await response.text()).toBe(
+			"Cache revalidation failed (disabled). Nothing was invalidated; retry the request.\n",
+		);
+		expect(observer.state.bypass).toBe(true);
+		expect(errorLog).toHaveBeenCalledWith(
+			expect.stringContaining("did not take effect (disabled)"),
+		);
+	});
+
+	it("keeps the response when every tag write took effect, degraded or not", async () => {
+		const observer = runtime.createNextjsCacheObserver();
+		const answers = [
+			{ success: true, stored: true },
+			{
+				success: true,
+				stored: false,
+				degraded: "project-stale",
+				reason: "ceiling",
+			},
+		];
+		const cache = runtime.initializeNextjsCache(
+			{ fetch: vi.fn(async () => Response.json(answers.shift())) },
+			ENDPOINT,
+			undefined,
+			{ observe: observer.observe },
+		);
+		void cache.tags.revalidate(["a"]);
+		void cache.tags.write(["b"]);
+		const response = new Response("revalidated");
+		expect(
+			await runtime.settleNextjsCacheRevalidations(response, observer),
+		).toBe(response);
 	});
 });

@@ -1,0 +1,3 @@
+kind: nextjs
+nextjs:
+  cache: isr

@@ -2647,16 +2647,26 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// bindings, defined non-enumerable so env enumeration (e.g. OpenNext's
 	// process.env population) never sees it. Absent unless the deployment
 	// opted in, so every other wrapper is unchanged.
+	// The observer records what the cache served for the x-ploy-cache and age
+	// headers. WORKER_SELF_REFERENCE serves Pages Router res.revalidate over
+	// the same facade: HEAD revalidations of this deployment only. A tag write
+	// of the request that did not take effect turns the response into a 503.
 	if (config.nextjsCache) {
 		imports.push(
-			'import { initializeNextjsCache } from "./__ploy_runtime/nextjs-cache-runtime.js";',
+			'import { applyNextjsCacheHeaders, createNextjsCacheObserver, createWorkerSelfReference, initializeNextjsCache, settleNextjsCacheRevalidations } from "./__ploy_runtime/nextjs-cache-runtime.js";',
 		);
 		envInjections.push(
-			`Object.defineProperty(userEnv, ${JSON.stringify(NEXTJS_CACHE_FACADE_NAME)}, { value: initializeNextjsCache(withDiagnosticContext(platformEnv.__ployNextCache, request), ${JSON.stringify(
+			"const __ployNextCacheObserver = createNextjsCacheObserver();",
+			`const __ployNextCacheFacade = initializeNextjsCache(withDiagnosticContext(platformEnv.__ployNextCache, request), ${JSON.stringify(
 				`http://broker${nextjsCacheRuntimePath(config.organizationId, config.projectId, config.deploymentId)}`,
-			)}, platformEnv.__ployNextSelf), enumerable: false, writable: false, configurable: false });`,
+			)}, platformEnv.__ployNextSelf, { observe: __ployNextCacheObserver.observe });`,
+			`Object.defineProperty(userEnv, ${JSON.stringify(NEXTJS_CACHE_FACADE_NAME)}, { value: __ployNextCacheFacade, enumerable: false, writable: false, configurable: false });`,
+			'Object.defineProperty(userEnv, "WORKER_SELF_REFERENCE", { value: createWorkerSelfReference(__ployNextCacheFacade), enumerable: false, writable: false, configurable: false });',
 		);
 	}
+	const userFetch = config.nextjsCache
+		? "applyNextjsCacheHeaders(await settleNextjsCacheRevalidations(await userWorkerModule.fetch(userRequest, userEnv, ctx), __ployNextCacheObserver), userRequest, __ployNextCacheObserver)"
+		: "await userWorkerModule.fetch(userRequest, userEnv, ctx)";
 
 	// Determine which module has queue/workflow handlers
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
@@ -3103,7 +3113,7 @@ export default {
 		const ployContext = { env: userEnv, cf: userRequest.cf, ctx, request: userRequest };
 		try {
 			return await runWithPloyContext(ployContext, async () => {
-				return await userWorkerModule.fetch(userRequest, userEnv, ctx);
+				return ${userFetch};
 			});
 		} catch (error) {
 			if (isServiceUnavailableError(error)) {
@@ -3249,6 +3259,9 @@ const handler = {
 		let responseAttemptId: string = attemptId;
 		let responseSource: DiagnosticEvent["responseSource"] = "platform";
 		let phase: DiagnosticEvent["phase"] = "resolve";
+		// An `isr` deployment's wrapper sets x-ploy-cache itself (and drops any
+		// the app sets), so only then does it pass the x-ploy-* filter below.
+		let keepsNextjsCacheHeader = false;
 		let scope: Pick<
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
@@ -3887,6 +3900,7 @@ const handler = {
 				phase = "invoke";
 				timer?.enter("invoke");
 				responseSource = "application";
+				keepsNextjsCacheHeader = usesNextjsIsrCache(dynamicBuildManifest);
 				Object.assign(observation, {
 					response_source: "application",
 					failure_domain: "unknown",
@@ -3993,7 +4007,8 @@ const handler = {
 			for (const key of Array.from(observedResponse.headers.keys())) {
 				if (
 					key.startsWith("x-ploy-") &&
-					!["x-ploy-project-id", "x-ploy-deployment-id"].includes(key)
+					!["x-ploy-project-id", "x-ploy-deployment-id"].includes(key) &&
+					!(keepsNextjsCacheHeader && key === "x-ploy-cache")
 				) {
 					observedResponse.headers.delete(key);
 				}
