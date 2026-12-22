@@ -82,7 +82,12 @@ export interface RuntimeScopeConfig {
 	hasAssetsBinding: boolean;
 	hasSandboxBindings?: boolean;
 	fileStorages?: FsStorageScope[];
+	/** The deployment opted into the Next.js ISR cache (`nextjs.cache: isr`). */
+	nextjsCache?: boolean;
 }
+
+/** The private loopbacks a worker's env may hold, keyed by scope. */
+export type RuntimeServiceScope = ScopedServiceName | "nextjsCache";
 
 const encode = encodeURIComponent;
 
@@ -104,6 +109,25 @@ export function brokerRuntimePath(
 	return `/runtime/${encode(organizationId)}/${encode(projectId)}/${encode(deploymentId)}/${resourceType}/${encode(resourceId)}/${encode(resourceName)}/`;
 }
 
+/**
+ * Broker prefix of a deployment's Next.js ISR cache. The project id doubles
+ * as the resource id, so the broker can check the path names one project.
+ */
+export function nextjsCacheRuntimePath(
+	organizationId: string,
+	projectId: string,
+	deploymentId: string,
+): string {
+	return brokerRuntimePath(
+		organizationId,
+		projectId,
+		deploymentId,
+		"nextjs-cache",
+		projectId,
+		"isr",
+	);
+}
+
 export function authRuntimePath(
 	projectId: string,
 	deploymentId: string,
@@ -120,8 +144,8 @@ export function emailRuntimePath(
 
 export function runtimeServiceScopes(
 	config: RuntimeScopeConfig,
-): Partial<Record<ScopedServiceName, ScopedServiceProps>> {
-	const scopes: Partial<Record<ScopedServiceName, ScopedServiceProps>> = {};
+): Partial<Record<RuntimeServiceScope, ScopedServiceProps>> {
+	const scopes: Partial<Record<RuntimeServiceScope, ScopedServiceProps>> = {};
 	if (config.databaseIds.length > 0) {
 		scopes.db = {
 			service: "db",
@@ -190,6 +214,20 @@ export function runtimeServiceScopes(
 				projectId: config.projectId,
 				deploymentId: config.deploymentId,
 			},
+		};
+	}
+	// A loopback of its own rather than another broker prefix, so the ISR
+	// cache binding exists only for deployments that opted in.
+	if (config.nextjsCache) {
+		scopes.nextjsCache = {
+			service: "broker",
+			prefixes: [
+				nextjsCacheRuntimePath(
+					config.organizationId,
+					config.projectId,
+					config.deploymentId,
+				),
+			],
 		};
 	}
 	return scopes;
@@ -435,6 +473,33 @@ export interface DeploymentServiceProps {
 	 * project moving to another organization by more than a resolver refresh.
 	 */
 	callerOrganizationId: string;
+}
+
+/**
+ * Host the Next.js ISR self-binding addresses. It resolves to no project, so
+ * the runtime resolver serves the pinned deployment by its ids alone.
+ */
+export const NEXTJS_SELF_HOST = "nextjs-revalidate.ploy.internal";
+
+/**
+ * Props of a `nextjs.cache: isr` worker's private binding to its own
+ * deployment, used for background revalidation. Caller and target are the
+ * same deployment, so the binding grants nothing the worker does not have.
+ */
+export function nextjsSelfServiceProps(
+	organizationId: string,
+	projectId: string,
+	deploymentId: string,
+): DeploymentServiceProps {
+	return {
+		bindingName: "__ployNextSelf",
+		targetProjectId: projectId,
+		targetDeploymentId: deploymentId,
+		targetHost: NEXTJS_SELF_HOST,
+		callerProjectId: projectId,
+		callerDeploymentId: deploymentId,
+		callerOrganizationId: organizationId,
+	};
 }
 
 /**

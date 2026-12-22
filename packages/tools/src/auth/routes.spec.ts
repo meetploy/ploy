@@ -9,7 +9,10 @@ import { runAuthHook } from "@meetploy/shared";
 import { cookieDomainError } from "./cookie-domain.js";
 import { createAuthHooks } from "./hooks.js";
 import { normalizeImportedPasswordHash } from "./password.js";
-import { createMemoryRateLimiter } from "./rate-limit.js";
+import {
+	checkAuthEmailRateLimit,
+	createMemoryRateLimiter,
+} from "./rate-limit.js";
 import {
 	createAuthRoutes,
 	listAuthUsersForAdmin,
@@ -4234,6 +4237,101 @@ describe("binding sign-in client IP", () => {
 			429,
 		);
 		expect((await attempt("b-0@example.com", "198.51.100.2")).status).toBe(401);
+	});
+
+	it("canonicalizes the forwarded client IP and keys IPv6 on its /64", async () => {
+		const { app } = setup();
+		const attempt = (email: string, clientIp: string) =>
+			app.request(
+				"/signin",
+				json({
+					email,
+					password: "wrong-password",
+					transport: "token",
+					clientIp,
+				}),
+			);
+		// Textual variants of one IPv4 address share its bucket.
+		for (let i = 0; i < 15; i++) {
+			expect(
+				(await attempt(`v4-${i}@example.com`, "198.51.100.3")).status,
+			).toBe(401);
+			expect(
+				(await attempt(`m-${i}@example.com`, " ::ffff:198.51.100.3 ")).status,
+			).toBe(401);
+		}
+		expect((await attempt("v4-last@example.com", "198.51.100.3")).status).toBe(
+			429,
+		);
+		// Rotating through one /64 does not escape the limit.
+		for (let i = 0; i < 30; i++) {
+			expect(
+				(
+					await attempt(
+						`v6-${i}@example.com`,
+						`2001:DB8:1:2::${(i + 1).toString(16)}`,
+					)
+				).status,
+			).toBe(401);
+		}
+		expect(
+			(await attempt("v6-last@example.com", "2001:db8:1:2:abcd::1")).status,
+		).toBe(429);
+		// Another /64 has its own bucket.
+		expect(
+			(await attempt("v6-other@example.com", "2001:db8:1:3::1")).status,
+		).toBe(401);
+	});
+
+	it("ignores a forwarded client IP that is not one address", async () => {
+		const { app, runtime } = setup();
+		const attempt = (email: string, clientIp: string) =>
+			app.request(
+				"/signin",
+				json({
+					email,
+					password: "wrong-password",
+					transport: "token",
+					clientIp,
+				}),
+			);
+		// Falls back to the calling worker's address (runtime.clientIp).
+		for (let i = 0; i < 30; i++) {
+			expect(
+				(await attempt(`x-${i}@example.com`, `198.51.100.${i}:443`)).status,
+			).toBe(401);
+		}
+		expect((await attempt("x-last@example.com", "203.0.113.4")).status).toBe(
+			429,
+		);
+		expect(runtime.clientIp).toBe("203.0.113.4");
+	});
+
+	it("keys proxied IPv6 clients on their /64", async () => {
+		const { app, runtime } = setup();
+		const attempt = (email: string) =>
+			app.request("/signin", json({ email, password: "wrong-password" }));
+		for (let i = 0; i < 30; i++) {
+			runtime.clientIp = `2001:db8:5:6::${(i + 1).toString(16)}`;
+			expect((await attempt(`p-${i}@example.com`)).status).toBe(401);
+		}
+		runtime.clientIp = "2001:db8:5:6:ffff::1";
+		expect((await attempt("p-last@example.com")).status).toBe(429);
+		runtime.clientIp = "2001:db8:5:7::1";
+		expect((await attempt("p-other@example.com")).status).toBe(401);
+	});
+
+	it("keys auth email limits on the IPv6 /64", async () => {
+		const limiter = createMemoryRateLimiter();
+		const send = (ip: string, n: number) =>
+			checkAuthEmailRateLimit(limiter, "s", ip, `e-${n}@example.com`);
+		// emailBurstPerIp: 3 per 15 minutes.
+		for (let i = 0; i < 3; i++) {
+			expect((await send(`2001:db8:9:9::${i + 1}`, i)).allowed).toBe(true);
+		}
+		expect((await send("2001:db8:9:9::ff", 3)).allowed).toBe(false);
+		expect((await send("2001:db8:9:a::1", 4)).allowed).toBe(true);
+		expect((await send("::ffff:198.51.100.9", 5)).allowed).toBe(true);
 	});
 
 	it("ignores a client IP sent by a browser", async () => {

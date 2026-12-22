@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	DB_RUNTIME_CODE_PRODUCTION,
 	MAX_LOG_FIELD_CHARS,
+	NEXTJS_CACHE_FACADE_NAME,
+	NEXTJS_CACHE_RUNTIME_CODE,
 } from "@meetploy/shared";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
@@ -2705,6 +2707,567 @@ describe("build preflight", () => {
 		expect(response.status).toBe(422);
 		expect(((await response.json()) as { error: string }).error).toContain(
 			"startup CPU time limit of 750 ms",
+		);
+	});
+});
+
+describe("Next.js ISR cache wiring", () => {
+	const ownCacheEndpoint =
+		"http://broker/runtime/org/project/deployment/nextjs-cache/project/isr/";
+	const isrLines = (source: string) =>
+		source
+			.split("\n")
+			.filter(
+				(line) =>
+					line.includes("nextjs-cache-runtime.js") ||
+					line.includes("initializeNextjsCache(") ||
+					line.includes("__ployNextCache") ||
+					line.includes("WORKER_SELF_REFERENCE"),
+			);
+	const plainUserFetch =
+		"return await userWorkerModule.fetch(userRequest, userEnv, ctx);";
+	const isrUserFetch =
+		"return applyNextjsCacheHeaders(await settleNextjsCacheRevalidations(await userWorkerModule.fetch(userRequest, userEnv, ctx), __ployNextCacheObserver), userRequest, __ployNextCacheObserver);";
+
+	// Each snapshot is the wrapper as generated before the ISR cache existed
+	// (on feat/nextjs-isr-plan). An intended change to the non-ISR wrapper
+	// updates them with `vitest -u`, which shows the change as a reviewable
+	// diff.
+	const snapshotPath = (name: string) =>
+		`__snapshots__/wrapper-${name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")}.snap`;
+
+	const configs: [string, WrapperConfig][] = [
+		["bare worker", baseWrapperConfig({})],
+		[
+			"worker with bindings",
+			baseWrapperConfig({
+				queueBindings: [
+					{ bindingName: "QUEUE", queueId: "queue-id", queueName: "orders" },
+				],
+				cacheBindings: [
+					{ bindingName: "CACHE", cacheId: "cache-id", cacheName: "pages" },
+				],
+				environmentVariables: { API_URL: "https://api.example" },
+			}),
+		],
+		[
+			"Next.js app with handlers over https",
+			baseWrapperConfig({
+				handlersKey: "sites/project/deployment/handlers.js",
+				assetsBinding: "ASSETS",
+				publicProtocol: "https",
+			}),
+		],
+	];
+
+	it.each(configs)(
+		"leaves the %s wrapper byte-identical unless the deployment opted in",
+		async (name, config) => {
+			const plain = generateWrapperCode(config);
+			await expect(plain).toMatchFileSnapshot(snapshotPath(name));
+			expect(generateWrapperCode({ ...config, nextjsCache: false })).toBe(
+				plain,
+			);
+			expect(plain).not.toMatch(/nextjs-cache|__ployNext|__PLOY_NEXT_CACHE/);
+
+			// Opting in only adds the import, the observer, the facade and
+			// WORKER_SELF_REFERENCE definitions, and labels the user response.
+			const isr = generateWrapperCode({ ...config, nextjsCache: true });
+			const added = isrLines(isr);
+			expect(added).toHaveLength(6);
+			expect(added.map((line) => line.trim())).toContain(isrUserFetch);
+			const withoutBlankLines = (lines: string[]) =>
+				lines.filter((line) => line.trim() !== "").join("\n");
+			expect(
+				withoutBlankLines(
+					isr.split("\n").filter((line) => !added.includes(line)),
+				),
+			).toBe(
+				withoutBlankLines(
+					plain.split("\n").filter((line) => line.trim() !== plainUserFetch),
+				),
+			);
+		},
+	);
+
+	function instantiateIsrWrapper(
+		userWorkerModule: WorkerModuleLike,
+		nextjsCache = true,
+	) {
+		const source = generateWrapperCode(baseWrapperConfig({ nextjsCache }))
+			.split("\n")
+			.filter((line) => !line.trimStart().startsWith("import "))
+			.join("\n")
+			.replace("export default {", "moduleExports.handler = {")
+			.replaceAll(/^export const (\w+) =/gm, "moduleExports.$1 =");
+		const nextjsCacheRuntime = runInNewContext(
+			`${NEXTJS_CACHE_RUNTIME_CODE.replaceAll("export function ", "function ")}\n({ initializeNextjsCache, createNextjsCacheObserver, createWorkerSelfReference, applyNextjsCacheHeaders, settleNextjsCacheRevalidations });`,
+			{
+				AbortController,
+				Headers,
+				Request,
+				Response,
+				URL,
+				clearTimeout,
+				console,
+				setTimeout,
+			},
+		) as Record<string, unknown>;
+		const sandbox: Record<string, unknown> = {
+			moduleExports: {},
+			userWorkerModule,
+			withDiagnosticContext: (service: unknown) => service,
+			runWithPloyContext: (_context: unknown, handler: () => unknown) =>
+				handler(),
+			...nextjsCacheRuntime,
+			Response,
+			Request,
+			Headers,
+			URL,
+			crypto,
+		};
+		runInNewContext(source, sandbox);
+		return (
+			sandbox.moduleExports as {
+				handler: {
+					fetch: (
+						request: Request,
+						env: unknown,
+						ctx: unknown,
+					) => Promise<Response>;
+				};
+			}
+		).handler;
+	}
+
+	it.each([
+		["an unreachable broker", null, 503],
+		["an open circuit", { success: false, error: "circuit_open" }, 503],
+		[
+			"a tag write that was not stored",
+			{ success: true, stored: false, reason: "quota" },
+			503,
+		],
+		[
+			"a degraded project-stale write",
+			{
+				success: true,
+				stored: false,
+				degraded: "project-stale",
+				reason: "tag_count",
+			},
+			200,
+		],
+		["a stored tag write", { success: true, stored: true }, 200],
+	])(
+		"labels a request whose revalidateTag met %s with the right status",
+		async (_name, reply, status) => {
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const wrapper = instantiateIsrWrapper({
+				fetch: async (_request: Request, env: unknown) => {
+					const facade = (env as Record<string, unknown>)[
+						NEXTJS_CACHE_FACADE_NAME
+					] as { tags: { revalidate: (tags: string[]) => Promise<boolean> } };
+					// Like Next.js: the tag write runs after the handler returned.
+					void facade.tags.revalidate(["prices"]);
+					return Response.json({ revalidated: true });
+				},
+			});
+			const platformEnv = {
+				__ployNextCache: {
+					fetch: vi.fn(async () => {
+						if (reply === null) {
+							throw new Error("broker down");
+						}
+						return Response.json(reply);
+					}),
+				},
+				__ployNextSelf: { fetch: vi.fn() },
+			};
+			try {
+				const response = await wrapper.fetch(
+					new Request("https://example.com/api/revalidate", {
+						method: "POST",
+					}),
+					platformEnv,
+					{},
+				);
+				expect(response.status).toBe(status);
+				expect(response.headers.get("x-ploy-cache")).toBe("bypass");
+				if (status === 503) {
+					expect(response.headers.get("retry-after")).toBe("1");
+					expect(await response.text()).toContain("Cache revalidation failed");
+					expect(error).toHaveBeenCalledWith(
+						expect.stringContaining("did not take effect"),
+					);
+				} else {
+					expect(await response.json()).toEqual({ revalidated: true });
+					expect(error).not.toHaveBeenCalled();
+				}
+			} finally {
+				error.mockRestore();
+			}
+		},
+	);
+
+	it("exposes only a non-enumerable facade, never the raw bindings", async () => {
+		let userEnv: Record<string, unknown> = {};
+		const wrapper = instantiateIsrWrapper({
+			fetch: async (_request: Request, env: unknown) => {
+				userEnv = env as Record<string, unknown>;
+				return new Response("ok");
+			},
+		});
+		const cacheCalls: Request[] = [];
+		const selfCalls: Request[] = [];
+		const platformEnv = {
+			vars: { PUBLIC_VALUE: "visible" },
+			__ployNextCache: {
+				fetch: vi.fn(async (request: Request) => {
+					cacheCalls.push(request);
+					return Response.json({ success: true, value: '"cached"' });
+				}),
+			},
+			__ployNextSelf: {
+				fetch: vi.fn(async (request: Request) => {
+					selfCalls.push(request);
+					return new Response(null, {
+						headers: { "x-nextjs-cache": "REVALIDATED" },
+					});
+				}),
+			},
+		};
+
+		await wrapper.fetch(new Request("https://example.com/"), platformEnv, {});
+
+		expect(Object.keys(userEnv)).toEqual(["vars"]);
+		expect(JSON.parse(JSON.stringify(userEnv))).toEqual({
+			vars: { PUBLIC_VALUE: "visible" },
+		});
+		expect({ ...userEnv }).toEqual({ vars: { PUBLIC_VALUE: "visible" } });
+		expect("__ployNextCache" in userEnv).toBe(false);
+		expect("__ployNextSelf" in userEnv).toBe(false);
+		const descriptor = Object.getOwnPropertyDescriptor(
+			userEnv,
+			NEXTJS_CACHE_FACADE_NAME,
+		);
+		expect(descriptor).toMatchObject({
+			enumerable: false,
+			writable: false,
+			configurable: false,
+		});
+
+		const facade = descriptor?.value as {
+			get: (key: string) => Promise<unknown>;
+			revalidate: (path: string, headers?: HeadersInit) => Promise<Response>;
+		};
+		expect(Object.keys(facade).sort()).toEqual([
+			"delete",
+			"get",
+			"lock",
+			"read",
+			"revalidate",
+			"set",
+			"tags",
+		]);
+		expect(await facade.get("/pricing")).toBe("cached");
+		expect(cacheCalls[0]?.url).toBe(`${ownCacheEndpoint}get`);
+		const revalidated = await facade.revalidate("/pricing", {
+			"x-prerender-revalidate": "preview",
+		});
+		expect(revalidated.headers.get("x-nextjs-cache")).toBe("REVALIDATED");
+		expect(selfCalls[0]?.method).toBe("HEAD");
+	});
+
+	function isrPlatformEnv(selfCalls: Request[] = []) {
+		return {
+			vars: {},
+			__ployNextCache: {
+				fetch: vi.fn(async () => Response.json({ success: true, value: null })),
+			},
+			__ployNextSelf: {
+				fetch: vi.fn(async (request: Request) => {
+					selfCalls.push(request);
+					return new Response(null, {
+						headers: { "x-nextjs-cache": "REVALIDATED" },
+					});
+				}),
+			},
+		};
+	}
+
+	it("defines a non-enumerable WORKER_SELF_REFERENCE only for isr", async () => {
+		const envs: Record<string, unknown>[] = [];
+		const worker = {
+			fetch: async (_request: Request, env: unknown) => {
+				envs.push(env as Record<string, unknown>);
+				return new Response("ok");
+			},
+		};
+		await instantiateIsrWrapper(worker).fetch(
+			new Request("https://example.com/"),
+			isrPlatformEnv(),
+			{},
+		);
+		await instantiateIsrWrapper(worker, false).fetch(
+			new Request("https://example.com/"),
+			isrPlatformEnv(),
+			{},
+		);
+		const [isrEnv, plainEnv] = envs;
+		expect(
+			Object.getOwnPropertyDescriptor(isrEnv, "WORKER_SELF_REFERENCE"),
+		).toMatchObject({
+			enumerable: false,
+			writable: false,
+			configurable: false,
+		});
+		expect(Object.keys(isrEnv)).toEqual(["vars"]);
+		expect(
+			Object.keys(isrEnv.WORKER_SELF_REFERENCE as Record<string, unknown>),
+		).toEqual(["fetch"]);
+		expect(plainEnv).not.toHaveProperty("WORKER_SELF_REFERENCE");
+		expect(plainEnv).not.toHaveProperty(NEXTJS_CACHE_FACADE_NAME);
+		expect(generateWrapperCode(baseWrapperConfig({}))).not.toContain(
+			"WORKER_SELF_REFERENCE",
+		);
+	});
+
+	it("lets WORKER_SELF_REFERENCE reach only its own deployment with a HEAD revalidation", async () => {
+		const selfCalls: Request[] = [];
+		let selfReference:
+			| { fetch: (input: string, init?: RequestInit) => Promise<Response> }
+			| undefined;
+		const wrapper = instantiateIsrWrapper({
+			fetch: async (_request: Request, env: unknown) => {
+				selfReference = (env as Record<string, typeof selfReference>)
+					.WORKER_SELF_REFERENCE;
+				return new Response("ok");
+			},
+		});
+		await wrapper.fetch(
+			new Request("https://example.com/"),
+			isrPlatformEnv(selfCalls),
+			{},
+		);
+		const revalidate = { "x-prerender-revalidate": "preview-id" };
+		for (const [method, headers] of [
+			["GET", revalidate],
+			["POST", revalidate],
+			["HEAD", {}],
+		] as const) {
+			const refused = await selfReference!.fetch(
+				"https://example.com/blog/post",
+				{ method, headers },
+			);
+			expect(refused.status).toBe(403);
+		}
+		expect(selfCalls).toHaveLength(0);
+
+		const forged = await selfReference!.fetch(
+			"https://other-project.example/blog/post?x=1",
+			{
+				method: "HEAD",
+				headers: { ...revalidate, "x-ploy-host": "other-project.example" },
+			},
+		);
+		expect(forged.status).toBe(200);
+		expect(selfCalls).toHaveLength(1);
+		const [call] = selfCalls;
+		// The host is dropped: the request goes to the pinned self-binding.
+		expect(new URL(call.url).host).not.toContain("other-project");
+		expect(new URL(call.url).pathname).toBe("/blog/post");
+		expect(new URL(call.url).search).toBe("?x=1");
+		expect(call.method).toBe("HEAD");
+	});
+
+	it("labels isr responses with x-ploy-cache and age, and nothing else", async () => {
+		const lastModified = Date.now() - 7_000;
+		const worker = {
+			fetch: async (_request: Request, env: unknown) => {
+				const facade = (
+					env as Record<string, { report: (e: unknown) => void }>
+				)[NEXTJS_CACHE_FACADE_NAME];
+				facade?.report({ kind: "entry", lastModified });
+				return new Response("page", {
+					headers: { "x-nextjs-cache": "HIT" },
+				});
+			},
+		};
+		const isr = await instantiateIsrWrapper(worker).fetch(
+			new Request("https://example.com/time"),
+			isrPlatformEnv(),
+			{},
+		);
+		expect(isr.headers.get("x-ploy-cache")).toBe("hit");
+		expect(Number(isr.headers.get("age"))).toBeGreaterThanOrEqual(6);
+		expect(await isr.text()).toBe("page");
+
+		const posted = await instantiateIsrWrapper(worker).fetch(
+			new Request("https://example.com/time", { method: "POST" }),
+			isrPlatformEnv(),
+			{},
+		);
+		expect(posted.headers.get("x-ploy-cache")).toBe("bypass");
+
+		const plain = await instantiateIsrWrapper(worker, false).fetch(
+			new Request("https://example.com/time"),
+			isrPlatformEnv(),
+			{},
+		);
+		expect(plain.headers.get("x-ploy-cache")).toBeNull();
+		expect(plain.headers.get("age")).toBeNull();
+		expect(plain.headers.get("x-nextjs-cache")).toBe("HIT");
+	});
+
+	describe("worker loading", () => {
+		function loaderEnv(manifest: BuildManifest) {
+			let factory: () => Promise<unknown> = async () => undefined;
+			const loader = {
+				get: vi.fn((_id: string | null, load: () => Promise<unknown>) => {
+					factory = load;
+					return {
+						getEntrypoint: () => ({
+							fetch: async () => {
+								await factory();
+								return new Response(null, { status: 204 });
+							},
+						}),
+					};
+				}),
+			};
+			const s3 = vi.fn(async (url: string | Request) => {
+				const path = String(url);
+				if (path.endsWith("/sites/project/deployment/ploy-manifest.json")) {
+					return Response.json(manifest);
+				}
+				return path.endsWith("/sites/project/deployment/index.js")
+					? new Response("export default {};")
+					: new Response("<Error><Code>NoSuchKey</Code></Error>", {
+							status: 404,
+						});
+			});
+			const exports = {
+				PloyScopedService: vi.fn((options: unknown) => ({ scoped: options })),
+				PloyAiTokenService: vi.fn(),
+				PloyDeploymentService: vi.fn((options: unknown) => ({
+					deployment: options,
+				})),
+			};
+			return {
+				exports,
+				factory: () => factory(),
+				env: {
+					loader,
+					internal: {
+						fetch: vi.fn(async () =>
+							Response.json({
+								projectId: "project",
+								deploymentId: "deployment",
+								projectKind: "dynamic",
+								organizationId: "org",
+							}),
+						),
+					},
+					s3: { fetch: s3 },
+					memoryCache: { read: vi.fn() },
+					outbound: {},
+					tail: {},
+					S3_BUCKET: "ploy",
+					S3_ENDPOINT: "http://s3.local",
+					S3_REGION: "us-east-1",
+					S3_ACCESS_KEY_ID: "key",
+					S3_SECRET_ACCESS_KEY: "secret",
+				} as never,
+				ctx: { exports } as never,
+			};
+		}
+
+		async function loadWorker(manifest: BuildManifest) {
+			const setup = loaderEnv(manifest);
+			const response = await serveModule.PloyPreflightService.fetch(
+				new Request("http://handler-preflight/preflight", {
+					method: "POST",
+					body: JSON.stringify({
+						projectId: "project",
+						deploymentId: "deployment",
+					}),
+				}),
+				setup.env,
+				setup.ctx,
+			);
+			expect(response.status).toBe(200);
+			// The preflight started the worker; build its config once more to
+			// inspect it.
+			const config = (await setup.factory()) as Record<string, unknown>;
+			return { config, exports: setup.exports };
+		}
+
+		it("binds the cache and self loopbacks only for an isr manifest", async () => {
+			const { config, exports } = await loadWorker({
+				version: 1,
+				mainModule: "index.js",
+				nextjs: { cache: "isr" },
+			});
+			const env = config.env as Record<string, unknown>;
+			expect(Object.keys(env).sort()).toEqual([
+				"__ployNextCache",
+				"__ployNextSelf",
+				"vars",
+			]);
+			expect(exports.PloyScopedService).toHaveBeenCalledWith({
+				props: {
+					service: "broker",
+					prefixes: [
+						"/runtime/org/project/deployment/nextjs-cache/project/isr/",
+					],
+				},
+			});
+			expect(exports.PloyDeploymentService).toHaveBeenCalledWith({
+				props: {
+					bindingName: "__ployNextSelf",
+					targetProjectId: "project",
+					targetDeploymentId: "deployment",
+					targetHost: "nextjs-revalidate.ploy.internal",
+					callerProjectId: "project",
+					callerDeploymentId: "deployment",
+					callerOrganizationId: "org",
+				},
+			});
+			expect(config.compatibilityFlags).toContain("disallow_importable_env");
+			const modules = config.modules as Record<string, { js?: string }>;
+			expect(modules["__ploy_runtime/nextjs-cache-runtime.js"]?.js).toBe(
+				NEXTJS_CACHE_RUNTIME_CODE,
+			);
+			expect(modules["__ploy_wrapper.js"]?.js).toContain(
+				"initializeNextjsCache(",
+			);
+		});
+
+		it.each([
+			["no nextjs options", { version: 1, mainModule: "index.js" }],
+			[
+				"static",
+				{ version: 1, mainModule: "index.js", nextjs: { cache: "static" } },
+			],
+			[
+				"disabled",
+				{ version: 1, mainModule: "index.js", nextjs: { cache: "disabled" } },
+			],
+		] as [string, BuildManifest][])(
+			"binds nothing extra for a manifest with %s",
+			async (_name, manifest) => {
+				const { config, exports } = await loadWorker(manifest);
+				expect(Object.keys(config.env as object)).toEqual(["vars"]);
+				expect(exports.PloyScopedService).not.toHaveBeenCalled();
+				expect(exports.PloyDeploymentService).not.toHaveBeenCalled();
+				expect(config.compatibilityFlags).toContain("disallow_importable_env");
+				const modules = config.modules as Record<string, { js?: string }>;
+				expect(
+					Object.keys(modules).some((key) => key.includes("nextjs-cache")),
+				).toBe(false);
+				expect(modules["__ploy_wrapper.js"]?.js).not.toContain("__ployNext");
+			},
 		);
 	});
 });

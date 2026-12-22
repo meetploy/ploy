@@ -219,9 +219,28 @@ export interface SandboxFileReadRequest {
 	scope: SandboxScope;
 	path: string;
 	sessionId?: string;
+	/** Applied if this read/delete/mkdir/list launches or resumes the sandbox. */
+	launch?: SandboxLaunchOptions;
 }
 export interface SandboxInspectionCapabilities {
 	readonly readOnlyInspection: true;
+	/**
+	 * Present only when the sandbox provider enforces a per-launch TTL (Boat).
+	 * Then `get(id, { ttlSeconds })` sends the TTL with every action that can
+	 * launch or resume the sandbox. Without it the option is not applied.
+	 */
+	readonly launchTtlSeconds?: true;
+}
+/** Options of `get(id, options)`, applied when an action launches the sandbox. */
+export interface SandboxGetOptions {
+	/**
+	 * Absolute lifetime of the sandbox VM in seconds if a call through this
+	 * client launches or resumes it (any call except `inspect` and `destroy`).
+	 * Can only shorten the default: project recipe policies refuse values above
+	 * their approved TTL. Ignored when the sandbox is already running, and not
+	 * applied unless `capabilities.launchTtlSeconds` is true.
+	 */
+	ttlSeconds?: number;
 }
 export interface SandboxInspectOptions {
 	processId?: string;
@@ -247,7 +266,7 @@ export interface SandboxInspection {
 }
 export interface SandboxNamespace {
 	readonly capabilities?: SandboxInspectionCapabilities;
-	get: (id: string) => SandboxClient;
+	get: (id: string, options?: SandboxGetOptions) => SandboxClient;
 }
 
 export interface SandboxInfo {

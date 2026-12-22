@@ -16,7 +16,11 @@ const initialize = runInNewContext(
 	binding: string,
 	service: Service,
 	url: string,
-	scope: { organizationId: string; projectId: string },
+	scope: {
+		organizationId: string;
+		projectId: string;
+		capabilities?: { launchTtlSeconds?: boolean };
+	},
 ) => SandboxNamespace;
 afterEach(() => vi.unstubAllGlobals());
 
@@ -154,6 +158,124 @@ function sdkTests() {
 		await expect(client.inspect()).rejects.toThrow("503");
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
+	/** Calls every client method once; returns [route, launch] per request. */
+	async function everyAction(namespace: SandboxNamespace, id: string) {
+		const client = namespace.get(id, { ttlSeconds: 120 });
+		await client.exec("true");
+		await client.execStream("true");
+		await client.writeFile("/tmp/a", "x");
+		await client.readFile("/tmp/a");
+		await client.deleteFile("/tmp/a");
+		await client.mkdir("/tmp/d");
+		await client.listFiles("/tmp");
+		await client.gitCheckout("https://example.test/repo.git");
+		await client.setEnvVars({ A: "1" });
+		await client.startProcess("agent", { processId: "p" });
+		await client.listProcesses();
+		await client.getProcess("p");
+		await client.getProcessLogs("p");
+		await client.streamProcessLogs("p");
+		await client.killProcess("p");
+		const session = await client.createSession();
+		await session.readFile("/tmp/a");
+		await session.killProcess("p");
+		await client.inspect();
+		await client.destroy();
+	}
+	const actionFetch = () =>
+		vi.fn(async (url: string, _init: RequestInit) =>
+			url.endsWith("/sessions")
+				? Response.json({ sessionId: "session" })
+				: url.endsWith("/exec-stream") || url.endsWith("/logs-stream")
+					? new Response("out")
+					: Response.json({
+							stdout: "",
+							stderr: "",
+							exitCode: 0,
+							success: true,
+							entries: [],
+							processes: [],
+						}),
+		);
+	const launches = (fetch: ReturnType<typeof actionFetch>, id: string) =>
+		fetch.mock.calls.map(([url, init]) => [
+			url.replace(`https://sandbox.test/v1/sandboxes/${id}/`, ""),
+			(JSON.parse(String(init.body)) as { launch?: unknown }).launch,
+		]);
+	test("with an enforcing provider, get(id, { ttlSeconds }) sends the TTL with every action that can launch or resume", async () => {
+		const fetch = actionFetch();
+		const namespace = initialize("Sandbox", { fetch }, "https://sandbox.test", {
+			organizationId: "org",
+			projectId: "project",
+			capabilities: { launchTtlSeconds: true },
+		});
+		expect(namespace.capabilities?.launchTtlSeconds).toBe(true);
+		expect(namespace.get("task").capabilities?.launchTtlSeconds).toBe(true);
+		await everyAction(namespace, "task");
+		const ttl = { ttlSeconds: 120 };
+		expect(launches(fetch, "task")).toEqual([
+			["exec", ttl],
+			["exec-stream", ttl],
+			["files/write", ttl],
+			["files/read", ttl],
+			["files/delete", ttl],
+			["files/mkdir", ttl],
+			["files/list", ttl],
+			["git-checkout", ttl],
+			["env", ttl],
+			["processes/start", ttl],
+			["processes/list", ttl],
+			["processes/get", ttl],
+			["processes/logs", ttl],
+			["processes/logs-stream", ttl],
+			["processes/kill", ttl],
+			["sessions", ttl],
+			["files/read", ttl],
+			["processes/kill", ttl],
+			// Inspection and destroy never launch.
+			["inspect", undefined],
+			["destroy", undefined],
+		]);
+		// Scope ids only: the capability flag is never sent.
+		expect(
+			JSON.parse(String(fetch.mock.calls[0][1].body)).scope,
+		).not.toHaveProperty("capabilities");
+		await namespace.get("plain").exec("true");
+		expect(
+			JSON.parse(String(fetch.mock.calls.at(-1)![1].body)),
+		).not.toHaveProperty("launch");
+	});
+	test("without an enforcing provider the TTL is neither advertised nor sent", async () => {
+		const fetch = actionFetch();
+		const namespace = initialize("Sandbox", { fetch }, "https://sandbox.test", {
+			organizationId: "org",
+			projectId: "project",
+		});
+		expect(namespace.capabilities).toEqual({ readOnlyInspection: true });
+		expect(namespace.get("task").capabilities).toEqual({
+			readOnlyInspection: true,
+		});
+		await everyAction(namespace, "task");
+		expect(
+			launches(fetch, "task").every(([, launch]) => launch === undefined),
+		).toBe(true);
+	});
+	test.each([0, -1, 1.5, Number.NaN, "60"])(
+		"get(id, { ttlSeconds: %s }) is refused before any request",
+		(ttlSeconds) => {
+			const fetch = vi.fn();
+			const namespace = initialize(
+				"Sandbox",
+				{ fetch },
+				"https://sandbox.test",
+				{ organizationId: "org", projectId: "project" },
+			);
+			expect(() =>
+				namespace.get("task", { ttlSeconds: ttlSeconds as number }),
+			).toThrow("positive integer");
+			expect(fetch).not.toHaveBeenCalled();
+		},
+	);
 }
 
 describe("injected sandbox process contract", sdkTests);

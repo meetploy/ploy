@@ -1,6 +1,7 @@
 import {
 	access,
 	copyFile,
+	mkdir,
 	readdir,
 	readFile,
 	realpath,
@@ -15,6 +16,12 @@ import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
 import { logger } from "@meetploy/logger";
+import {
+	NEXTJS_ISR_OVERRIDES_CODE,
+	NEXTJS_ISR_OVERRIDES_FILE,
+	NEXTJS_ISR_OVERRIDES_TYPES,
+	NEXTJS_ISR_OVERRIDES_TYPES_FILE,
+} from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 import {
 	describeAiSdkProviderResult,
@@ -449,6 +456,19 @@ export default defineCloudflareConfig({
   enableCacheInterception: true,
 });
 `;
+	const isrOpenNextConfig = `${generatedHeader}import { defineCloudflareConfig, getCloudflareContext } from "@opennextjs/cloudflare";
+import staticAssetsCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
+import { createPloyIsrOverrides } from "./${NEXTJS_ISR_OVERRIDES_FILE}";
+
+const { incrementalCache, tagCache, queue } = createPloyIsrOverrides({ getCloudflareContext, staticAssetsCache });
+
+export default defineCloudflareConfig({
+  incrementalCache,
+  tagCache,
+  queue,
+  enableCacheInterception: true,
+});
+`;
 	const openNextConfigPath = join(workingDir, "open-next.config.ts");
 	let existingConfig: string | undefined;
 	try {
@@ -475,6 +495,7 @@ export default defineCloudflareConfig({
 		staticOpenNextConfig,
 		legacyDefaultConfig,
 		legacyStaticConfig,
+		isrOpenNextConfig,
 	];
 	const usesGeneratedConfig =
 		existingConfig === undefined || generatedConfigs.includes(existingConfig);
@@ -485,6 +506,10 @@ export default defineCloudflareConfig({
 			);
 		}
 		logger.info("Preserved project open-next.config.ts");
+	} else if (ployConfig?.nextjs?.cache === "isr") {
+		await writeNextJsIsrOverrides(workingDir);
+		await writeFile(openNextConfigPath, isrOpenNextConfig, "utf-8");
+		logger.info("Created open-next.config.ts with the ISR cache");
 	} else {
 		await writeFile(
 			openNextConfigPath,
@@ -810,6 +835,8 @@ export async function buildNextJsProject(
 
 	if (options.ployConfig?.nextjs?.cache === "static") {
 		await prepareNextJsStaticCache(workingDir);
+	} else if (options.ployConfig?.nextjs?.cache === "isr") {
+		await prepareNextJsStaticCache(workingDir, "isr");
 	} else {
 		await populateImmutableImageCache(workingDir);
 	}
@@ -996,11 +1023,41 @@ export async function buildNextJsProject(
 		outputDir,
 		"worker.js",
 		options.ployConfig,
+		options.ployConfig?.nextjs?.cache === "isr" ? { nextjsCache: "isr" } : {},
 	);
 	return { outputDir, hasHandlers, assetConfig };
 }
+/**
+ * Writes the OpenNext overrides the `isr` config imports, next to it. They
+ * are a sibling file rather than an `@meetploy/nextjs` import because the
+ * config is compiled with the app's own dependencies.
+ */
+export async function writeNextJsIsrOverrides(
+	workingDir: string,
+): Promise<void> {
+	await mkdir(dirname(join(workingDir, NEXTJS_ISR_OVERRIDES_FILE)), {
+		recursive: true,
+	});
+	await writeFile(
+		join(workingDir, NEXTJS_ISR_OVERRIDES_FILE),
+		NEXTJS_ISR_OVERRIDES_CODE,
+		"utf-8",
+	);
+	await writeFile(
+		join(workingDir, NEXTJS_ISR_OVERRIDES_TYPES_FILE),
+		NEXTJS_ISR_OVERRIDES_TYPES,
+		"utf-8",
+	);
+}
+
+/**
+ * Stages the build-time prerenders as deployment assets: the read-only cache
+ * of `static`, and the seed `isr` falls back to on a miss. Only `static`
+ * refuses revalidating routes, which it would freeze.
+ */
 export async function prepareNextJsStaticCache(
 	workingDir: string,
+	cache: "static" | "isr" = "static",
 ): Promise<void> {
 	const manifest = JSON.parse(
 		await readFile(join(workingDir, ".next/prerender-manifest.json"), "utf-8"),
@@ -1015,7 +1072,7 @@ export async function prepareNextJsStaticCache(
 		Object.entries(manifest.dynamicRoutes).find(
 			([, route]) => typeof route.fallbackRevalidate === "number",
 		);
-	if (revalidating) {
+	if (revalidating && cache === "static") {
 		throw new Error(
 			`nextjs.cache: static is read-only and does not support ISR (${revalidating[0]}). Remove revalidation or disable the static cache.`,
 		);

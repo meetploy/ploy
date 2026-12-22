@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isIP } from "node:net";
 
 import {
 	generateAuthenticationOptions,
@@ -14,6 +13,8 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
 import {
+	canonicalIp,
+	clientIpRateLimitKey,
 	emailAddressDomain,
 	isAllowedSignupEmail,
 	parseAuthScopes,
@@ -425,9 +426,12 @@ async function rateLimit(
 	name: AuthRateLimitName,
 	subject: string | null,
 ): Promise<void> {
-	// A per-IP rule without a known client address uses one shared "unknown"
-	// bucket (as auth emails do) instead of being skipped.
-	const key = subject || (name.endsWith("PerIp") ? "unknown" : null);
+	// Per-IP rules key on the client's bucket (IPv6 by /64). Without a known
+	// client address they use one shared "unknown" bucket (as auth emails do)
+	// instead of being skipped.
+	const key = name.endsWith("PerIp")
+		? (clientIpRateLimitKey(subject) ?? "unknown")
+		: subject;
 	if (!key) {
 		return;
 	}
@@ -879,13 +883,13 @@ function withClientIp(
 	rt: AuthRuntime,
 	body: Record<string, unknown>,
 ): AuthRuntime {
-	const ip = body.clientIp;
-	if (
-		isBrowserRequest(c) ||
-		typeof ip !== "string" ||
-		ip.length > 64 ||
-		isIP(ip) === 0
-	) {
+	// Canonical like the proxied header, so textual variants of one address
+	// share a bucket; per-IP limits then key IPv6 on its /64.
+	const ip =
+		typeof body.clientIp === "string" && body.clientIp.length <= 64
+			? canonicalIp(body.clientIp)
+			: null;
+	if (isBrowserRequest(c) || !ip) {
 		return rt;
 	}
 	return { ...rt, clientIp: ip };

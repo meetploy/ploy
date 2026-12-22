@@ -1,5 +1,8 @@
 import { db } from "@meetploy/db";
-import { isNativeBoatPolicyTtl } from "@meetploy/shared";
+import {
+	isNativeBoatPolicyTtl,
+	NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS,
+} from "@meetploy/shared";
 
 import { boatRecipeProvenance } from "./boat-recipe.js";
 import { SandboxProjectPolicyError } from "./project-policy.js";
@@ -138,7 +141,23 @@ export async function resolveNativeProjectLaunch(
 		templateSnapshotId: stored.templateSnapshotId!,
 		capabilityProfile: "isolated",
 		machineType: "small",
-		ttlSeconds: launch?.ttlSeconds ?? approvedTtlSeconds,
+		ttlSeconds: nativeLaunchTtlSeconds(launch?.ttlSeconds, approvedTtlSeconds),
 		launchPolicyKey,
 	};
+}
+/**
+ * Absolute TTL of one native launch, resume or wake. An explicit TTL was
+ * already refused above the approved one, so it is honoured as is. Without
+ * one the sandbox gets the native default, never the full approved TTL: an
+ * owner raising the approved ceiling must not lengthen every wake that did
+ * not ask for it (the record keeps no per-launch allocation to reuse).
+ */
+export function nativeLaunchTtlSeconds(
+	requested: number | undefined,
+	approvedTtlSeconds: number,
+): number {
+	return (
+		requested ??
+		Math.min(NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS, approvedTtlSeconds)
+	);
 }

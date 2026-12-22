@@ -111,6 +111,13 @@ export interface RuntimeLaunchSpec
 export interface SandboxRuntime {
 	/** Provider identifier, e.g. "docker" | "boat". */
 	readonly name: string;
+	/**
+	 * True only when the provider applies `RuntimeLaunchSpec.ttlSeconds` as the
+	 * instance's absolute lifetime on every create and resume. Workers may set a
+	 * launch TTL only on such a runtime (`capabilities.launchTtlSeconds`); Docker
+	 * has no lifetime and leaves this unset.
+	 */
+	readonly enforcesLaunchTtl?: boolean;
 	/** Metadata about the actual latest absolute-TTL provider request (not evidence of kernel enforcement). */
 	absoluteLeaseReceipt?: (recordId: string) =>
 		| {

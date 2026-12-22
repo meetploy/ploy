@@ -235,7 +235,7 @@ describe("approved native execution budget", () => {
 		).rejects.toThrow("execution limits");
 	});
 	test.each([1800, 3600])(
-		"honours a project's raised approved TTL of %is",
+		"honours a project's raised approved TTL of %is only when explicitly requested",
 		async (ttlSeconds) => {
 			const policy = {
 				...fixture().policy,
@@ -244,18 +244,41 @@ describe("approved native execution budget", () => {
 					executionLimits: { machineType: "small", ttlSeconds },
 				},
 			};
-			const resolved = await resolveNativeProjectLaunch(
-				scope,
-				undefined,
-				null,
-				"boat",
-				policy,
-			);
-			expect(resolved).toMatchObject({
+			// Without an explicit TTL a launch/wake/resume gets the native default,
+			// never the raised approved ceiling (ploy#789).
+			for (const launch of [undefined, {}]) {
+				expect(
+					await resolveNativeProjectLaunch(scope, launch, null, "boat", policy),
+				).toMatchObject({
+					machineType: "small",
+					ttlSeconds: 600,
+					launchPolicyKey: `db:project-fixture:7:boat:small:${ttlSeconds}`,
+				});
+			}
+			// An explicit TTL at the approved ceiling is honoured as is.
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds },
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({
 				machineType: "small",
 				ttlSeconds,
 				launchPolicyKey: `db:project-fixture:7:boat:small:${ttlSeconds}`,
 			});
+			// So is an explicit TTL below it but above the native default.
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds: ttlSeconds - 1 },
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({ ttlSeconds: ttlSeconds - 1 });
 			expect(
 				await resolveNativeProjectLaunch(
 					scope,

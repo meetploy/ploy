@@ -25,6 +25,7 @@ import {
 	MIME_TYPES,
 	type LoadModulesResult,
 	isPrivateNextJsCachePath,
+	usesNextjsIsrCache,
 } from "@/load.js";
 import {
 	handlePreflightRequest,
@@ -49,6 +50,8 @@ import {
 	type ServiceCallMarker,
 	type ScopedServiceProps,
 	type ScopeCredential,
+	nextjsCacheRuntimePath,
+	nextjsSelfServiceProps,
 } from "@/scoped-service.js";
 import {
 	handleWebAnalyticsRequest,
@@ -79,6 +82,8 @@ import {
 	AUTH_HOOK_HEADER,
 	queueMessageFailureBody,
 	runAuthHook,
+	NEXTJS_CACHE_FACADE_NAME,
+	NEXTJS_CACHE_RUNTIME_CODE,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -101,6 +106,7 @@ import {
 	timeWorkerLoad,
 	timingSampleRate,
 } from "./request-timing.js";
+import { sandboxLaunchTtlSupported } from "./sandbox-capabilities.js";
 import {
 	parseTenantCpuShareLimit,
 	TENANT_HEADER,
@@ -1336,6 +1342,8 @@ function loadDeploymentWorker(
 	const hasServiceBindings =
 		serviceBindings.length > 0 || unavailableServiceBindings.length > 0;
 	const hasAI = ai === true;
+	// Only a deployment whose manifest opts in gets the ISR cache bindings.
+	const nextjsCache = usesNextjsIsrCache(dynamicBuildManifest);
 
 	return env.loader.get(options.loaderId, async () => {
 		const { modules, hasHandlers, entrypointKey } = await timeWorkerLoad(
@@ -1399,6 +1407,11 @@ function loadDeploymentWorker(
 		modules["__ploy_runtime/context-runtime.js"] = {
 			js: PLOY_CONTEXT_RUNTIME_CODE,
 		};
+		if (nextjsCache) {
+			modules["__ploy_runtime/nextjs-cache-runtime.js"] = {
+				js: NEXTJS_CACHE_RUNTIME_CODE,
+			};
+		}
 
 		if (shouldInjectBindings) {
 			// Add runtime modules as needed (worker-console and context-runtime always injected above)
@@ -1488,8 +1501,15 @@ function loadDeploymentWorker(
 			}
 		}
 
+		// Sandbox bindings advertise and send a launch TTL only when the sandbox
+		// service reports a provider that enforces it.
+		const sandboxLaunchTtl = hasSandboxBindings
+			? await sandboxLaunchTtlSupported(env.sandbox)
+			: false;
+
 		// Always create wrapper (even without bindings) so worker-console is applied to all workers
 		const wrapperCode = generateWrapperCode({
+			sandboxLaunchTtl,
 			workerKey,
 			projectId,
 			deploymentId,
@@ -1512,6 +1532,7 @@ function loadDeploymentWorker(
 			assetsBinding: dynamicBuildManifest?.assets?.binding,
 			environmentVariables: moduleEnvironmentVariables,
 			publicProtocol: resolvePublicProtocol(env),
+			...(nextjsCache ? { nextjsCache } : {}),
 		});
 		modules["__ploy_wrapper.js"] = { js: wrapperCode };
 
@@ -1559,6 +1580,7 @@ function loadDeploymentWorker(
 					env.FS_MAX_OBJECT_SIZE ? Number(env.FS_MAX_OBJECT_SIZE) : undefined,
 				),
 			})),
+			nextjsCache,
 		});
 		const scopedService = (props: ScopedServiceProps) =>
 			ctx.exports.PloyScopedService({ props });
@@ -1660,6 +1682,21 @@ function loadDeploymentWorker(
 						}),
 					]),
 				),
+				// Next.js ISR cache: the broker cache pinned to this deployment
+				// and a binding to the deployment itself for background
+				// revalidation. The wrapper exposes only a facade over both.
+				...(scopes.nextjsCache
+					? {
+							__ployNextCache: scopedService(scopes.nextjsCache),
+							__ployNextSelf: ctx.exports.PloyDeploymentService({
+								props: nextjsSelfServiceProps(
+									deployment.organizationId,
+									projectId,
+									deploymentId,
+								),
+							}),
+						}
+					: {}),
 				// Environment variables are injected under env.vars. Always
 				// bound, even when empty: the generated types declare `vars`
 				// unconditionally, since a variable can reach the worker
@@ -1954,6 +1991,21 @@ export function authProxyHeaders(
 		headers["X-Ploy-Client-Ip"] = clientIp;
 	}
 	return headers;
+}
+
+/**
+ * `authProxyHeaders` as the `/_ploy/auth/*` proxy calls it: X-Real-IP is
+ * trusted exactly when this worker has a `PLOY_CLIENT_IP_HEADER` binding.
+ */
+export function authProxyHeadersForEnv(
+	request: Request,
+	env: { PLOY_CLIENT_IP_HEADER?: string },
+	context: { requestId: string; attemptId: string; publicOrigin: string },
+): Record<string, string> {
+	return authProxyHeaders(request, {
+		...context,
+		trustedClientIpHeader: getTrustedClientIpHeader(env) !== null,
+	});
 }
 
 /**
@@ -2339,6 +2391,11 @@ export interface WrapperConfig {
 	workflowBindings: WorkflowBinding[];
 	timerBindings: TimerBinding[];
 	sandboxBindings: SandboxBinding[];
+	/**
+	 * The sandbox service's provider enforces a per-launch TTL (its
+	 * `/capabilities`): bindings advertise `launchTtlSeconds` and send it.
+	 */
+	sandboxLaunchTtl?: boolean;
 	serviceBindings: ServiceBinding[];
 	/** Declared service bindings without a target; their calls answer 503. */
 	unavailableServiceBindings?: string[];
@@ -2359,6 +2416,11 @@ export interface WrapperConfig {
 	 * sees an https:// request URL even though workerd is reached over plain HTTP.
 	 */
 	publicProtocol?: "http" | "https";
+	/**
+	 * The deployment opted into the Next.js ISR cache: the wrapper defines the
+	 * non-enumerable cache facade over its private bindings.
+	 */
+	nextjsCache?: boolean;
 	/** Log level threshold — console calls below this level become noops */
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
@@ -2557,6 +2619,10 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			organizationId: config.organizationId,
 			projectId: config.projectId,
 			deploymentId: config.deploymentId,
+			// Read by the binding, never sent: only scope ids go to the service.
+			...(config.sandboxLaunchTtl === true
+				? { capabilities: { launchTtlSeconds: true } }
+				: {}),
 		});
 		for (const b of config.sandboxBindings) {
 			envInjections.push(
@@ -2593,6 +2659,31 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			);
 		}
 	}
+
+	// Next.js ISR cache: one facade over the private broker cache and self
+	// bindings, defined non-enumerable so env enumeration (e.g. OpenNext's
+	// process.env population) never sees it. Absent unless the deployment
+	// opted in, so every other wrapper is unchanged.
+	// The observer records what the cache served for the x-ploy-cache and age
+	// headers. WORKER_SELF_REFERENCE serves Pages Router res.revalidate over
+	// the same facade: HEAD revalidations of this deployment only. A tag write
+	// of the request that did not take effect turns the response into a 503.
+	if (config.nextjsCache) {
+		imports.push(
+			'import { applyNextjsCacheHeaders, createNextjsCacheObserver, createWorkerSelfReference, initializeNextjsCache, settleNextjsCacheRevalidations } from "./__ploy_runtime/nextjs-cache-runtime.js";',
+		);
+		envInjections.push(
+			"const __ployNextCacheObserver = createNextjsCacheObserver();",
+			`const __ployNextCacheFacade = initializeNextjsCache(withDiagnosticContext(platformEnv.__ployNextCache, request), ${JSON.stringify(
+				`http://broker${nextjsCacheRuntimePath(config.organizationId, config.projectId, config.deploymentId)}`,
+			)}, platformEnv.__ployNextSelf, { observe: __ployNextCacheObserver.observe });`,
+			`Object.defineProperty(userEnv, ${JSON.stringify(NEXTJS_CACHE_FACADE_NAME)}, { value: __ployNextCacheFacade, enumerable: false, writable: false, configurable: false });`,
+			'Object.defineProperty(userEnv, "WORKER_SELF_REFERENCE", { value: createWorkerSelfReference(__ployNextCacheFacade), enumerable: false, writable: false, configurable: false });',
+		);
+	}
+	const userFetch = config.nextjsCache
+		? "applyNextjsCacheHeaders(await settleNextjsCacheRevalidations(await userWorkerModule.fetch(userRequest, userEnv, ctx), __ployNextCacheObserver), userRequest, __ployNextCacheObserver)"
+		: "await userWorkerModule.fetch(userRequest, userEnv, ctx)";
 
 	// Determine which module has queue/workflow handlers
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
@@ -3039,7 +3130,7 @@ export default {
 		const ployContext = { env: userEnv, cf: userRequest.cf, ctx, request: userRequest };
 		try {
 			return await runWithPloyContext(ployContext, async () => {
-				return await userWorkerModule.fetch(userRequest, userEnv, ctx);
+				return ${userFetch};
 			});
 		} catch (error) {
 			if (isServiceUnavailableError(error)) {
@@ -3185,6 +3276,9 @@ const handler = {
 		let responseAttemptId: string = attemptId;
 		let responseSource: DiagnosticEvent["responseSource"] = "platform";
 		let phase: DiagnosticEvent["phase"] = "resolve";
+		// An `isr` deployment's wrapper sets x-ploy-cache itself (and drops any
+		// the app sets), so only then does it pass the x-ploy-* filter below.
+		let keepsNextjsCacheHeader = false;
 		let scope: Pick<
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
@@ -3582,11 +3676,10 @@ const handler = {
 							`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 							{
 								method: event.method,
-								headers: authProxyHeaders(event, {
+								headers: authProxyHeadersForEnv(event, env, {
 									requestId,
 									attemptId,
 									publicOrigin,
-									trustedClientIpHeader: getTrustedClientIpHeader(env) !== null,
 								}),
 								body:
 									event.method !== "GET" && event.method !== "HEAD"
@@ -3824,6 +3917,7 @@ const handler = {
 				phase = "invoke";
 				timer?.enter("invoke");
 				responseSource = "application";
+				keepsNextjsCacheHeader = usesNextjsIsrCache(dynamicBuildManifest);
 				Object.assign(observation, {
 					response_source: "application",
 					failure_domain: "unknown",
@@ -3930,7 +4024,8 @@ const handler = {
 			for (const key of Array.from(observedResponse.headers.keys())) {
 				if (
 					key.startsWith("x-ploy-") &&
-					!["x-ploy-project-id", "x-ploy-deployment-id"].includes(key)
+					!["x-ploy-project-id", "x-ploy-deployment-id"].includes(key) &&
+					!(keepsNextjsCacheHeader && key === "x-ploy-cache")
 				) {
 					observedResponse.headers.delete(key);
 				}
