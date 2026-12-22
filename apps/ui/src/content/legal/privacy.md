@@ -121,6 +121,8 @@ Ploy does not determine why your application collects or uses end-user personal 
 
 If an end user asks us about Customer Data controlled by you, we may direct the request to you. We will assist with valid requests as required by applicable law and our agreement with you.
 
+To detect password-guessing attacks on the applications we host, we act as a controller and count failed sign-ins to applications that use Ploy Auth by network address and email address; we store both only as keyed hashes, delete them within 24 hours, and do not share them with our customers.
+
 ---
 
 ## 8. Data Retention and Deletion
