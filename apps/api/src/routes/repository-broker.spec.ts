@@ -100,7 +100,11 @@ describe("repository broker HTTP authority", () => {
 		});
 		f.pending.mockReset().mockResolvedValue({
 			b: f.b,
-			g: { permissions: ["read"], expiresAt: new Date(Date.now() + 3600000) },
+			g: {
+				permissions: ["read"],
+				consentExpiresAt: new Date(Date.now() + 1800000),
+				expiresAt: new Date(Date.now() + 3600000),
+			},
 		});
 		f.eligible.mockReset().mockResolvedValue([
 			{
@@ -337,6 +341,71 @@ describe("repository broker HTTP authority", () => {
 		);
 		expect(r.headers.get("referrer-policy")).toBe("no-referrer");
 	});
+	it("explains an empty repository list with GitHub App install and reload links instead of a dead form", async () => {
+		vi.stubEnv("GITHUB_APP_NAME", "meet-ploy");
+		f.eligible.mockResolvedValue([]);
+		const { publicRoutes } = fixture();
+		const ticket = "t".repeat(43);
+		const r = await publicRoutes.request(`/consent/consent?ticket=${ticket}`);
+		const text = await r.text();
+		expect(r.status).toBe(200);
+		expect(text).not.toContain("<form");
+		expect(text).toContain("No repository available yet");
+		expect(text).toContain(
+			'href="https://github.com/apps/meet-ploy/installations/new"',
+		);
+		expect(text).toContain(`href="?ticket=${ticket}"`);
+		expect(text).toContain("stays valid until");
+		expect(f.approve).not.toHaveBeenCalled();
+		vi.unstubAllEnvs();
+	});
+	it("offers the install link next to a non-empty list for repositories that are not listed", async () => {
+		vi.stubEnv("GITHUB_APP_NAME", "meet-ploy");
+		const { publicRoutes } = fixture();
+		const ticket = "t".repeat(43);
+		const text = await (
+			await publicRoutes.request(`/consent/consent?ticket=${ticket}`)
+		).text();
+		expect(text).toContain('<form method="post">');
+		expect(text).toContain("Repository not listed?");
+		expect(text).toContain(
+			'href="https://github.com/apps/meet-ploy/installations/new"',
+		);
+		expect(text).toContain(`href="?ticket=${ticket}"`);
+		vi.unstubAllEnvs();
+	});
+	it("lets callers opt into a consent ticket that survives a GitHub App install round trip", async () => {
+		const { publicRoutes } = fixture();
+		const body = {
+			tenantId: "tenant",
+			permissions: ["read"],
+			ttlSeconds: 3600,
+		};
+		expect(
+			(
+				await publicRoutes.request(
+					"/broker/consents",
+					json({ ...body, consentTtlSeconds: 1800 }),
+				)
+			).status,
+		).toBe(200);
+		expect(f.start).toHaveBeenLastCalledWith(f.b, "canonical-owner", {
+			...body,
+			consentTtlSeconds: 1800,
+		});
+		f.start.mockClear();
+		for (const consentTtlSeconds of [1801, 59, 600.5]) {
+			expect(
+				(
+					await publicRoutes.request(
+						"/broker/consents",
+						json({ ...body, consentTtlSeconds }),
+					)
+				).status,
+			).toBe(400);
+		}
+		expect(f.start).not.toHaveBeenCalled();
+	});
 });
 function nonmemberGateway() {
 	const { publicRoutes, managementRoutes, auth } = fixture();
@@ -367,6 +436,7 @@ describe("public repository consent outside operator organization middleware", (
 			g: {
 				permissions: ["read", "publish"],
 				tenantId: "customer-tenant",
+				consentExpiresAt: new Date(Date.now() + 300000),
 				expiresAt: new Date(Date.now() + 3600000),
 			},
 		});

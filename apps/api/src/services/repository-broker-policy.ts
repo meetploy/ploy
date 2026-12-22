@@ -18,6 +18,14 @@ export const brokerId = z
 export const repositoryIdentity = z
 	.object({ issuer: z.string().url(), subject: brokerId })
 	.strict();
+// Browser consent tickets default to 5 minutes, which existing callers
+// (Phantom, Suneiro desktop) validate as an upper bound. A caller that knows the
+// user may first have to install or extend the Ploy GitHub App on GitHub (and
+// wait for Ploy to import the repository from the installation webhook) can opt
+// into up to 30 minutes. The ticket stays one-use, hashed at rest and bound to
+// the requesting Ploy user, so a longer window does not widen who can approve.
+export const DEFAULT_CONSENT_TICKET_SECONDS = 300;
+export const consentTicketSeconds = z.number().int().min(60).max(1800);
 export const repositoryPermissions = z
 	.array(z.enum(["read", "publish"]))
 	.min(1)

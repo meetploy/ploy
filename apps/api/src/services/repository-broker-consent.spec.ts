@@ -7,6 +7,7 @@ import { hashBrokerSecret } from "./repository-broker-policy.js";
 import {
 	approveRepositoryConsent,
 	configureBroker,
+	startRepositoryConsent,
 } from "./repository-broker.js";
 
 const f = vi.hoisted(() => {
@@ -95,6 +96,11 @@ const f = vi.hoisted(() => {
 			},
 			repositoryBrokerLease: { findMany: vi.fn(async () => []) },
 		},
+		insert: vi.fn(() => ({
+			values: (values: Record<string, unknown>) => ({
+				returning: async () => [values],
+			}),
+		})),
 		transaction: vi.fn(
 			async (callback: (transaction: typeof tx) => Promise<unknown>) => {
 				trace.push("begin");
@@ -282,5 +288,26 @@ describe("public owner consent without service organization membership", () => {
 			f.b.organizationId,
 		);
 		expect(f.db.transaction).not.toHaveBeenCalled();
+	});
+});
+describe("browser consent ticket lifetime", () => {
+	const input = { tenantId: "tenant", permissions: ["read"], ttlSeconds: 3600 };
+	it("keeps the five-minute ticket existing callers validate by default", async () => {
+		const before = Date.now();
+		const consent = await startRepositoryConsent(f.b as never, "owner", input);
+		expect(consent.expiresAt - before).toBeGreaterThanOrEqual(300000);
+		expect(consent.expiresAt - Date.now()).toBeLessThanOrEqual(300000);
+	});
+	it("issues a 30-minute ticket on request so a GitHub App install round trip fits", async () => {
+		const before = Date.now();
+		const consent = await startRepositoryConsent(f.b as never, "owner", {
+			...input,
+			consentTtlSeconds: 1800,
+		});
+		expect(consent.expiresAt - before).toBeGreaterThanOrEqual(1800000);
+		expect(consent.expiresAt - Date.now()).toBeLessThanOrEqual(1800000);
+		expect(consent.consentUrl).toMatch(
+			/^http:\/\/localhost:4002\/repository-broker\/consent\/[0-9a-f-]{36}\?ticket=[A-Za-z0-9_-]{43}$/,
+		);
 	});
 });

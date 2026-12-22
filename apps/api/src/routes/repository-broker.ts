@@ -8,6 +8,7 @@ import { assertOrganizationManager } from "@/middleware/organization-role.js";
 import {
 	bindingInput,
 	brokerId,
+	consentTicketSeconds,
 	leaseInput,
 	refsInput,
 	repositoryIdentity,
@@ -287,6 +288,7 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 							tenantId: brokerId,
 							permissions: repositoryPermissions,
 							ttlSeconds: z.number().int().min(60).max(2592000),
+							consentTtlSeconds: consentTicketSeconds.optional(),
 						})
 						.strict(),
 				),
@@ -538,6 +540,22 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 		);
 		await liveRegistration(b);
 		const repos = await eligibleRepositories(user.id);
+		// GitHub shows "Configure" for accounts that already have the app, so the
+		// same link installs it or adds repositories to an existing installation.
+		// Ploy imports the selected repositories from the installation webhook.
+		const installUrl = `https://github.com/apps/${encodeURIComponent(
+			process.env.GITHUB_APP_NAME || "ploy-test",
+		)}/installations/new`;
+		const missingRepository = html`<p>
+			Only GitHub repositories that Ploy imported through a Ploy GitHub App
+			installation you set up are listed.
+			<a href="${installUrl}" target="_blank" rel="noopener noreferrer"
+				>Install the Ploy GitHub App or add repositories to it</a
+			>
+			on GitHub, signed in with the GitHub account connected to Ploy, then
+			<a href="?ticket=${encodeURIComponent(ticket)}">reload this page</a>. This
+			consent link stays valid until ${g.consentExpiresAt.toISOString()}.
+		</p>`;
 		c.header(
 			"Content-Security-Policy",
 			"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -568,34 +586,39 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 						token after use; a two-minute admission lease does not shorten that
 						token lifetime.
 					</p>
-					<form method="post">
-						<input type="hidden" name="ticket" value="${ticket}" /><label
-							>Repository
-							<select name="repositoryId" required>
-								${repos.map(
-									(r) =>
-										html`<option value="${r.id}">
-											${r.fullName}${r.private ? " (private)" : ""}
-										</option>`,
-								)}
-							</select></label
-						>
-						<p>
-							<label
-								><input
-									type="checkbox"
-									name="confirmation"
-									value="ALLOW"
-									required
-								/>I explicitly allow the listed
-								read${g.permissions.includes("publish")
-									? " and publishing"
-									: ""}
-								access for this repository.</label
-							>
-						</p>
-						<button type="submit">Allow selected repository</button>
-					</form>
+					${repos.length === 0
+						? html`<h2>No repository available yet</h2>
+								${missingRepository}`
+						: html`<form method="post">
+									<input type="hidden" name="ticket" value="${ticket}" /><label
+										>Repository
+										<select name="repositoryId" required>
+											${repos.map(
+												(r) =>
+													html`<option value="${r.id}">
+														${r.fullName}${r.private ? " (private)" : ""}
+													</option>`,
+											)}
+										</select></label
+									>
+									<p>
+										<label
+											><input
+												type="checkbox"
+												name="confirmation"
+												value="ALLOW"
+												required
+											/>I explicitly allow the listed
+											read${g.permissions.includes("publish")
+												? " and publishing"
+												: ""}
+											access for this repository.</label
+										>
+									</p>
+									<button type="submit">Allow selected repository</button>
+								</form>
+								<h2>Repository not listed?</h2>
+								${missingRepository}`}
 					<p>
 						Close this page to decline. No grants are created automatically.
 					</p>

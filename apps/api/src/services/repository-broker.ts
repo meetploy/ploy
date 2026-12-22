@@ -28,6 +28,7 @@ import {
 	assertRepositoryGrant,
 	canonicalGitHubUrl,
 	commandHash,
+	DEFAULT_CONSENT_TICKET_SECONDS,
 	equalBrokerSecret,
 	hashBrokerSecret,
 	taskBindingKey,
@@ -193,7 +194,12 @@ export async function selectedRepository(g: Grant) {
 export async function startRepositoryConsent(
 	b: Broker,
 	ownerUserId: string,
-	input: { tenantId: string; permissions: string[]; ttlSeconds: number },
+	input: {
+		tenantId: string;
+		permissions: string[];
+		ttlSeconds: number;
+		consentTtlSeconds?: number;
+	},
 ) {
 	if (
 		!b.enabled ||
@@ -202,7 +208,10 @@ export async function startRepositoryConsent(
 		deny();
 	}
 	const secret = randomBytes(32).toString("base64url");
-	const consentExpiresAt = new Date(Date.now() + 300000);
+	const consentExpiresAt = new Date(
+		Date.now() +
+			(input.consentTtlSeconds ?? DEFAULT_CONSENT_TICKET_SECONDS) * 1000,
+	);
 	const [g] = await db
 		.insert(repositoryBrokerGrant)
 		.values({
