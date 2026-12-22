@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Pins verified against the signed manifest at:
-# https://dl.empryo.com/v4.1.3/SHA256SUMS.txt
+# https://dl.empryo.com/v4.2.2/SHA256SUMS.txt
 # The archive checksum also covers its bundled installer.
-version=4.1.3
+version=4.2.2
 if [[ "$(uname -s)" != Linux ]]; then
 	echo "Empryo sandbox installation requires Linux" >&2
 	exit 1
@@ -13,11 +13,11 @@ case "$(uname -m)" in
 	x86_64|amd64)
 		# Images must also run on CPUs older than the build machine.
 		arch=x64-baseline
-		checksum=d1ab9e6274bef90490e4c1a554f7a0fd3d3893d229ffd8250c916f672795b2c7
+		checksum=cb2bd3fb74329ffdcdb029d581b2153cf33778e3da7ba7a58661ac71295696ef
 		;;
 	aarch64|arm64)
 		arch=arm64
-		checksum=936f1c4828be6fbab19cbcfe2ffb5183d57942cc4f73835fa7312608f9c36f79
+		checksum=3156635f6669584041bbf70848a476a145dc05495d276755b35367505013cb8a
 		;;
 	*)
 		echo "Unsupported Empryo sandbox architecture" >&2
