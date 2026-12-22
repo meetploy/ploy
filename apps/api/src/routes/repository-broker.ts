@@ -551,15 +551,20 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 			Math.min(g.consentExpiresAt.getTime(), g.expiresAt.getTime()),
 		);
 		const missingRepository = html`<p>
-			Only GitHub repositories that Ploy imported through a Ploy GitHub App
-			installation you set up are listed.
-			<a href="${installUrl}" target="_blank" rel="noopener noreferrer"
-				>Install the Ploy GitHub App or add repositories to it</a
-			>
-			on GitHub, signed in with the GitHub account connected to Ploy, then
-			<a href="?ticket=${encodeURIComponent(ticket)}">reload this page</a>. This
-			consent link stays valid until ${validUntil.toISOString()}.
-		</p>`;
+				Only GitHub repositories that Ploy imported through a Ploy GitHub App
+				installation you set up are listed. The app itself asks for more
+				permissions on GitHub than this service gets. This service only gets the
+				access listed above, and on GitHub you can choose "Only select
+				repositories".
+			</p>
+			<p>
+				<a href="${installUrl}" target="_blank" rel="noopener noreferrer"
+					>Install the Ploy GitHub App or add repositories to it</a
+				>
+				on GitHub, signed in with the GitHub account connected to Ploy, then
+				<a href="?ticket=${encodeURIComponent(ticket)}">reload this page</a>.
+				This consent link stays valid until ${validUntil.toISOString()}.
+			</p>`;
 		c.header(
 			"Content-Security-Policy",
 			"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",

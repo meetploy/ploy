@@ -374,6 +374,36 @@ describe("repository broker HTTP authority", () => {
 		expect(text).toContain(`href="?ticket=${ticket}"`);
 		vi.unstubAllEnvs();
 	});
+	it.each([
+		{ state: "no repository qualifies", empty: true },
+		{ state: "a repository is not listed", empty: false },
+	])(
+		"says before the install link that the app asks for more than the service gets when $state",
+		async ({ empty }) => {
+			if (empty) {
+				f.eligible.mockResolvedValue([]);
+			}
+			const { publicRoutes } = fixture();
+			const r = await publicRoutes.request(
+				`/consent/consent?ticket=${"t".repeat(43)}`,
+			);
+			const text = (await r.text()).replace(/\s+/g, " ");
+			const start = text.indexOf(
+				empty ? "No repository available yet" : "Repository not listed?",
+			);
+			const notice = text.indexOf(
+				'The app itself asks for more permissions on GitHub than this service gets. This service only gets the access listed above, and on GitHub you can choose "Only select repositories".',
+			);
+			const access = text.indexOf("Permissions: read.");
+			expect(access).toBeGreaterThan(-1);
+			expect(start).toBeGreaterThan(access);
+			expect(notice).toBeGreaterThan(start);
+			expect(text.indexOf("/installations/new")).toBeGreaterThan(notice);
+			expect(r.headers.get("content-security-policy")).toBe(
+				"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+			);
+		},
+	);
 	it("shows when the link stops working: the earlier of the ticket and grant expiry", async () => {
 		const { publicRoutes } = fixture();
 		const early = new Date(Date.now() + 600000);
