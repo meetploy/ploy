@@ -202,7 +202,8 @@ describe("approved native execution budget", () => {
 		{ machineType: "large", ttlSeconds: 600 },
 		{ machineType: "small", ttlSeconds: 0 },
 		{ machineType: "small", ttlSeconds: -1 },
-		{ machineType: "small", ttlSeconds: 601 },
+		{ machineType: "small", ttlSeconds: 3601 },
+		{ machineType: "small", ttlSeconds: 86400 },
 		{ machineType: "small", ttlSeconds: 1.5 },
 		{ machineType: "small", ttlSeconds: "600" },
 	])(
@@ -233,6 +234,71 @@ describe("approved native execution budget", () => {
 			resolveNativeProjectLaunch(scope, launch, null, "boat", fixture().policy),
 		).rejects.toThrow("execution limits");
 	});
+	test.each([1800, 3600])(
+		"honours a project's raised approved TTL of %is only when explicitly requested",
+		async (ttlSeconds) => {
+			const policy = {
+				...fixture().policy,
+				provenance: {
+					...fixture().policy.provenance,
+					executionLimits: { machineType: "small", ttlSeconds },
+				},
+			};
+			// Without an explicit TTL a launch/wake/resume gets the native default,
+			// never the raised approved ceiling (ploy#789).
+			for (const launch of [undefined, {}]) {
+				expect(
+					await resolveNativeProjectLaunch(scope, launch, null, "boat", policy),
+				).toMatchObject({
+					machineType: "small",
+					ttlSeconds: 600,
+					launchPolicyKey: `db:project-fixture:7:boat:small:${ttlSeconds}`,
+				});
+			}
+			// An explicit TTL at the approved ceiling is honoured as is.
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds },
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({
+				machineType: "small",
+				ttlSeconds,
+				launchPolicyKey: `db:project-fixture:7:boat:small:${ttlSeconds}`,
+			});
+			// So is an explicit TTL below it but above the native default.
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds: ttlSeconds - 1 },
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({ ttlSeconds: ttlSeconds - 1 });
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds: 600 },
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({ ttlSeconds: 600 });
+			await expect(
+				resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds: ttlSeconds + 1 },
+					null,
+					"boat",
+					policy,
+				),
+			).rejects.toThrow("execution limits");
+		},
+	);
 	test("allows a shorter caller TTL without losing the explicit machine bound", async () => {
 		const resolved = await resolveNativeProjectLaunch(
 			scope,

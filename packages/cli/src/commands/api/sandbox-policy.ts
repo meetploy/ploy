@@ -1,5 +1,5 @@
 /* eslint-disable no-console */
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
@@ -18,6 +18,16 @@ function requireConfirmation(projectId: string, confirmation: string) {
 	if (confirmation !== projectId) {
 		throw new Error("--confirm must equal the exact project ID");
 	}
+}
+
+function parseTtlSeconds(value: string): number {
+	const seconds = Number(value);
+	if (!/^\d+$/.test(value) || seconds < 1 || seconds > 3600) {
+		throw new InvalidArgumentError(
+			"--ttl-seconds must be an integer from 1 to 3600",
+		);
+	}
+	return seconds;
 }
 
 function print(value: unknown, json?: boolean) {
@@ -87,6 +97,47 @@ export function createSandboxPolicyCommand(): Command {
 			}
 			print(result.data, options.json);
 		});
+	command
+		.command("set-ttl <projectId>")
+		.description(
+			"Set the approved TTL of the project's active native Boat recipe; launches may only shorten it",
+		)
+		.requiredOption(
+			"--ttl-seconds <seconds>",
+			"Approved machine lifetime in seconds (default 600, at most 3600)",
+			parseTtlSeconds,
+		)
+		.requiredOption(
+			"--confirm <projectId>",
+			"Confirm the exact target project ID",
+		)
+		.option("--json", "Output policy metadata as JSON")
+		.action(
+			async (
+				projectId: string,
+				options: PolicyOptions & { ttlSeconds: number; confirm: string },
+			) => {
+				requireConfirmation(projectId, options.confirm);
+				const client = await getApiClient();
+				const result = await client.PUT(
+					"/projects/{projectId}/sandbox-policy/execution-limits",
+					{
+						params: { path: { projectId } },
+						body: {
+							ttlSeconds: options.ttlSeconds,
+							confirmation: options.confirm,
+						},
+					},
+				);
+				if (result.error || !result.data) {
+					throw new ApiClientError(
+						"Could not set approved sandbox TTL",
+						result.response.status,
+					);
+				}
+				print(result.data, options.json);
+			},
+		);
 	command
 		.command("delete <projectId>")
 		.description(

@@ -29,6 +29,22 @@ export function isSandboxCapabilityProfile(
 /** Approved TTL a native Boat recipe policy gets unless an org owner/admin changes it. */
 export const NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS = 600;
 
+/**
+ * Hard ceiling for a project's approved native Boat TTL. It matches the
+ * one-hour ceiling of private protected-file profiles, so an approved machine
+ * lifetime never outlives the credentials a task can hold.
+ */
+export const NATIVE_BOAT_POLICY_MAX_TTL_SECONDS = 3600;
+
+export function isNativeBoatPolicyTtl(value: unknown): value is number {
+	return (
+		typeof value === "number" &&
+		Number.isInteger(value) &&
+		value >= 1 &&
+		value <= NATIVE_BOAT_POLICY_MAX_TTL_SECONDS
+	);
+}
+
 /** Pids cgroup limit for hardened Docker sandboxes without explicit resources. */
 export const HARDENED_SANDBOX_PIDS_LIMIT = 512;
 
