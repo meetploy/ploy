@@ -546,6 +546,10 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 		const installUrl = `https://github.com/apps/${encodeURIComponent(
 			process.env.GITHUB_APP_NAME || "ploy-test",
 		)}/installations/new`;
+		// The link also stops working once the requested grant itself has expired.
+		const validUntil = new Date(
+			Math.min(g.consentExpiresAt.getTime(), g.expiresAt.getTime()),
+		);
 		const missingRepository = html`<p>
 			Only GitHub repositories that Ploy imported through a Ploy GitHub App
 			installation you set up are listed.
@@ -554,7 +558,7 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 			>
 			on GitHub, signed in with the GitHub account connected to Ploy, then
 			<a href="?ticket=${encodeURIComponent(ticket)}">reload this page</a>. This
-			consent link stays valid until ${g.consentExpiresAt.toISOString()}.
+			consent link stays valid until ${validUntil.toISOString()}.
 		</p>`;
 		c.header(
 			"Content-Security-Policy",

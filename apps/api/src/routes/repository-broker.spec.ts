@@ -374,6 +374,25 @@ describe("repository broker HTTP authority", () => {
 		expect(text).toContain(`href="?ticket=${ticket}"`);
 		vi.unstubAllEnvs();
 	});
+	it("shows when the link stops working: the earlier of the ticket and grant expiry", async () => {
+		const { publicRoutes } = fixture();
+		const early = new Date(Date.now() + 600000);
+		const late = new Date(Date.now() + 1800000);
+		for (const expiry of [
+			{ consentExpiresAt: late, expiresAt: early },
+			{ consentExpiresAt: early, expiresAt: late },
+		]) {
+			f.pending.mockResolvedValue({
+				b: f.b,
+				g: { permissions: ["read"], ...expiry },
+			});
+			const text = await (
+				await publicRoutes.request(`/consent/consent?ticket=${"t".repeat(43)}`)
+			).text();
+			expect(text).toContain(`stays valid until ${early.toISOString()}`);
+			expect(text).not.toContain(`stays valid until ${late.toISOString()}`);
+		}
+	});
 	it("lets callers opt into a consent ticket that survives a GitHub App install round trip", async () => {
 		const { publicRoutes } = fixture();
 		const body = {
