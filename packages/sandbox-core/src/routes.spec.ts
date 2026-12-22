@@ -11,6 +11,8 @@ import type { SandboxManager } from "./manager.js";
 // SDK depends on. `launch` records the options it receives.
 const launches: unknown[] = [];
 const stubManager = {
+	// As on Boat: the runtime enforces a per-launch TTL.
+	launchTtlSeconds: true,
 	launch: (scope: { externalId: string }, launch?: unknown) => {
 		launches.push(launch);
 		return Promise.resolve({
@@ -315,6 +317,58 @@ describe("sandbox HTTP routing", () => {
 		expect(launches[0]).toEqual({ envVars: { FOO: "bar" }, sleepAfterS: 600 });
 	});
 
+	test.each([
+		[undefined, 120, 120],
+		[undefined, 999999, 86400],
+		["900", 600, 600],
+		["900", 3600, 900],
+	])(
+		"a worker can shorten, never extend, the sandbox TTL (BOAT_TTL_SECONDS=%s, %s -> %s)",
+		async (configured, requested, expected) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			if (configured === undefined) {
+				delete process.env.BOAT_TTL_SECONDS;
+			} else {
+				process.env.BOAT_TTL_SECONDS = configured;
+			}
+			try {
+				const token = await createSandboxToken("org", "proj");
+				const res = await app.request("/v1/sandboxes/demo/launch", {
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						authorization: `Bearer ${token}`,
+					},
+					body: JSON.stringify({ scope, launch: { ttlSeconds: requested } }),
+				});
+				expect(res.status).toBe(200);
+				expect(launches[0]).toEqual({ ttlSeconds: expected });
+			} finally {
+				delete process.env.BOAT_TTL_SECONDS;
+			}
+		},
+	);
+
+	test.each([0, -5, 1.5, "60"])(
+		"an invalid launch ttlSeconds (%s) is a 400 and never launches",
+		async (ttlSeconds) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const token = await createSandboxToken("org", "proj");
+			const res = await app.request("/v1/sandboxes/demo/launch", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({ scope, launch: { ttlSeconds } }),
+			});
+			expect(res.status).toBe(400);
+			expect(launches).toEqual([]);
+		},
+	);
+
 	test("a trusted caller keeps its launch options", async () => {
 		process.env.NODE_ENV = "production";
 		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
@@ -481,4 +535,206 @@ describe("sandbox start limits", () => {
 			used: 200,
 		});
 	});
+});
+
+/**
+ * Every route whose manager method reaches `ensureRunning` (and so can launch
+ * or resume the sandbox), the method it calls and the body it needs.
+ */
+const WAKING_ROUTES: [string, string, Record<string, unknown>][] = [
+	["launch", "launch", {}],
+	["resume", "launch", {}],
+	["sessions", "createSession", {}],
+	["exec", "exec", { command: "true" }],
+	["exec-stream", "execStream", { command: "true" }],
+	["files/write", "writeFile", { path: "/a", content: "x" }],
+	["files/read", "readFile", { path: "/a" }],
+	["files/delete", "deleteFile", { path: "/a" }],
+	["files/mkdir", "mkdir", { path: "/d" }],
+	["files/list", "listFiles", { path: "/" }],
+	["git-checkout", "gitCheckout", { repoUrl: "https://example.test/r.git" }],
+	["env", "setEnvVars", { vars: { A: "1" } }],
+	["processes/start", "startProcess", { command: "agent" }],
+	["processes/list", "listProcesses", {}],
+	["processes/get", "getProcess", { processId: "p" }],
+	["processes/logs", "getProcessLogs", { processId: "p" }],
+	["processes/logs-stream", "streamProcessLogs", { processId: "p" }],
+	["processes/kill", "killProcess", { processId: "p" }],
+];
+
+/**
+ * Routes whose manager method never reaches `ensureRunning`: they read or end
+ * state, or (build/*, files/download) are trusted-only and never wake a
+ * sleeping sandbox. A new route must be listed in one of the two tables.
+ */
+const NON_WAKING_ROUTES = [
+	"capabilities",
+	"active",
+	"info",
+	"inspect",
+	"files/download",
+	"processes/peek",
+	"stop",
+	"build/reuse",
+	"build/release",
+	"destroy",
+];
+
+test("every sandbox route is classified as waking (carries the TTL) or not", () => {
+	const registered = createSandboxRoutes(stubManager)
+		.routes.filter((route) => route.method !== "ALL")
+		.map((route) => route.path.replace(/^\/(:externalId\/)?/, ""));
+	const classified = [
+		...WAKING_ROUTES.map(([action]) => action),
+		...NON_WAKING_ROUTES,
+	];
+	expect([...new Set(registered)].sort()).toEqual([...classified].sort());
+});
+
+describe("launch TTL on every route that can wake the sandbox", () => {
+	const calls: { method: string; args: unknown[] }[] = [];
+	/** A manager whose every method records its arguments. */
+	const recording = (enforces: boolean) =>
+		new Proxy(
+			{},
+			{
+				get(_target, method: string) {
+					if (method === "launchTtlSeconds") {
+						return enforces;
+					}
+					return (...args: unknown[]) => {
+						calls.push({ method, args });
+						return Promise.resolve(
+							method === "execStream" || method === "streamProcessLogs"
+								? new ReadableStream()
+								: { id: "x", externalId: "demo", status: "running" },
+						);
+					};
+				},
+			},
+		) as unknown as SandboxManager;
+	const worker = async () =>
+		`Bearer ${await createSandboxToken("org", "proj")}`;
+	const post = (
+		routes: Hono,
+		action: string,
+		authorization: string,
+		body: Record<string, unknown>,
+	) =>
+		routes.request(`/demo/${action}`, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization },
+			body: JSON.stringify({ scope, ...body }),
+		});
+
+	afterEach(() => {
+		calls.length = 0;
+		delete process.env.BOAT_TTL_SECONDS;
+	});
+
+	test.each(WAKING_ROUTES)(
+		"%s passes a worker's launch TTL to manager.%s",
+		async (action, method, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const routes = createSandboxRoutes(recording(true));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { ttlSeconds: 120 },
+			});
+			expect(res.status).toBe(200);
+			expect(calls).toHaveLength(1);
+			expect(calls[0].method).toBe(method);
+			expect(calls[0].args).toContainEqual(
+				expect.objectContaining({ ttlSeconds: 120 }),
+			);
+		},
+	);
+
+	test.each(
+		WAKING_ROUTES.flatMap(([action, method, body]) => [
+			[action, method, 120, 120, body] as const,
+			[action, method, 86400, 600, body] as const,
+		]),
+	)(
+		"%s gives manager.%s min(worker TTL %s, BOAT_TTL_SECONDS=600) = %s",
+		async (action, method, requested, expected, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			process.env.BOAT_TTL_SECONDS = "600";
+			const routes = createSandboxRoutes(recording(true));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { ttlSeconds: requested },
+			});
+			expect(res.status).toBe(200);
+			expect(calls.map((call) => call.method)).toEqual([method]);
+			expect(calls[0].args).toContainEqual(
+				expect.objectContaining({ ttlSeconds: expected }),
+			);
+		},
+	);
+
+	test.each(WAKING_ROUTES)(
+		"%s refuses a worker's launch TTL with 400 when the provider cannot enforce it",
+		async (action, _method, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const routes = createSandboxRoutes(recording(false));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { ttlSeconds: 120 },
+			});
+			expect(res.status).toBe(400);
+			await expect(res.text()).resolves.toContain("not supported");
+			expect(calls).toEqual([]);
+			// Without a TTL the same call still works on that provider.
+			const plain = await post(routes, action, await worker(), body);
+			expect(plain.status).toBe(200);
+		},
+	);
+
+	test("a trusted caller's TTL is kept on any provider (the builder sets its own)", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const routes = createSandboxRoutes(recording(false));
+		const res = await post(
+			routes,
+			"launch",
+			"Bearer a-long-static-shared-secret",
+			{
+				launch: { ttlSeconds: 4200 },
+			},
+		);
+		expect(res.status).toBe(200);
+		expect(calls[0].args[1]).toEqual({ ttlSeconds: 4200 });
+	});
+
+	test.each([true, false])(
+		"GET /capabilities reports launchTtlSeconds=%s from the runtime",
+		async (enforces) => {
+			const res = await createSandboxRoutes(recording(enforces)).request(
+				"/capabilities",
+			);
+			expect(res.status).toBe(200);
+			await expect(res.json()).resolves.toEqual({ launchTtlSeconds: enforces });
+		},
+	);
+
+	test.each([
+		["3600.5", 3600],
+		["0.5", 1],
+	])(
+		"a fractional BOAT_TTL_SECONDS=%s caps a worker at %s, never the 24 h fallback",
+		async (configured, ceiling) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			process.env.BOAT_TTL_SECONDS = configured;
+			const routes = createSandboxRoutes(recording(true));
+			await post(routes, "launch", await worker(), {
+				launch: { ttlSeconds: 86400 },
+			});
+			expect(calls[0].args[1]).toMatchObject({ ttlSeconds: ceiling });
+		},
+	);
 });

@@ -26,6 +26,9 @@ export function isSandboxCapabilityProfile(
 	);
 }
 
+/** Approved TTL a native Boat recipe policy gets unless an org owner/admin changes it. */
+export const NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS = 600;
+
 /** Pids cgroup limit for hardened Docker sandboxes without explicit resources. */
 export const HARDENED_SANDBOX_PIDS_LIMIT = 512;
 

@@ -138,7 +138,7 @@ export function createPrivateProfileExecution(
 			initialize: async (lease, profile, payload) => {
 				try {
 					await initContext.run({ lease, profile, payload }, async () => {
-						await getManager().ensureRunning(scopeFor(lease));
+						await getManager().ensureRunning(scopeFor(lease), undefined);
 					});
 				} catch (error) {
 					if (

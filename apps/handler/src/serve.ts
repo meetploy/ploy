@@ -106,6 +106,7 @@ import {
 	timeWorkerLoad,
 	timingSampleRate,
 } from "./request-timing.js";
+import { sandboxLaunchTtlSupported } from "./sandbox-capabilities.js";
 import {
 	parseTenantCpuShareLimit,
 	TENANT_HEADER,
@@ -1500,8 +1501,15 @@ function loadDeploymentWorker(
 			}
 		}
 
+		// Sandbox bindings advertise and send a launch TTL only when the sandbox
+		// service reports a provider that enforces it.
+		const sandboxLaunchTtl = hasSandboxBindings
+			? await sandboxLaunchTtlSupported(env.sandbox)
+			: false;
+
 		// Always create wrapper (even without bindings) so worker-console is applied to all workers
 		const wrapperCode = generateWrapperCode({
+			sandboxLaunchTtl,
 			workerKey,
 			projectId,
 			deploymentId,
@@ -2383,6 +2391,11 @@ export interface WrapperConfig {
 	workflowBindings: WorkflowBinding[];
 	timerBindings: TimerBinding[];
 	sandboxBindings: SandboxBinding[];
+	/**
+	 * The sandbox service's provider enforces a per-launch TTL (its
+	 * `/capabilities`): bindings advertise `launchTtlSeconds` and send it.
+	 */
+	sandboxLaunchTtl?: boolean;
 	serviceBindings: ServiceBinding[];
 	/** Declared service bindings without a target; their calls answer 503. */
 	unavailableServiceBindings?: string[];
@@ -2606,6 +2619,10 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			organizationId: config.organizationId,
 			projectId: config.projectId,
 			deploymentId: config.deploymentId,
+			// Read by the binding, never sent: only scope ids go to the service.
+			...(config.sandboxLaunchTtl === true
+				? { capabilities: { launchTtlSeconds: true } }
+				: {}),
 		});
 		for (const b of config.sandboxBindings) {
 			envInjections.push(
