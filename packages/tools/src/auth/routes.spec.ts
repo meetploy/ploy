@@ -40,6 +40,7 @@ import type {
 	AuthRuntime,
 	AuthSettings,
 	AuthStore,
+	SignInAttempt,
 	StoredUser,
 } from "./types.js";
 
@@ -216,12 +217,23 @@ describe("password auth", () => {
 	});
 
 	it("rate limits sign-in attempts per email", async () => {
-		const { app, runtime } = setup();
+		const keys: string[] = [];
+		const limiter = createMemoryRateLimiter();
+		const { app } = setup(
+			{},
+			{
+				rateLimiter: {
+					hit: (key, limit, windowSeconds) => {
+						keys.push(key);
+						return limiter.hit(key, limit, windowSeconds);
+					},
+				},
+			},
+		);
 		for (let i = 0; i < 10; i++) {
-			await runtime.rateLimiter.hit(
-				`ploy-auth:${runtime.scope}:signinPerEmail:target@example.com`,
-				10,
-				900,
+			await app.request(
+				"/signin",
+				json({ email: "target@example.com", password: "password123" }),
 			);
 		}
 		const res = await app.request(
@@ -231,7 +243,113 @@ describe("password auth", () => {
 		expect(res.status).toBe(429);
 		expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
 		expect(await res.json()).toMatchObject({ code: "rate_limited" });
+		expect(keys.some((key) => key.includes(":signinPerEmail:"))).toBe(true);
+		expect(keys.join()).not.toContain("target@example.com");
 	});
+});
+
+describe("sign-in attempt reporting", () => {
+	const PASSWORD = "password123";
+
+	function observed(
+		settings: Partial<AuthSettings> = {},
+		overrides: Partial<AuthRuntime> = {},
+	) {
+		const attempts: SignInAttempt[] = [];
+		const context = setup(settings, {
+			onSignInAttempt: (attempt) => attempts.push(attempt),
+			...overrides,
+		});
+		return { ...context, attempts };
+	}
+
+	it("tells successes, wrong passwords, unknown emails and refusals apart", async () => {
+		const { app, attempts, runtime } = observed();
+		await app.request(
+			"/signup",
+			json({ email: "a@example.com", password: PASSWORD }),
+		);
+		const signin = (email: string, password: string) =>
+			app.request("/signin", json({ email, password }));
+		await signin("A@example.com", PASSWORD);
+		await signin("a@example.com", "wrong-password");
+		await signin("nobody@example.com", PASSWORD);
+		runtime.hooks = {
+			before: () => Promise.resolve({ allow: false, message: null }),
+			after: () => Promise.resolve(),
+		};
+		await signin("a@example.com", PASSWORD);
+		runtime.rateLimiter = {
+			hit: () => Promise.resolve({ allowed: false, retryAfter: 5 }),
+		};
+		await signin("a@example.com", PASSWORD);
+		expect(attempts.map(({ result, email }) => [result, email])).toEqual([
+			["success", "a@example.com"],
+			["wrong_password", "a@example.com"],
+			["unknown_email", "nobody@example.com"],
+			["refused", "a@example.com"],
+			["refused", null],
+		]);
+	});
+
+	it("skips requests that never became an attempt", async () => {
+		const { app, attempts } = observed();
+		const res = await app.request("/signin", json({ email: "a@example.com" }));
+		expect(res.status).toBe(400);
+		expect(attempts).toEqual([]);
+	});
+
+	it("marks only proxied requests as seen by the edge", async () => {
+		const { app, attempts } = observed();
+		const body = {
+			email: "a@example.com",
+			password: PASSWORD,
+			clientIp: "198.51.100.7",
+		};
+		await app.request("/signin", json(body));
+		await app.request(
+			"/signin",
+			json(body, { "X-Ploy-Auth-Transport": "browser" }),
+		);
+		expect(attempts).toEqual([
+			expect.objectContaining({ clientIp: "198.51.100.7", seenByEdge: false }),
+			expect.objectContaining({ clientIp: "203.0.113.4", seenByEdge: true }),
+		]);
+	});
+
+	it("answers a spread attack exactly as without reporting", async () => {
+		async function replay(onSignInAttempt?: AuthRuntime["onSignInAttempt"]) {
+			const { app, runtime } = setup({}, { onSignInAttempt });
+			await app.request(
+				"/signup",
+				json({ email: "user-0@example.com", password: PASSWORD }),
+			);
+			const answers: unknown[] = [];
+			for (let i = 0; i < 200; i++) {
+				runtime.clientIp = `198.51.100.${String(i)}`;
+				const res = await app.request(
+					"/signin",
+					json({
+						email: `user-${String(i % 100)}@example.com`,
+						password: "guessed-password",
+					}),
+				);
+				answers.push([res.status, [...res.headers], await res.text()]);
+			}
+			return answers;
+		}
+		const plain = await replay();
+		expect(plain).toHaveLength(200);
+		const attempts: SignInAttempt[] = [];
+		expect(await replay((attempt) => attempts.push(attempt))).toEqual(plain);
+		expect(attempts).toHaveLength(200);
+		expect(new Set(attempts.map(({ clientIp }) => clientIp)).size).toBe(200);
+		expect(
+			await replay(() => {
+				throw new Error("counter broke");
+			}),
+		).toEqual(plain);
+	}, 120_000);
 });
 
 describe("config", () => {
