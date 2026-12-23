@@ -12,6 +12,8 @@ import {
 	ASSET_INDEX_OBJECT_NAME,
 	encodeModulePack,
 	isWorkerJavaScriptModulePath,
+	hasDotSegment,
+	manifestMainModule,
 	MODULE_PACK_OBJECT_NAME,
 	type ModulePackModule,
 	getS3Config,
@@ -307,6 +309,12 @@ async function collectFilesForUpload(
 				});
 			}
 
+			if (hasDotSegment(s3Key)) {
+				throw new Error(
+					`Cannot upload ${relativePath}: "." and ".." are not allowed as folder or file names`,
+				);
+			}
+
 			const contentType = getContentType(s3Key);
 			files.push({ s3Key, fullPath, contentType });
 		}
@@ -394,10 +402,10 @@ async function prepareModulePack(
 			delete manifestAssets.index;
 		}
 	}
-	const mainModule =
-		typeof manifest.mainModule === "string"
-			? manifest.mainModule.replace(/^\.\//, "")
-			: undefined;
+	const mainModule = manifestMainModule(manifest.mainModule);
+	if (!mainModule) {
+		delete manifest.mainModule;
+	}
 
 	const filesByPath = new Map<string, FileToUpload>();
 	for (const file of files) {
