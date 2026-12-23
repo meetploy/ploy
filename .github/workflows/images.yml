@@ -3,10 +3,51 @@ name: images
 on:
   release:
     types: [published]
+  # images-hotfix.yml, which builds every push to hotfix.
+  workflow_call:
   push:
     branches:
       - main
-      - hotfix
+    # A push that changes only these files starts no run. Everything else
+    # builds, so a new or unknown path does too. List a path only if no image
+    # reads it while it is built or while it runs. .github/image-paths.spec.ts
+    # tests the list; keep the patterns to letters, `*`, `**/` and full names.
+    #
+    # The filter has to stay on the trigger. A filtered push starts no run and
+    # so never enters the queue below. A condition inside a job would come too
+    # late: its run would already have replaced a waiting run that has code.
+    paths-ignore:
+      # Tests. Unlike these folders, templates/ is copied into images whole.
+      - "apps/**/*.spec.ts"
+      - "apps/**/*.e2e.ts"
+      - "apps/**/__snapshots__/*.snap"
+      - "examples/**/*.e2e.ts"
+      - "packages/**/*.spec.ts"
+      - "packages/**/*.e2e.ts"
+      - "vitest/setup/*.ts"
+      # Documentation for people and agents who work on the repository.
+      - ".agents/**/*.md"
+      - ".github/*.md"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "README.md"
+      - "apps/*/README.md"
+      - "apps/builder/AUTH-PROVISIONING.md"
+      - "docs/**/*.md"
+      - "docs/seo/data/*.csv"
+      - "ee/README.md"
+      - "ee/apps/*/README.md"
+      - "examples/*/README.md"
+      - "infra/*.md"
+      - "infra/standalone/README.md"
+      - "packages/*/README.md"
+      - "packages/email/*.md"
+      # Skills are installed from the repository, not from an image.
+      - "skills/**/*.md"
+      # Texts and menus of the documentation site. The docs image contains
+      # them, so the site shows a change after the next build of the images.
+      - "apps/docs/content/**/*.mdx"
+      - "apps/docs/content/**/meta.json"
 
 # A running build/deploy is never cancelled. A newer push only replaces the
 # run still waiting in the queue, so the latest commit ships next.
