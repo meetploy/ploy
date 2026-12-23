@@ -55,6 +55,7 @@ import {
 	executeMigration,
 	extractErrorCode,
 	startDbDeadline,
+	type StatementUsage,
 } from "./libsql.js";
 import { executeBasicMigration } from "./migration.js";
 import {
@@ -167,6 +168,30 @@ function enqueueBatchUsage(
 		}
 	}
 	enqueueDBUsage(organizationId, databaseId, rowsRead, rowsWritten, metadata);
+}
+
+/** Records what a batch that ended in an error read and wrote until then. */
+function enqueueFailedUsage(
+	req: DBRequest,
+	usage: StatementUsage[],
+	metadata: Record<string, unknown>,
+): void {
+	if (!req.organizationId || usage.length === 0) {
+		return;
+	}
+	let rowsRead = 0;
+	let rowsWritten = 0;
+	for (const entry of usage) {
+		rowsRead += entry.rowsRead;
+		rowsWritten += entry.rowsWritten;
+	}
+	enqueueDBUsage(
+		req.organizationId,
+		req.databaseId,
+		rowsRead,
+		rowsWritten,
+		metadata,
+	);
 }
 
 /**
@@ -474,6 +499,9 @@ async function handleDbRequest(
 		req = await c.req.json<DBRequest>();
 		if (runtimeScope) {
 			req = applyRuntimeDatabaseScope(req, runtimeScope);
+			if (req.method === "migrate") {
+				return c.text("Unknown method", 400);
+			}
 		}
 		req = {
 			...req,
@@ -751,17 +779,25 @@ async function handleDbRequest(
 				const startTime = performance.now();
 
 				if (statements.length > 0) {
+					const request = req;
+					const metadata = {
+						method: "exec",
+						statementCount: statements.length,
+					};
 					const results = await executeBatch(
 						placement,
 						statements.map((query) => ({ query, params: [] })),
 						deadline,
+						(usage) => enqueueFailedUsage(request, usage, metadata),
 					);
 
 					if (req.organizationId) {
-						enqueueBatchUsage(req.organizationId, req.databaseId, results, {
-							method: "exec",
-							statementCount: statements.length,
-						});
+						enqueueBatchUsage(
+							req.organizationId,
+							req.databaseId,
+							results,
+							metadata,
+						);
 					}
 				}
 
@@ -775,17 +811,25 @@ async function handleDbRequest(
 			}
 
 			case "batch": {
+				const request = req;
+				const metadata = {
+					method: "batch",
+					statementCount: req.statements?.length ?? 0,
+				};
 				const results = await executeBatch(
 					placement,
 					req.statements ?? [],
 					deadline,
+					(usage) => enqueueFailedUsage(request, usage, metadata),
 				);
 
 				if (req.organizationId) {
-					enqueueBatchUsage(req.organizationId, req.databaseId, results, {
-						method: "batch",
-						statementCount: req.statements?.length ?? 0,
-					});
+					enqueueBatchUsage(
+						req.organizationId,
+						req.databaseId,
+						results,
+						metadata,
+					);
 				}
 
 				return c.json(results);
