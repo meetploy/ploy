@@ -5,6 +5,7 @@ import { Webhooks } from "@octokit/webhooks";
 import { createDeploySkipChecker } from "@/services/deploy-skip.js";
 import { createPendingDeployment } from "@/services/deployment.js";
 import {
+	findUserByGitHubAccount,
 	reconcileGitHubInstallation,
 	upsertGitHubInstallation,
 } from "@/services/github-installation.js";
@@ -58,31 +59,6 @@ async function findUserByRepository(
 	} catch (error) {
 		logger.error(
 			"Failed to find user by repository",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-		return null;
-	}
-}
-
-async function findUserByGitHubAccount(
-	githubAccountId: number,
-): Promise<string | null> {
-	try {
-		const account = await db.query.account.findFirst({
-			where: {
-				providerId: {
-					eq: "github",
-				},
-				accountId: {
-					eq: githubAccountId.toString(),
-				},
-			},
-		});
-
-		return account?.userId || null;
-	} catch (error) {
-		logger.error(
-			"Failed to find user by GitHub account",
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		return null;
@@ -421,7 +397,7 @@ githubWebhook.post("/webhook", async (c) => {
 			// Upsert installation record
 			const installation = await upsertGitHubInstallation(
 				instPayload.installation,
-				userId,
+				await findUserByGitHubAccount(instPayload.installation.account.id),
 			);
 
 			// Process added repositories

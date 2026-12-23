@@ -1,6 +1,12 @@
+import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 
-import { db, OrganizationStatus, RepositoryProvider } from "@meetploy/db";
+import {
+	db,
+	getGitHubToken,
+	OrganizationStatus,
+	RepositoryProvider,
+} from "@meetploy/db";
 import { isPloyGitEnabled } from "@meetploy/source";
 
 import type { OrganizationRole, tables } from "@meetploy/db";
@@ -74,4 +80,38 @@ export async function getAuthorizedRepository(
 		throw new HTTPException(404, { message: "Repository not found" });
 	}
 	return repository;
+}
+
+/**
+ * Asks GitHub, with the user's own connection, whether they can read a stored
+ * repository. The stored row alone does not follow changes on GitHub.
+ */
+export async function assertGitHubRepositoryReadable(
+	userId: string,
+	repository: Pick<Repository, "githubId">,
+): Promise<void> {
+	const token = await getGitHubToken(userId);
+	if (!token) {
+		throw new HTTPException(401, { message: "GitHub account not connected" });
+	}
+	try {
+		await new Octokit({ auth: token }).request(
+			"GET /repositories/{repository_id}",
+			{ repository_id: repository.githubId },
+		);
+	} catch (error) {
+		const status =
+			error && typeof error === "object" && "status" in error
+				? error.status
+				: undefined;
+		if (status === 401) {
+			throw new HTTPException(401, { message: "GitHub account not connected" });
+		}
+		if (status === 403 || status === 404) {
+			throw new HTTPException(404, {
+				message: "Repository not found in your GitHub account",
+			});
+		}
+		throw error;
+	}
 }

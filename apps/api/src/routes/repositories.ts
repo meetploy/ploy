@@ -6,6 +6,7 @@ import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { getGitHubInstallationForStatus } from "@/services/github-installation.js";
 import { scanRepositoryForPloyProjects } from "@/services/repo-scan.js";
 import {
+	assertGitHubRepositoryReadable,
 	assertPloyGitEnabled,
 	findAuthorizedRepository,
 	getAuthorizedRepository,
@@ -457,6 +458,10 @@ repositories.openapi(getDetectedProjects, async (c) => {
 			return c.json({ error: "Repository not found" }, 404);
 		}
 
+		if (repository.provider === RepositoryProvider.GITHUB) {
+			await assertGitHubRepositoryReadable(user.id, repository);
+		}
+
 		const provider = getSourceProvider(repository, { userId: user.id });
 		const ref = repository.defaultBranch;
 
@@ -529,6 +534,9 @@ repositories.openapi(getDetectedProjects, async (c) => {
 			200,
 		);
 	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
 		logger.error(
 			"Failed to scan repository for ploy.yaml files",
 			error instanceof Error ? error : new Error(String(error)),
