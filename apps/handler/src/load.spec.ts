@@ -133,6 +133,38 @@ describe("isWorkerModuleKey", () => {
 });
 
 describe("loadModulesFromFiles", () => {
+	it.each([
+		["server/index.js", "server/index.js"],
+		["./server/index.js", "server/index.js"],
+		["../deployment/server/index.js", "index.js"],
+		["../../project/deployment/server/index.js", "index.js"],
+	])("for the entrypoint %s loads %s", async (mainModule, loaded) => {
+		const prefix = "sites/project/deployment/";
+		s3Mocks.getObjectResponse.mockResolvedValue(null);
+		s3Mocks.listObjects.mockResolvedValue([]);
+		s3Mocks.getObject.mockImplementation(async (key: string) => {
+			const path = new URL(key, "http://storage/").pathname.slice(1);
+			return [`${prefix}index.js`, `${prefix}server/index.js`].includes(path)
+				? path
+				: null;
+		});
+
+		const result = await loadModulesFromFiles(
+			prefix,
+			{
+				S3_BUCKET: "ploy",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "access-key",
+				S3_SECRET_ACCESS_KEY: "secret-key",
+			},
+			{ version: 1, mainModule },
+		);
+
+		expect(result.modules).toEqual({
+			[`${prefix}${loaded}`]: { js: `${prefix}${loaded}` },
+		});
+	});
+
 	it("loads a compressed module pack with one storage request", async () => {
 		const prefix = "sites/project/deployment/";
 		const packedContent = encodeModulePack({

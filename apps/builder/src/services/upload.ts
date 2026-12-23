@@ -12,6 +12,7 @@ import {
 	ASSET_INDEX_OBJECT_NAME,
 	encodeModulePack,
 	isWorkerJavaScriptModulePath,
+	manifestMainModule,
 	MODULE_PACK_OBJECT_NAME,
 	type ModulePackModule,
 	getS3Config,
@@ -394,10 +395,10 @@ async function prepareModulePack(
 			delete manifestAssets.index;
 		}
 	}
-	const mainModule =
-		typeof manifest.mainModule === "string"
-			? manifest.mainModule.replace(/^\.\//, "")
-			: undefined;
+	const mainModule = manifestMainModule(manifest.mainModule);
+	if (!mainModule) {
+		delete manifest.mainModule;
+	}
 
 	const filesByPath = new Map<string, FileToUpload>();
 	for (const file of files) {

@@ -276,6 +276,28 @@ describe("upload service", () => {
 				});
 			});
 
+			test("names only an entrypoint within the build in the manifest", async () => {
+				await writeFile(join(testDir, "index.js"), "export default {};");
+				await writeFile(
+					join(testDir, "ploy-manifest.json"),
+					JSON.stringify({ version: 1, mainModule: "../server/index.js" }),
+				);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(true);
+				expect(
+					sentJson(
+						`sites/${testRepositoryId}/${testDeploymentId}/ploy-manifest.json`,
+					),
+				).toEqual({ version: 1, modulePack: MODULE_PACK_OBJECT_NAME });
+			});
+
 			test("fails the upload when an asset cannot be stored", async () => {
 				const { outputDir, assetsDir } = await writeAssetBuild({
 					binding: "ASSETS",
