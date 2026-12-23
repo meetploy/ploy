@@ -1,9 +1,16 @@
 "use client";
 
 import { ArrowLeft, Bot, Loader2, Send, Sparkles, X } from "lucide-react";
-import Markdown from "markdown-to-jsx";
+import Markdown, { RuleType } from "markdown-to-jsx";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import {
+	createContext,
+	Fragment,
+	use,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 
 import {
 	AIToolCallsCollapsible,
@@ -14,7 +21,12 @@ import {
 import { Button, cn, Input, ScrollArea } from "@meetploy/storybook";
 
 import type { ChatMessage, ToolCallResult } from "./use-ai-chat";
+import type { MarkdownToJSX } from "markdown-to-jsx";
 import type { AnchorHTMLAttributes, FormEvent, ReactNode } from "react";
+
+const InsideLinkContext = createContext(false);
+
+const linkClassName = "text-primary underline hover:no-underline";
 
 function ChatLink({
 	href,
@@ -25,29 +37,104 @@ function ChatLink({
 	children?: ReactNode;
 	onNavigate: () => void;
 }) {
-	const className = "text-primary underline hover:no-underline";
 	if (href?.startsWith("/")) {
 		return (
-			<Link href={href} className={className} onClick={onNavigate} {...props}>
-				{children}
+			<Link
+				{...props}
+				href={href}
+				className={linkClassName}
+				onClick={onNavigate}
+				prefetch={false}
+			>
+				<InsideLinkContext value={true}>{children}</InsideLinkContext>
 			</Link>
 		);
 	}
 	return (
 		<a
+			{...props}
 			href={href}
-			className={className}
+			className={linkClassName}
 			target="_blank"
 			rel="noopener noreferrer"
-			{...props}
 		>
-			{children}
+			<InsideLinkContext value={true}>{children}</InsideLinkContext>
 		</a>
 	);
 }
 
-function markdownOptions(onNavigate: () => void) {
+/** An image in an answer, shown as a link so that nothing loads by itself. */
+function ChatImage({
+	src,
+	alt,
+	title,
+}: {
+	src?: string;
+	alt?: string;
+	title?: string;
+}) {
+	const insideLink = use(InsideLinkContext);
+	if (insideLink || !src) {
+		return alt ?? "Image";
+	}
+	return (
+		<a
+			href={src}
+			title={title}
+			className={cn(linkClassName, "break-all")}
+			target="_blank"
+			rel="noopener noreferrer"
+		>
+			{alt ? `${alt} (${src})` : src}
+		</a>
+	);
+}
+
+function imagesIn(nodes: MarkdownToJSX.ParserResult[]): typeof nodes {
+	return nodes.flatMap((node) => {
+		if (node.type === RuleType.image || node.type === RuleType.refImage) {
+			return [node];
+		}
+		return "children" in node && Array.isArray(node.children)
+			? imagesIn(node.children)
+			: [];
+	});
+}
+
+function ChatCode({
+	className,
+	children,
+}: {
+	className?: string;
+	children?: ReactNode;
+}) {
+	return <code className={className}>{children}</code>;
+}
+
+function markdownOptions(onNavigate: () => void): MarkdownToJSX.Options {
 	return {
+		disableParsingRawHTML: true,
+		renderRule(next, node, renderChildren, state) {
+			if (node.type === RuleType.blockQuote && node.alert) {
+				return (
+					<blockquote key={state.key}>
+						<p className="font-semibold">{node.alert}</p>
+						{renderChildren(node.children, state)}
+					</blockquote>
+				);
+			}
+			if (node.type === RuleType.link) {
+				const images = imagesIn(node.children);
+				if (images.length > 0) {
+					return (
+						<Fragment key={state.key}>
+							{next()} {renderChildren(images, state)}
+						</Fragment>
+					);
+				}
+			}
+			return next();
+		},
 		overrides: {
 			h1: { props: { className: "text-base font-bold mt-2 mb-1" } },
 			h2: { props: { className: "text-sm font-semibold mt-2 mb-1" } },
@@ -58,6 +145,7 @@ function markdownOptions(onNavigate: () => void) {
 			li: { props: { className: "text-sm" } },
 			strong: { props: { className: "font-semibold" } },
 			code: {
+				component: ChatCode,
 				props: {
 					className: "bg-background/50 px-1 py-0.5 rounded text-xs font-mono",
 				},
@@ -69,6 +157,7 @@ function markdownOptions(onNavigate: () => void) {
 				},
 			},
 			a: { component: ChatLink, props: { onNavigate } },
+			img: { component: ChatImage },
 		},
 	};
 }
