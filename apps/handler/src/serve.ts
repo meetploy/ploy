@@ -2241,12 +2241,26 @@ function shouldTreatAsNavigationRequest(
 }
 
 function matchWorkerFirstPattern(pathname: string, pattern: string): boolean {
-	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-	const regex = new RegExp(`^${escaped.replace(/\*/g, ".*")}$`);
-	return regex.test(pathname);
+	const [prefix = "", ...rest] = pattern.split("*");
+	const suffix = rest.pop();
+	if (suffix === undefined) {
+		return pathname === pattern;
+	}
+	if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) {
+		return false;
+	}
+	let position = prefix.length;
+	for (const part of rest) {
+		const index = pathname.indexOf(part, position);
+		if (index === -1) {
+			return false;
+		}
+		position = index + part.length;
+	}
+	return position <= pathname.length - suffix.length;
 }
 
-function shouldRunWorkerFirst(
+export function shouldRunWorkerFirst(
 	pathname: string,
 	runWorkerFirst: boolean | string[] | undefined,
 ): boolean {
