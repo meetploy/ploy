@@ -505,6 +505,27 @@ export function renderMagicLinkPage(
 	});
 }
 
+/**
+ * `/_ploy/auth/email/verify?token=` outside the browser that signed up: the
+ * address is verified by the button, so opening the link changes nothing.
+ */
+export function renderVerifyEmailPage(
+	options: PasswordPageOptions & { token: string; email: string },
+): string {
+	return renderDocument({
+		title: "Verify your email",
+		heading: "Verify your email",
+		subtitle: "to continue to",
+		appName: options.appName,
+		error: null,
+		notice: null,
+		body: `<form id="magic-form" method="post" action="verify"><input type="hidden" name="token" value="${escapeHtml(options.token)}"><input type="hidden" name="redirect" value="${escapeHtml(options.redirectTo)}"><button type="submit" class="primary">Verify ${escapeHtml(options.email)}</button></form>`,
+		footer: backToSignIn(options.redirectTo, "../sign-in"),
+		config: { mode: "verify-email", redirectTo: options.redirectTo },
+		nonce: options.nonce,
+	});
+}
+
 /** `/_ploy/auth/forgot-password`: asks for the email to send a reset link to. */
 export function renderForgotPasswordPage(
 	options: PasswordPageOptions & { available: boolean },

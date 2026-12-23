@@ -49,6 +49,7 @@ import {
 	renderHostedPage,
 	renderMagicLinkPage,
 	renderResetPasswordPage,
+	renderVerifyEmailPage,
 } from "./hosted-pages.js";
 import {
 	IdTokenError,
@@ -2348,6 +2349,93 @@ function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
 }
 
 /**
+ * Open an email verification link. With `same_browser` sign-in only the browser
+ * that signed up acts on the link itself; any other visitor, mail scanners
+ * included, gets a page whose button verifies the address (`confirmed`) without
+ * signing in.
+ */
+async function openVerificationLink(
+	c: AuthContext,
+	rt: AuthRuntime,
+	link: {
+		token: string | undefined;
+		redirect: string | undefined;
+		confirmed: boolean;
+	},
+): Promise<Response> {
+	await rateLimit(rt, "credentialPerIp", rt.clientIp);
+	const target = resolveRedirect(rt, link.redirect);
+	const payload = verifyEmailVerificationToken(link.token, rt.secret);
+	const user = payload ? await findUserById(rt, payload.sub) : undefined;
+	if (!link.token || !payload || user?.email !== payload.email) {
+		return c.redirect(withError(target, "invalid_token"), 302);
+	}
+	const firstUse = user.email_verified !== 1;
+	const anyBrowser =
+		!link.confirmed && rt.settings.verificationLinkSignIn !== "same_browser";
+	if (
+		firstUse &&
+		!anyBrowser &&
+		!link.confirmed &&
+		!readPendingVerification(c, rt).validFor(user) &&
+		(await currentUser(c, rt))?.id !== user.id
+	) {
+		const nonce = randomId();
+		return c.html(
+			renderVerifyEmailPage({
+				appName: rt.rpName,
+				redirectTo: target,
+				token: link.token,
+				email: user.email,
+				nonce,
+			}),
+			200,
+			hostedPageHeaders(nonce),
+		);
+	}
+	if (
+		firstUse &&
+		!isScreeningExempt(rt, user) &&
+		(await isClientIpBlocked(rt))
+	) {
+		return c.redirect(withError(target, "ip_blocked"), 302);
+	}
+	if (firstUse) {
+		await rt.store.execute(
+			`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
+			[now(), user.id, user.email],
+		);
+		clearSessionCache(c, rt);
+		const verified = await findUserById(rt, user.id);
+		if (verified) {
+			notify(rt, "afterEmailVerified", { user: toPublicUser(verified) });
+		}
+	}
+	// Following the link signs in, so nobody types their password twice. With
+	// `any_browser` it does so once as a sign-in link: the open that verifies
+	// the address. Otherwise only in the browser that proved the password
+	// (sign-up or a refused sign-in), so a forwarded or leaked mail is not a
+	// lasting login.
+	const samePasswordBrowser = takePendingVerification(c, rt, user);
+	if ((firstUse && anyBrowser) || samePasswordBrowser) {
+		const verified = (await findUserById(rt, user.id)) ?? user;
+		try {
+			await signIn(c, rt, verified, {
+				method: samePasswordBrowser ? "password" : "magic_link",
+				provider: null,
+				newUser: false,
+			});
+		} catch (error) {
+			// A refused or unavailable sign-in still leaves the email verified.
+			if (!(error instanceof AuthHttpError)) {
+				throw error;
+			}
+		}
+	}
+	return c.redirect(withStatus(target, "email_verified"), 302);
+}
+
+/**
  * Ploy Auth HTTP routes. Mounted at `/_ploy/auth` on deployments (through the
  * internal service) and at `/auth` on the local emulator.
  */
@@ -2621,58 +2709,25 @@ export function createAuthRoutes(
 
 	app.get(
 		"/email/verify",
+		handle(
+			async (c, rt) =>
+				await openVerificationLink(c, rt, {
+					token: c.req.query("token"),
+					redirect: c.req.query("redirect"),
+					confirmed: false,
+				}),
+		),
+	);
+
+	app.post(
+		"/email/verify",
 		handle(async (c, rt) => {
-			await rateLimit(rt, "credentialPerIp", rt.clientIp);
-			const target = resolveRedirect(rt, c.req.query("redirect"));
-			const payload = verifyEmailVerificationToken(
-				c.req.query("token"),
-				rt.secret,
-			);
-			const user = payload ? await findUserById(rt, payload.sub) : undefined;
-			if (!payload || user?.email !== payload.email) {
-				return c.redirect(withError(target, "invalid_token"), 302);
-			}
-			const firstUse = user.email_verified !== 1;
-			if (
-				firstUse &&
-				!isScreeningExempt(rt, user) &&
-				(await isClientIpBlocked(rt))
-			) {
-				return c.redirect(withError(target, "ip_blocked"), 302);
-			}
-			if (firstUse) {
-				await rt.store.execute(
-					`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
-					[now(), user.id, user.email],
-				);
-				clearSessionCache(c, rt);
-				const verified = await findUserById(rt, user.id);
-				if (verified) {
-					notify(rt, "afterEmailVerified", { user: toPublicUser(verified) });
-				}
-			}
-			// Following the link signs in, so nobody types their password twice.
-			// It does so once as a sign-in link: the open that verifies the
-			// address. After that, only in the browser that proved the password
-			// (sign-up or a refused sign-in), so a forwarded or leaked mail is not
-			// a lasting login.
-			const samePasswordBrowser = takePendingVerification(c, rt, user);
-			if (firstUse || samePasswordBrowser) {
-				const verified = (await findUserById(rt, user.id)) ?? user;
-				try {
-					await signIn(c, rt, verified, {
-						method: samePasswordBrowser ? "password" : "magic_link",
-						provider: null,
-						newUser: false,
-					});
-				} catch (error) {
-					// A refused or unavailable sign-in still leaves the email verified.
-					if (!(error instanceof AuthHttpError)) {
-						throw error;
-					}
-				}
-			}
-			return c.redirect(withStatus(target, "email_verified"), 302);
+			const form = await readForm(c);
+			return await openVerificationLink(c, rt, {
+				token: form.token,
+				redirect: form.redirect,
+				confirmed: true,
+			});
 		}),
 	);
 

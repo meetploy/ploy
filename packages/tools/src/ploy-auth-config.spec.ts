@@ -28,4 +28,20 @@ describe("auth seed settings", () => {
 			}
 		},
 	);
+
+	test("accepts only known verification link modes", () => {
+		const auth = (mode: unknown) =>
+			({
+				kind: "worker",
+				auth: { binding: "AUTH_DB", verification_link_sign_in: mode },
+			}) as PloyConfig;
+		for (const mode of ["any_browser", "same_browser"]) {
+			expect(validatePloyConfig(auth(mode)).auth).toEqual(auth(mode).auth);
+		}
+		for (const mode of ["everywhere", "", true, null]) {
+			expect(() => validatePloyConfig(auth(mode))).toThrow(
+				"'auth.verification_link_sign_in' in ploy.yaml must be one of: any_browser, same_browser",
+			);
+		}
+	});
 });

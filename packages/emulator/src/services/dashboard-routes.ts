@@ -6,6 +6,7 @@ import { getFileStorageName, getWorkflowName } from "@/config/ploy-config.js";
 
 import {
 	AUTH_SESSION_DEFAULTS,
+	AUTH_VERIFICATION_LINK_SIGN_IN_MODES,
 	authSessionSettingsError,
 	validateFsKey,
 	type FsObjectStore,
@@ -33,6 +34,7 @@ import {
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
 import type { SandboxManager } from "@meetploy/sandbox-core";
+import type { AuthVerificationLinkSignIn } from "@meetploy/shared";
 import type { Hono } from "hono";
 
 export interface DashboardWorkspaceProject {
@@ -174,6 +176,7 @@ interface EmulatorAuthSettingsRow {
 	session_cookie_cache_max_age: number;
 	allow_signups: number;
 	require_email_verification: number;
+	verification_link_sign_in: AuthVerificationLinkSignIn;
 	require_name: number;
 	email_templates: string | null;
 	cookie_domain: string | null;
@@ -187,6 +190,7 @@ function serializeEmulatorAuthSettings(settings: EmulatorAuthSettingsRow) {
 		sessionCookieCacheMaxAge: settings.session_cookie_cache_max_age,
 		allowSignups: settings.allow_signups === 1,
 		requireEmailVerification: settings.require_email_verification === 1,
+		verificationLinkSignIn: settings.verification_link_sign_in,
 		requireName: settings.require_name === 1,
 		emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
 		cookieDomain: settings.cookie_domain,
@@ -551,6 +555,7 @@ export function createDashboardRoutes(
 						sessionCookieCacheMaxAge: AUTH_SESSION_DEFAULTS.cookieCacheMaxAge,
 						allowSignups: true,
 						requireEmailVerification: true,
+						verificationLinkSignIn: "any_browser",
 						requireName: false,
 						emailTemplates: null,
 						cookieDomain: null,
@@ -575,6 +580,7 @@ export function createDashboardRoutes(
 					sessionCookieCacheMaxAge?: number;
 					allowSignups?: boolean;
 					requireEmailVerification?: boolean;
+					verificationLinkSignIn?: AuthVerificationLinkSignIn;
 					requireName?: boolean;
 					emailTemplates?: unknown;
 					cookieDomain?: string | null;
@@ -642,6 +648,17 @@ export function createDashboardRoutes(
 				if (body.requireEmailVerification !== undefined) {
 					updates.push("require_email_verification = ?");
 					values.push(body.requireEmailVerification ? 1 : 0);
+				}
+				if (body.verificationLinkSignIn !== undefined) {
+					if (
+						!AUTH_VERIFICATION_LINK_SIGN_IN_MODES.includes(
+							body.verificationLinkSignIn,
+						)
+					) {
+						return c.json({ error: "Invalid verification link sign-in" }, 400);
+					}
+					updates.push("verification_link_sign_in = ?");
+					values.push(body.verificationLinkSignIn);
 				}
 				if (body.requireName !== undefined) {
 					updates.push("require_name = ?");

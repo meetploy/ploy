@@ -12,6 +12,7 @@ import { exitOnApiError, requireData } from "@/lib/api-request.js";
 import { parseIntStrict, parseMaxLifetime } from "@/lib/cli.js";
 
 import {
+	AUTH_VERIFICATION_LINK_SIGN_IN_MODES,
 	parseAllowedSignupEmailInput,
 	parseBlockedEmailDomainInput,
 } from "@meetploy/shared";
@@ -72,6 +73,7 @@ export interface AuthUpdateOptions {
 	magicLink?: boolean;
 	emailCode?: boolean;
 	requireEmailVerification?: boolean;
+	verificationLinkSignIn?: AuthBinding["verificationLinkSignIn"];
 	sessionExpiry?: number;
 	sessionUpdateAge?: number;
 	sessionMaxLifetime?: number | null;
@@ -206,6 +208,12 @@ export function createAuthCommand(): Command {
 		.option(
 			"--no-require-email-verification",
 			"Let unverified password users sign in",
+		)
+		.addOption(
+			new Option(
+				"--verification-link-sign-in <mode>",
+				"Where the email verification link also signs in",
+			).choices(AUTH_VERIFICATION_LINK_SIGN_IN_MODES),
 		)
 		.option(
 			"--session-expiry <seconds>",
@@ -424,6 +432,9 @@ function printBinding(binding: AuthBinding): void {
 	console.log(
 		`  Email verification:   ${binding.requireEmailVerification ? "required" : "not required"}`,
 	);
+	console.log(
+		`  Verification link:    signs in ${binding.verificationLinkSignIn === "same_browser" ? "the browser that signed up" : "any browser"}`,
+	);
 	console.log(`  Session expiry:       ${String(binding.sessionExpiry)}s`);
 	console.log(
 		`  Session refresh:      ${binding.sessionUpdateAge > 0 ? `every ${String(binding.sessionUpdateAge)}s` : "off"}`,
@@ -633,6 +644,7 @@ export async function buildAuthBindingUpdate(
 		magicLinkEnabled: options.magicLink,
 		emailCodeEnabled: options.emailCode,
 		requireEmailVerification: options.requireEmailVerification,
+		verificationLinkSignIn: options.verificationLinkSignIn,
 		sessionExpiry: options.sessionExpiry,
 		sessionUpdateAge: options.sessionUpdateAge,
 		sessionMaxLifetime: options.sessionMaxLifetime,

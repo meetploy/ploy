@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 
 import { db, ensureDatabasePlacement, eq, tables } from "@meetploy/db";
 
+import type { AuthVerificationLinkSignIn } from "@meetploy/shared";
 import type { PloyConfig } from "@meetploy/tools/build";
 
 type AuthConfig = NonNullable<PloyConfig["auth"]>;
@@ -9,10 +10,12 @@ type AuthConfig = NonNullable<PloyConfig["auth"]>;
 export function newAuthSettings(auth?: AuthConfig): {
 	allowSignups: boolean;
 	requireEmailVerification: boolean;
+	verificationLinkSignIn: AuthVerificationLinkSignIn;
 } {
 	return {
 		allowSignups: auth?.allow_signups === true,
 		requireEmailVerification: auth?.require_email_verification ?? true,
+		verificationLinkSignIn: auth?.verification_link_sign_in ?? "any_browser",
 	};
 }
 

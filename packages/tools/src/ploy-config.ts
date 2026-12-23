@@ -16,6 +16,7 @@ import {
 import { promisify } from "node:util";
 
 import {
+	AUTH_VERIFICATION_LINK_SIGN_IN_MODES,
 	FS_PLATFORM_MAX_OBJECT_SIZE,
 	isSenderAllowed,
 	normalizeEmailPattern,
@@ -34,7 +35,10 @@ import {
 	type ResolvedPloyConfig,
 } from "./ploy-config-extends.js";
 
-import type { EmailComposeConfig } from "@meetploy/shared";
+import type {
+	AuthVerificationLinkSignIn,
+	EmailComposeConfig,
+} from "@meetploy/shared";
 
 /**
  * Service binding config that targets another project in the same
@@ -88,6 +92,8 @@ export interface PloyAuthConfig {
 	allow_signups?: boolean;
 	/** Seed new production auth bindings only; defaults true. Dashboard settings win on redeploy. */
 	require_email_verification?: boolean;
+	/** Seed new production auth bindings only; defaults `any_browser`. Dashboard settings win on redeploy. */
+	verification_link_sign_in?: AuthVerificationLinkSignIn;
 }
 
 /**
@@ -1164,6 +1170,16 @@ export function validatePloyConfig(
 		) {
 			throw new Error(`'auth.${key}' in ${configFile} must be true or false`);
 		}
+	}
+
+	const linkSignIn = config.auth?.verification_link_sign_in;
+	if (
+		linkSignIn !== undefined &&
+		!AUTH_VERIFICATION_LINK_SIGN_IN_MODES.includes(linkSignIn)
+	) {
+		throw new Error(
+			`'auth.verification_link_sign_in' in ${configFile} must be one of: ${AUTH_VERIFICATION_LINK_SIGN_IN_MODES.join(", ")}`,
+		);
 	}
 
 	validateEmailConfig(config.email, configFile);

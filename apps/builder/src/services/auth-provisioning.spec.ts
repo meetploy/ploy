@@ -77,16 +77,17 @@ describe("production auth provisioning", () => {
 		expect(newAuthSettings(undefined)).toEqual({
 			allowSignups: false,
 			requireEmailVerification: true,
+			verificationLinkSignIn: "any_browser",
 		});
 		expect(
 			newAuthSettings({ binding: "AUTH_DB", allow_signups: false }),
-		).toEqual({ allowSignups: false, requireEmailVerification: true });
+		).toMatchObject({ allowSignups: false, requireEmailVerification: true });
 		expect(
 			newAuthSettings({ binding: "AUTH_DB", allow_signups: true }),
-		).toEqual({ allowSignups: true, requireEmailVerification: true });
+		).toMatchObject({ allowSignups: true, requireEmailVerification: true });
 		expect(
 			newAuthSettings({ binding: "AUTH_DB", require_email_verification: true }),
-		).toEqual({ allowSignups: false, requireEmailVerification: true });
+		).toMatchObject({ allowSignups: false, requireEmailVerification: true });
 	});
 
 	test.each([{ binding: "AUTH_DB", allow_signups: true }, undefined])(
@@ -128,6 +129,15 @@ test.each([true, false])(
 		).toBe(required);
 	},
 );
+
+test("seeds an explicit verification link mode", () => {
+	expect(
+		newAuthSettings({
+			binding: "AUTH_DB",
+			verification_link_sign_in: "same_browser",
+		}).verificationLinkSignIn,
+	).toBe("same_browser");
+});
 
 test.each([true, false])(
 	"redeploy preserves stored verification %s despite an opposing seed",

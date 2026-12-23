@@ -27,6 +27,7 @@ import {
 import { captureEmulatorEmail } from "./email-service.js";
 
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
+import type { AuthVerificationLinkSignIn } from "@meetploy/shared";
 import type { Context } from "hono";
 
 export const EMULATOR_AUTH_TABLES = authTables("auth_");
@@ -289,7 +290,7 @@ export function createEmulatorAuthRoutes(
 		resolveRuntime: (c) => {
 			const settings = db
 				.prepare(
-					"SELECT session_token_expiry, session_update_age, session_max_lifetime, session_cookie_cache_max_age, allow_signups, require_name, require_email_verification, email_templates, cookie_domain FROM auth_settings WHERE id = 1",
+					"SELECT session_token_expiry, session_update_age, session_max_lifetime, session_cookie_cache_max_age, allow_signups, require_name, require_email_verification, verification_link_sign_in, email_templates, cookie_domain FROM auth_settings WHERE id = 1",
 				)
 				.get() as
 				| {
@@ -300,6 +301,7 @@ export function createEmulatorAuthRoutes(
 						allow_signups: number;
 						require_name: number;
 						require_email_verification: number;
+						verification_link_sign_in: AuthVerificationLinkSignIn;
 						email_templates: string | null;
 						cookie_domain: string | null;
 				  }
@@ -342,6 +344,7 @@ export function createEmulatorAuthRoutes(
 					accessTokenTtl,
 					requireEmailVerification:
 						(settings?.require_email_verification ?? 1) === 1,
+					verificationLinkSignIn: settings?.verification_link_sign_in,
 					providers,
 					emailTemplates: parseEmulatorEmailTemplates(
 						settings?.email_templates,
