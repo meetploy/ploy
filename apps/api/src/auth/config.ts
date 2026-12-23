@@ -13,6 +13,7 @@ import {
 } from "@/auth/signup-guard.js";
 import { authSecret } from "@/lib/secrets.js";
 import { hasAdminFullAccess } from "@/middleware/admin.js";
+import { endSessionsAfterPasswordReset } from "@/services/password-reset.js";
 import { ensureDefaultOrganization } from "@/utils/default-organization.js";
 import { sendPasswordReset, sendVerificationEmail } from "@/utils/email.js";
 import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
@@ -580,10 +581,6 @@ const authConfig = {
 		},
 	},
 	session: {
-		cookieCache: {
-			enabled: true,
-			maxAge: 5 * 60,
-		},
 		expiresIn: 60 * 60 * 24 * 30, // 30 days
 		updateAge: 60 * 60 * 24, // 1 day (every 1 day the session expiration is updated)
 	},
@@ -625,6 +622,9 @@ const authConfig = {
 			token: string;
 		}) => {
 			await sendPasswordReset({ email: user.email, token });
+		},
+		onPasswordReset: async ({ user }: { user: { id: string } }) => {
+			await endSessionsAfterPasswordReset(user.id);
 		},
 	},
 	baseURL: normalizedApiUrl,
