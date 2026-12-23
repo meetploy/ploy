@@ -7,6 +7,7 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql } from "./active-scope.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
+import { InFlightWork, type StopPolling } from "./in-flight.js";
 import { measureBrokerPoll } from "./poll-metrics.js";
 
 const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
@@ -19,6 +20,8 @@ const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
 const TIMER_CLAIM_LEASE_SECONDS = 60;
 
 let isShuttingDown = false;
+let dropsUnfiredClaims = false;
+const firings = new InFlightWork();
 
 async function processTimerEntry(
 	entry: typeof tables.timerEntry.$inferSelect & {
@@ -194,20 +197,24 @@ async function pollTimerEntries(): Promise<void> {
 	});
 
 	for (const entry of pendingEntries) {
-		if (isShuttingDown) {
+		// A shutdown that waits for timers also fires what was claimed as it
+		// began: no other broker can claim it before the lease expires.
+		if (dropsUnfiredClaims) {
 			break;
 		}
 
-		processTimerEntry(entry).catch((error) => {
-			logger.error("Unexpected error processing timer entry", {
-				timerEntryId: entry.id,
-				error: error instanceof Error ? error.message : String(error),
-			});
-		});
+		firings.track(
+			processTimerEntry(entry).catch((error) => {
+				logger.error("Unexpected error processing timer entry", {
+					timerEntryId: entry.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}),
+		);
 	}
 }
 
-export function startTimerPolling(): () => Promise<void> {
+export function startTimerPolling(): StopPolling {
 	const loop = startPollingLoop({
 		name: "timer-entries",
 		intervalMs: TIMER_POLL_INTERVAL,
@@ -219,8 +226,12 @@ export function startTimerPolling(): () => Promise<void> {
 	});
 
 	// Return cleanup function for graceful shutdown
-	return async () => {
+	return async ({ waitForWork = false } = {}) => {
 		isShuttingDown = true;
+		dropsUnfiredClaims = !waitForWork;
 		await loop.stop();
+		if (waitForWork) {
+			await firings.settled();
+		}
 	};
 }

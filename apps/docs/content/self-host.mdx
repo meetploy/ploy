@@ -315,6 +315,12 @@ Set `EMAIL_BOUNCE_DOMAIN_AUTOBLOCK=true` on the API to add sign-up domains to th
 
 Without an explicit URL, the local-development fallback is `http://localhost:8081`, which does not reach a separate handler container or pod. Optional pod affinity also requires `HANDLER_HEADLESS_HOST`, the correct `HANDLER_INTERNAL_PORT`, DNS access, and connectivity to discovered handler pods. Use the same `CUSTOM_DOMAIN` as the handler for calls without a public origin. Deploy and verify this connectivity before enabling hooks on a project; failed before-hook calls return `503 hook_failed`.
 
+## Broker shutdown
+
+On `SIGTERM` the broker claims no new cron runs, queue messages, timers, or workflows, waits up to 30 seconds for running workflow steps, and exits after at most 45 seconds. Give it longer than that before it is killed: set `terminationGracePeriodSeconds` to `60` on Kubernetes.
+
+If a new broker starts before the old one stops, as in a rolling update, set `BROKER_DRAIN_SECONDS=10` on the broker. It then keeps answering calls for 10 seconds after `SIGTERM`, while callers move to the new address, and also waits for open calls, cron runs, queue deliveries, and timers. The value is a whole number from `0` to `30`. The default, `0`, closes the listener at once and suits setups where the old broker stops first, such as Docker Compose.
+
 ## Deployment startup check
 
 Before a dynamic deployment goes live, the builder has the handler load it and run its top-level code. A deployment that cannot start fails with the startup error in its build log, and the previous deployment keeps serving. Set `HANDLER_PREFLIGHT_URL` on the builder to the handler's preflight listener on port `8082`, for example `http://handler:8082`, and allow only the builder to reach that port. Without the variable the check is off. When the handler cannot be reached or answers with a server error, the deployment proceeds and its build log shows a warning.

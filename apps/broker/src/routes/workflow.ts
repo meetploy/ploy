@@ -186,6 +186,20 @@ async function logWorkflowUsage(
 	}
 }
 
+/**
+ * A completed step is final: an earlier invocation of the same execution that
+ * is still running must not undo it.
+ */
+function unfinishedStep(idempotencyKey: string) {
+	return and(
+		eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
+		ne(
+			tables.workflowStepExecution.status,
+			WorkflowStepExecutionStatus.COMPLETED,
+		),
+	);
+}
+
 export const workflowRoutes = new Hono();
 
 // Trigger a new workflow execution
@@ -341,15 +355,7 @@ workflowRoutes.post("/step/start", async (c) => {
 					// Bump timestamp so timeout enforcement treats resumed steps as freshly started
 					createdAt: new Date(),
 				})
-				.where(
-					and(
-						eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
-						ne(
-							tables.workflowStepExecution.status,
-							WorkflowStepExecutionStatus.COMPLETED,
-						),
-					),
-				);
+				.where(unfinishedStep(idempotencyKey));
 
 			return c.json({
 				success: true,
@@ -443,7 +449,7 @@ workflowRoutes.post("/step/retry", async (c) => {
 				attempt: req.attempt,
 				maxRetries: req.maxRetries,
 			})
-			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
+			.where(unfinishedStep(idempotencyKey));
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -532,7 +538,7 @@ workflowRoutes.post("/step/fail", async (c) => {
 				attempt: req.attempt,
 				maxRetries: req.maxRetries,
 			})
-			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
+			.where(unfinishedStep(idempotencyKey));
 
 		return c.json({ success: true });
 	} catch (error) {
