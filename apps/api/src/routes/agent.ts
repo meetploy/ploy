@@ -5,6 +5,13 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 
+import {
+	assertAssistantLimit,
+	limitToolResults,
+	recentHistory,
+	shownToolResult,
+} from "@/services/assistant-limits.js";
+
 import { db, InternalUsageKind, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
@@ -116,96 +123,97 @@ Always be helpful and proactive in suggesting relevant information the user migh
 
 // Create AI SDK tools from MCP tools context
 function createAITools(mcpTools: ReturnType<typeof createMcpTools>) {
+	const limited = limitToolResults();
 	return {
 		list_projects: tool({
 			description:
 				"List all projects in an organization. Use this to see what projects exist, their status, deployment URLs, and basic information.",
 			inputSchema: listProjectsInput,
-			execute: async (args) => await mcpTools.listProjects(args),
+			execute: limited(mcpTools.listProjects),
 		}),
 		get_project_details: tool({
 			description:
 				"Get detailed information about a specific project including its configuration, latest deployment, repository info, and settings.",
 			inputSchema: getProjectDetailsInput,
-			execute: async (args) => await mcpTools.getProjectDetails(args),
+			execute: limited(mcpTools.getProjectDetails),
 		}),
 		list_deployments: tool({
 			description:
 				"List deployments for a project or organization. Shows deployment status, commit info, URLs, and timing information.",
 			inputSchema: listDeploymentsInput,
-			execute: async (args) => await mcpTools.listDeployments(args),
+			execute: limited(mcpTools.listDeployments),
 		}),
 		get_deployment_logs: tool({
 			description:
 				"Get build/deployment logs for a specific deployment. Useful for troubleshooting failed deployments or understanding build processes.",
 			inputSchema: getDeploymentLogsInput,
-			execute: async (args) => await mcpTools.getDeploymentLogs(args),
+			execute: limited(mcpTools.getDeploymentLogs),
 		}),
 		get_analytics: tool({
 			description:
 				"Get analytics and metrics for an organization or project. Includes deployment counts, success rates, request counts, and error rates.",
 			inputSchema: getAnalyticsInput,
-			execute: async (args) => await mcpTools.getAnalytics(args),
+			execute: limited(mcpTools.getAnalytics),
 		}),
 		get_live_logs: tool({
 			description:
 				"Get runtime console logs from deployed applications. Shows console.log, console.error, etc. output from running code.",
 			inputSchema: getLiveLogsInput,
-			execute: async (args) => await mcpTools.getLiveLogs(args),
+			execute: limited(mcpTools.getLiveLogs),
 		}),
 		get_request_logs: tool({
 			description:
 				"Get HTTP request logs for a project. Shows incoming requests, response codes, timing, and client information.",
 			inputSchema: getRequestLogsInput,
-			execute: async (args) => await mcpTools.getRequestLogs(args),
+			execute: limited(mcpTools.getRequestLogs),
 		}),
 		create_deployment: tool({
 			description:
 				"Create a new deployment for a project from a git reference. Accepts a commit SHA (full or short), branch name, tag name, or GitHub URL. The ref will be resolved to the underlying commit and a new build will be triggered.",
 			inputSchema: createDeploymentInput,
-			execute: async (args) => await mcpTools.createDeployment(args),
+			execute: limited(mcpTools.createDeployment, { whole: true }),
 		}),
 		search_resources: tool({
 			description:
 				"Find organizations, projects, deployments, databases, queues, workflows, caches, states, file storages, and domains by name or exact ID. Use this first when the user mentions something by name and you need its ID. Results include a dashboard path.",
 			inputSchema: searchResourcesInput,
-			execute: async (args) => await mcpTools.searchResources(args),
+			execute: limited(mcpTools.searchResources),
 		}),
 		list_organizations: tool({
 			description:
 				"List the organizations the current user belongs to, with plan and role.",
 			inputSchema: listOrganizationsInput,
-			execute: async () => await mcpTools.listOrganizations(),
+			execute: limited(mcpTools.listOrganizations),
 		}),
 		list_resources: tool({
 			description:
 				"List platform resources (databases, queues, workflows, caches, states, file storages) in an organization, including which projects they are bound to and the binding names.",
 			inputSchema: listResourcesInput,
-			execute: async (args) => await mcpTools.listResources(args),
+			execute: limited(mcpTools.listResources),
 		}),
 		get_deployment_details: tool({
 			description:
 				"Get full details for a single deployment: status, commit, branch, URL, timing, error message, and the project it belongs to.",
 			inputSchema: getDeploymentDetailsInput,
-			execute: async (args) => await mcpTools.getDeploymentDetails(args),
+			execute: limited(mcpTools.getDeploymentDetails),
 		}),
 		list_domains: tool({
 			description:
 				"List organization domains (with DNS management mode and verification) and project custom domains (with branch/redirect targets).",
 			inputSchema: listDomainsInput,
-			execute: async (args) => await mcpTools.listDomains(args),
+			execute: limited(mcpTools.listDomains),
 		}),
 		list_workflow_executions: tool({
 			description:
 				"List recent executions of a workflow with status, timing, and error messages. Useful for debugging failed or stuck workflows.",
 			inputSchema: listWorkflowExecutionsInput,
-			execute: async (args) => await mcpTools.listWorkflowExecutions(args),
+			execute: limited(mcpTools.listWorkflowExecutions),
 		}),
 		get_queue_stats: tool({
 			description:
 				"Get message counts by status (pending, processing, acknowledged, failed, dead_letter) for a queue, plus its configuration.",
 			inputSchema: getQueueStatsInput,
-			execute: async (args) => await mcpTools.getQueueStats(args),
+			execute: limited(mcpTools.getQueueStats),
 		}),
 	};
 }
@@ -240,7 +248,7 @@ async function getAccessibleOrganizationIds(
 const chatRequestSchema = z.object({
 	message: z.string().min(1).max(2000),
 	organizationId: z.string().min(1),
-	projectId: z.string().optional(),
+	projectId: z.string().max(100).optional(),
 	currentPath: z.string().max(500).optional(),
 	conversationHistory: z
 		.array(
@@ -266,6 +274,13 @@ const chatResponseSchema = z.object({
 		.optional(),
 });
 
+const limitReachedResponse = {
+	content: {
+		"application/json": { schema: z.object({ message: z.string() }) },
+	},
+	description: "Too many questions; the message says when to try again.",
+};
+
 const chatRoute = createRoute({
 	method: "post",
 	path: "/chat",
@@ -287,6 +302,7 @@ const chatRoute = createRoute({
 			},
 			description: "AI agent response",
 		},
+		429: limitReachedResponse,
 	},
 });
 
@@ -306,6 +322,7 @@ agent.openapi(chatRoute, async (c) => {
 	} = c.req.valid("json");
 
 	const orgIds = await getAccessibleOrganizationIds(user.id, organizationId);
+	await assertAssistantLimit(user.id, organizationId);
 
 	// Create MCP tools context and AI SDK tools
 	const mcpTools = createMcpTools({
@@ -317,10 +334,7 @@ agent.openapi(chatRoute, async (c) => {
 
 	// Build conversation messages
 	const messages = [
-		...conversationHistory.map((msg) => ({
-			role: msg.role,
-			content: msg.content,
-		})),
+		...recentHistory(conversationHistory),
 		{ role: "user" as const, content: message },
 	];
 
@@ -348,7 +362,7 @@ agent.openapi(chatRoute, async (c) => {
 						toolCallResults.push({
 							name: tc.toolName,
 							arguments: tc.input as Record<string, unknown>,
-							result: toolResult?.output,
+							result: shownToolResult(toolResult?.output),
 						});
 					}
 				}
@@ -357,7 +371,7 @@ agent.openapi(chatRoute, async (c) => {
 
 		// Consume the full response
 		const finalResponse = await result.text;
-		const usage = await result.usage;
+		const usage = await result.totalUsage;
 
 		logger.info("AI agent response generated", {
 			userId: user.id,
@@ -389,11 +403,14 @@ agent.openapi(chatRoute, async (c) => {
 			});
 		}
 
-		return c.json({
-			response:
-				finalResponse ?? "I apologize, but I couldn't generate a response.",
-			toolCalls: toolCallResults.length > 0 ? toolCallResults : undefined,
-		});
+		return c.json(
+			{
+				response:
+					finalResponse ?? "I apologize, but I couldn't generate a response.",
+				toolCalls: toolCallResults.length > 0 ? toolCallResults : undefined,
+			},
+			200,
+		);
 	} catch (error) {
 		logger.error(
 			"AI agent error",
@@ -422,6 +439,7 @@ const streamChatRoute = createRoute({
 		200: {
 			description: "SSE stream of AI agent events",
 		},
+		429: limitReachedResponse,
 	},
 });
 
@@ -440,6 +458,7 @@ agent.openapi(streamChatRoute, async (c) => {
 	} = c.req.valid("json");
 
 	const orgIds = await getAccessibleOrganizationIds(user.id, organizationId);
+	await assertAssistantLimit(user.id, organizationId);
 
 	return streamSSE(c, async (stream) => {
 		// Create MCP tools context and AI SDK tools
@@ -452,10 +471,7 @@ agent.openapi(streamChatRoute, async (c) => {
 
 		// Build conversation messages
 		const messages = [
-			...conversationHistory.map((msg) => ({
-				role: msg.role,
-				content: msg.content,
-			})),
+			...recentHistory(conversationHistory),
 			{ role: "user" as const, content: message },
 		];
 
@@ -500,7 +516,7 @@ agent.openapi(streamChatRoute, async (c) => {
 							const toolCallResult = {
 								name: tc.toolName,
 								arguments: tc.input as Record<string, unknown>,
-								result: toolResult?.output,
+								result: shownToolResult(toolResult?.output),
 								round: roundNumber,
 							};
 
@@ -518,7 +534,7 @@ agent.openapi(streamChatRoute, async (c) => {
 
 			// Consume the full response
 			const finalResponse = await result.text;
-			const usage = await result.usage;
+			const usage = await result.totalUsage;
 
 			if (!finalResponse && streamError) {
 				throw streamError instanceof Error
