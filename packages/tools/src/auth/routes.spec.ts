@@ -920,8 +920,10 @@ describe("signing in from the email verification link", () => {
 			expect(res.headers.get("Location")).toBe(
 				"https://app.example.com/welcome?ploy_auth_status=email_verified",
 			);
-			expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
 			expect(verified(store)).toBe(true);
+			expect(
+				store.db.prepare("SELECT COUNT(*) AS n FROM ploy_sessions").get(),
+			).toEqual({ n: 1 });
 		});
 	});
 });
