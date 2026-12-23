@@ -119,8 +119,14 @@ async function loadRuntimeModules(): Promise<typeof modules> {
 
 /** Added to the clock the runtime reads, to pass a pause without waiting. */
 let clockOffsetMs = 0;
+const runtimePerformance = {
+	timeOrigin: performance.timeOrigin,
+	now: () => performance.now() + clockOffsetMs,
+};
+let dateReads = 0;
 class RuntimeDate extends Date {
 	public static override now(): number {
+		dateReads++;
 		return Date.now() + clockOffsetMs;
 	}
 }
@@ -147,6 +153,7 @@ function startInstance<Binding>(name: string, initializer: string) {
 		TextEncoder,
 		Uint8Array,
 		Date: RuntimeDate,
+		performance: runtimePerformance,
 		setTimeout: (callback: () => void, delayMs: number) => {
 			const timer = setTimeout(() => {
 				activeTimers.delete(timer);
@@ -219,6 +226,11 @@ function startCache(from: Service = service): CacheBinding {
 	);
 }
 
+/** Keeps the thread busy, as when a page is rendered. */
+function block(ms: number): void {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 async function timed<T>(run: () => Promise<T>) {
 	const startedAt = performance.now();
 	const result = await run();
@@ -250,6 +262,7 @@ beforeEach(async () => {
 	answer = VALUE;
 	received = [];
 	clockOffsetMs = 0;
+	dateReads = 0;
 	activeTimers.clear();
 	await listen();
 });
@@ -277,6 +290,16 @@ describe("cache calls", () => {
 			{ key: "a", value: "2", ttl: null },
 		]);
 		expect(activeTimers.size).toBe(0);
+	});
+
+	it("never read the date, which would end a Next.js prerender", async () => {
+		const cache = startCache();
+		await cache.set("a", "1");
+		await cache.get("a");
+		await close();
+		await outcome(cache.get("a"));
+
+		expect(dateReads).toBe(0);
 	});
 
 	it("reject together after one time limit when the service hangs", async () => {
@@ -411,6 +434,34 @@ describe("cache calls", () => {
 		expect(activeTimers.size).toBe(0);
 	});
 
+	it("wait for their turn although later calls are answered in between", async () => {
+		// The first burst is answered up to 1950 ms. A second one starts at
+		// 600 ms, and each of its answers comes right after one to the first.
+		answer = (response, body) => {
+			const [burst, index] = body.key!.split(":").map(Number);
+			const at = 50 + index * 100 - (burst === 0 ? 0 : 590);
+			setTimeout(() => VALUE(response, body), at);
+		};
+		const cache = startCache();
+		const calls = (burst: number, indexes: number[]) =>
+			indexes.map((index) => outcome(cache.get(`${burst}:${index}`)));
+
+		const first = calls(
+			0,
+			Array.from({ length: 20 }, (_, index) => index),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		const second = calls(
+			1,
+			Array.from({ length: 13 }, (_, index) => index + 7),
+		);
+
+		expect(await Promise.all([...first, ...second])).toEqual(
+			Array.from({ length: 33 }, () => ({ value: "stored" })),
+		);
+		expect(activeTimers.size).toBe(0);
+	});
+
 	it("finish reading an answer that begins late in a burst", async () => {
 		// Twenty short answers up to 1200 ms, then twenty that begin at 1650 ms
 		// and take 200 ms to read.
@@ -466,6 +517,45 @@ describe("cache calls", () => {
 		expect(await cache.get("b")).toBe("stored");
 	});
 
+	it("keep using the cache after one lost connection right after an answer", async () => {
+		const cache = startCache();
+		expect(await cache.get("a")).toBe("stored");
+
+		answer = (response) => response.destroy();
+		expect(await outcome(cache.get("b"))).toEqual(unavailable);
+
+		answer = VALUE;
+		expect(await cache.get("c")).toBe("stored");
+	});
+
+	it("pause when connections keep failing after an answer", async () => {
+		const cache = startCache();
+		expect(await cache.get("a")).toBe("stored");
+		await close();
+
+		expect(await outcome(cache.get("b"))).toEqual(unavailable);
+		clockOffsetMs += 600;
+		expect(await outcome(cache.get("c"))).toEqual(unavailable);
+
+		await listen(port);
+		expect(await outcome(cache.get("d"))).toEqual(unavailable);
+		expect(received).toEqual(["/cache/get"]);
+	});
+
+	it("pause after one time limit when the service hangs right after an answer", async () => {
+		const cache = startCache();
+		expect(await cache.get("a")).toBe("stored");
+
+		answer = HANG;
+		const { ms } = await timed(async () => {
+			expect(await outcome(cache.get("b"))).toEqual(unavailable);
+			expect(await outcome(cache.get("c"))).toEqual(unavailable);
+		});
+
+		expect(ms).toBeLessThan(1600);
+		expect(received).toHaveLength(2);
+	});
+
 	it("give large values the time to be sent", async () => {
 		const large = "x".repeat(8 * 1024 * 1024);
 		const cache = startCache();
@@ -499,11 +589,38 @@ describe("cache calls", () => {
 	it("read an answer that arrived while the worker was computing", async () => {
 		answer = (response, body) => {
 			VALUE(response, body);
-			// Busy past the time limit, as when a page is rendered.
-			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1300);
+			block(1300);
 		};
 
 		expect(await startCache().get("a")).toBe("stored");
+	});
+
+	it.each([60, 300])(
+		"have their whole time when the worker computes before the request leaves (answer after %i ms)",
+		async (delayMs) => {
+			answer = after(delayMs, VALUE);
+			const cache = startCache();
+
+			const early = outcome(cache.get("a"));
+			block(1300);
+			expect(received).toHaveLength(0);
+
+			expect(await early).toEqual({ value: "stored" });
+			expect(await cache.get("b")).toBe("stored");
+			expect(activeTimers.size).toBe(0);
+		},
+	);
+
+	it("still end after one time limit when the worker computes first", async () => {
+		answer = HANG;
+		const early = outcome(startCache().get("a"));
+		block(1300);
+
+		const { result, ms } = await timed(() => early);
+
+		expect(result).toEqual(unavailable);
+		expect(ms).toBeGreaterThan(900);
+		expect(ms).toBeLessThan(1600);
 	});
 
 	it("pass on an error answer without a pause", async () => {

@@ -106,7 +106,8 @@ reached. A missing or expired key is not an error: `get()` returns `null`.
   wait their turn in a large burst, up to 10 seconds.
 - **Pause** - After a call got no answer, further cache calls in the same worker
   instance throw at once for about three seconds. Then one call tries the cache
-  again. If it gets an answer, the cache is used as before.
+  again. If it gets an answer, the cache is used as before. One lost connection
+  while other calls are answered does not start a pause.
 
 Left uncaught, the error makes your worker answer with `503`. Catch it where
 your worker can do without the cache:
@@ -123,6 +124,13 @@ async function getCached(env: PloyEnv, key: string) {
 	}
 }
 ```
+
+<Callout type="warn">
+	Catch the error in queue and workflow handlers too. Each try that ends with an
+	uncaught cache error counts, and because cache calls fail quickly, a [queue
+	message](/queues) or a [workflow](/workflows) can run out of tries within
+	seconds. The message is then dead-lettered and the workflow fails.
+</Callout>
 
 `ploy dev` has neither the time limit nor the pause.
 

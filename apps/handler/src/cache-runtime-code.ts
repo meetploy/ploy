@@ -6,7 +6,8 @@ import {
 /**
  * Longest a cache call waits for the service, retries included. A cache is
  * read to save time, so waiting longer than this costs more than the value is
- * worth. A healthy service answers in a small fraction of it.
+ * worth. A healthy service answers in a small fraction of it. It runs from
+ * when the request can leave, which is once the worker stops computing.
  */
 export const CACHE_TIME_LIMIT_MS = 1000;
 
@@ -47,6 +48,14 @@ export const CACHE_BURST_MS = 500;
 export const CACHE_PAUSE_MS = 3000;
 
 /**
+ * A call that fails this soon after another was answered does not start a
+ * pause, so one lost connection costs one call. Shorter than the time limit: a
+ * call that waited its whole limit always starts it, unless another call was
+ * answered meanwhile.
+ */
+export const CACHE_RECENT_ANSWER_MS = 500;
+
+/**
  * Cache runtime module loaded next to every deployment with cache bindings:
  * a Redis-backed ephemeral key-value store via the broker. Mirrors the
  * documented/emulator API (packages/shared/src/cache-runtime.ts), get/set with
@@ -60,32 +69,50 @@ export const CACHE_PAUSE_MS = 3000;
 export const CACHE_RUNTIME_CODE = `
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
+// Time is measured with performance, not Date: with cache components on, Next.js
+// ends a prerender in which the current date is read.
+const clock = () => performance.timeOrigin + performance.now();
+
 // Calls before this time fail at once; 0 when the cache is not paused.
 let pausedUntil = 0;
 // When a call was last answered completely.
 let answeredAt = 0;
-// The last call whose answer began to arrive.
-let progress = { startedAt: 0, at: 0 };
+// Calls whose answer began to arrive, oldest answer first. An entry is dropped
+// once a call that started no later was answered after it, so the last entry
+// that belongs to a burst holds the burst's latest answer.
+const progress = [];
+
+function recordProgress(startedAt) {
+	const at = clock();
+	while (progress.length > 0 && progress[progress.length - 1].startedAt >= startedAt) progress.pop();
+	while (progress.length > 0 && at - progress[0].at >= ${String(CACHE_TIME_LIMIT_MS)}) progress.shift();
+	progress.push({ startedAt, at });
+}
 
 function startTimeLimit(startedAt, payloadBytes) {
 	const controller = new AbortController();
+	let sentAt;
 	let timer;
 	const expire = () => {
-		const now = Date.now();
-		if (progress.startedAt < startedAt + ${String(CACHE_BURST_MS)} && now - progress.at < ${String(CACHE_TIME_LIMIT_MS)} && now - startedAt < ${String(CACHE_MAX_TIME_LIMIT_MS)}) {
+		const now = clock();
+		const latest = progress.findLast((answer) => answer.startedAt < startedAt + ${String(CACHE_BURST_MS)});
+		if (latest && now - latest.at < ${String(CACHE_TIME_LIMIT_MS)} && now - sentAt < ${String(CACHE_MAX_TIME_LIMIT_MS)}) {
 			timer = setTimeout(expire, ${String(CACHE_BURST_MS)});
 			return;
 		}
 		controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
 	};
 	const allow = (bytes) => {
+		sentAt ??= clock();
 		const limitMs = Math.min(${String(CACHE_TIME_LIMIT_MS)} + bytes / ${String(CACHE_TRANSFER_BYTES_PER_MS)}, ${String(CACHE_MAX_TIME_LIMIT_MS)});
 		clearTimeout(timer);
 		timer = setTimeout(() => {
 			timer = setTimeout(expire, ${String(CACHE_LATE_ANSWER_MS)});
-		}, Math.max(0, startedAt + limitMs - ${String(CACHE_LATE_ANSWER_MS)} - Date.now()));
+		}, Math.max(0, sentAt + limitMs - ${String(CACHE_LATE_ANSWER_MS)} - clock()));
 	};
-	allow(payloadBytes);
+	// The request leaves when the worker is done computing, and so does this
+	// timer. Time the worker spends before that is not the service's.
+	timer = setTimeout(() => allow(payloadBytes), 0);
 	return { signal: controller.signal, allow, stop: () => clearTimeout(timer) };
 }
 
@@ -100,7 +127,7 @@ async function fetchAnswer(startedAt, service, url, body) {
 					body,
 					signal: limit.signal,
 				});
-				progress = { startedAt, at: Date.now() };
+				recordProgress(startedAt);
 				limit.allow(body.length + (Number(response.headers.get("Content-Length")) || 0));
 				return { ok: response.ok, status: response.status, text: await response.text() };
 			} catch (error) {
@@ -115,7 +142,7 @@ async function fetchAnswer(startedAt, service, url, body) {
 
 async function requestCache(service, url, payload) {
 	const body = JSON.stringify(payload);
-	const now = Date.now();
+	const now = clock();
 	if (now < pausedUntil) {
 		throw createServiceUnavailableError("broker", new Error("cache calls are paused after a call without an answer"));
 	}
@@ -127,13 +154,14 @@ async function requestCache(service, url, payload) {
 	try {
 		const answer = await fetchAnswer(now, service, url, body);
 		// Any answer counts, errors included: the service is there.
-		answeredAt = Date.now();
+		answeredAt = clock();
 		pausedUntil = 0;
 		return answer;
 	} catch (error) {
-		// One slow call next to answered ones is no reason to skip the cache.
-		if (answeredAt <= now) {
-			pausedUntil = Date.now() + ${String(CACHE_PAUSE_MS)};
+		// One failed call next to answered ones is no reason to skip the cache.
+		const failedAt = clock();
+		if (answeredAt <= now && failedAt - answeredAt >= ${String(CACHE_RECENT_ANSWER_MS)}) {
+			pausedUntil = failedAt + ${String(CACHE_PAUSE_MS)};
 		}
 		throw createServiceUnavailableError("broker", error);
 	}
