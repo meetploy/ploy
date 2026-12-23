@@ -6,7 +6,7 @@ export const HISTORY_MAX_MESSAGES = 20;
 export const HISTORY_MAX_CHARACTERS = 24_000;
 export const TOOL_MAX_ROWS = 50;
 export const TOOL_RESULTS_MAX_CHARACTERS = 60_000;
-export const TOOL_ERROR_MAX_CHARACTERS = 500;
+export const TOOL_TEXT_MAX_CHARACTERS = 500;
 
 /** Questions allowed per window; the user's own limits are counted first. */
 export const ASSISTANT_LIMITS = {
@@ -69,8 +69,8 @@ export function shownToolResult(result: unknown): unknown {
 /**
  * Wraps the tools for one question. A tool returns a limited number of rows,
  * and all results and errors together have a fixed size, since the model reads
- * them again with every step. `whole` is for a small result that always counts,
- * whatever the other tools returned.
+ * them again with every step. `whole` keeps a small result complete whatever the
+ * other tools returned; only long texts in it are cut.
  */
 export function limitToolResults() {
 	let remaining = TOOL_RESULTS_MAX_CHARACTERS;
@@ -103,11 +103,17 @@ export function limitToolResults() {
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				throw new Error(
-					take(message, TOOL_ERROR_MAX_CHARACTERS) || "The tool failed.",
+					take(message, TOOL_TEXT_MAX_CHARACTERS) || "The tool failed.",
 				);
 			}
 			if (whole) {
-				return result;
+				return JSON.parse(
+					JSON.stringify(result, (_, value: unknown) =>
+						typeof value === "string"
+							? cut(value, TOOL_TEXT_MAX_CHARACTERS)
+							: value,
+					),
+				) as Result;
 			}
 			if (requested !== null && requested > TOOL_MAX_ROWS) {
 				result = {

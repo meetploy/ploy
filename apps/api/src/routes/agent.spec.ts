@@ -465,8 +465,24 @@ describe.each(["chat", "chat/stream"] as const)("assistant %s", (path) => {
 
 		it("always say what became of a new deployment", async () => {
 			await addLogs(20, 4_000);
-			const created = { success: true, deploymentId: "new" };
-			mcp.createDeployment.mockResolvedValueOnce(created);
+			const deployment = {
+				id: "d".repeat(20),
+				commitSha: "c".repeat(64),
+				branch: "main",
+				commitMessage: "m".repeat(100_000),
+				status: "pending",
+				url: `${"u".repeat(54)}--1234567`,
+			};
+			const result = {
+				success: true,
+				deployment,
+				resolvedFrom: { inputRef: "main", refType: "branch" },
+			};
+			mcp.createDeployment.mockResolvedValueOnce(result);
+			const created = {
+				...result,
+				deployment: { ...deployment, commitMessage: "m".repeat(500) },
+			};
 
 			const { shown, outputs } = await callTools(
 				["get_deployment_logs", { deploymentId }],
