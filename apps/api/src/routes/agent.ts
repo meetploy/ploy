@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import {
 	assertAssistantLimit,
+	limitToolResults,
 	recentHistory,
 } from "@/services/assistant-limits.js";
 
@@ -121,96 +122,97 @@ Always be helpful and proactive in suggesting relevant information the user migh
 
 // Create AI SDK tools from MCP tools context
 function createAITools(mcpTools: ReturnType<typeof createMcpTools>) {
+	const limited = limitToolResults();
 	return {
 		list_projects: tool({
 			description:
 				"List all projects in an organization. Use this to see what projects exist, their status, deployment URLs, and basic information.",
 			inputSchema: listProjectsInput,
-			execute: async (args) => await mcpTools.listProjects(args),
+			execute: limited(mcpTools.listProjects),
 		}),
 		get_project_details: tool({
 			description:
 				"Get detailed information about a specific project including its configuration, latest deployment, repository info, and settings.",
 			inputSchema: getProjectDetailsInput,
-			execute: async (args) => await mcpTools.getProjectDetails(args),
+			execute: limited(mcpTools.getProjectDetails),
 		}),
 		list_deployments: tool({
 			description:
 				"List deployments for a project or organization. Shows deployment status, commit info, URLs, and timing information.",
 			inputSchema: listDeploymentsInput,
-			execute: async (args) => await mcpTools.listDeployments(args),
+			execute: limited(mcpTools.listDeployments),
 		}),
 		get_deployment_logs: tool({
 			description:
 				"Get build/deployment logs for a specific deployment. Useful for troubleshooting failed deployments or understanding build processes.",
 			inputSchema: getDeploymentLogsInput,
-			execute: async (args) => await mcpTools.getDeploymentLogs(args),
+			execute: limited(mcpTools.getDeploymentLogs),
 		}),
 		get_analytics: tool({
 			description:
 				"Get analytics and metrics for an organization or project. Includes deployment counts, success rates, request counts, and error rates.",
 			inputSchema: getAnalyticsInput,
-			execute: async (args) => await mcpTools.getAnalytics(args),
+			execute: limited(mcpTools.getAnalytics),
 		}),
 		get_live_logs: tool({
 			description:
 				"Get runtime console logs from deployed applications. Shows console.log, console.error, etc. output from running code.",
 			inputSchema: getLiveLogsInput,
-			execute: async (args) => await mcpTools.getLiveLogs(args),
+			execute: limited(mcpTools.getLiveLogs),
 		}),
 		get_request_logs: tool({
 			description:
 				"Get HTTP request logs for a project. Shows incoming requests, response codes, timing, and client information.",
 			inputSchema: getRequestLogsInput,
-			execute: async (args) => await mcpTools.getRequestLogs(args),
+			execute: limited(mcpTools.getRequestLogs),
 		}),
 		create_deployment: tool({
 			description:
 				"Create a new deployment for a project from a git reference. Accepts a commit SHA (full or short), branch name, tag name, or GitHub URL. The ref will be resolved to the underlying commit and a new build will be triggered.",
 			inputSchema: createDeploymentInput,
-			execute: async (args) => await mcpTools.createDeployment(args),
+			execute: limited(mcpTools.createDeployment),
 		}),
 		search_resources: tool({
 			description:
 				"Find organizations, projects, deployments, databases, queues, workflows, caches, states, file storages, and domains by name or exact ID. Use this first when the user mentions something by name and you need its ID. Results include a dashboard path.",
 			inputSchema: searchResourcesInput,
-			execute: async (args) => await mcpTools.searchResources(args),
+			execute: limited(mcpTools.searchResources),
 		}),
 		list_organizations: tool({
 			description:
 				"List the organizations the current user belongs to, with plan and role.",
 			inputSchema: listOrganizationsInput,
-			execute: async () => await mcpTools.listOrganizations(),
+			execute: limited(mcpTools.listOrganizations),
 		}),
 		list_resources: tool({
 			description:
 				"List platform resources (databases, queues, workflows, caches, states, file storages) in an organization, including which projects they are bound to and the binding names.",
 			inputSchema: listResourcesInput,
-			execute: async (args) => await mcpTools.listResources(args),
+			execute: limited(mcpTools.listResources),
 		}),
 		get_deployment_details: tool({
 			description:
 				"Get full details for a single deployment: status, commit, branch, URL, timing, error message, and the project it belongs to.",
 			inputSchema: getDeploymentDetailsInput,
-			execute: async (args) => await mcpTools.getDeploymentDetails(args),
+			execute: limited(mcpTools.getDeploymentDetails),
 		}),
 		list_domains: tool({
 			description:
 				"List organization domains (with DNS management mode and verification) and project custom domains (with branch/redirect targets).",
 			inputSchema: listDomainsInput,
-			execute: async (args) => await mcpTools.listDomains(args),
+			execute: limited(mcpTools.listDomains),
 		}),
 		list_workflow_executions: tool({
 			description:
 				"List recent executions of a workflow with status, timing, and error messages. Useful for debugging failed or stuck workflows.",
 			inputSchema: listWorkflowExecutionsInput,
-			execute: async (args) => await mcpTools.listWorkflowExecutions(args),
+			execute: limited(mcpTools.listWorkflowExecutions),
 		}),
 		get_queue_stats: tool({
 			description:
 				"Get message counts by status (pending, processing, acknowledged, failed, dead_letter) for a queue, plus its configuration.",
 			inputSchema: getQueueStatsInput,
-			execute: async (args) => await mcpTools.getQueueStats(args),
+			execute: limited(mcpTools.getQueueStats),
 		}),
 	};
 }
@@ -368,7 +370,7 @@ agent.openapi(chatRoute, async (c) => {
 
 		// Consume the full response
 		const finalResponse = await result.text;
-		const usage = await result.usage;
+		const usage = await result.totalUsage;
 
 		logger.info("AI agent response generated", {
 			userId: user.id,
@@ -531,7 +533,7 @@ agent.openapi(streamChatRoute, async (c) => {
 
 			// Consume the full response
 			const finalResponse = await result.text;
-			const usage = await result.usage;
+			const usage = await result.totalUsage;
 
 			if (!finalResponse && streamError) {
 				throw streamError instanceof Error

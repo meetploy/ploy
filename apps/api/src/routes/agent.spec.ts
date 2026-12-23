@@ -19,15 +19,23 @@ import { agent } from "./agent.js";
 
 import type { ServerTypes } from "@/vars.js";
 
+type RunTool = (args: object) => Promise<unknown>;
+
+interface StreamOptions {
+	messages: { content: string }[];
+	tools: Record<string, { execute: RunTool }>;
+}
+
 interface ModelMessage {
 	role: string;
 	content: string;
 }
 
 const ai = vi.hoisted(() => ({
-	streamText: vi.fn((_options: { messages: { content: string }[] }) => ({
+	streamText: vi.fn((_options: StreamOptions) => ({
 		text: Promise.resolve("answer"),
 		usage: Promise.resolve({ inputTokens: 1, outputTokens: 1 }),
+		totalUsage: Promise.resolve({ inputTokens: 30, outputTokens: 3 }),
 	})),
 }));
 vi.mock("ai", async (original) => ({
@@ -193,6 +201,97 @@ describe.each(["chat", "chat/stream"] as const)("assistant %s", (path) => {
 		const limited = await ask(path);
 		expect(limited.status).toBe(429);
 		expect(limited.body).toContain("Your organization has reached");
+	});
+
+	it.each([
+		["user", 200, "You have reached"],
+		["organization", 1000, "Your organization has reached"],
+	] as const)(
+		"limits the questions of a %s per day",
+		async (scope, limit, message) => {
+			const id = scope === "user" ? userId : organizationId;
+			await redisClient.set(
+				`assistant:${scope}:86400:${id}`,
+				limit - 1,
+				"EX",
+				7200,
+			);
+
+			expect((await ask(path)).status).toBe(200);
+			const limited = await ask(path);
+			expect(limited.status).toBe(429);
+			expect(limited.body).toContain(message);
+			expect(limited.body).toContain("Try again in 2 hours");
+		},
+	);
+
+	it("cuts a message without splitting a character", async () => {
+		const history = [
+			{ role: "user", content: `a${"😀".repeat(1_000)}` },
+			{ role: "assistant", content: "b".repeat(23_000) },
+		];
+
+		expect((await ask(path, history)).status).toBe(200);
+
+		const [{ content }] = sentMessages();
+		expect(content).toBe(`a${"😀".repeat(499)}`);
+	});
+
+	it("limits the rows and the size of what the tools return", async () => {
+		await db.insert(tables.project).values(
+			Array.from({ length: 60 }, (_, i) => ({
+				name: `project ${i}`,
+				organizationId,
+				deploymentUrl: `${organizationId}-${path.length}-${i}`,
+			})),
+		);
+		const [project] = await db
+			.insert(tables.project)
+			.values({
+				name: "logs",
+				organizationId,
+				deploymentUrl: `${organizationId}-${path.length}-logs`,
+			})
+			.returning();
+		const [deployment] = await db
+			.insert(tables.deployment)
+			.values({
+				projectId: project.id,
+				url: project.deploymentUrl,
+				commitSha: "sha",
+				branch: "main",
+			})
+			.returning();
+		await db.insert(tables.buildLog).values(
+			Array.from({ length: 60 }, () => ({
+				deploymentId: deployment.id,
+				message: "x".repeat(1_000),
+			})),
+		);
+		await ask(path);
+		const { list_projects: projects, get_deployment_logs: logs } =
+			ai.streamText.mock.calls.at(-1)![0].tools;
+
+		expect(
+			await projects.execute({ organizationId, limit: 1_000 }),
+		).toMatchObject({ projects: { length: 50 } });
+		expect(
+			await logs.execute({ deploymentId: deployment.id, limit: 1_000 }),
+		).toMatchObject({ content: expect.any(String) as string });
+		const next = await logs.execute({ deploymentId: deployment.id, limit: 1 });
+		expect(next).toMatchObject({ content: "" });
+	});
+
+	it("stores the tokens of all steps", async () => {
+		await db
+			.delete(tables.internalUsageLog)
+			.where(eq(tables.internalUsageLog.organizationId, organizationId));
+
+		await ask(path);
+
+		expect(
+			await db.query.internalUsageLog.findMany({ where: { organizationId } }),
+		).toMatchObject([{ inputTokens: 30, outputTokens: 3, price: null }]);
 	});
 
 	it("does not count questions for another organization", async () => {
