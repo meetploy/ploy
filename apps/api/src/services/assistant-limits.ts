@@ -6,6 +6,7 @@ export const HISTORY_MAX_MESSAGES = 20;
 export const HISTORY_MAX_CHARACTERS = 24_000;
 export const TOOL_MAX_ROWS = 50;
 export const TOOL_RESULTS_MAX_CHARACTERS = 60_000;
+export const TOOL_ERROR_MAX_CHARACTERS = 500;
 
 /** Questions allowed per window; the user's own limits are counted first. */
 export const ASSISTANT_LIMITS = {
@@ -49,28 +50,80 @@ export function recentHistory(history: HistoryMessage[]): HistoryMessage[] {
 	return recent;
 }
 
+interface CutResult {
+	cut: true;
+	note: string;
+	content: string;
+}
+
+/** What the dashboard shows of a tool result: nothing when it was cut. */
+export function shownToolResult(result: unknown): unknown {
+	const isCut =
+		typeof result === "object" &&
+		result !== null &&
+		"cut" in result &&
+		result.cut === true;
+	return isCut ? undefined : result;
+}
+
 /**
  * Wraps the tools for one question. A tool returns a limited number of rows,
- * and all results together have a fixed size, since the model reads them again
- * with every step.
+ * and all results and errors together have a fixed size, since the model reads
+ * them again with every step. `whole` is for a small result that always counts,
+ * whatever the other tools returned.
  */
 export function limitToolResults() {
 	let remaining = TOOL_RESULTS_MAX_CHARACTERS;
-	return <Args extends object, Result>(run: (args: Args) => Promise<Result>) =>
-		async (args: Args): Promise<Result | { note: string; content: string }> => {
-			const result = await run(
-				"limit" in args && typeof args.limit === "number"
-					? { ...args, limit: Math.min(args.limit, TOOL_MAX_ROWS) }
-					: args,
-			);
+	const take = (text: string, length = text.length) => {
+		const taken = cut(text, Math.min(length, remaining));
+		remaining -= taken.length;
+		return taken;
+	};
+
+	return <Args extends object, Result extends object>(
+			run: (args: Args) => Promise<Result>,
+			{ whole = false } = {},
+		) =>
+		async (args: Args): Promise<Result | CutResult> => {
+			const requested =
+				"limit" in args && typeof args.limit === "number" ? args.limit : null;
+			let result: Result;
+			try {
+				result = await run(
+					requested === null
+						? args
+						: {
+								...args,
+								limit: Math.min(
+									Math.max(Math.round(requested), 1),
+									TOOL_MAX_ROWS,
+								),
+							},
+				);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				throw new Error(
+					take(message, TOOL_ERROR_MAX_CHARACTERS) || "The tool failed.",
+				);
+			}
+			if (whole) {
+				return result;
+			}
+			if (requested !== null && requested > TOOL_MAX_ROWS) {
+				result = {
+					...result,
+					note: `A tool returns at most ${TOOL_MAX_ROWS} rows, so there can be more than these.`,
+				};
+			}
 			const text = JSON.stringify(result);
 			if (text.length <= remaining) {
 				remaining -= text.length;
 				return result;
 			}
-			const content = cut(text, remaining);
+			const content = take(text);
 			remaining = 0;
 			return {
+				cut: true,
 				note: "This result was cut, because the results for this question are too long. Answer with what is there and suggest a narrower question.",
 				content,
 			};

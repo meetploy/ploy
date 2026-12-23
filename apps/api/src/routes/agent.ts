@@ -9,6 +9,7 @@ import {
 	assertAssistantLimit,
 	limitToolResults,
 	recentHistory,
+	shownToolResult,
 } from "@/services/assistant-limits.js";
 
 import { db, InternalUsageKind, tables } from "@meetploy/db";
@@ -170,7 +171,7 @@ function createAITools(mcpTools: ReturnType<typeof createMcpTools>) {
 			description:
 				"Create a new deployment for a project from a git reference. Accepts a commit SHA (full or short), branch name, tag name, or GitHub URL. The ref will be resolved to the underlying commit and a new build will be triggered.",
 			inputSchema: createDeploymentInput,
-			execute: limited(mcpTools.createDeployment),
+			execute: limited(mcpTools.createDeployment, { whole: true }),
 		}),
 		search_resources: tool({
 			description:
@@ -361,7 +362,7 @@ agent.openapi(chatRoute, async (c) => {
 						toolCallResults.push({
 							name: tc.toolName,
 							arguments: tc.input as Record<string, unknown>,
-							result: toolResult?.output,
+							result: shownToolResult(toolResult?.output),
 						});
 					}
 				}
@@ -515,7 +516,7 @@ agent.openapi(streamChatRoute, async (c) => {
 							const toolCallResult = {
 								name: tc.toolName,
 								arguments: tc.input as Record<string, unknown>,
-								result: toolResult?.output,
+								result: shownToolResult(toolResult?.output),
 								round: roundNumber,
 							};
 

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { simulateReadableStream } from "ai";
+import { MockLanguageModelV3 } from "ai/test";
 import { HTTPException } from "hono/http-exception";
 import {
 	afterAll,
@@ -18,6 +20,15 @@ import { db, eq, OrganizationRole, tables } from "@meetploy/db";
 import { agent } from "./agent.js";
 
 import type { ServerTypes } from "@/vars.js";
+import type * as Mcp from "@meetploy/mcp";
+import type * as Ai from "ai";
+
+type StreamPart =
+	Awaited<
+		ReturnType<MockLanguageModelV3["doStream"]>
+	>["stream"] extends ReadableStream<infer Part>
+		? Part
+		: never;
 
 type RunTool = (args: object) => Promise<unknown>;
 
@@ -42,6 +53,18 @@ vi.mock("ai", async (original) => ({
 	...(await original<object>()),
 	streamText: ai.streamText,
 }));
+
+const mcp = vi.hoisted(() => ({ createDeployment: vi.fn() }));
+vi.mock("@meetploy/mcp", async (original) => {
+	const actual = await original<typeof Mcp>();
+	return {
+		...actual,
+		createMcpTools: (context: Parameters<typeof actual.createMcpTools>[0]) => ({
+			...actual.createMcpTools(context),
+			createDeployment: mcp.createDeployment,
+		}),
+	};
+});
 
 const key = randomUUID().slice(0, 8);
 const users = Array.from({ length: 6 }, (_, i) => `agent-user-${i}-${key}`);
@@ -237,49 +260,222 @@ describe.each(["chat", "chat/stream"] as const)("assistant %s", (path) => {
 		expect(content).toBe(`a${"😀".repeat(499)}`);
 	});
 
-	it("limits the rows and the size of what the tools return", async () => {
-		await db.insert(tables.project).values(
-			Array.from({ length: 60 }, (_, i) => ({
-				name: `project ${i}`,
-				organizationId,
-				deploymentUrl: `${organizationId}-${path.length}-${i}`,
-			})),
-		);
-		const [project] = await db
-			.insert(tables.project)
-			.values({
-				name: "logs",
-				organizationId,
-				deploymentUrl: `${organizationId}-${path.length}-logs`,
-			})
-			.returning();
-		const [deployment] = await db
-			.insert(tables.deployment)
-			.values({
-				projectId: project.id,
-				url: project.deploymentUrl,
-				commitSha: "sha",
-				branch: "main",
-			})
-			.returning();
-		await db.insert(tables.buildLog).values(
-			Array.from({ length: 60 }, () => ({
-				deploymentId: deployment.id,
-				message: "x".repeat(1_000),
-			})),
-		);
-		await ask(path);
-		const { list_projects: projects, get_deployment_logs: logs } =
-			ai.streamText.mock.calls.at(-1)![0].tools;
+	describe("tools", () => {
+		let deploymentId: string;
 
-		expect(
-			await projects.execute({ organizationId, limit: 1_000 }),
-		).toMatchObject({ projects: { length: 50 } });
-		expect(
-			await logs.execute({ deploymentId: deployment.id, limit: 1_000 }),
-		).toMatchObject({ content: expect.any(String) as string });
-		const next = await logs.execute({ deploymentId: deployment.id, limit: 1 });
-		expect(next).toMatchObject({ content: "" });
+		const addLogs = async (count: number, length: number) => {
+			await db.insert(tables.buildLog).values(
+				Array.from({ length: count }, () => ({
+					deploymentId,
+					message: "x".repeat(length),
+				})),
+			);
+		};
+
+		/** Asks a question for which the model calls these tools in turn. */
+		const callTools = async (
+			...calls: [name: string, args: Record<string, unknown>][]
+		) => {
+			const original = await vi.importActual<typeof Ai>("ai");
+			const steps: StreamPart[][] = [
+				...calls.map(([toolName, args], i): StreamPart[] => [
+					{
+						type: "tool-call",
+						toolCallId: `call-${i}`,
+						toolName,
+						input: JSON.stringify(args),
+					},
+				]),
+				[
+					{ type: "text-start", id: "text" },
+					{ type: "text-delta", id: "text", delta: "answer" },
+					{ type: "text-end", id: "text" },
+				],
+			];
+			const model: MockLanguageModelV3 = new MockLanguageModelV3({
+				doStream: () => {
+					const step = model.doStreamCalls.length - 1;
+					return Promise.resolve({
+						stream: simulateReadableStream<StreamPart>({
+							chunks: [
+								...steps[step],
+								{
+									type: "finish",
+									finishReason: {
+										unified: step < calls.length ? "tool-calls" : "stop",
+										raw: undefined,
+									},
+									usage: {
+										inputTokens: {
+											total: 1,
+											noCache: 1,
+											cacheRead: 0,
+											cacheWrite: 0,
+										},
+										outputTokens: { total: 1, text: 1, reasoning: 0 },
+									},
+								},
+							],
+						}),
+					});
+				},
+			});
+			ai.streamText.mockImplementationOnce(
+				(options) =>
+					original.streamText({ ...options, model } as never) as never,
+			);
+
+			const { status, body } = await ask(path);
+
+			expect(status).toBe(200);
+			const shown =
+				path === "chat"
+					? (JSON.parse(body) as { toolCalls: { result?: object }[] }).toolCalls
+					: body
+							.split("\n\n")
+							.filter((event) => event.includes("event: tool_call"))
+							.map(
+								(event) =>
+									JSON.parse(event.slice(event.indexOf("{"))) as {
+										result?: object;
+									},
+							);
+			const outputs = model.doStreamCalls[calls.length].prompt
+				.filter((message) => message.role === "tool")
+				.flatMap(({ content }) => content)
+				.filter((part) => part.type === "tool-result")
+				.map((part) => {
+					if (!("value" in part.output)) {
+						throw new Error("No tool result");
+					}
+					const { value } = part.output;
+					return {
+						result: value as Record<string, unknown>,
+						text: typeof value === "string" ? value : JSON.stringify(value),
+					};
+				});
+			return { shown: shown.map(({ result }) => result), outputs };
+		};
+
+		beforeEach(async () => {
+			await db
+				.delete(tables.project)
+				.where(eq(tables.project.organizationId, organizationId));
+			const projects = await db
+				.insert(tables.project)
+				.values(
+					Array.from({ length: 60 }, (_, i) => ({
+						name: `project ${i}`,
+						organizationId,
+						deploymentUrl: `${organizationId}-${i}`,
+					})),
+				)
+				.returning();
+			const [deployment] = await db
+				.insert(tables.deployment)
+				.values({
+					projectId: projects[0].id,
+					url: projects[0].deploymentUrl,
+					commitSha: "sha",
+					branch: "main",
+				})
+				.returning();
+			deploymentId = deployment.id;
+		});
+
+		it("return their result to the model and the dashboard", async () => {
+			const { shown, outputs } = await callTools([
+				"list_projects",
+				{ organizationId, limit: 3 },
+			]);
+
+			expect(outputs[0].result).toMatchObject({ total: 3 });
+			expect(outputs[0].result).not.toHaveProperty("note");
+			expect(shown).toEqual([outputs[0].result]);
+		});
+
+		it("return 1 to 50 rows and say when there can be more", async () => {
+			const { shown, outputs } = await callTools(
+				["list_projects", { organizationId, limit: 100 }],
+				["list_projects", { organizationId, limit: -1 }],
+				["list_projects", { organizationId, limit: 1.5 }],
+			);
+
+			expect(outputs.map(({ result }) => result)).toMatchObject([
+				{
+					projects: { length: 50 },
+					total: 50,
+					note: expect.stringContaining("at most 50 rows") as string,
+				},
+				{ total: 1 },
+				{ total: 2 },
+			]);
+			expect(shown[0]).toMatchObject({ total: 50 });
+		});
+
+		it("send a result that was cut to the model only", async () => {
+			await addLogs(20, 4_000);
+
+			const { shown, outputs } = await callTools(
+				["get_deployment_logs", { deploymentId }],
+				["list_deployments", { organizationId }],
+			);
+
+			expect(shown).toEqual([undefined, undefined]);
+			expect(outputs.map(({ result }) => result)).toMatchObject([
+				{
+					note: expect.stringContaining("result was cut") as string,
+					content: expect.stringContaining("xxx") as string,
+				},
+				{ note: expect.stringContaining("result was cut") as string },
+			]);
+			expect(
+				outputs.reduce((sum, { text }) => sum + text.length, 0),
+			).toBeLessThan(65_000);
+		});
+
+		it("return a short error", async () => {
+			vi.spyOn(db.query.deployment, "findFirst")
+				.mockRejectedValueOnce(new Error("e".repeat(100_000)))
+				.mockRejectedValueOnce(new Error("Not found"));
+			const failing: [string, Record<string, unknown>] = [
+				"get_deployment_logs",
+				{ deploymentId },
+			];
+
+			const { shown, outputs } = await callTools(failing, failing);
+
+			expect(outputs.map(({ text }) => text)).toEqual([
+				"e".repeat(500),
+				"Not found",
+			]);
+			expect(shown).toEqual([undefined, undefined]);
+		});
+
+		it("return no more error text than the size allows", async () => {
+			await addLogs(20, 4_000);
+
+			const { outputs } = await callTools(
+				["get_deployment_logs", { deploymentId }],
+				["get_deployment_logs", { deploymentId: "another" }],
+			);
+
+			expect(outputs[1].text).toBe("The tool failed.");
+		});
+
+		it("always say what became of a new deployment", async () => {
+			await addLogs(20, 4_000);
+			const created = { success: true, deploymentId: "new" };
+			mcp.createDeployment.mockResolvedValueOnce(created);
+
+			const { shown, outputs } = await callTools(
+				["get_deployment_logs", { deploymentId }],
+				["create_deployment", { projectId: "project", ref: "main" }],
+			);
+
+			expect(outputs[1].result).toEqual(created);
+			expect(shown).toEqual([undefined, created]);
+		});
 	});
 
 	it("stores the tokens of all steps", async () => {
