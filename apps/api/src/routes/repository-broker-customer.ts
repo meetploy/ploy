@@ -97,6 +97,19 @@ const signInButton = (label: string) =>
 		</button>
 	</form>`;
 
+/** Against being talked into connecting a repository to somebody else's account. */
+const ownAccountOnly = (app: string, account: string) =>
+	html`<p>
+			The ${app} account <strong>${account}</strong> gets access to the
+			repository you choose.
+		</p>
+		<p>
+			Only continue if this is your own account and you just started this in the
+			${app} app yourself. Nobody should ever ask you for this in a message, not
+			even ${app}. If somebody did, close this page: they would get access to
+			your code.
+		</p>`;
+
 async function consentPage(c: Context, id: string) {
 	const claimed = claimedBrowser(c, id);
 	if (!claimed) {
@@ -114,11 +127,10 @@ async function consentPage(c: Context, id: string) {
 		return await page(
 			c,
 			`Connect GitHub to ${app.name}`,
-			html`<p>
-					Only continue if you just started this in the ${app.name} app
-					yourself. This link is for the account
-					<strong>${name.slice(0, 1)}…@${domain}</strong>.
-				</p>
+			html`${ownAccountOnly(
+					app.name,
+					`${name.slice(0, 1)}…@${domain.slice(0, 1)}…`,
+				)}
 				<form method="post">
 					<input type="hidden" name="ticket" value="${ticket.data}" />
 					<label
@@ -191,6 +203,7 @@ async function consentPage(c: Context, id: string) {
 							until ${consent.grantExpiresAt.toISOString()}. Uninstall the
 							GitHub App to end this earlier.
 						</p>
+						${ownAccountOnly(app.name, consent.accountEmail ?? "")}
 						<p>
 							<label
 								><input
@@ -198,7 +211,7 @@ async function consentPage(c: Context, id: string) {
 									name="confirmation"
 									value="ALLOW"
 									required
-								/>Allow this for the ${app.name} account shown above.</label
+								/>This is my own ${app.name} account and I allow this.</label
 							>
 						</p>
 						<button type="submit">Connect repository</button>

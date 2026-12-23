@@ -531,7 +531,14 @@ describe("customer connects a repository with GitHub", () => {
 			status: "pending",
 		});
 		const page = await (await b.get(`/consent/${consent.id}`)).text();
-		expect(page).toContain(alice.email);
+		// Said again right above the button, not only at the top.
+		const approval = page.slice(
+			page.indexOf("</select>"),
+			page.indexOf("Connect repository</button>"),
+		);
+		expect(approval).toContain(alice.email);
+		expect(approval).toContain("if this is your own account");
+		expect(approval).toContain("Nobody should ever ask you for this");
 		expect(page).toContain("alice-gh");
 		expect(page).toContain("alice/private");
 		expect(page).toContain(
@@ -615,21 +622,48 @@ describe("consent link", () => {
 		const page = await victim.get(
 			`/consent/${consent.id}?ticket=${consent.ticket}`,
 		);
-		expect(await page.text()).not.toContain(mallory.email);
+		const text = await page.text();
+		const warning = text.slice(0, text.indexOf('type="email"'));
+		expect(warning).toContain("<strong>m…@e…</strong> gets access");
+		expect(warning).toContain("if this is your own account");
+		expect(warning).toContain("Nobody should ever ask you for this");
+		expect(text).not.toContain("example.test");
 		const response = await claim(victim, consent, alice.email);
 		expect(response.status).toBe(403);
 		expect(await response.text()).toContain("different Fixture Cloud account");
 		expect(victim.cookie()).toBe("");
 		expect(github.state.userTokens.size).toBe(0);
 	});
-	it("dies after five wrong addresses", async () => {
+	it("dies after five wrong addresses, says so, and a new link works at once", async () => {
 		const consent = await start(alice);
-		for (let i = 0; i < 5; i++) {
-			expect((await claim(browser(), consent, "guess@x.test")).status).toBe(
-				403,
-			);
+		const guess = async () =>
+			await (await claim(browser(), consent, "guess@x.test")).text();
+		for (let i = 0; i < 4; i++) {
+			expect(await guess()).toContain("different Fixture Cloud account");
 		}
-		expect((await claim(browser(), consent, alice.email)).status).toBe(403);
+		const usedUp = "this link no longer works";
+		expect(await guess()).toContain(usedUp);
+		const right = await claim(browser(), consent, alice.email);
+		expect(right.status).toBe(403);
+		expect(await right.text()).toContain(usedUp);
+		const reopened = await browser().get(
+			`/consent/${consent.id}?ticket=${consent.ticket}`,
+		);
+		expect(reopened.status).toBe(403);
+		expect(await reopened.text()).toContain("a new link works right away");
+		expect(
+			(await claim(browser(), await start(alice), alice.email)).status,
+		).toBe(303);
+	});
+	it("stores the GitHub user token, the address and the PKCE verifier encrypted", async () => {
+		const { consent, b } = await signedIn(alice);
+		await b.post(`/consent/${consent.id}`, { github: "sign-in" });
+		const stored = await db.execute<Record<string, string>>(
+			sql`SELECT github_token, account_email, code_verifier FROM repository_broker_customer_consent WHERE id = ${consent.id}`,
+		);
+		for (const value of Object.values(stored.rows[0])) {
+			expect(value).toMatch(/^ploy:v1:/);
+		}
 	});
 	it("works once: neither a second browser nor a second approval can reuse it", async () => {
 		const consent = await start(alice);
@@ -837,6 +871,7 @@ describe("short-lived credentials", () => {
 			"a second repository",
 			{ repositories: [{ id: base + 200 }, { id: base + 202 }] },
 		],
+		["no repository list", { repositories: undefined }],
 		[
 			"all repositories",
 			{ repositories: undefined, repository_selection: "all" },

@@ -44,6 +44,11 @@ export const MAX_ACCOUNT_ATTEMPTS = 5;
 function deny(message = "Repository authorization denied"): never {
 	throw new HTTPException(403, { message });
 }
+function denyUsedUp(app: string): never {
+	deny(
+		`Too many wrong addresses were entered, so this link no longer works. Nothing was connected. Start again in the ${app} app; a new link works right away.`,
+	);
+}
 function secret(): string {
 	return randomBytes(32).toString("base64url");
 }
@@ -134,6 +139,9 @@ export async function openCustomerLink(id: string, ticket: string) {
 	if (!result.c.ticketHash || !equalBrokerSecret(ticket, result.c.ticketHash)) {
 		deny("This link was already used or is invalid. Start again in the app.");
 	}
+	if (result.c.accountAttempts >= MAX_ACCOUNT_ATTEMPTS) {
+		denyUsedUp(result.app.name);
+	}
 	return result;
 }
 
@@ -159,6 +167,9 @@ export async function claimCustomerLink(
 		deny("This link was already used or is invalid. Start again in the app.");
 	}
 	if (!c.accountEmail || normalizedEmail(email) !== c.accountEmail) {
+		if (attempt.accountAttempts >= MAX_ACCOUNT_ATTEMPTS) {
+			denyUsedUp(app.name);
+		}
 		deny(
 			`This link was made for a different ${app.name} account. Nothing was connected. If you did not start this in the app yourself, close this page.`,
 		);

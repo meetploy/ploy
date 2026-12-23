@@ -20,14 +20,14 @@ The feature is off unless the API is configured with a separate GitHub App for t
 
 1. The service checks `POST /{brokerId}/customer-access {issuer}` → `{available}`. False without a complete App.
 2. `POST /{brokerId}/customer-consents {tenantId,identity:{issuer,subject},account:{email,emailVerified:true},permissions,ttlSeconds,consentTtlSeconds?}` → `{consentId,consentUrl,expiresAt}`. The URL has the same shape as for Ploy users.
-3. The customer opens the link and enters the address of their account. The link is dead after five wrong addresses, after a browser claimed it, and at its expiry. The browser gets a `__Host-`, `HttpOnly`, `Secure`, `SameSite=Lax` cookie.
+3. The customer opens the link and enters the address of their account. The page hints at the address with two letters and says, before the address and again above the approve button, which account gets access and that only its owner should continue. The link is dead after five wrong addresses (the page says so; the customer can start a new one at once), after a browser claimed it, and at its expiry. The browser gets a `__Host-`, `HttpOnly`, `Secure`, `SameSite=Lax` cookie.
 4. Ploy redirects to `https://github.com/login/oauth/authorize`. GitHub returns to the fixed `/repository-broker/customer/callback`, which redirects only to the consent page.
 5. The page shows the account and the GitHub user and lists what GitHub returned. Publishing lists only repositories the user can write to. If one is missing, a link installs the App or extends it in a new tab; reloading asks GitHub again.
-6. Approving creates the grant, supersedes the customer's older grant for the repository and deletes the consent with the GitHub user token. Expired consents lose their token and address through the cleanup worker.
+6. The GitHub user token, the address and the PKCE verifier are stored encrypted (`encryptedText`). Approving creates the grant, supersedes the customer's older grant for the repository and deletes the consent with the GitHub user token. Expired consents lose their token and address through the cleanup worker.
 7. `POST /{brokerId}/customer-consents/status {tenantId,identity,consentId}` → `pending`, `active` with the selection, or `revoked`.
 8. `/grants/*`, `/leases*`, `/commands/status` and `/pull-requests` work as for Ploy users with the customer's identity.
 
-For every credential Ploy mints a token with the project's App for one repository and the minimum permissions, refuses one that GitHub reports as broader, and then asks GitHub with that token whether the repository is still the same and whether the connecting GitHub user still has access (write access for a command). A no ends the grant. If any step fails, the token is revoked and not returned.
+For every credential Ploy mints a token with the project's App for one repository and the minimum permissions, refuses one unless GitHub reports exactly these permissions (plus metadata read) and exactly this repository, and then asks GitHub with that token whether the repository is still the same and whether the connecting GitHub user still has access (write access for a command). A no ends the grant. If any step fails, the token is revoked and not returned.
 
 GitHub's signed webhooks end grants earlier: `github_app_authorization` (revoked), `installation` (deleted), `installation_repositories` (removed). They can only end access.
 

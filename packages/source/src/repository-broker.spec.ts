@@ -40,6 +40,74 @@ describe("selected repository credentials", () => {
 			expect(result).not.toHaveProperty("expiresAt");
 		},
 	);
+	describe("scope of a project's own App", () => {
+		const repositories = [{ id: 99 }];
+		const issue = async (scope: object | undefined) => {
+			mint.mockResolvedValue({
+				token: "installation-token",
+				expiresAt: new Date(Date.now() + 3600000).toISOString(),
+				scope,
+			});
+			return await issueSelectedRepositoryCredential(42, 99, "pr", undefined, {
+				appId: "1",
+				privateKey: "fixture",
+			});
+		};
+		it.each([
+			[
+				"with metadata read",
+				{ contents: "read", metadata: "read", pull_requests: "write" },
+			],
+			[
+				"without metadata in the answer",
+				{ contents: "read", pull_requests: "write" },
+			],
+		])("accepts exactly the requested permissions %s", async (_name, p) => {
+			expect((await issue({ permissions: p, repositories })).token).toBe(
+				"installation-token",
+			);
+		});
+		const exact = {
+			contents: "read",
+			metadata: "read",
+			pull_requests: "write",
+		};
+		it.each([
+			["no answer", undefined],
+			["no permissions", { repositories }],
+			[
+				"metadata write",
+				{ permissions: { ...exact, metadata: "write" }, repositories },
+			],
+			[
+				"another permission",
+				{ permissions: { ...exact, issues: "read" }, repositories },
+			],
+			[
+				"a missing permission",
+				{ permissions: { contents: "read" }, repositories },
+			],
+			[
+				"a lower permission",
+				{ permissions: { ...exact, pull_requests: "read" }, repositories },
+			],
+			[
+				"no repository list",
+				{ permissions: exact, repository_selection: "selected" },
+			],
+			["an empty list", { permissions: exact, repositories: [] }],
+			["another repository", { permissions: exact, repositories: [{ id: 1 }] }],
+			[
+				"a second repository",
+				{ permissions: exact, repositories: [...repositories, { id: 1 }] },
+			],
+		])("revokes and refuses a token with %s", async (_name, scope) => {
+			const request = vi.fn(async () => new Response(null, { status: 204 }));
+			vi.stubGlobal("fetch", request);
+			await expect(issue(scope)).rejects.toThrow("exactly the requested scope");
+			expect(request).toHaveBeenCalledTimes(1);
+		});
+	});
 	it("never falls back to owner OAuth or broad installation access", async () => {
 		mint.mockResolvedValue(null);
 		await expect(

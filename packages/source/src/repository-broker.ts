@@ -82,7 +82,7 @@ export async function issueSelectedRepositoryCredential(
 		}
 		if (!scoped && revoked) {
 			throw new RepositoryCredentialNotIssued(
-				"GitHub credential was broader than requested and is revoked",
+				"GitHub credential did not have exactly the requested scope and is revoked",
 			);
 		}
 		throw new Error("Invalid GitHub credential expiry or scope");
@@ -95,23 +95,23 @@ function isExactScope(
 	repositoryId: number,
 	requested: Record<string, "read" | "write">,
 ): boolean {
-	const { permissions, repositories, repository_selection } = (scope ?? {}) as {
+	const { permissions, repositories } = (scope ?? {}) as {
 		permissions?: Record<string, unknown>;
 		repositories?: { id?: unknown }[];
-		repository_selection?: unknown;
 	};
+	// GitHub may add metadata read by itself, or leave it out of its answer.
+	const granted: Record<string, unknown> = { metadata: "read", ...permissions };
+	const expected = { metadata: "read", ...requested };
 	return (
 		!!permissions &&
-		Object.entries(permissions).every(
-			([name, level]) =>
-				requested[name] === level ||
-				(requested[name] === "write" && level === "read"),
+		Object.keys(granted).length === Object.keys(expected).length &&
+		Object.entries(expected).every(
+			([name, level]) => granted[name] === level,
 		) &&
-		(repositories === undefined
-			? repository_selection === "selected"
-			: Array.isArray(repositories) &&
-				repositories.length === 1 &&
-				repositories[0].id === repositoryId)
+		// GitHub documents the list as optional; without it nothing proves the scope.
+		Array.isArray(repositories) &&
+		repositories.length === 1 &&
+		repositories[0].id === repositoryId
 	);
 }
 export async function revokeSelectedRepositoryCredential(
