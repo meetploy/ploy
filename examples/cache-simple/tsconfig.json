@@ -10,5 +10,5 @@
 		"esModuleInterop": true
 	},
 	"include": ["*.ts", "env.d.ts"],
-	"exclude": ["build.e2e.ts"]
+	"exclude": ["build.e2e.ts", "outage.e2e.ts"]
 }

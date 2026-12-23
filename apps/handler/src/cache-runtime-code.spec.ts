@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { once } from "node:events";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { runInNewContext } from "node:vm";
@@ -137,7 +138,7 @@ function startInstance<Binding>(name: string, initializer: string) {
 	const source = (module: string): string =>
 		modules[`__ploy_runtime/${module}`].js
 			.replaceAll(
-				/^import .* from "\.\/(.*)";$/gm,
+				/^import .* from "(?:\.\/|node:)(.*)";$/gm,
 				(_line, imported: string) =>
 					imported === "broker-retry.js" ? source(imported) : "",
 			)
@@ -145,6 +146,7 @@ function startInstance<Binding>(name: string, initializer: string) {
 	return runInNewContext(`${source(name)}\n${initializer}`, {
 		AbortController,
 		AbortSignal,
+		AsyncLocalStorage,
 		DOMException,
 		Error,
 		Headers,
@@ -225,6 +227,29 @@ function startCache(from: Service = service): CacheBinding {
 		"http://broker/cache/",
 	);
 }
+
+type RunAsDelivery = <T>(handler: () => T) => T;
+
+/** The cache of one instance, and what the wrapper runs its deliveries in. */
+function startWorker(from: Service = service) {
+	const { initializeCache, runAsDelivery } = startInstance<never>(
+		"cache-runtime.js",
+		"({ initializeCache, runAsDelivery })",
+	) as unknown as {
+		initializeCache: Initialize<CacheBinding>;
+		runAsDelivery: RunAsDelivery;
+	};
+	return {
+		cache: initializeCache(from, "http://broker/cache/"),
+		runAsDelivery,
+	};
+}
+
+/** Both ways a worker is called. */
+const KINDS: { kind: string; as: (run: RunAsDelivery) => RunAsDelivery }[] = [
+	{ kind: "request", as: () => (handler) => handler() },
+	{ kind: "delivery", as: (runAsDelivery) => runAsDelivery },
+];
 
 /** Keeps the thread busy, as when a page is rendered. */
 function block(ms: number): void {
@@ -595,18 +620,42 @@ describe("cache calls", () => {
 		expect(await startCache().get("a")).toBe("stored");
 	});
 
-	it.each([60, 300])(
-		"have their whole time when the worker computes before the request leaves (answer after %i ms)",
-		async (delayMs) => {
+	it.each(
+		KINDS.flatMap((kind) => [60, 300].map((delayMs) => ({ ...kind, delayMs }))),
+	)(
+		"have their whole time when the worker computes before the call leaves (as a $kind, answer after $delayMs ms)",
+		async ({ as, delayMs }) => {
 			answer = after(delayMs, VALUE);
-			const cache = startCache();
+			const { cache, runAsDelivery } = startWorker();
+			const run = as(runAsDelivery);
 
-			const early = outcome(cache.get("a"));
+			const early = run(() => outcome(cache.get("a")));
 			block(1300);
 			expect(received).toHaveLength(0);
 
 			expect(await early).toEqual({ value: "stored" });
-			expect(await cache.get("b")).toBe("stored");
+			expect(await run(() => cache.get("b"))).toBe("stored");
+			expect(activeTimers.size).toBe(0);
+		},
+	);
+
+	it.each(KINDS)(
+		"lose nothing while the worker computes between them (as a $kind)",
+		async ({ as }) => {
+			answer = after(20, VALUE);
+			const { cache, runAsDelivery } = startWorker();
+
+			const results = await as(runAsDelivery)(async () => {
+				const calls = [];
+				for (let round = 0; round < 3; round++) {
+					calls.push(outcome(cache.get("a")), outcome(cache.set("a", "1")));
+					block(1200);
+					await new Promise((resolve) => setTimeout(resolve, 5));
+				}
+				return await Promise.all(calls);
+			});
+
+			expect(results.filter((result) => "error" in result)).toEqual([]);
 			expect(activeTimers.size).toBe(0);
 		},
 	);
@@ -654,6 +703,159 @@ describe("cache calls", () => {
 		const cache = startCache({ fetch: failing });
 		expect(await outcome(cache.get("a"))).toEqual(unavailable);
 		expect(failing).toHaveBeenCalledTimes(3);
+	});
+});
+
+describe("cache calls of deliveries", () => {
+	it("have ten seconds for each try", async () => {
+		answer = HANG;
+		const hanging = startWorker();
+		const overloaded = Object.assign(new Error("overloaded"), {
+			overloaded: true,
+		});
+		const flaky = vi.fn(async () => {
+			const attempt = flaky.mock.calls.length;
+			await new Promise((resolve) => setTimeout(resolve, 6000));
+			if (attempt === 1) {
+				throw overloaded;
+			}
+			return Response.json({ success: true, value: "stored" });
+		});
+		const slow = startWorker({ fetch: flaky });
+
+		const [{ result, ms }, retried] = await Promise.all([
+			timed(() =>
+				hanging.runAsDelivery(() =>
+					Promise.all([
+						outcome(hanging.cache.get("a")),
+						outcome(hanging.cache.set("a", "1")),
+					]),
+				),
+			),
+			slow.runAsDelivery(() => outcome(slow.cache.get("a"))),
+		]);
+
+		expect(result).toEqual([unavailable, unavailable]);
+		expect(ms).toBeGreaterThan(9_900);
+		expect(ms).toBeLessThan(11_500);
+		expect(retried).toEqual({ value: "stored" });
+		expect(flaky).toHaveBeenCalledTimes(2);
+		expect(activeTimers.size).toBe(0);
+	}, 20_000);
+
+	it("get an answer that comes long after a request gave up", async () => {
+		answer = after(4000, VALUE);
+		const { cache, runAsDelivery } = startWorker();
+
+		const delivery = runAsDelivery(() => timed(() => cache.get("a")));
+		const request = await timed(() => outcome(cache.get("a")));
+
+		expect(request.result).toEqual(unavailable);
+		expect(request.ms).toBeLessThan(1600);
+		expect((await delivery).result).toBe("stored");
+		expect(activeTimers.size).toBe(0);
+	});
+
+	it("are not stopped by the pause of a request, nor lift it when late", async () => {
+		answer = HANG;
+		const { cache, runAsDelivery } = startWorker();
+		await outcome(cache.get("a"));
+		expect(received).toHaveLength(1);
+
+		answer = after(1500, VALUE);
+		expect(await runAsDelivery(() => cache.get("a"))).toBe("stored");
+		expect(received).toHaveLength(2);
+
+		const paused = await timed(() => outcome(cache.get("a")));
+		expect(paused.result).toEqual(unavailable);
+		expect(paused.ms).toBeLessThan(100);
+		expect(received).toHaveLength(2);
+	});
+
+	it("lift the pause of requests when they are answered in time", async () => {
+		answer = HANG;
+		const { cache, runAsDelivery } = startWorker();
+		await outcome(cache.get("a"));
+
+		answer = VALUE;
+		await runAsDelivery(() => cache.get("a"));
+
+		expect(await cache.get("a")).toBe("stored");
+	});
+
+	it("start no pause", async () => {
+		const { cache, runAsDelivery } = startWorker();
+		await close();
+		expect(await runAsDelivery(() => outcome(cache.get("a")))).toEqual(
+			unavailable,
+		);
+
+		await listen(port);
+		expect(await cache.get("a")).toBe("stored");
+		expect(await runAsDelivery(() => cache.get("a"))).toBe("stored");
+	});
+
+	it("renew no pause and take no turn from the request that tries again", async () => {
+		const { cache, runAsDelivery } = startWorker();
+		await close();
+		await outcome(cache.get("a"));
+
+		clockOffsetMs += PAUSE_MS;
+		await runAsDelivery(() => outcome(cache.get("a")));
+
+		await listen(port);
+		expect(await cache.get("a")).toBe("stored");
+	});
+
+	it("do not keep a stuck request waiting with their late answers", async () => {
+		const turns: (() => void)[] = [];
+		answer = (response, body) => {
+			if (body.key === "delivery") {
+				turns.push(() => VALUE(response, body));
+			}
+		};
+		const { cache, runAsDelivery } = startWorker();
+		// Answered one by one every 200 ms, long after they were sent.
+		const deliveries = runAsDelivery(() =>
+			Promise.all(Array.from({ length: 12 }, () => cache.get("delivery"))),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		const request = timed(() => outcome(cache.get("stuck")));
+		await new Promise((resolve) => setTimeout(resolve, 800));
+		const working = setInterval(() => turns.shift()?.(), 200);
+
+		const { result, ms } = await request;
+
+		expect(result).toEqual(unavailable);
+		expect(ms).toBeLessThan(1600);
+		expect(await deliveries).toHaveLength(12);
+		clearInterval(working);
+	});
+
+	it("belong to the caller, also in work that nothing awaits", async () => {
+		answer = after(2500, VALUE);
+		const { cache, runAsDelivery } = startWorker();
+		const results: Record<string, unknown> = {};
+		const work: Promise<void>[] = [];
+		const waitUntil = (key: string) => {
+			work.push(
+				(async () => {
+					await new Promise((resolve) => setTimeout(resolve, 50));
+					results[key] = await outcome(cache.get(key));
+				})(),
+			);
+		};
+
+		waitUntil("request");
+		runAsDelivery(() => waitUntil("delivery"));
+		waitUntil("request beside a delivery");
+		await Promise.all(work);
+
+		expect(results).toEqual({
+			request: unavailable,
+			delivery: { value: "stored" },
+			"request beside a delivery": unavailable,
+		});
 	});
 });
 

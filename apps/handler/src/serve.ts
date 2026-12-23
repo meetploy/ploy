@@ -79,6 +79,7 @@ import {
 	type WorkerInvocationKind,
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
+	AUTH_BEFORE_HOOKS,
 	AUTH_HOOK_HEADER,
 	queueMessageFailureBody,
 	runAuthHook,
@@ -2446,7 +2447,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// Cache bindings
 	if (config.cacheBindings.length > 0) {
 		imports.push(
-			'import { initializeCache } from "./__ploy_runtime/cache-runtime.js";',
+			'import { initializeCache, runAsDelivery } from "./__ploy_runtime/cache-runtime.js";',
 		);
 		for (const b of config.cacheBindings) {
 			initializations.push(
@@ -2655,6 +2656,14 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		? "applyNextjsCacheHeaders(await settleNextjsCacheRevalidations(await userWorkerModule.fetch(userRequest, userEnv, ctx), __ployNextCacheObserver), userRequest, __ployNextCacheObserver)"
 		: "await userWorkerModule.fetch(userRequest, userEnv, ctx)";
 
+	// Cache calls of a delivery wait longer than those of a request (see
+	// cache-runtime-code.ts). Only the platform's own dispatchers reach the
+	// trusted internal path, so no outside request can ask for it.
+	const asDelivery = (call: string) =>
+		config.cacheBindings.length > 0
+			? `(trustedInternal ? runAsDelivery(() => ${call}) : ${call})`
+			: call;
+
 	// Determine which module has queue/workflow handlers
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
 	const handlerSource = config.handlersKey
@@ -2689,7 +2698,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			}
 			const inbound = await createInboundEmail(request, withDiagnosticContext(platformEnv.__ployInternal, request), ${emailEndpoint});
 			try {
-				await emailHandlerModule.email(inbound.message, userEnv, ctx);
+				await ${asDelivery("emailHandlerModule.email(inbound.message, userEnv, ctx)")};
 				return new Response(JSON.stringify(inbound.result()), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2708,16 +2717,21 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		}`;
 
 	// Ploy Auth hooks, called by the internal service on the trusted internal
-	// path while it serves an auth request for this deployment.
+	// path while it serves an auth request for this deployment. A user waits for
+	// a before hook, so its cache calls are those of a request.
+	const authHookCall = `__ployRunAuthHook(${
+		config.handlersKey
+			? "(ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)"
+			: "userWorkerModule"
+	}, request, userEnv, ctx)`;
 	const authHookHandler = config.authBinding
 		? `
 		if (trustedInternal && request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)})) {
 			const __ployRunAuthHook = ${runAuthHook.toString()};
-			return await __ployRunAuthHook(${
-				config.handlersKey
-					? "(ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)"
-					: "userWorkerModule"
-			}, request, userEnv, ctx);
+			if (${JSON.stringify(AUTH_BEFORE_HOOKS)}.includes(request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)}))) {
+				return await ${authHookCall};
+			}
+			return await ${asDelivery(authHookCall)};
 		}`
 		: "";
 
@@ -2739,7 +2753,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				const __ployQueueResult = await ${handlerSource}.message(event, userEnv, ctx);
+				const __ployQueueResult = await ${asDelivery(`${handlerSource}.message(event, userEnv, ctx)`)};
 				const __ployQueueFailure = __ployQueueMessageFailureBody(__ployQueueResult, false);
 				if (__ployQueueFailure) {
 					return new Response(JSON.stringify(__ployQueueFailure), {
@@ -2787,7 +2801,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				const input = body.input;
 				const workflowEndpoint = ${brokerEndpoint("workflow", "__runtime__", "__runtime__")}.replace("__runtime__/__runtime__", encodeURIComponent(request.headers.get("X-Ploy-Workflow-Id") || "") + "/" + encodeURIComponent(workflowName));
 				const resume = { suspendable: body.suspendable === true, completedSteps: body.completedSteps };
-				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume);
+				const output = await ${asDelivery("executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume)")};
 				if (output && output[Symbol.for("ploy.workflow.suspended")]) {
 					return new Response(JSON.stringify({ success: true, suspended: true, resumeAt: output.resumeAt }), {
 						headers: { "Content-Type": "application/json" },
@@ -2830,7 +2844,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					payload: body.payload,
 					intervalMs: body.intervalMs,
 				};
-				await ${handlerSource}.timer(event, userEnv, ctx);
+				await ${asDelivery(`${handlerSource}.timer(event, userEnv, ctx)`)};
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -3065,7 +3079,7 @@ export default {
 				};
 			}
 			try {
-				await cronHandlerModule.scheduled(event, userEnv, ctx);
+				await ${asDelivery("cronHandlerModule.scheduled(event, userEnv, ctx)")};
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
 					headers: { "Content-Type": "application/json" },
 				});

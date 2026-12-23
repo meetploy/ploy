@@ -6,12 +6,12 @@ import {
 	isrEnvironment,
 	revalidatePrices,
 	revalidatePricesWithAction,
-	startRedisProxy,
 	waitForPage,
 } from "./e2e/helpers.js";
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
 import { db, eq, tables } from "../../packages/db/src/index.js";
+import { startRedisProxy } from "../../vitest/setup/e2e-redis.js";
 import {
 	cleanupTestDatabase,
 	createE2EContext,
