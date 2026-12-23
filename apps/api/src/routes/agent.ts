@@ -5,6 +5,11 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 
+import {
+	assertAssistantLimit,
+	recentHistory,
+} from "@/services/assistant-limits.js";
+
 import { db, InternalUsageKind, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
@@ -240,7 +245,7 @@ async function getAccessibleOrganizationIds(
 const chatRequestSchema = z.object({
 	message: z.string().min(1).max(2000),
 	organizationId: z.string().min(1),
-	projectId: z.string().optional(),
+	projectId: z.string().max(100).optional(),
 	currentPath: z.string().max(500).optional(),
 	conversationHistory: z
 		.array(
@@ -266,6 +271,13 @@ const chatResponseSchema = z.object({
 		.optional(),
 });
 
+const limitReachedResponse = {
+	content: {
+		"application/json": { schema: z.object({ message: z.string() }) },
+	},
+	description: "Too many questions; the message says when to try again.",
+};
+
 const chatRoute = createRoute({
 	method: "post",
 	path: "/chat",
@@ -287,6 +299,7 @@ const chatRoute = createRoute({
 			},
 			description: "AI agent response",
 		},
+		429: limitReachedResponse,
 	},
 });
 
@@ -306,6 +319,7 @@ agent.openapi(chatRoute, async (c) => {
 	} = c.req.valid("json");
 
 	const orgIds = await getAccessibleOrganizationIds(user.id, organizationId);
+	await assertAssistantLimit(user.id, organizationId);
 
 	// Create MCP tools context and AI SDK tools
 	const mcpTools = createMcpTools({
@@ -317,10 +331,7 @@ agent.openapi(chatRoute, async (c) => {
 
 	// Build conversation messages
 	const messages = [
-		...conversationHistory.map((msg) => ({
-			role: msg.role,
-			content: msg.content,
-		})),
+		...recentHistory(conversationHistory),
 		{ role: "user" as const, content: message },
 	];
 
@@ -389,11 +400,14 @@ agent.openapi(chatRoute, async (c) => {
 			});
 		}
 
-		return c.json({
-			response:
-				finalResponse ?? "I apologize, but I couldn't generate a response.",
-			toolCalls: toolCallResults.length > 0 ? toolCallResults : undefined,
-		});
+		return c.json(
+			{
+				response:
+					finalResponse ?? "I apologize, but I couldn't generate a response.",
+				toolCalls: toolCallResults.length > 0 ? toolCallResults : undefined,
+			},
+			200,
+		);
 	} catch (error) {
 		logger.error(
 			"AI agent error",
@@ -422,6 +436,7 @@ const streamChatRoute = createRoute({
 		200: {
 			description: "SSE stream of AI agent events",
 		},
+		429: limitReachedResponse,
 	},
 });
 
@@ -440,6 +455,7 @@ agent.openapi(streamChatRoute, async (c) => {
 	} = c.req.valid("json");
 
 	const orgIds = await getAccessibleOrganizationIds(user.id, organizationId);
+	await assertAssistantLimit(user.id, organizationId);
 
 	return streamSSE(c, async (stream) => {
 		// Create MCP tools context and AI SDK tools
@@ -452,10 +468,7 @@ agent.openapi(streamChatRoute, async (c) => {
 
 		// Build conversation messages
 		const messages = [
-			...conversationHistory.map((msg) => ({
-				role: msg.role,
-				content: msg.content,
-			})),
+			...recentHistory(conversationHistory),
 			{ role: "user" as const, content: message },
 		];
 
