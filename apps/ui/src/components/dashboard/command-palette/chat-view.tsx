@@ -3,7 +3,14 @@
 import { ArrowLeft, Bot, Loader2, Send, Sparkles, X } from "lucide-react";
 import Markdown, { RuleType } from "markdown-to-jsx";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import {
+	createContext,
+	Fragment,
+	use,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 
 import {
 	AIToolCallsCollapsible,
@@ -17,6 +24,10 @@ import type { ChatMessage, ToolCallResult } from "./use-ai-chat";
 import type { MarkdownToJSX } from "markdown-to-jsx";
 import type { AnchorHTMLAttributes, FormEvent, ReactNode } from "react";
 
+const InsideLinkContext = createContext(false);
+
+const linkClassName = "text-primary underline hover:no-underline";
+
 function ChatLink({
 	href,
 	children,
@@ -26,25 +37,68 @@ function ChatLink({
 	children?: ReactNode;
 	onNavigate: () => void;
 }) {
-	const className = "text-primary underline hover:no-underline";
 	if (href?.startsWith("/")) {
 		return (
-			<Link href={href} className={className} onClick={onNavigate} {...props}>
-				{children}
+			<Link
+				{...props}
+				href={href}
+				className={linkClassName}
+				onClick={onNavigate}
+				prefetch={false}
+			>
+				<InsideLinkContext value={true}>{children}</InsideLinkContext>
 			</Link>
 		);
 	}
 	return (
 		<a
+			{...props}
 			href={href}
-			className={className}
+			className={linkClassName}
 			target="_blank"
 			rel="noopener noreferrer"
-			{...props}
 		>
-			{children}
+			<InsideLinkContext value={true}>{children}</InsideLinkContext>
 		</a>
 	);
+}
+
+/** An image in an answer, shown as a link so that nothing loads by itself. */
+function ChatImage({
+	src,
+	alt,
+	title,
+}: {
+	src?: string;
+	alt?: string;
+	title?: string;
+}) {
+	const insideLink = use(InsideLinkContext);
+	if (insideLink || !src) {
+		return alt ?? "Image";
+	}
+	return (
+		<a
+			href={src}
+			title={title}
+			className={cn(linkClassName, "break-all")}
+			target="_blank"
+			rel="noopener noreferrer"
+		>
+			{alt ? `${alt} (${src})` : src}
+		</a>
+	);
+}
+
+function imagesIn(nodes: MarkdownToJSX.ParserResult[]): typeof nodes {
+	return nodes.flatMap((node) => {
+		if (node.type === RuleType.image || node.type === RuleType.refImage) {
+			return [node];
+		}
+		return "children" in node && Array.isArray(node.children)
+			? imagesIn(node.children)
+			: [];
+	});
 }
 
 function ChatCode({
@@ -68,6 +122,16 @@ function markdownOptions(onNavigate: () => void): MarkdownToJSX.Options {
 						{renderChildren(node.children, state)}
 					</blockquote>
 				);
+			}
+			if (node.type === RuleType.link) {
+				const images = imagesIn(node.children);
+				if (images.length > 0) {
+					return (
+						<Fragment key={state.key}>
+							{next()} {renderChildren(images, state)}
+						</Fragment>
+					);
+				}
 			}
 			return next();
 		},
@@ -93,6 +157,7 @@ function markdownOptions(onNavigate: () => void): MarkdownToJSX.Options {
 				},
 			},
 			a: { component: ChatLink, props: { onNavigate } },
+			img: { component: ChatImage },
 		},
 	};
 }
