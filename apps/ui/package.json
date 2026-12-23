@@ -68,6 +68,7 @@
 		"openapi-typescript": "7.8.0",
 		"postcss": "^8.5.32",
 		"tailwindcss": "^4.1.18",
+		"typescript": "npm:@typescript/typescript6@6.0.2",
 		"zod": "4.6.7"
 	}
 }

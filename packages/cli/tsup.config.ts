@@ -25,7 +25,8 @@ export default defineConfig({
 	format: ["esm"],
 	target: "node22",
 	platform: "node",
-	dts: true,
+	// tsup always injects `baseUrl`, which TypeScript 6 reports as deprecated.
+	dts: { compilerOptions: { ignoreDeprecations: "6.0" } },
 	clean: true,
 	sourcemap: false,
 	splitting: false, // Disable code splitting to avoid chunk issues
