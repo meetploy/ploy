@@ -533,7 +533,9 @@ function EmailSettings({
 						onChange({ ...draft, requireVerification });
 					}}
 					disabled={disabled}
-					icon={<MailCheck className="mt-0.5 h-4 w-4 text-muted-foreground" />}
+					icon={
+						<MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+					}
 				/>
 				<SettingRow
 					title="Sign in only in the browser that signed up"
@@ -549,7 +551,7 @@ function EmailSettings({
 					}}
 					disabled={disabled}
 					icon={
-						<MonitorCheck className="mt-0.5 h-4 w-4 text-muted-foreground" />
+						<MonitorCheck className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
 					}
 				/>
 				<div className="grid gap-4 md:grid-cols-2">
