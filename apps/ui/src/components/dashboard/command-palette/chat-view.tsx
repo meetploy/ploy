@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, Bot, Loader2, Send, Sparkles, X } from "lucide-react";
-import Markdown from "markdown-to-jsx";
+import Markdown, { RuleType } from "markdown-to-jsx";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -14,6 +14,7 @@ import {
 import { Button, cn, Input, ScrollArea } from "@meetploy/storybook";
 
 import type { ChatMessage, ToolCallResult } from "./use-ai-chat";
+import type { MarkdownToJSX } from "markdown-to-jsx";
 import type { AnchorHTMLAttributes, FormEvent, ReactNode } from "react";
 
 function ChatLink({
@@ -46,8 +47,30 @@ function ChatLink({
 	);
 }
 
-function markdownOptions(onNavigate: () => void) {
+function ChatCode({
+	className,
+	children,
+}: {
+	className?: string;
+	children?: ReactNode;
+}) {
+	return <code className={className}>{children}</code>;
+}
+
+function markdownOptions(onNavigate: () => void): MarkdownToJSX.Options {
 	return {
+		disableParsingRawHTML: true,
+		renderRule(next, node, renderChildren, state) {
+			if (node.type === RuleType.blockQuote && node.alert) {
+				return (
+					<blockquote key={state.key}>
+						<p className="font-semibold">{node.alert}</p>
+						{renderChildren(node.children, state)}
+					</blockquote>
+				);
+			}
+			return next();
+		},
 		overrides: {
 			h1: { props: { className: "text-base font-bold mt-2 mb-1" } },
 			h2: { props: { className: "text-sm font-semibold mt-2 mb-1" } },
@@ -58,6 +81,7 @@ function markdownOptions(onNavigate: () => void) {
 			li: { props: { className: "text-sm" } },
 			strong: { props: { className: "font-semibold" } },
 			code: {
+				component: ChatCode,
 				props: {
 					className: "bg-background/50 px-1 py-0.5 rounded text-xs font-mono",
 				},
