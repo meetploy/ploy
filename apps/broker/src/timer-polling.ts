@@ -130,6 +130,14 @@ async function processTimerEntry(
 	}
 }
 
+async function isOwnerIndexValid(): Promise<boolean> {
+	const { rows } = await db.execute(sql`
+		select from pg_index
+		where indexrelid = to_regclass('timer_entry_pending_owner_idx') and indisvalid
+	`);
+	return rows.length > 0;
+}
+
 interface ClaimedTimerEntry {
 	id: string;
 	timerId: string;
@@ -148,6 +156,9 @@ interface ClaimedTimerEntry {
  * the second one of any, and the next batch starts after the project this one
  * ended with. Both ways read only a few entries per project through an index,
  * however many are waiting. An entry id is unique only within its timer.
+ *
+ * Taking turns needs `timer_entry_pending_owner_idx`. While it is missing or not
+ * valid, a batch is the oldest due entries, whoever they belong to.
  *
  * Due entries of a deleted project or organization are cancelled in the same
  * statement instead of being claimed, so they never fire.
@@ -170,18 +181,22 @@ export async function claimDueTimerEntries(
 	// `timer_entry_pending_owner_idx`.
 	const owner = () =>
 		sql`coalesce(timer_entry.source_project_id, timer_entry.timer_id)`;
+	// In every scan that needs the index, so that the planner leaves it out.
+	const takeTurns = await isOwnerIndexValid();
 	const result = await db.execute(sql`
 		with recursive oldest as materialized (
 			select id, timer_id, scheduled_time
 			from timer_entry
 			where ${isDue()}
 			order by scheduled_time
-			limit ${limit + 1}
+			-- Enough for a second broker that polls at the same moment.
+			limit ${limit * 2}
 		), owners as (
 			(
 				select ${owner()} as owner
 				from timer_entry
-				where ${isPending()}
+				where ${takeTurns}
+					and ${isPending()}
 					and (select count(*) from oldest) > ${limit}
 				order by ${owner()}
 				limit 1
@@ -192,7 +207,7 @@ export async function claimDueTimerEntries(
 			cross join lateral (
 				select ${owner()} as owner
 				from timer_entry
-				where ${isPending()} and ${owner()} > owners.owner
+				where ${takeTurns} and ${isPending()} and ${owner()} > owners.owner
 				order by ${owner()}
 				limit 1
 			) next_owner
@@ -201,7 +216,7 @@ export async function claimDueTimerEntries(
 			from owners
 			cross join lateral (
 				select 1 from timer_entry
-				where ${isDue()} and ${owner()} = owners.owner
+				where ${takeTurns} and ${isDue()} and ${owner()} = owners.owner
 				order by scheduled_time
 				limit 1
 			) due
@@ -210,18 +225,17 @@ export async function claimDueTimerEntries(
 		), candidates as materialized (
 			select id, timer_id, 1 as turn, row_number() over (order by scheduled_time) as place
 			from oldest
-			where (select count(*) from oldest) <= ${limit}
+			where not ${takeTurns} or (select count(*) from oldest) <= ${limit}
 			union all
 			select entry.id, entry.timer_id, entry.turn, due_owners.place
 			from due_owners
 			cross join lateral (
 				select id, timer_id, row_number() over (order by scheduled_time) as turn
 				from timer_entry
-				where ${isDue()} and ${owner()} = due_owners.owner
+				where ${takeTurns} and ${isDue()} and ${owner()} = due_owners.owner
 				order by scheduled_time
 				limit ${limit * 2}
 			) entry
-			-- Enough for a second broker that polls at the same moment.
 			order by turn, place
 			limit ${limit * 2}
 		), due_entries as materialized (

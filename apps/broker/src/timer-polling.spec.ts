@@ -1,4 +1,12 @@
-import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	test,
+	vi,
+} from "vitest";
 
 import {
 	db,
@@ -285,16 +293,54 @@ describe("timer entry claim", () => {
 	test("reads only a few entries per owner from a long backlog", async () => {
 		await seedBacklog(1, 20_000);
 		await db.execute(sql`analyze timer_entry`);
-		const execute = vi.spyOn(db, "execute");
-		await claimDueTimerEntries();
-		const [query] = execute.mock.calls[0];
-		execute.mockRestore();
 
-		const { rows } = await db.execute<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
-			sql`explain (analyze, format json) ${query as SQL}`,
-		);
+		expect((await claimAndCountRows()).read).toBeLessThan(2000);
+	});
 
-		expect(rowsRead(rows[0]["QUERY PLAN"][0].Plan)).toBeLessThan(2000);
+	describe.each(["missing", "not valid"])("while the index is %s", (state) => {
+		beforeEach(async () => {
+			await db.execute(sql`drop index timer_entry_pending_owner_idx`);
+			if (state === "not valid") {
+				await seedEntry("fired-1", { status: TimerEntryStatus.FIRED });
+				await seedEntry("fired-2", { status: TimerEntryStatus.FIRED });
+				await expect(
+					db.execute(
+						sql`create unique index concurrently timer_entry_pending_owner_idx on timer_entry (timer_id) where status = 'fired'`,
+					),
+				).rejects.toThrow();
+			}
+		});
+
+		afterEach(async () => {
+			await db.execute(sql`drop index if exists timer_entry_pending_owner_idx`);
+			await db.execute(
+				sql`create index timer_entry_pending_owner_idx on timer_entry (coalesce(source_project_id, timer_id), scheduled_time) where status = 'pending'`,
+			);
+		});
+
+		test("claims the oldest entries and reads only a few", async () => {
+			await seedBacklog(PROJECTS, 1000);
+			await seedEntry("older", { secondsFromNow: -7200 });
+			await db.execute(sql`analyze timer_entry`);
+
+			const { claimed, read } = await claimAndCountRows();
+
+			expect(claimed).toHaveLength(50);
+			expect(claimed).toContain("older");
+			expect(read).toBeLessThan(2000);
+		});
+
+		test("two pollers at once claim a batch each", async () => {
+			await seedBacklog(1, 200);
+
+			const batches = await Promise.all([
+				claimDueTimerEntries(),
+				claimDueTimerEntries(),
+			]);
+
+			expect(batches.map((batch) => batch.length)).toEqual([50, 50]);
+			expect(new Set(batches.flat()).size).toBe(100);
+		});
 	});
 
 	test("many pollers claim each entry exactly once", async () => {
@@ -344,6 +390,21 @@ async function seedBacklog(projects: number, each: number): Promise<void> {
 		select p || '/' || n, ${TIMER_ID}, now() - interval '1 hour', ${`${PROJECT_ID}-`} || p
 		from generate_series(1, ${projects}::int) p, generate_series(1, ${each}::int) n
 	`);
+}
+
+/** Claims a batch, then another one to count the rows that it reads. */
+async function claimAndCountRows(): Promise<{
+	claimed: string[];
+	read: number;
+}> {
+	const execute = vi.spyOn(db, "execute");
+	const claimed = await claimDueTimerEntries();
+	const [query] = execute.mock.calls.at(-1)!;
+	execute.mockRestore();
+	const { rows } = await db.execute<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
+		sql`explain (analyze, format json) ${query as SQL}`,
+	);
+	return { claimed, read: rowsRead(rows[0]["QUERY PLAN"][0].Plan) };
 }
 
 interface PlanNode {
