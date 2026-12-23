@@ -15,6 +15,7 @@ interface InternetBinding {
 
 interface ImageProxyOptions {
 	imageUrl: string;
+	method: string;
 	fsDir: string;
 	env: S3EnvBindings & {
 		internet?: InternetBinding;
@@ -126,6 +127,39 @@ async function peekBody(body: ReadableStream<Uint8Array> | null): Promise<{
 	return { head, stream };
 }
 
+const LONG_CACHE = "public, max-age=31536000, immutable";
+/** For a response whose end alone does not show that it is complete. */
+const SHORT_CACHE = "public, max-age=60";
+
+/**
+ * The size of the body as this worker reads it, or null when it is not known:
+ * a compressed body is unpacked on the way, so its length says nothing.
+ */
+function knownBodySize(headers: Headers): number | null {
+	const length = headers.get("content-length") ?? "";
+	return /^\d+$/.test(length) && !headers.has("content-encoding")
+		? Number(length)
+		: null;
+}
+
+/**
+ * Gives a body its size, so that a source that stops early breaks off the
+ * response too instead of ending it. Only workerd has FixedLengthStream.
+ */
+function withSize(
+	body: ReadableStream<Uint8Array>,
+	size: number,
+): ReadableStream<Uint8Array> {
+	const { FixedLengthStream } = globalThis as {
+		FixedLengthStream?: new (
+			length: number,
+		) => TransformStream<Uint8Array, Uint8Array>;
+	};
+	return FixedLengthStream
+		? body.pipeThrough(new FixedLengthStream(size))
+		: body;
+}
+
 /**
  * Handles Next.js image optimization proxy requests.
  * Supports both internal (relative) and external (absolute) image URLs.
@@ -133,7 +167,7 @@ async function peekBody(body: ReadableStream<Uint8Array> | null): Promise<{
 export async function handleImageProxy(
 	options: ImageProxyOptions,
 ): Promise<Response> {
-	const { imageUrl, fsDir, env } = options;
+	const { imageUrl, method, fsDir, env } = options;
 
 	// Check if the URL is absolute (external image)
 	const isAbsoluteUrl =
@@ -169,11 +203,18 @@ export async function handleImageProxy(
 				});
 			}
 
-			return new Response(stream, {
+			const size = knownBodySize(response.headers);
+			let body: ReadableStream<Uint8Array> | null = null;
+			if (method === "HEAD") {
+				await stream.cancel();
+			} else {
+				body = size === null ? stream : withSize(stream, size);
+			}
+			return new Response(body, {
 				status: 200,
 				headers: {
 					"Content-Type": contentType,
-					"Cache-Control": "public, max-age=31536000, immutable",
+					"Cache-Control": size === null ? SHORT_CACHE : LONG_CACHE,
 					// SVG may carry script; keep it inert like Next.js does.
 					"Content-Security-Policy":
 						"script-src 'none'; frame-src 'none'; sandbox;",
@@ -229,7 +270,7 @@ export async function handleImageProxy(
 
 	const headers: Record<string, string> = {
 		"Content-Type": contentType,
-		"Cache-Control": "public, max-age=31536000, immutable",
+		"Cache-Control": LONG_CACHE,
 	};
 
 	if (contentEncoding) {

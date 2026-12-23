@@ -3883,6 +3883,7 @@ const handler = {
 
 					return await handleImageProxy({
 						imageUrl,
+						method: event.method,
 						fsDir,
 						env,
 					});

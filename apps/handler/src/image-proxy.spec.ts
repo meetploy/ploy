@@ -108,6 +108,7 @@ describe("handleImageProxy", () => {
 		const { env, s3Fetch } = createEnv();
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "/images/logo.png",
 			fsDir,
 			env,
@@ -129,7 +130,12 @@ describe("handleImageProxy", () => {
 			"/x%2F..%2F..%2F..%2Fother-project%2Fdeployment%2Fworker.js",
 			"/cdn-cgi/_next_cache/__fetch/build/key",
 		]) {
-			const response = await handleImageProxy({ imageUrl, fsDir, env });
+			const response = await handleImageProxy({
+				method: "GET",
+				imageUrl,
+				fsDir,
+				env,
+			});
 			expect(response.status, imageUrl).toBe(400);
 		}
 		expect(s3Fetch).not.toHaveBeenCalled();
@@ -143,6 +149,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://images.example/logo.svg",
 			fsDir,
 			env,
@@ -188,7 +195,12 @@ describe("handleImageProxy", () => {
 		const imageUrl = "https://images.example/photo.png";
 
 		const read = createImage();
-		const response = await handleImageProxy({ imageUrl, fsDir, env: read.env });
+		const response = await handleImageProxy({
+			method: "GET",
+			imageUrl,
+			fsDir,
+			env: read.env,
+		});
 		expect(response.status).toBe(200);
 		expect(response.headers.get("Content-Type")).toBe("image/png");
 		expect(read.image.pulls).toBe(1);
@@ -197,7 +209,12 @@ describe("handleImageProxy", () => {
 		expect(content.subarray(0, 8)).toEqual(chunk.subarray(0, 8));
 
 		const left = createImage();
-		const unread = await handleImageProxy({ imageUrl, fsDir, env: left.env });
+		const unread = await handleImageProxy({
+			method: "GET",
+			imageUrl,
+			fsDir,
+			env: left.env,
+		});
 		await unread.body?.cancel();
 		expect(left.image.pulls).toBe(1);
 		expect(left.image.cancel).toHaveBeenCalledOnce();
@@ -219,6 +236,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://images.example/photo",
 			fsDir,
 			env,
@@ -268,6 +286,7 @@ describe("handleImageProxy", () => {
 			const { env } = createEnv(new Response(body, { headers }));
 
 			const response = await handleImageProxy({
+				method: "GET",
 				imageUrl: "https://bucket.example/photo",
 				fsDir,
 				env,
@@ -287,6 +306,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://attacker.example/page",
 			fsDir,
 			env,
@@ -304,6 +324,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://attacker.example/page.png",
 			fsDir,
 			env,
@@ -317,6 +338,7 @@ describe("handleImageProxy", () => {
 		const { env, s3Fetch } = createEnv();
 
 		await handleImageProxy({
+			method: "GET",
 			imageUrl: "/x%252F..%252Fworker.png",
 			fsDir,
 			env,
@@ -335,6 +357,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://attacker.example/page.html",
 			fsDir,
 			env,
@@ -362,6 +385,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://attacker.example/page",
 			fsDir,
 			env,
