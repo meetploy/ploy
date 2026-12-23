@@ -40,3 +40,22 @@ it.each(["b", "div", "section"])("shows a <%s> tag as text", (tag) => {
 		expect(html).toContain(`&lt;${tag}&gt;main&lt;/${tag}&gt;`);
 	}
 });
+
+it("shows a callout with its label", () => {
+	const html = render("> [!NOTE]\n> Deployed **main**");
+
+	expect(html).toMatch(
+		/<blockquote><p[^>]*>NOTE<\/p><p[^>]*>Deployed <strong[^>]*>main<\/strong><\/p><\/blockquote>/,
+	);
+});
+
+it.each(['style="top:0"', 'id="main"', 'dangerouslySetInnerHTML="main"'])(
+	"keeps only the language of a code fence with %s",
+	(attribute) => {
+		const html = render(`\`\`\`js ${attribute}\nconst a = 1;\n\`\`\``);
+
+		expect(html).toMatch(
+			/<pre class="[^"]*"><code class="lang-js [^"]*">const a = 1;<\/code><\/pre>/,
+		);
+	},
+);
