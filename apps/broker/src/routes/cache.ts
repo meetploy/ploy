@@ -3,6 +3,9 @@ import { Redis } from "ioredis";
 
 import { logger } from "@meetploy/logger";
 
+import { createRedisMemoryGuard } from "./nextjs-cache-guards.js";
+import { resolveNextjsCacheLimits } from "./nextjs-cache-scripts.js";
+
 // Cache pricing constants
 // const CACHE_OPERATION_RATE = new Decimal("0.0000005"); // $0.50 / 1M operations
 
@@ -50,6 +53,23 @@ redis.on("error", (err) =>
 	),
 );
 
+const memory = createRedisMemoryGuard(redis, {
+	memorySampleMs: 1000,
+	maxUsedMemoryRatio: resolveNextjsCacheLimits(process.env).maxUsedMemoryRatio,
+});
+
+/**
+ * True while Redis, which also holds streams and queues, is nearly full.
+ * Without a memory sample the write goes ahead, as it does for the ISR cache.
+ */
+async function writesRefused(): Promise<boolean> {
+	try {
+		return await memory.writesRefused();
+	} catch {
+		return false;
+	}
+}
+
 export const cacheRoutes = new Hono();
 
 cacheRoutes.post("/get", async (c) => {
@@ -76,6 +96,9 @@ cacheRoutes.post("/set", async (c) => {
 	try {
 		const req: CacheSetRequest = await c.req.json();
 		const redisKey = makeRedisKey(req.organizationId, req.cacheName, req.key);
+		if (await writesRefused()) {
+			return c.json({ success: false, error: "Cache memory is full" }, 503);
+		}
 		if (req.ttl && req.ttl > 0) {
 			await redis.setex(redisKey, req.ttl, req.value);
 		} else {
