@@ -3,7 +3,11 @@ import { Command, InvalidArgumentError, Option } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
+import { NATIVE_BOAT_POLICY_MACHINE_TYPES } from "@meetploy/shared";
+
 import { createResourceOwnerCommand } from "./resource-owner.js";
+
+import type { NativeBoatPolicyMachineType } from "@meetploy/shared";
 
 interface PolicyOptions {
 	json?: boolean;
@@ -132,6 +136,53 @@ export function createSandboxPolicyCommand(): Command {
 				if (result.error || !result.data) {
 					throw new ApiClientError(
 						"Could not set approved sandbox TTL",
+						result.response.status,
+					);
+				}
+				print(result.data, options.json);
+			},
+		);
+	command
+		.command("set-machine-type <projectId>")
+		.description(
+			"Set the approved machine type of the project's active native Boat recipe; every launch runs on exactly this type",
+		)
+		.addOption(
+			new Option(
+				"--machine-type <type>",
+				"Approved Boat machine type: small (2 vCPU, 4 GB) or default (4 vCPU, 8 GB)",
+			)
+				.choices(NATIVE_BOAT_POLICY_MACHINE_TYPES)
+				.makeOptionMandatory(),
+		)
+		.requiredOption(
+			"--confirm <projectId>",
+			"Confirm the exact target project ID",
+		)
+		.option("--json", "Output policy metadata as JSON")
+		.action(
+			async (
+				projectId: string,
+				options: PolicyOptions & {
+					machineType: NativeBoatPolicyMachineType;
+					confirm: string;
+				},
+			) => {
+				requireConfirmation(projectId, options.confirm);
+				const client = await getApiClient();
+				const result = await client.PUT(
+					"/projects/{projectId}/sandbox-policy/execution-limits",
+					{
+						params: { path: { projectId } },
+						body: {
+							machineType: options.machineType,
+							confirmation: options.confirm,
+						},
+					},
+				);
+				if (result.error || !result.data) {
+					throw new ApiClientError(
+						"Could not set approved sandbox machine type",
 						result.response.status,
 					);
 				}

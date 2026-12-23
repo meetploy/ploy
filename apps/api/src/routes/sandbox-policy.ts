@@ -6,17 +6,19 @@ import { assertOrganizationManager } from "@/middleware/organization-role.js";
 import { db, ProjectStatus, sql, tables } from "@meetploy/db";
 import { preserveResourceOwnerGrantProvenance } from "@meetploy/sandbox-core/resource-owner";
 import {
-	isNativeBoatPolicyTtl,
 	isPinnedSandboxImage,
 	isSandboxCapabilityProfile,
 	NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS,
+	NATIVE_BOAT_POLICY_MACHINE_TYPES,
 	NATIVE_BOAT_POLICY_MAX_TTL_SECONDS,
+	nativeBoatPolicyLimits,
 	sandboxCapabilities,
 } from "@meetploy/shared";
 
 import { resourceOwnerAdminRoutes } from "./resource-owner.js";
 
 import type { ServerTypes } from "@/vars.js";
+import type { NativeBoatPolicyLimits } from "@meetploy/shared";
 
 export const sandboxPolicyRoutes = new OpenAPIHono<ServerTypes>();
 const params = z.object({ projectId: z.string().min(1) });
@@ -32,7 +34,10 @@ const policySchema = z.object({
 	capabilityProfile: profile,
 	capabilities: z.array(z.string()),
 	executionLimits: z
-		.object({ machineType: z.literal("small"), ttlSeconds: z.number().int() })
+		.object({
+			machineType: z.enum(NATIVE_BOAT_POLICY_MACHINE_TYPES),
+			ttlSeconds: z.number().int(),
+		})
 		.nullable(),
 	revision: z.number(),
 	disabled: z.boolean(),
@@ -85,32 +90,30 @@ const executionLimitsBody = z
 			.int()
 			.min(1)
 			.max(NATIVE_BOAT_POLICY_MAX_TTL_SECONDS)
+			.optional()
 			.openapi({
 				description: `Approved native Boat machine lifetime; default ${NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS}, at most ${NATIVE_BOAT_POLICY_MAX_TTL_SECONDS}`,
 			}),
+		machineType: z.enum(NATIVE_BOAT_POLICY_MACHINE_TYPES).optional().openapi({
+			description:
+				"Approved native Boat machine type; small (default) is 2 vCPU / 4 GB, default is 4 vCPU / 8 GB",
+		}),
 		confirmation: z.string(),
 	})
-	.strict();
+	.strict()
+	.refine(
+		(body) => body.ttlSeconds !== undefined || body.machineType !== undefined,
+		"Set ttlSeconds, machineType or both",
+	);
 
 type StoredPolicy = typeof tables.sandboxProjectPolicy.$inferSelect;
 
 /** Valid stored native Boat bounds, or null (Docker, missing or invalid). */
 function nativeExecutionLimits(
 	policy: StoredPolicy,
-): { machineType: "small"; ttlSeconds: number } | null {
-	const limits = policy.provenance?.executionLimits;
-	if (
-		policy.provider !== "boat" ||
-		policy.sourceKind !== "boat-setup" ||
-		!limits ||
-		typeof limits !== "object" ||
-		Array.isArray(limits)
-	) {
-		return null;
-	}
-	const { machineType, ttlSeconds } = limits as Record<string, unknown>;
-	return machineType === "small" && isNativeBoatPolicyTtl(ttlSeconds)
-		? { machineType, ttlSeconds }
+): NativeBoatPolicyLimits | null {
+	return policy.provider === "boat" && policy.sourceKind === "boat-setup"
+		? nativeBoatPolicyLimits(policy.provenance?.executionLimits)
 		: null;
 }
 
@@ -334,7 +337,7 @@ sandboxPolicyRoutes.openapi(
 		method: "put",
 		path: "/{projectId}/sandbox-policy/execution-limits",
 		description:
-			"Set the approved TTL of the project's active native Boat recipe (organization owners/admins). Launches may only shorten it.",
+			"Set the approved TTL and/or machine type of the project's active native Boat recipe (organization owners/admins). Launches may only shorten the TTL and always run on the approved machine type.",
 		request: {
 			params,
 			body: {
@@ -353,7 +356,7 @@ sandboxPolicyRoutes.openapi(
 		if (input.confirmation !== project.id) {
 			throw new HTTPException(400, {
 				message:
-					"Confirm the exact project ID before changing its approved sandbox TTL",
+					"Confirm the exact project ID before changing its approved sandbox execution limits",
 			});
 		}
 		const policy = await db.transaction(async (tx) => {
@@ -375,20 +378,24 @@ sandboxPolicyRoutes.openapi(
 			if (existing.disabledAt || !current) {
 				throw new HTTPException(409, {
 					message:
-						"An approved TTL applies only to an active native Boat recipe with valid bounds; activate one first",
+						"Approved execution limits apply only to an active native Boat recipe with valid bounds; activate one first",
 				});
 			}
-			if (current.ttlSeconds === input.ttlSeconds) {
+			const executionLimits: NativeBoatPolicyLimits = {
+				machineType: input.machineType ?? current.machineType,
+				ttlSeconds: input.ttlSeconds ?? current.ttlSeconds,
+			};
+			if (
+				current.machineType === executionLimits.machineType &&
+				current.ttlSeconds === executionLimits.ttlSeconds
+			) {
 				return existing;
 			}
 			const [result] = await tx
 				.update(tables.sandboxProjectPolicy)
 				.set({
 					provenance: preserveResourceOwnerGrantProvenance(
-						{
-							...existing.provenance,
-							executionLimits: { ...current, ttlSeconds: input.ttlSeconds },
-						},
+						{ ...existing.provenance, executionLimits },
 						existing.provenance,
 					),
 					revision: existing.revision + 1,

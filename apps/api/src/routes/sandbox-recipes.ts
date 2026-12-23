@@ -13,6 +13,7 @@ import {
 	NATIVE_SETUP_DIAGNOSTIC_PHASES,
 	NATIVE_SETUP_DIAGNOSTIC_V1,
 	BOAT_RECIPE_MAINTENANCE_ACTIONS,
+	NATIVE_BOAT_POLICY_MACHINE_TYPES,
 	NATIVE_BOAT_POLICY_MAX_TTL_SECONDS,
 } from "@meetploy/shared";
 
@@ -125,7 +126,7 @@ const resultSchema = z.object({
 			revision: z.number(),
 			executionLimits: z
 				.object({
-					machineType: z.literal("small"),
+					machineType: z.enum(NATIVE_BOAT_POLICY_MACHINE_TYPES),
 					ttlSeconds: z
 						.number()
 						.int()

@@ -98,7 +98,7 @@ Boat's create API (`@boatdev/sdk` 1.5.0 `CreateSandboxRequest`: `type`, `ttlSeco
 Commands run as a sudo-capable user. `BoatRuntime` therefore ignores the Docker-only `harden`/network fields and **refuses** every supervisor capability profile, accepting only `isolated`. Native Boat policies additionally pin:
 
 - the completed recipe snapshot;
-- machine type `small`;
+- the project's approved machine type: `small` (2 vCPU, 4 GB) unless an organization owner/admin sets `default` (4 vCPU, 8 GB) with `ploy api project sandbox-policy set-machine-type` ([details](boat-native-recipes.md#approved-machine-type-per-project)); a launch cannot name another type;
 - the project's approved TTL: 600 s unless an organization owner/admin sets another value from 1 to 3600 s with `ploy api project sandbox-policy set-ttl` ([details](boat-native-recipes.md#approved-ttl-per-project)); a launch can only shorten it;
 - `noEnv`;
 - no OCI image.

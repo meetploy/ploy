@@ -45,6 +45,44 @@ export function isNativeBoatPolicyTtl(value: unknown): value is number {
 	);
 }
 
+/**
+ * Boat machine types a project's native policy may approve: `small` (2 vCPU,
+ * 4 GB) and `default` (4 vCPU, 8 GB). Larger Boat types stay out until a
+ * project needs one, because they also need a bigger provider plan.
+ */
+export const NATIVE_BOAT_POLICY_MACHINE_TYPES = ["small", "default"] as const;
+
+export type NativeBoatPolicyMachineType =
+	(typeof NATIVE_BOAT_POLICY_MACHINE_TYPES)[number];
+
+export function isNativeBoatPolicyMachineType(
+	value: unknown,
+): value is NativeBoatPolicyMachineType {
+	return (
+		typeof value === "string" &&
+		(NATIVE_BOAT_POLICY_MACHINE_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export interface NativeBoatPolicyLimits {
+	machineType: NativeBoatPolicyMachineType;
+	ttlSeconds: number;
+}
+
+/** Stored `provenance.executionLimits` when both bounds are valid, else null. */
+export function nativeBoatPolicyLimits(
+	value: unknown,
+): NativeBoatPolicyLimits | null {
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		return null;
+	}
+	const { machineType, ttlSeconds } = value as Record<string, unknown>;
+	return isNativeBoatPolicyMachineType(machineType) &&
+		isNativeBoatPolicyTtl(ttlSeconds)
+		? { machineType, ttlSeconds }
+		: null;
+}
+
 /** Pids cgroup limit for hardened Docker sandboxes without explicit resources. */
 export const HARDENED_SANDBOX_PIDS_LIMIT = 512;
 

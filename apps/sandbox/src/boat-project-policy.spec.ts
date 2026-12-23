@@ -345,6 +345,177 @@ describe("approved native execution budget", () => {
 	});
 });
 
+function approvedPolicy(executionLimits: Record<string, unknown>) {
+	const { policy } = fixture();
+	return {
+		...policy,
+		provenance: { ...policy.provenance, executionLimits },
+	} as typeof tables.sandboxProjectPolicy.$inferSelect;
+}
+
+describe("approved native machine type", () => {
+	const policy = approvedPolicy({ machineType: "default", ttlSeconds: 1800 });
+
+	test.each([undefined, {}, { machineType: "default" }])(
+		"every launch %j runs on the approved type and records it in the policy key",
+		async (launch) => {
+			expect(
+				await resolveNativeProjectLaunch(scope, launch, null, "boat", policy),
+			).toMatchObject({
+				machineType: "default",
+				ttlSeconds: 600,
+				launchPolicyKey: "db:project-fixture:7:boat:default:1800",
+			});
+		},
+	);
+	test("1800 s on the approved bigger type is honoured when requested", async () => {
+		expect(
+			await resolveNativeProjectLaunch(
+				scope,
+				{ ttlSeconds: 1800 },
+				null,
+				"boat",
+				policy,
+			),
+		).toMatchObject({ machineType: "default", ttlSeconds: 1800 });
+	});
+	test.each(["small", "large", "xlarge", ""])(
+		"a launch cannot ask for %j instead of the approved type",
+		async (machineType) => {
+			await expect(
+				resolveNativeProjectLaunch(
+					scope,
+					{ machineType },
+					null,
+					"boat",
+					policy,
+				),
+			).rejects.toThrow("execution limits");
+		},
+	);
+	test.each(["large", "xlarge", "", null])(
+		"a stored type outside the allow-list fails closed: %j",
+		async (machineType) => {
+			await expect(
+				resolveNativeProjectLaunch(
+					scope,
+					undefined,
+					null,
+					"boat",
+					approvedPolicy({ machineType, ttlSeconds: 600 }),
+				),
+			).rejects.toThrow("execution limits are missing or invalid");
+		},
+	);
+	test("a machine-type change is its own policy generation even without a revision bump", async () => {
+		const existing = {
+			status: "running",
+			containerId: "bx_previous",
+			image: "boat-template:snapshot-fixture",
+			launchPolicyKey: "db:project-fixture:7:boat:small:1800",
+		} as SandboxRecord;
+		await expect(
+			resolveNativeProjectLaunch(scope, undefined, existing, "boat", policy),
+		).rejects.toThrow("generation");
+	});
+	test.each(["create", "resume"] as const)(
+		"%s sends the approved type explicitly, whatever the global default or snapshot type",
+		async (operation) => {
+			const selected = await resolveNativeProjectLaunch(
+				scope,
+				{ ttlSeconds: 1800 },
+				null,
+				"boat",
+				policy,
+			);
+			const archived = {
+				sandbox: { state: "archived", snapshotAvailable: true },
+			};
+			const get = vi.fn().mockResolvedValue({ sandbox: { state: "ready" } });
+			if (operation === "resume") {
+				get.mockResolvedValueOnce(archived).mockResolvedValueOnce(archived);
+			}
+			const api = {
+				getNamedSnapshot: vi.fn().mockResolvedValue({
+					snapshot: { status: "ready", snapshotId: "snapshot-fixture" },
+				}),
+				create: vi.fn().mockResolvedValue({
+					sandbox: { id: "bx_fixture", type: "default" },
+				}),
+				resume: vi.fn().mockResolvedValue({}),
+				get,
+				update: vi.fn().mockResolvedValue({}),
+			};
+			const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+			const runtime = new BoatRuntime({
+				api: api as unknown as BoatApi,
+				machineType: "small",
+				logger,
+			});
+			await runtime.launch({
+				...selected,
+				reserveCreation: async () => "fixture-persisted-create-key",
+				onAllocated: async () => undefined,
+				id: "sandbox-fixture",
+				projectId: scope.projectId,
+				image: selected.image!,
+				volumeName: "",
+				env: {},
+				...(operation === "resume" ? { previousHandle: "bx_previous" } : {}),
+			});
+			const bounds = expect.objectContaining({
+				type: "default",
+				ttlSeconds: 1800,
+				noEnv: true,
+			});
+			if (operation === "create") {
+				expect(api.create).toHaveBeenCalledWith(
+					expect.objectContaining({ createSandboxRequest: bounds }),
+				);
+				expect(api.resume).not.toHaveBeenCalled();
+				expect(logger.info).toHaveBeenCalledWith(
+					"Boat sandbox launched",
+					expect.objectContaining({ machineType: "default" }),
+				);
+			} else {
+				expect(api.resume).toHaveBeenCalledExactlyOnceWith({
+					sandboxId: "bx_previous",
+					resumeRequest: bounds,
+				});
+				expect(api.create).not.toHaveBeenCalled();
+			}
+		},
+	);
+});
+
+test("the launch log records the size Boat allocated, not the requested one", async () => {
+	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+	const runtime = new BoatRuntime({
+		api: {
+			create: vi
+				.fn()
+				.mockResolvedValue({ sandbox: { id: "bx_fixture", type: "large" } }),
+			get: vi.fn().mockResolvedValue({ sandbox: { state: "ready" } }),
+			update: vi.fn().mockResolvedValue({}),
+		} as unknown as BoatApi,
+		machineType: "small",
+		logger,
+	});
+	await runtime.launch({
+		reserveCreation: async () => "fixture-persisted-create-key",
+		onAllocated: async () => undefined,
+		id: "sandbox-fixture",
+		projectId: scope.projectId,
+		image: "",
+		volumeName: "",
+		env: {},
+	});
+	expect(logger.info).toHaveBeenCalledWith(
+		"Boat sandbox launched",
+		expect.objectContaining({ machineType: "large" }),
+	);
+});
+
 test("explicit resolver bounds defeat a longer global runtime default", async () => {
 	const selected = await resolveNativeProjectLaunch(
 		scope,

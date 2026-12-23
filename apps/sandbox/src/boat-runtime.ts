@@ -728,6 +728,9 @@ export class BoatRuntime implements SandboxRuntime {
 			sandboxId,
 			id: spec.id,
 			template: spec.template ?? this.template,
+			// The size Boat actually allocated (and bills), not just the request.
+			machineType:
+				created.sandbox.type ?? request.createSandboxRequest.type ?? null,
 		});
 		return sandboxId;
 	}

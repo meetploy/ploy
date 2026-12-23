@@ -37,7 +37,7 @@ A lost create response is retried with the same persisted Boat `Idempotency-Key`
 
 Artifact limits are 2 MiB each, 4 artifacts / 4 MiB total. Source setup is at most 32 KiB. Content is confidential application code, **not a mechanism for uploading environment variables, registry credentials, provider keys, or user logins**. The wrapper verifies SHA-256 of each uploaded file before invoking the approved script. The approved script receives `PLOY_RECIPE_ARTIFACT_DIR=/home/user/.ploy-recipe-artifacts`; it must install and verify its software, then return a nonzero exit status on any failed check. Artifact staging is removed after successful setup.
 
-Each operation creates only a `small` stock machine with `noEnv`, snapshots enabled, and a 600-second TTL. Fresh activation records `executionLimits: {machineType: "small", ttlSeconds: 600}` in policy provenance and returns those bounds explicitly in its DTO. The approved TTL is a per-project setting (see [Approved TTL per project](#approved-ttl-per-project)); reactivating another recipe keeps a valid stored value. Every policy-managed create/resume receives explicit machine type and TTL from the resolver, never a global/default 24-hour TTL. Missing or invalid approved bounds fail closed until explicit reactivation. Callers cannot request a larger machine or a longer TTL; a positive integer caller TTL may only shorten the approved bound. Limit changes participate in activation idempotency, policy revision, and the sandbox policy-generation key, so an old unbounded handle cannot be silently reused. If a native resume cannot fit the approved machine size, it fails while preserving the existing disk and handle; it never retries without an explicit type or silently resumes a larger machine. Legacy unconfigured launches and Docker/global defaults are unchanged. The complete provisioning operation has a 10-minute deadline. These are machine-time bounds, not a guaranteed total dollar cap: named snapshot retention is billed separately and does not expire. The installed SDK does not report a stock image digest, CPU architecture, or Ubuntu release identity. An approved setup/proof script must discover and record architecture, OS release, and observed software versions rather than assume them.
+Each operation creates only a `small` stock machine with `noEnv`, snapshots enabled, and a 600-second TTL. Fresh activation records `executionLimits: {machineType: "small", ttlSeconds: 600}` in policy provenance and returns those bounds explicitly in its DTO. The approved TTL and machine type are per-project settings (see [Approved TTL per project](#approved-ttl-per-project) and [Approved machine type per project](#approved-machine-type-per-project)); reactivating another recipe keeps valid stored values. The builder machine itself is always `small`. Every policy-managed create/resume receives explicit machine type and TTL from the resolver, never a global/default 24-hour TTL. Missing or invalid approved bounds fail closed until explicit reactivation. Callers cannot request a larger machine or a longer TTL; a positive integer caller TTL may only shorten the approved bound. Limit changes participate in activation idempotency, policy revision, and the sandbox policy-generation key, so an old unbounded handle cannot be silently reused. If a native resume cannot fit the approved machine size, it fails while preserving the existing disk and handle; it never retries without an explicit type or silently resumes a larger machine. Legacy unconfigured launches and Docker/global defaults are unchanged. The complete provisioning operation has a 10-minute deadline. These are machine-time bounds, not a guaranteed total dollar cap: named snapshot retention is billed separately and does not expire. The installed SDK does not report a stock image digest, CPU architecture, or Ubuntu release identity. An approved setup/proof script must discover and record architecture, OS release, and observed software versions rather than assume them.
 
 ## Approved TTL per project
 
@@ -50,7 +50,31 @@ ploy api project sandbox-policy set-ttl PROJECT_ID \
 
 This calls `PUT /projects/{projectId}/sandbox-policy/execution-limits` with `{ttlSeconds, confirmation}`. The API, which uses the same owner/admin check as the rest of `sandbox-policy`, accepts integers from 1 to 3600 and refuses missing, Docker, disabled or invalid-bound policies. `ploy api project sandbox-policy get` returns the current `executionLimits`. The upper bound is 3600 s because private protected-file profiles also expire within one hour (`PrivateProfileService`), so an approved machine never outlives the longest credential profile a task can hold.
 
-The approved value is a ceiling, not a minimum: an unspecified launch receives it, and a caller can only request a shorter positive TTL. A request above it is refused. A change increments the policy revision and is part of the sandbox policy-generation key, so a running sandbox from the previous generation is refused on reuse instead of being extended. Change it between tasks and use new sandbox ids. Recipe reactivation keeps a valid stored TTL and resets missing or invalid bounds to 600 s. Docker policy selection clears native provenance, including this value.
+The approved value is a ceiling, not a minimum: a launch without `ttlSeconds` gets 600 s or the approved value, whichever is shorter, and a caller can request any positive TTL up to the approved one. A request above it is refused. A change increments the policy revision and is part of the sandbox policy-generation key, so a running sandbox from the previous generation is refused on reuse instead of being extended. Change it between tasks and use new sandbox ids. Recipe reactivation keeps a valid stored TTL and resets missing or invalid bounds to 600 s. Docker policy selection clears native provenance, including this value.
+
+## Approved machine type per project
+
+The approved machine type defaults to `small`. Existing policies keep `small`; nothing is migrated. An organization owner/admin can change it for one project's active native policy:
+
+```sh
+ploy api project sandbox-policy set-machine-type PROJECT_ID \
+  --machine-type default --confirm PROJECT_ID --json
+```
+
+Only these Boat types can be approved (`NATIVE_BOAT_POLICY_MACHINE_TYPES`). Sizes and prices are from https://docs.boat.dev/machines, checked on 2026-12-23:
+
+| Type                      | vCPU | RAM  | Disk  | Boat price per hour |
+| ------------------------- | ---- | ---- | ----- | ------------------- |
+| `small` (the default)     | 2    | 4 GB | 51 GB | $0.018              |
+| `default` (Boat's medium) | 4    | 8 GB | 51 GB | $0.036              |
+
+The name is confusing: `default` is Boat's name for its 4 vCPU size, not Ploy's default. Boat also has `large` and `xlarge`. They are refused here because no project needs them and they require a bigger Boat plan.
+
+The setting uses the same route as the TTL, `PUT /projects/{projectId}/sandbox-policy/execution-limits`, with `{machineType, confirmation}`. Send `ttlSeconds` in the same request to change both in one policy revision. Access rules, refusals, revision and reactivation work as for the TTL: a change starts a new policy generation, so make it between tasks.
+
+Unlike the TTL, the machine type is not a ceiling. Every policy-managed create and resume sends exactly the approved type to Boat, and a launch that names any other type, bigger or smaller, is refused. Worker launch options cannot carry a machine type at all. The `launch_policy_key` of each sandbox row (`db:<project>:<revision>:boat:<type>:<ttl>`) therefore records the type the sandbox runs on, and the `Boat sandbox launched` log line records the type Boat reports for the new machine. Ploy does not meter or bill sandbox machine time; Boat charges the wallet by the type of the actual machine.
+
+A snapshot built on `small` starts on `default` without a rebuild. Boat's create API takes `type` together with `from` and only uses the snapshot's own type when `type` is omitted, which Ploy never does (https://docs.boat.dev/api/reference/sandboxes/create-sandbox.md). A move to a bigger size always works; a move to a smaller one fails with `type_too_small` when the data does not fit (https://docs.boat.dev/machines/change-size).
 
 ## Failure receipts and cleanup
 

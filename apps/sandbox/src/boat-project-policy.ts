@@ -1,7 +1,7 @@
 import { db } from "@meetploy/db";
 import {
-	isNativeBoatPolicyTtl,
 	NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS,
+	nativeBoatPolicyLimits,
 } from "@meetploy/shared";
 
 import { boatRecipeProvenance } from "./boat-recipe.js";
@@ -55,22 +55,17 @@ export async function resolveNativeProjectLaunch(
 			"Boat task-supervisor isolation requires actual remote verification and is not enabled",
 		);
 	}
-	const approved = stored.provenance?.executionLimits;
-	const executionLimits =
-		approved && typeof approved === "object" && !Array.isArray(approved)
-			? (approved as Record<string, unknown>)
-			: {};
-	if (
-		executionLimits.machineType !== "small" ||
-		!isNativeBoatPolicyTtl(executionLimits.ttlSeconds)
-	) {
-		deny(
+	const approved = nativeBoatPolicyLimits(stored.provenance?.executionLimits);
+	if (!approved) {
+		return deny(
 			"Native sandbox policy execution limits are missing or invalid; explicitly reactivate its approved bounded recipe",
 		);
 	}
-	const approvedTtlSeconds = executionLimits.ttlSeconds as number;
+	const { machineType, ttlSeconds: approvedTtlSeconds } = approved;
+	// Exactly the approved type, not "at most": the policy key below is the
+	// durable record of the size a sandbox runs (and is billed) on.
 	if (
-		(launch?.machineType !== undefined && launch.machineType !== "small") ||
+		(launch?.machineType !== undefined && launch.machineType !== machineType) ||
 		(launch?.ttlSeconds !== undefined &&
 			(!Number.isInteger(launch.ttlSeconds) ||
 				launch.ttlSeconds < 1 ||
@@ -123,7 +118,7 @@ export async function resolveNativeProjectLaunch(
 	) {
 		deny("Requested sandbox options conflict with the approved native recipe");
 	}
-	const launchPolicyKey = `db:${scope.projectId}:${stored.revision}:boat:small:${approvedTtlSeconds}`;
+	const launchPolicyKey = `db:${scope.projectId}:${stored.revision}:boat:${machineType}:${approvedTtlSeconds}`;
 	if (
 		existing &&
 		existing.status !== "destroyed" &&
@@ -140,7 +135,7 @@ export async function resolveNativeProjectLaunch(
 		template: stored.templateName!,
 		templateSnapshotId: stored.templateSnapshotId!,
 		capabilityProfile: "isolated",
-		machineType: "small",
+		machineType,
 		ttlSeconds: nativeLaunchTtlSeconds(launch?.ttlSeconds, approvedTtlSeconds),
 		launchPolicyKey,
 	};

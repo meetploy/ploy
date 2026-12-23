@@ -6,7 +6,7 @@ import { HTTPException } from "hono/http-exception";
 
 import { db, ProjectStatus, shortid, sql, tables } from "@meetploy/db";
 import { preserveResourceOwnerGrantProvenance } from "@meetploy/sandbox-core/resource-owner";
-import { isNativeBoatPolicyTtl } from "@meetploy/shared";
+import { nativeBoatPolicyLimits } from "@meetploy/shared";
 
 import { createBoatRecipeMaintenanceRoutes } from "./boat-recipe-maintenance-routes.js";
 import {
@@ -478,23 +478,14 @@ async function activateNativeRecipe(row: Operation, api: BoatApi) {
 				message: "Sandbox policy organization ownership changed",
 			});
 		}
-		const existingLimits = existing?.provenance?.executionLimits as
-			| Record<string, unknown>
-			| undefined;
-		// The approved TTL is a per-project owner/admin decision, not part of the
-		// recipe: reactivating new software keeps a valid stored value and only
-		// missing/invalid bounds fall back to the default.
-		const executionLimits = {
-			machineType: provenance.executionLimits.machineType,
-			ttlSeconds:
-				existing?.provider === "boat" &&
-				existing.sourceKind === "boat-setup" &&
-				existingLimits?.machineType ===
-					provenance.executionLimits.machineType &&
-				isNativeBoatPolicyTtl(existingLimits.ttlSeconds)
-					? existingLimits.ttlSeconds
-					: provenance.executionLimits.ttlSeconds,
-		};
+		const existingLimits =
+			existing?.provider === "boat" && existing.sourceKind === "boat-setup"
+				? nativeBoatPolicyLimits(existing.provenance?.executionLimits)
+				: null;
+		// The approved machine type and TTL are per-project owner/admin decisions,
+		// not part of the recipe: reactivating new software keeps valid stored
+		// bounds and only missing/invalid ones fall back to the defaults.
+		const executionLimits = existingLimits ?? provenance.executionLimits;
 		if (
 			existing &&
 			!existing.disabledAt &&
@@ -506,8 +497,7 @@ async function activateNativeRecipe(row: Operation, api: BoatApi) {
 			existing.templateSnapshotId === provenance.templateSnapshotId &&
 			existing.provenance?.recipeHash === provenance.recipeHash &&
 			existing.provenance?.operationId === row.id &&
-			existingLimits?.machineType === executionLimits.machineType &&
-			existingLimits?.ttlSeconds === executionLimits.ttlSeconds
+			existingLimits
 		) {
 			return existing;
 		}

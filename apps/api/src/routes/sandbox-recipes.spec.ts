@@ -171,7 +171,7 @@ describe("authenticated project native recipe API", () => {
 });
 
 describe("recipe activation echoes the project's approved Boat TTL", () => {
-	const policy = (ttlSeconds: number) => ({
+	const policy = (ttlSeconds: number, machineType = "small") => ({
 		provider: "boat",
 		sourceKind: "boat-setup",
 		image: null,
@@ -179,7 +179,7 @@ describe("recipe activation echoes the project's approved Boat TTL", () => {
 		templateSnapshotId: "snapshot-fixture",
 		capabilityProfile: "isolated",
 		revision: 3,
-		executionLimits: { machineType: "small", ttlSeconds },
+		executionLimits: { machineType, ttlSeconds },
 		verifiedImageIsolation: false,
 	});
 	function activate() {
@@ -217,6 +217,25 @@ describe("recipe activation echoes the project's approved Boat TTL", () => {
 			);
 		},
 	);
+	test.each([
+		["default", 200],
+		["large", 503],
+	])("machine type %s answers %i", async (machineType, status) => {
+		mocks.fetch.mockResolvedValue(
+			Response.json({
+				operation: { ...operation, phase: "active" },
+				policy: policy(1800, machineType),
+			}),
+		);
+		const response = await activate();
+		expect(response.status).toBe(status);
+		if (status === 200) {
+			expect((await response.json()).policy.executionLimits).toEqual({
+				machineType,
+				ttlSeconds: 1800,
+			});
+		}
+	});
 	test("a stored TTL above the shared maximum is still rejected", async () => {
 		mocks.fetch.mockResolvedValue(
 			Response.json({

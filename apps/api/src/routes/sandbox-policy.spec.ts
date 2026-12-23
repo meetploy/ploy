@@ -382,7 +382,7 @@ function nativePolicy(
 		provenance: { operationId: "operation", executionLimits },
 	};
 }
-async function setTtl(body: unknown) {
+async function setLimits(body: unknown) {
 	return await app.request(
 		"/projects/project/sandbox-policy/execution-limits",
 		{
@@ -392,6 +392,7 @@ async function setTtl(body: unknown) {
 		},
 	);
 }
+const setTtl = setLimits;
 const ttlInput = { ttlSeconds: 1800, confirmation: "project" };
 
 function approvedTtlTests() {
@@ -491,3 +492,99 @@ function approvedTtlTests() {
 }
 
 describe("per-project approved native Boat TTL", approvedTtlTests);
+
+const typeInput = { machineType: "default", confirmation: "project" };
+function approvedMachineTypeTests() {
+	test.each(["owner", "admin"])(
+		"%s can approve the bigger type; TTL and other provenance are kept and the generation advances",
+		async (role) => {
+			state.membership.mockResolvedValue({
+				role,
+				organization: { status: "active" },
+			});
+			state.row = nativePolicy({ machineType: "small", ttlSeconds: 1800 });
+			const response = await setLimits(typeInput);
+			expect(response.status).toBe(200);
+			expect((await response.json()).policy).toMatchObject({
+				executionLimits: { machineType: "default", ttlSeconds: 1800 },
+				revision: 8,
+			});
+			expect(state.row.provenance).toEqual({
+				operationId: "operation",
+				executionLimits: { machineType: "default", ttlSeconds: 1800 },
+			});
+		},
+	);
+	test("TTL and machine type can change in one generation", async () => {
+		state.row = nativePolicy();
+		const response = await setLimits({ ...ttlInput, ...typeInput });
+		expect((await response.json()).policy).toMatchObject({
+			executionLimits: { machineType: "default", ttlSeconds: 1800 },
+			revision: 8,
+		});
+	});
+	test("changing only the TTL keeps an approved bigger type", async () => {
+		state.row = nativePolicy({ machineType: "default", ttlSeconds: 600 });
+		expect((await setLimits(ttlInput)).status).toBe(200);
+		expect(state.row.provenance?.executionLimits).toEqual({
+			machineType: "default",
+			ttlSeconds: 1800,
+		});
+	});
+	test("the type can be lowered back to small", async () => {
+		state.row = nativePolicy({ machineType: "default", ttlSeconds: 600 });
+		expect(
+			(await setLimits({ ...typeInput, machineType: "small" })).status,
+		).toBe(200);
+		expect(state.row.provenance?.executionLimits).toEqual({
+			machineType: "small",
+			ttlSeconds: 600,
+		});
+	});
+	test("an unchanged type is idempotent", async () => {
+		state.row = nativePolicy({ machineType: "default", ttlSeconds: 600 });
+		expect((await setLimits(typeInput)).status).toBe(200);
+		expect(state.update).not.toHaveBeenCalled();
+		expect(state.row.revision).toBe(7);
+	});
+	test.each([
+		{ ...typeInput, machineType: "large" },
+		{ ...typeInput, machineType: "xlarge" },
+		{ ...typeInput, machineType: "" },
+		{ ...typeInput, machineType: null },
+		{ ...typeInput, confirmation: "other" },
+		{ ...typeInput, ttlSeconds: 3601 },
+	])("rejects an unapprovable or unconfirmed type %j", async (body) => {
+		state.row = nativePolicy();
+		expect((await setLimits(body)).status).toBe(400);
+		expect(state.update).not.toHaveBeenCalled();
+	});
+	test.each(["developer", "viewer"])(
+		"role %s cannot approve a bigger type",
+		async (role) => {
+			state.membership.mockResolvedValue({
+				role,
+				organization: { status: "active" },
+			});
+			state.row = nativePolicy();
+			expect((await setLimits(typeInput)).status).toBe(403);
+			expect(state.update).not.toHaveBeenCalled();
+		},
+	);
+	test.each([
+		["no policy", null],
+		["a Docker policy", baseline()],
+		["a disabled native policy", { ...nativePolicy(), disabledAt: new Date() }],
+		["invalid stored bounds", nativePolicy({ machineType: "large" })],
+		["another organization", { ...nativePolicy(), organizationId: "old-org" }],
+	])("refuses %s", async (_label, row) => {
+		state.row = row;
+		expect([404, 409]).toContain((await setLimits(typeInput)).status);
+		expect(state.update).not.toHaveBeenCalled();
+	});
+}
+
+describe(
+	"per-project approved native Boat machine type",
+	approvedMachineTypeTests,
+);

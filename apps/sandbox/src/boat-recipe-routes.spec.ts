@@ -447,6 +447,8 @@ function nativeActivationBudgetTests() {
 		{ machineType: "small", ttlSeconds: 3601 },
 		{ machineType: "small", ttlSeconds: 86400 },
 		{ machineType: "small", ttlSeconds: "1800" },
+		{ machineType: "large", ttlSeconds: 1800 },
+		{ machineType: "default", ttlSeconds: 3601 },
 	])(
 		"explicit activation rebinds missing or invalid limits to the 600s default and increments generation %j",
 		async (limits) => {
@@ -487,6 +489,34 @@ function nativeActivationBudgetTests() {
 			});
 		},
 	);
+	test("reactivating another recipe keeps the project's approved machine type and TTL", async () => {
+		const { response, writes } = await activateBudgetFixture(
+			{ machineType: "default", ttlSeconds: 1800 },
+			{ operationId: "previous-operation" },
+		);
+		expect(response.status).toBe(200);
+		expect(writes).toHaveLength(1);
+		expect(writes[0]).toMatchObject({
+			revision: 8,
+			provenance: {
+				operationId: "operation-fixture",
+				executionLimits: { machineType: "default", ttlSeconds: 1800 },
+			},
+		});
+		expect(await response.json()).toMatchObject({
+			policy: {
+				executionLimits: { machineType: "default", ttlSeconds: 1800 },
+			},
+		});
+	});
+	test("repeated activation with a bigger approved machine type stays idempotent", async () => {
+		const { response, writes } = await activateBudgetFixture({
+			machineType: "default",
+			ttlSeconds: 600,
+		});
+		expect(response.status).toBe(200);
+		expect(writes).toHaveLength(0);
+	});
 	test("repeated activation with a raised approved TTL stays idempotent", async () => {
 		const { response, writes } = await activateBudgetFixture({
 			machineType: "small",

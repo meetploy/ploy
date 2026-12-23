@@ -166,6 +166,36 @@ function policyCliTests() {
 		).rejects.toThrow("exact project");
 		expect(mocks.put).not.toHaveBeenCalled();
 	});
+	test("set-machine-type sends the confirmed approved type for exactly the requested project", async () => {
+		await run([
+			"set-machine-type",
+			"project",
+			"--machine-type",
+			"default",
+			"--confirm",
+			"project",
+		]);
+		expect(mocks.put).toHaveBeenCalledExactlyOnceWith(
+			"/projects/{projectId}/sandbox-policy/execution-limits",
+			{
+				params: { path: { projectId: "project" } },
+				body: { machineType: "default", confirmation: "project" },
+			},
+		);
+	});
+	test.each([
+		["--machine-type", "large", "--confirm", "project"],
+		["--machine-type", "xlarge", "--confirm", "project"],
+		["--machine-type", "", "--confirm", "project"],
+		["--confirm", "project"],
+		["--machine-type", "default"],
+		["--machine-type", "default", "--confirm", "other"],
+	])("set-machine-type rejects %j %j %j %j before HTTP", async (...args) => {
+		await expect(
+			run(["set-machine-type", "project", ...args]),
+		).rejects.toThrow();
+		expect(mocks.put).not.toHaveBeenCalled();
+	});
 	test("mutation errors are not automatically replayed or dumped", async () => {
 		mocks.put.mockResolvedValue({
 			error: { message: "reflected-sensitive-value" },
