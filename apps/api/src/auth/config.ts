@@ -4,7 +4,7 @@ import "dotenv/config";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getOAuthState } from "better-auth/api";
 import { Redis } from "ioredis";
 
 import {
@@ -13,7 +13,10 @@ import {
 } from "@/auth/signup-guard.js";
 import { authSecret } from "@/lib/secrets.js";
 import { hasAdminFullAccess } from "@/middleware/admin.js";
-import { endSessionsAfterPasswordReset } from "@/services/password-reset.js";
+import {
+	endSessionsAfterPasswordReset,
+	isSessionActive,
+} from "@/services/password-reset.js";
 import { ensureDefaultOrganization } from "@/utils/default-organization.js";
 import { sendPasswordReset, sendVerificationEmail } from "@/utils/email.js";
 import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
@@ -623,6 +626,7 @@ const authConfig = {
 		}) => {
 			await sendPasswordReset({ email: user.email, token });
 		},
+		revokeSessionsOnPasswordReset: true,
 		onPasswordReset: async ({ user }: { user: { id: string } }) => {
 			await endSessionsAfterPasswordReset(user.id);
 		},
@@ -647,6 +651,26 @@ export const apiAuth = betterAuth({
 		},
 	}),
 	databaseHooks: {
+		account: {
+			create: {
+				// A provider stays linked only while the session that started the
+				// link is active.
+				after: async (account, ctx) => {
+					if (ctx?.path !== "/callback/:id" || !(await getOAuthState())?.link) {
+						return;
+					}
+					const token = await ctx.getSignedCookie(
+						ctx.context.authCookies.sessionToken.name,
+						ctx.context.secret,
+					);
+					if (!token || !(await isSessionActive(token, account.userId))) {
+						await db
+							.delete(tables.account)
+							.where(eq(tables.account.id, account.id));
+					}
+				},
+			},
+		},
 		user: {
 			create: {
 				before: async (user) => ({
@@ -750,6 +774,30 @@ export const apiAuth = betterAuth({
 			// If we have a new session with a user
 			if (newSession?.user) {
 				const userId = newSession.user.id;
+
+				// A sign-in stands if its password is current once the session exists.
+				if (ctx.path === "/sign-in/email") {
+					const { password } = ctx.body as { password: string };
+					const credential = await db.query.account.findFirst({
+						where: { userId, providerId: "credential" },
+						columns: { password: true },
+					});
+					if (
+						!credential?.password ||
+						!(await ctx.context.password.verify({
+							hash: credential.password,
+							password,
+						}))
+					) {
+						await ctx.context.internalAdapter.deleteSession(
+							newSession.session.token,
+						);
+						throw new APIError("UNAUTHORIZED", {
+							code: "INVALID_EMAIL_OR_PASSWORD",
+							message: "Invalid email or password",
+						});
+					}
+				}
 
 				// Check for org invitation token first
 				const cookieHeader = ctx.headers?.get("cookie");
