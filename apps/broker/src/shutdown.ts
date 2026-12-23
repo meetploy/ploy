@@ -7,10 +7,10 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
  * below is a part of it, and the process exits when it is used up. The time the
  * process manager waits before it kills the broker (Kubernetes
  * `terminationGracePeriodSeconds`, Compose `stop_grace_period`) must be longer
- * than this, or unfinished workflows are not handed back: use 60 seconds.
+ * than this, or the wait for running work is cut short: use 60 seconds.
  */
 export const SHUTDOWN_BUDGET_MS = 45_000;
-/** Kept back from the budget to hand back unfinished work and flush traces. */
+/** Kept back from the budget to settle unfinished work and flush traces. */
 const FINISH_RESERVE_MS = 5_000;
 /** Longest wait for the trace flush, part of the reserve. */
 const FLUSH_WAIT_MS = 3_000;
@@ -24,7 +24,8 @@ const SILENT_CONNECTION_GRACE_MS = 1_000;
 /**
  * `BROKER_DRAIN_SECONDS`: how long the broker keeps answering calls after
  * SIGTERM. Set it where the next instance starts before this one stops. An
- * invalid value is reported and counts as 0, which closes the listener at once.
+ * invalid value is reported and counts as 0, which closes the listener at once; a
+ * value above the longest drain counts as that.
  */
 export function resolveDrainSeconds(
 	env: Record<string, string | undefined>,
@@ -34,7 +35,14 @@ export function resolveDrainSeconds(
 		return 0;
 	}
 	const seconds = /^\d+$/.test(raw) ? Number(raw) : NaN;
-	if (!(seconds <= MAX_DRAIN_SECONDS)) {
+	if (seconds > MAX_DRAIN_SECONDS) {
+		logger.warn("BROKER_DRAIN_SECONDS is too high, using the maximum", {
+			value: raw,
+			maximum: MAX_DRAIN_SECONDS,
+		});
+		return MAX_DRAIN_SECONDS;
+	}
+	if (Number.isNaN(seconds)) {
 		logger.error("Invalid BROKER_DRAIN_SECONDS, not draining on shutdown", {
 			value: raw,
 			allowed: `whole seconds from 0 to ${String(MAX_DRAIN_SECONDS)}`,
@@ -130,7 +138,7 @@ export interface ShutdownPlan {
 	 * waiting for this one to exit.
 	 */
 	stopWork: (options: { waitForWork: boolean }) => Promise<unknown>;
-	/** Hands claimed work that is still running back for another instance. */
+	/** Settles what happens to workflows that are still running. */
 	releaseWork: () => Promise<void>;
 	/** Closes connections and flushes telemetry, after the last call. */
 	finish: () => Promise<void>;
@@ -140,7 +148,7 @@ export interface ShutdownPlan {
 /**
  * Returns the signal handler. In order: stop claiming work, keep answering calls
  * for the drain, close the listener, wait for running work (and, with a drain,
- * for open calls) until the deadline, hand back what is left, exit with 0. Exits
+ * for open calls) until the deadline, settle what is left, exit with 0. Exits
  * with 1 if the budget runs out or a step fails. Later signals change nothing.
  */
 export function createShutdown(plan: ShutdownPlan): (signal: string) => void {

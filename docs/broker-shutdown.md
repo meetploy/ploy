@@ -4,39 +4,54 @@ The sequence and all its limits are in `apps/broker/src/shutdown.ts`. Every wait
 
 ## Settings
 
-| Setting                          | Value                                                                                                                                                      |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BROKER_DRAIN_SECONDS`           | How long the broker keeps answering calls after the signal. Whole seconds from 0 to 30, default 0. An invalid value is logged as an error and counts as 0. |
-| Kill time of the process manager | Longer than the 45 second budget; use 60 seconds (`terminationGracePeriodSeconds`).                                                                        |
+| Setting                          | Value                                                                                                                                                                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BROKER_DRAIN_SECONDS`           | How long the broker keeps answering calls after the signal. Whole seconds from 0 to 30, default 0. A higher value counts as 30; an invalid one is logged as an error and counts as 0. |
+| Kill time of the process manager | Longer than the 45 second budget; use 60 seconds (`terminationGracePeriodSeconds`).                                                                                                   |
 
-Set `BROKER_DRAIN_SECONDS` only where the next broker starts before the old one stops. It has to be set on both, as it also makes them respect each other's cron runs.
+Set `BROKER_DRAIN_SECONDS` only where the next broker starts before the old one stops. It has to be set on both, as it also makes them respect each other's cron runs and workflows.
+
+- Merge https://github.com/meetploy/ploy/pull/806 before the setting is turned on. Without it, two timers that share an entry id can both fire twice while two brokers run.
+- The hosting order and the code belong together. If the broker is rolled back to a version without `BROKER_DRAIN_SECONDS`, roll the hosting order back as well, so that the old broker stops before the new one starts. An older version ignores the setting and does not respect the runs of another broker.
+- Set the kill time and `BROKER_DRAIN_SECONDS` together. Without the setting, a workflow step that is still running after 30 seconds is handed back and started again, so a longer kill time alone makes that possible.
 
 ## Sequence
 
-| Step                                                                                             | Default (0)              | `BROKER_DRAIN_SECONDS=10` |
-| ------------------------------------------------------------------------------------------------ | ------------------------ | ------------------------- |
-| Stop claiming cron ticks, messages, timers and workflows                                         | 0 s                      | 0 s                       |
-| Close the listener and idle connections                                                          | 0 s                      | 10 s                      |
-| Wait for running workflow steps                                                                  | until 30 s               | until 40 s                |
-| Wait for open calls, cron runs, deliveries and timers                                            | no                       | until 40 s                |
-| Hand workflows that are still running back, close Redis, flush traces (at most 3 s), exit with 0 | as soon as the waits end | as soon as the waits end  |
-| Exit with 1, whatever is still running                                                           | 45 s                     | 45 s                      |
+| Step                                                                                                      | Default (0)              | `BROKER_DRAIN_SECONDS=10` |
+| --------------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------- |
+| Stop claiming cron ticks, messages, timers and workflows                                                  | 0 s                      | 0 s                       |
+| Close the listener and idle connections                                                                   | 0 s                      | 10 s                      |
+| Wait for running workflow steps                                                                           | until 30 s               | until 40 s                |
+| Wait for open calls, cron runs, deliveries and timers                                                     | no                       | until 40 s                |
+| Settle workflows that are still running (see below), close Redis, flush traces (at most 3 s), exit with 0 | as soon as the waits end | as soon as the waits end  |
+| Exit with 1, whatever is still running                                                                    | 45 s                     | 45 s                      |
 
 From the signal on, every answer carries `Connection: close`, so callers with a kept-alive connection open a new one, which reaches the other broker.
 
 ## Work that does not finish
 
-| Work          | What happens to it                                                                                                                                                    |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workflow step | The execution and the step return to pending and the next broker dispatches the step again, about a second later. The first call may still be running in the handler. |
-| Queue message | Retried once it is past its visibility timeout and 15 minutes after it was claimed, or dead-lettered if that was its last attempt.                                    |
-| Timer         | Fires again 60 seconds after it was claimed.                                                                                                                          |
-| Cron run      | Not repeated. It is marked as failed after an hour.                                                                                                                   |
+With `BROKER_DRAIN_SECONDS` set, **a workflow step that still runs when the wait ends is never started a second time.** The broker leaves its execution as it is, and the recovery is slower in return:
+
+- If the step finishes after all, the next broker takes its result. The execution goes on with its next step once the recovery finds it: at least 5 minutes after it was dispatched, and at least 5 minutes after the next broker started. The workflow's own time limit (10 minutes by default) keeps running meanwhile.
+- If the step is cut off, it fails at its time limit (2 minutes by default), and the workflow with it.
+
+| Work                                   | What happens to it                                                                                                                 |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Workflow step                          | Not started again, see above.                                                                                                      |
+| Workflow step, without the setting     | The execution and the step return to pending after 30 seconds, and the next broker starts the step again.                          |
+| Workflow whose handler was unavailable | Returns to pending, unless a step is running, and the next broker dispatches it about a second later.                              |
+| Queue message                          | Retried once it is past its visibility timeout and 15 minutes after it was claimed, or dead-lettered if that was its last attempt. |
+| Timer                                  | Fires again 60 seconds after it was claimed.                                                                                       |
+| Cron run                               | Not repeated. It is marked as failed after an hour.                                                                                |
 
 ## Two brokers at once
 
-Claims are made in Postgres, so a tick, message, timer or workflow step is started by one broker only, and the queue and workflow limits of a project hold for both together.
+Claims are made in Postgres, so a tick, a message and a workflow dispatch are taken by one broker only, and the queue and workflow limits of a project hold for both together.
 
-The runs of a cron trigger are tracked in the broker's memory. With `BROKER_DRAIN_SECONDS` set, a broker also reads the runs that another one has recorded as running. Such a run holds its trigger, and a slot of its project, for up to two minutes, counted from the later of its start and the start of the broker that reads it.
+**Workflows.** An invocation may spend a long time outside its steps, and only the broker that dispatched it knows that it still runs. With `BROKER_DRAIN_SECONDS` set, a broker therefore recovers no execution without an active step during its first 5 minutes. Later it leaves those that a newer broker dispatched alone until no call can still be open (10.5 minutes by default).
+
+Each dispatch carries an id in `X-Ploy-Workflow-Dispatch`, which the handler sends back with every step and outcome call. The broker refuses the calls of a dispatch that another one has replaced with 409. A handler that predates the header sends no id, and its calls are accepted as before; only the output of a completed step is safe from them. A dispatch that the broker repeats itself, after a gateway error, keeps its id.
+
+**Cron.** The runs of a cron trigger are tracked in the broker's memory. With `BROKER_DRAIN_SECONDS` set, a broker also reads the runs that another one has recorded as running, and the brokers claim in turns. Such a run holds its trigger, and a slot of its project, for up to two minutes, counted from the later of its start and the start of the broker that reads it.
 
 Metrics are kept per process. While two brokers run, add up counters, but take the maximum of the `ploy_nextjs_cache_*` gauges, which describe the shared Redis, and of the last operation timestamps, which stand still on a broker that is shutting down.

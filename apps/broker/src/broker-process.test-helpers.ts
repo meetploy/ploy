@@ -27,6 +27,8 @@ export interface HandlerCall {
 	id: string;
 	/** Cron binding or timer name, where the call carries one. */
 	name: string;
+	/** What identifies a workflow dispatch. */
+	dispatch: string;
 	startedAt: number;
 	endedAt?: number;
 }
@@ -110,6 +112,7 @@ export async function startServices(deploymentHost: string) {
 				kind: route.kind,
 				id: String(incoming.headers[route.idHeader]),
 				name: String(incoming.headers[route.nameHeader ?? ""] ?? ""),
+				dispatch: String(incoming.headers["x-ploy-workflow-dispatch"] ?? ""),
 				startedAt: Date.now(),
 			};
 			calls.push(call);

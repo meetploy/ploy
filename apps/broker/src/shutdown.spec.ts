@@ -49,7 +49,13 @@ describe("BROKER_DRAIN_SECONDS", () => {
 		expect(error).not.toHaveBeenCalled();
 	});
 
-	test.each(["-1", "31", "2.5", "10s", "NaN", "Infinity"])(
+	test.each(["31", "3600"])("limits %j to 30", (value) => {
+		const warn = vi.spyOn(logger, "warn").mockReturnValue(undefined);
+		expect(resolveDrainSeconds({ BROKER_DRAIN_SECONDS: value })).toBe(30);
+		expect(warn).toHaveBeenCalledOnce();
+	});
+
+	test.each(["-1", "2.5", "10s", "NaN", "Infinity"])(
 		"reports %j and does not drain",
 		(value) => {
 			const error = vi.spyOn(logger, "error").mockReturnValue(undefined);
@@ -358,8 +364,8 @@ describe("broker process", () => {
 		idle.destroy();
 	});
 
-	test("hands back a workflow that takes too long", async () => {
-		const broker = await startBroker(services, { BROKER_DRAIN_SECONDS: "1" });
+	test("hands back a workflow that takes too long by default", async () => {
+		const broker = await startBroker(services);
 		services.respond = async () => await new Promise(() => undefined);
 		await scope.addWorkflows(["shutdown-long"]);
 		await firstCall();
@@ -373,8 +379,8 @@ describe("broker process", () => {
 		const exit = await broker.exited;
 
 		expect(exit).toMatchObject({ code: 0, signal: null });
-		expect(exit.durationMs).toBeGreaterThanOrEqual(31_000);
-		expect(exit.durationMs).toBeLessThan(36_000);
+		expect(exit.durationMs).toBeGreaterThanOrEqual(30_000);
+		expect(exit.durationMs).toBeLessThan(35_000);
 		expect(await status("shutdown-long")).toBe(WorkflowExecutionStatus.PENDING);
 		const step = await db.query.workflowStepExecution.findFirst({
 			where: { workflowExecutionId: "shutdown-long" },

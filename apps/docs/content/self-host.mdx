@@ -319,7 +319,7 @@ Without an explicit URL, the local-development fallback is `http://localhost:808
 
 On `SIGTERM` the broker claims no new cron runs, queue messages, timers, or workflows, waits up to 30 seconds for running workflow steps, and exits after at most 45 seconds. Give it longer than that before it is killed: set `terminationGracePeriodSeconds` to `60` on Kubernetes.
 
-If a new broker starts before the old one stops, as in a rolling update, set `BROKER_DRAIN_SECONDS=10` on the broker. It then keeps answering calls for 10 seconds after `SIGTERM`, while callers move to the new address, and also waits for open calls, cron runs, queue deliveries, and timers. The value is a whole number from `0` to `30`. The default, `0`, closes the listener at once and suits setups where the old broker stops first, such as Docker Compose.
+If a new broker starts before the old one stops, as in a rolling update, set `BROKER_DRAIN_SECONDS=10` on the broker. It then keeps answering calls for 10 seconds after `SIGTERM`, while callers move to the new address, and also waits for open calls, cron runs, queue deliveries, and timers. A workflow step that is still running when the wait ends is not started a second time: the workflow continues after about 5 minutes, or fails if the step was cut off. The value is a whole number from `0` to `30`, and a higher one counts as `30`. The default, `0`, closes the listener at once and suits setups where the old broker stops first, such as Docker Compose.
 
 ## Deployment startup check
 

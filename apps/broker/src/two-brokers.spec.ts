@@ -16,7 +16,9 @@ import {
 	eq,
 	tables,
 	WorkflowExecutionStatus,
+	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
+import { WORKFLOW_DISPATCH_HEADER } from "@meetploy/shared";
 
 import {
 	call,
@@ -28,11 +30,17 @@ import {
 	startServices,
 	wait,
 } from "./broker-process.test-helpers.js";
-import { findOtherBrokersRuns } from "./cron-polling.js";
+import {
+	claimCronRuns,
+	findActiveCronBindings,
+	findOtherBrokersRuns,
+} from "./cron-polling.js";
 import { extractStepOutput, workflowRoutes } from "./routes/workflow.js";
 import {
+	processWorkflowExecution,
 	recoverOrphanedRunningExecutions,
 	recoverStalledWorkflows,
+	releaseWorkflowExecutions,
 	suspendExecution,
 } from "./workflow-polling.js";
 
@@ -192,6 +200,211 @@ describe("two brokers on one database", () => {
 		expect(timer?.status).toBe("fired");
 	});
 
+	test("keep a project's cron limit together", async () => {
+		services.respond = async () => {
+			await wait(1_500);
+			return { success: true };
+		};
+		const limit = { ...DRAIN, WORKER_JOB_CONCURRENCY_CRON_ENTERPRISE: "2" };
+		await Promise.all([
+			startBroker(services, limit),
+			startBroker(services, limit),
+		]);
+		await db.transaction(async (tx) => {
+			// Holds up the recording of runs, but not the reading of them.
+			await tx.execute(sql`lock table cron_execution in exclusive mode`);
+			for (const id of ids("cron", 8)) {
+				await scope.addCron(id, "* * * * * *");
+			}
+			await wait(3_000);
+		});
+		await vi.waitFor(
+			() => expect(callsOf("cron").length).toBeGreaterThanOrEqual(6),
+			{ timeout: 15_000 },
+		);
+
+		expect(maxAtOnce(callsOf("cron"))).toBe(2);
+	});
+
+	test("the old one claims nothing in the poll it was stopped in", async () => {
+		const old = await startBroker(services, DRAIN);
+		await scope.addCron("two-unclaimed", "* * * * * *");
+		await vi.waitFor(() => expect(callsOf("cron")).toHaveLength(1), {
+			timeout: 5_000,
+		});
+		await db.transaction(async (tx) => {
+			// Holds up what a poll does before it claims.
+			await tx.execute(
+				sql`lock table queue_message, cron_execution in access exclusive mode`,
+			);
+			await tx.insert(tables.queueMessage).values({
+				id: "two-unclaimed",
+				queueId: scope.queueId,
+				sourceProjectId: scope.projectId,
+				deploymentHost: scope.deploymentHost,
+				payload: {},
+			});
+			await wait(1_500);
+			services.calls.length = 0;
+			old.kill();
+			await wait(300);
+		});
+		expect((await old.exited).code).toBe(0);
+
+		expect(services.calls).toEqual([]);
+		const message = await db.query.queueMessage.findFirst({
+			where: { id: "two-unclaimed" },
+		});
+		expect(message?.status).toBe("pending");
+	});
+
+	test.each([
+		["with a running step", null],
+		["dispatched again", new Date(1_700_000_000_000)],
+	])("the old one does not hand back a workflow %s", async (_name, again) => {
+		const old = await startBroker(services, DRAIN);
+		services.respond = async ({ id }) => {
+			if (again) {
+				await db
+					.update(tables.workflowExecution)
+					.set({ dispatchedAt: again })
+					.where(eq(tables.workflowExecution.id, id));
+			} else {
+				await call(`${old.url}/workflow/step/start`, {
+					executionId: id,
+					stepName: "one",
+					stepIndex: 0,
+				});
+			}
+			return 503;
+		};
+		await scope.addWorkflows(["two-retry"]);
+		await vi.waitFor(
+			() => expect(callsOf("workflow")[0]?.endedAt).toBeDefined(),
+			{ timeout: 5_000 },
+		);
+		old.kill();
+		await old.exited;
+
+		const row = await db.query.workflowExecution.findFirst({
+			where: { id: "two-retry" },
+		});
+		expect(row?.status).toBe(WorkflowExecutionStatus.RUNNING);
+		expect(callsOf("workflow")).toHaveLength(1);
+	});
+
+	test("a step that outlasts the shutdown is not started again", async () => {
+		const old = await startBroker(services, { BROKER_DRAIN_SECONDS: "1" });
+		services.respond = async () => await new Promise(() => undefined);
+		await scope.addWorkflows(["two-long"]);
+		await vi.waitFor(() => expect(callsOf("workflow")).toHaveLength(1), {
+			timeout: 5_000,
+		});
+		const step = { executionId: "two-long", stepName: "one", stepIndex: 0 };
+		await call(`${old.url}/workflow/step/start`, step);
+		old.kill();
+		const next = await startBroker(services, DRAIN);
+		const exit = await old.exited;
+		await wait(2_000);
+
+		expect(exit).toMatchObject({ code: 0, signal: null });
+		expect(exit.durationMs).toBeGreaterThanOrEqual(31_000);
+		expect(exit.durationMs).toBeLessThan(36_000);
+		expect(callsOf("workflow")).toHaveLength(1);
+		const read = async () =>
+			await db.query.workflowExecution.findFirst({
+				where: { id: "two-long" },
+				with: { stepExecutions: true },
+			});
+		expect(await read()).toMatchObject({
+			status: WorkflowExecutionStatus.RUNNING,
+			stepExecutions: [{ status: WorkflowStepExecutionStatus.RUNNING }],
+		});
+
+		// The step ends after all, and the next broker takes its result.
+		await call(`${next.url}/workflow/step/complete`, { ...step, output: 1 });
+		expect((await read())?.stepExecutions[0].status).toBe(
+			WorkflowStepExecutionStatus.COMPLETED,
+		);
+	}, 60_000);
+
+	test("a workflow busy outside its steps can go on to its next one", async () => {
+		const broker = await startBroker(services, {
+			WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S: "1",
+		});
+		let answer = 0;
+		services.respond = async (entry) => {
+			await wait(3_000);
+			const row = await db.query.workflowExecution.findFirst({
+				where: { id: entry.id },
+			});
+			answer = await fetch(`${broker.url}/workflow/step/start`, {
+				method: "POST",
+				headers: { [WORKFLOW_DISPATCH_HEADER]: entry.dispatch },
+				body: JSON.stringify({
+					executionId: entry.id,
+					stepName: "one",
+					stepIndex: 0,
+				}),
+			}).then(({ status }) => status);
+			expect(row?.status).toBe(WorkflowExecutionStatus.RUNNING);
+			return { success: true };
+		};
+		await scope.addWorkflows(["two-busy-alone"]);
+		await vi.waitFor(() => expect(answer).toBe(200), { timeout: 10_000 });
+
+		expect(callsOf("workflow")).toHaveLength(1);
+	});
+
+	test("a workflow busy outside its steps is not started again", async () => {
+		services.respond = async (entry) => {
+			await wait(5_000);
+			await call(`${brokers[0].url}/workflow/complete`, {
+				executionId: entry.id,
+				output: null,
+			});
+			return { success: true };
+		};
+		const limit = { ...DRAIN, WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S: "1" };
+		const brokers = await Promise.all([
+			startBroker(services, limit),
+			startBroker(services, limit),
+		]);
+		await scope.addWorkflows(["two-busy"]);
+		await vi.waitFor(
+			() => expect(callsOf("workflow")[0]?.endedAt).toBeDefined(),
+			{ timeout: 10_000 },
+		);
+
+		expect(callsOf("workflow")).toHaveLength(1);
+	});
+
+	test("a replaced dispatch is refused on the path that handlers call", async () => {
+		const broker = await startBroker(services);
+		services.respond = async () => await new Promise(() => undefined);
+		await scope.addWorkflows(["two-path"]);
+		await vi.waitFor(() => expect(callsOf("workflow")).toHaveLength(1), {
+			timeout: 5_000,
+		});
+		const { dispatch } = callsOf("workflow")[0];
+		const start = async (sent: string) =>
+			await fetch(
+				`${broker.url}/runtime/${scope.organizationId}/${scope.projectId}/${scope.deploymentId}/workflow/${scope.workflowId}/two/step/start`,
+				{
+					method: "POST",
+					headers: { [WORKFLOW_DISPATCH_HEADER]: sent },
+					body: JSON.stringify({
+						executionId: "two-path",
+						stepName: "one",
+						stepIndex: 0,
+					}),
+				},
+			).then(({ status }) => status);
+
+		expect(await start(String(Number(dispatch) - 1))).toBe(409);
+		expect(await start(dispatch)).toBe(200);
+	});
+
 	test("a workflow handed back is run by the other broker", async () => {
 		const old = await startBroker(services);
 		services.respond = async () => 503;
@@ -226,7 +439,7 @@ describe("runs of another broker", () => {
 	const TICK = 1_700_000_000;
 	const NOW = Date.now();
 	const MINUTE = 60_000;
-	const binding = { id: "two-other-cron", lastTriggeredTick: TICK };
+	const binding = { id: "two-other-cron", projectId: scope.projectId };
 
 	async function addRun(
 		triggeredAgoMs: number,
@@ -242,13 +455,21 @@ describe("runs of another broker", () => {
 		});
 	}
 
-	const remove = async () =>
+	beforeEach(async () => {
+		await scope.create();
+		await scope.addCron(binding.id, "* * * * *");
 		await db
-			.delete(tables.cronExecution)
-			.where(eq(tables.cronExecution.projectCronBindingId, binding.id));
+			.update(tables.projectCronBinding)
+			.set({ lastTriggeredTick: TICK })
+			.where(eq(tables.projectCronBinding.id, binding.id));
+	});
 
-	beforeEach(remove);
-	afterAll(remove);
+	afterEach(async () => await scope.remove());
+
+	const find = async (upMs: number) =>
+		(await findOtherBrokersRuns(NOW, NOW - upMs)).filter(
+			({ projectId }) => projectId === scope.projectId,
+		);
 
 	test.each([
 		["started before this process, which is new", 30, 1, true],
@@ -258,16 +479,110 @@ describe("runs of another broker", () => {
 	])("%s", async (_name, triggeredMinutes, upMinutes, held) => {
 		await addRun(triggeredMinutes * MINUTE);
 
-		expect(
-			await findOtherBrokersRuns([binding], NOW, NOW - upMinutes * MINUTE),
-		).toEqual(held ? [binding] : []);
+		expect(await find(upMinutes * MINUTE)).toMatchObject(held ? [binding] : []);
+	});
+
+	test("are counted when both claim different crons at once", async () => {
+		vi.stubEnv("WORKER_JOB_CONCURRENCY_CRON_ENTERPRISE", "2");
+		const crons = ids("claim", 4);
+		for (const id of crons) {
+			await scope.addCron(id, "* * * * *");
+		}
+		const tickSecond = Math.floor(Date.now() / 1000) + 60;
+		const bindings = await findActiveCronBindings();
+		const due = (some: string[]) =>
+			bindings
+				.filter(({ id }) => some.includes(id))
+				.map((row) => ({
+					binding: row,
+					tick: new Date(tickSecond * 1000),
+					tickSecond,
+				}));
+
+		const claims: ReturnType<typeof claimCronRuns>[] = [];
+		await db.transaction(async (tx) => {
+			await tx.execute(sql`lock table cron_execution in exclusive mode`);
+			claims.push(claimCronRuns(due(crons.slice(0, 2)), true));
+			claims.push(claimCronRuns(due(crons.slice(2)), true));
+			await wait(500);
+		});
+		const claimed = (await Promise.all(claims)).flat();
+		vi.unstubAllEnvs();
+
+		expect(claimed).toHaveLength(2);
 	});
 
 	test("ignores finished runs and runs triggered by hand", async () => {
 		await addRun(1_000, { status: CronExecutionStatus.COMPLETED });
 		await addRun(1_000, { scheduledTime: new Date(TICK * 1000 + 123) });
 
-		expect(await findOtherBrokersRuns([binding], NOW, NOW)).toEqual([]);
+		expect(await find(0)).toEqual([]);
+	});
+});
+
+describe("recovery beside another broker", () => {
+	const MINUTE = 60_000;
+	const ID = "two-recovery";
+
+	beforeEach(async () => {
+		await scope.create();
+		await scope.addWorkflows([ID]);
+	});
+
+	afterEach(async () => await scope.remove());
+
+	test.each([
+		["waits while this one takes over", 6, 4, true, "running"],
+		["takes over what the old one left", 6, 5.5, true, "pending"],
+		["waits for what a newer one dispatched", 6, 60, true, "running"],
+		["ends the wait when no call can be open", 11, 60, true, "pending"],
+		["does not wait when there is no other", 6, 4, false, "pending"],
+	])("%s", async (_name, dispatchedAgo, upMinutes, otherBrokers, status) => {
+		const now = Date.now();
+		await db
+			.update(tables.workflowExecution)
+			.set({
+				status: WorkflowExecutionStatus.RUNNING,
+				dispatchedAt: new Date(now - dispatchedAgo * MINUTE),
+			})
+			.where(eq(tables.workflowExecution.id, ID));
+
+		await recoverOrphanedRunningExecutions(
+			{ otherBrokers },
+			now - upMinutes * MINUTE,
+		);
+
+		const row = await db.query.workflowExecution.findFirst({
+			where: { id: ID },
+		});
+		expect(row?.status).toBe(status);
+	});
+
+	test.each([
+		WorkflowStepExecutionStatus.RUNNING,
+		WorkflowStepExecutionStatus.PENDING,
+	])("leaves an execution with a %s step alone", async (status) => {
+		await db
+			.update(tables.workflowExecution)
+			.set({
+				status: WorkflowExecutionStatus.RUNNING,
+				dispatchedAt: new Date(Date.now() - 6 * MINUTE),
+			})
+			.where(eq(tables.workflowExecution.id, ID));
+		await db.insert(tables.workflowStepExecution).values({
+			workflowExecutionId: ID,
+			stepName: "one",
+			stepIndex: 0,
+			status,
+			idempotencyKey: `${ID}:one`,
+		});
+
+		await recoverOrphanedRunningExecutions();
+
+		const row = await db.query.workflowExecution.findFirst({
+			where: { id: ID },
+		});
+		expect(row?.status).toBe(WorkflowExecutionStatus.RUNNING);
 	});
 });
 
@@ -285,6 +600,7 @@ test("a completed step is not undone by an earlier invocation", async () => {
 		await post("/step/complete", { output: 1 });
 		await post("/step/retry", { error: "late", attempt: 1, maxRetries: 3 });
 		await post("/step/fail", { error: "late" });
+		await post("/step/complete", { output: 2 });
 
 		const row = await db.query.workflowStepExecution.findFirst({
 			where: { workflowExecutionId: "two-step" },
@@ -324,6 +640,110 @@ describe("a workflow another broker has dispatched again", () => {
 		await suspendExecution(ID, null, new Date(Date.now() - 30_000));
 
 		expect((await read())?.status).toBe(WorkflowExecutionStatus.RUNNING);
+	});
+
+	test.each([
+		["fails", async () => 500],
+		["reports a failure", async () => ({ success: false })],
+		["is uncertain", async () => ({ acknowledgementPending: true })],
+		["suspends", async () => ({ success: true, suspended: true, resumeAt: 1 })],
+	])("is not changed when the earlier invocation %s", async (_name, answer) => {
+		const current = new Date(Date.now() + 1_000);
+		const services = await startServices(scope.deploymentHost);
+		services.respond = async () => {
+			await setRunning(current);
+			return await answer();
+		};
+		vi.stubEnv("HANDLER_URL", services.url);
+		try {
+			await processWorkflowExecution((await read())!);
+		} finally {
+			vi.unstubAllEnvs();
+			services.close();
+		}
+
+		expect(services.calls).toHaveLength(1);
+		expect(await read()).toMatchObject({
+			status: WorkflowExecutionStatus.RUNNING,
+			dispatchedAt: current,
+			errorMessage: null,
+		});
+	});
+
+	test("is not handed back by the earlier broker", async () => {
+		const current = new Date(Date.now() + 1_000);
+		const services = await startServices(scope.deploymentHost);
+		services.respond = async () => {
+			await setRunning(current);
+			await releaseWorkflowExecutions();
+			return 500;
+		};
+		vi.stubEnv("HANDLER_URL", services.url);
+		try {
+			await processWorkflowExecution((await read())!);
+		} finally {
+			vi.unstubAllEnvs();
+			services.close();
+		}
+
+		expect(await read()).toMatchObject({
+			status: WorkflowExecutionStatus.RUNNING,
+			dispatchedAt: current,
+		});
+	});
+
+	describe("refuses the calls of the earlier invocation", () => {
+		const earlier = new Date(1_700_000_000_000);
+		const current = new Date(1_700_000_060_000);
+		const step = { executionId: ID, stepName: "one", stepIndex: 0 };
+		const post = async (path: string, dispatch: Date | null, body = {}) =>
+			await workflowRoutes.request(path, {
+				method: "POST",
+				headers: dispatch
+					? { [WORKFLOW_DISPATCH_HEADER]: String(dispatch.getTime()) }
+					: {},
+				body: JSON.stringify({ ...step, ...body }),
+			});
+		const readStep = async () =>
+			await db.query.workflowStepExecution.findFirst({
+				where: { workflowExecutionId: ID },
+			});
+
+		beforeEach(async () => {
+			await setRunning(current);
+			await post("/step/start", current);
+		});
+
+		test.each([
+			["/step/start", { input: "late" }],
+			["/step/retry", { error: "late", attempt: 1, maxRetries: 3 }],
+			["/step/complete", { output: "late" }],
+			["/step/fail", { error: "late" }],
+			["/complete", { output: "late" }],
+			["/fail", { error: "late" }],
+		])("%s", async (path, body) => {
+			const before = [await read(), await readStep()];
+
+			expect((await post(path, earlier, body)).status).toBe(409);
+			expect([await read(), await readStep()]).toEqual(before);
+			// The current invocation and handlers without the header go on.
+			expect((await post(path, current, body)).status).toBe(200);
+			expect((await post(path, null, body)).status).toBe(200);
+			expect([await read(), await readStep()]).not.toEqual(before);
+		});
+
+		test("but takes its step result while no other one runs", async () => {
+			await db
+				.update(tables.workflowExecution)
+				.set({ status: WorkflowExecutionStatus.PENDING, dispatchedAt: null })
+				.where(eq(tables.workflowExecution.id, ID));
+
+			expect((await post("/step/start", earlier)).status).toBe(409);
+			expect(
+				(await post("/step/complete", earlier, { output: 1 })).status,
+			).toBe(200);
+			expect((await readStep())?.status).toBe("completed");
+		});
 	});
 
 	test.each([

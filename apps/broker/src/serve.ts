@@ -262,11 +262,12 @@ app.route("/timer", timerRoutes);
 
 // Set where the next broker starts before this one stops.
 const drainSeconds = resolveDrainSeconds(process.env);
+const otherBrokers = drainSeconds > 0;
 
 // Start background polling and capture cleanup functions
-const cleanupWorkflowPolling = startWorkflowPolling();
+const cleanupWorkflowPolling = startWorkflowPolling({ otherBrokers });
 const cleanupQueuePolling = startQueuePolling();
-const cleanupCronPolling = startCronPolling({ otherBrokers: drainSeconds > 0 });
+const cleanupCronPolling = startCronPolling({ otherBrokers });
 const cleanupTimerPolling = startTimerPolling();
 const cleanupNextjsCacheSweeper = nextjsCache.startSweeper();
 
@@ -291,7 +292,7 @@ const shutdown = createShutdown({
 			cleanupTimerPolling(options),
 			cleanupNextjsCacheSweeper(),
 		]),
-	releaseWork: releaseWorkflowExecutions,
+	releaseWork: () => releaseWorkflowExecutions({ otherBrokers }),
 	async finish() {
 		nextjsCache.redis?.disconnect();
 		await shutdownInstrumentation(sdk);

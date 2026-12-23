@@ -25,6 +25,13 @@
  */
 export const WORKFLOW_SUSPENDABLE_HEADER = "X-Ploy-Workflow-Suspendable";
 
+/**
+ * Header the broker sets on a dispatch to identify it. The runtime sends it back
+ * with every step and outcome call, and the broker refuses those of a dispatch
+ * that another one has replaced. Calls without it are always accepted.
+ */
+export const WORKFLOW_DISPATCH_HEADER = "X-Ploy-Workflow-Dispatch";
+
 export interface WorkflowRuntimeResponse {
 	ok: boolean;
 	status?: number;
