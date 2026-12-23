@@ -86,8 +86,7 @@ const value = await env.CACHE.get("my-key");
 
 Stores a string value, overwriting any existing value for the key. Pass an
 optional `ttl` (in seconds) to make the entry expire automatically. Without a
-`ttl`, the value is stored until it is overwritten or evicted by Redis. The call
-rejects when the entry cannot be stored, for example while cache memory is full.
+`ttl`, the value is stored until it is overwritten or evicted by Redis.
 
 ```typescript
 // Store without expiry
