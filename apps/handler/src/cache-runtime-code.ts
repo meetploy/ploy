@@ -18,8 +18,8 @@ export const CACHE_TIME_LIMIT_MS = 1000;
 export const CACHE_TRANSFER_BYTES_PER_MS = 4096;
 
 /**
- * Limit for the largest values and the longest bursts, the same as for every
- * other broker call.
+ * Limit for the largest values and the longest bursts, the same as for state
+ * calls.
  */
 export const CACHE_MAX_TIME_LIMIT_MS = DB_SERVICE_TIMEOUT_MS;
 
