@@ -8,6 +8,7 @@ import {
 	sql,
 	tables,
 	TimerEntryStatus,
+	type SQL,
 } from "@meetploy/db";
 
 import * as timerPolling from "./timer-polling.js";
@@ -43,7 +44,7 @@ async function cleanup(): Promise<void> {
 			.where(eq(tables.timerEntry.timerId, timerId));
 		await db.delete(tables.timer).where(eq(tables.timer.id, timerId));
 	}
-	await db.delete(tables.project).where(eq(tables.project.id, PROJECT_ID));
+	await db.execute(sql`delete from project where id like ${`${PROJECT_ID}%`}`);
 	await db
 		.delete(tables.organization)
 		.where(eq(tables.organization.id, ORG_ID));
@@ -245,7 +246,122 @@ describe("timer entry claim", () => {
 		expect(claimed).toHaveLength(3);
 		expect(claimed).toContain("due");
 	});
+
+	test("starts the next batch after the owner the last one ended with", async () => {
+		await seedBacklog(PROJECTS, 30);
+		await seedEntry("due", { timerId: OTHER_TIMER_ID });
+
+		const batches = [];
+		for (let batch = 0; batch < 3; batch++) {
+			batches.push(await claimDueTimerEntries(PROJECTS / 2));
+		}
+
+		expect(batches.flat()).toContain("due");
+		const perProject = new Map<string, number>();
+		for (const id of batches.flat().filter((id) => id !== "due")) {
+			const project = id.split("/")[0];
+			perProject.set(project, (perProject.get(project) ?? 0) + 1);
+		}
+		expect(perProject.size).toBe(PROJECTS);
+		expect(Math.max(...perProject.values())).toBeLessThanOrEqual(2);
+	});
+
+	test("goes on to other owners after a batch of cancelled entries", async () => {
+		await seedBacklog(PROJECTS, 30);
+		await db.execute(sql`
+			update project set status = ${ProjectStatus.DELETED}
+			where id like ${`${PROJECT_ID}-%`}
+		`);
+		await seedEntry("due", { timerId: OTHER_TIMER_ID });
+
+		const claimed = [];
+		for (let batch = 0; batch < 3; batch++) {
+			claimed.push(...(await claimDueTimerEntries(PROJECTS / 2)));
+		}
+
+		expect(claimed).toEqual(["due"]);
+	});
+
+	test("reads only a few entries per owner from a long backlog", async () => {
+		await seedBacklog(1, 20_000);
+		await db.execute(sql`analyze timer_entry`);
+		const execute = vi.spyOn(db, "execute");
+		await claimDueTimerEntries();
+		const [query] = execute.mock.calls[0];
+		execute.mockRestore();
+
+		const { rows } = await db.execute<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
+			sql`explain (analyze, format json) ${query as SQL}`,
+		);
+
+		expect(rowsRead(rows[0]["QUERY PLAN"][0].Plan)).toBeLessThan(2000);
+	});
+
+	test("many pollers claim each entry exactly once", async () => {
+		await seedBacklog(PROJECTS, 150);
+		const total = PROJECTS * 150;
+		const claimed: string[] = [];
+
+		await Promise.all(
+			Array.from({ length: 6 }, async () => {
+				while (claimed.length < total) {
+					const batch = await claimDueTimerEntries();
+					claimed.push(...batch);
+					if (batch.length === 0) {
+						const [{ left }] = (
+							await db.execute<{ left: number }>(sql`
+								select count(*)::int as left from timer_entry
+								where timer_id = ${TIMER_ID} and claimed_at is null
+							`)
+						).rows;
+						if (left === 0) {
+							break;
+						}
+					}
+				}
+			}),
+		);
+
+		expect(claimed).toHaveLength(total);
+		expect(new Set(claimed).size).toBe(total);
+	});
 });
+
+const PROJECTS = 20;
+
+/** Overdue entries `<project>/<n>` for each of the projects `PROJECT_ID-<p>`. */
+async function seedBacklog(projects: number, each: number): Promise<void> {
+	await db.execute(sql`
+		insert into project (id, name, organization_id, deployment_url)
+		select id, id, ${ORG_ID}, id || '.example.test'
+		from (
+			select ${`${PROJECT_ID}-`} || p as id
+			from generate_series(1, ${projects}::int) p
+		) projects
+	`);
+	await db.execute(sql`
+		insert into timer_entry (id, timer_id, scheduled_time, source_project_id)
+		select p || '/' || n, ${TIMER_ID}, now() - interval '1 hour', ${`${PROJECT_ID}-`} || p
+		from generate_series(1, ${projects}::int) p, generate_series(1, ${each}::int) n
+	`);
+}
+
+interface PlanNode {
+	"Relation Name"?: string;
+	"Actual Rows": number;
+	"Actual Loops": number;
+	"Rows Removed by Filter"?: number;
+	Plans?: PlanNode[];
+}
+
+/** The rows a query plan read from tables and indexes. */
+function rowsRead(node: PlanNode): number {
+	const own = node["Relation Name"]
+		? (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) *
+			node["Actual Loops"]
+		: 0;
+	return (node.Plans ?? []).reduce((sum, plan) => sum + rowsRead(plan), own);
+}
 
 async function statusOf(
 	id: string,
