@@ -326,6 +326,24 @@ describe("native OAuth HTTP contract", () => {
 	});
 });
 
+it("sends no code for a session that ended meanwhile", async () => {
+	browser.getSession.mockResolvedValue({
+		user: { id: userId },
+		session: { id: "ended" },
+	});
+	const cli = `/oauth/authorize?${new URLSearchParams({
+		response_type: "code",
+		client_id: "ploy-cli",
+		redirect_uri: "http://localhost:9999/callback",
+	})}`;
+
+	for (const path of [authorize(), cli]) {
+		const response = await app.request(path);
+		expect(response.status).toBe(401);
+		expect(response.headers.get("location")).toBeNull();
+	}
+});
+
 it("rejects duplicate valid refresh fields without consuming the credential", async () => {
 	const first = await nativeTokens();
 	const body = new URLSearchParams({

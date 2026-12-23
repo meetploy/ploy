@@ -101,7 +101,7 @@ describe("sessions and the sign-in method behind them", () => {
 		await expectSession(ctx, false);
 	});
 
-	it("keeps the session of a password change while the password is current", async () => {
+	it("keeps a password session while the password is current", async () => {
 		const { password } = await apiAuth.$context;
 		await db.insert(tables.account).values({
 			userId,
@@ -109,13 +109,11 @@ describe("sessions and the sign-in method behind them", () => {
 			providerId: "credential",
 			password: await password.hash("Password123!"),
 		});
-		const change = async (newPassword: string) =>
-			await context("/change-password", {
-				body: { currentPassword: "Password000!", newPassword },
-			});
+		const signIn = async (value: string) =>
+			await context("/sign-in/email", { body: { password: value } });
 
-		await expectSession(await change("Password123!"), true);
-		await expectSession(await change("Password456!"), false);
+		await expectSession(await signIn("Password123!"), true);
+		await expectSession(await signIn("Password456!"), false);
 	});
 
 	it("keeps a new passkey while the session that added it exists", async () => {
@@ -134,5 +132,19 @@ describe("sessions and the sign-in method behind them", () => {
 		await db.delete(tables.session).where(eq(tables.session.id, session.id));
 		await expect(checkNewPasskey(ctx)).rejects.toMatchObject(ended);
 		expect(await passkey()).toBeUndefined();
+	});
+
+	it("checks a new passkey after its registration", async () => {
+		const credentialID = await addPasskey();
+		const after = apiAuth.options.hooks.after(
+			await context("/passkey/verify-registration", {
+				returned: { credentialID },
+			}),
+		);
+
+		await expect(after).rejects.toMatchObject(ended);
+		expect(
+			await db.query.passkey.findFirst({ where: { credentialID } }),
+		).toBeUndefined();
 	});
 });

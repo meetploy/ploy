@@ -27,6 +27,23 @@ async function deleteSignInCodes(
 export async function endSessionsAfterPasswordReset(
 	userId: string,
 ): Promise<void> {
+	try {
+		await cleanUp(userId);
+	} catch (error) {
+		if (!isDeadlock(error)) {
+			throw error;
+		}
+		await cleanUp(userId);
+	}
+}
+
+/** PostgreSQL ends one of two transactions that wait for each other. */
+function isDeadlock(error: unknown): boolean {
+	const cause = error instanceof Error && error.cause ? error.cause : error;
+	return (cause as { code?: unknown } | null)?.code === "40P01";
+}
+
+async function cleanUp(userId: string): Promise<void> {
 	await db.transaction(async (tx) => {
 		// An exchange holds its code until its session is written. Taking the
 		// codes first waits for it, and the lock on the user then holds back new

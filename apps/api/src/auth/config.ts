@@ -12,6 +12,7 @@ import {
 	checkNewPasskey,
 	checkNewSession,
 	checkPasswordChange,
+	keepCurrentSession,
 } from "@/auth/session-check.js";
 import {
 	checkSignupAllowed,
@@ -664,8 +665,9 @@ export const apiAuth = betterAuth({
 				before: async (_account, ctx) => {
 					await checkPasswordChange(ctx);
 				},
-				after: async (account, ctx) => {
-					await checkPasswordChange(ctx, account.id);
+				// There is no account when it was removed meanwhile.
+				after: async (account: { id: string; userId: string } | null, ctx) => {
+					await checkPasswordChange(ctx, account);
 				},
 			},
 		},
@@ -763,8 +765,7 @@ export const apiAuth = betterAuth({
 					}
 				}
 			}
-			// eslint-disable-next-line no-useless-return
-			return;
+			return keepCurrentSession(ctx);
 		}),
 		after: createAuthMiddleware(async (ctx) => {
 			const newSession = ctx.context.newSession;

@@ -1,7 +1,7 @@
 import { APIError, getOAuthState } from "better-auth/api";
 import { HTTPException } from "hono/http-exception";
 
-import { and, db, eq, tables } from "@meetploy/db";
+import { and, db, eq, ne, tables } from "@meetploy/db";
 
 import type { GenericEndpointContext } from "better-auth";
 
@@ -33,14 +33,18 @@ export async function assertSessionActive(sessionId: string): Promise<void> {
 	}
 }
 
+async function sessionToken(ctx: GenericEndpointContext) {
+	return await ctx.getSignedCookie(
+		ctx.context.authCookies.sessionToken.name,
+		ctx.context.secret,
+	);
+}
+
 async function hasSession(
 	ctx: GenericEndpointContext,
 	userId?: string,
 ): Promise<boolean> {
-	const token = await ctx.getSignedCookie(
-		ctx.context.authCookies.sessionToken.name,
-		ctx.context.secret,
-	);
+	const token = await sessionToken(ctx);
 	return token
 		? await sessionExists(
 				and(
@@ -65,21 +69,50 @@ export async function checkLinkedAccount(
 	}
 }
 
+const endsOtherSessions = new WeakSet<object>();
+
+/**
+ * Better Auth ends all sessions, the current one included, before it stores the
+ * new password. The other sessions end in `checkPasswordChange` instead, once
+ * the password is stored.
+ */
+export function keepCurrentSession(ctx: GenericEndpointContext) {
+	const body = ctx.body as { revokeOtherSessions?: unknown } | undefined;
+	if (ctx.path !== "/change-password" || body?.revokeOtherSessions !== true) {
+		return;
+	}
+	endsOtherSessions.add(ctx.context);
+	return { context: { body: { ...body, revokeOtherSessions: false } } };
+}
+
 /** A password change counts only while the session that asked is active. */
 export async function checkPasswordChange(
 	ctx: GenericEndpointContext | null,
-	changedAccountId?: string,
+	changed?: { id: string; userId: string } | null,
 ): Promise<void> {
-	if (ctx?.path !== "/change-password" || (await hasSession(ctx))) {
+	if (ctx?.path !== "/change-password") {
 		return;
 	}
-	if (changedAccountId) {
-		await db
-			.update(tables.account)
-			.set({ password: null })
-			.where(eq(tables.account.id, changedAccountId));
+	if (!(await hasSession(ctx))) {
+		if (changed) {
+			await db
+				.update(tables.account)
+				.set({ password: null })
+				.where(eq(tables.account.id, changed.id));
+		}
+		throw signInAgain();
 	}
-	throw signInAgain();
+	const token = await sessionToken(ctx);
+	if (changed && token && endsOtherSessions.has(ctx.context)) {
+		await db
+			.delete(tables.session)
+			.where(
+				and(
+					eq(tables.session.userId, changed.userId),
+					ne(tables.session.token, token),
+				),
+			);
+	}
 }
 
 /** A new passkey stays only while the session that added it is active. */
@@ -107,9 +140,8 @@ async function signInMethodExists(
 	userId: string,
 ): Promise<boolean> {
 	switch (ctx.path) {
-		case "/sign-in/email":
-		case "/change-password": {
-			const body = ctx.body as { password?: string; newPassword?: string };
+		case "/sign-in/email": {
+			const { password } = ctx.body as { password: string };
 			const account = await db.query.account.findFirst({
 				where: { userId: { eq: userId }, providerId: { eq: "credential" } },
 				columns: { password: true },
@@ -118,7 +150,7 @@ async function signInMethodExists(
 				!!account?.password &&
 				(await ctx.context.password.verify({
 					hash: account.password,
-					password: body.newPassword ?? body.password ?? "",
+					password,
 				}))
 			);
 		}

@@ -16,6 +16,7 @@ import {
 	exchangeDeploymentAccessCode,
 	issueDeploymentAccessCode,
 	OrganizationRole,
+	sql,
 	tables,
 	verifyDeploymentAccessSession,
 } from "@meetploy/db";
@@ -155,6 +156,79 @@ async function submitReset(token: string): Promise<number> {
 
 async function resetPassword(email: string): Promise<void> {
 	expect(await submitReset(await requestReset(email))).toBe(200);
+}
+
+const changedPassword = "ChangedPassword123!";
+
+async function changePassword(cookie: string, body: object = {}) {
+	return await auth("POST", "/change-password", {
+		cookie,
+		body: {
+			currentPassword: password,
+			newPassword: changedPassword,
+			...body,
+		},
+	});
+}
+
+async function signIn(email: string, value: string): Promise<number> {
+	return (
+		await auth("POST", "/sign-in/email", { body: { email, password: value } })
+	).status;
+}
+
+/** Resolves once a query on the table waits for another transaction. */
+async function waitForLock(table: string): Promise<void> {
+	await vi.waitFor(
+		async () => {
+			const { rows } = await db.execute(
+				sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like ${`%"${table}"%`}`,
+			);
+			expect(rows.length).toBeGreaterThan(0);
+		},
+		{ timeout: 5000, interval: 20 },
+	);
+}
+
+/** Finishes a GitHub sign-in or link that `start` began. */
+async function githubCallback(
+	start: Response,
+	options: {
+		accountId: string;
+		email: string;
+		cookie?: string;
+		during?: () => Promise<void>;
+	},
+): Promise<Response> {
+	const { url } = (await start.json()) as { url: string };
+	const state = new URL(url).searchParams.get("state") ?? "";
+	const cookies = start.headers
+		.getSetCookie()
+		.map((value) => value.split(";")[0]);
+	vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+		const target = input instanceof Request ? input.url : String(input);
+		if (target.includes("access_token")) {
+			return Response.json({ access_token: "token", token_type: "bearer" });
+		}
+		if (target.includes("emails")) {
+			return Response.json([
+				{ email: options.email, primary: true, verified: true },
+			]);
+		}
+		await options.during?.();
+		return Response.json({
+			id: options.accountId,
+			login: "octocat",
+			email: options.email,
+		});
+	});
+	try {
+		return await auth("GET", `/callback/github?code=code&state=${state}`, {
+			cookie: [options.cookie ?? "", ...cookies].join("; "),
+		});
+	} finally {
+		vi.unstubAllGlobals();
+	}
 }
 
 async function sessionId(userId: string): Promise<string> {
@@ -400,25 +474,133 @@ describe("password reset", () => {
 		const token = await requestReset(user.email);
 
 		await Promise.all([
-			...[0, 1, 2].map(
-				async () =>
-					await auth("POST", "/change-password", {
-						cookie: user.cookie,
-						body: {
-							currentPassword: password,
-							newPassword: "ChangedPassword123!",
-							revokeOtherSessions: true,
-						},
-					}),
-			),
+			...[0, 1, 2].map(async () => await changePassword(user.cookie)),
 			submitReset(token),
 		]);
 
 		expect(await sessionCount(user.id)).toBe(0);
-		const signIn = await auth("POST", "/sign-in/email", {
-			body: { email: user.email, password: "ChangedPassword123!" },
+		expect(await signIn(user.email, changedPassword)).toBe(401);
+	});
+
+	it("drops a password that is stored after the session ended", async () => {
+		const user = await createUser(true);
+		let change: Promise<Response> | undefined;
+
+		await db.transaction(async (tx) => {
+			await tx
+				.select()
+				.from(tables.account)
+				.where(eq(tables.account.userId, user.id))
+				.for("update");
+			change = changePassword(user.cookie);
+			await waitForLock("account");
+			await tx.delete(tables.session).where(eq(tables.session.userId, user.id));
 		});
-		expect(signIn.status).toBe(401);
+
+		expect((await change)?.status).toBe(401);
+		expect(await signIn(user.email, password)).toBe(401);
+		expect(await signIn(user.email, changedPassword)).toBe(401);
+	});
+
+	it.each([true, false])(
+		"changes the password and keeps the session (other sessions end: %s)",
+		async (revokeOtherSessions) => {
+			const user = await createUser(true);
+			const other = await createUser(true);
+			expect(await signIn(user.email, password)).toBe(200);
+
+			const response = await changePassword(user.cookie, {
+				revokeOtherSessions,
+			});
+
+			expect(response.status).toBe(200);
+			expect(await currentUserId(user.cookie)).toBe(user.id);
+			expect(await sessionCount(user.id)).toBe(revokeOtherSessions ? 1 : 2);
+			expect(await sessionCount(other.id)).toBe(1);
+			expect(await signIn(user.email, password)).toBe(401);
+			expect(await signIn(user.email, changedPassword)).toBe(200);
+		},
+	);
+
+	it.each([{ currentPassword: "WrongPassword123!" }, { newPassword: "short" }])(
+		"keeps the sessions when the password is not changed",
+		async (body) => {
+			const user = await createUser(true);
+			expect(await signIn(user.email, password)).toBe(200);
+			await db
+				.update(tables.session)
+				.set({ expiresAt: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000) })
+				.where(eq(tables.session.userId, user.id));
+
+			const response = await changePassword(user.cookie, {
+				revokeOtherSessions: true,
+				...body,
+			});
+
+			expect(response.status).toBe(400);
+			expect(await currentUserId(user.cookie)).toBe(user.id);
+			expect(await sessionCount(user.id)).toBe(2);
+		},
+	);
+
+	it("finishes the clean-up when the database resolves a deadlock", async () => {
+		const user = await createUser(false);
+		const token = await requestReset(user.email);
+		let reset: Promise<number> | undefined;
+
+		await db.transaction(async (tx) => {
+			await tx
+				.select()
+				.from(tables.passkey)
+				.where(eq(tables.passkey.userId, user.id))
+				.for("update");
+			reset = submitReset(token);
+			await waitForLock("passkey");
+			await tx
+				.select()
+				.from(tables.user)
+				.where(eq(tables.user.id, user.id))
+				.for("share");
+		});
+
+		expect(await reset).toBe(200);
+		expect(await signInMethods(user.id)).toEqual({
+			providers: ["credential"],
+			passkeys: 0,
+		});
+	});
+
+	it("ends a provider sign-in whose provider was removed meanwhile", async () => {
+		const user = await createUser(true);
+		const sessions = await sessionCount(user.id);
+		let callback: Promise<Response> | undefined;
+
+		await db.transaction(async (tx) => {
+			await tx
+				.delete(tables.account)
+				.where(
+					and(
+						eq(tables.account.userId, user.id),
+						eq(tables.account.providerId, "github"),
+					),
+				);
+			callback = githubCallback(
+				await auth("POST", "/sign-in/social", {
+					body: {
+						provider: "github",
+						callbackURL: "http://localhost:3002/dashboard",
+					},
+				}),
+				{ accountId: `github-${user.id}`, email: user.email },
+			);
+			await waitForLock("account");
+		});
+
+		const response = await callback;
+		expect(response?.status).toBe(302);
+		expect(response?.headers.get("location")).toContain("/auth/error?");
+		expect(response?.headers.get("set-cookie")).not.toContain("session_token");
+		expect(await sessionCount(user.id)).toBe(sessions);
 	});
 
 	it("does not link a provider for a session that ended meanwhile", async () => {
@@ -439,35 +621,12 @@ describe("password reset", () => {
 					callbackURL: "http://localhost:3002/dashboard",
 				},
 			});
-			const { url } = (await start.json()) as { url: string };
-			const state = new URL(url).searchParams.get("state") ?? "";
-			const cookies = start.headers
-				.getSetCookie()
-				.map((value) => value.split(";")[0]);
-			vi.stubGlobal("fetch", async (input: string | URL | Request) => {
-				const target = input instanceof Request ? input.url : String(input);
-				if (target.includes("access_token")) {
-					return Response.json({ access_token: "token", token_type: "bearer" });
-				}
-				if (target.includes("emails")) {
-					return Response.json([
-						{ email: "octocat@example.com", primary: true, verified: true },
-					]);
-				}
-				await during();
-				return Response.json({
-					id: user.id,
-					login: "octocat",
-					email: "octocat@example.com",
-				});
+			return await githubCallback(start, {
+				accountId: user.id,
+				email: "octocat@example.com",
+				cookie: user.cookie,
+				during,
 			});
-			try {
-				return await auth("GET", `/callback/github?code=code&state=${state}`, {
-					cookie: [user.cookie, ...cookies].join("; "),
-				});
-			} finally {
-				vi.unstubAllGlobals();
-			}
 		};
 
 		await callback(async () => {

@@ -161,17 +161,19 @@ async function grant(clientId: string, user = owner) {
 	return result!;
 }
 
+const testSession = (id: string) => ({
+	id,
+	userId: id,
+	token: id,
+	expiresAt: new Date(Date.now() + 3_600_000),
+});
+
 beforeAll(async () => {
 	await prepareNativeOAuthTestDatabase();
 	await db.insert(tables.user).values(users);
-	await db.insert(tables.session).values(
-		users.map(({ id }) => ({
-			id,
-			userId: id,
-			token: id,
-			expiresAt: new Date(Date.now() + 3_600_000),
-		})),
-	);
+	await db
+		.insert(tables.session)
+		.values(users.map(({ id }) => testSession(id)));
 	await db.insert(tables.organization).values([
 		{ id: orgId, name: "<script>untrusted organization</script>" },
 		{ id: foreignOrg, name: "Other" },
@@ -519,6 +521,20 @@ describe("explicit public identity consent", () => {
 		expect(callback.searchParams.get("state")).toBe(state);
 		expect(callback.searchParams.has("code")).toBe(false);
 	});
+	it("sends no code when the session ended before the consent", async () => {
+		const created = await client(true);
+		const page = await consentPage(created.clientId, outsider);
+		await db
+			.delete(tables.session)
+			.where(sql`${tables.session.id} = ${outsider.id}`);
+
+		const response = await approve(page.ticket!, outsider);
+
+		expect(response.status).toBe(401);
+		expect(response.headers.get("location")).toBeNull();
+		await db.insert(tables.session).values(testSession(outsider.id));
+	});
+
 	it("rejects expired or policy-stale consent and disables external identities when public login is revoked", async () => {
 		const created = await client(true);
 		const expired = await consentPage(created.clientId, outsider);
