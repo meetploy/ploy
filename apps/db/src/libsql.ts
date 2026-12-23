@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import {
 	type Client,
 	type InValue,
@@ -6,7 +8,11 @@ import {
 } from "@libsql/client";
 
 import { logger } from "@meetploy/logger";
-import { normalizeDbRows } from "@meetploy/shared";
+import {
+	DB_RETRY_DELAY_MAX_MS,
+	normalizeDbRows,
+	planDbAttempts,
+} from "@meetploy/shared";
 
 import { guardedMigrationStatements } from "./migration.js";
 
@@ -37,15 +43,49 @@ export interface LibsqlPlacement {
 	authToken?: string;
 }
 
-// Without a deadline a stalled libSQL request waits for undici's 300s headers
-// timeout, holding the worker's DB call open for five minutes.
-export const READ_TIMEOUT_MS = 30_000;
-export const WRITE_TIMEOUT_MS = 120_000;
-const MAX_ATTEMPTS = 2;
-const RETRY_BASE_DELAY_MS = 250;
+/**
+ * How long one DB request may take. Everything a request runs shares its
+ * deadline, which ends before the caller's own (see `db-budget.ts` in
+ * @meetploy/shared), so an answer always finds the caller still waiting.
+ */
+export interface DbDeadline {
+	budgetMs: number;
+	/** `performance.now()` when the request arrived. */
+	startedAt: number;
+	/** `performance.now()` by which the request must be answered. */
+	answerBy: number;
+	requestId?: string;
+	/** Whether the caller has hung up. */
+	callerLeft: () => boolean;
+}
+
+export function startDbDeadline(
+	budgetMs: number,
+	options: {
+		startedAt?: number;
+		requestId?: string;
+		callerLeft?: () => boolean;
+	} = {},
+): DbDeadline {
+	const startedAt = options.startedAt ?? performance.now();
+	return {
+		budgetMs,
+		startedAt,
+		answerBy: startedAt + planDbAttempts(budgetMs).answerWithinMs,
+		requestId: options.requestId,
+		callerLeft: options.callerLeft ?? (() => false),
+	};
+}
+
+function remainingMs(deadline: DbDeadline): number {
+	return Math.floor(deadline.answerBy - performance.now());
+}
+
+const MAX_WRITE_ATTEMPTS = 2;
 
 // Failures before the request reached the server: retrying cannot apply a
-// statement twice.
+// statement twice. Holds because the client sends every operation, batches and
+// migrations included, as a single request.
 const CONNECT_ERROR_CODES = new Set([
 	"UND_ERR_CONNECT_TIMEOUT",
 	"ECONNREFUSED",
@@ -70,21 +110,39 @@ const READ_ONLY_STATEMENT =
 export class LibsqlTimeoutError extends Error {
 	public readonly code = "ETIMEDOUT";
 
-	public constructor(timeoutMs: number, cause?: unknown) {
-		super(`libSQL request timed out after ${timeoutMs}ms`, { cause });
+	public constructor(
+		timeoutMs: number,
+		cause?: unknown,
+		message = `libSQL request timed out after ${timeoutMs}ms`,
+	) {
+		super(message, { cause });
 		this.name = "LibsqlTimeoutError";
 	}
 }
 
-const clientCache = new Map<string, Client>();
+/** The request ran out of time before it was sent, so nothing was applied. */
+export class LibsqlNotSentError extends LibsqlTimeoutError {
+	public constructor(budgetMs: number) {
+		super(
+			budgetMs,
+			undefined,
+			`DB request ran out of its ${budgetMs}ms before it was sent to libSQL`,
+		);
+		this.name = "LibsqlNotSentError";
+	}
+}
 
 export function createTimeoutFetch(
 	timeoutMs: number,
 	baseFetch: typeof fetch = fetch,
+	cancel?: AbortSignal,
 ): typeof fetch {
 	return async (input, init) => {
 		const timeout = AbortSignal.timeout(timeoutMs);
 		const signals = [timeout];
+		if (cancel) {
+			signals.push(cancel);
+		}
 		if (input instanceof Request) {
 			signals.push(input.signal);
 		}
@@ -190,19 +248,6 @@ export function createUsageCapturingFetch(
 	};
 }
 
-function getClient(placement: LibsqlPlacement): Client {
-	const key = `${placement.url}|${placement.authToken ?? ""}`;
-	let client = clientCache.get(key);
-	if (!client) {
-		client = createClient({
-			url: placement.url,
-			authToken: placement.authToken,
-		});
-		clientCache.set(key, client);
-	}
-	return client;
-}
-
 function errorChain(error: unknown): Error[] {
 	const chain: Error[] = [];
 	let current = error;
@@ -270,32 +315,197 @@ function normalizeLibsqlError(error: unknown, timeoutMs: number): unknown {
 	return timedOut ? new LibsqlTimeoutError(timeoutMs, error) : error;
 }
 
-export async function withLibsqlRetry<T>(
-	options: { readOnly: boolean; timeoutMs: number; databaseId: string },
-	run: () => Promise<T>,
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+interface QueryOptions {
+	databaseId: string;
+	deadline: DbDeadline;
+}
+
+type RunAttempt<T> = (timeoutMs: number, cancel?: AbortSignal) => Promise<T>;
+
+async function settleAttempt<T>(
+	deadline: DbDeadline,
+	run: RunAttempt<T>,
+	cancel?: AbortSignal,
+): Promise<Settled<T>> {
+	const timeoutMs = remainingMs(deadline);
+	if (timeoutMs <= 0) {
+		return { ok: false, error: new LibsqlNotSentError(deadline.budgetMs) };
+	}
+	try {
+		return { ok: true, value: await run(timeoutMs, cancel) };
+	} catch (error) {
+		return { ok: false, error: normalizeLibsqlError(error, timeoutMs) };
+	}
+}
+
+function unwrap<T>(settled: Settled<T>): T {
+	if (settled.ok) {
+		return settled.value;
+	}
+	throw settled.error;
+}
+
+function logRetry(
+	options: QueryOptions,
+	readOnly: boolean,
+	error: unknown,
+): void {
+	logger.warn("Retrying libSQL request", {
+		databaseId: options.databaseId,
+		request_id: options.deadline.requestId,
+		readOnly,
+		attempt: 1,
+		durationMs: Math.round(performance.now() - options.deadline.startedAt),
+		budgetMs: options.deadline.budgetMs,
+		errorCode: extractErrorCode(error),
+		httpStatus: extractHttpStatus(error),
+	});
+}
+
+async function retryDelay(): Promise<void> {
+	await sleep((DB_RETRY_DELAY_MAX_MS / 2) * (1 + Math.random()));
+}
+
+/**
+ * Runs a read, sending it a second time when the first attempt fails in
+ * transit or stays silent for the budget's attempt limit.
+ *
+ * A silent first attempt keeps running next to the second and the first answer
+ * wins: a query that is merely slow still gets the whole budget, instead of
+ * being cancelled and started over.
+ */
+export async function runLibsqlRead<T>(
+	options: QueryOptions,
+	run: RunAttempt<T>,
+): Promise<T> {
+	const { deadline } = options;
+	const { readAttempts, readAttemptMs } = planDbAttempts(deadline.budgetMs);
+	const isAnswer = (settled: Settled<T>) =>
+		settled.ok ||
+		settled.error instanceof LibsqlNotSentError ||
+		!isRetryableLibsqlError(settled.error, true);
+	const cancel = new AbortController();
+	try {
+		const attempt = async () =>
+			await settleAttempt(deadline, run, cancel.signal);
+		const first = attempt();
+		if (readAttempts === 1) {
+			return unwrap(await first);
+		}
+
+		const early = await Promise.race([
+			first,
+			sleep(readAttemptMs, undefined, { signal: cancel.signal }),
+		]);
+		if (early && isAnswer(early)) {
+			return unwrap(early);
+		}
+		logRetry(
+			options,
+			true,
+			early && !early.ok ? early.error : new LibsqlTimeoutError(readAttemptMs),
+		);
+		if (early) {
+			await retryDelay();
+			return unwrap(await attempt());
+		}
+
+		const second = attempt();
+		const winner = await Promise.race([first, second]);
+		if (isAnswer(winner)) {
+			return unwrap(winner);
+		}
+		const [firstResult, secondResult] = await Promise.all([first, second]);
+		return unwrap(isAnswer(firstResult) ? firstResult : secondResult);
+	} finally {
+		cancel.abort();
+	}
+}
+
+/**
+ * - `committed`: the server confirmed the write.
+ * - `rejected`: the server answered with an error, so nothing was applied.
+ * - `not_sent`: the write never reached the server.
+ * - `unknown`: it was sent and no answer came back. It may have committed.
+ */
+type WriteOutcome = "committed" | "rejected" | "not_sent" | "unknown";
+
+function failedWriteOutcome(error: unknown): WriteOutcome {
+	if (
+		error instanceof LibsqlNotSentError ||
+		errorCodes(error).some((code) => CONNECT_ERROR_CODES.has(code))
+	) {
+		return "not_sent";
+	}
+	const status = extractHttpStatus(error);
+	const answered =
+		(status !== undefined && status < 500) ||
+		errorChain(error).some((entry) => entry.name === "ResponseError");
+	return answered ? "rejected" : "unknown";
+}
+
+/**
+ * Leaves a line for every write whose caller cannot know what became of it:
+ * the server never answered, the write was never sent, or the caller hung up.
+ */
+function logUnsettledWrite(
+	{ databaseId, deadline }: QueryOptions,
+	outcome: WriteOutcome,
+	error?: unknown,
+): void {
+	const callerLeft = deadline.callerLeft();
+	if (!callerLeft && (outcome === "committed" || outcome === "rejected")) {
+		return;
+	}
+	logger.warn(callerLeft ? "DB write abandoned" : "DB write stalled", {
+		databaseId,
+		request_id: deadline.requestId,
+		durationMs: Math.round(performance.now() - deadline.startedAt),
+		budgetMs: deadline.budgetMs,
+		outcome,
+		mayHaveCommitted: outcome === "unknown" || outcome === "committed",
+		errorCode: error === undefined ? undefined : extractErrorCode(error),
+		httpStatus: extractHttpStatus(error),
+	});
+}
+
+/**
+ * Runs a write once, for as long as the budget allows. It is sent again only
+ * when the first attempt never reached the server. A caller that hangs up does
+ * not cancel it, since that would only make the outcome unknowable.
+ */
+export async function runLibsqlWrite<T>(
+	options: QueryOptions,
+	run: RunAttempt<T>,
 ): Promise<T> {
 	for (let attempt = 1; ; attempt++) {
-		try {
-			return await run();
-		} catch (rawError) {
-			const error = normalizeLibsqlError(rawError, options.timeoutMs);
-			if (
-				attempt >= MAX_ATTEMPTS ||
-				!isRetryableLibsqlError(error, options.readOnly)
-			) {
-				throw error;
-			}
-			logger.warn("Retrying libSQL request", {
-				databaseId: options.databaseId,
-				readOnly: options.readOnly,
-				attempt,
-				errorCode: extractErrorCode(error),
-				httpStatus: extractHttpStatus(error),
-			});
-			await new Promise((resolve) =>
-				setTimeout(resolve, RETRY_BASE_DELAY_MS * (1 + Math.random())),
+		const settled = await settleAttempt(options.deadline, run);
+		if (settled.ok) {
+			logUnsettledWrite(options, "committed");
+			return settled.value;
+		}
+		const { error } = settled;
+		if (
+			attempt < MAX_WRITE_ATTEMPTS &&
+			isRetryableLibsqlError(error, false) &&
+			remainingMs(options.deadline) > DB_RETRY_DELAY_MAX_MS
+		) {
+			logRetry(options, false, error);
+			await retryDelay();
+			continue;
+		}
+		const outcome = failedWriteOutcome(error);
+		logUnsettledWrite(options, outcome, error);
+		if (outcome === "unknown" && error instanceof LibsqlTimeoutError) {
+			throw new LibsqlTimeoutError(
+				options.deadline.budgetMs,
+				error,
+				"libSQL did not answer the write in time; it may have been applied",
 			);
 		}
+		throw error;
 	}
 }
 
@@ -305,28 +515,29 @@ export async function withLibsqlRetry<T>(
 async function runQuery<T>(
 	placement: LibsqlPlacement,
 	readOnly: boolean,
+	deadline: DbDeadline,
 	run: (client: Client) => Promise<T>,
 ): Promise<{ value: T; usage: Array<StatementUsage | undefined> }> {
-	const timeoutMs = readOnly ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS;
-	return await withLibsqlRetry(
-		{ readOnly, timeoutMs, databaseId: placement.databaseId },
-		async () => {
-			const usage: Array<StatementUsage | undefined> = [];
-			const client = createClient({
-				url: placement.url,
-				authToken: placement.authToken,
-				fetch: createUsageCapturingFetch(
-					createTimeoutFetch(timeoutMs),
-					(entries) => usage.push(...entries),
-				),
-			});
-			try {
-				return { value: await run(client), usage };
-			} finally {
-				client.close();
-			}
-		},
-	);
+	const attempt = async (timeoutMs: number, cancel?: AbortSignal) => {
+		const usage: Array<StatementUsage | undefined> = [];
+		const client = createClient({
+			url: placement.url,
+			authToken: placement.authToken,
+			fetch: createUsageCapturingFetch(
+				createTimeoutFetch(timeoutMs, fetch, cancel),
+				(entries) => usage.push(...entries),
+			),
+		});
+		try {
+			return { value: await run(client), usage };
+		} finally {
+			client.close();
+		}
+	};
+	const options = { databaseId: placement.databaseId, deadline };
+	return readOnly
+		? await runLibsqlRead(options, attempt)
+		: await runLibsqlWrite(options, attempt);
 }
 
 function trimTrailingSlash(url: string): string {
@@ -373,12 +584,14 @@ function toDbResult(
 export async function executeStatement(
 	placement: LibsqlPlacement,
 	query: string,
-	params: unknown[] = [],
+	params: unknown[],
+	deadline: DbDeadline,
 ): Promise<DbResult> {
 	const start = performance.now();
 	const { value: rs, usage } = await runQuery(
 		placement,
 		isReadOnlyStatement(query),
+		deadline,
 		(client) =>
 			client.execute({
 				sql: query,
@@ -397,6 +610,7 @@ const BATCH_LEADING_STEPS = 1;
 export async function executeBatch(
 	placement: LibsqlPlacement,
 	statements: Array<{ query: string; params?: unknown[] }>,
+	deadline: DbDeadline,
 ): Promise<DbResult[]> {
 	const readOnly =
 		statements.length > 0 &&
@@ -405,6 +619,7 @@ export async function executeBatch(
 	const { value: results, usage } = await runQuery(
 		placement,
 		readOnly,
+		deadline,
 		(client) =>
 			client.batch(
 				statements.map((statement) => ({
@@ -425,6 +640,7 @@ export async function executeBatch(
 
 export async function dumpNamespace(
 	placement: LibsqlPlacement,
+	deadline: DbDeadline,
 ): Promise<Uint8Array> {
 	const httpUrl = trimTrailingSlash(placement.url).replace(
 		/^libsql:/,
@@ -435,7 +651,10 @@ export async function dumpNamespace(
 		headers.Authorization = `Bearer ${placement.authToken}`;
 	}
 
-	const response = await fetch(`${httpUrl}/dump`, { headers });
+	const timeoutMs = Math.max(1, remainingMs(deadline));
+	const response = await createTimeoutFetch(timeoutMs)(`${httpUrl}/dump`, {
+		headers,
+	});
 	if (!response.ok) {
 		throw new Error(
 			`libSQL dump failed (${response.status}): ${await response.text()}`,
@@ -449,7 +668,13 @@ export async function dumpNamespace(
 export async function executeMigration(
 	placement: LibsqlPlacement,
 	statements: string[],
+	deadline: DbDeadline,
 ): Promise<void> {
 	const guarded = guardedMigrationStatements(statements);
-	await getClient(placement).migrate(guarded);
+	await runQuery(
+		placement,
+		false,
+		deadline,
+		async (client) => await client.migrate(guarded),
+	);
 }

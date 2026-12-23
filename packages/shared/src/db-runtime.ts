@@ -15,16 +15,10 @@
  *
  * Function signature: initializeDB(bindingName: string, serviceUrl: string)
  */
+import { DB_SERVICE_TIMEOUT_MS } from "./db-budget.js";
 import { DB_ERROR_RUNTIME_CODE } from "./db-error.js";
 import { DB_PARAMS_RUNTIME_CODE } from "./db-params.js";
 import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.js";
-
-/**
- * How long the handler waits for the db service before failing a call. The
- * production runtime inside the worker gives up a second later, so the
- * trusted side of the binding is the one that observes the timeout.
- */
-export const DB_SERVICE_TIMEOUT_MS = 10_000;
 
 export const DB_RUNTIME_CODE = `${DB_ERROR_RUNTIME_CODE}
 ${DB_PARAMS_RUNTIME_CODE}
@@ -240,7 +234,18 @@ export const DB_RUNTIME_CODE_PRODUCTION = `${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 ${DB_ERROR_RUNTIME_CODE}
 ${DB_PARAMS_RUNTIME_CODE}
 
+// A second longer than the handler waits, so the trusted side of the binding is
+// the one that observes a timeout.
 var DB_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS + 1000)};
+
+// The DB service answers a stalled database itself, just before the handler
+// would give up. That is the same outage to the worker: a 503, not a bad query.
+async function createDbResponseError(action, response) {
+	const error = new Error(\`DB \${action} failed: \${await readDbErrorMessage(response)}\`);
+	return response.headers?.get("X-Ploy-Error-Code") === "timeout"
+		? createServiceUnavailableError("database", error)
+		: error;
+}
 
 function getFirstValueOrThrow(row, colName) {
 	if (!(colName in row)) {
@@ -277,7 +282,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 						}),
 					}, DB_FETCH_TIMEOUT_MS);
 					if (!response.ok) {
-						throw new Error(\`DB query failed: \${await readDbErrorMessage(response)}\`);
+						throw await createDbResponseError("query", response);
 					}
 					return await response.json();
 				},
@@ -320,7 +325,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 				}),
 			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
-				throw new Error(\`DB dump failed: \${await readDbErrorMessage(response)}\`);
+				throw await createDbResponseError("dump", response);
 			}
 			return await response.arrayBuffer();
 		},
@@ -342,7 +347,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 				}),
 			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
-				throw new Error(\`DB batch failed: \${await readDbErrorMessage(response)}\`);
+				throw await createDbResponseError("batch", response);
 			}
 			return await response.json();
 		},
@@ -356,7 +361,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 				}),
 			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
-				throw new Error(\`DB exec failed: \${await readDbErrorMessage(response)}\`);
+				throw await createDbResponseError("exec", response);
 			}
 			return await response.json();
 		},

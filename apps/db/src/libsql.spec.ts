@@ -1,4 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { logger } from "@meetploy/logger";
+import { planDbAttempts } from "@meetploy/shared";
 
 import {
 	LibsqlTimeoutError,
@@ -9,7 +14,9 @@ import {
 	isReadOnlyStatement,
 	isRetryableLibsqlError,
 	readHranaPipelineUsage,
-	withLibsqlRetry,
+	runLibsqlRead,
+	runLibsqlWrite,
+	startDbDeadline,
 } from "./libsql.js";
 
 function fetchFailed(code: string): Error {
@@ -27,7 +34,29 @@ function serverError(status: number): Error {
 	);
 }
 
-const retryOptions = { timeoutMs: 1000, databaseId: "db_1" };
+const BUDGET_MS = 3_000;
+
+function options(callerLeft = () => false) {
+	return {
+		databaseId: "db_1",
+		deadline: startDbDeadline(BUDGET_MS, { requestId: "req_1", callerLeft }),
+	};
+}
+
+function sqlError(): Error {
+	return new Error("UNIQUE constraint failed", {
+		cause: Object.assign(new Error("UNIQUE constraint failed"), {
+			name: "ResponseError",
+			code: "SQLITE_CONSTRAINT",
+		}),
+	});
+}
+
+/** Never answers; fails the way an aborted request does. */
+async function stall(timeoutMs: number, cancel?: AbortSignal): Promise<never> {
+	await sleep(timeoutMs, undefined, { signal: cancel });
+	throw new DOMException("aborted", "TimeoutError");
+}
 
 describe("isReadOnlyStatement", () => {
 	it.each([
@@ -78,16 +107,16 @@ describe("isRetryableLibsqlError", () => {
 	});
 });
 
-describe("withLibsqlRetry", () => {
+describe("runLibsqlRead", () => {
+	const { answerWithinMs, readAttemptMs } = planDbAttempts(BUDGET_MS);
+
 	it("retries a read once after a reset", async () => {
 		const run = vi
 			.fn<() => Promise<string>>()
 			.mockRejectedValueOnce(fetchFailed("ECONNRESET"))
 			.mockResolvedValueOnce("ok");
 
-		await expect(
-			withLibsqlRetry({ ...retryOptions, readOnly: true }, run),
-		).resolves.toBe("ok");
+		await expect(runLibsqlRead(options(), run)).resolves.toBe("ok");
 		expect(run).toHaveBeenCalledTimes(2);
 	});
 
@@ -96,33 +125,165 @@ describe("withLibsqlRetry", () => {
 			.fn<() => Promise<string>>()
 			.mockRejectedValue(fetchFailed("ECONNRESET"));
 
-		await expect(
-			withLibsqlRetry({ ...retryOptions, readOnly: true }, run),
-		).rejects.toThrow("fetch failed");
+		await expect(runLibsqlRead(options(), run)).rejects.toThrow("fetch failed");
 		expect(run).toHaveBeenCalledTimes(2);
 	});
 
-	it("does not retry a write after a reset", async () => {
+	it("does not retry an SQL error", async () => {
+		const run = vi.fn<() => Promise<string>>().mockRejectedValue(sqlError());
+
+		await expect(runLibsqlRead(options(), run)).rejects.toThrow("UNIQUE");
+		expect(run).toHaveBeenCalledTimes(1);
+	});
+
+	it("sends a silent read again and cancels the silent one", async () => {
+		let cancelled = false;
+		const run = vi
+			.fn<(timeoutMs: number, cancel?: AbortSignal) => Promise<string>>()
+			.mockImplementationOnce(async (timeoutMs, cancel) => {
+				cancel?.addEventListener("abort", () => (cancelled = true));
+				return await stall(timeoutMs, cancel);
+			})
+			.mockResolvedValueOnce("ok");
+
+		const start = performance.now();
+		await expect(runLibsqlRead(options(), run)).resolves.toBe("ok");
+		expect(performance.now() - start).toBeLessThan(readAttemptMs + 400);
+		expect(run).toHaveBeenCalledTimes(2);
+		expect(cancelled).toBe(true);
+	});
+
+	it("still takes the first answer when the read was only slow", async () => {
+		const run = vi
+			.fn<(timeoutMs: number, cancel?: AbortSignal) => Promise<string>>()
+			.mockImplementationOnce(
+				async () => await sleep(readAttemptMs + 300, "slow"),
+			)
+			.mockImplementationOnce(stall);
+
+		await expect(runLibsqlRead(options(), run)).resolves.toBe("slow");
+	});
+
+	it("answers inside the caller's budget when both attempts stall", async () => {
+		const run = vi.fn(stall);
+
+		const start = performance.now();
+		await expect(runLibsqlRead(options(), run)).rejects.toBeInstanceOf(
+			LibsqlTimeoutError,
+		);
+		expect(performance.now() - start).toBeLessThan(BUDGET_MS);
+		expect(performance.now() - start).toBeGreaterThan(answerWithinMs - 100);
+		expect(run).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("runLibsqlWrite", () => {
+	const warn = vi.spyOn(logger, "warn");
+
+	beforeEach(() => {
+		warn.mockClear();
+	});
+
+	it("does not retry a write after a reset, and says it may have committed", async () => {
 		const run = vi
 			.fn<() => Promise<string>>()
 			.mockRejectedValue(fetchFailed("ECONNRESET"));
 
-		await expect(
-			withLibsqlRetry({ ...retryOptions, readOnly: false }, run),
-		).rejects.toThrow("fetch failed");
+		await expect(runLibsqlWrite(options(), run)).rejects.toThrow(
+			"fetch failed",
+		);
 		expect(run).toHaveBeenCalledTimes(1);
+		expect(warn).toHaveBeenCalledExactlyOnceWith(
+			"DB write stalled",
+			expect.objectContaining({
+				databaseId: "db_1",
+				request_id: "req_1",
+				outcome: "unknown",
+				mayHaveCommitted: true,
+				errorCode: "ECONNRESET",
+			}),
+		);
 	});
 
-	it("reports a body-read abort as a timeout", async () => {
-		const abort = new DOMException("aborted", "TimeoutError");
-		const run = vi.fn<() => Promise<string>>().mockRejectedValue(abort);
+	it("gives a stalled write the whole budget and sends it once", async () => {
+		const run = vi.fn(stall);
 
-		const error = await withLibsqlRetry(
-			{ ...retryOptions, readOnly: false },
-			run,
-		).catch((caught: unknown) => caught);
+		const error = await runLibsqlWrite(options(), run).catch(
+			(caught: unknown) => caught,
+		);
 		expect(error).toBeInstanceOf(LibsqlTimeoutError);
+		expect(String(error)).toContain("may have been applied");
 		expect(extractErrorCode(error)).toBe("ETIMEDOUT");
+		expect(run).toHaveBeenCalledTimes(1);
+
+		const [message, fields] = warn.mock.calls[0];
+		expect(message).toBe("DB write stalled");
+		expect(fields).toMatchObject({
+			budgetMs: BUDGET_MS,
+			outcome: "unknown",
+			mayHaveCommitted: true,
+		});
+		const { durationMs } = fields as { durationMs: number };
+		expect(durationMs).toBeGreaterThan(2_000);
+		expect(durationMs).toBeLessThan(BUDGET_MS);
+	});
+
+	it("retries a write that never reached the server", async () => {
+		const run = vi
+			.fn<() => Promise<string>>()
+			.mockRejectedValueOnce(fetchFailed("ECONNREFUSED"))
+			.mockResolvedValueOnce("ok");
+
+		await expect(runLibsqlWrite(options(), run)).resolves.toBe("ok");
+		expect(run).toHaveBeenCalledTimes(2);
+	});
+
+	it("never sends a write whose time is already up", async () => {
+		const run = vi.fn<() => Promise<string>>().mockResolvedValue("ok");
+
+		await expect(
+			runLibsqlWrite(
+				{
+					databaseId: "db_1",
+					deadline: startDbDeadline(BUDGET_MS, {
+						startedAt: performance.now() - BUDGET_MS,
+					}),
+				},
+				run,
+			),
+		).rejects.toThrow("before it was sent");
+		expect(run).not.toHaveBeenCalled();
+		expect(warn).toHaveBeenCalledExactlyOnceWith(
+			"DB write stalled",
+			expect.objectContaining({ outcome: "not_sent", mayHaveCommitted: false }),
+		);
+	});
+
+	it("logs a write that committed after its caller hung up", async () => {
+		await expect(
+			runLibsqlWrite(
+				options(() => true),
+				async () => "ok",
+			),
+		).resolves.toBe("ok");
+		expect(warn).toHaveBeenCalledExactlyOnceWith(
+			"DB write abandoned",
+			expect.objectContaining({
+				databaseId: "db_1",
+				outcome: "committed",
+				mayHaveCommitted: true,
+			}),
+		);
+	});
+
+	it("stays quiet about writes the server answered", async () => {
+		await runLibsqlWrite(options(), async () => "ok");
+		await expect(
+			runLibsqlWrite(options(), async () => {
+				throw sqlError();
+			}),
+		).rejects.toThrow("UNIQUE");
+		expect(warn).not.toHaveBeenCalled();
 	});
 });
 
@@ -274,6 +435,7 @@ describe("Turso usage metering", () => {
 			placement,
 			"SELECT id FROM t WHERE w = ?",
 			[5],
+			startDbDeadline(BUDGET_MS),
 		);
 
 		expect(pipeline).toHaveBeenCalledOnce();
@@ -291,6 +453,8 @@ describe("Turso usage metering", () => {
 		const result = await executeStatement(
 			placement,
 			"UPDATE t SET w = w + 1 WHERE id <= 10",
+			[],
+			startDbDeadline(BUDGET_MS),
 		);
 
 		expect(result.meta).toMatchObject({
@@ -319,10 +483,14 @@ describe("Turso usage metering", () => {
 			}),
 		);
 
-		const results = await executeBatch(placement, [
-			{ query: "SELECT id FROM t" },
-			{ query: "UPDATE t SET w = w + 1 WHERE id <= 10" },
-		]);
+		const results = await executeBatch(
+			placement,
+			[
+				{ query: "SELECT id FROM t" },
+				{ query: "UPDATE t SET w = w + 1 WHERE id <= 10" },
+			],
+			startDbDeadline(BUDGET_MS),
+		);
 
 		expect(results.map((result) => result.meta.rows_read)).toEqual([500, 11]);
 		expect(results.map((result) => result.meta.rows_written)).toEqual([0, 20]);
@@ -331,7 +499,12 @@ describe("Turso usage metering", () => {
 	it("falls back to rows returned when the server reports no usage", async () => {
 		serveHrana(pipelineBody({ type: "execute", result: stmtResult([1, 2]) }));
 
-		const result = await executeStatement(placement, "SELECT id FROM t");
+		const result = await executeStatement(
+			placement,
+			"SELECT id FROM t",
+			[],
+			startDbDeadline(BUDGET_MS),
+		);
 
 		expect(result.meta.rows_read).toBe(2);
 		expect(result.meta.rows_written).toBe(0);

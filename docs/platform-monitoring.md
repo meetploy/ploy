@@ -14,6 +14,8 @@ The in-process collector has no metrics SDK/exporter dependency. `startPlatformM
 
 Register `createPlatformMetricsMiddleware()` before every route and other middleware in each Hono application, including API's early product-analytics ingestion route. It awaits downstream handling, including Hono's error handler, and records only the final HTTP status. It does not read logs or request bodies. The exact paths `/`, `/livez`, `/readyz`, `/health`, `/healthz` and `/metrics` are excluded, independent of query strings and status, so dependency probes cannot dilute application failure ratios. Only GET and HEAD health probes are excluded; POST business requests, including legacy DB requests to `/`, are measured. Prefixes such as `/health/details` are not excluded.
 
+For the DB service's time limits, retries and stall log lines, see [database-service.md](database-service.md).
+
 DB starts its collector after the application listener boots. On SIGTERM or SIGINT it stops accepting requests, drains active HTTP requests and stops the collector before exiting; repeated signals do not interrupt that drain. Other services attach collection to their existing boot/shutdown lifecycle.
 
 ## Metric contract and cardinality

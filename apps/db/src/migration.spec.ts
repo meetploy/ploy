@@ -8,7 +8,7 @@ import { createClient } from "@libsql/client";
 import Database from "better-sqlite3";
 import { describe, expect, test } from "vitest";
 
-import { executeBatch, executeMigration } from "./libsql.js";
+import { executeBatch, executeMigration, startDbDeadline } from "./libsql.js";
 import {
 	executeBasicMigration,
 	guardedMigrationStatements,
@@ -195,6 +195,10 @@ const rebuild = [
 	"INSERT INTO ploy_internal_db_migrations VALUES ('rebuild.sql', 'checksum')",
 ];
 
+function deadline() {
+	return startDbDeadline(30_000);
+}
+
 async function withLibsql(
 	fn: (
 		placement: Parameters<typeof executeMigration>[0],
@@ -237,6 +241,7 @@ describe("atomic parent-table rebuilds", () => {
 			await executeBatch(
 				placement,
 				rebuild.map((query) => ({ query })),
+				deadline(),
 			);
 			for (const table of children) {
 				expect((await client.execute(`SELECT * FROM ${table}`)).rows).toEqual(
@@ -253,7 +258,7 @@ describe("atomic parent-table rebuilds", () => {
 					client.execute(`SELECT * FROM ${table} ORDER BY id`),
 				),
 			);
-			await executeMigration(placement, rebuild);
+			await executeMigration(placement, rebuild, deadline());
 			for (const [i, table] of children.entries()) {
 				expect(
 					(await client.execute(`SELECT * FROM ${table} ORDER BY id`)).rows,
@@ -296,7 +301,7 @@ describe("atomic parent-table rebuilds", () => {
 		test(`libSQL rolls back schema, data, and bookkeeping on ${failure}`, async () => {
 			await withLibsql(async (placement, client) => {
 				await expect(
-					executeMigration(placement, [...rebuild, failure]),
+					executeMigration(placement, [...rebuild, failure], deadline()),
 				).rejects.toThrow();
 				expect(
 					(await client.execute("SELECT * FROM user ORDER BY id")).rows,
@@ -316,7 +321,7 @@ describe("atomic parent-table rebuilds", () => {
 				expect((await client.execute("PRAGMA foreign_keys")).rows).toEqual([
 					{ foreign_keys: 1 },
 				]);
-				await executeMigration(placement, rebuild);
+				await executeMigration(placement, rebuild, deadline());
 			});
 		});
 
@@ -372,7 +377,7 @@ describe("atomic parent-table rebuilds", () => {
 
 test("HTTP migration disables foreign keys before BEGIN and restores them after COMMIT on one stream", async () => {
 	await withLibsql(async (placement, _client, trace) => {
-		await executeMigration(placement, rebuild);
+		await executeMigration(placement, rebuild, deadline());
 		expect(trace).toHaveLength(1);
 		expect(trace[0].slice(0, 2)).toEqual([
 			"PRAGMA foreign_keys=off",
@@ -384,7 +389,9 @@ test("HTTP migration disables foreign keys before BEGIN and restores them after 
 
 test("HTTP fails closed before DROP when the backend ignores foreign_keys=OFF", async () => {
 	await withLibsql(async (placement, client, trace) => {
-		await expect(executeMigration(placement, rebuild)).rejects.toThrow();
+		await expect(
+			executeMigration(placement, rebuild, deadline()),
+		).rejects.toThrow();
 		expect(trace.flat()).not.toContain("DROP TABLE user");
 		expect(trace[0].slice(-2)).toEqual(["ROLLBACK", "PRAGMA foreign_keys=on"]);
 		for (const table of ["user", ...children]) {

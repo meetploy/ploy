@@ -182,7 +182,7 @@ export function initializeQueue(service, endpoint, deploymentHost) {
 
 // Auth runtime code - provides auth methods for server-side use
 const AUTH_RUNTIME_CODE = `
-var AUTH_FETCH_TIMEOUT_MS = 10000;
+var AUTH_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS)};
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 export function initializeAuth(service, endpoint) {
@@ -200,6 +200,9 @@ export function initializeAuth(service, endpoint) {
 		}, AUTH_FETCH_TIMEOUT_MS);
 		const data = await response.json();
 		if (!response.ok) {
+			if (response.headers?.get("X-Ploy-Error-Code") === "timeout") {
+				throw createServiceUnavailableError("internal", new Error("the auth database did not respond in time"));
+			}
 			const error = new Error(data.message || data.error || "Auth request failed");
 			error.status = response.status;
 			error.code = data.code;
@@ -280,7 +283,7 @@ export function initializeAuth(service, endpoint) {
 
 // Shared retry helper for all broker-backed runtimes (state, cache, fs)
 const BROKER_RETRY_CODE = `
-var BROKER_FETCH_TIMEOUT_MS = 10000;
+var BROKER_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS)};
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 export async function fetchWithRetry(service, url, options, maxRetries) {
