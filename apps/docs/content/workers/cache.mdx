@@ -152,9 +152,13 @@ An organization can hold up to 64 MiB in Ploy Cache, across all its projects and
 cache stores. Keys and a small overhead for each entry count too. When a new
 value does not fit, Ploy removes other entries of your organization: the ones
 that expire soonest first, and entries without a `ttl` last, starting with the
-oldest. Entries of other organizations are never removed for yours.
+oldest.
 
-`set()` throws when a single value is larger than the limit.
+When the cache as a whole is full, Ploy makes room the same way in the
+organizations that hold the most.
+
+`set()` throws when a single value is larger than the limit. If you host Ploy
+yourself, you can [change the limits](/self-host#redis).
 
 ## Multiple Cache Bindings
 

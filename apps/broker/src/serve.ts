@@ -22,7 +22,7 @@ import { logger } from "@meetploy/logger";
 import { startCronPolling } from "./cron-polling.js";
 import { createNextjsCacheService } from "./nextjs-cache-service.js";
 import { startQueuePolling } from "./queue-polling.js";
-import { cacheRoutes } from "./routes/cache.js";
+import { cacheRoutes, startCacheSweeper } from "./routes/cache.js";
 import { fsRoutes } from "./routes/fs.js";
 import { NEXTJS_CACHE_RUNTIME_ROUTE } from "./routes/nextjs-cache.js";
 import { queueRoutes } from "./routes/queue.js";
@@ -106,6 +106,14 @@ async function findActiveRuntimeProject(
 		},
 		columns: { deploymentUrl: true },
 	});
+}
+
+async function existingOrganizationIds(ids: string[]): Promise<Set<string>> {
+	const organizations = await db.query.organization.findMany({
+		where: { id: { in: ids } },
+		columns: { id: true },
+	});
+	return new Set(organizations.map(({ id }) => id));
 }
 
 async function runtimeDeploymentExists(
@@ -255,6 +263,7 @@ const cleanupWorkflowPolling = startWorkflowPolling();
 const cleanupQueuePolling = startQueuePolling();
 const cleanupCronPolling = startCronPolling();
 const cleanupTimerPolling = startTimerPolling();
+const cleanupCacheSweeper = startCacheSweeper(existingOrganizationIds);
 const cleanupNextjsCacheSweeper = nextjsCache.startSweeper();
 
 const port = Number(process.env.PORT) || 4005;
@@ -280,6 +289,7 @@ async function gracefulShutdown(signal: string) {
 		cleanupQueuePolling(),
 		cleanupCronPolling(),
 		cleanupTimerPolling(),
+		cleanupCacheSweeper(),
 		cleanupNextjsCacheSweeper(),
 	]);
 	nextjsCache.redis?.disconnect();

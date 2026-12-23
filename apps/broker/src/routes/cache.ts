@@ -54,6 +54,8 @@ redis.on("error", (err) =>
 
 const store = createCacheStore(redis);
 
+export const startCacheSweeper = store.startSweeper;
+
 export const cacheRoutes = new Hono();
 
 cacheRoutes.post("/get", async (c) => {

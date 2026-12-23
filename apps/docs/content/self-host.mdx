@@ -855,13 +855,30 @@ Configure Redis memory limits:
 
 ```bash
 # Add to docker-compose.yml redis service
-command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+command: redis-server --maxmemory 256mb --maxmemory-policy volatile-lru
 ```
 
-With an `allkeys-*` policy, Redis makes room for [cache](/workers/cache) entries
-by itself. With any other policy, each organization can hold up to 64 MiB of
-them, and at most a quarter of `maxmemory`. Set `CACHE_ORGANIZATION_LIMIT_BYTES`
-on the broker to change the 64 MiB.
+Redis also holds build logs, usage and jobs that must not be evicted. Do not use
+an `allkeys-*` policy: it can evict them when Redis is full.
+
+Ploy limits how much memory [cache](/workers/cache) entries take and removes only
+cache entries to stay within the limits:
+
+```bash
+# Add to .env (both optional, in bytes)
+CACHE_ORGANIZATION_LIMIT_BYTES=67108864
+CACHE_TOTAL_LIMIT_BYTES=134217728
+```
+
+| Setting                          | Default                                       |
+| -------------------------------- | --------------------------------------------- |
+| `CACHE_ORGANIZATION_LIMIT_BYTES` | 64 MiB, at most a quarter of the Redis memory |
+| `CACHE_TOTAL_LIMIT_BYTES`        | Half of the Redis memory                      |
+
+The Redis memory is `maxmemory`. Without `maxmemory`, half of the machine's
+memory counts instead. With an `allkeys-*` policy the limits are off, because
+Redis then makes room by itself. When you raise the total, leave enough memory for
+logs, usage and jobs.
 
 ### Worker Concurrency
 

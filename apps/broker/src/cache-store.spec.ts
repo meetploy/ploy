@@ -1,5 +1,13 @@
 import { Redis } from "ioredis";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 
 import { logger } from "@meetploy/logger";
 
@@ -16,11 +24,21 @@ const redis = new Redis({
 	db: 14,
 });
 
-const memoryInfo = (policy: string, maxMemory = 4 * LIMIT) =>
-	`# Memory\r\nused_memory:1000\r\nmaxmemory:${maxMemory}\r\nmaxmemory_policy:${policy}\r\n`;
+const memoryInfo = (
+	policy: string,
+	maxMemory = 4 * LIMIT,
+	systemMemory = 1e9,
+) =>
+	`# Memory\r\nused_memory:1000\r\ntotal_system_memory:${systemMemory}\r\nmaxmemory:${maxMemory}\r\nmaxmemory_policy:${policy}\r\n`;
 
-function createStore(policy = "volatile-lru", maxMemory?: number) {
-	vi.spyOn(redis, "info").mockResolvedValue(memoryInfo(policy, maxMemory));
+function createStore(
+	policy = "volatile-lru",
+	maxMemory?: number,
+	systemMemory?: number,
+) {
+	vi.spyOn(redis, "info").mockResolvedValue(
+		memoryInfo(policy, maxMemory, systemMemory),
+	);
 	return createCacheStore(redis);
 }
 
@@ -28,11 +46,30 @@ const entries = async (organizationId: string) =>
 	(await redis.keys(`${organizationId}:*`)).sort();
 
 const chargedBytes = async (organizationId: string) =>
-	Number(await redis.hget(`cache-usage:${organizationId}:sizes`, ""));
+	Number(await redis.zscore("cache-usage:organizations", organizationId));
+
+/** The accounting matches the entries that exist. */
+async function expectConsistent() {
+	const ids = await redis.zrange("cache-usage:organizations", 0, -1);
+	let total = 0;
+	for (const id of ids) {
+		const sizes = await redis.hgetall(`cache-usage:${id}:sizes`);
+		const order = await redis.zrange(`cache-usage:${id}:order`, 0, -1);
+		expect(Object.keys(sizes).sort()).toEqual(order.sort());
+		expect(await entries(id)).toEqual(order);
+		const sum = Object.values(sizes).reduce((a, b) => a + Number(b), 0);
+		expect(await chargedBytes(id)).toBe(sum);
+		total += sum;
+	}
+	expect(Number(await redis.get("cache-usage:total"))).toBe(total);
+	return total;
+}
 
 describe("cache store", () => {
 	beforeEach(async () => {
 		vi.restoreAllMocks();
+		vi.stubEnv("CACHE_ORGANIZATION_LIMIT_BYTES", "");
+		vi.stubEnv("CACHE_TOTAL_LIMIT_BYTES", "");
 		await redis.flushdb();
 	});
 
@@ -112,18 +149,119 @@ describe("cache store", () => {
 		expect(await redis.dbsize()).toBe(0);
 	});
 
-	it("leaves nothing behind once the last entry expires", async () => {
+	it("takes room from the largest organizations when all together are at the limit", async () => {
+		// 400,000 bytes for all: more than four full organizations need.
+		const store = createStore("volatile-lru", 8 * LIMIT);
+		vi.stubEnv("CACHE_ORGANIZATION_LIMIT_BYTES", String(LIMIT));
+		for (let index = 0; index < 9; index++) {
+			for (const id of ["a", "b", "c", "d", "e", "f", "g", "h"]) {
+				expect(await store.set(id, `${id}:c:${index}`, VALUE, 600)).toBe(true);
+			}
+		}
+		expect(await expectConsistent()).toBeLessThanOrEqual(4 * LIMIT);
+		const before = await chargedBytes("a");
+
+		for (let index = 0; index < 4; index++) {
+			expect(await store.set("new", `new:c:${index}`, VALUE, 60)).toBe(true);
+		}
+
+		expect(await entries("new")).toHaveLength(4);
+		expect(await expectConsistent()).toBeLessThanOrEqual(4 * LIMIT);
+		for (const id of ["a", "b", "c", "d", "e", "f", "g", "h"]) {
+			expect(await chargedBytes(id)).toBeGreaterThan(before / 2);
+		}
+
+		// One that writes on and on only replaces its own entries.
+		for (let index = 0; index < 50; index++) {
+			await store.set("a", `a:c:more-${index}`, VALUE, 600);
+		}
+		expect(await entries("new")).toHaveLength(4);
+	});
+
+	it("stores a large value of one organization among many small ones", async () => {
+		const store = createStore("volatile-lru", 4 * LIMIT);
+		for (let index = 0; index < 40; index++) {
+			await store.set(`o${index}`, `o${index}:c:1`, VALUE, 600);
+		}
+		expect(await store.set("a", "a:c:1", "x".repeat(80_000), 60)).toBe(true);
+		expect(await redis.exists("a:c:1")).toBe(1);
+		expect(await expectConsistent()).toBeLessThanOrEqual(2 * LIMIT);
+	});
+
+	it("takes its limits from the settings", async () => {
+		vi.stubEnv("CACHE_ORGANIZATION_LIMIT_BYTES", "50000");
+		vi.stubEnv("CACHE_TOTAL_LIMIT_BYTES", "80000");
+		const store = createStore("noeviction", 0);
+		for (let index = 0; index < 10; index++) {
+			await store.set("a", `a:c:${index}`, VALUE);
+			await store.set("b", `b:c:${index}`, VALUE);
+		}
+		expect(await store.set("a", "a:c:large", "x".repeat(50_000))).toBe(false);
+		expect(await chargedBytes("a")).toBeLessThanOrEqual(50_000);
+		const total = await expectConsistent();
+		expect(total).toBeLessThanOrEqual(80_000);
+		expect(total).toBeGreaterThan(60_000);
+	});
+
+	it("has limits without maxmemory too", async () => {
+		const store = createStore("noeviction", 0, 8 * LIMIT);
+		for (let index = 0; index < 30; index++) {
+			await store.set("a", `a:c:${index}`, VALUE);
+			await store.set("b", `b:c:${index}`, VALUE);
+			await store.set("c", `c:c:${index}`, VALUE);
+		}
+		expect(await chargedBytes("a")).toBeLessThanOrEqual(LIMIT);
+		expect(await expectConsistent()).toBeLessThanOrEqual(2 * LIMIT);
+	});
+
+	it("counts entries that were there before and leaves other keys alone", async () => {
+		const store = createStore();
+		for (let index = 0; index < 30; index++) {
+			await redis.set(`a:c:${index}`, VALUE);
+		}
+		await redis.set("b:c:1", VALUE, "EX", 600);
+		await redis.set("platform:c:1", VALUE);
+		await redis.xadd("a:stream", "*", "a", VALUE);
+
+		await store.sweep((ids) =>
+			Promise.resolve(new Set(ids.filter((id) => id !== "platform"))),
+		);
+
+		expect((await entries("b")).length).toBe(1);
+		expect(await redis.exists("platform:c:1", "a:stream")).toBe(2);
+		await redis.del("a:stream");
+		expect((await entries("a")).length).toBeGreaterThan(5);
+		expect(await chargedBytes("a")).toBeLessThanOrEqual(LIMIT);
+		await expectConsistent();
+		await store.sweep((ids) => Promise.resolve(new Set(ids)));
+		await redis.del("platform:c:1");
+	});
+
+	it("leaves nothing behind once the entries expired", async () => {
 		const store = createStore();
 		await store.set("a", "a:c:1", VALUE, 1);
-		await store.set("a", "a:c:2", VALUE, 60);
-		expect(await redis.ttl("cache-usage:a:sizes")).toBeGreaterThan(50);
-		await store.set("a", "a:c:3", VALUE);
-		expect(await redis.ttl("cache-usage:a:sizes")).toBe(-1);
-
 		await store.set("b", "b:c:1", VALUE, 1);
-		await vi.waitFor(async () => expect(await redis.keys("*b:*")).toEqual([]), {
+		await vi.waitFor(async () => expect(await redis.exists("a:c:1")).toBe(0), {
 			timeout: 5000,
 		});
+		await vi.waitFor(
+			async () => {
+				await store.sweep(() => Promise.resolve(new Set()));
+				expect(await redis.dbsize()).toBe(0);
+			},
+			{ timeout: 5000 },
+		);
+	});
+
+	it("keeps counting when the settings of Redis are not available", async () => {
+		const store = createStore();
+		await store.set("a", "a:c:1", VALUE, 60);
+		vi.spyOn(redis, "info").mockRejectedValue(new Error("not available"));
+
+		await expect(
+			createCacheStore(redis).sweep(() => Promise.resolve(new Set())),
+		).rejects.toThrow("not available");
+		expect(await chargedBytes("a")).toBeGreaterThan(0);
 	});
 
 	it("accepts values up to the limit and keeps the entry otherwise", async () => {
@@ -133,11 +271,10 @@ describe("cache store", () => {
 		expect(await redis.get("a:c:1")).toBe(VALUE);
 	});
 
-	it.each([
-		["allkeys-lru", 4 * LIMIT],
-		["noeviction", 0],
-	])("sets no limit with %s and maxmemory %i", async (policy, maxMemory) => {
-		const store = createStore(policy, maxMemory);
+	it("sets no limit with an allkeys policy", async () => {
+		await createStore().set("a", "a:c:0", VALUE);
+		const store = createStore("allkeys-lru");
+		await store.sweep((ids) => Promise.resolve(new Set(ids)));
 		for (let index = 0; index < 30; index++) {
 			await store.set("a", `a:c:${index}`, VALUE, index % 2 ? 60 : undefined);
 		}
@@ -152,6 +289,110 @@ describe("cache store", () => {
 
 		expect(await store.set("a", "a:c:1", VALUE, 60)).toBe(true);
 		expect(await redis.get("a:c:1")).toBe(VALUE);
+	});
+
+	describe("with a real maxmemory", () => {
+		const ROOM = 24 * 1024 * 1024;
+		const KB = "x".repeat(1024);
+		const organizations = Array.from({ length: 12 }, (_, i) => `full${i}`);
+		let settings: [string, string][];
+
+		beforeEach(async () => {
+			settings = await Promise.all(
+				["maxmemory", "maxmemory-policy"].map(
+					async (name): Promise<[string, string]> => [
+						name,
+						((await redis.config("GET", name)) as string[])[1],
+					],
+				),
+			);
+		});
+
+		afterEach(async () => {
+			await redis.config("SET", ...settings[0]);
+			await redis.config("SET", ...settings[1]);
+		});
+
+		/** Leaves Redis `ROOM` bytes and returns a function that reads the free part. */
+		async function limitMemory(policy: string) {
+			const used = async () =>
+				Number(/^used_memory:(\d+)/m.exec(await redis.info("memory"))?.[1]);
+			const max = (await used()) + ROOM;
+			await redis.config("SET", "maxmemory", max);
+			await redis.config("SET", "maxmemory-policy", policy);
+			// Other tests share this Redis: count only what this one may use.
+			vi.stubEnv("CACHE_TOTAL_LIMIT_BYTES", String(ROOM / 2));
+			vi.stubEnv("CACHE_ORGANIZATION_LIMIT_BYTES", String(ROOM / 4));
+			return async () => max - (await used());
+		}
+
+		const inBatches = async (
+			count: number,
+			write: (index: number) => Promise<unknown>,
+		) => {
+			for (let start = 0; start < count; start += 500) {
+				await Promise.all(
+					Array.from({ length: Math.min(500, count - start) }, (_, index) =>
+						write(start + index),
+					),
+				);
+			}
+		};
+
+		async function expectOthersCanWrite(
+			store: ReturnType<typeof createCacheStore>,
+			free: () => Promise<number>,
+		) {
+			for (let index = 0; index < 100; index++) {
+				await redis.xadd("stream", "*", "a", KB);
+				expect(await store.set("small", `small:c:${index}`, KB, 60)).toBe(true);
+			}
+			expect(await redis.xlen("stream")).toBe(100);
+			expect(await entries("small")).toHaveLength(100);
+			expect(await free()).toBeGreaterThan(ROOM / 4);
+		}
+
+		it.each([
+			["volatile-lru", 600],
+			["volatile-lru", undefined],
+			["noeviction", undefined],
+		])(
+			"many full organizations leave room for streams and others: %s, ttl %s",
+			async (policy, ttl) => {
+				const free = await limitMemory(policy);
+				const store = createCacheStore(redis);
+				await redis.set("platform", "kept");
+
+				await inBatches(30_000, async (index) => {
+					const id = organizations[index % organizations.length];
+					expect(await store.set(id, `${id}:c:${index}`, KB, ttl)).toBe(true);
+				});
+
+				await expectOthersCanWrite(store, free);
+				expect(await redis.get("platform")).toBe("kept");
+			},
+		);
+
+		it("makes room in a Redis that is already full of cache entries", async () => {
+			const free = await limitMemory("noeviction");
+			await redis.set("platform", "kept");
+			await expect(
+				inBatches(40_000, (index) =>
+					redis.set(`full${index % 12}:c:${index}`, KB),
+				),
+			).rejects.toThrow("OOM");
+			await expect(redis.xadd("stream", "*", "a", KB)).rejects.toThrow("OOM");
+
+			const store = createCacheStore(redis);
+			const stop = store.startSweeper((ids) =>
+				Promise.resolve(new Set(ids.filter((id) => id.startsWith("full")))),
+			);
+			await stop();
+
+			await expectOthersCanWrite(store, free);
+			expect(await redis.get("platform")).toBe("kept");
+			expect(await redis.dbsize()).toBeGreaterThan(1000);
+		});
 	});
 
 	it("logs once a minute that an organization reached its limit", async () => {
@@ -170,7 +411,7 @@ describe("cache store", () => {
 		expect(warn).toHaveBeenCalledTimes(1);
 		expect(warn.mock.calls[0][1]).toMatchObject({
 			organizationId: "a",
-			limitBytes: LIMIT,
+			limits: { organization: LIMIT, total: 2 * LIMIT },
 			stored: true,
 		});
 		now = 60_000;
