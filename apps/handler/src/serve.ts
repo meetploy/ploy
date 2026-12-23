@@ -98,7 +98,6 @@ import {
 	normalizeClientIp,
 } from "@meetploy/shared";
 
-import { CACHE_RUNTIME_CODE } from "./cache-runtime-code.js";
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 import {
@@ -282,8 +281,7 @@ export function initializeAuth(service, endpoint) {
 }
 `;
 
-// Retry helper for the state runtime. The cache has a shorter limit of its own
-// (cache-runtime-code.ts).
+// Shared retry helper for all broker-backed runtimes (state, cache, fs)
 const BROKER_RETRY_CODE = `
 var BROKER_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS)};
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
@@ -535,6 +533,41 @@ export function initializeState(service, endpoint) {
 
 		async update(key, update) {
 			await requestState(service, endpoint, "update", { key, update });
+		},
+	};
+}`;
+
+// Cache runtime code - Redis-backed ephemeral key-value store via broker.
+// Mirrors the documented/emulator API (packages/shared/src/cache-runtime.ts):
+// get/set with optional TTL (seconds).
+const CACHE_RUNTIME_CODE = `
+import { fetchWithRetry } from "./broker-retry.js";
+
+export function initializeCache(service, endpoint) {
+	return {
+		async get(key) {
+			const response = await fetchWithRetry(service, endpoint + "get", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ key }),
+			}, 3);
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Cache get failed (status " + response.status + "): " + errorText);
+			}
+			const result = await response.json();
+			return result.value ?? null;
+		},
+		async set(key, value, options) {
+			const response = await fetchWithRetry(service, endpoint + "set", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ key, value, ttl: options?.ttl ?? null }),
+			}, 3);
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Cache set failed (status " + response.status + "): " + errorText);
+			}
 		},
 	};
 }`;
@@ -1395,7 +1428,7 @@ function loadDeploymentWorker(
 					js: QUEUE_RUNTIME_CODE,
 				};
 			}
-			if (hasStateBindings) {
+			if (hasCacheBindings || hasStateBindings) {
 				modules["__ploy_runtime/broker-retry.js"] = {
 					js: BROKER_RETRY_CODE,
 				};
