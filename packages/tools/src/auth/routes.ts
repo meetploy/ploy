@@ -38,7 +38,7 @@ import {
 	resetPasswordMessage,
 	verifyEmailMessage,
 } from "./emails.js";
-import { AuthHttpError } from "./errors.js";
+import { accountChangedError, AuthHttpError } from "./errors.js";
 import {
 	AUTH_METADATA_MAX_BYTES,
 	AuthHookFailedError,
@@ -137,7 +137,7 @@ import {
 	type PublicUser,
 	type StoredUser,
 } from "./types.js";
-import { insertForUser } from "./user-rows.js";
+import { findUserOf, insertForUser } from "./user-rows.js";
 
 import type { AuthAfterHookName, AuthBeforeHookName } from "@meetploy/shared";
 import type { AuthHookEventBase, AuthMethod } from "@meetploy/types";
@@ -938,7 +938,7 @@ async function currentSession(
 	) {
 		return null;
 	}
-	const user = await findUserById(rt, payload.sub);
+	const user = await findUserOf(rt, "sessions", session.id);
 	if (!user) {
 		return null;
 	}
@@ -1504,7 +1504,8 @@ async function claimUnverifiedAccount(
 		return user;
 	}
 	// Once before, so an attempt that fails can be repeated, and once after, for
-	// what was added in between. Nothing is added after that: `insertForUser`.
+	// what was added in between. Requests that read the account before it was
+	// verified add nothing after that: `insertForUser` and `/password/change`.
 	await dropSignInMethods(rt, user.id);
 	await rt.store.execute(
 		`UPDATE ${rt.tables.users} SET password_hash = '', email_verified = 1, updated_at = ? WHERE id = ?`,
@@ -1918,7 +1919,7 @@ async function freshSessionUser(
 		session.id === payload.jti &&
 		session.user_id === payload.sub &&
 		Date.parse(session.expires_at) > Date.now()
-			? await findUserById(rt, session.user_id)
+			? await findUserOf(rt, "sessions", session.id)
 			: undefined;
 	if (!session || !user) {
 		throw new AuthHttpError(401, "Invalid or expired session", "unauthorized");
@@ -2223,9 +2224,9 @@ export async function resolveOAuthUser(
 			],
 		);
 		await storeProviderTokens(rt, existing[0].id, tokens);
-		const user = await findUserById(rt, existing[0].user_id);
+		const user = await findUserOf(rt, "identities", existing[0].id);
 		if (!user) {
-			throw new OAuthError("Linked account no longer exists");
+			throw accountChangedError();
 		}
 		return { user, newUser: false };
 	}
@@ -2576,8 +2577,8 @@ export function createAuthRoutes(
 			}
 			if (result.needsRehash) {
 				await rt.store.execute(
-					`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ?`,
-					[await hashPassword(password), now(), user.id],
+					`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
+					[await hashPassword(password), now(), user.id, user.password_hash],
 				);
 			}
 			if (transport === "cookie" && requiresVerification(rt, user)) {
@@ -2807,8 +2808,8 @@ export function createAuthRoutes(
 			}
 			const passwordHash = await hashPassword(newPassword);
 			await rt.store.execute(
-				`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND COALESCE(password_hash, '') = ?`,
-				[passwordHash, now(), user.id, currentHash],
+				`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND COALESCE(password_hash, '') = ? AND email_verified = ?`,
+				[passwordHash, now(), user.id, currentHash, user.email_verified],
 			);
 			const updated = await findUserById(rt, user.id);
 			if (!updated || updated.password_hash !== passwordHash) {
@@ -3844,7 +3845,7 @@ export function createAuthRoutes(
 			);
 			const passkey = passkeys[0];
 			const user = passkey
-				? await findUserById(rt, passkey.user_id)
+				? await findUserOf(rt, "passkeys", passkey.id)
 				: undefined;
 			if (!passkey || !user) {
 				throw new AuthHttpError(401, "Unknown passkey", "invalid_credentials");

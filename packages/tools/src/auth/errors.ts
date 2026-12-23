@@ -11,3 +11,12 @@ export class AuthHttpError extends Error {
 		this.name = "AuthHttpError";
 	}
 }
+
+/** The account started over while a request was still using it. */
+export function accountChangedError(): AuthHttpError {
+	return new AuthHttpError(
+		401,
+		"Your account changed while you were signing in. Sign in again.",
+		"unauthorized",
+	);
+}

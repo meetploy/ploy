@@ -1541,51 +1541,220 @@ describe("social sign-in", () => {
 			expect(await context.googleAccount()).toBe("linked@example.com");
 		});
 
-		it.each([
-			["a sign-in link", signInWithLink],
-			["a password reset", resetPassword],
-		])("asks to sign in again after %s in between", async (_name, prove) => {
-			const context = await accountWithMethods(false);
-			const { app, runtime, store } = context;
-			let proved = false;
-			runtime.hooks = {
-				before: async (name) => {
-					if (name === "beforeSignIn" && !proved) {
-						proved = true;
-						await prove(context);
-					}
-					return { allow: true, message: null };
-				},
-				after: () => Promise.resolve(),
-			};
+		const proofs = [
+			["a sign-in link", signInWithLink, null],
+			["a password reset", resetPassword, "brand new password"],
+		] as const;
 
-			const signin = await app.request(
-				"/signin",
-				json({ email: "a@example.com", password: "password123" }),
-			);
-			expect(signin.status).toBe(401);
-			expect(cookieValue(signin, SESSION_COOKIE)).toBeUndefined();
-
-			store.db.prepare("UPDATE ploy_users SET email_verified = 0").run();
-			const [user] = await store.query<StoredUser>(
-				"SELECT * FROM ploy_users WHERE email = 'a@example.com'",
-			);
-			store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
-			await expect(
-				resolveOAuthUser(
-					runtime,
-					"google",
-					{
-						providerUserId: "g-later",
-						email: null,
-						emailVerified: false,
-						name: null,
-						image: null,
+		it.each(proofs)(
+			"asks to sign in again after %s in between",
+			async (_name, prove) => {
+				const context = await accountWithMethods(false);
+				const { app, runtime, store } = context;
+				let proved = false;
+				runtime.hooks = {
+					before: async (name) => {
+						if (name === "beforeSignIn" && !proved) {
+							proved = true;
+							await prove(context);
+						}
+						return { allow: true, message: null };
 					},
-					user,
+					after: () => Promise.resolve(),
+				};
+
+				const signin = await app.request(
+					"/signin",
+					json({ email: "a@example.com", password: "password123" }),
+				);
+				expect(signin.status).toBe(401);
+				expect(cookieValue(signin, SESSION_COOKIE)).toBeUndefined();
+
+				store.db.prepare("UPDATE ploy_users SET email_verified = 0").run();
+				const [user] = await store.query<StoredUser>(
+					"SELECT * FROM ploy_users WHERE email = 'a@example.com'",
+				);
+				store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+				await expect(
+					resolveOAuthUser(
+						runtime,
+						"google",
+						{
+							providerUserId: "g-later",
+							email: null,
+							emailVerified: false,
+							name: null,
+							image: null,
+						},
+						user,
+					),
+				).rejects.toMatchObject({ status: 401 });
+				expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			},
+		);
+
+		/** Prove the address right before or after a statement of a request. */
+		function proveDuring(
+			context: Awaited<ReturnType<typeof accountWithMethods>>,
+			statement: string,
+			prove: (typeof proofs)[number][1],
+		) {
+			const { store } = context;
+			let proved = false;
+			const proveOnce = async (sql: string) => {
+				if (!proved && sql.includes(statement)) {
+					proved = true;
+					await prove(context);
+				}
+			};
+			const { execute, query } = store;
+			store.execute = async (sql, params) => {
+				await proveOnce(sql);
+				await execute(sql, params);
+			};
+			store.query = async <T>(sql: string, params?: unknown[]) => {
+				const rows = await query<T>(sql, params);
+				await proveOnce(sql);
+				return rows;
+			};
+			return () => proved;
+		}
+
+		const signInWithPassword = async (
+			{ app }: Awaited<ReturnType<typeof accountWithMethods>>,
+			password: string,
+		) =>
+			(await app.request("/signin", json({ email: "a@example.com", password })))
+				.status;
+
+		it("sets no password when the address is verified in between", async () => {
+			const context = await accountWithMethods(false);
+			const { app, store, cookie } = context;
+			store.db.prepare("UPDATE ploy_users SET password_hash = ''").run();
+
+			const change = await app.request(
+				new Request("http://localhost/password/change", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Cookie: cookie.slice(2),
+					},
+					body: new ReadableStream(
+						{
+							async pull(controller) {
+								await signInWithLink(context);
+								controller.enqueue(
+									new TextEncoder().encode(
+										'{"newPassword":"changed password"}',
+									),
+								);
+								controller.close();
+							},
+						},
+						{ highWaterMark: 0 },
+					),
+					duplex: "half",
+				} as RequestInit),
+			);
+
+			expect(change.status).toBe(409);
+			expect(await signInWithPassword(context, "changed password")).toBe(401);
+		});
+
+		it.each(proofs)(
+			"keeps the password from %s while an older hash is renewed",
+			async (_name, prove, current) => {
+				const context = await accountWithMethods(false);
+				const legacy = `salt:${pbkdf2Sync("password123", "salt", 100000, 64, "sha512").toString("hex")}`;
+				context.store.db
+					.prepare("UPDATE ploy_users SET password_hash = ?")
+					.run(legacy);
+				const proved = proveDuring(
+					context,
+					"SET password_hash = ?, updated_at",
+					prove,
+				);
+
+				expect(await signInWithPassword(context, "password123")).toBe(401);
+
+				expect(proved()).toBe(true);
+				expect(await signInWithPassword(context, "password123")).toBe(401);
+				if (current) {
+					expect(await signInWithPassword(context, current)).toBe(200);
+				}
+			},
+		);
+
+		it("asks to sign in again when the provider was removed in between", async () => {
+			const context = await accountWithMethods(false);
+			const proved = proveDuring(
+				context,
+				"SELECT id, user_id FROM ploy_identities",
+				signInWithLink,
+			);
+
+			const callback = await googleSignIn(context.app);
+
+			expect(proved()).toBe(true);
+			expect(cookieValue(callback, SESSION_COOKIE)).toBeUndefined();
+			expect(callback.headers.get("Location")).toContain(
+				"ploy_auth_error=unauthorized",
+			);
+		});
+
+		it("accepts no session that ended while it was read", async () => {
+			const context = await accountWithMethods(false);
+			const proved = proveDuring(
+				context,
+				"SELECT id, user_id, revoked",
+				signInWithLink,
+			);
+
+			const me = await context.app.request("/me", {
+				headers: { Cookie: context.cookie.slice(2) },
+			});
+
+			expect(proved()).toBe(true);
+			expect(me.status).toBe(401);
+		});
+
+		it("accepts no passkey that was removed while it was read", async () => {
+			const context = await accountWithMethods(false);
+			const { app } = context;
+			vi.mocked(webauthn.verifyAuthenticationResponse).mockResolvedValueOnce({
+				verified: true,
+				authenticationInfo: {
+					credentialID: "pk",
+					newCounter: 1,
+					userVerified: true,
+					credentialDeviceType: "singleDevice",
+					credentialBackedUp: false,
+					origin: "https://app.example.com",
+					rpID: "app.example.com",
+				},
+			});
+			const options = await app.request(
+				"/passkey/login/options",
+				json({}, { Origin: "https://app.example.com" }),
+			);
+			const proved = proveDuring(
+				context,
+				"SELECT * FROM ploy_passkeys WHERE id",
+				signInWithLink,
+			);
+
+			const login = await app.request(
+				"/passkey/login/verify",
+				json(
+					{ response: { id: "pk" } },
+					{ Cookie: `${FLOW_COOKIE}=${cookieValue(options, FLOW_COOKIE)}` },
 				),
-			).rejects.toMatchObject({ status: 401 });
-			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			);
+			vi.mocked(webauthn.verifyAuthenticationResponse).mockReset();
+
+			expect(proved()).toBe(true);
+			expect(login.status).toBe(401);
+			expect(cookieValue(login, SESSION_COOKIE)).toBeUndefined();
 		});
 
 		it("starts over again when an attempt did not finish", async () => {
