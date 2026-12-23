@@ -858,6 +858,11 @@ Configure Redis memory limits:
 command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
 ```
 
+With an `allkeys-*` policy, Redis makes room for [cache](/workers/cache) entries
+by itself. With any other policy, each organization can hold up to 64 MiB of
+them, and at most a quarter of `maxmemory`. Set `CACHE_ORGANIZATION_LIMIT_BYTES`
+on the broker to change the 64 MiB.
+
 ### Worker Concurrency
 
 Adjust worker concurrency:

@@ -362,16 +362,9 @@ export function lockWindowKey(projectId: string): string {
 	return `${projectPrefix(projectId)}:lock-window`;
 }
 
-// Shared helpers. Every script that uses them takes KEYS[1] = global byte
-// counter and KEYS[2] = project set; per-project keys are derived from the
-// project id (all in its hash slot; the platform Redis is not clustered).
-// `now` is Redis server time so index scores and PX expiry share one clock. A
-// counter is only decremented while it exists, so a missing counter is never
-// recreated with a negative value.
-const LUA_HELPERS = `
-local GLOBAL = KEYS[1]
-local PROJECTS = KEYS[2]
-local PENDING = '${PENDING_KEY}'
+// Server time and what a stored string costs. `now` is Redis server time so
+// index scores and expiry share one clock.
+export const LUA_MEMORY_HELPERS = `
 local function server_now()
   local t = redis.call('TIME')
   return tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -400,6 +393,17 @@ end
 local function charge(value_len, key_len, member_len, overhead)
   return sds(value_len) + sds(key_len) + 2 * sds(member_len) + overhead
 end
+`;
+
+// Shared helpers. Every script that uses them takes KEYS[1] = global byte
+// counter and KEYS[2] = project set; per-project keys are derived from the
+// project id (all in its hash slot; the platform Redis is not clustered).
+// A counter is only decremented while it exists, so a missing counter is never
+// recreated with a negative value.
+const LUA_HELPERS = `${LUA_MEMORY_HELPERS}
+local GLOBAL = KEYS[1]
+local PROJECTS = KEYS[2]
+local PENDING = '${PENDING_KEY}'
 local function decr_if_present(key, amount)
   if amount ~= 0 and redis.call('EXISTS', key) == 1 then
     redis.call('DECRBY', key, amount)
