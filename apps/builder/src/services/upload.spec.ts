@@ -276,6 +276,28 @@ describe("upload service", () => {
 				});
 			});
 
+			test.each(["..\\..\\index.js", "docs\\.\\index.html", "..?module"])(
+				"uploads no file named %s",
+				async (name) => {
+					const { outputDir, assetsDir } = await writeAssetBuild({
+						binding: "ASSETS",
+					});
+					await writeFile(join(assetsDir, name), "content");
+
+					const result = await uploadToS3(
+						outputDir,
+						testRepositoryId,
+						testDeploymentId,
+						"dynamic",
+						{ assetsDir },
+					);
+
+					expect(result.success).toBe(false);
+					expect(result.error).toContain(name);
+					expect(sentCommands()).toEqual([]);
+				},
+			);
+
 			test("names only an entrypoint within the build in the manifest", async () => {
 				await writeFile(join(testDir, "index.js"), "export default {};");
 				await writeFile(

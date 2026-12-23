@@ -12,6 +12,7 @@ import {
 	ASSET_INDEX_OBJECT_NAME,
 	encodeModulePack,
 	isWorkerJavaScriptModulePath,
+	hasDotSegment,
 	manifestMainModule,
 	MODULE_PACK_OBJECT_NAME,
 	type ModulePackModule,
@@ -306,6 +307,12 @@ async function collectFilesForUpload(
 					originalName: entry.name,
 					s3Key,
 				});
+			}
+
+			if (hasDotSegment(s3Key)) {
+				throw new Error(
+					`Cannot upload ${relativePath}: "." and ".." are not allowed as folder or file names`,
+				);
 			}
 
 			const contentType = getContentType(s3Key);

@@ -1,10 +1,6 @@
 export const MODULE_PACK_OBJECT_NAME = "ploy-modules.pack.gz";
 
-/**
- * Whether an object key has a `.` or `..` segment. The S3 client puts keys
- * into a URL path, which resolves those segments, so such a key would read an
- * object outside the deployment's own prefix.
- */
+/** Whether a key has a `.` or `..` segment. */
 export function hasDotSegment(key: string): boolean {
 	return key.split("/").some((segment) => segment === "." || segment === "..");
 }

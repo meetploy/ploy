@@ -384,7 +384,7 @@ async function loadModulesFromS3(
 				objects,
 				MODULE_DOWNLOAD_CONCURRENCY,
 				async (obj) => {
-					if (!obj.Key) {
+					if (!obj.Key || hasDotSegment(obj.Key)) {
 						return;
 					}
 					const key = obj.Key;
