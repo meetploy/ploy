@@ -48,6 +48,7 @@ function ChatLink({
 
 function markdownOptions(onNavigate: () => void) {
 	return {
+		disableParsingRawHTML: true,
 		overrides: {
 			h1: { props: { className: "text-base font-bold mt-2 mb-1" } },
 			h2: { props: { className: "text-sm font-semibold mt-2 mb-1" } },
