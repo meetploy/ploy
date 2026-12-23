@@ -10,6 +10,8 @@ export default defineConfig({
 		react(),
 		tailwindcss(),
 		dts({
+			// Without an explicit root, TypeScript 6+ emits declarations under src/.
+			compilerOptions: { rootDir: resolve(__dirname, "src") },
 			include: ["src"],
 			exclude: ["src/**/*.stories.tsx"],
 		}),
