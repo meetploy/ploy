@@ -1,0 +1,67 @@
+# Temporary: shows how the queue of release-images.yml behaves. Only sleeps.
+name: queue-check
+on:
+  push:
+    branches:
+      - ci/skip-images-without-code
+permissions: {}
+jobs:
+  running:
+    concurrency:
+      group: ${{ format('queue-check-{0}', github.ref) }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/queue-check-called.yml
+  after-20s:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 20
+  waiting:
+    needs: after-20s
+    concurrency:
+      group: ${{ format('queue-check-{0}', github.ref) }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/queue-check-called.yml
+  decide-skip:
+    needs: after-20s
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - id: decide
+        run: sleep 10 && echo "build=false" >> "$GITHUB_OUTPUT"
+  skipping:
+    needs: decide-skip
+    if: ${{ !cancelled() && needs.decide-skip.outputs.build != 'false' }}
+    concurrency:
+      group: ${{ needs.decide-skip.outputs.build == 'false' && format('queue-check-skipped-{0}', github.run_id) || format('queue-check-{0}', github.ref) }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/queue-check-called.yml
+  decide-off:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - id: decide
+        run: echo "build=false" >> "$GITHUB_OUTPUT"
+  builds-without-decision:
+    needs: decide-off
+    if: ${{ !cancelled() && needs.decide-off.outputs.build != 'false' }}
+    concurrency:
+      group: ${{ needs.decide-off.outputs.build == 'false' && format('queue-check-skipped-{0}', github.run_id) || 'queue-check-b' }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/queue-check-called.yml
+  decide-fails:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - id: decide
+        run: exit 1
+  builds-after-failed-decision:
+    needs: decide-fails
+    if: ${{ !cancelled() && needs.decide-fails.outputs.build != 'false' }}
+    concurrency:
+      group: ${{ needs.decide-fails.outputs.build == 'false' && format('queue-check-skipped-{0}', github.run_id) || 'queue-check-c' }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/queue-check-called.yml
