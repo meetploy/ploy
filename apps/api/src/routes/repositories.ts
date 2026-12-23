@@ -6,7 +6,7 @@ import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { getGitHubInstallationForStatus } from "@/services/github-installation.js";
 import { scanRepositoryForPloyProjects } from "@/services/repo-scan.js";
 import {
-	assertGitHubRepositoryReadable,
+	getGitHubRepositoryAccess,
 	assertPloyGitEnabled,
 	findAuthorizedRepository,
 	getAuthorizedRepository,
@@ -428,6 +428,22 @@ const getDetectedProjects = createRoute({
 			description:
 				"Returns ploy.yaml files detected in the repo with their resolved name and whether they are already enabled or pending.",
 		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: z.string() }),
+				},
+			},
+			description: "The GitHub account is not connected.",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: z.string() }),
+				},
+			},
+			description: "GitHub did not allow access to the repository.",
+		},
 		404: {
 			content: {
 				"application/json": {
@@ -459,7 +475,7 @@ repositories.openapi(getDetectedProjects, async (c) => {
 		}
 
 		if (repository.provider === RepositoryProvider.GITHUB) {
-			await assertGitHubRepositoryReadable(user.id, repository);
+			await getGitHubRepositoryAccess(user.id, repository.githubId);
 		}
 
 		const provider = getSourceProvider(repository, { userId: user.id });

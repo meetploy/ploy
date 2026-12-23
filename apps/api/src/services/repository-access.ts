@@ -82,36 +82,99 @@ export async function getAuthorizedRepository(
 	return repository;
 }
 
-/**
- * Asks GitHub, with the user's own connection, whether they can read a stored
- * repository. The stored row alone does not follow changes on GitHub.
- */
-export async function assertGitHubRepositoryReadable(
+/** What a user's own GitHub connection may do with a repository. */
+interface GitHubRepositoryAccess {
+	push: boolean;
+}
+
+const requestOptions = () => ({ signal: AbortSignal.timeout(10_000) });
+
+function gitHubError(error: unknown): HTTPException {
+	const { status, response } = error as {
+		status?: number;
+		response?: { headers?: Record<string, string | undefined> };
+	};
+	const headers = response?.headers ?? {};
+	if (status === 401) {
+		return new HTTPException(401, { message: "GitHub account not connected" });
+	}
+	if (status === 404) {
+		return new HTTPException(404, {
+			message: "Repository not found in your GitHub account",
+		});
+	}
+	const limited =
+		status === 429 ||
+		!!headers["retry-after"] ||
+		headers["x-ratelimit-remaining"] === "0";
+	if (status === 403 && !limited) {
+		return new HTTPException(403, {
+			message: headers["x-github-sso"]
+				? "Your GitHub organization asks for single sign-on. Reconnect GitHub to authorize it."
+				: "GitHub did not allow access to this repository",
+		});
+	}
+	return new HTTPException(503, {
+		message: limited
+			? "GitHub is limiting requests right now. Try again in a few minutes."
+			: "GitHub did not answer. Try again in a few minutes.",
+	});
+}
+
+async function askGitHub<T>(
 	userId: string,
-	repository: Pick<Repository, "githubId">,
-): Promise<void> {
+	ask: (octokit: Octokit) => Promise<T>,
+): Promise<T> {
 	const token = await getGitHubToken(userId);
 	if (!token) {
 		throw new HTTPException(401, { message: "GitHub account not connected" });
 	}
 	try {
-		await new Octokit({ auth: token }).request(
-			"GET /repositories/{repository_id}",
-			{ repository_id: repository.githubId },
-		);
+		return await ask(new Octokit({ auth: token }));
 	} catch (error) {
-		const status =
-			error && typeof error === "object" && "status" in error
-				? error.status
-				: undefined;
-		if (status === 401) {
-			throw new HTTPException(401, { message: "GitHub account not connected" });
-		}
-		if (status === 403 || status === 404) {
-			throw new HTTPException(404, {
-				message: "Repository not found in your GitHub account",
-			});
-		}
-		throw error;
+		throw gitHubError(error);
 	}
+}
+
+/**
+ * Asks GitHub, with the user's own connection, what they may do with a stored
+ * repository. Throws when they cannot read it or GitHub cannot be asked.
+ */
+export async function getGitHubRepositoryAccess(
+	userId: string,
+	githubId: number | null,
+): Promise<GitHubRepositoryAccess> {
+	return await askGitHub(userId, async (octokit) => {
+		const { data } = await octokit.request(
+			"GET /repositories/{repository_id}",
+			{
+				repository_id: githubId,
+				request: requestOptions(),
+			},
+		);
+		const { permissions } = data as { permissions?: { push?: boolean } };
+		return { push: permissions?.push === true };
+	});
+}
+
+/** The same for every repository the user is a member or collaborator of. */
+export async function listGitHubRepositoryAccess(
+	userId: string,
+): Promise<Map<number, GitHubRepositoryAccess>> {
+	return await askGitHub(userId, async (octokit) => {
+		const access = new Map<number, GitHubRepositoryAccess>();
+		for (let page = 1; ; page++) {
+			const { data } = await octokit.request("GET /user/repos", {
+				per_page: 100,
+				page,
+				request: requestOptions(),
+			});
+			for (const { id, permissions } of data) {
+				access.set(id, { push: permissions?.push === true });
+			}
+			if (data.length < 100) {
+				return access;
+			}
+		}
+	});
 }

@@ -355,7 +355,11 @@ githubWebhook.post("/webhook", async (c) => {
 			// Upsert installation record
 			const installation = await upsertGitHubInstallation(
 				installationPayload.installation,
-				userId,
+				installationPayload.action === "created"
+					? userId
+					: await findUserByGitHubAccount(
+							installationPayload.installation.account.id,
+						),
 			);
 
 			// Process all repositories in the installation

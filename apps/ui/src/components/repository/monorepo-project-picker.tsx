@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import { useApi } from "@/lib/fetch-client";
 
 import { Button, Input, Label } from "@meetploy/storybook";
@@ -37,7 +38,7 @@ export function MonorepoProjectPicker({
 		onSkipRef.current = onSkip;
 	});
 
-	const { data, isLoading, error } = api.useQuery(
+	const { data, isLoading, error, refetch } = api.useQuery(
 		"get",
 		"/repositories/{repositoryId}/detected-projects",
 		{ params: { path: { repositoryId } } },
@@ -79,11 +80,24 @@ export function MonorepoProjectPicker({
 
 	const [submitting, setSubmitting] = useState(false);
 
-	// Show loading/scanning until we have confirmed monorepo data and rows are ready
-	if (isLoading || !data || baseRows === null) {
+	if (error && "message" in error) {
 		return (
-			<div className="text-sm text-muted-foreground py-4">
-				Scanning repository for ploy.yaml files…
+			<div className="space-y-3">
+				<div className="text-sm text-destructive">{error.message}</div>
+				<p className="text-sm text-muted-foreground">
+					Reconnect GitHub to continue with this repository.
+				</p>
+				<div className="flex flex-wrap items-center gap-2">
+					<GitHubReconnectActions />
+					<Button
+						variant="ghost"
+						size="sm"
+						className="h-8 text-xs"
+						onClick={() => void refetch()}
+					>
+						Try again
+					</Button>
+				</div>
 			</div>
 		);
 	}
@@ -97,6 +111,15 @@ export function MonorepoProjectPicker({
 				<Button variant="outline" size="sm" onClick={onSkip}>
 					Create as single project
 				</Button>
+			</div>
+		);
+	}
+
+	// Show loading/scanning until we have confirmed monorepo data and rows are ready
+	if (isLoading || !data || baseRows === null) {
+		return (
+			<div className="text-sm text-muted-foreground py-4">
+				Scanning repository for ploy.yaml files…
 			</div>
 		);
 	}

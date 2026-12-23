@@ -22,6 +22,7 @@ import type { ServerTypes } from "@/vars.js";
 
 const github = vi.hoisted(() => ({
 	readableBy: [] as string[],
+	failure: null as { status?: number; response?: object } | null,
 	installation: { id: 0, account: { id: 0, login: "acme" } },
 }));
 
@@ -33,6 +34,11 @@ vi.mock("@octokit/rest", () => ({
 		public request(route: string) {
 			if (route === "GET /repos/{owner}/{repo}/installation") {
 				return Promise.resolve({ data: github.installation });
+			}
+			if (github.failure) {
+				return Promise.reject(
+					Object.assign(new Error("GitHub"), github.failure),
+				);
 			}
 			return github.readableBy.includes(String(this.options.auth))
 				? Promise.resolve({ data: {} })
@@ -104,6 +110,7 @@ async function projectCount(repositoryId: string) {
 async function sendInstallationEvent(
 	event: "installation" | "installation_repositories",
 	senderId: number,
+	action = event === "installation" ? "created" : "added",
 ) {
 	const repository = {
 		id: randomId(),
@@ -112,7 +119,7 @@ async function sendInstallationEvent(
 		private: true,
 	};
 	const body = JSON.stringify({
-		action: event === "installation" ? "created" : "added",
+		action,
 		installation: github.installation,
 		sender: { id: senderId, login: "sender" },
 		repositories: [repository],
@@ -131,6 +138,7 @@ async function sendInstallationEvent(
 		body,
 	});
 	expect(response.status).toBe(200);
+	return repository.id;
 }
 
 async function installationOwner() {
@@ -177,6 +185,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	github.readableBy = ["user-token"];
+	github.failure = null;
 	github.installation = {
 		id: randomId(),
 		account: { id: randomId(), login: "acme" },
@@ -236,6 +245,68 @@ describe("projects from a stored GitHub repository", () => {
 		expect(response.status).toBe(404);
 	});
 
+	test("asks to connect GitHub when the connection does not work", async () => {
+		const repository = await createRepository();
+		const connection = async (accessTokenExpiresAt: Date | null) => {
+			await db
+				.update(tables.account)
+				.set({ accessToken: "user-token", accessTokenExpiresAt })
+				.where(eq(tables.account.accountId, String(userAccountId)));
+		};
+		const expectReconnect = async () => {
+			for (const response of [
+				await createProject(repository.id),
+				await app.request(`/repositories/${repository.id}/detected-projects`),
+			]) {
+				expect(response.status).toBe(401);
+				expect(await response.json()).toEqual({
+					message: "GitHub account not connected",
+				});
+			}
+		};
+
+		await connection(new Date(Date.now() - 1000));
+		await expectReconnect();
+		await connection(null);
+		github.failure = { status: 401 };
+		await expectReconnect();
+		expect(await projectCount(repository.id)).toBe(0);
+	});
+
+	test.each([
+		[403, {}, 403, /did not allow access/],
+		[403, { "x-github-sso": "required" }, 403, /single sign-on/],
+		[403, { "x-ratelimit-remaining": "0" }, 503, /limiting requests/],
+		[403, { "retry-after": "60" }, 503, /limiting requests/],
+		[429, {}, 503, /limiting requests/],
+		[502, {}, 503, /did not answer/],
+		[undefined, {}, 503, /did not answer/],
+	])(
+		"explains a GitHub answer of %s with %j",
+		async (status, headers, expected, message) => {
+			github.failure = { status, response: { headers } };
+			const repository = await createRepository();
+
+			const response = await createProject(repository.id);
+
+			expect(response.status).toBe(expected);
+			expect(await response.json()).toEqual({
+				message: expect.stringMatching(message) as string,
+			});
+		},
+	);
+
+	test("asks GitHub for each repository of an installation", async () => {
+		await sendInstallationEvent("installation", userAccountId);
+		const other = await sendInstallationEvent(
+			"installation_repositories",
+			userAccountId,
+		);
+		github.failure = { status: 404 };
+
+		expect((await createProject(String(other))).status).toBe(404);
+	});
+
 	test("records an organization's installation without an owner", async () => {
 		const repository = await createRepository();
 
@@ -255,6 +326,9 @@ describe("projects from a stored GitHub repository", () => {
 
 	test("records who installed the app once GitHub reports it", async () => {
 		await sendInstallationEvent("installation_repositories", userAccountId);
+		expect(await installationOwner()).toBeNull();
+
+		await sendInstallationEvent("installation", userAccountId, "suspend");
 		expect(await installationOwner()).toBeNull();
 
 		await sendInstallationEvent("installation", holderAccountId);

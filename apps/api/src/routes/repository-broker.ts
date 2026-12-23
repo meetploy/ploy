@@ -537,7 +537,7 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 			user.id,
 		);
 		await liveRegistration(b);
-		const repos = await eligibleRepositories(user.id);
+		const repos = await eligibleRepositories(user.id, g.permissions);
 		c.header(
 			"Content-Security-Policy",
 			"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",

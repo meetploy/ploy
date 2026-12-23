@@ -25,7 +25,7 @@ import {
 	upsertRepositoryFromGitHub,
 } from "@/services/project-provision.js";
 import {
-	assertGitHubRepositoryReadable,
+	getGitHubRepositoryAccess,
 	assertPloyGitEnabled,
 } from "@/services/repository-access.js";
 import { createPloyRepository } from "@/services/storage-repository.js";
@@ -1360,7 +1360,7 @@ projects.openapi(createProject, async (c) => {
 	}
 
 	if (repository) {
-		await assertGitHubRepositoryReadable(user.id, repository);
+		await getGitHubRepositoryAccess(user.id, repository.githubId);
 	} else {
 		// If repository doesn't exist in our system, fetch it from GitHub and create it
 		const token = await getGitHubToken(user.id);

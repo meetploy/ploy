@@ -9,6 +9,7 @@ import {
 
 import { gitBranch, gitSha } from "./repository-broker-policy.js";
 import {
+	assertGitHubAccess,
 	authorizeRepository,
 	selectedRepository,
 } from "./repository-broker.js";
@@ -123,6 +124,7 @@ export async function listRepositoryRefs(
 		});
 	}
 	const { repo, installation } = await selectedRepository(g);
+	await assertGitHubAccess(g.ownerUserId, repo.githubId, false);
 	let credential: { token: string };
 	try {
 		credential = await issueSelectedRepositoryCredential(
