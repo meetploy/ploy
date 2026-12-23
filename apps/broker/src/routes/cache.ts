@@ -20,7 +20,8 @@ interface CacheSetRequest {
 	cacheName: string;
 	organizationId: string;
 	key: string;
-	value: string;
+	/** Text, but the runtime passes on what the worker gave. */
+	value?: unknown;
 	ttl?: number | null;
 }
 
@@ -85,7 +86,7 @@ cacheRoutes.post("/set", async (c) => {
 		const stored = await store.set(
 			req.organizationId,
 			redisKey,
-			req.value,
+			String(req.value ?? ""),
 			req.ttl && req.ttl > 0 ? req.ttl : undefined,
 		);
 		if (!stored) {

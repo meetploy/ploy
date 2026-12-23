@@ -150,9 +150,9 @@ const valid = stored !== null && stored === submittedCode;
 
 An organization can hold up to 64 MiB in Ploy Cache, across all its projects and
 cache stores. Keys and a small overhead for each entry count too. When a new
-value does not fit, Ploy removes other entries of your organization: the ones
-that expire soonest first, and entries without a `ttl` last, starting with the
-oldest.
+value does not fit, Ploy removes other entries of your organization, starting
+with the ones that were written longest ago. An entry can go before its `ttl`
+ends.
 
 When the cache as a whole is full, Ploy makes room the same way in the
 organizations that hold the most.

@@ -875,6 +875,11 @@ CACHE_TOTAL_LIMIT_BYTES=134217728
 | `CACHE_ORGANIZATION_LIMIT_BYTES` | 64 MiB, at most a quarter of the Redis memory |
 | `CACHE_TOTAL_LIMIT_BYTES`        | Half of the Redis memory                      |
 
+The limits also apply to entries that were stored before you upgrade to a version
+that has them. An organization that holds more than its limit then loses entries
+when the broker starts. To keep them, set `CACHE_ORGANIZATION_LIMIT_BYTES`, and
+`CACHE_TOTAL_LIMIT_BYTES` if needed, before you upgrade.
+
 The Redis memory is `maxmemory`. Without `maxmemory`, half of the machine's
 memory counts instead. With an `allkeys-*` policy the limits are off, because
 Redis then makes room by itself. When you raise the total, leave enough memory for

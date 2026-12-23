@@ -1,4 +1,5 @@
 import { logger } from "@meetploy/logger";
+import { CACHE_USAGE_LUA, REMOVE_CACHE_ENTRIES_SCRIPT } from "@meetploy/shared";
 
 import {
 	DEFAULT_NEXTJS_CACHE_LIMITS,
@@ -18,6 +19,8 @@ const SWEEP_LOCK_KEY = "cache-usage:sweep";
 const SCAN_COUNT = 250;
 /** Entries one script run may remove, so that it never blocks Redis for long. */
 const REMOVE_LIMIT = 1000;
+/** Of a sorted set entry, next to its name. */
+const EXPIRY_OVERHEAD_BYTES = 96;
 const { entryOverheadBytes: ENTRY_OVERHEAD_BYTES } =
 	DEFAULT_NEXTJS_CACHE_LIMITS;
 
@@ -26,59 +29,46 @@ export type CacheStoreRedis = Pick<
 	"get" | "set" | "setex" | "info" | "eval" | "evalsha" | "scan"
 >;
 
-// Accounting, all without expiry, so that a `volatile-*` policy keeps it:
-//   cache-usage:total          bytes of all entries
-//   cache-usage:organizations  sorted set: organization -> its bytes
-//   cache-usage:<org>:sizes    hash: entry -> its bytes
-//   cache-usage:<org>:order    sorted set: entry -> expiry (ms), or
-//                              NEVER + time of the write
-const LUA_ACCOUNT = `${LUA_MEMORY_HELPERS}
-local NEVER = 1e15
-local TOTAL, ORGS = 'cache-usage:total', 'cache-usage:organizations'
-local function int(n) return string.format('%.0f', n) end
-local function account(id)
-  local prefix = 'cache-usage:' .. id
-  return {id = id, sizes = prefix .. ':sizes', order = prefix .. ':order'}
-end
-local function used(a) return tonumber(redis.call('ZSCORE', ORGS, a.id) or '0') end
+const LUA_ACCOUNT = `${LUA_MEMORY_HELPERS}${CACHE_USAGE_LUA}
 local function total() return tonumber(redis.call('GET', TOTAL) or '0') end
-local function size_of(a, entry) return tonumber(redis.call('HGET', a.sizes, entry) or '0') end
-local function add(a, bytes)
-  if bytes == 0 then return end
-  redis.call('ZINCRBY', ORGS, int(bytes), a.id)
-  if redis.call('INCRBY', TOTAL, int(bytes)) == 0 then redis.call('DEL', TOTAL) end
+-- Bytes of an entry with its accounting; \`ttl\` adds one to the expiry set.
+local function cost_of(value_len, entry, ttl, overhead)
+  local cost = charge(value_len, #entry, #entry, overhead)
+  return ttl and cost + sds(#entry) + ${EXPIRY_OVERHEAD_BYTES} or cost
 end
-local function track(a, entry, cost, score)
+-- \`ttl\` in milliseconds, or nil for an entry without expiry.
+local function track(a, entry, cost, now, ttl)
   add(a, cost - size_of(a, entry))
   redis.call('HSET', a.sizes, entry, int(cost))
-  redis.call('ZADD', a.order, int(score), entry)
-end
-local function close_if_empty(a)
-  if redis.call('EXISTS', a.order) == 0 then
-    add(a, -used(a))
-    redis.call('ZREM', ORGS, a.id)
-    redis.call('DEL', a.sizes)
+  redis.call('ZADD', a.written, int(now), entry)
+  if ttl then
+    redis.call('ZADD', a.expiry, int(now + ttl), entry)
+  else
+    redis.call('ZREM', a.expiry, entry)
   end
 end
-local function forget(a, entry)
-  add(a, -size_of(a, entry))
-  redis.call('HDEL', a.sizes, entry)
-  redis.call('ZREM', a.order, entry)
-  close_if_empty(a)
+local function first_of(set, keep)
+  local first = redis.call('ZRANGE', set, 0, 1, 'WITHSCORES')
+  local at = first[1] == keep and 3 or 1
+  return first[at], tonumber(first[at + 1])
 end
 local early = 0
--- Removes the first entry of an account other than \`keep\`: an expired one, or
--- else the one that expires soonest, or else the oldest without expiry. With
--- \`expired_only\` only the first of these. False when there is none.
+-- Removes an entry of an account other than \`keep\`: an expired one, or else
+-- the one written first. With \`expired_only\` only the former. False when there
+-- is none.
 local function remove_first(a, keep, now, expired_only)
-  local first = redis.call('ZRANGE', a.order, 0, 1, 'WITHSCORES')
-  local at = first[1] == keep and 3 or 1
-  local entry, score = first[at], tonumber(first[at + 1])
-  if not entry then close_if_empty(a) end
-  if not entry or (expired_only and score > now) then return false end
+  local entry, expires = first_of(a.expiry, keep)
+  if not entry or expires > now then
+    if expired_only then return false end
+    entry = first_of(a.written, keep)
+    if not entry then
+      close_if_empty(a)
+      return false
+    end
+    early = early + 1
+  end
   redis.call('UNLINK', entry)
   forget(a, entry)
-  if score > now then early = early + 1 end
   return true
 end
 -- Makes room for an entry of \`cost\` bytes: first within the organization, then
@@ -112,28 +102,23 @@ end
 // (there is room, but no value was given) or `stored`, and how many entries
 // were removed before their expiry.
 const SET_SCRIPT = `${LUA_ACCOUNT}
-local entry, a, ttl, value = KEYS[1], account(ARGV[1]), ARGV[2], ARGV[8]
+local entry, a, ttl, value = KEYS[1], account(ARGV[1]), tonumber(ARGV[2]), ARGV[8]
 local limit, total_limit = tonumber(ARGV[3]), tonumber(ARGV[4])
-local cost = charge(tonumber(ARGV[7]), #entry, #entry, tonumber(ARGV[5]))
+local cost = cost_of(tonumber(ARGV[7]), entry, ttl, tonumber(ARGV[5]))
 if cost > limit then return {'large', 0} end
 local now = server_now()
 if not make_room(a, entry, cost, limit, total_limit, tonumber(ARGV[6]), now) then
   return {'more', early}
 end
 if not value then return {'fits', early} end
-if ttl == '' then
-  redis.call('SET', entry, value)
-  track(a, entry, cost, NEVER + now)
+if ttl then
+  redis.call('SET', entry, value, 'EX', ARGV[2])
+  track(a, entry, cost, now, ttl * 1000)
 else
-  redis.call('SET', entry, value, 'EX', ttl)
-  track(a, entry, cost, now + tonumber(ttl) * 1000)
+  redis.call('SET', entry, value)
+  track(a, entry, cost, now)
 end
 return {'stored', early}
-`;
-
-const DELETE_SCRIPT = `${LUA_ACCOUNT}
-redis.call('DEL', KEYS[1])
-forget(account(ARGV[1]), KEYS[1])
 `;
 
 // Removes what expired or is over a limit; 0 when it has to run again.
@@ -149,10 +134,21 @@ for i = 2, #ARGV, 2 do
   local a, entry = account(ARGV[i]), ARGV[i + 1]
   local ttl = redis.call('PTTL', entry)
   if ttl ~= -2 and redis.call('HEXISTS', a.sizes, entry) == 0 then
-    local cost = charge(redis.call('STRLEN', entry), #entry, #entry, tonumber(ARGV[1]))
-    track(a, entry, cost, now + (ttl == -1 and NEVER or ttl))
+    if ttl == -1 then ttl = nil end
+    track(a, entry, cost_of(redis.call('STRLEN', entry), entry, ttl, tonumber(ARGV[1])), now, ttl)
   end
 end
+`;
+
+// ARGV: organization, cursor. Gives back the bytes of entries that are gone,
+// and returns the next cursor.
+const PRUNE_SCRIPT = `${LUA_ACCOUNT}
+local a = account(ARGV[1])
+local page = redis.call('HSCAN', a.sizes, ARGV[2], 'COUNT', ${SCAN_COUNT})
+for i = 1, #page[2], 2 do
+  if redis.call('EXISTS', page[2][i]) == 0 then forget(a, page[2][i]) end
+end
+return page[1]
 `;
 
 const REMOVE_SCRIPT = `
@@ -167,9 +163,8 @@ for i = 1, #organizations, 2 do
   ids[#ids + 1] = organizations[i]
   sum = sum + tonumber(organizations[i + 1])
 end
-if #ids == 0 then
-  redis.call('DEL', 'cache-usage:total')
-else
+redis.call('DEL', 'cache-usage:total')
+if #ids > 0 then
   redis.call('SET', 'cache-usage:total', string.format('%.0f', sum))
 end
 return ids
@@ -177,7 +172,8 @@ return ids
 
 const DROP_ACCOUNTS_SCRIPT = `
 for _, id in ipairs(redis.call('ZRANGE', 'cache-usage:organizations', 0, -1)) do
-  redis.call('UNLINK', 'cache-usage:' .. id .. ':sizes', 'cache-usage:' .. id .. ':order')
+  local prefix = 'cache-usage:' .. id
+  redis.call('UNLINK', prefix .. ':sizes', prefix .. ':written', prefix .. ':expiry')
 end
 redis.call('DEL', 'cache-usage:organizations', 'cache-usage:total')
 `;
@@ -232,7 +228,8 @@ export interface CacheStore {
 	delete: (organizationId: string, key: string) => Promise<void>;
 	/**
 	 * Counts entries that are not counted yet, such as those of a version
-	 * without limits, and removes what expired or is over a limit.
+	 * without limits, stops counting those that are gone, and removes what is
+	 * over a limit.
 	 */
 	sweep: (organizations: OrganizationsCheck) => Promise<void>;
 	/** Sweeps now and regularly. Returns a cleanup that waits for a sweep. */
@@ -338,6 +335,10 @@ export function createCacheStore(
 		}
 		await adoptEntries(organizations);
 		for (const id of (await run(LIST_SCRIPT)) as string[]) {
+			let cursor = "0";
+			do {
+				cursor = String(await run(PRUNE_SCRIPT, id, cursor));
+			} while (cursor !== "0");
 			let done: unknown;
 			do {
 				done = await run(
@@ -399,7 +400,13 @@ export function createCacheStore(
 			return stored;
 		},
 		async delete(organizationId, key) {
-			await runNextjsCacheScript(redis, DELETE_SCRIPT, 1, key, organizationId);
+			await runNextjsCacheScript(
+				redis,
+				REMOVE_CACHE_ENTRIES_SCRIPT,
+				1,
+				key,
+				organizationId,
+			);
 		},
 		sweep,
 		startSweeper(organizations) {
