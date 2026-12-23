@@ -24,6 +24,9 @@ interface ImageProxyOptions {
 	};
 }
 
+/** Enough of an image to recognize its type. */
+const IMAGE_SIGNATURE_BYTES = 4096;
+
 const LOCAL_IMAGE_ORIGIN = "http://image.local";
 
 /**
@@ -70,6 +73,60 @@ export function externalImageContentType(header: string | null): string | null {
 }
 
 /**
+ * Reads the first bytes of a body, at least `IMAGE_SIGNATURE_BYTES` unless it
+ * is shorter, and returns them with a stream of the whole body. The rest is
+ * read only as fast as the client takes it.
+ */
+async function peekBody(body: ReadableStream<Uint8Array> | null): Promise<{
+	head: Uint8Array;
+	stream: ReadableStream<Uint8Array>;
+}> {
+	const reader = body?.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	let ended = !reader;
+	while (reader && !ended && size < IMAGE_SIGNATURE_BYTES) {
+		const { done, value } = await reader.read();
+		ended = done;
+		if (value) {
+			chunks.push(value);
+			size += value.byteLength;
+		}
+	}
+	const head = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) {
+		head.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	const stream = new ReadableStream<Uint8Array>(
+		{
+			start(controller) {
+				if (size > 0) {
+					controller.enqueue(head);
+				}
+				if (ended) {
+					controller.close();
+				}
+			},
+			async pull(controller) {
+				const next = await reader?.read();
+				if (!next || next.done) {
+					controller.close();
+					return;
+				}
+				controller.enqueue(next.value);
+			},
+			async cancel(reason) {
+				await reader?.cancel(reason);
+			},
+		},
+		{ highWaterMark: 0 },
+	);
+	return { head, stream };
+}
+
+/**
  * Handles Next.js image optimization proxy requests.
  * Supports both internal (relative) and external (absolute) image URLs.
  */
@@ -101,17 +158,18 @@ export async function handleImageProxy(
 			// images pass: anything else (HTML, scripts) would run as that site.
 			// Like Next.js, trust the bytes over the header: buckets often serve
 			// images as `binary/octet-stream` or without a content type.
-			const content = await response.arrayBuffer();
+			const { head, stream } = await peekBody(response.body);
 			const contentType =
-				detectImageContentType(new Uint8Array(content)) ??
+				detectImageContentType(head) ??
 				externalImageContentType(response.headers.get("content-type"));
 			if (!contentType) {
+				await stream.cancel();
 				return new Response("The requested resource isn't a valid image", {
 					status: 400,
 				});
 			}
 
-			return new Response(content, {
+			return new Response(stream, {
 				status: 200,
 				headers: {
 					"Content-Type": contentType,

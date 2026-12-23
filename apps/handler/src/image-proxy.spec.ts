@@ -159,6 +159,77 @@ describe("handleImageProxy", () => {
 		expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
 	});
 
+	it("streams external images", async () => {
+		const chunk = new Uint8Array(64 * 1024);
+		chunk.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		const chunks = 20;
+		const createImage = () => {
+			const image = { pulls: 0, cancel: vi.fn() };
+			const { env } = createEnv(
+				new Response(
+					new ReadableStream<Uint8Array>(
+						{
+							pull(controller) {
+								if (image.pulls === chunks) {
+									controller.close();
+									return;
+								}
+								image.pulls++;
+								controller.enqueue(chunk);
+							},
+							cancel: image.cancel,
+						},
+						{ highWaterMark: 0 },
+					),
+				),
+			);
+			return { image, env };
+		};
+		const imageUrl = "https://images.example/photo.png";
+
+		const read = createImage();
+		const response = await handleImageProxy({ imageUrl, fsDir, env: read.env });
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe("image/png");
+		expect(read.image.pulls).toBe(1);
+		const content = new Uint8Array(await response.arrayBuffer());
+		expect(content.byteLength).toBe(chunks * chunk.byteLength);
+		expect(content.subarray(0, 8)).toEqual(chunk.subarray(0, 8));
+
+		const left = createImage();
+		const unread = await handleImageProxy({ imageUrl, fsDir, env: left.env });
+		await unread.body?.cancel();
+		expect(left.image.pulls).toBe(1);
+		expect(left.image.cancel).toHaveBeenCalledOnce();
+	});
+
+	it("recognizes external images whose first bytes arrive separately", async () => {
+		const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00];
+		const { env } = createEnv(
+			new Response(
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						for (const byte of png) {
+							controller.enqueue(new Uint8Array([byte]));
+						}
+						controller.close();
+					},
+				}),
+			),
+		);
+
+		const response = await handleImageProxy({
+			imageUrl: "https://images.example/photo",
+			fsDir,
+			env,
+		});
+
+		expect(response.headers.get("Content-Type")).toBe("image/png");
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+			new Uint8Array(png),
+		);
+	});
+
 	it("serves external images by their bytes when the content type is generic", async () => {
 		const png = new Uint8Array([
 			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00,
