@@ -623,6 +623,7 @@ const authConfig = {
 		}) => {
 			await sendPasswordReset({ email: user.email, token });
 		},
+		revokeSessionsOnPasswordReset: true,
 		onPasswordReset: async ({ user }: { user: { id: string } }) => {
 			await endSessionsAfterPasswordReset(user.id);
 		},

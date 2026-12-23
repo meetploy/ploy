@@ -1,16 +1,34 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiAuth } from "@/auth/config.js";
+import {
+	requestEmailChange,
+	verifyEmailChange,
+} from "@/services/email-change.js";
 
-import { db, eq, tables } from "@meetploy/db";
+import {
+	db,
+	eq,
+	exchangeDeploymentAccessCode,
+	issueDeploymentAccessCode,
+	OrganizationRole,
+	tables,
+	verifyDeploymentAccessSession,
+} from "@meetploy/db";
+
+import { endSessionsAfterPasswordReset } from "./password-reset.js";
 
 const mail = vi.hoisted(() => {
 	process.env.GITHUB_CLIENT_ID = "client-id";
 	process.env.GITHUB_CLIENT_SECRET = "client-secret";
-	return { tokens: [] as string[] };
+	return { tokens: [] as string[], texts: [] as string[] };
 });
 vi.mock("@/utils/email.js", async (importOriginal) => ({
 	...(await importOriginal<object>()),
+	sendEmail: ({ text }: { text: string }) => {
+		mail.texts.push(text);
+		return Promise.resolve(true);
+	},
 	sendPasswordReset: ({ token }: { token: string }) => {
 		mail.tokens.push(token);
 		return Promise.resolve();
@@ -20,6 +38,7 @@ vi.mock("@/utils/email.js", async (importOriginal) => ({
 const password = "Password123!";
 const newPassword = "NewPassword123!";
 const emails: string[] = [];
+const organizationIds: string[] = [];
 
 async function auth(
 	method: "GET" | "POST",
@@ -87,14 +106,52 @@ async function createUser(emailVerified: boolean) {
 	};
 }
 
-async function resetPassword(email: string): Promise<void> {
+async function createProject(userId: string) {
+	const [organization] = await db
+		.insert(tables.organization)
+		.values({ name: "Reset" })
+		.returning();
+	organizationIds.push(organization.id);
+	await db.insert(tables.userOrganization).values({
+		userId,
+		organizationId: organization.id,
+		role: OrganizationRole.OWNER,
+	});
+	const deploymentUrl = `reset-${organization.id.toLowerCase()}`;
+	const [project] = await db
+		.insert(tables.project)
+		.values({
+			name: deploymentUrl,
+			organizationId: organization.id,
+			deploymentUrl,
+		})
+		.returning();
+	return { projectId: project.id, host: `${deploymentUrl}.example.com` };
+}
+
+async function requestReset(email: string): Promise<string> {
 	const sent = mail.tokens.length;
 	await auth("POST", "/request-password-reset", { body: { email } });
 	await vi.waitFor(() => expect(mail.tokens.length).toBe(sent + 1));
+	return mail.tokens[sent];
+}
+
+async function submitReset(token: string): Promise<number> {
 	const response = await auth("POST", "/reset-password", {
-		body: { token: mail.tokens[sent], newPassword },
+		body: { token, newPassword },
 	});
-	expect(response.status).toBe(200);
+	return response.status;
+}
+
+async function resetPassword(email: string): Promise<void> {
+	expect(await submitReset(await requestReset(email))).toBe(200);
+}
+
+async function currentUserId(cookie: string): Promise<string | undefined> {
+	const session = await apiAuth.api.getSession({
+		headers: new Headers({ Cookie: cookie }),
+	});
+	return session?.user.id;
 }
 
 async function signInMethods(userId: string) {
@@ -121,6 +178,11 @@ describe("password reset", () => {
 		for (const email of emails) {
 			await db.delete(tables.user).where(eq(tables.user.email, email));
 		}
+		for (const id of organizationIds) {
+			await db
+				.delete(tables.organization)
+				.where(eq(tables.organization.id, id));
+		}
 	});
 
 	it("signs the user out everywhere and accepts the new password", async () => {
@@ -141,12 +203,8 @@ describe("password reset", () => {
 
 		await resetPassword(user.email);
 
-		const session = async (cookie: string) =>
-			await apiAuth.api.getSession({
-				headers: new Headers({ Cookie: cookie }),
-			});
-		expect(await session(user.cookie)).toBeNull();
-		expect((await session(other.cookie))?.user.id).toBe(other.id);
+		expect(await currentUserId(user.cookie)).toBeUndefined();
+		expect(await currentUserId(other.cookie)).toBe(other.id);
 		expect(
 			await db.query.nativeOauthGrant.findFirst({
 				where: { id: { eq: grant.id } },
@@ -184,6 +242,70 @@ describe("password reset", () => {
 
 		await resetPassword(user.email);
 
+		expect(await signInMethods(user.id)).toEqual({
+			providers: ["credential"],
+			passkeys: 0,
+		});
+	});
+
+	it("ends an email change that was in progress", async () => {
+		const user = await createUser(true);
+		await requestEmailChange(user, `new-${user.email}`);
+		const token = /token=(\w+)/.exec(mail.texts.at(-1) ?? "")?.[1] ?? "";
+
+		await resetPassword(user.email);
+
+		await expect(verifyEmailChange(user.id, token)).rejects.toMatchObject({
+			status: 400,
+		});
+		expect(
+			await db.query.user.findFirst({ where: { id: { eq: user.id } } }),
+		).toMatchObject({ email: user.email });
+	});
+
+	it("signs the user out of protected deployments", async () => {
+		const user = await createUser(true);
+		const scope = await createProject(user.id);
+		const signIn = async () =>
+			await exchangeDeploymentAccessCode(
+				await issueDeploymentAccessCode(user.id, scope),
+				scope,
+			);
+		const session = (await signIn())?.token ?? "";
+		const code = await issueDeploymentAccessCode(user.id, scope);
+		expect(await verifyDeploymentAccessSession(session, scope)).toMatchObject({
+			userId: user.id,
+		});
+
+		await resetPassword(user.email);
+
+		expect(await verifyDeploymentAccessSession(session, scope)).toBeNull();
+		expect(await exchangeDeploymentAccessCode(code, scope)).toBeNull();
+
+		for (let round = 0; round < 10; round++) {
+			const pending = await issueDeploymentAccessCode(user.id, scope);
+			const [exchanged] = await Promise.all([
+				exchangeDeploymentAccessCode(pending, scope),
+				endSessionsAfterPasswordReset(user.id),
+			]);
+			expect(
+				await verifyDeploymentAccessSession(exchanged?.token ?? "", scope),
+			).toBeNull();
+		}
+	});
+
+	it("ends sessions even when the rest of the clean-up fails", async () => {
+		const user = await createUser(false);
+		const token = await requestReset(user.email);
+		const transaction = vi
+			.spyOn(db, "transaction")
+			.mockRejectedValue(new Error("database unavailable"));
+
+		expect(await submitReset(token)).toBe(500);
+		transaction.mockRestore();
+		expect(await currentUserId(user.cookie)).toBeUndefined();
+
+		await resetPassword(user.email);
 		expect(await signInMethods(user.id)).toEqual({
 			providers: ["credential"],
 			passkeys: 0,
