@@ -335,7 +335,37 @@ describe("repository broker HTTP authority", () => {
 		expect(r.headers.get("content-security-policy")).toContain(
 			"frame-ancestors 'none'",
 		);
-		expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+	});
+	it("keeps the browser's Origin on the consent form and referrers off everywhere else", async () => {
+		const { publicRoutes, auth } = fixture();
+		const link = `/consent/consent?ticket=${"t".repeat(43)}`;
+		const policy = async (path: string, init?: RequestInit) =>
+			(await publicRoutes.request(path, init)).headers.get("referrer-policy");
+		// Chrome sends "Origin: null" with a form on a "no-referrer" page.
+		expect(await policy(link)).toBe("same-origin");
+		expect(await policy("/consent/consent?ticket=short")).toBe("no-referrer");
+		expect(
+			await policy("/consent/consent", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/x-www-form-urlencoded",
+					Origin: f.b.issuer,
+				},
+				body: new URLSearchParams({
+					ticket: "t".repeat(43),
+					repositoryId: "repo",
+					confirmation: "ALLOW",
+				}),
+			}),
+		).toBe("no-referrer");
+		// Links to the dashboard, another origin, with the ticket in the address.
+		auth.browserUser.mockResolvedValue(null as never);
+		expect(await policy(link)).toBe("no-referrer");
+		const opaque = await publicRoutes.request("/consent/consent", {
+			method: "POST",
+			headers: { Origin: "null" },
+		});
+		expect(opaque.status).toBe(403);
 	});
 });
 function nonmemberGateway() {

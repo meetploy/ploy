@@ -542,6 +542,10 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 			"Content-Security-Policy",
 			"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 		);
+		// Browsers send "Origin: null" with a form on a "no-referrer" page and the
+		// POST below refuses it. "same-origin" sends nothing to any other origin,
+		// so the ticket in this page's address stays here.
+		c.header("Referrer-Policy", "same-origin");
 		return await c.html(
 			html`<!doctype html>
 				<html lang="en">
