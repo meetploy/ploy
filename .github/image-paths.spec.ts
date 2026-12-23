@@ -1,23 +1,27 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { delimiter, dirname, join, posix } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-	changedFiles,
-	createSkipCheck,
+	SKIPPED_PATTERNS,
+	isSkipped,
+	needsImages,
 	patternToRegExp,
-	readSkippedPatterns,
 	trackedFiles,
 } from "./image-paths.mts";
 
-const patterns = readSkippedPatterns();
-const { isSkipped, startsBuild } = createSkipCheck(patterns);
 const tracked = trackedFiles();
 
-describe("images workflow path filter", () => {
+describe("paths that need no images", () => {
 	it.each<[name: string, builds: boolean, paths: string[]]>([
 		["only a unit test", false, ["apps/api/src/utils/abuse-ip.spec.ts"]],
 		["only an e2e test", false, ["examples/cache-simple/build.e2e.ts"]],
@@ -47,7 +51,9 @@ describe("images workflow path filter", () => {
 		["a package file", true, ["packages/db/package.json"]],
 		["a migration", true, ["packages/db/migrations/1_a/migration.sql"]],
 		["the images workflow", true, [".github/workflows/images.yml"]],
-		["the hotfix workflow", true, [".github/workflows/images-hotfix.yml"]],
+		["the release workflow", true, [".github/workflows/release-images.yml"]],
+		["this list", true, [".github/image-paths.mts"]],
+		["no file at all", true, []],
 		["a script of the workflow", true, [".github/tag-image-digests.sh"]],
 		[
 			"code with test in its name",
@@ -69,21 +75,17 @@ describe("images workflow path filter", () => {
 		["code of the documentation site", true, ["apps/docs/app/page.tsx"]],
 		["code next to its texts", true, ["apps/docs/content/a/chart.tsx"]],
 	])("%s: builds %s", (_name, builds, paths) => {
-		expect(startsBuild(paths)).toBe(builds);
+		expect(needsImages(paths)).toBe(builds);
 	});
 
-	it("reads the whole list and allows only patterns it can test", () => {
-		const workflow = readFileSync(".github/workflows/images.yml", "utf8");
-		const list = workflow.split("paths-ignore:\n")[1]!.split("\n\n")[0]!;
-		expect(patterns).toHaveLength(list.match(/^\s+- /gm)!.length);
-		expect(new Set(patterns).size).toBe(patterns.length);
+	it("allows only patterns it can match", () => {
 		for (const unsupported of ["!a.md", "a?.md", "[ab].md", "a+.md", "a/**"]) {
 			expect(() => patternToRegExp(unsupported)).toThrow("Unsupported");
 		}
 	});
 
 	it("has no pattern without a file, so none is left over or misspelled", () => {
-		const unused = patterns.filter(
+		const unused = SKIPPED_PATTERNS.filter(
 			(pattern) => !tracked.some((path) => patternToRegExp(pattern).test(path)),
 		);
 		expect(unused).toEqual([]);
@@ -91,13 +93,11 @@ describe("images workflow path filter", () => {
 
 	it("builds for every file the workflow or a Dockerfile names", () => {
 		const sources = tracked.filter((path) =>
-			/^infra\/.*dockerfile$|workflows\/images/.test(path),
+			/^infra\/.*dockerfile$|workflows\/(?:release-)?images\.yml$/.test(path),
 		);
 		expect(sources.length).toBeGreaterThanOrEqual(6);
 		const named = sources.flatMap((source) => {
-			const text = readFileSync(source, "utf8")
-				.split("paths-ignore:")[0]!
-				.concat(readFileSync(source, "utf8").split("\nconcurrency:")[1] ?? "");
+			const text = readFileSync(source, "utf8");
 			return tracked.filter((path) => text.includes(path));
 		});
 		expect(named).toContain(".github/tag-image-digests.sh");
@@ -127,72 +127,275 @@ describe("images workflow path filter", () => {
 		}
 		expect(uses).toEqual([]);
 	});
-
-	it("stays below the number of files GitHub compares", () => {
-		// GitHub looks at the first 3,000 files of a push. While fewer can be
-		// skipped, even if all of them moved, a larger push always builds.
-		expect(tracked.filter(isSkipped).length * 2).toBeLessThan(3_000);
-	});
-
-	it("filters pushes to main only; releases and hotfix always build", () => {
-		const images = readFileSync(".github/workflows/images.yml", "utf8");
-		const triggers = images.slice(0, images.indexOf("\nconcurrency:"));
-		expect(triggers).toContain("\n  release:\n    types: [published]\n");
-		expect(triggers).toContain("\n  push:\n    branches:\n      - main\n    #");
-		expect(images.match(/paths-ignore:/g)).toHaveLength(1);
-
-		const hotfix = readFileSync(".github/workflows/images-hotfix.yml", "utf8");
-		expect(hotfix).toContain("\n  push:\n    branches:\n      - hotfix\n\n");
-		expect(hotfix).toContain("uses: ./.github/workflows/images.yml\n");
-		expect(hotfix).not.toContain("paths");
-	});
 });
 
-describe("a push", () => {
-	const repository = mkdtempSync(join(tmpdir(), "image-paths-"));
+type Conclusion = "success" | "failure" | "cancelled" | null;
+interface FakeRun {
+	commit: string;
+	conclusion: Conclusion;
+	/** Whether the images were handed over; a run that skips has no such job. */
+	released?: boolean;
+	startedAt?: number;
+}
+
+/** Runs the decision as the workflow does, in a repository of its own. */
+describe("a push to main", () => {
+	let root: string;
+	let runs: FakeRun[];
+
 	const git = (...args: string[]) =>
 		execFileSync(
 			"git",
 			["-c", "user.name=a", "-c", "user.email=a@example.com", ...args],
-			{ cwd: repository, encoding: "utf8", stdio: "pipe" },
+			{ cwd: root, encoding: "utf8", stdio: "pipe" },
 		).trim();
+	const head = () => git("rev-parse", "HEAD");
 	const commit = (path: string, text: string) => {
-		writeFileSync(join(repository, path), text);
+		mkdirSync(join(root, dirname(path)), { recursive: true });
+		writeFileSync(join(root, path), text);
 		git("add", "--all");
 		git("commit", "--quiet", "--no-verify", "--message", path);
-		return git("rev-parse", "HEAD");
+		return head();
 	};
-	const builds = (before: string, after: string) =>
-		startsBuild(changedFiles(before, after, repository));
+	const run = (
+		sha: string,
+		conclusion: Conclusion,
+		released = conclusion === "success",
+		startedAt?: number,
+	) => runs.push({ commit: sha, conclusion, released, startedAt });
 
-	afterAll(() => rmSync(repository, { recursive: true, force: true }));
+	/** The decision for the checked out commit, as run `number`. */
+	const decide = (number = runs.length + 1, answers = true) => {
+		writeFileSync(
+			join(root, ".git/runs.json"),
+			JSON.stringify(
+				runs
+					.map((item, index) => ({
+						id: index + 1,
+						run_number: index + 1,
+						head_sha: item.commit,
+						status: item.conclusion ? "completed" : "in_progress",
+						conclusion: item.conclusion,
+						run_started_at: new Date(
+							(item.startedAt ?? index) * 60_000,
+						).toISOString(),
+						released: item.released,
+					}))
+					.reverse(),
+			),
+		);
+		const result = spawnSync(
+			process.execPath,
+			[
+				"--experimental-strip-types",
+				join(import.meta.dirname, "image-paths.mts"),
+				"decide",
+			],
+			{
+				cwd: root,
+				encoding: "utf8",
+				env: {
+					PATH: `${join(root, ".git/bin")}${delimiter}${process.env.PATH}`,
+					GITHUB_REPOSITORY: "owner/name",
+					GITHUB_RUN_NUMBER: String(number),
+					ANSWERS: String(answers),
+				},
+			},
+		);
+		expect(result.status).toBe(0);
+		expect(result.stdout).toMatch(/^build=(?:true|false)\n$/);
+		return { build: result.stdout === "build=true\n", reason: result.stderr };
+	};
 
-	it("counts every commit and merged branch since the last push", () => {
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "image-paths-"));
+		runs = [];
 		git("init", "--quiet", "--initial-branch=main");
-		const start = commit("code.ts", "1");
-		const docs = commit("README.md", "1");
-		expect(builds(start, docs)).toBe(false);
+		// Stands in for the GitHub command line tool.
+		mkdirSync(join(root, ".git/bin"));
+		writeFileSync(
+			join(root, ".git/bin/gh"),
+			`#!${process.execPath}
+const runs = JSON.parse(require("node:fs").readFileSync(".git/runs.json", "utf8"));
+const [command, url] = process.argv.slice(2);
+const jobs = /^repos\\/owner\\/name\\/actions\\/runs\\/(\\d+)\\/jobs\\?/.exec(url);
+if (command !== "api" || process.env.ANSWERS !== "true") process.exit(1);
+if (jobs) {
+	const { conclusion, released } = runs.find((run) => run.id === Number(jobs[1]));
+	console.log(JSON.stringify({ jobs: [
+		{ name: "decide", conclusion: "success" },
+		released
+			? { name: "images / trigger-infra-update", conclusion }
+			: { name: "images", conclusion: "skipped" },
+	] }));
+} else if (url.startsWith("repos/owner/name/actions/workflows/release-images.yml/runs?branch=main&event=push&")) {
+	console.log(JSON.stringify({ workflow_runs: runs }));
+} else process.exit(1);
+`,
+			{ mode: 0o755 },
+		);
+		run(commit("apps/api/src/a.ts", "1"), "success");
+	});
 
-		// The first push after a skipped one.
-		const code = commit("code.ts", "2");
-		expect(builds(docs, code)).toBe(true);
+	afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-		// Code first, documentation last.
-		commit("code.ts", "3");
-		const several = commit("README.md", "2");
-		expect(builds(code, several)).toBe(true);
+	it("builds code and skips documentation and tests", () => {
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(false);
+		commit("apps/api/src/a.spec.ts", "1");
+		expect(decide().build).toBe(false);
+		commit("apps/api/src/a.ts", "2");
+		expect(decide().build).toBe(true);
+	});
 
+	it.each<Conclusion>(["failure", "cancelled", null])(
+		"builds documentation after code whose build is %s",
+		(conclusion) => {
+			run(commit("apps/api/src/a.ts", "2"), conclusion);
+			commit("docs/a.md", "1");
+			expect(decide().build).toBe(true);
+		},
+	);
+
+	it.each(["apps/api/src/a.spec.ts", "apps/docs/content/a.mdx"])(
+		"builds a fix that touches only %s after a failed build",
+		(path) => {
+			git("checkout", "--quiet", "-b", "change");
+			commit(path, "broken");
+			commit("apps/api/src/a.ts", "2");
+			git("checkout", "--quiet", "main");
+			git("merge", "--quiet", "--squash", "change");
+			git("commit", "--quiet", "--no-verify", "--message", "change");
+			run(head(), "failure");
+			commit(path, "fixed");
+			expect(decide().build).toBe(true);
+		},
+	);
+
+	it("keeps building through several failed and skipped pushes", () => {
+		run(commit("apps/api/src/a.ts", "2"), "failure");
+		run(commit("docs/a.md", "1"), "failure");
+		commit("docs/a.md", "2");
+		expect(decide().build).toBe(true);
+
+		run(head(), "success");
+		run(commit("docs/a.md", "3"), "success", false);
+		commit("docs/a.md", "4");
+		expect(decide().build).toBe(false);
+	});
+
+	it("does not take a skipped run for a released one", () => {
+		run(commit("apps/api/src/a.ts", "2"), "success", false);
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(true);
+	});
+
+	it("builds a revert while the reverted change is being built", () => {
+		const released = head();
+		run(commit("apps/api/src/a.ts", "2"), null);
+		commit("apps/api/src/a.ts", "1");
+		commit("docs/a.md", "1");
+		expect(git("diff", "--name-only", released, "HEAD")).toBe("docs/a.md");
+		expect(decide().build).toBe(true);
+	});
+
+	it("compares with what was released last, also after an older run again", () => {
+		run(commit("apps/api/src/a.ts", "2"), "success");
+		runs[0]!.startedAt = 10;
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(true);
+	});
+
+	it("sees code in any commit of the push and in a merged branch", () => {
+		commit("apps/api/src/a.ts", "2");
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(true);
+
+		run(head(), "success");
 		git("checkout", "--quiet", "-b", "branch");
-		commit("other.ts", "1");
+		commit("apps/api/src/b.ts", "1");
 		git("checkout", "--quiet", "main");
-		const own = commit("README.md", "3");
+		commit("docs/a.md", "2");
 		git("merge", "--quiet", "--no-verify", "--no-edit", "branch");
-		expect(builds(own, git("rev-parse", "HEAD"))).toBe(true);
+		expect(decide().build).toBe(true);
+	});
 
-		// Code that is renamed to look like a test is still a removed code file.
-		const merged = git("rev-parse", "HEAD");
-		git("mv", "other.ts", "AGENTS.md");
+	it("sees the old name of a renamed file", () => {
+		run(
+			commit("apps/ui/src/content/blog/a.md", "a long enough text"),
+			"success",
+		);
+		mkdirSync(join(root, "docs"));
+		git("mv", "apps/ui/src/content/blog/a.md", "docs/a.md");
 		git("commit", "--quiet", "--no-verify", "--message", "rename");
-		expect(builds(merged, git("rev-parse", "HEAD"))).toBe(true);
+		expect(decide().build).toBe(true);
+	});
+
+	it("builds when it cannot tell", () => {
+		commit("docs/a.md", "1");
+		expect(decide(2, false)).toEqual({
+			build: true,
+			reason: expect.stringContaining("the decision failed"),
+		});
+
+		runs = [];
+		expect(decide().build).toBe(true);
+		run("0".repeat(40), "success");
+		expect(decide()).toEqual({
+			build: true,
+			reason: expect.stringContaining("not part of this history"),
+		});
+	});
+
+	it("builds an empty commit", () => {
+		git("commit", "--quiet", "--no-verify", "--allow-empty", "--message", "a");
+		expect(decide().build).toBe(true);
+	});
+
+	it.each<[newer: Conclusion, build: boolean]>([
+		[null, false],
+		["success", false],
+		["failure", true],
+		["cancelled", true],
+	])(
+		"leaves its place to a newer push whose run is %s: builds %s",
+		(newer, build) => {
+			const own = commit("apps/api/src/a.ts", "2");
+			run(own, null);
+			run(commit("docs/a.md", "1"), newer);
+			git("checkout", "--quiet", own);
+			expect(decide(2).build).toBe(build);
+		},
+	);
+});
+
+describe("the workflows", () => {
+	const read = (name: string) =>
+		readFileSync(join(import.meta.dirname, "workflows", name), "utf8");
+
+	it("start images only through the decision and one queue per branch", () => {
+		const images = read("images.yml");
+		expect(images).toContain("\non:\n  workflow_call:\n\njobs:\n");
+		expect(images).toContain("\n  trigger-infra-update:\n");
+		expect(images).not.toContain("concurrency:");
+
+		const release = read("release-images.yml");
+		const jobs = release.indexOf("\njobs:\n");
+		expect(release.slice(0, jobs)).toContain(
+			"\n  push:\n    branches:\n      - main\n      - hotfix\n",
+		);
+		expect(release.slice(0, jobs)).toContain("\n  release:\n");
+		// On the workflow, the queue would also hold runs that skip.
+		expect(release.slice(0, jobs)).not.toContain("concurrency");
+		expect(release.match(/concurrency:/g)).toHaveLength(1);
+		expect(release).toContain(
+			"group: ${{ needs.decide.outputs.build == 'false' && format('images-skipped-{0}', github.run_id) || format('images-{0}', github.ref) }}",
+		);
+		expect(release).toContain(
+			"if: ${{ !cancelled() && needs.decide.outputs.build != 'false' }}",
+		);
+		expect(release).toContain(
+			"if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1",
+		);
 	});
 });
