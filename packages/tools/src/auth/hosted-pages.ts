@@ -95,7 +95,7 @@ form{display:flex;flex-direction:column;gap:16px}
 label{display:block;font-weight:500;color:var(--label);margin-bottom:6px}
 input{width:100%;padding:10px 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--card);color:var(--fg);font:inherit}
 input:focus{outline:none;border-color:var(--fg)}
-.primary{width:100%;padding:10px 16px;border:none;border-radius:8px;background:var(--primary);color:var(--primary-fg);font:inherit;font-weight:500;cursor:pointer;margin-top:8px}
+.primary{width:100%;padding:10px 16px;border:none;border-radius:8px;background:var(--primary);color:var(--primary-fg);font:inherit;font-weight:500;overflow-wrap:anywhere;cursor:pointer;margin-top:8px}
 .primary:hover:not(:disabled){background:var(--primary-hover)}
 button:disabled{opacity:.6;cursor:not-allowed}
 .error{color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:8px;padding:8px 12px;margin-bottom:16px}
