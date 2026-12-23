@@ -77,13 +77,15 @@ async function moveAdvice(
 		"Create a new project in the other organization instead. It starts without this data.",
 		project?.repository?.provider === RepositoryProvider.PLOY &&
 			"Copy the code to a repository of that organization first, because a Ploy Git repository belongs to one organization.",
-		"To move this project without the data, remove these sections from ploy.yaml and deploy the production branch. Keep the file with at least its kind: without a ploy.yaml nothing is removed.",
+		"To move this project without the data, remove these sections from ploy.yaml and deploy the production branch. Keep ploy.yaml with its other settings, such as its kind: an empty or missing file removes nothing.",
+		uses("databases") &&
+			"Remove their migration files in the same change, or the deployment fails and the running version loses its database.",
 		agentState &&
 			"agentSDK adds state, workflows, timers and file storage, so remove it too.",
 		uses("sign-in") &&
 			"Removing sign-in permanently deletes its settings, its signing secret and the social login credentials.",
 		uses("queues", "workflows", "timers") &&
-			"Messages, workflow runs and timers that are still waiting then no longer run.",
+			"Messages, workflow runs and timers that are still waiting are not cancelled. They may run later if you add these sections again.",
 	]
 		.filter(Boolean)
 		.join(" ");

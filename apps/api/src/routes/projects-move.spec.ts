@@ -202,11 +202,18 @@ test.each(resources)("keeps a project that uses %s", async (name, bind) => {
 	expect(status).toBe(409);
 	expect(message).toContain(`This project uses ${name}.`);
 	expect(message).toContain("Create a new project");
-	expect(message).toContain("Keep the file with at least its kind");
+	expect(message).toContain("Keep ploy.yaml with its other settings");
+	expect(
+		message.includes(
+			"Remove their migration files in the same change, or the deployment fails and the running version loses its database.",
+		),
+	).toBe(name === "databases");
 	expect(message.includes("permanently deletes")).toBe(name === "sign-in");
-	expect(message.includes("no longer run")).toBe(
-		["queues", "workflows", "timers"].includes(name),
-	);
+	expect(
+		message.includes(
+			"Messages, workflow runs and timers that are still waiting are not cancelled. They may run later if you add these sections again.",
+		),
+	).toBe(["queues", "workflows", "timers"].includes(name));
 	expect(message).not.toContain("agentSDK");
 	expect(message).not.toContain("Copy the code");
 	expect(await currentOrganization()).toBe(organizationId);

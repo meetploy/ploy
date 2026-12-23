@@ -128,10 +128,13 @@ export function MoveProjectSettings({
 							<p className="text-sm text-muted-foreground mt-2">
 								To move this project without the data, remove these sections and
 								agentSDK from ploy.yaml and deploy the production branch. Keep
-								the file with at least its kind. This permanently deletes the
-								sign-in settings, the signing secret, and the social login
-								credentials. Messages, workflow runs, and timers that are still
-								waiting no longer run.
+								ploy.yaml with its other settings, such as its kind. For
+								databases, remove their migration files in the same change, or
+								the deployment fails and the running version loses its database.
+								Removing sign-in permanently deletes its settings, its signing
+								secret, and the social login credentials. Messages, workflow
+								runs, and timers that are still waiting are not cancelled. They
+								may run later if you add these sections again.
 							</p>
 						</div>
 					</div>

@@ -34,13 +34,19 @@ function render(error: unknown): string {
 }
 
 it("says which projects cannot be moved and what to do instead", () => {
-	const html = render(null);
+	const html = render(null).replace(/\s+/g, " ");
 
 	expect(html).toContain("Projects with their own data cannot be moved");
-	expect(html).toMatch(/create a new\s+project in the other organization/);
-	expect(html).toMatch(/copied to a\s+repository of that organization first/);
-	expect(html).toMatch(/Keep\s+the file with at least its kind/);
-	expect(html).toMatch(/permanently deletes the\s+sign-in settings/);
+	expect(html).toContain("create a new project in the other organization");
+	expect(html).toContain("copied to a repository of that organization first");
+	expect(html).toContain("Keep ploy.yaml with its other settings");
+	expect(html).toContain("Removing sign-in permanently deletes its settings");
+	expect(html).toContain(
+		"remove their migration files in the same change, or the deployment fails and the running version loses its database.",
+	);
+	expect(html).toContain(
+		"still waiting are not cancelled. They may run later if you add these sections again.",
+	);
 	expect(html).not.toContain('role="alert"');
 });
 
