@@ -10,6 +10,7 @@ import {
 	upsertGitHubInstallation,
 } from "@/services/github-installation.js";
 import { reconcilePendingProjects } from "@/services/pending-projects.js";
+import { updateRepositoryUser } from "@/services/repository-access.js";
 
 import {
 	and,
@@ -86,7 +87,6 @@ async function upsertRepository(
 			repoData.clone_url || `https://github.com/${repoData.full_name}.git`,
 		sshUrl: repoData.ssh_url || `git@github.com:${repoData.full_name}.git`,
 		pushedAt: repoData.pushed_at ? new Date(repoData.pushed_at) : null,
-		userId,
 		status: RepositoryStatus.ACTIVE,
 		lastSyncAt: new Date(),
 	};
@@ -112,6 +112,7 @@ async function upsertRepository(
 				.update(tables.repository)
 				.set(updateData)
 				.where(eq(tables.repository.id, existing.id));
+			await updateRepositoryUser(existing, userId);
 			return existing.id;
 		} else {
 			// Insert new repository
@@ -119,6 +120,7 @@ async function upsertRepository(
 				.insert(tables.repository)
 				.values({
 					...baseRepositoryData,
+					userId,
 					githubInstallationId: githubInstallationId || null,
 				})
 				.returning();

@@ -2,14 +2,17 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 
 import {
+	and,
 	db,
+	eq,
 	getGitHubToken,
 	OrganizationStatus,
 	RepositoryProvider,
+	tables,
 } from "@meetploy/db";
 import { isPloyGitEnabled } from "@meetploy/source";
 
-import type { OrganizationRole, tables } from "@meetploy/db";
+import type { OrganizationRole } from "@meetploy/db";
 
 export type Repository = typeof tables.repository.$inferSelect;
 
@@ -177,4 +180,74 @@ export async function listGitHubRepositoryAccess(
 			}
 		}
 	});
+}
+
+/** Like `getGitHubRepositoryAccess`, or null when the user has no access. */
+async function findGitHubRepositoryAccess(
+	userId: string,
+	githubId: number | null,
+): Promise<GitHubRepositoryAccess | null> {
+	try {
+		return await getGitHubRepositoryAccess(userId, githubId);
+	} catch (error) {
+		if (error instanceof HTTPException && error.status !== 503) {
+			return null;
+		}
+		throw error;
+	}
+}
+
+/**
+ * Whether a stored repository should act for another user from now on. Its
+ * deployments and broker grants use the current user, who stays while GitHub
+ * lets them push. A user who can only read it, as everyone can with a public
+ * repository, makes room for one who can push.
+ */
+async function changesUser(
+	repository: Repository,
+	userId: string,
+): Promise<boolean> {
+	try {
+		const current = await findGitHubRepositoryAccess(
+			repository.userId,
+			repository.githubId,
+		);
+		if (!current) {
+			return true;
+		}
+		return (
+			!current.push &&
+			!!(await findGitHubRepositoryAccess(userId, repository.githubId))?.push
+		);
+	} catch (error) {
+		// Nothing changes while GitHub cannot be asked.
+		if (error instanceof HTTPException) {
+			return false;
+		}
+		throw error;
+	}
+}
+
+/** Gives a stored repository to `userId` if its current user lost access. */
+export async function updateRepositoryUser(
+	repository: Repository,
+	userId: string,
+): Promise<Repository> {
+	if (
+		repository.userId === userId ||
+		!(await changesUser(repository, userId))
+	) {
+		return repository;
+	}
+	const [updated] = await db
+		.update(tables.repository)
+		.set({ userId })
+		.where(
+			and(
+				eq(tables.repository.id, repository.id),
+				eq(tables.repository.userId, repository.userId),
+			),
+		)
+		.returning();
+	return updated ?? repository;
 }

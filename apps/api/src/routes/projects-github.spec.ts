@@ -12,6 +12,8 @@ import {
 	vi,
 } from "vitest";
 
+import { eligibleRepositories } from "@/services/repository-broker.js";
+
 import { db, eq, OrganizationRole, tables } from "@meetploy/db";
 
 import { githubWebhook } from "./github-webhook.js";
@@ -22,14 +24,36 @@ import type { ServerTypes } from "@/vars.js";
 
 const github = vi.hoisted(() => ({
 	readableBy: [] as string[],
+	pushableBy: [] as string[],
+	repository: {} as object,
+	statuses: [] as unknown[],
 	failure: null as { status?: number; response?: object } | null,
 	installation: { id: 0, account: { id: 0, login: "acme" } },
 }));
 
-vi.mock("@octokit/auth-app", () => ({ createAppAuth: vi.fn() }));
+vi.mock("@octokit/auth-app", () => ({
+	createAppAuth: () => () => Promise.resolve({ token: "app-token" }),
+}));
 vi.mock("@octokit/rest", () => ({
 	Octokit: class {
 		public constructor(private readonly options: { auth: unknown }) {}
+
+		public rest = {
+			repos: {
+				listForAuthenticatedUser: () =>
+					Promise.resolve({ data: [github.repository] }),
+				listCommits: () => Promise.resolve({ data: [] }),
+				listPullRequestsAssociatedWithCommit: () =>
+					Promise.resolve({ data: [] }),
+				createCommitStatus: () => {
+					if (!github.pushableBy.includes(String(this.options.auth))) {
+						return Promise.reject(new Error("Not Found"));
+					}
+					github.statuses.push(this.options.auth);
+					return Promise.resolve();
+				},
+			},
+		};
 
 		public request(route: string) {
 			if (route === "GET /repos/{owner}/{repo}/installation") {
@@ -40,8 +64,13 @@ vi.mock("@octokit/rest", () => ({
 					Object.assign(new Error("GitHub"), github.failure),
 				);
 			}
-			return github.readableBy.includes(String(this.options.auth))
-				? Promise.resolve({ data: {} })
+			if (route === "GET /user/repos") {
+				return Promise.resolve({ data: [github.repository] });
+			}
+			const token = String(this.options.auth);
+			const push = github.pushableBy.includes(token);
+			return push || github.readableBy.includes(token)
+				? Promise.resolve({ data: { permissions: { push } } })
 				: Promise.reject(
 						Object.assign(new Error("Not Found"), { status: 404 }),
 					);
@@ -71,7 +100,7 @@ app.onError((error, c) =>
 		: c.json({ message: String(error) }, 500),
 );
 
-async function createRepository() {
+async function createRepository(ownerId = userId) {
 	const [repository] = await db
 		.insert(tables.repository)
 		.values({
@@ -80,7 +109,7 @@ async function createRepository() {
 			fullName: "acme/app",
 			url: "https://github.com/acme/app",
 			cloneUrl: "https://github.com/acme/app.git",
-			userId,
+			userId: ownerId,
 		})
 		.returning();
 	return repository;
@@ -107,6 +136,21 @@ async function projectCount(repositoryId: string) {
 	).length;
 }
 
+async function sendWebhook(event: string, body: string) {
+	const response = await app.request("/github/webhook", {
+		method: "POST",
+		headers: {
+			"x-github-event": event,
+			"x-github-delivery": randomUUID(),
+			"x-hub-signature-256": `sha256=${createHmac("sha256", "webhook-secret")
+				.update(body)
+				.digest("hex")}`,
+		},
+		body,
+	});
+	expect(response.status).toBe(200);
+}
+
 async function sendInstallationEvent(
 	event: "installation" | "installation_repositories",
 	senderId: number,
@@ -126,19 +170,37 @@ async function sendInstallationEvent(
 		repositories_added: [repository],
 		repositories_removed: [],
 	});
-	const response = await app.request("/github/webhook", {
-		method: "POST",
-		headers: {
-			"x-github-event": event,
-			"x-github-delivery": randomUUID(),
-			"x-hub-signature-256": `sha256=${createHmac("sha256", "webhook-secret")
-				.update(body)
-				.digest("hex")}`,
-		},
-		body,
-	});
-	expect(response.status).toBe(200);
+	await sendWebhook(event, body);
 	return repository.id;
+}
+
+function gitHubRepository(repository: { githubId: number | null }) {
+	return {
+		id: repository.githubId,
+		name: "app",
+		full_name: "acme/app",
+		private: true,
+		html_url: "https://github.com/acme/app",
+		owner: { id: github.installation.account.id },
+	};
+}
+
+async function sendPush(repository: { id: string; githubId: number | null }) {
+	await sendWebhook(
+		"push",
+		JSON.stringify({
+			installation: github.installation,
+			repository: gitHubRepository(repository),
+			ref: "refs/heads/main",
+			after: randomUUID(),
+			commits: [],
+		}),
+	);
+}
+
+async function repositoryUser(id: string) {
+	return (await db.query.repository.findFirst({ where: { id: { eq: id } } }))
+		?.userId;
 }
 
 async function installationOwner() {
@@ -185,6 +247,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	github.readableBy = ["user-token"];
+	github.pushableBy = [];
+	github.statuses = [];
 	github.failure = null;
 	github.installation = {
 		id: randomId(),
@@ -336,5 +400,87 @@ describe("projects from a stored GitHub repository", () => {
 
 		await sendInstallationEvent("installation", userAccountId);
 		expect(await installationOwner()).toBe(holderId);
+	});
+});
+
+describe("the user of a stored GitHub repository", () => {
+	const userConnection = async (accessTokenExpiresAt: Date | null) => {
+		await db
+			.update(tables.account)
+			.set({ accessTokenExpiresAt })
+			.where(eq(tables.account.accountId, String(userAccountId)));
+	};
+
+	test.each([
+		["can only read it", null],
+		["has to reconnect GitHub", new Date(0)],
+	])(
+		"keeps deploying when a second person connects it who %s",
+		async (_, expiresAt) => {
+			github.pushableBy = ["holder-token"];
+			const repository = await createRepository(holderId);
+			github.repository = gitHubRepository(repository);
+			expect((await createProject(String(repository.githubId))).status).toBe(
+				201,
+			);
+			await userConnection(expiresAt);
+
+			await sendPush(repository);
+			await userConnection(null);
+
+			expect(await repositoryUser(repository.id)).toBe(holderId);
+			expect(github.statuses).toEqual(["holder-token"]);
+			const deployments = await db.query.deployment.findMany({
+				where: { project: { repositoryId: { eq: repository.id } } },
+			});
+			expect(deployments.map(({ status }) => status)).toEqual(["pending"]);
+		},
+	);
+
+	test("stays the same in the broker when someone else installed the app", async () => {
+		await sendInstallationEvent("installation", holderAccountId);
+		expect(await installationOwner()).toBe(holderId);
+		github.pushableBy = ["user-token", "holder-token"];
+		const repository = await createRepository();
+		github.repository = gitHubRepository(repository);
+
+		await sendPush(repository);
+
+		expect(await eligibleRepositories(userId, ["read"])).toEqual(
+			expect.arrayContaining([expect.objectContaining({ id: repository.id })]),
+		);
+	});
+
+	test.each([
+		{ user: "push", holder: "push", next: userId },
+		{ user: "read", holder: "read", next: userId },
+		{ user: "read", holder: "push", next: holderId },
+		{ user: "none", holder: "read", next: holderId },
+	])(
+		"follows what GitHub allows ($user, then $holder)",
+		async ({ user, holder, next }) => {
+			await sendInstallationEvent("installation", holderAccountId);
+			const allowed = (access: string) => [
+				...(user === access ? ["user-token"] : []),
+				...(holder === access ? ["holder-token"] : []),
+			];
+			github.readableBy = allowed("read");
+			github.pushableBy = allowed("push");
+			const repository = await createRepository();
+
+			await sendPush(repository);
+
+			expect(await repositoryUser(repository.id)).toBe(next);
+		},
+	);
+
+	test("stays the same while GitHub does not answer", async () => {
+		await sendInstallationEvent("installation", holderAccountId);
+		github.failure = { status: 502 };
+		const repository = await createRepository();
+
+		await sendPush(repository);
+
+		expect(await repositoryUser(repository.id)).toBe(userId);
 	});
 });
