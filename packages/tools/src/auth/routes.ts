@@ -38,6 +38,7 @@ import {
 	resetPasswordMessage,
 	verifyEmailMessage,
 } from "./emails.js";
+import { accountChangedError, AuthHttpError } from "./errors.js";
 import {
 	AUTH_METADATA_MAX_BYTES,
 	AuthHookFailedError,
@@ -136,11 +137,11 @@ import {
 	type PublicUser,
 	type StoredUser,
 } from "./types.js";
+import { findUserOf, insertForUser } from "./user-rows.js";
 
 import type { AuthAfterHookName, AuthBeforeHookName } from "@meetploy/shared";
 import type { AuthHookEventBase, AuthMethod } from "@meetploy/types";
 import type { Context } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 async function rateLimitEmailRequest(
 	rt: AuthRuntime,
@@ -162,17 +163,7 @@ async function rateLimitEmailRequest(
 	}
 }
 
-export class AuthHttpError extends Error {
-	public constructor(
-		public readonly status: ContentfulStatusCode,
-		message: string,
-		public readonly code: string,
-		public readonly headers: Record<string, string> = {},
-	) {
-		super(message);
-		this.name = "AuthHttpError";
-	}
-}
+export { AuthHttpError };
 
 export interface CreateAuthRoutesOptions {
 	/** Build the per-request runtime (settings, store, secret, origins). */
@@ -554,11 +545,13 @@ async function startSession(
 		rt.cookieDomain,
 		sessionLifetime(rt.settings),
 	);
-	await rt.store.execute(
-		`INSERT INTO ${rt.tables.sessions} (id, user_id, token_hash, expires_at, created_at)
-		 VALUES (?, ?, ?, ?, ?)`,
-		[sessionId, user.id, hashToken(token), expiresAt.toISOString(), now()],
-	);
+	await insertForUser(rt, user, rt.tables.sessions, {
+		id: sessionId,
+		user_id: user.id,
+		token_hash: hashToken(token),
+		expires_at: expiresAt.toISOString(),
+		created_at: now(),
+	});
 	if (rt.cookieDomain) {
 		// A host-only cookie from before the domain was set would shadow this one.
 		deleteCookie(c, SESSION_COOKIE, { path: "/" });
@@ -945,7 +938,7 @@ async function currentSession(
 	) {
 		return null;
 	}
-	const user = await findUserById(rt, payload.sub);
+	const user = await findUserOf(rt, "sessions", session.id);
 	if (!user) {
 		return null;
 	}
@@ -1480,11 +1473,28 @@ async function consumeToken(
 	return rows[0] ?? null;
 }
 
+/** Remove the passkeys and linked providers of a user and end their sessions. */
+async function dropSignInMethods(
+	rt: AuthRuntime,
+	userId: string,
+): Promise<void> {
+	const { identities, passkeys, sessions } = rt.tables;
+	await rt.store.execute(
+		`UPDATE ${sessions} SET revoked = 1 WHERE user_id = ?`,
+		[userId],
+	);
+	await rt.store.execute(`DELETE FROM ${passkeys} WHERE user_id = ?`, [userId]);
+	await rt.store.execute(`DELETE FROM ${identities} WHERE user_id = ?`, [
+		userId,
+	]);
+}
+
 /**
  * Mark an account verified once its owner proved the address (a sign-in link
  * or a provider-verified email). If it was never verified, its password,
- * passkeys and sessions are dropped first: whoever registered the address
- * without owning it loses access (pre-account-takeover protection).
+ * passkeys, linked providers and sessions are dropped first: whoever
+ * registered the address without owning it loses access (pre-account-takeover
+ * protection).
  */
 async function claimUnverifiedAccount(
 	rt: AuthRuntime,
@@ -1493,18 +1503,15 @@ async function claimUnverifiedAccount(
 	if (user.email_verified === 1) {
 		return user;
 	}
-	const { users, passkeys, sessions } = rt.tables;
+	// Once before, so an attempt that fails can be repeated, and once after, for
+	// what was added in between. Requests that read the account before it was
+	// verified add nothing after that: `insertForUser` and `/password/change`.
+	await dropSignInMethods(rt, user.id);
 	await rt.store.execute(
-		`UPDATE ${users} SET password_hash = '', email_verified = 1, updated_at = ? WHERE id = ?`,
+		`UPDATE ${rt.tables.users} SET password_hash = '', email_verified = 1, updated_at = ? WHERE id = ?`,
 		[now(), user.id],
 	);
-	await rt.store.execute(`DELETE FROM ${passkeys} WHERE user_id = ?`, [
-		user.id,
-	]);
-	await rt.store.execute(
-		`UPDATE ${sessions} SET revoked = 1 WHERE user_id = ?`,
-		[user.id],
-	);
+	await dropSignInMethods(rt, user.id);
 	const claimed = (await findUserById(rt, user.id)) ?? user;
 	notify(rt, "afterEmailVerified", { user: toPublicUser(claimed) });
 	return claimed;
@@ -1912,7 +1919,7 @@ async function freshSessionUser(
 		session.id === payload.jti &&
 		session.user_id === payload.sub &&
 		Date.parse(session.expires_at) > Date.now()
-			? await findUserById(rt, session.user_id)
+			? await findUserOf(rt, "sessions", session.id)
 			: undefined;
 	if (!session || !user) {
 		throw new AuthHttpError(401, "Invalid or expired session", "unauthorized");
@@ -2106,13 +2113,7 @@ async function signInWithIdToken(
 
 	let resolved;
 	try {
-		resolved = await resolveOAuthUser(
-			rt,
-			provider,
-			profile,
-			linkUser?.id ?? null,
-			tokens,
-		);
+		resolved = await resolveOAuthUser(rt, provider, profile, linkUser, tokens);
 	} catch (error) {
 		if (error instanceof OAuthError) {
 			throw new AuthHttpError(
@@ -2187,8 +2188,8 @@ function isBrowserRequest(c: AuthContext): boolean {
  * 1. A known identity (provider + provider user id) signs straight in.
  * 2. A signed-in user gets the identity linked to their account.
  * 3. A provider-verified email matching an existing user links to that user.
- *    If that account's email was never verified, its password, passkeys and
- *    sessions are dropped first: whoever registered the address without
+ *    If that account's email was never verified, its password, passkeys, linked
+ *    providers and sessions are dropped first: whoever registered the address without
  *    owning it loses access (pre-account-takeover protection).
  * 4. Otherwise a new user is created when sign-ups are allowed.
  */
@@ -2196,7 +2197,7 @@ export async function resolveOAuthUser(
 	rt: AuthRuntime,
 	provider: AuthProviderId,
 	profile: OAuthProfile,
-	signedInUserId: string | null,
+	signedInUser: StoredUser | null,
 	tokens: OAuthTokens | null = null,
 ): Promise<{ user: StoredUser; newUser: boolean }> {
 	const { identities } = rt.tables;
@@ -2223,30 +2224,26 @@ export async function resolveOAuthUser(
 			],
 		);
 		await storeProviderTokens(rt, existing[0].id, tokens);
-		const user = await findUserById(rt, existing[0].user_id);
+		const user = await findUserOf(rt, "identities", existing[0].id);
 		if (!user) {
-			throw new OAuthError("Linked account no longer exists");
+			throw accountChangedError();
 		}
 		return { user, newUser: false };
 	}
 
 	const linkIdentity = async (user: StoredUser) => {
 		const identityId = randomUUID();
-		await rt.store.execute(
-			`INSERT INTO ${identities} (id, user_id, provider, provider_user_id, email, email_verified, profile, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			[
-				identityId,
-				user.id,
-				provider,
-				profile.providerUserId,
-				email,
-				profile.emailVerified ? 1 : 0,
-				profileJson,
-				timestamp,
-				timestamp,
-			],
-		);
+		await insertForUser(rt, user, identities, {
+			id: identityId,
+			user_id: user.id,
+			provider,
+			provider_user_id: profile.providerUserId,
+			email,
+			email_verified: profile.emailVerified ? 1 : 0,
+			profile: profileJson,
+			created_at: timestamp,
+			updated_at: timestamp,
+		});
 		await storeProviderTokens(rt, identityId, tokens);
 		notify(rt, "afterIdentityLinked", {
 			user: toPublicUser(user),
@@ -2255,12 +2252,9 @@ export async function resolveOAuthUser(
 		});
 	};
 
-	if (signedInUserId) {
-		const user = await findUserById(rt, signedInUserId);
-		if (user) {
-			await linkIdentity(user);
-			return { user, newUser: false };
-		}
+	if (signedInUser) {
+		await linkIdentity(signedInUser);
+		return { user: signedInUser, newUser: false };
 	}
 
 	if (!email) {
@@ -2583,8 +2577,8 @@ export function createAuthRoutes(
 			}
 			if (result.needsRehash) {
 				await rt.store.execute(
-					`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ?`,
-					[await hashPassword(password), now(), user.id],
+					`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
+					[await hashPassword(password), now(), user.id, user.password_hash],
 				);
 			}
 			if (transport === "cookie" && requiresVerification(rt, user)) {
@@ -2746,6 +2740,9 @@ export function createAuthRoutes(
 				throw new AuthHttpError(400, passwordError, "weak_password");
 			}
 			const passwordHash = await hashPassword(password);
+			if (user.email_verified !== 1) {
+				await dropSignInMethods(rt, user.id);
+			}
 			// Following the link proves the user owns the address.
 			await rt.store.execute(
 				`UPDATE ${rt.tables.users} SET password_hash = ?, email_verified = 1, updated_at = ? WHERE id = ? AND password_hash = ?`,
@@ -2755,10 +2752,14 @@ export function createAuthRoutes(
 			if (updated?.password_hash !== passwordHash) {
 				throw invalid;
 			}
-			await rt.store.execute(
-				`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE user_id = ?`,
-				[user.id],
-			);
+			if (user.email_verified === 1) {
+				await rt.store.execute(
+					`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE user_id = ?`,
+					[user.id],
+				);
+			} else {
+				await dropSignInMethods(rt, user.id);
+			}
 			await deliver(
 				rt,
 				passwordChangedMessage({
@@ -2807,8 +2808,8 @@ export function createAuthRoutes(
 			}
 			const passwordHash = await hashPassword(newPassword);
 			await rt.store.execute(
-				`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND COALESCE(password_hash, '') = ?`,
-				[passwordHash, now(), user.id, currentHash],
+				`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND COALESCE(password_hash, '') = ? AND email_verified = ?`,
+				[passwordHash, now(), user.id, currentHash, user.email_verified],
 			);
 			const updated = await findUserById(rt, user.id);
 			if (!updated || updated.password_hash !== passwordHash) {
@@ -3118,7 +3119,7 @@ export function createAuthRoutes(
 				rt,
 				flow.provider,
 				profile,
-				signedIn?.id ?? null,
+				signedIn,
 				tokens,
 			);
 			await signIn(c, rt, user, {
@@ -3778,21 +3779,19 @@ export function createAuthRoutes(
 					? body.name.trim().slice(0, 100)
 					: null;
 			const createdAt = now();
-			await rt.store.execute(
-				`INSERT INTO ${rt.tables.passkeys} (id, user_id, public_key, counter, transports, device_type, backed_up, name, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				[
-					credential.id,
-					user.id,
-					Buffer.from(credential.publicKey).toString("base64url"),
-					credential.counter,
-					credential.transports ? JSON.stringify(credential.transports) : null,
-					credentialDeviceType,
-					credentialBackedUp ? 1 : 0,
-					name,
-					createdAt,
-				],
-			);
+			await insertForUser(rt, user, rt.tables.passkeys, {
+				id: credential.id,
+				user_id: user.id,
+				public_key: Buffer.from(credential.publicKey).toString("base64url"),
+				counter: credential.counter,
+				transports: credential.transports
+					? JSON.stringify(credential.transports)
+					: null,
+				device_type: credentialDeviceType,
+				backed_up: credentialBackedUp ? 1 : 0,
+				name,
+				created_at: createdAt,
+			});
 			if (flow.newUser) {
 				await signIn(c, rt, user, { ...PASSKEY_SOURCE, newUser: true });
 			}
@@ -3846,7 +3845,7 @@ export function createAuthRoutes(
 			);
 			const passkey = passkeys[0];
 			const user = passkey
-				? await findUserById(rt, passkey.user_id)
+				? await findUserOf(rt, "passkeys", passkey.id)
 				: undefined;
 			if (!passkey || !user) {
 				throw new AuthHttpError(401, "Unknown passkey", "invalid_credentials");
