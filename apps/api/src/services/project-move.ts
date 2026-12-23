@@ -1,6 +1,12 @@
 import { HTTPException } from "hono/http-exception";
 
-import { db, eq, ProjectStatus, tables } from "@meetploy/db";
+import {
+	db,
+	eq,
+	ProjectStatus,
+	RepositoryProvider,
+	tables,
+} from "@meetploy/db";
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -45,6 +51,44 @@ async function organizationResources(
 	return bindings.flatMap(([name, binding]) => (binding ? [name] : []));
 }
 
+/** Says what to do instead, and what the project loses when it moves anyway. */
+async function moveAdvice(
+	tx: Transaction,
+	projectId: string,
+	resources: string[],
+): Promise<string> {
+	const project = await tx.query.project.findFirst({
+		where: { id: { eq: projectId } },
+		columns: {},
+		with: { repository: { columns: { provider: true } } },
+	});
+	const agentState = await tx.query.projectStateBinding.findFirst({
+		where: {
+			projectId: { eq: projectId },
+			bindingName: { eq: "PLOY_AGENT_STATE" },
+		},
+		columns: { id: true },
+	});
+	const uses = (...names: string[]) =>
+		names.some((name) => resources.includes(name));
+
+	return [
+		`This project uses ${new Intl.ListFormat("en").format(resources)}. Their data belongs to this organization and cannot move with the project.`,
+		"Create a new project in the other organization instead. It starts without this data.",
+		project?.repository?.provider === RepositoryProvider.PLOY &&
+			"Copy the code to a repository of that organization first, because a Ploy Git repository belongs to one organization.",
+		"To move this project without the data, remove these sections from ploy.yaml and deploy the production branch. Keep the file with at least its kind: without a ploy.yaml nothing is removed.",
+		agentState &&
+			"agentSDK adds state, workflows, timers and file storage, so remove it too.",
+		uses("sign-in") &&
+			"Removing sign-in permanently deletes its settings, its signing secret and the social login credentials.",
+		uses("queues", "workflows", "timers") &&
+			"Messages, workflow runs and timers that are still waiting then no longer run.",
+	]
+		.filter(Boolean)
+		.join(" ");
+}
+
 /**
  * Moves a project to another organization. Its resources would stay behind, so
  * a project that uses any is not moved. The lock on the project keeps other
@@ -75,7 +119,7 @@ export async function moveProjectToOrganization(
 		const resources = await organizationResources(tx, project.id);
 		if (resources.length > 0) {
 			throw new HTTPException(409, {
-				message: `This project uses ${new Intl.ListFormat("en").format(resources)}. Their data belongs to this organization and cannot move with the project. Create a new project from the same repository in the other organization instead, or remove them from ploy.yaml and deploy the production branch before you move the project.`,
+				message: await moveAdvice(tx, project.id, resources),
 			});
 		}
 

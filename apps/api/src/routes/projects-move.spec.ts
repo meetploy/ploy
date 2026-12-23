@@ -4,7 +4,14 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
-import { db, eq, OrganizationRole, sql, tables } from "@meetploy/db";
+import {
+	db,
+	eq,
+	OrganizationRole,
+	RepositoryProvider,
+	sql,
+	tables,
+} from "@meetploy/db";
 
 import { projects } from "./projects.js";
 
@@ -195,7 +202,50 @@ test.each(resources)("keeps a project that uses %s", async (name, bind) => {
 	expect(status).toBe(409);
 	expect(message).toContain(`This project uses ${name}.`);
 	expect(message).toContain("Create a new project");
+	expect(message).toContain("Keep the file with at least its kind");
+	expect(message.includes("permanently deletes")).toBe(name === "sign-in");
+	expect(message.includes("no longer run")).toBe(
+		["queues", "workflows", "timers"].includes(name),
+	);
+	expect(message).not.toContain("agentSDK");
+	expect(message).not.toContain("Copy the code");
 	expect(await currentOrganization()).toBe(organizationId);
+});
+
+test("says to copy the code of a Ploy Git repository", async () => {
+	await bindDatabase(db);
+	const id = randomUUID();
+	await db.insert(tables.repository).values({
+		id,
+		provider: RepositoryProvider.PLOY,
+		organizationId,
+		storageRepoId: id,
+		name: "move",
+		fullName: `move/${id}`,
+		url: "https://example.com",
+		cloneUrl: "https://example.com",
+		userId,
+	});
+	await db
+		.update(tables.project)
+		.set({ repositoryId: id })
+		.where(eq(tables.project.id, projectId));
+
+	expect((await move(target)).message).toContain(
+		"Copy the code to a repository of that organization first",
+	);
+});
+
+test("names agentSDK when it added the resources", async () => {
+	const row = resource();
+	await db.insert(tables.state).values(row);
+	await db.insert(tables.projectStateBinding).values({
+		projectId,
+		stateId: row.id,
+		bindingName: "PLOY_AGENT_STATE",
+	});
+
+	expect((await move(target)).message).toContain("agentSDK adds state");
 });
 
 test("names all resources and moves once they are removed", async () => {

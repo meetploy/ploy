@@ -119,11 +119,19 @@ export function MoveProjectSettings({
 							</h4>
 							<p className="text-sm text-muted-foreground mt-1">
 								Databases, sign-in, state, queues, workflows, timers, caches,
-								and file storage belong to the current organization. If this
-								project uses any of them, create a new project in the other
-								organization instead, or remove them from ploy.yaml and deploy
-								the production branch first. Existing data stays in the current
-								organization.
+								and file storage belong to the current organization, and their
+								data stays there. If this project uses any of them, create a new
+								project in the other organization instead. It starts without
+								this data. Code in a Ploy Git repository has to be copied to a
+								repository of that organization first.
+							</p>
+							<p className="text-sm text-muted-foreground mt-2">
+								To move this project without the data, remove these sections and
+								agentSDK from ploy.yaml and deploy the production branch. Keep
+								the file with at least its kind. This permanently deletes the
+								sign-in settings, the signing secret, and the social login
+								credentials. Messages, workflow runs, and timers that are still
+								waiting no longer run.
 							</p>
 						</div>
 					</div>

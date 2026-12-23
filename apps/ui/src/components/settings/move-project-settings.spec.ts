@@ -37,7 +37,10 @@ it("says which projects cannot be moved and what to do instead", () => {
 	const html = render(null);
 
 	expect(html).toContain("Projects with their own data cannot be moved");
-	expect(html).toContain("create a new project in the other organization");
+	expect(html).toMatch(/create a new\s+project in the other organization/);
+	expect(html).toMatch(/copied to a\s+repository of that organization first/);
+	expect(html).toMatch(/Keep\s+the file with at least its kind/);
+	expect(html).toMatch(/permanently deletes the\s+sign-in settings/);
 	expect(html).not.toContain('role="alert"');
 });
 
