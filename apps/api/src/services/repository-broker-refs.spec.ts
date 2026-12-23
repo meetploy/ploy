@@ -12,6 +12,7 @@ import {
 const f = vi.hoisted(() => ({
 	authorize: vi.fn(),
 	selected: vi.fn(),
+	gitHubAccess: vi.fn(),
 	mint: vi.fn(),
 	revoke: vi.fn(),
 	logError: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("@meetploy/logger", () => ({
 	logger: { error: f.logError, warn: vi.fn(), info: vi.fn() },
 }));
 vi.mock("./repository-broker.js", () => ({
+	assertGitHubAccess: f.gitHubAccess,
 	authorizeRepository: f.authorize,
 	selectedRepository: f.selected,
 }));
@@ -101,6 +103,7 @@ describe("repository ref lookup", () => {
 		f.redisDown = false;
 		f.authorize.mockReset().mockResolvedValue({ g: grant });
 		f.selected.mockReset().mockResolvedValue({ repo, installation });
+		f.gitHubAccess.mockReset().mockResolvedValue(undefined);
 		f.mint
 			.mockReset()
 			.mockResolvedValue({ token: "ghs_refs_token", credentialExpiresAt: 0 });
@@ -140,6 +143,15 @@ describe("repository ref lookup", () => {
 		expect(f.revoke).toHaveBeenCalledWith("ghs_refs_token");
 		expect(JSON.stringify(result)).not.toContain("ghs_");
 		expect(gh.calls[1]).toContain("/branches?per_page=100&page=1");
+	});
+
+	it("asks GitHub for the owner's access before a credential is issued", async () => {
+		f.gitHubAccess.mockRejectedValue(new HTTPException(503));
+		await expect(
+			listRepositoryRefs(broker, input, { rateLimit: async () => {} }),
+		).rejects.toMatchObject({ status: 503 });
+		expect(f.gitHubAccess).toHaveBeenCalledWith("owner", 99, false);
+		expect(f.mint).not.toHaveBeenCalled();
 	});
 
 	it("lists open pull requests with head commits and plain titles", async () => {

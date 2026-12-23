@@ -96,6 +96,50 @@ describe("organization members keep an owner", () => {
 		}
 	});
 
+	const add = (userId: string, init: RequestInit) =>
+		testApp.request(`/orgs/${organizationId}/members`, {
+			method: "POST",
+			...init,
+			headers: { "x-test-user-id": userId, ...init.headers },
+		});
+	const memberCount = async () =>
+		(
+			await db.query.userOrganization.findMany({
+				where: { organizationId: { eq: organizationId } },
+				columns: { id: true },
+			})
+		).length;
+
+	test("adds the member named in the request", async () => {
+		const [developer] = await db
+			.insert(tables.user)
+			.values({ email: `members-new-${crypto.randomUUID()}@example.com` })
+			.returning();
+		userIds.push(developer.id);
+
+		const res = await add(ownerId, {
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: developer.email,
+				role: OrganizationRole.DEVELOPER,
+			}),
+		});
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			member: { userId: developer.id, role: OrganizationRole.DEVELOPER },
+		});
+	});
+
+	test("adding a member needs a JSON body", async () => {
+		for (const init of [{}, { body: "email=a@example.com" }]) {
+			const res = await add(adminId, init);
+
+			expect(res.status).toBe(400);
+			expect(await memberCount()).toBe(2);
+		}
+	});
+
 	test("the last owner cannot demote themselves", async () => {
 		const res = await setRole(
 			ownerId,

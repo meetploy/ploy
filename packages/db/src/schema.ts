@@ -1351,9 +1351,8 @@ export const githubInstallation = snakeCase.table(
 		githubInstallationId: integer()
 			.notNull()
 			.unique("github_installation_githubInstallationId_unique"),
-		userId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// Who installed the app; null until that is known.
+		userId: cText().references(() => user.id, { onDelete: "cascade" }),
 		githubAccountId: text().notNull(),
 		githubAccountLogin: text().notNull(),
 		appId: integer(),

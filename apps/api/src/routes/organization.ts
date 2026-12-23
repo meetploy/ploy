@@ -837,6 +837,7 @@ const addOrganizationMember = createRoute({
 			id: z.string(),
 		}),
 		body: {
+			required: true,
 			content: {
 				"application/json": {
 					schema: z.object({

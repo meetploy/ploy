@@ -5,18 +5,13 @@ import { formatError } from "@/error.js";
 import {
 	decodeModulePack,
 	dynamicWorkerBinaryModuleKeys,
+	hasDotSegment,
 	isWorkerJavaScriptModulePath,
 	MODULE_PACK_OBJECT_NAME,
+	manifestMainModule,
 } from "@meetploy/shared";
 
-/**
- * Whether an object key has a `.` or `..` segment. The S3 client puts keys
- * into a URL path, which resolves those segments, so such a key would read an
- * object outside the deployment's own prefix.
- */
-export function hasDotSegment(key: string): boolean {
-	return key.split("/").some((segment) => segment === "." || segment === "..");
-}
+export { hasDotSegment };
 
 export function isPrivateNextJsCachePath(pathname: string): boolean {
 	try {
@@ -331,9 +326,8 @@ async function loadModulesFromS3(
 	> = {};
 
 	// Load the bundled worker.js file directly, fallback to index.js for simple workers
-	let workerKey = manifest?.mainModule
-		? `${prefix}${manifest.mainModule.replace(/^\.\//, "")}`
-		: `${prefix}worker.js`;
+	const mainModule = manifestMainModule(manifest?.mainModule);
+	let workerKey = `${prefix}${mainModule ?? "worker.js"}`;
 	let content: string | null = null;
 
 	try {
@@ -390,7 +384,7 @@ async function loadModulesFromS3(
 				objects,
 				MODULE_DOWNLOAD_CONCURRENCY,
 				async (obj) => {
-					if (!obj.Key) {
+					if (!obj.Key || hasDotSegment(obj.Key)) {
 						return;
 					}
 					const key = obj.Key;
@@ -400,7 +394,7 @@ async function loadModulesFromS3(
 						key,
 						workerKey,
 						handlersKey,
-						mainModule: manifest?.mainModule,
+						mainModule,
 					});
 
 					if (isWorkerChunk) {

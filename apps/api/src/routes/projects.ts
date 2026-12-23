@@ -18,13 +18,17 @@ import {
 } from "@/middleware/organization-role.js";
 import { createPendingDeployment } from "@/services/deployment.js";
 import { reconcileGitHubInstallation } from "@/services/github-installation.js";
+import { moveProjectToOrganization } from "@/services/project-move.js";
 import {
 	assertOrganizationAccess,
 	assertProjectLimit,
 	createProjectWithInitialDeployment,
 	upsertRepositoryFromGitHub,
 } from "@/services/project-provision.js";
-import { assertPloyGitEnabled } from "@/services/repository-access.js";
+import {
+	getGitHubRepositoryAccess,
+	assertPloyGitEnabled,
+} from "@/services/repository-access.js";
 import { createPloyRepository } from "@/services/storage-repository.js";
 import {
 	buildDeploymentUrls,
@@ -440,8 +444,7 @@ const moveProject = createRoute({
 					}),
 				},
 			},
-			description:
-				"Project moved to the target organization successfully. Org-scoped bindings (databases, queues, workflows, caches, file storage) are not moved: they are created fresh in the target organization on next use, and existing data remains in the source organization.",
+			description: "Project moved to the target organization successfully.",
 		},
 		401: {
 			content: {
@@ -462,6 +465,17 @@ const moveProject = createRoute({
 				},
 			},
 			description: "No access to the target organization.",
+		},
+		409: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description:
+				"The project uses databases, sign-in, state, queues, workflows, timers, caches or file storage, which belong to its organization, or it was moved or deleted in the meantime.",
 		},
 		404: {
 			content: {
@@ -556,11 +570,10 @@ projects.openapi(moveProject, async (c) => {
 		});
 	}
 
-	const [updatedProject] = await db
-		.update(tables.project)
-		.set({ organizationId })
-		.where(eq(tables.project.id, id))
-		.returning();
+	const updatedProject = await moveProjectToOrganization(
+		project,
+		organizationId,
+	);
 
 	logger.info("Moved project to a new organization", {
 		projectId: id,
@@ -1356,7 +1369,9 @@ projects.openapi(createProject, async (c) => {
 		}
 	}
 
-	if (!repository) {
+	if (repository) {
+		await getGitHubRepositoryAccess(user.id, repository.githubId);
+	} else {
 		// If repository doesn't exist in our system, fetch it from GitHub and create it
 		const token = await getGitHubToken(user.id);
 		if (!token) {

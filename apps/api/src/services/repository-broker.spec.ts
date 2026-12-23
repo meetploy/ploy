@@ -232,6 +232,10 @@ vi.mock("@meetploy/db", () => ({
 	RepositoryProvider: { GITHUB: "github" },
 	RepositoryStatus: { ACTIVE: "active" },
 }));
+vi.mock("@/services/repository-access.js", () => ({
+	getGitHubRepositoryAccess: vi.fn(async () => ({ push: true })),
+	listGitHubRepositoryAccess: vi.fn(),
+}));
 vi.mock("@meetploy/source", () => ({
 	issueSelectedRepositoryCredential: f.mint,
 	revokeSelectedRepositoryCredential: f.revoke,
