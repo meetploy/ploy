@@ -194,9 +194,9 @@ A provider email that is not verified is never linked to an existing account.
 	**Takeover protection.** Ploy does not verify emails for password and passkey
 	sign-ups, so anyone could register an address they don't own. When a verified
 	provider identity links to such an unverified account, Ploy first removes its
-	password and passkeys and revokes its sessions, then marks the email verified.
-	The owner of the email keeps the account; whoever registered it without owning
-	it loses access.
+	password, passkeys and linked providers and revokes its sessions, then marks
+	the email verified. The owner of the email keeps the account; whoever
+	registered it without owning it loses access.
 </Callout>
 
 ## Lifecycle hooks

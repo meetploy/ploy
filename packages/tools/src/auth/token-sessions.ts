@@ -10,6 +10,7 @@ import {
 	REFRESH_TOKEN_PREFIX,
 	verifySessionToken,
 } from "./tokens.js";
+import { insertForUser } from "./user-rows.js";
 
 import type { AuthRuntime, AuthSettings, StoredUser } from "./types.js";
 
@@ -106,7 +107,7 @@ async function mintTokens(
 /** Start a native session for a user who just signed in. */
 export async function issueNativeSession(
 	rt: AuthRuntime,
-	user: Pick<StoredUser, "id" | "email">,
+	user: Pick<StoredUser, "id" | "email" | "email_verified">,
 ): Promise<NativeSessionTokens> {
 	const now = Date.now();
 	const sessionId = randomId();
@@ -123,11 +124,14 @@ export async function issueNativeSession(
 		sessionId,
 		ttl,
 	);
-	await rt.store.execute(
-		`INSERT INTO ${rt.tables.sessions} (id, user_id, token_hash, expires_at, created_at, transport)
-		 VALUES (?, ?, ?, ?, ?, 'token')`,
-		[sessionId, user.id, hashToken(access.token), iso(expiresAt), iso(now)],
-	);
+	await insertForUser(rt, user, rt.tables.sessions, {
+		id: sessionId,
+		user_id: user.id,
+		token_hash: hashToken(access.token),
+		expires_at: iso(expiresAt),
+		created_at: iso(now),
+		transport: "token",
+	});
 	const refreshToken = createRefreshToken();
 	await rt.store.execute(
 		`INSERT INTO ${rt.tables.refreshTokens} (id, session_id, token_hash, expires_at, created_at)

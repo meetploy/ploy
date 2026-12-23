@@ -17,6 +17,7 @@ import {
 	createAuthRoutes,
 	listAuthUsersForAdmin,
 	markEmailVerifiedAsAdmin,
+	resolveOAuthUser,
 	resolveRedirect,
 	sendVerificationEmailAsAdmin,
 } from "./routes.js";
@@ -38,6 +39,7 @@ import type {
 	AuthRuntime,
 	AuthSettings,
 	AuthStore,
+	StoredUser,
 } from "./types.js";
 
 function sqliteStore(): AuthStore & { db: DatabaseSync } {
@@ -1447,6 +1449,169 @@ describe("social sign-in", () => {
 			headers: { Authorization: `Bearer ${squatterToken}` },
 		});
 		expect(me.status).toBe(401);
+	});
+
+	describe("accounts with a linked provider and a passkey", () => {
+		async function accountWithMethods(emailVerified: boolean) {
+			const context = withInbox(
+				{ providers, magicLinkEnabled: true },
+				{
+					fetch: googleFetch({
+						sub: "g-linked",
+						email: "linked@example.com",
+						email_verified: true,
+					}),
+				},
+			);
+			const { app, store } = context;
+			const signup = await app.request("/signup", signupBody("a@example.com"));
+			const cookie = `; ${SESSION_COOKIE}=${cookieValue(signup, SESSION_COOKIE)}`;
+			await googleSignIn(app, cookie);
+			store.db
+				.prepare(
+					`INSERT INTO ploy_passkeys (id, user_id, public_key)
+					 SELECT 'pk', id, 'key' FROM ploy_users WHERE email = 'a@example.com'`,
+				)
+				.run();
+			store.db
+				.prepare("UPDATE ploy_users SET email_verified = ?")
+				.run(emailVerified ? 1 : 0);
+			const methods = () =>
+				store.db
+					.prepare(
+						`SELECT (SELECT COUNT(*) FROM ploy_identities i WHERE i.user_id = u.id) AS providers,
+						        (SELECT COUNT(*) FROM ploy_passkeys p WHERE p.user_id = u.id) AS passkeys
+						 FROM ploy_users u WHERE email = 'a@example.com'`,
+					)
+					.get();
+			expect(methods()).toEqual({ providers: 1, passkeys: 1 });
+			const googleAccount = async () => {
+				const callback = await googleSignIn(app);
+				const me = await app.request("/me", {
+					headers: {
+						Authorization: `Bearer ${cookieValue(callback, SESSION_COOKIE)}`,
+					},
+				});
+				return ((await me.json()) as { user: { email: string } }).user.email;
+			};
+			return { ...context, methods, googleAccount, cookie };
+		}
+
+		async function signInWithLink(
+			context: Awaited<ReturnType<typeof accountWithMethods>>,
+		) {
+			await requestMagicLink(context, { email: "a@example.com" });
+			const { token } = lastMagicLink(context);
+			const verified = await context.app.request(
+				"/magic-link/verify",
+				verifyForm(token),
+			);
+			expect(cookieValue(verified, SESSION_COOKIE)).toBeTruthy();
+		}
+
+		async function resetPassword({
+			app,
+			inbox,
+		}: Awaited<ReturnType<typeof accountWithMethods>>) {
+			await app.request("/password/forgot", json({ email: "a@example.com" }));
+			const link = linkIn(inbox.find((m) => m.subject.startsWith("Reset")));
+			const reset = await app.request(
+				"/password/reset",
+				json({
+					token: link.searchParams.get("token"),
+					password: "brand new password",
+				}),
+			);
+			expect(reset.status).toBe(200);
+		}
+
+		it("starts over when a sign-in link verifies the address", async () => {
+			const context = await accountWithMethods(false);
+			await signInWithLink(context);
+
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			expect(await context.googleAccount()).toBe("linked@example.com");
+		});
+
+		it("starts over when a password reset verifies the address", async () => {
+			const context = await accountWithMethods(false);
+			await resetPassword(context);
+
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			expect(await context.googleAccount()).toBe("linked@example.com");
+		});
+
+		it.each([
+			["a sign-in link", signInWithLink],
+			["a password reset", resetPassword],
+		])("asks to sign in again after %s in between", async (_name, prove) => {
+			const context = await accountWithMethods(false);
+			const { app, runtime, store } = context;
+			let proved = false;
+			runtime.hooks = {
+				before: async (name) => {
+					if (name === "beforeSignIn" && !proved) {
+						proved = true;
+						await prove(context);
+					}
+					return { allow: true, message: null };
+				},
+				after: () => Promise.resolve(),
+			};
+
+			const signin = await app.request(
+				"/signin",
+				json({ email: "a@example.com", password: "password123" }),
+			);
+			expect(signin.status).toBe(401);
+			expect(cookieValue(signin, SESSION_COOKIE)).toBeUndefined();
+
+			store.db.prepare("UPDATE ploy_users SET email_verified = 0").run();
+			const [user] = await store.query<StoredUser>(
+				"SELECT * FROM ploy_users WHERE email = 'a@example.com'",
+			);
+			store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+			await expect(
+				resolveOAuthUser(
+					runtime,
+					"google",
+					{
+						providerUserId: "g-later",
+						email: null,
+						emailVerified: false,
+						name: null,
+						image: null,
+					},
+					user,
+				),
+			).rejects.toMatchObject({ status: 401 });
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+		});
+
+		it("starts over again when an attempt did not finish", async () => {
+			const context = await accountWithMethods(false);
+			const { store } = context;
+			const execute = store.execute;
+			store.execute = async (sql, params) => {
+				if (sql.startsWith("DELETE FROM ploy_identities")) {
+					throw new Error("store unavailable");
+				}
+				await execute(sql, params);
+			};
+			await expect(signInWithLink(context)).rejects.toThrow();
+			store.execute = execute;
+
+			await signInWithLink(context);
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+		});
+
+		it("keeps both when the address was verified before a reset", async () => {
+			const context = await accountWithMethods(true);
+			await resetPassword(context);
+
+			expect(context.methods()).toEqual({ providers: 1, passkeys: 1 });
+			expect(await context.googleAccount()).toBe("a@example.com");
+		});
 	});
 
 	it("refuses to link an unverified provider email to an existing account", async () => {
