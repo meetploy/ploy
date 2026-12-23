@@ -1,7 +1,7 @@
 import { APIError, getOAuthState } from "better-auth/api";
 import { HTTPException } from "hono/http-exception";
 
-import { and, db, eq, ne, tables } from "@meetploy/db";
+import { and, db, eq, gte, ne, tables } from "@meetploy/db";
 
 import type { GenericEndpointContext } from "better-auth";
 
@@ -55,9 +55,61 @@ async function hasSession(
 		: false;
 }
 
+const usedSignInMethods = new WeakMap<object, string>();
+
+/** Remembers the row of the provider that a callback signs in with. */
+export function rememberAccount(
+	account: { id: string } | null,
+	ctx: GenericEndpointContext | null,
+): void {
+	if (ctx?.path === "/callback/:id" && account) {
+		usedSignInMethods.set(ctx.context, account.id);
+	}
+}
+
+/** Remembers the row of the passkey that a request signs in with. */
+export async function rememberPasskey(
+	ctx: GenericEndpointContext,
+): Promise<void> {
+	const { response } = (ctx.body ?? {}) as { response?: { id?: unknown } };
+	if (
+		ctx.path !== "/passkey/verify-authentication" ||
+		typeof response?.id !== "string"
+	) {
+		return;
+	}
+	const passkey = await db.query.passkey.findFirst({
+		where: { credentialID: { eq: response.id } },
+		columns: { id: true },
+	});
+	if (passkey) {
+		usedSignInMethods.set(ctx.context, passkey.id);
+	}
+}
+
+const CLOCK_TOLERANCE_MS = 10_000;
+
+/**
+ * Call after removing a sign-in method that should not have been added: a
+ * sign-in may have used it while it was there.
+ */
+async function endSessionsSince(userId: string, addedAt: Date): Promise<void> {
+	await db
+		.delete(tables.session)
+		.where(
+			and(
+				eq(tables.session.userId, userId),
+				gte(
+					tables.session.createdAt,
+					new Date(addedAt.getTime() - CLOCK_TOLERANCE_MS),
+				),
+			),
+		);
+}
+
 /** A provider stays linked only while the session that linked it is active. */
 export async function checkLinkedAccount(
-	account: { id: string; userId: string },
+	account: { id: string; userId: string; createdAt: Date },
 	ctx: GenericEndpointContext | null,
 ): Promise<void> {
 	if (ctx?.path !== "/callback/:id" || !(await getOAuthState())?.link) {
@@ -65,6 +117,7 @@ export async function checkLinkedAccount(
 	}
 	if (!(await hasSession(ctx, account.userId))) {
 		await db.delete(tables.account).where(eq(tables.account.id, account.id));
+		await endSessionsSince(account.userId, account.createdAt);
 		throw signInAgain();
 	}
 }
@@ -120,18 +173,17 @@ export async function checkNewPasskey(
 	ctx: GenericEndpointContext,
 ): Promise<void> {
 	const { returned: added } = ctx.context as {
-		returned?: { credentialID?: string };
+		returned?: { id?: string; userId: string; createdAt: Date };
 	};
 	if (
 		ctx.path !== "/passkey/verify-registration" ||
-		!added?.credentialID ||
+		!added?.id ||
 		(await hasSession(ctx))
 	) {
 		return;
 	}
-	await db
-		.delete(tables.passkey)
-		.where(eq(tables.passkey.credentialID, added.credentialID));
+	await db.delete(tables.passkey).where(eq(tables.passkey.id, added.id));
+	await endSessionsSince(added.userId, added.createdAt);
 	throw signInAgain();
 }
 
@@ -139,6 +191,7 @@ async function signInMethodExists(
 	ctx: GenericEndpointContext,
 	userId: string,
 ): Promise<boolean> {
+	const id = usedSignInMethods.get(ctx.context) ?? "";
 	switch (ctx.path) {
 		case "/sign-in/email": {
 			const { password } = ctx.body as { password: string };
@@ -156,20 +209,12 @@ async function signInMethodExists(
 		}
 		case "/callback/:id":
 			return !!(await db.query.account.findFirst({
-				where: {
-					userId: { eq: userId },
-					providerId: { eq: (ctx.params as { id: string }).id },
-				},
+				where: { id: { eq: id }, userId: { eq: userId } },
 				columns: { id: true },
 			}));
 		case "/passkey/verify-authentication":
 			return !!(await db.query.passkey.findFirst({
-				where: {
-					userId: { eq: userId },
-					credentialID: {
-						eq: (ctx.body as { response: { id: string } }).response.id,
-					},
-				},
+				where: { id: { eq: id }, userId: { eq: userId } },
 				columns: { id: true },
 			}));
 		default:
@@ -178,8 +223,9 @@ async function signInMethodExists(
 }
 
 /**
- * Ends a new session again when the password, provider or passkey behind it was
- * replaced while the sign-in was running.
+ * Ends a new session again when the password was replaced, or the provider or
+ * passkey behind it was removed, while the sign-in was running. The same
+ * provider or passkey added again does not count.
  */
 export async function checkNewSession(
 	ctx: GenericEndpointContext,

@@ -13,6 +13,8 @@ import {
 	checkNewSession,
 	checkPasswordChange,
 	keepCurrentSession,
+	rememberAccount,
+	rememberPasskey,
 } from "@/auth/session-check.js";
 import {
 	checkSignupAllowed,
@@ -659,6 +661,7 @@ export const apiAuth = betterAuth({
 			create: {
 				after: async (account, ctx) => {
 					await checkLinkedAccount(account, ctx);
+					rememberAccount(account, ctx);
 				},
 			},
 			update: {
@@ -668,6 +671,7 @@ export const apiAuth = betterAuth({
 				// There is no account when it was removed meanwhile.
 				after: async (account: { id: string; userId: string } | null, ctx) => {
 					await checkPasswordChange(ctx, account);
+					rememberAccount(account, ctx);
 				},
 			},
 		},
@@ -765,6 +769,7 @@ export const apiAuth = betterAuth({
 					}
 				}
 			}
+			await rememberPasskey(ctx);
 			return keepCurrentSession(ctx);
 		}),
 		after: createAuthMiddleware(async (ctx) => {

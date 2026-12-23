@@ -3,7 +3,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db, eq, tables } from "@meetploy/db";
 
 import { apiAuth } from "./config.js";
-import { checkNewPasskey, checkNewSession } from "./session-check.js";
+import {
+	checkNewPasskey,
+	checkNewSession,
+	rememberAccount,
+} from "./session-check.js";
 
 import type { GenericEndpointContext } from "better-auth";
 
@@ -21,15 +25,12 @@ async function createSession() {
 	return session;
 }
 
-async function addPasskey() {
-	const credentialID = crypto.randomUUID();
-	await db.insert(tables.passkey).values({
-		userId,
-		publicKey: "key",
-		credentialID,
-		counter: 0,
-	});
-	return credentialID;
+async function addPasskey(credentialID: string = crypto.randomUUID()) {
+	const [passkey] = await db
+		.insert(tables.passkey)
+		.values({ userId, publicKey: "key", credentialID, counter: 0 })
+		.returning();
+	return passkey;
 }
 
 async function context(
@@ -80,24 +81,32 @@ describe("sessions and the sign-in method behind them", () => {
 	}
 
 	it("keeps a passkey session while the passkey exists", async () => {
-		const id = await addPasskey();
+		const { id, credentialID } = await addPasskey();
 		const ctx = await context("/passkey/verify-authentication", {
-			body: { response: { id } },
+			body: { response: { id: credentialID } },
 		});
+		await apiAuth.options.hooks.before(ctx);
 
 		await expectSession(ctx, true);
-		await db.delete(tables.passkey).where(eq(tables.passkey.credentialID, id));
+		await db.delete(tables.passkey).where(eq(tables.passkey.id, id));
+		await addPasskey(credentialID);
 		await expectSession(ctx, false);
 	});
 
 	it("keeps a provider session while the provider is linked", async () => {
 		const ctx = await context("/callback/:id", { params: { id: "github" } });
-		await db
-			.insert(tables.account)
-			.values({ userId, accountId: userId, providerId: "github" });
+		const link = async () => {
+			const [account] = await db
+				.insert(tables.account)
+				.values({ userId, accountId: userId, providerId: "github" })
+				.returning();
+			return account;
+		};
+		rememberAccount(await link(), ctx);
 
 		await expectSession(ctx, true);
 		await db.delete(tables.account).where(eq(tables.account.userId, userId));
+		await link();
 		await expectSession(ctx, false);
 	});
 
@@ -118,33 +127,44 @@ describe("sessions and the sign-in method behind them", () => {
 
 	it("keeps a new passkey while the session that added it exists", async () => {
 		const session = await createSession();
-		const credentialID = await addPasskey();
+		const added = await addPasskey();
 		const ctx = await context("/passkey/verify-registration", {
-			returned: { credentialID },
+			returned: added,
 			token: session.token,
 		});
 		const passkey = async () =>
-			await db.query.passkey.findFirst({ where: { credentialID } });
+			await db.query.passkey.findFirst({ where: { id: added.id } });
 
 		await checkNewPasskey(ctx);
 		expect(await passkey()).toBeDefined();
 
 		await db.delete(tables.session).where(eq(tables.session.id, session.id));
+		await createSession();
 		await expect(checkNewPasskey(ctx)).rejects.toMatchObject(ended);
 		expect(await passkey()).toBeUndefined();
+		expect(
+			await db.query.session.findFirst({ where: { userId } }),
+		).toBeUndefined();
 	});
 
 	it("checks a new passkey after its registration", async () => {
-		const credentialID = await addPasskey();
+		const added = await addPasskey();
 		const after = apiAuth.options.hooks.after(
-			await context("/passkey/verify-registration", {
-				returned: { credentialID },
-			}),
+			await context("/passkey/verify-registration", { returned: added }),
 		);
 
 		await expect(after).rejects.toMatchObject(ended);
 		expect(
-			await db.query.passkey.findFirst({ where: { credentialID } }),
+			await db.query.passkey.findFirst({ where: { id: added.id } }),
 		).toBeUndefined();
+	});
+
+	it("checks the session before it stores a new password", async () => {
+		const store = apiAuth.options.databaseHooks.account.update.before(
+			{},
+			await context("/change-password", {}),
+		);
+
+		await expect(store).rejects.toMatchObject(ended);
 	});
 });

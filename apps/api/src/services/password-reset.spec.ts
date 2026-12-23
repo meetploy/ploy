@@ -231,6 +231,18 @@ async function githubCallback(
 	}
 }
 
+async function signInWithGitHub(user: { id: string; email: string }) {
+	return await githubCallback(
+		await auth("POST", "/sign-in/social", {
+			body: {
+				provider: "github",
+				callbackURL: "http://localhost:3002/dashboard",
+			},
+		}),
+		{ accountId: `github-${user.id}`, email: user.email },
+	);
+}
+
 async function sessionId(userId: string): Promise<string> {
 	const session = await db.query.session.findFirst({
 		where: { userId: { eq: userId } },
@@ -584,15 +596,7 @@ describe("password reset", () => {
 						eq(tables.account.providerId, "github"),
 					),
 				);
-			callback = githubCallback(
-				await auth("POST", "/sign-in/social", {
-					body: {
-						provider: "github",
-						callbackURL: "http://localhost:3002/dashboard",
-					},
-				}),
-				{ accountId: `github-${user.id}`, email: user.email },
-			);
+			callback = signInWithGitHub(user);
 			await waitForLock("account");
 		});
 
@@ -601,6 +605,85 @@ describe("password reset", () => {
 		expect(response?.headers.get("location")).toContain("/auth/error?");
 		expect(response?.headers.get("set-cookie")).not.toContain("session_token");
 		expect(await sessionCount(user.id)).toBe(sessions);
+	});
+
+	it("ends a provider sign-in whose provider was linked again meanwhile", async () => {
+		const user = await createUser(false);
+		const sessions = await sessionCount(user.id);
+		let callback: Promise<Response> | undefined;
+
+		await db.transaction(async (tx) => {
+			await tx
+				.select()
+				.from(tables.user)
+				.where(eq(tables.user.id, user.id))
+				.for("update");
+			callback = signInWithGitHub({
+				id: user.id,
+				email: "octocat@example.com",
+			});
+			await waitForLock("session");
+			await tx
+				.delete(tables.account)
+				.where(
+					and(
+						eq(tables.account.userId, user.id),
+						eq(tables.account.providerId, "github"),
+					),
+				);
+			await tx.insert(tables.account).values({
+				accountId: `github-${user.id}`,
+				providerId: "github",
+				userId: user.id,
+			});
+		});
+
+		await callback;
+		expect(await sessionCount(user.id)).toBe(sessions);
+	});
+
+	it("ends a provider sign-in that used a link which was not kept", async () => {
+		const user = await createUser(false);
+		await db
+			.delete(tables.account)
+			.where(eq(tables.account.accountId, `github-${user.id}`));
+		const start = await auth("POST", "/link-social", {
+			cookie: user.cookie,
+			body: {
+				provider: "github",
+				callbackURL: "http://localhost:3002/dashboard",
+			},
+		});
+		const remove = db.delete.bind(db);
+		let signedIn = false;
+		const spy = vi.spyOn(db, "delete").mockImplementation((table) => {
+			const query = remove(table);
+			if ((table as unknown) !== tables.account || signedIn) {
+				return query;
+			}
+			signedIn = true;
+			return {
+				where: async (condition: Parameters<typeof query.where>[0]) => {
+					await signInWithGitHub(user);
+					expect(await sessionCount(user.id)).toBe(1);
+					await query.where(condition);
+				},
+			} as unknown as typeof query;
+		});
+
+		await githubCallback(start, {
+			accountId: `github-${user.id}`,
+			email: user.email,
+			cookie: user.cookie,
+			during: async () => {
+				await resetPassword(user.email);
+			},
+		});
+		spy.mockRestore();
+
+		expect(signedIn).toBe(true);
+		expect(await sessionCount(user.id)).toBe(0);
+		expect((await signInMethods(user.id)).providers).toEqual(["credential"]);
 	});
 
 	it("does not link a provider for a session that ended meanwhile", async () => {
