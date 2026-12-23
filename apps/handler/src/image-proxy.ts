@@ -128,6 +128,11 @@ async function peekBody(body: ReadableStream<Uint8Array> | null): Promise<{
 }
 
 const LONG_CACHE = "public, max-age=31536000, immutable";
+/**
+ * For a response that breaks off when its source stops early. Compressing it
+ * would lose that: a compressed response always ends like a complete one.
+ */
+const LONG_CACHE_AS_IS = `${LONG_CACHE}, no-transform`;
 /** For a response whose end alone does not show that it is complete. */
 const SHORT_CACHE = "public, max-age=60";
 
@@ -214,7 +219,10 @@ export async function handleImageProxy(
 				status: 200,
 				headers: {
 					"Content-Type": contentType,
-					"Cache-Control": size === null ? SHORT_CACHE : LONG_CACHE,
+					// The runtime takes it from the body, which HEAD has none of.
+					...(size !== null &&
+						method === "HEAD" && { "Content-Length": String(size) }),
+					"Cache-Control": size === null ? SHORT_CACHE : LONG_CACHE_AS_IS,
 					// SVG may carry script; keep it inert like Next.js does.
 					"Content-Security-Policy":
 						"script-src 'none'; frame-src 'none'; sandbox;",

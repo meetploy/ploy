@@ -218,6 +218,18 @@ describe("handleImageProxy", () => {
 		await unread.body?.cancel();
 		expect(left.image.pulls).toBe(1);
 		expect(left.image.cancel).toHaveBeenCalledOnce();
+
+		const head = createImage();
+		const answer = await handleImageProxy({
+			method: "HEAD",
+			imageUrl,
+			fsDir,
+			env: head.env,
+		});
+		expect(answer.status).toBe(200);
+		expect(answer.body).toBeNull();
+		expect(head.image.pulls).toBe(1);
+		expect(head.image.cancel).toHaveBeenCalledOnce();
 	});
 
 	it("recognizes external images whose first bytes arrive separately", async () => {

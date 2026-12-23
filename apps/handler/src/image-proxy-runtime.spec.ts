@@ -10,7 +10,7 @@ import {
 } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -18,9 +18,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 /** Runs the image proxy in the real runtime against a source of its own. */
 const image = Buffer.alloc(100_000, 7);
 image.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const svg = Buffer.from(`<svg>${"<path d='M1 2 3'/>".repeat(5000)}</svg>`);
 const cutOffAt = 10_000;
 
-const LONG_CACHE = "public, max-age=31536000, immutable";
+const LONG_CACHE = "public, max-age=31536000, immutable, no-transform";
 const SHORT_CACHE = "public, max-age=60";
 
 let directory: string;
@@ -58,6 +59,18 @@ const sources: Record<string, (response: ServerResponse) => void> = {
 		response.writeHead(200, { "Content-Length": image.length });
 		response.write(image.subarray(0, cutOffAt), () => response.destroy());
 	},
+	"/svg": (response) => {
+		response.writeHead(200, { "Content-Length": svg.length });
+		response.end(svg);
+	},
+	"/svg-unknown-length": (response) => {
+		response.write(svg.subarray(0, cutOffAt));
+		response.end(svg.subarray(cutOffAt));
+	},
+	"/svg-cut-off": (response) => {
+		response.writeHead(200, { "Content-Length": svg.length });
+		response.write(svg.subarray(0, cutOffAt), () => response.destroy());
+	},
 	"/large": (response) => {
 		response.writeHead(200, { "Content-Length": 50_000_000_000 });
 		sendForever(response);
@@ -78,26 +91,31 @@ function read(
 	{ method = "GET", leaveAfter = Infinity } = {},
 ): Promise<Answer> {
 	return new Promise((accept, reject) => {
-		const call = request(`${origin}${path}`, { method }, (response) => {
-			const chunks: Buffer[] = [];
-			let size = 0;
-			response.on("data", (chunk: Buffer) => {
-				chunks.push(chunk);
-				size += chunk.length;
-				if (size >= leaveAfter) {
-					response.destroy();
-				}
-			});
-			response.on("error", () => undefined);
-			response.on("close", () =>
-				accept({
-					status: response.statusCode,
-					headers: response.headers,
-					body: Buffer.concat(chunks),
-					complete: response.complete,
-				}),
-			);
-		});
+		const headers = { "Accept-Encoding": "gzip" };
+		const call = request(
+			`${origin}${path}`,
+			{ method, headers },
+			(response) => {
+				const chunks: Buffer[] = [];
+				let size = 0;
+				response.on("data", (chunk: Buffer) => {
+					chunks.push(chunk);
+					size += chunk.length;
+					if (size >= leaveAfter) {
+						response.destroy();
+					}
+				});
+				response.on("error", () => undefined);
+				response.on("close", () =>
+					accept({
+						status: response.statusCode,
+						headers: response.headers,
+						body: Buffer.concat(chunks),
+						complete: response.complete,
+					}),
+				);
+			},
+		);
 		call.on("error", reject);
 		call.end();
 	});
@@ -128,9 +146,10 @@ beforeAll(async () => {
 	const bundle = await build({
 		stdin: {
 			contents: `import { handleImageProxy } from ${JSON.stringify(join(import.meta.dirname, "image-proxy.ts"))};
-export default { fetch(request, env) {
+import { compressHandlerResponse } from ${JSON.stringify(join(import.meta.dirname, "serve.ts"))};
+export default { async fetch(request, env) {
 	if (new URL(request.url).pathname === "/ready") return new Response("ready");
-	return handleImageProxy({ imageUrl: "http://127.0.0.1:${sourcePort}" + new URL(request.url).pathname, method: request.method, fsDir: "deployment/", env });
+	return compressHandlerResponse(request, await handleImageProxy({ imageUrl: "http://127.0.0.1:${sourcePort}" + new URL(request.url).pathname, method: request.method, fsDir: "deployment/", env }));
 } };`,
 			resolveDir: root,
 			sourcefile: "image-proxy-runtime.ts",
@@ -198,11 +217,40 @@ describe("external images in the runtime", () => {
 		},
 	);
 
-	it("does not end the response as complete when the source stops early", async () => {
-		const answer = await read("/cut-off");
+	it.each(["/cut-off", "/svg-cut-off"])(
+		"does not end the response as complete when the source stops early: %s",
+		async (path) => {
+			const answer = await read(path);
 
-		expect(answer.complete).toBe(false);
-		expect(answer.body.length).toBeLessThan(image.length);
+			expect(answer.complete).toBe(false);
+			expect(answer.body.length).toBeLessThan(image.length);
+		},
+	);
+
+	it("compresses an SVG only when it is cached briefly", async () => {
+		const known = await read("/svg");
+		expect(known).toMatchObject({ status: 200, complete: true });
+		expect(known.headers["cache-control"]).toBe(LONG_CACHE);
+		expect(known.headers["content-encoding"]).toBeUndefined();
+		expect(known.body.equals(svg)).toBe(true);
+
+		const unknown = await read("/svg-unknown-length");
+		expect(unknown).toMatchObject({ status: 200, complete: true });
+		expect(unknown.headers["cache-control"]).toBe(SHORT_CACHE);
+		expect(unknown.headers["content-encoding"]).toBe("gzip");
+		expect(gunzipSync(unknown.body).equals(svg)).toBe(true);
+	});
+
+	it("answers HEAD with the headers of GET", async () => {
+		for (const path of ["/complete", "/svg", "/unknown-length"]) {
+			const get = await read(path);
+			const head = await read(path, { method: "HEAD" });
+
+			expect(head.body.length).toBe(0);
+			for (const name of ["content-type", "content-length", "cache-control"]) {
+				expect(head.headers[name]).toBe(get.headers[name]);
+			}
+		}
 	});
 
 	it("answers HEAD without keeping the source open", async () => {
