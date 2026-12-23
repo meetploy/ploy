@@ -18,6 +18,18 @@ const customerAppConfig = z
 				const url = new URL(value);
 				return url.protocol === "https:" && url.origin === value;
 			}, "issuer must be an HTTPS origin"),
+		/**
+		 * The service's own page where the signed-in customer confirms a connection.
+		 * Browsers are only ever sent to this address, never to one from a request.
+		 */
+		confirmUrl: z
+			.string()
+			.url()
+			.refine((value) => {
+				const url = new URL(value);
+				return `${url.origin}${url.pathname}` === value;
+			}, "confirmUrl must be an address without query or fragment")
+			.optional(),
 		appId: z.string().regex(/^[1-9][0-9]{0,15}$/),
 		slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
 		clientId: z.string().regex(/^[A-Za-z0-9._-]{8,64}$/),
@@ -28,6 +40,7 @@ const customerAppConfig = z
 	})
 	.strict();
 export type CustomerApp = z.infer<typeof customerAppConfig> & {
+	confirmUrl: string;
 	privateKey: string;
 	clientSecret: string;
 	webhookSecret: string;
@@ -60,13 +73,18 @@ function resolve(projectId: string): CustomerApp | string {
 	) {
 		return "the customer issuer must differ from the Ploy API origin";
 	}
+	// On the accounts' own origin, where the customer's session is.
+	const { confirmUrl } = app;
+	if (!confirmUrl || new URL(confirmUrl).origin !== app.issuer) {
+		return "confirmUrl must be a page on the issuer's origin";
+	}
 	const privateKey = process.env[app.privateKeyEnv]?.trim();
 	const clientSecret = process.env[app.clientSecretEnv]?.trim();
 	const webhookSecret = process.env[app.webhookSecretEnv]?.trim();
 	if (!privateKey || !clientSecret || !webhookSecret) {
 		return "a referenced GitHub App secret is not set";
 	}
-	return { ...app, privateKey, clientSecret, webhookSecret };
+	return { ...app, confirmUrl, privateKey, clientSecret, webhookSecret };
 }
 
 /** The project's own GitHub App for customer connections, or null: the feature is off. */

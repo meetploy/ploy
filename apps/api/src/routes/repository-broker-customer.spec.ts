@@ -31,6 +31,7 @@ import { createRepositoryBrokerRoutes } from "./repository-broker.js";
 const suffix = randomUUID();
 const ORIGIN = "http://localhost:4002";
 const ISSUER = "https://accounts.customer.example";
+const CONFIRM_URL = `${ISSUER}/repositories/confirm`;
 const orgId = `customer-org-${suffix}`;
 const projectId = `customer-project-${suffix}`;
 const otherProjectId = `other-project-${suffix}`;
@@ -48,6 +49,7 @@ const appConfig = {
 	projectId,
 	name: "Fixture Cloud",
 	issuer: ISSUER,
+	confirmUrl: CONFIRM_URL,
 	appId: APP_ID,
 	slug: "fixture-cloud",
 	clientId: "Iv23fixtureclient",
@@ -123,6 +125,9 @@ function fakeGitHub() {
 			body: { repository_ids: number[]; permissions: Record<string, string> };
 		}[],
 		revoked: [] as string[],
+		/** User tokens the App ended itself. */
+		endedUserTokens: [] as string[],
+		userRevocation: "up" as "up" | "down",
 		/** Lets a test make GitHub answer with a broader token than requested. */
 		widen: (scope: Record<string, unknown>) => scope,
 	};
@@ -155,6 +160,21 @@ function fakeGitHub() {
 		}
 		if (url.origin !== "https://api.github.com") {
 			throw new Error(`Unexpected request to ${url.origin}`);
+		}
+		if (
+			url.pathname === `/applications/${appConfig.clientId}/token` &&
+			init?.method === "DELETE"
+		) {
+			const basic = Buffer.from(`${appConfig.clientId}:${clientSecret}`);
+			if (token !== `Basic ${basic.toString("base64")}`) {
+				return reply({}, 401);
+			}
+			if (state.userRevocation === "down") {
+				return reply({}, 502);
+			}
+			const known = state.userTokens.delete(body.access_token);
+			state.endedUserTokens.push(body.access_token);
+			return known ? new Response(null, { status: 204 }) : reply({}, 404);
 		}
 		const mint = /^\/app\/installations\/([0-9]+)\/access_tokens$/.exec(
 			url.pathname,
@@ -304,6 +324,7 @@ function consentRequest(customer: Customer) {
 		tenantId: customer.tenantId,
 		identity: identity(customer),
 		account: { email: customer.email, emailVerified: true },
+		confirmUrl: CONFIRM_URL,
 		permissions: readOnly ? ["read"] : ["read", "publish"],
 		ttlSeconds: 3600,
 		consentTtlSeconds: 1800,
@@ -398,6 +419,24 @@ async function choose(b: Browser, id: string, repositoryId: number) {
 		confirmation: "ALLOW",
 	});
 }
+/** Approves on Ploy's page and returns the code the browser takes to the service. */
+async function approved(customer = alice, repositoryId = base + 200) {
+	const { consent, b } = await signedIn(customer);
+	const response = await choose(b, consent.id, repositoryId);
+	expect(response.status).toBe(303);
+	const location = new URL(response.headers.get("location")!);
+	expect(location.origin + location.pathname).toBe(CONFIRM_URL);
+	return { consent, b, code: location.searchParams.get("code")! };
+}
+async function confirm(customer: Customer, code: string) {
+	return await service("/customer-consents/confirm", {
+		identity: identity(customer),
+		code,
+	});
+}
+async function grantOf(id: string) {
+	return await db.query.repositoryBrokerGrant.findFirst({ where: { id } });
+}
 async function status(customer: Customer, consentId: string) {
 	return await service("/customer-consents/status", {
 		tenantId: customer.tenantId,
@@ -406,9 +445,8 @@ async function status(customer: Customer, consentId: string) {
 	});
 }
 async function connected(customer = alice, repositoryId = base + 200) {
-	const { consent, b } = await signedIn(customer);
-	const response = await choose(b, consent.id, repositoryId);
-	expect(response.status).toBe(200);
+	const { consent, code } = await approved(customer, repositoryId);
+	expect((await confirm(customer, code)).status).toBe(200);
 	const result = (await (await status(customer, consent.id)).json()) as {
 		status: string;
 		selection: { binding: Record<string, unknown> };
@@ -544,7 +582,11 @@ describe("customer connects a repository with GitHub", () => {
 		expect(page).toContain(
 			"https://github.com/apps/fixture-cloud/installations/new",
 		);
-		expect((await choose(b, consent.id, base + 200)).status).toBe(200);
+		const choice = await choose(b, consent.id, base + 200);
+		const code = new URL(choice.headers.get("location")!).searchParams.get(
+			"code",
+		)!;
+		expect((await confirm(alice, code)).status).toBe(200);
 		expect(await (await status(alice, consent.id)).json()).toMatchObject({
 			status: "active",
 			selection: {
@@ -569,12 +611,14 @@ describe("customer connects a repository with GitHub", () => {
 				repositoryId: base + 200,
 			},
 		});
-		// The GitHub user token and the address are gone with the consent.
+		// The GitHub user token and the address do not outlive the connection.
+		await cleanupCustomerConsents();
 		expect(
 			await db.query.repositoryBrokerCustomerConsent.findFirst({
 				where: { id: consent.id },
 			}),
-		).toBeUndefined();
+		).toMatchObject({ githubToken: null, accountEmail: null });
+		expect(github.state.userTokens.size).toBe(0);
 	});
 	it("needs the service secret, a verified address and the configured issuer", async () => {
 		const request = consentRequest(alice);
@@ -683,7 +727,7 @@ describe("consent link", () => {
 				async () => await choose(b, used.id, base + 200),
 			),
 		);
-		expect(results.filter((r) => r.status === 200)).toHaveLength(1);
+		expect(results.filter((r) => r.status === 303)).toHaveLength(1);
 	});
 	it("expires, and cleanup erases what the customer left behind", async () => {
 		const { consent, b } = await signedIn(alice);
@@ -698,6 +742,7 @@ describe("consent link", () => {
 				where: { id: consent.id },
 			}),
 		).toMatchObject({ githubToken: null, accountEmail: null });
+		expect(github.state.userTokens.size).toBe(0);
 	});
 	it("tells only its own customer about it", async () => {
 		const consent = await start(alice);
@@ -812,13 +857,272 @@ describe("repository choice", () => {
 		installation.suspended = true;
 		expect((await choose(b, consent.id, base + 200)).status).toBe(403);
 		installation.suspended = false;
-		expect((await choose(b, consent.id, base + 200)).status).toBe(200);
+		expect((await choose(b, consent.id, base + 200)).status).toBe(303);
 	});
 	it("allows a read-only repository for read-only access", async () => {
 		readOnly = true;
 		const binding = await connected(alice, base + 201);
 		expect((await service("/leases", lease(binding))).status).toBe(200);
 		expect((await service("/leases", lease(binding, "push"))).status).toBe(403);
+	});
+});
+
+describe("confirmation by the account that started", () => {
+	it("gives a grant no access at all before", async () => {
+		const { redisClient } = await import("@meetploy/cache");
+		const limiter = vi.spyOn(redisClient, "eval").mockResolvedValue(1 as never);
+		const active = await connected(mallory, base + 203);
+		const { consent, code } = await approved();
+		const pending = {
+			...active,
+			tenantId: alice.tenantId,
+			identity: identity(alice),
+			repositoryId: `github_${base + 200}`,
+			authorizationId: consent.id,
+			version: 1,
+		};
+		const uses = async () => [
+			(await service("/grants/authorize", pending)).status,
+			(await service("/leases", lease(pending))).status,
+			(await service("/leases", lease(pending, "push"))).status,
+			(await service("/pull-requests", lease(pending, "pr"))).status,
+			(await service("/grants/refs", { ...pending, kind: "branches" })).status,
+		];
+		expect(await uses()).toEqual([403, 403, 403, 403, 403]);
+		limiter.mockRestore();
+		expect(
+			await (
+				await service("/grants/list", {
+					tenantId: alice.tenantId,
+					identity: identity(alice),
+				})
+			).json(),
+		).toEqual([]);
+		expect(await (await status(alice, consent.id)).json()).toEqual({
+			status: "pending",
+		});
+		expect(github.state.minted).toHaveLength(0);
+		expect((await confirm(alice, code)).status).toBe(200);
+		expect((await service("/leases", lease(pending))).status).toBe(200);
+	});
+	it("tells the service what it has to name, and uses nothing up", async () => {
+		const { consent, code } = await approved();
+		const describeIt = async () =>
+			await service("/customer-consents/confirmation", { code });
+		await describeIt();
+		expect(await (await describeIt()).json()).toMatchObject({
+			account: { ...identity(alice), email: alice.email },
+			repository: "alice/private",
+			permissions: ["read", "publish"],
+		});
+		expect((await grantOf(consent.id))?.status).toBe("pending");
+	});
+	it("refuses another account of the service, also under another issuer", async () => {
+		// Mallory started and talked Alice into approving Alice's own repository.
+		const { consent, b } = await signedIn(mallory, alice.github);
+		const choice = await choose(b, consent.id, base + 200);
+		const code = new URL(choice.headers.get("location")!).searchParams.get(
+			"code",
+		)!;
+		expect((await confirm(alice, code)).status).toBe(403);
+		expect(
+			(
+				await service("/customer-consents/confirm", {
+					identity: { ...identity(mallory), issuer: ORIGIN },
+					code,
+				})
+			).status,
+		).toBe(403);
+		expect((await grantOf(consent.id))?.status).toBe("pending");
+	});
+	it("needs the service secret", async () => {
+		const { consent, code } = await approved();
+		for (const path of ["confirm", "confirmation"]) {
+			const response = await service(
+				`/customer-consents/${path}`,
+				path === "confirm" ? { identity: identity(alice), code } : { code },
+				"x".repeat(43),
+			);
+			expect(response.status).toBe(403);
+		}
+		expect((await grantOf(consent.id))?.status).toBe("pending");
+	});
+	it("refuses a forged code and the code of another connection", async () => {
+		const { consent, code } = await approved();
+		const other = await approved(alice, base + 200);
+		const secretOf = (value: string) => value.split(".")[1];
+		for (const forged of [
+			`${consent.id}.${"x".repeat(43)}`,
+			`${consent.id}.${secretOf(other.code)}`,
+			`${randomUUID()}.${secretOf(code)}`,
+			(await grantOf(consent.id))!.consentHash!,
+		]) {
+			expect((await confirm(alice, forged)).status).toBeGreaterThanOrEqual(400);
+		}
+		expect((await grantOf(consent.id))?.status).toBe("pending");
+		expect((await confirm(alice, code)).status).toBe(200);
+	});
+	it("stores only a hash of the code", async () => {
+		const { consent, code } = await approved();
+		const stored = JSON.stringify(
+			(
+				await db.execute(
+					sql`SELECT g.*, c.* FROM repository_broker_grant g JOIN repository_broker_customer_consent c ON c.id = g.id WHERE g.id = ${consent.id}`,
+				)
+			).rows,
+		);
+		const value = code.split(".")[1];
+		expect(stored).not.toContain(value);
+		expect(stored).toContain(createHash("sha256").update(value).digest("hex"));
+	});
+	it("works once, also with several confirmations at the same time", async () => {
+		const { consent, code } = await approved();
+		const results = await Promise.all(
+			Array.from({ length: 4 }, async () => await confirm(alice, code)),
+		);
+		expect(results.map((r) => r.status).sort()).toEqual([200, 403, 403, 403]);
+		expect((await confirm(alice, code)).status).toBe(403);
+		expect(await grantOf(consent.id)).toMatchObject({
+			status: "active",
+			version: 1,
+			consentHash: null,
+		});
+	});
+	it("ends after ten minutes and never outlives the link", async () => {
+		const { consent } = await approved();
+		const short = await signedIn(alice);
+		const soon = new Date(Date.now() + 60_000);
+		await db
+			.update(tables.repositoryBrokerCustomerConsent)
+			.set({ expiresAt: soon })
+			.where(
+				sql`${tables.repositoryBrokerCustomerConsent.id} = ${short.consent.id}`,
+			);
+		await choose(short.b, short.consent.id, base + 200);
+		const left =
+			(await grantOf(consent.id))!.consentExpiresAt.getTime() - Date.now();
+		expect(left).toBeGreaterThan(590_000);
+		expect(left).toBeLessThanOrEqual(600_000);
+		expect((await grantOf(short.consent.id))!.consentExpiresAt).toEqual(soon);
+	});
+	it("refuses an expired code, and cleanup ends the grant and what GitHub issued", async () => {
+		const { consent, code } = await approved();
+		expect(github.state.userTokens.size).toBe(1);
+		await db
+			.update(tables.repositoryBrokerGrant)
+			.set({ consentExpiresAt: new Date(Date.now() - 1000) })
+			.where(sql`${tables.repositoryBrokerGrant.id} = ${consent.id}`);
+		expect((await confirm(alice, code)).status).toBe(403);
+		expect(
+			(await service("/customer-consents/confirmation", { code })).status,
+		).toBe(403);
+		expect(await (await status(alice, consent.id)).json()).toEqual({
+			status: "revoked",
+		});
+		await cleanupCustomerConsents();
+		expect(await grantOf(consent.id)).toMatchObject({
+			status: "revoked",
+			consentHash: null,
+		});
+		expect(github.state.userTokens.size).toBe(0);
+	});
+	it("keeps asking GitHub to end the user token until GitHub confirms", async () => {
+		const { consent } = await approved();
+		const stored = async () =>
+			(await db.query.repositoryBrokerCustomerConsent.findFirst({
+				where: { id: consent.id },
+			}))!.githubToken;
+		github.state.userRevocation = "down";
+		await cleanupCustomerConsents();
+		expect(await stored()).toMatch(/^ghu_/);
+		github.state.userRevocation = "up";
+		await cleanupCustomerConsents();
+		expect(await stored()).toBeNull();
+		expect(github.state.userTokens.size).toBe(0);
+	});
+	it("ends the user token as soon as it is not needed, and not before", async () => {
+		const { consent, b } = await signedIn(alice);
+		await cleanupCustomerConsents();
+		expect(github.state.userTokens.size).toBe(1);
+		expect((await choose(b, consent.id, base + 200)).status).toBe(303);
+		await cleanupCustomerConsents();
+		expect(github.state.userTokens.size).toBe(0);
+		expect((await grantOf(consent.id))?.status).toBe("pending");
+	});
+	it("ends the token of a GitHub user who was replaced by another", async () => {
+		const { consent, b } = await signedIn(alice, mallory.github);
+		const again = await b.post(`/consent/${consent.id}`, { github: "sign-in" });
+		await b.get(approveOnGitHub(again.headers.get("location")!, alice.github));
+		expect([...github.state.userTokens.values()]).toEqual([alice.github]);
+	});
+	it("replaces the older grant only when confirmed", async () => {
+		const older = await connected();
+		const { code } = await approved();
+		expect((await service("/grants/authorize", older)).status).toBe(200);
+		expect((await confirm(alice, code)).status).toBe(200);
+		expect((await service("/grants/authorize", older)).status).toBe(403);
+	});
+	it("refuses once the service connection or its App changed", async () => {
+		const { consent, code } = await approved();
+		vi.stubEnv(
+			"REPOSITORY_BROKER_CUSTOMER_APPS",
+			JSON.stringify([{ ...appConfig, appId: String(base + 5) }]),
+		);
+		expect((await confirm(alice, code)).status).toBe(403);
+		expect((await grantOf(consent.id))?.status).toBe("pending");
+		vi.stubEnv("REPOSITORY_BROKER_CUSTOMER_APPS", JSON.stringify([appConfig]));
+		await configureBroker(adminId, orgId, projectId, {
+			nativeClientId: `org_${orgId}_fixture`,
+			nativeClientRevision: 1,
+			serviceSecret,
+			enabled: true,
+			publishEnabled: true,
+		});
+		expect((await confirm(alice, code)).status).toBe(403);
+	});
+	it("ends with a webhook that arrives before the confirmation", async () => {
+		const { code } = await approved();
+		await webhook("installation", {
+			action: "deleted",
+			installation: { id: github.aliceInstallation },
+		});
+		expect((await confirm(alice, code)).status).toBe(403);
+	});
+	it("sends the browser only to the configured page and lets the form go there", async () => {
+		const { consent, b } = await signedIn(alice);
+		const page = await b.get(
+			`/consent/${consent.id}?confirmUrl=https://evil.example`,
+		);
+		expect(page.headers.get("content-security-policy")).toContain(
+			`form-action 'self' https://github.com ${ISSUER};`,
+		);
+		const response = await b.post(
+			`/consent/${consent.id}?confirmUrl=https://evil.example`,
+			{ repositoryId: String(base + 200), confirmation: "ALLOW" },
+		);
+		expect(response.headers.get("location")).toMatch(
+			new RegExp(`^${CONFIRM_URL}\\?code=${consent.id}\\.[A-Za-z0-9_-]{43}$`),
+		);
+		expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+	});
+	it("is off for a service that has no such page or another one", async () => {
+		const { confirmUrl: _confirmUrl, ...older } = consentRequest(alice);
+		expect((await service("/customer-consents", older)).status).toBe(400);
+		expect(
+			(
+				await service("/customer-consents", {
+					...older,
+					confirmUrl: `${ISSUER}/other`,
+				})
+			).status,
+		).toBe(403);
+		for (const confirmUrl of [undefined, `${ISSUER}/other`]) {
+			expect(
+				await (
+					await service("/customer-access", { issuer: ISSUER, confirmUrl })
+				).json(),
+			).toEqual({ available: false });
+		}
 	});
 });
 
@@ -1031,8 +1335,10 @@ describe("ended access", () => {
 });
 
 describe("configuration", () => {
-	const available = async () =>
-		await (await service("/customer-access", { issuer: ISSUER })).json();
+	const available = async (confirmUrl: string | undefined = CONFIRM_URL) =>
+		await (
+			await service("/customer-access", { issuer: ISSUER, confirmUrl })
+		).json();
 	it("is available with a complete App of the project", async () => {
 		expect(await available()).toEqual({ available: true });
 	});
@@ -1044,6 +1350,15 @@ describe("configuration", () => {
 		["the platform's App ID", [{ ...appConfig, appId: PLATFORM_APP_ID }]],
 		["the platform's App name", [{ ...appConfig, slug: "platform-app" }]],
 		["Ploy as the customer issuer", [{ ...appConfig, issuer: ORIGIN }]],
+		["no confirmation page", [{ ...appConfig, confirmUrl: undefined }]],
+		[
+			"a confirmation page on another origin",
+			[{ ...appConfig, confirmUrl: "https://evil.example/confirm" }],
+		],
+		[
+			"a confirmation page with a query",
+			[{ ...appConfig, confirmUrl: `${CONFIRM_URL}?next=1` }],
+		],
 		[
 			"a missing secret",
 			[{ ...appConfig, clientSecretEnv: "REPOSITORY_BROKER_APP_MISSING" }],

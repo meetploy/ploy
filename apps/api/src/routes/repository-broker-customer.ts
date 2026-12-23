@@ -52,11 +52,13 @@ async function page(
 	title: string,
 	content: Content,
 	status: 200 | 400 | 401 | 403 | 404 | 502 | 503 = 200,
+	formTarget = "https://github.com",
 ) {
 	c.header(
 		"Content-Security-Policy",
-		// The form's redirect to GitHub counts as a form target.
-		"default-src 'none'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'",
+		// Where a form redirects to counts as a form target: GitHub, or the
+		// service's page after approving.
+		`default-src 'none'; form-action 'self' ${formTarget}; frame-ancestors 'none'; base-uri 'none'`,
 	);
 	// "no-referrer" makes browsers send "Origin: null" with the form.
 	c.header("Referrer-Policy", "same-origin");
@@ -203,6 +205,10 @@ async function consentPage(c: Context, id: string) {
 							until ${consent.grantExpiresAt.toISOString()}. Uninstall the
 							GitHub App to end this earlier.
 						</p>
+						<p>
+							Nothing is connected yet after this: ${app.name} asks you to
+							confirm it, signed in to this account, within a few minutes.
+						</p>
 						${ownAccountOnly(app.name, consent.accountEmail ?? "")}
 						<p>
 							<label
@@ -217,6 +223,8 @@ async function consentPage(c: Context, id: string) {
 						<button type="submit">Connect repository</button>
 					</form>`}
 			${install}`,
+		200,
+		`https://github.com ${new URL(app.confirmUrl).origin}`,
 	);
 }
 
@@ -269,18 +277,13 @@ async function submit(c: Context, id: string) {
 			message: "Choose a repository and allow access to it.",
 		});
 	}
-	const { app, selection } = await approveCustomerRepository(
-		id,
-		claimed.browser,
-		approval.data.repositoryId,
-	);
-	return await page(
-		c,
-		"Repository connected",
-		html`<p>
-			${selection.repository.label} is connected to ${app.name}. Return to the
-			app. You may close this page.
-		</p>`,
+	return c.redirect(
+		await approveCustomerRepository(
+			id,
+			claimed.browser,
+			approval.data.repositoryId,
+		),
+		303,
 	);
 }
 export async function submitCustomerConsent(c: Context, id: string) {

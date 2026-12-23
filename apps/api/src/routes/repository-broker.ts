@@ -10,7 +10,9 @@ import {
 	customerAppStatus,
 } from "@/services/repository-broker-customer-app.js";
 import {
+	confirmCustomerGrant,
 	customerConsentStatus,
+	describeCustomerConfirmation,
 	isCustomerConsent,
 	startCustomerConsent,
 } from "@/services/repository-broker-customer.js";
@@ -130,6 +132,16 @@ const ok = {
 					selection: selectionResponse.optional(),
 				}),
 				z.object({ available: z.boolean() }),
+				z.object({
+					account: z.object({
+						issuer: z.string().url(),
+						subject: brokerId,
+						email: z.string(),
+					}),
+					repository: z.string(),
+					permissions: z.string().array(),
+					expiresAt: z.number(),
+				}),
 				leaseInput.safeExtend({
 					url: z.string().url(),
 					grantId: brokerId,
@@ -541,15 +553,27 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 			path: "/{brokerId}/customer-access",
 			request: {
 				params,
-				body: jsonBody(z.object({ issuer: z.string().url() }).strict()),
+				body: jsonBody(
+					z
+						.object({
+							issuer: z.string().url(),
+							// Missing from a service without the confirmation step.
+							confirmUrl: z.string().url().optional(),
+						})
+						.strict(),
+				),
 			},
 			responses: { 200: ok, ...errors },
 		}),
 		async (c) => {
 			const b = await service(c);
 			const app = customerAppStatus(b.projectId);
+			const { issuer, confirmUrl } = c.req.valid("json");
 			return c.json(
-				{ available: app?.issuer === c.req.valid("json").issuer },
+				{
+					available:
+						!!app && app.issuer === issuer && app.confirmUrl === confirmUrl,
+				},
 				200,
 			);
 		},
@@ -570,6 +594,8 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 									emailVerified: z.literal(true),
 								})
 								.strict(),
+							// Only compared with the configured page, never a redirect target.
+							confirmUrl: z.string().url(),
 							permissions: repositoryPermissions,
 							ttlSeconds: z.number().int().min(60).max(2592000),
 							consentTtlSeconds: consentTicketSeconds.optional(),
@@ -601,6 +627,48 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 		async (c) =>
 			c.json(
 				await customerConsentStatus(await service(c), c.req.valid("json")),
+				200,
+			),
+	);
+	const confirmationCode = z
+		.string()
+		.regex(/^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/);
+	publicRoutes.openapi(
+		createRoute({
+			method: "post",
+			path: "/{brokerId}/customer-consents/confirmation",
+			request: {
+				params,
+				body: jsonBody(z.object({ code: confirmationCode }).strict()),
+			},
+			responses: { 200: ok, ...errors },
+		}),
+		async (c) =>
+			c.json(
+				await describeCustomerConfirmation(
+					await service(c),
+					c.req.valid("json").code,
+				),
+				200,
+			),
+	);
+	publicRoutes.openapi(
+		createRoute({
+			method: "post",
+			path: "/{brokerId}/customer-consents/confirm",
+			request: {
+				params,
+				body: jsonBody(
+					z
+						.object({ identity: repositoryIdentity, code: confirmationCode })
+						.strict(),
+				),
+			},
+			responses: { 200: ok, ...errors },
+		}),
+		async (c) =>
+			c.json(
+				await confirmCustomerGrant(await service(c), c.req.valid("json")),
 				200,
 			),
 	);

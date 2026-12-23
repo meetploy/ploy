@@ -61,16 +61,17 @@ export async function isCustomerIssuer(
 	);
 }
 
-/** Ends matching customer grants and hands their live credentials to the cleanup worker. */
+/** Ends matching customer grants, confirmed or not, and hands their live credentials to the cleanup worker. */
 export async function revokeCustomerGrants(where: SQL): Promise<number> {
 	const revoked = await db
 		.update(repositoryBrokerGrant)
 		.set({
 			status: "revoked",
 			version: sql`${repositoryBrokerGrant.version} + 1`,
+			consentHash: null,
 		})
 		.where(
-			sql`${repositoryBrokerGrant.customerSubject} IS NOT NULL AND ${repositoryBrokerGrant.status} = 'active' AND ${where}`,
+			sql`${repositoryBrokerGrant.customerSubject} IS NOT NULL AND ${repositoryBrokerGrant.status} IN ('active', 'pending') AND ${where}`,
 		)
 		.returning();
 	for (const g of revoked) {

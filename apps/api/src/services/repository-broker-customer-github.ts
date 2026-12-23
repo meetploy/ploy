@@ -120,6 +120,29 @@ export async function exchangeGitHubCode(
 		})
 		.parse(await response.json()).access_token;
 }
+/**
+ * Ends one user token at GitHub; false when GitHub did not confirm it. It leaves
+ * the user's authorization of the App alone, which other connections rely on.
+ */
+export async function revokeGitHubUserToken(
+	app: CustomerApp,
+	token: string,
+): Promise<boolean> {
+	const response = await fetch(`${API}/applications/${app.clientId}/token`, {
+		method: "DELETE",
+		headers: {
+			Authorization: `Basic ${Buffer.from(`${app.clientId}:${app.clientSecret}`).toString("base64")}`,
+			Accept: "application/vnd.github+json",
+			"X-GitHub-Api-Version": "2022-11-28",
+			"Content-Type": "application/json",
+		},
+		body: JSON.stringify({ access_token: token }),
+		signal: AbortSignal.timeout(10000),
+		redirect: "error",
+	}).catch(() => null);
+	// GitHub answers 404 or 422 for a token that has already ended.
+	return !!response && [204, 404, 422].includes(response.status);
+}
 export async function gitHubUser(token: string) {
 	return await getJson(
 		token,
