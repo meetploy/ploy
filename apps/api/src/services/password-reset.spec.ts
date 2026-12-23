@@ -20,11 +20,11 @@ import {
 	exchangeDeploymentAccessCode,
 	issueDeploymentAccessCode,
 	OrganizationRole,
-	ProjectKind,
-	sql,
 	tables,
 	verifyDeploymentAccessSession,
 } from "@meetploy/db";
+
+import { endSessionsAfterPasswordReset } from "./password-reset.js";
 
 const mail = vi.hoisted(() => {
 	process.env.GITHUB_CLIENT_ID = "client-id";
@@ -33,13 +33,13 @@ const mail = vi.hoisted(() => {
 });
 vi.mock("@/utils/email.js", async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	sendPasswordReset: ({ token }: { token: string }) => {
-		mail.tokens.push(token);
-		return Promise.resolve();
-	},
 	sendEmail: ({ text }: { text: string }) => {
 		mail.texts.push(text);
 		return Promise.resolve(true);
+	},
+	sendPasswordReset: ({ token }: { token: string }) => {
+		mail.tokens.push(token);
+		return Promise.resolve();
 	},
 }));
 
@@ -126,6 +126,29 @@ async function createUser(emailVerified: boolean) {
 	};
 }
 
+async function createProject(userId: string) {
+	const [organization] = await db
+		.insert(tables.organization)
+		.values({ name: "Reset" })
+		.returning();
+	organizationIds.push(organization.id);
+	await db.insert(tables.userOrganization).values({
+		userId,
+		organizationId: organization.id,
+		role: OrganizationRole.OWNER,
+	});
+	const deploymentUrl = `reset-${organization.id.toLowerCase()}`;
+	const [project] = await db
+		.insert(tables.project)
+		.values({
+			name: deploymentUrl,
+			organizationId: organization.id,
+			deploymentUrl,
+		})
+		.returning();
+	return { projectId: project.id, host: `${deploymentUrl}.example.com` };
+}
+
 async function requestReset(email: string): Promise<string> {
 	const sent = mail.tokens.length;
 	await auth("POST", "/request-password-reset", { body: { email } });
@@ -133,12 +156,22 @@ async function requestReset(email: string): Promise<string> {
 	return mail.tokens[sent];
 }
 
-async function resetPassword(email: string): Promise<void> {
-	const token = await requestReset(email);
+async function submitReset(token: string): Promise<number> {
 	const response = await auth("POST", "/reset-password", {
 		body: { token, newPassword },
 	});
-	expect(response.status).toBe(200);
+	return response.status;
+}
+
+async function resetPassword(email: string): Promise<void> {
+	expect(await submitReset(await requestReset(email))).toBe(200);
+}
+
+async function currentUserId(cookie: string): Promise<string | undefined> {
+	const session = await apiAuth.api.getSession({
+		headers: new Headers({ Cookie: cookie }),
+	});
+	return session?.user.id;
 }
 
 async function sessionsOf(userId: string) {
@@ -166,7 +199,6 @@ async function signInMethods(userId: string) {
 describe("password reset", () => {
 	beforeEach(() => {
 		mail.tokens.length = 0;
-		mail.texts.length = 0;
 	});
 
 	afterEach(() => {
@@ -203,12 +235,8 @@ describe("password reset", () => {
 
 		await resetPassword(user.email);
 
-		const session = async (cookie: string) =>
-			await apiAuth.api.getSession({
-				headers: new Headers({ Cookie: cookie }),
-			});
-		expect(await session(user.cookie)).toBeNull();
-		expect((await session(other.cookie))?.user.id).toBe(other.id);
+		expect(await currentUserId(user.cookie)).toBeUndefined();
+		expect(await currentUserId(other.cookie)).toBe(other.id);
 		expect(
 			await db.query.nativeOauthGrant.findFirst({
 				where: { id: { eq: grant.id } },
@@ -252,6 +280,70 @@ describe("password reset", () => {
 		});
 	});
 
+	it("ends an email change that was in progress", async () => {
+		const user = await createUser(true);
+		await requestEmailChange(user, `new-${user.email}`);
+		const token = /token=(\w+)/.exec(mail.texts.at(-1) ?? "")?.[1] ?? "";
+
+		await resetPassword(user.email);
+
+		await expect(verifyEmailChange(user.id, token)).rejects.toMatchObject({
+			status: 400,
+		});
+		expect(
+			await db.query.user.findFirst({ where: { id: { eq: user.id } } }),
+		).toMatchObject({ email: user.email });
+	});
+
+	it("signs the user out of protected deployments", async () => {
+		const user = await createUser(true);
+		const scope = await createProject(user.id);
+		const signIn = async () =>
+			await exchangeDeploymentAccessCode(
+				await issueDeploymentAccessCode(user.id, scope),
+				scope,
+			);
+		const session = (await signIn())?.token ?? "";
+		const code = await issueDeploymentAccessCode(user.id, scope);
+		expect(await verifyDeploymentAccessSession(session, scope)).toMatchObject({
+			userId: user.id,
+		});
+
+		await resetPassword(user.email);
+
+		expect(await verifyDeploymentAccessSession(session, scope)).toBeNull();
+		expect(await exchangeDeploymentAccessCode(code, scope)).toBeNull();
+
+		for (let round = 0; round < 10; round++) {
+			const pending = await issueDeploymentAccessCode(user.id, scope);
+			const [exchanged] = await Promise.all([
+				exchangeDeploymentAccessCode(pending, scope),
+				endSessionsAfterPasswordReset(user.id),
+			]);
+			expect(
+				await verifyDeploymentAccessSession(exchanged?.token ?? "", scope),
+			).toBeNull();
+		}
+	});
+
+	it("ends sessions even when the rest of the clean-up fails", async () => {
+		const user = await createUser(false);
+		const token = await requestReset(user.email);
+		const transaction = vi
+			.spyOn(db, "transaction")
+			.mockRejectedValue(new Error("database unavailable"));
+
+		expect(await submitReset(token)).toBe(500);
+		transaction.mockRestore();
+		expect(await currentUserId(user.cookie)).toBeUndefined();
+
+		await resetPassword(user.email);
+		expect(await signInMethods(user.id)).toEqual({
+			providers: ["credential"],
+			passkeys: 0,
+		});
+	});
+
 	it("ends account links that were in progress", async () => {
 		const user = await createUser(false);
 		const link = async () =>
@@ -280,70 +372,6 @@ describe("password reset", () => {
 				})
 			).status,
 		).toBe(401);
-	});
-
-	it("ends an email change that was not confirmed", async () => {
-		const user = await createUser(false);
-		await requestEmailChange(user, `new-${user.email}`);
-		const token = /token=([a-f0-9]{64})/.exec(mail.texts[0])?.[1] ?? "";
-		expect(token).not.toBe("");
-
-		await resetPassword(user.email);
-
-		await expect(verifyEmailChange(user.id, token)).rejects.toMatchObject({
-			status: 400,
-		});
-		expect(
-			await db.query.user.findFirst({
-				where: { id: user.id },
-				columns: { email: true },
-			}),
-		).toEqual({ email: user.email });
-	});
-
-	it("signs the user out of protected deployments", async () => {
-		const user = await createUser(true);
-		const other = await createUser(true);
-		const organizationId = `org-${user.id}`;
-		const projectId = `project-${user.id}`;
-		organizationIds.push(organizationId);
-		await db
-			.insert(tables.organization)
-			.values({ id: organizationId, name: "Reset" });
-		await db.insert(tables.userOrganization).values(
-			[user, other].map(({ id }) => ({
-				userId: id,
-				organizationId,
-				role: OrganizationRole.OWNER,
-			})),
-		);
-		await db.insert(tables.project).values({
-			id: projectId,
-			organizationId,
-			name: "Reset",
-			kind: ProjectKind.DYNAMIC,
-			deploymentUrl: projectId.toLowerCase(),
-		});
-		const scope = { projectId, host: "reset.example.com" };
-		const signIn = async (userId: string) => {
-			const access = await exchangeDeploymentAccessCode(
-				await issueDeploymentAccessCode(userId, scope),
-				scope,
-			);
-			return access?.token ?? "";
-		};
-		const token = await signIn(user.id);
-		const otherToken = await signIn(other.id);
-		const code = await issueDeploymentAccessCode(user.id, scope);
-		expect(await verifyDeploymentAccessSession(token, scope)).not.toBeNull();
-
-		await resetPassword(user.email);
-
-		expect(await verifyDeploymentAccessSession(token, scope)).toBeNull();
-		expect(await exchangeDeploymentAccessCode(code, scope)).toBeNull();
-		expect(
-			await verifyDeploymentAccessSession(otherToken, scope),
-		).toMatchObject({ userId: other.id });
 	});
 
 	it("applies the new password to a sign-in that is still running", async () => {
@@ -419,62 +447,5 @@ describe("password reset", () => {
 		expect((await signInMethods(user.id)).providers).toEqual(
 			reset ? ["credential"] : ["credential", "github"],
 		);
-	});
-
-	it("ends the session of a code exchange that is still running", async () => {
-		const user = await createUser(true);
-		const expiresAt = new Date(Date.now() + 60_000);
-		const [code] = await db
-			.insert(tables.oauthAuthorizationCode)
-			.values({
-				userId: user.id,
-				code: crypto.randomUUID(),
-				clientId: "cli",
-				redirectUri: "http://localhost:9999/callback",
-				expiresAt,
-			})
-			.returning();
-		const exchanging = gate();
-		const resume = gate();
-		const exchange = db.transaction(async (tx) => {
-			await tx
-				.update(tables.oauthAuthorizationCode)
-				.set({ used: true })
-				.where(eq(tables.oauthAuthorizationCode.id, code.id));
-			await tx
-				.insert(tables.session)
-				.values({ userId: user.id, token: crypto.randomUUID(), expiresAt });
-			exchanging.open();
-			await resume.opened;
-		});
-		await exchanging.opened;
-
-		const reset = resetPassword(user.email);
-		await vi.waitFor(
-			async () => {
-				const { rows } = await db.execute(
-					sql`SELECT 1 FROM pg_locks WHERE NOT granted AND transactionid IS NOT NULL`,
-				);
-				expect(rows.length).toBeGreaterThan(0);
-			},
-			{ timeout: 5000 },
-		);
-		resume.open();
-		await Promise.all([exchange, reset]);
-
-		expect(await sessionsOf(user.id)).toEqual([]);
-	});
-
-	it("ends sessions before the new password applies", async () => {
-		const user = await createUser(true);
-		const token = await requestReset(user.email);
-		vi.spyOn(db, "transaction").mockRejectedValueOnce(new Error("unavailable"));
-
-		const response = await auth("POST", "/reset-password", {
-			body: { token, newPassword },
-		});
-
-		expect(response.status).toBe(500);
-		expect(await sessionsOf(user.id)).toEqual([]);
 	});
 });

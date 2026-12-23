@@ -1,12 +1,25 @@
-import { and, db, eq, gt, isNull, ne, sql, tables } from "@meetploy/db";
+import { and, db, eq, gt, isNull, ne, or, sql, tables } from "@meetploy/db";
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function deleteSignInCodes(
+	tx: Transaction,
+	userId: string,
+): Promise<void> {
+	for (const table of [
+		tables.oauthAuthorizationCode,
+		tables.nativeOauthConsent,
+		tables.nativeOauthCode,
+		tables.deploymentAccessToken,
+	]) {
+		await tx.delete(table).where(eq(table.userId, userId));
+	}
+}
 
 /**
  * Signs a user out everywhere once their password was reset: browser and CLI
- * sessions, native apps, protected deployments, and sign-ins, account links or
- * email changes still in progress.
- *
- * Codes go before the sessions they turn into: deleting a code waits for an
- * exchange that holds it, so the session of that exchange is deleted as well.
+ * sessions, native apps and protected deployments, as well as sign-ins,
+ * account links and email changes still in progress.
  *
  * An address that was not verified yet starts over with the new password only:
  * its linked providers and passkeys are removed and can be added again.
@@ -15,13 +28,17 @@ export async function endSessionsAfterPasswordReset(
 	userId: string,
 ): Promise<void> {
 	await db.transaction(async (tx) => {
-		await tx
-			.delete(tables.oauthAuthorizationCode)
-			.where(eq(tables.oauthAuthorizationCode.userId, userId));
+		// An exchange holds its code until its session is written. Taking the
+		// codes first waits for it, and the lock on the user then holds back new
+		// rows that belong to the user until the clean-up is done.
+		await deleteSignInCodes(tx, userId);
+		const [user] = await tx
+			.select({ emailVerified: tables.user.emailVerified })
+			.from(tables.user)
+			.where(eq(tables.user.id, userId))
+			.for("update");
+		await deleteSignInCodes(tx, userId);
 		await tx.delete(tables.session).where(eq(tables.session.userId, userId));
-		await tx
-			.delete(tables.nativeOauthCode)
-			.where(eq(tables.nativeOauthCode.userId, userId));
 		await tx
 			.update(tables.nativeOauthGrant)
 			.set({ revokedAt: new Date() })
@@ -31,19 +48,17 @@ export async function endSessionsAfterPasswordReset(
 					isNull(tables.nativeOauthGrant.revokedAt),
 				),
 			);
-		await tx
-			.delete(tables.deploymentAccessToken)
-			.where(eq(tables.deploymentAccessToken.userId, userId));
+		// Email changes name the user in the identifier, everything else in the
+		// value.
 		await tx
 			.delete(tables.verification)
 			.where(
-				sql`strpos(${tables.verification.identifier} || ' ' || ${tables.verification.value}, ${userId}) > 0`,
+				or(
+					eq(tables.verification.identifier, `email-change:${userId}`),
+					sql`strpos(${tables.verification.value}, ${userId}) > 0`,
+				),
 			);
 
-		const user = await tx.query.user.findFirst({
-			where: { id: { eq: userId } },
-			columns: { emailVerified: true },
-		});
 		if (user?.emailVerified) {
 			return;
 		}
