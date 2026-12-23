@@ -8,6 +8,12 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { Redis } from "ioredis";
 
 import {
+	checkLinkedAccount,
+	checkNewPasskey,
+	checkNewSession,
+	checkPasswordChange,
+} from "@/auth/session-check.js";
+import {
 	checkSignupAllowed,
 	hasPendingOrganizationInvitation,
 } from "@/auth/signup-guard.js";
@@ -648,6 +654,21 @@ export const apiAuth = betterAuth({
 		},
 	}),
 	databaseHooks: {
+		account: {
+			create: {
+				after: async (account, ctx) => {
+					await checkLinkedAccount(account, ctx);
+				},
+			},
+			update: {
+				before: async (_account, ctx) => {
+					await checkPasswordChange(ctx);
+				},
+				after: async (account, ctx) => {
+					await checkPasswordChange(ctx, account.id);
+				},
+			},
+		},
 		user: {
 			create: {
 				before: async (user) => ({
@@ -747,6 +768,10 @@ export const apiAuth = betterAuth({
 		}),
 		after: createAuthMiddleware(async (ctx) => {
 			const newSession = ctx.context.newSession;
+			if (newSession) {
+				await checkNewSession(ctx, newSession.session);
+			}
+			await checkNewPasskey(ctx);
 
 			// If we have a new session with a user
 			if (newSession?.user) {

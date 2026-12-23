@@ -1,13 +1,17 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiAuth } from "@/auth/config.js";
+import { deploymentAccess } from "@/routes/deployment-access.js";
 import {
 	requestEmailChange,
 	verifyEmailChange,
 } from "@/services/email-change.js";
 
 import {
+	and,
 	db,
+	DeploymentProtection,
 	eq,
 	exchangeDeploymentAccessCode,
 	issueDeploymentAccessCode,
@@ -15,8 +19,11 @@ import {
 	tables,
 	verifyDeploymentAccessSession,
 } from "@meetploy/db";
+import { getPlatformDomain } from "@meetploy/shared";
 
 import { endSessionsAfterPasswordReset } from "./password-reset.js";
+
+import type { ServerTypes } from "@/vars.js";
 
 const mail = vi.hoisted(() => {
 	process.env.GITHUB_CLIENT_ID = "client-id";
@@ -126,7 +133,10 @@ async function createProject(userId: string) {
 			deploymentUrl,
 		})
 		.returning();
-	return { projectId: project.id, host: `${deploymentUrl}.example.com` };
+	return {
+		projectId: project.id,
+		host: `${deploymentUrl}.${getPlatformDomain(process.env)}`,
+	};
 }
 
 async function requestReset(email: string): Promise<string> {
@@ -145,6 +155,23 @@ async function submitReset(token: string): Promise<number> {
 
 async function resetPassword(email: string): Promise<void> {
 	expect(await submitReset(await requestReset(email))).toBe(200);
+}
+
+async function sessionId(userId: string): Promise<string> {
+	const session = await db.query.session.findFirst({
+		where: { userId: { eq: userId } },
+		columns: { id: true },
+	});
+	return session?.id ?? "";
+}
+
+async function sessionCount(userId: string): Promise<number> {
+	return (
+		await db.query.session.findMany({
+			where: { userId: { eq: userId } },
+			columns: { id: true },
+		})
+	).length;
 }
 
 async function currentUserId(cookie: string): Promise<string | undefined> {
@@ -250,7 +277,11 @@ describe("password reset", () => {
 
 	it("ends an email change that was in progress", async () => {
 		const user = await createUser(true);
-		await requestEmailChange(user, `new-${user.email}`);
+		await requestEmailChange(
+			user,
+			`new-${user.email}`,
+			await sessionId(user.id),
+		);
 		const token = /token=(\w+)/.exec(mail.texts.at(-1) ?? "")?.[1] ?? "";
 
 		await resetPassword(user.email);
@@ -340,5 +371,163 @@ describe("password reset", () => {
 				})
 			).status,
 		).toBe(401);
+	});
+
+	it("ends a sign-in with the old password that was still running", async () => {
+		const user = await createUser(true);
+		const old = [password, newPassword];
+		for (let round = 0; round < 6; round++) {
+			const token = await requestReset(user.email);
+			const [, , status] = await Promise.all([
+				...[0, 1].map(
+					async () =>
+						await auth("POST", "/sign-in/email", {
+							body: { email: user.email, password: old[round % 2] },
+						}),
+				),
+				auth("POST", "/reset-password", {
+					body: { token, newPassword: old[(round + 1) % 2] },
+				}).then((response) => response.status),
+			]);
+
+			expect(status).toBe(200);
+			expect(await sessionCount(user.id)).toBe(0);
+		}
+	});
+
+	it("drops a password change that was still running", async () => {
+		const user = await createUser(true);
+		const token = await requestReset(user.email);
+
+		await Promise.all([
+			...[0, 1, 2].map(
+				async () =>
+					await auth("POST", "/change-password", {
+						cookie: user.cookie,
+						body: {
+							currentPassword: password,
+							newPassword: "ChangedPassword123!",
+							revokeOtherSessions: true,
+						},
+					}),
+			),
+			submitReset(token),
+		]);
+
+		expect(await sessionCount(user.id)).toBe(0);
+		const signIn = await auth("POST", "/sign-in/email", {
+			body: { email: user.email, password: "ChangedPassword123!" },
+		});
+		expect(signIn.status).toBe(401);
+	});
+
+	it("does not link a provider for a session that ended meanwhile", async () => {
+		const user = await createUser(true);
+		await db
+			.delete(tables.account)
+			.where(
+				and(
+					eq(tables.account.userId, user.id),
+					eq(tables.account.providerId, "github"),
+				),
+			);
+		const callback = async (during: () => Promise<void>) => {
+			const start = await auth("POST", "/link-social", {
+				cookie: user.cookie,
+				body: {
+					provider: "github",
+					callbackURL: "http://localhost:3002/dashboard",
+				},
+			});
+			const { url } = (await start.json()) as { url: string };
+			const state = new URL(url).searchParams.get("state") ?? "";
+			const cookies = start.headers
+				.getSetCookie()
+				.map((value) => value.split(";")[0]);
+			vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+				const target = input instanceof Request ? input.url : String(input);
+				if (target.includes("access_token")) {
+					return Response.json({ access_token: "token", token_type: "bearer" });
+				}
+				if (target.includes("emails")) {
+					return Response.json([
+						{ email: "octocat@example.com", primary: true, verified: true },
+					]);
+				}
+				await during();
+				return Response.json({
+					id: user.id,
+					login: "octocat",
+					email: "octocat@example.com",
+				});
+			});
+			try {
+				return await auth("GET", `/callback/github?code=code&state=${state}`, {
+					cookie: [user.cookie, ...cookies].join("; "),
+				});
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		};
+
+		await callback(async () => {
+			await resetPassword(user.email);
+		});
+		expect((await signInMethods(user.id)).providers).toEqual(["credential"]);
+
+		const signIn = await auth("POST", "/sign-in/email", {
+			body: { email: user.email, password: newPassword },
+		});
+		user.cookie = signIn.headers
+			.getSetCookie()
+			.map((value) => value.split(";")[0])
+			.join("; ");
+		await callback(() => Promise.resolve());
+		expect((await signInMethods(user.id)).providers).toEqual([
+			"credential",
+			"github",
+		]);
+	});
+
+	it("hands out nothing for a session that ended meanwhile", async () => {
+		const user = await createUser(true);
+		const scope = await createProject(user.id);
+		await db
+			.update(tables.project)
+			.set({ deploymentProtection: DeploymentProtection.ALL })
+			.where(eq(tables.project.id, scope.projectId));
+		const session = await db.query.session.findFirst({
+			where: { userId: { eq: user.id } },
+		});
+		const app = new OpenAPIHono<ServerTypes>();
+		app.use("*", async (c, next) => {
+			c.set("user", { id: user.id } as ServerTypes["Variables"]["user"]);
+			c.set("session", session as ServerTypes["Variables"]["session"]);
+			await next();
+		});
+		app.route("/deployment-access", deploymentAccess);
+		const grant = async () =>
+			(
+				await app.request("/deployment-access/grant", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						projectId: scope.projectId,
+						origin: `https://${scope.host}`,
+					}),
+				})
+			).status;
+		const changeEmail = async () => {
+			await requestEmailChange(user, `new-${user.email}`, session?.id ?? "");
+		};
+		expect(await grant()).toBe(200);
+		await changeEmail();
+		const sent = mail.texts.length;
+
+		await resetPassword(user.email);
+
+		expect(await grant()).toBe(401);
+		await expect(changeEmail()).rejects.toMatchObject({ status: 401 });
+		expect(mail.texts.length).toBe(sent);
 	});
 });

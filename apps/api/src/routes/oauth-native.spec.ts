@@ -51,7 +51,10 @@ async function post(path: string, form: Record<string, string | undefined>) {
 	});
 }
 async function nativeTokens() {
-	browser.getSession.mockResolvedValue({ user: { id: userId } });
+	browser.getSession.mockResolvedValue({
+		user: { id: userId },
+		session: { id: userId },
+	});
 	const response = await app.request(authorize());
 	const callback = new URL(response.headers.get("location")!);
 	expect(callback.origin).toBe("http://127.0.0.1:49152");
@@ -86,6 +89,12 @@ beforeAll(async () => {
 		id: userId,
 		email: `${userId}@example.test`,
 		name: "Native HTTP test",
+	});
+	await db.insert(tables.session).values({
+		id: userId,
+		userId,
+		token: userId,
+		expiresAt: new Date(Date.now() + 3_600_000),
 	});
 });
 beforeEach(() => {

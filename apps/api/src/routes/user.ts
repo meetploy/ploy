@@ -257,7 +257,11 @@ user.openapi(updateUser, async (c) => {
 		updateData.email !== userRecord.email.trim().toLowerCase();
 
 	if (emailChangeRequested && updateData.email !== undefined) {
-		await requestEmailChange(userRecord, updateData.email);
+		const session = c.get("session");
+		if (!session) {
+			throw new HTTPException(401, { message: "Unauthorized" });
+		}
+		await requestEmailChange(userRecord, updateData.email, session.id);
 	}
 
 	const updatedUser =
