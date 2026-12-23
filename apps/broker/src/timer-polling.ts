@@ -127,6 +127,11 @@ async function processTimerEntry(
 	}
 }
 
+interface ClaimedTimerEntry {
+	id: string;
+	timerId: string;
+}
+
 /**
  * Take a short lease on the due entries before any of them fire.
  *
@@ -135,22 +140,43 @@ async function processTimerEntry(
  * lease expires so an entry whose broker died is retried rather than stranded,
  * and `for update skip locked` keeps concurrent brokers off each other's rows.
  *
+ * Projects take turns, so a batch holds the oldest due entry of each project
+ * before the second one of any. An entry id is unique only within its timer.
+ *
  * Due entries of a deleted project or organization are cancelled in the same
  * statement instead of being claimed, so they never fire.
  */
-export async function claimDueTimerEntries(limit = 50): Promise<string[]> {
+export async function claimDueTimerEntries(
+	limit = 50,
+): Promise<ClaimedTimerEntry[]> {
+	const isDue = () => sql`(
+		timer_entry.status = ${TimerEntryStatus.PENDING}
+		and timer_entry.scheduled_time <= now()
+		and (
+			timer_entry.claimed_at is null
+			or timer_entry.claimed_at < now() - make_interval(secs => ${TIMER_CLAIM_LEASE_SECONDS})
+		)
+	)`;
 	const claimed = await db.execute(sql`
-		with due_entries as materialized (
-			select id, timer_id, ${activeScopeSql(
+		with ranked as materialized (
+			select id, timer_id, row_number() over (
+				partition by coalesce(source_project_id, timer_id)
+				order by scheduled_time
+			) as turn
+			from timer_entry
+			where ${isDue()}
+		), due_entries as materialized (
+			select timer_entry.id, timer_entry.timer_id, ${activeScopeSql(
 				sql`(select timer.organization_id from timer where timer.id = timer_entry.timer_id)`,
 				sql`timer_entry.source_project_id`,
 			)} as active
 			from timer_entry
-			where status = ${TimerEntryStatus.PENDING}
-				and scheduled_time <= now()
-				and (claimed_at is null or claimed_at < now() - make_interval(secs => ${TIMER_CLAIM_LEASE_SECONDS}))
-			order by scheduled_time
-			for update skip locked
+			join ranked
+				on ranked.id = timer_entry.id
+				and ranked.timer_id = timer_entry.timer_id
+			where ${isDue()}
+			order by ranked.turn, timer_entry.scheduled_time
+			for update of timer_entry skip locked
 			limit ${limit}
 		), cancelled as (
 			update timer_entry
@@ -166,26 +192,26 @@ export async function claimDueTimerEntries(limit = 50): Promise<string[]> {
 		where timer_entry.id = due_entries.id
 			and timer_entry.timer_id = due_entries.timer_id
 			and due_entries.active
-		returning timer_entry.id
+		returning timer_entry.id, timer_entry.timer_id as "timerId"
 	`);
 
-	return (claimed.rows as unknown as { id: string }[]).map((row) => row.id);
+	return claimed.rows as unknown as ClaimedTimerEntry[];
 }
 
-async function pollTimerEntries(): Promise<void> {
+export async function pollTimerEntries(): Promise<void> {
 	if (isShuttingDown) {
 		return;
 	}
 
-	const claimedIds = await claimDueTimerEntries();
+	const claimedEntries = await claimDueTimerEntries();
 
-	if (claimedIds.length === 0) {
+	if (claimedEntries.length === 0) {
 		return;
 	}
 
 	const pendingEntries = await db.query.timerEntry.findMany({
 		where: {
-			id: { in: claimedIds },
+			OR: claimedEntries.map(({ id, timerId }) => ({ id, timerId })),
 		},
 		with: {
 			timer: true,
