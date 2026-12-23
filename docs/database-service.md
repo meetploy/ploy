@@ -8,12 +8,12 @@ It applies to Turso storage. On `basic` storage the service runs SQLite in its o
 
 Every caller sends the time it is willing to wait in the `X-Ploy-Db-Budget-Ms` header, and aborts its own call after the same time. `ploy-db` derives all its limits from that number, so it answers before the caller gives up. The budgets and the arithmetic live in one file, `packages/shared/src/db-budget.ts`. Change a limit there, never in a caller.
 
-| Budget | Value | Used by | `ploy-db` answers within | Silent read is sent again after |
-| --- | --- | --- | --- | --- |
-| `worker` | 10 s | A customer worker's `env.DB` call, set by the handler | 9.5 s | 4.5 s |
-| `platform` | 9.5 s | Broker (state bindings) and internal (Ploy Auth), which themselves answer a worker that waits 10 s | 9 s | 4.25 s |
-| `console` | 30 s | API: SQL console, table browser, user import, database reset. Also first-use table setup by broker and internal | 29.5 s | 14.5 s |
-| `longRunning` | 300 s | Builder and migrator: customer migrations, auth schema | 299.5 s | 15 s |
+| Budget        | Value | Used by                                                                                                         | `ploy-db` answers within | Silent read is sent again after |
+| ------------- | ----- | --------------------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------- |
+| `worker`      | 10 s  | A customer worker's `env.DB` call, set by the handler                                                           | 9.5 s                    | 4.5 s                           |
+| `platform`    | 9.5 s | Broker (state bindings) and internal (Ploy Auth), which themselves answer a worker that waits 10 s              | 9 s                      | 4.25 s                          |
+| `console`     | 30 s  | API: SQL console, table browser, user import, database reset. Also first-use table setup by broker and internal | 29.5 s                   | 14.5 s                          |
+| `longRunning` | 300 s | Builder and migrator: customer migrations, auth schema                                                          | 299.5 s                  | 15 s                            |
 
 - `ploy-db` keeps 500 ms of each budget back for its answer to travel.
 - The rest, minus a pause of at most 500 ms, is split between two read attempts, capped at 15 s each.
@@ -26,10 +26,13 @@ Every caller sends the time it is willing to wait in the `X-Ploy-Db-Budget-Ms` h
 
 ## What is sent again
 
-**Reads** (a `SELECT` or `EXPLAIN`, or a batch of only those) are sent at most twice:
+**Reads** (a single `SELECT`, the `EXPLAIN` of one, or a batch of only those) are sent at most twice:
 
 - After a connection error, a reset, or a 502/503/504, the read is sent again after a short pause.
 - After silence for the attempt limit, the read is sent again **next to** the first one, and the first answer wins. The first attempt is not cancelled, so a query that is slow but alive still has the whole budget.
+- Nothing is sent again for a caller that has hung up.
+
+Anything the check is not sure about counts as a write, for example a query with a semicolon before its end.
 
 **Writes** (everything else, including `WITH …`, `PRAGMA`, `exec`, and migrations) are sent once and may use the whole budget. A write is sent again only when the connection was never made (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `UND_ERR_CONNECT_TIMEOUT`). In every other case it may have been applied, and sending it again could apply it twice.
 
@@ -45,26 +48,26 @@ When Turso stays silent, `ploy-db` answers 500 with `X-Ploy-Error-Code: timeout`
 - **The SQL console** shows the message in the result.
 - **A deployment** fails with the message in its build log. A migration and its bookkeeping row commit together, so redeploying applies it only if it did not commit.
 
-`db service did not respond within 10000 ms` now means that `ploy-db` itself did not answer: it is down, overloaded, unreachable, or still provisioning a new database. A stalled Turso no longer causes it.
+`db service did not respond within 10000 ms` now means that `ploy-db` itself did not answer: it is down, overloaded, unreachable, or still provisioning a new database. A stalled Turso no longer causes it. This message comes from the handler, which does not know what was sent, so treat a write that fails with it as possibly applied. If `ploy-db` got the request, its `DB write` line has the outcome.
 
 ## Log lines
 
 All are warnings from the `ploy-db` container and carry `databaseId`, `request_id`, `durationMs` (since the request arrived) and `budgetMs`.
 
-| Message | Meaning |
-| --- | --- |
+| Message                   | Meaning                                                                                                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Retrying libSQL request` | A first attempt failed or stayed silent and a second was sent. `errorCode: ETIMEDOUT` is silence. `readOnly: false` is a write that never connected. |
-| `DB write stalled` | A write got no answer, or was never sent. |
-| `DB write abandoned` | The caller hung up before the write was done. |
+| `DB write stalled`        | A write got no answer, or was never sent.                                                                                                            |
+| `DB write abandoned`      | The caller hung up before the write was done.                                                                                                        |
 
 The two write lines carry the outcome:
 
-| `outcome` | `mayHaveCommitted` | Meaning |
-| --- | --- | --- |
-| `unknown` | `true` | Sent, no answer. Check the data before repeating it. |
-| `committed` | `true` | Applied, but the caller was gone. |
-| `rejected` | `false` | Turso answered with an error. |
-| `not_sent` | `false` | Never reached Turso. Safe to repeat. |
+| `outcome`   | `mayHaveCommitted` | Meaning                                              |
+| ----------- | ------------------ | ---------------------------------------------------- |
+| `unknown`   | `true`             | Sent, no answer. Check the data before repeating it. |
+| `committed` | `true`             | Applied, but the caller was gone.                    |
+| `rejected`  | `false`            | Turso answered with an error.                        |
+| `not_sent`  | `false`            | Never reached Turso. Safe to repeat.                 |
 
 A request that fails also logs `DB request failed` as an error, with `host`, `namespace` and `method`.
 
@@ -85,14 +88,14 @@ During a stall:
 
 One customer database on Turso stalled from 23:50 to 00:04 UTC.
 
-| | |
-| --- | --- |
-| Failed API requests | 69, answered 503 with `db service did not respond within 10000 ms` (23:50:53 to 00:04:10) |
-| Failed cron runs | 6, same timeout |
-| Same error in the 2.5 days before | 18 |
-| `ploy-db` retries | 13, all reads, all `ETIMEDOUT`, all for that database |
+|                                         |                                                                                                      |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Failed API requests                     | 69, answered 503 with `db service did not respond within 10000 ms` (23:50:53 to 00:04:10)            |
+| Failed cron runs                        | 6, same timeout                                                                                      |
+| Same error in the 2.5 days before       | 18                                                                                                   |
+| `ploy-db` retries                       | 13, all reads, all `ETIMEDOUT`, all for that database                                                |
 | The same retries in the 2.5 days before | 86, on 5 databases: single reads that stay silent for 30 s are routine, not limited to this incident |
-| `ploy-db` health | Both pods up, under 0.1 CPU core, almost no 5xx |
+| `ploy-db` health                        | Both pods up, under 0.1 CPU core, almost no 5xx                                                      |
 
 **Cause of the stall:** not known. It was behind `ploy-db`, in Turso or on the way to it. Turso's own metrics for the window have not been checked. Load on the database rose at the same time (from about 5 to 25 requests per second), and slow or queued writes are a possible explanation, not a confirmed one.
 

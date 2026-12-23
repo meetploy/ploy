@@ -77,6 +77,12 @@ async function readBody(request: IncomingMessage): Promise<string> {
 
 function startUpstream(): Server {
 	return createServer((request, response) => {
+		if (request.url === "/dump") {
+			// Starts to answer, then goes silent in the middle of the body.
+			response.writeHead(200, { "Content-Type": "application/octet-stream" });
+			response.write("SQLite format 3");
+			return;
+		}
 		void readBody(request).then((body) => {
 			const { requests } = JSON.parse(body) as { requests: PipelineRequest[] };
 			const sql = requests
@@ -118,6 +124,7 @@ function startUpstream(): Server {
 
 interface WorkerDatabase {
 	prepare: (sql: string) => { run: () => Promise<{ results: unknown[] }> };
+	dump: () => Promise<ArrayBuffer>;
 }
 
 const initializeDB = runInNewContext(
@@ -249,6 +256,59 @@ describe.concurrent("a database that stops answering", () => {
 		);
 		await new Promise((resolve) => setTimeout(resolve, 2_000));
 		expect(received.get("stalled_write")).toBe(1);
+	});
+
+	it.each([
+		["commented_insert", "INSERT INTO commented_insert (x) /* b */ SELECT 1"],
+		[
+			"commented_delete",
+			"DELETE FROM commented_delete WHERE id IN (/* b */ SELECT 1)",
+		],
+		[
+			"commented_cte",
+			"WITH c AS (/* b */ SELECT 1) INSERT INTO commented_cte SELECT * FROM c",
+		],
+	])(
+		"sends a slow write once, wherever its comments are: %s",
+		async (table, sql) => {
+			delays.set(table, () => 6_000);
+			const { db } = workerDatabase(`db_${table}`);
+
+			await db.prepare(`/* a */ ${sql}`).run();
+
+			expect(received.get(table)).toBe(1);
+		},
+	);
+
+	it("reports a dump that stalls in the middle as unavailable", async () => {
+		const { db, failures } = workerDatabase("db_dump");
+
+		await expect(db.dump()).rejects.toMatchObject({
+			name: "PloyServiceUnavailableError",
+			status: 503,
+		});
+		expect(failures.failure("attempt")).toEqual({
+			service: "db",
+			code: "timeout",
+		});
+	});
+
+	it("does not repeat a read whose caller hung up", async () => {
+		delays.set("abandoned_read", () => 6_000);
+
+		await expect(
+			fetch(`${DB_SERVICE_URL}/runtime/org_1/db_abandoned_read`, {
+				method: "POST",
+				body: JSON.stringify({
+					method: "prepare",
+					query: "SELECT * FROM abandoned_read",
+				}),
+				signal: AbortSignal.timeout(500),
+			}),
+		).rejects.toThrow();
+
+		await new Promise((resolve) => setTimeout(resolve, 5_500));
+		expect(received.get("abandoned_read")).toBe(1);
 	});
 
 	it("logs what became of a write whose caller hung up", async () => {

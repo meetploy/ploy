@@ -105,7 +105,7 @@ const READ_RETRY_ERROR_CODES = new Set([
 const READ_RETRY_HTTP_STATUSES = new Set([502, 503, 504]);
 
 const READ_ONLY_STATEMENT =
-	/^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:SELECT|EXPLAIN)\b/i;
+	/^(?:\s|--[^\n]*(?:\n|$)|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*(?:EXPLAIN\s+(?:QUERY\s+PLAN\s+)?)?SELECT\b/i;
 
 export class LibsqlTimeoutError extends Error {
 	public readonly code = "ETIMEDOUT";
@@ -281,8 +281,18 @@ function extractHttpStatus(error: unknown): number | undefined {
 	return undefined;
 }
 
+/**
+ * Whether a query is certainly a single `SELECT`, or the `EXPLAIN` of one.
+ * Reads may be sent twice, so anything in doubt counts as a write, including a
+ * query with a semicolon anywhere but at its end, even inside a string or a
+ * comment.
+ */
 export function isReadOnlyStatement(query: string): boolean {
-	return READ_ONLY_STATEMENT.test(query);
+	const semicolon = query.indexOf(";");
+	return (
+		READ_ONLY_STATEMENT.test(query) &&
+		(semicolon === -1 || /^[\s;]*$/.test(query.slice(semicolon)))
+	);
 }
 
 export function isRetryableLibsqlError(
@@ -374,7 +384,8 @@ async function retryDelay(): Promise<void> {
  *
  * A silent first attempt keeps running next to the second and the first answer
  * wins: a query that is merely slow still gets the whole budget, instead of
- * being cancelled and started over.
+ * being cancelled and started over. Nothing more is sent for a caller that has
+ * hung up.
  */
 export async function runLibsqlRead<T>(
 	options: QueryOptions,
@@ -402,13 +413,18 @@ export async function runLibsqlRead<T>(
 		if (early && isAnswer(early)) {
 			return unwrap(early);
 		}
+		if (early) {
+			await retryDelay();
+		}
+		if (deadline.callerLeft()) {
+			return unwrap(early ?? (await first));
+		}
 		logRetry(
 			options,
 			true,
 			early && !early.ok ? early.error : new LibsqlTimeoutError(readAttemptMs),
 		);
 		if (early) {
-			await retryDelay();
 			return unwrap(await attempt());
 		}
 
@@ -651,17 +667,18 @@ export async function dumpNamespace(
 		headers.Authorization = `Bearer ${placement.authToken}`;
 	}
 
-	const timeoutMs = Math.max(1, remainingMs(deadline));
-	const response = await createTimeoutFetch(timeoutMs)(`${httpUrl}/dump`, {
-		headers,
+	const settled = await settleAttempt(deadline, async (timeoutMs) => {
+		const response = await createTimeoutFetch(timeoutMs)(`${httpUrl}/dump`, {
+			headers,
+		});
+		if (!response.ok) {
+			throw new Error(
+				`libSQL dump failed (${response.status}): ${await response.text()}`,
+			);
+		}
+		return new Uint8Array(await response.arrayBuffer());
 	});
-	if (!response.ok) {
-		throw new Error(
-			`libSQL dump failed (${response.status}): ${await response.text()}`,
-		);
-	}
-
-	return new Uint8Array(await response.arrayBuffer());
+	return unwrap(settled);
 }
 
 /** libSQL migrate sends OFF, BEGIN, SQL, COMMIT/ROLLBACK, ON on one stream. */

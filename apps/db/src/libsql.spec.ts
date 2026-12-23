@@ -65,6 +65,12 @@ describe("isReadOnlyStatement", () => {
 		"EXPLAIN QUERY PLAN SELECT 1",
 		"-- note\nSELECT 1",
 		"/* note */ SELECT 1",
+		"/* a */ -- b\n/* c **/ SELECT /* d */ 1",
+		"/* INSERT INTO t */ SELECT 1",
+		"\t\r\n SeLeCt\n* FROM t;",
+		"SELECT 1 ;\n; ",
+		"/* a */ explain\n select 1",
+		"SELECT \"delete\", [update], replace(name, 'a', 'b') FROM t",
 	])("treats %j as read-only", (query) => {
 		expect(isReadOnlyStatement(query)).toBe(true);
 	});
@@ -75,9 +81,55 @@ describe("isReadOnlyStatement", () => {
 		"PRAGMA user_version = 2",
 		"SELECTED",
 		"-- SELECT 1\nDELETE FROM t",
+		"/* a */ INSERT INTO t (x) /* b */ SELECT 1",
+		"/* a */ DELETE FROM t WHERE id IN (/* b */ SELECT 1)",
+		"/* a */ WITH c AS (/* b */ SELECT 1) INSERT INTO t SELECT * FROM c",
+		"/* a */ UPDATE t SET x = (/* b */ SELECT 1)",
+		"/* a **/ INSERT INTO t /* b */ SELECT 1",
+		"/*/ SELECT 1 */ DELETE FROM t",
+		"/* -- */ DELETE FROM t -- */ SELECT 1",
+		"-- /*\nDELETE FROM t /* */ -- */\nSELECT 1",
+		"--\rSELECT 1\nDELETE FROM t",
+		"\n\t iNsErT\nINTO t SELECT 1",
+		"INSERT INTO t VALUES (1) RETURNING id",
+		"/* a */ UPDATE t SET x = 1 RETURNING /* b */ x",
+		"REPLACE INTO t SELECT 1",
+		"WITH c AS (SELECT 1) SELECT * FROM c",
+		"/* a */ PRAGMA journal_mode = /* b */ WAL",
+		"PRAGMA table_info(t)",
+		"VALUES (1)",
+		"SELECT 1; DELETE FROM t",
+		"SELECT 1 /* ; */; /* a */ INSERT INTO t /* b */ SELECT 1",
+		"SELECT 'a''; DELETE FROM t; --' ; DELETE FROM t",
+		"; DELETE FROM t; SELECT 1",
+		"SELECT 1; SELECT 2",
+		"SELECT 1; -- done",
+		"SELECT ';'",
+		"SELECT $a(') ; DELETE FROM t --'",
+		"(SELECT 1)",
+		"EXPLAIN DELETE FROM t",
+		"EXPLAIN PRAGMA user_version = 3",
+		"EXPLAIN SELECT 1; DELETE FROM t",
+		"",
+		"-- only a note",
+		"/* never closed SELECT 1",
 	])("treats %j as a write", (query) => {
 		expect(isReadOnlyStatement(query)).toBe(false);
 	});
+
+	it.each(["/* a */ ", "-- a\n", "/***/\n", " \t\n"])(
+		"classifies a statement behind a long run of %j",
+		(filler) => {
+			const start = performance.now();
+			expect(isReadOnlyStatement(`${filler.repeat(20_000)}SELECT 1`)).toBe(
+				true,
+			);
+			expect(isReadOnlyStatement(`${filler.repeat(20_000)}DELETE FROM t`)).toBe(
+				false,
+			);
+			expect(performance.now() - start).toBeLessThan(1_000);
+		},
+	);
 });
 
 describe("isRetryableLibsqlError", () => {
@@ -151,6 +203,32 @@ describe("runLibsqlRead", () => {
 		expect(performance.now() - start).toBeLessThan(readAttemptMs + 400);
 		expect(run).toHaveBeenCalledTimes(2);
 		expect(cancelled).toBe(true);
+	});
+
+	it("sends nothing more once the caller has left", async () => {
+		const silent = vi
+			.fn<(timeoutMs: number, cancel?: AbortSignal) => Promise<string>>()
+			.mockImplementation(
+				async () => await sleep(readAttemptMs + 300, "late answer"),
+			);
+		await expect(
+			runLibsqlRead(
+				options(() => true),
+				silent,
+			),
+		).resolves.toBe("late answer");
+		expect(silent).toHaveBeenCalledTimes(1);
+
+		const failing = vi
+			.fn<() => Promise<string>>()
+			.mockRejectedValue(fetchFailed("ECONNRESET"));
+		await expect(
+			runLibsqlRead(
+				options(() => true),
+				failing,
+			),
+		).rejects.toThrow("fetch failed");
+		expect(failing).toHaveBeenCalledTimes(1);
 	});
 
 	it("still takes the first answer when the read was only slow", async () => {
