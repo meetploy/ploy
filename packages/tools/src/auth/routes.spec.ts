@@ -546,7 +546,7 @@ describe("signing in from the email verification link", () => {
 			{ requireEmailVerification: true },
 			{
 				hooks: {
-					before: () => Promise.resolve({ allow: true }),
+					before: () => Promise.resolve({ allow: true, message: null }),
 					after: (name, event) => {
 						events.push({
 							name,
