@@ -201,5 +201,6 @@ async function cachedFetch(env: PloyEnv, url: string): Promise<string> {
 - Use key prefixes to namespace entries (e.g., `user:`, `session:`, `ratelimit:`)
 - Store strings only; serialize objects with `JSON.stringify()`
 - Handle `null` returns gracefully (key missing or expired)
+- Catch errors with `status` `503` where the worker can do without the cache: `get()` and `set()` throw when it cannot be reached, after about one second
 - Keep cached values small; cache references to large data rather than the data itself
 - Use multiple cache bindings for logical separation (e.g., sessions vs general cache)

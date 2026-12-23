@@ -96,6 +96,36 @@ await env.CACHE.set("username", "alice");
 await env.CACHE.set("session:abc", token, { ttl: 300 });
 ```
 
+## Time limits and errors
+
+`get()` and `set()` throw an error with `status` `503` when the cache cannot be
+reached. A missing or expired key is not an error: `get()` returns `null`.
+
+- **Time limit** - A call that gets no answer gives up after about one second.
+  Large values get more time in proportion to their size, and so do calls that
+  wait their turn in a large burst, up to 10 seconds.
+- **Pause** - After a call got no answer, further cache calls in the same worker
+  instance throw at once for about three seconds. Then one call tries the cache
+  again. If it gets an answer, the cache is used as before.
+
+Left uncaught, the error makes your worker answer with `503`. Catch it where
+your worker can do without the cache:
+
+```typescript
+async function getCached(env: PloyEnv, key: string) {
+	try {
+		return await env.CACHE.get(key);
+	} catch (error) {
+		if ((error as { status?: number }).status !== 503) {
+			throw error;
+		}
+		return null;
+	}
+}
+```
+
+`ploy dev` has neither the time limit nor the pause.
+
 ## Common Patterns
 
 ### Caching Expensive Computations
