@@ -1,3 +1,5 @@
+import dns from "node:dns";
+
 import { sql } from "drizzle-orm";
 import {
 	afterAll,
@@ -24,6 +26,7 @@ import {
 	call,
 	createScope,
 	type HandlerCall,
+	CUT_OFF,
 	killBrokers,
 	type Services,
 	startBroker,
@@ -387,6 +390,11 @@ describe("two brokers on one database", () => {
 			timeout: 5_000,
 		});
 		const { dispatch } = callsOf("workflow")[0];
+		const execution = await db.query.workflowExecution.findFirst({
+			where: { id: "two-path" },
+			columns: { dispatchedAt: true },
+		});
+		expect(dispatch).toBe(String(execution?.dispatchedAt?.getTime()));
 		const start = async (sent: string) =>
 			await fetch(
 				`${broker.url}/runtime/${scope.organizationId}/${scope.projectId}/${scope.deploymentId}/workflow/${scope.workflowId}/two/step/start`,
@@ -583,6 +591,137 @@ describe("recovery beside another broker", () => {
 			where: { id: ID },
 		});
 		expect(row?.status).toBe(WorkflowExecutionStatus.RUNNING);
+	});
+
+	describe("of a dispatch whose end this broker could not save", () => {
+		let services: Services;
+
+		const read = async () =>
+			await db.query.workflowExecution.findFirst({ where: { id: ID } });
+		const unavailable = () => {
+			throw new Error("database unavailable");
+		};
+
+		beforeEach(async () => {
+			services = await startServices(scope.deploymentHost);
+			vi.stubEnv("HANDLER_URL", services.url);
+		});
+
+		afterEach(() => {
+			vi.useRealTimers();
+			vi.restoreAllMocks();
+			vi.unstubAllEnvs();
+			services.close();
+		});
+
+		/** Dispatches `minutesAgo`; `answers` are what the handler's calls get. */
+		async function dispatch(
+			minutesAgo: number,
+			...answers: (object | number)[]
+		) {
+			const execution = (await read())!;
+			services.respond = async () => {
+				const answer = answers.shift()!;
+				if (answers.length === 0) {
+					vi.spyOn(db, "update").mockImplementation(unavailable);
+				}
+				return answer;
+			};
+			vi.useFakeTimers({
+				toFake: ["Date"],
+				now: Date.now() - minutesAgo * MINUTE,
+			});
+			await processWorkflowExecution(execution).catch(() => undefined);
+			vi.useRealTimers();
+			vi.restoreAllMocks();
+			expect((await read())?.status).toBe(WorkflowExecutionStatus.RUNNING);
+		}
+
+		const recover = async () => {
+			await recoverOrphanedRunningExecutions(
+				{ otherBrokers: true },
+				Date.now() - 60 * MINUTE,
+			);
+			return (await read())?.status;
+		};
+
+		const SUSPENDED = { success: true, suspended: true };
+
+		test.each([
+			["a suspension", SUSPENDED],
+			["an uncertain completion", { acknowledgementPending: true }],
+			["an error", 500],
+		])("recovers it after 5 minutes: %s", async (_name, answer) => {
+			await dispatch(6, answer);
+
+			expect(await recover()).toBe(WorkflowExecutionStatus.PENDING);
+		});
+
+		test("does not recover it earlier", async () => {
+			await dispatch(4, SUSPENDED);
+
+			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
+		});
+
+		test("recovers it when no call was made", async () => {
+			vi.spyOn(db.query.workflowStepExecution, "findMany").mockImplementation(
+				() => {
+					vi.spyOn(db, "update").mockImplementation(unavailable);
+					return unavailable();
+				},
+			);
+			await dispatch(6);
+
+			expect(services.calls).toHaveLength(0);
+			expect(await recover()).toBe(WorkflowExecutionStatus.PENDING);
+		});
+
+		test("leaves it alone while a step is running", async () => {
+			await dispatch(6, SUSPENDED);
+			await db.insert(tables.workflowStepExecution).values({
+				workflowExecutionId: ID,
+				stepName: "one",
+				stepIndex: 0,
+				status: WorkflowStepExecutionStatus.RUNNING,
+				idempotencyKey: `${ID}:one`,
+			});
+
+			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
+		});
+
+		test("leaves a later dispatch of another broker alone", async () => {
+			await dispatch(8, SUSPENDED);
+			await db
+				.update(tables.workflowExecution)
+				.set({ dispatchedAt: new Date(Date.now() - 6 * MINUTE) })
+				.where(eq(tables.workflowExecution.id, ID));
+
+			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
+		});
+
+		test("waits when an earlier call got a gateway error", async () => {
+			await dispatch(6, 503, SUSPENDED);
+
+			expect(services.calls).toHaveLength(2);
+			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
+		});
+
+		test("waits when an earlier call was cut off", async () => {
+			await dispatch(6, CUT_OFF, SUSPENDED);
+
+			expect(services.calls).toHaveLength(2);
+			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
+		});
+
+		test("waits when the call went on to another handler", async () => {
+			vi.stubEnv("HANDLER_HEADLESS_HOST", "handler.test");
+			vi.stubEnv("HANDLER_INTERNAL_PORT", "1");
+			vi.spyOn(dns.promises, "resolve4").mockResolvedValue(["127.0.0.1"]);
+			await dispatch(6, SUSPENDED);
+
+			expect(services.calls).toHaveLength(1);
+			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
+		});
 	});
 });
 

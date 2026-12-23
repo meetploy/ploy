@@ -33,6 +33,9 @@ export interface HandlerCall {
 	endedAt?: number;
 }
 
+/** An answer that closes the connection instead. */
+export const CUT_OFF = -1;
+
 const HANDLER_ROUTES: Record<
 	string,
 	{ kind: HandlerCall["kind"]; idHeader: string; nameHeader?: string }
@@ -118,6 +121,10 @@ export async function startServices(deploymentHost: string) {
 			calls.push(call);
 			const answer = await services.respond(call);
 			call.endedAt ??= Date.now();
+			if (answer === CUT_OFF) {
+				incoming.socket.destroy();
+				return;
+			}
 			outgoing.statusCode = typeof answer === "number" ? answer : 200;
 			outgoing.setHeader("Content-Type", "application/json");
 			outgoing.end(typeof answer === "number" ? body : JSON.stringify(answer));

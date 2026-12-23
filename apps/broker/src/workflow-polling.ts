@@ -90,6 +90,10 @@ const RETRIABLE_STATUS_CODES = new Set([502, 503, 504]);
 // dispatched them. That time identifies the invocation: once another broker has
 // dispatched the execution again, this process must not write its outcome.
 const inFlightExecutions = new Map<string, Date>();
+// The dispatches of this process that have ended without their end being saved,
+// for example because the database was unavailable. No other broker knows that
+// they ended.
+const unsavedEnds = new Map<string, Date>();
 const dispatches = new InFlightWork();
 let isShuttingDown = false;
 
@@ -213,6 +217,9 @@ async function runWorkflowInvocation(
 	inFlightExecutions.set(execution.id, dispatchedAt);
 	let continueNow = false;
 	let acknowledgementPending = false;
+	let endSaved = true;
+	// Whether the handler may go on running a call that got no answer of its own.
+	let mayStillRun = false;
 
 	try {
 		if (!execution.deploymentHost) {
@@ -289,8 +296,10 @@ async function runWorkflowInvocation(
 						body,
 						signal: AbortSignal.timeout(HANDLER_FETCH_TIMEOUT_MS),
 					},
+					() => (mayStillRun = true),
 				);
 			} catch (error) {
+				mayStillRun = true;
 				recordPlatformOperation("workflow_attempt", "failure");
 				// Network-level failure (DNS, connection refused, etc.)
 				if (attempt < FETCH_MAX_RETRIES - 1) {
@@ -307,6 +316,9 @@ async function runWorkflowInvocation(
 				}
 				throw error;
 			}
+
+			// Above 500 a gateway may have answered in place of the handler.
+			mayStillRun ||= response.status > 500;
 
 			// Only retry transient gateway errors (502/503/504).
 			// 500 indicates a real handler/workflow error — don't retry.
@@ -374,6 +386,7 @@ async function runWorkflowInvocation(
 			workflowName: execution.workflowName,
 		});
 	} catch (error) {
+		endSaved = false;
 		const fullError = formatErrorForStorage(error);
 		logger.error("Workflow execution error", {
 			executionId: execution.id,
@@ -396,6 +409,7 @@ async function runWorkflowInvocation(
 			})
 			.where(isOwnInvocation(execution.id, dispatchedAt))
 			.returning(workflowFailureColumns());
+		endSaved = true;
 		// The broker's own stack means nothing to the project.
 		await recordWorkflowFailures(
 			failed,
@@ -403,6 +417,9 @@ async function runWorkflowInvocation(
 		);
 	} finally {
 		inFlightExecutions.delete(execution.id);
+		if (!endSaved && !mayStillRun) {
+			unsavedEnds.set(execution.id, dispatchedAt);
+		}
 	}
 
 	return continueNow;
@@ -498,7 +515,8 @@ export async function recoverStalledWorkflows(): Promise<void> {
  * invocation may also spend this long outside steps, so the ones this process
  * has in flight are left alone and, with `otherBrokers`, those another broker
  * may have in flight as well: all of them while this process takes over, and
- * later those that a newer broker dispatched, until no call can still be open.
+ * later those dispatched since, until no call can still be open. The ones that
+ * this process knows to have ended need not wait for that.
  */
 export async function recoverOrphanedRunningExecutions(
 	{ otherBrokers = false }: PollingOptions = {},
@@ -512,6 +530,12 @@ export async function recoverOrphanedRunningExecutions(
 	const orphanedThreshold = new Date(
 		now - WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S * 1000,
 	);
+	const noCallOpenThreshold = new Date(now - HANDLER_FETCH_TIMEOUT_MS);
+	for (const [executionId, dispatchedAt] of unsavedEnds) {
+		if (dispatchedAt < noCallOpenThreshold) {
+			unsavedEnds.delete(executionId);
+		}
+	}
 
 	const staleRunningExecutions = await db.query.workflowExecution.findMany({
 		where: {
@@ -530,11 +554,11 @@ export async function recoverOrphanedRunningExecutions(
 							{
 								OR: [
 									{ dispatchedAt: { lt: new Date(takenOverAt) } },
-									{
-										dispatchedAt: {
-											lt: new Date(now - HANDLER_FETCH_TIMEOUT_MS),
-										},
-									},
+									{ dispatchedAt: { lt: noCallOpenThreshold } },
+									...[...unsavedEnds].map(([id, dispatchedAt]) => ({
+										id,
+										dispatchedAt: { eq: dispatchedAt },
+									})),
 								],
 							},
 						]

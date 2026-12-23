@@ -32,7 +32,7 @@ From the signal on, every answer carries `Connection: close`, so callers with a 
 
 With `BROKER_DRAIN_SECONDS` set, **a workflow step that still runs when the wait ends is never started a second time.** The broker leaves its execution as it is, and the recovery is slower in return:
 
-- If the step finishes after all, the next broker takes its result. The execution goes on with its next step once the recovery finds it: at least 5 minutes after it was dispatched, and at least 5 minutes after the next broker started. The workflow's own time limit (10 minutes by default) keeps running meanwhile.
+- If the step finishes after all, the next broker takes its result. The execution goes on with its next step once the recovery finds it: at least 5 minutes after it was dispatched, and at least 5 minutes after the next broker started. The workflow's own time limit (10 minutes by default) keeps running meanwhile, and a workflow whose limit ends first fails.
 - If the step is cut off, it fails at its time limit (2 minutes by default), and the workflow with it.
 
 | Work                                   | What happens to it                                                                                                                 |
@@ -48,7 +48,9 @@ With `BROKER_DRAIN_SECONDS` set, **a workflow step that still runs when the wait
 
 Claims are made in Postgres, so a tick, a message and a workflow dispatch are taken by one broker only, and the queue and workflow limits of a project hold for both together.
 
-**Workflows.** An invocation may spend a long time outside its steps, and only the broker that dispatched it knows that it still runs. With `BROKER_DRAIN_SECONDS` set, a broker therefore recovers no execution without an active step during its first 5 minutes. Later it leaves those that a newer broker dispatched alone until no call can still be open (10.5 minutes by default).
+**Workflows.** An invocation may spend a long time outside its steps, and only the broker that dispatched it knows that it still runs. With `BROKER_DRAIN_SECONDS` set, a broker therefore recovers no execution without an active step during its first 5 minutes. Later it leaves those that were dispatched since alone until no call can still be open (10.5 minutes by default).
+
+This does not hold for a dispatch of its own that it knows to have ended, although it could not save that, for example while the database was unavailable. It recovers such an execution 5 minutes after the dispatch, as it does without the setting. It knows the end when the handler has answered every call of the dispatch, or when it had sent none. After a gateway error or a cut-off call a step may still run, so the execution waits for the full time. One whose own time limit is shorter than that, such as the default of 10 minutes, then fails.
 
 Each dispatch carries an id in `X-Ploy-Workflow-Dispatch`, which the handler sends back with every step and outcome call. The broker refuses the calls of a dispatch that another one has replaced with 409. A handler that predates the header sends no id, and its calls are accepted as before; only the output of a completed step is safe from them. A dispatch that the broker repeats itself, after a gateway error, keeps its id.
 
