@@ -258,12 +258,14 @@ app.route("/queue", queueRoutes);
 app.route("/workflow", workflowRoutes);
 app.route("/timer", timerRoutes);
 
+// Each step of a sweep is complete in itself, so shutdown need not wait for it.
+startCacheSweeper(existingOrganizationIds);
+
 // Start background polling and capture cleanup functions
 const cleanupWorkflowPolling = startWorkflowPolling();
 const cleanupQueuePolling = startQueuePolling();
 const cleanupCronPolling = startCronPolling();
 const cleanupTimerPolling = startTimerPolling();
-const cleanupCacheSweeper = startCacheSweeper(existingOrganizationIds);
 const cleanupNextjsCacheSweeper = nextjsCache.startSweeper();
 
 const port = Number(process.env.PORT) || 4005;
@@ -289,7 +291,6 @@ async function gracefulShutdown(signal: string) {
 		cleanupQueuePolling(),
 		cleanupCronPolling(),
 		cleanupTimerPolling(),
-		cleanupCacheSweeper(),
 		cleanupNextjsCacheSweeper(),
 	]);
 	nextjsCache.redis?.disconnect();
