@@ -25,6 +25,8 @@ import {
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
+	DB_BUDGET_HEADER,
+	DB_BUDGETS_MS,
 	DbLimitError,
 	decodeDbParams,
 	dbUsagePrice,
@@ -32,6 +34,7 @@ import {
 	requestId,
 	REQUEST_ID_HEADER,
 	getDbLimits,
+	parseDbBudget,
 	splitSqlStatements,
 	validateBatch,
 	validateExec,
@@ -43,6 +46,7 @@ import {
 import { executeBasicPreparedQuery } from "./basic-query.js";
 import { isDeletableDatabaseId } from "./database-id.js";
 import {
+	type DbDeadline,
 	type DbResult,
 	dumpNamespace,
 	executeBatch,
@@ -50,6 +54,7 @@ import {
 	type LibsqlPlacement,
 	executeMigration,
 	extractErrorCode,
+	startDbDeadline,
 } from "./libsql.js";
 import { executeBasicMigration } from "./migration.js";
 import {
@@ -375,16 +380,25 @@ async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
 	return resolvedPlacement;
 }
 
+/** A sampled plan is for insights only; it may not hold up the query's answer. */
+const QUERY_PLAN_BUDGET_MS = 1_000;
+
 async function getQueryPlan(
 	placement: LibsqlPlacement,
 	query: string,
-	params?: unknown[],
+	params: unknown[],
+	deadline: DbDeadline,
 ): Promise<string | undefined> {
+	const planDeadline = startDbDeadline(QUERY_PLAN_BUDGET_MS);
 	try {
 		const result = await executeStatement(
 			placement,
 			`EXPLAIN QUERY PLAN ${query}`,
 			params,
+			{
+				...planDeadline,
+				answerBy: Math.min(planDeadline.answerBy, deadline.answerBy),
+			},
 		);
 		return result.results
 			.map((row) =>
@@ -405,10 +419,11 @@ async function getQueryPlan(
 async function executePreparedQuery(
 	placement: LibsqlPlacement,
 	query: string,
-	params?: unknown[],
-	captureQueryPlan = false,
+	params: unknown[] = [],
+	captureQueryPlan: boolean,
+	deadline: DbDeadline,
 ): Promise<DbResult> {
-	const result = await executeStatement(placement, query, params);
+	const result = await executeStatement(placement, query, params, deadline);
 	const trimmedQuery = query.trim().toUpperCase();
 
 	if (
@@ -416,7 +431,12 @@ async function executePreparedQuery(
 		trimmedQuery.startsWith("SELECT") &&
 		!trimmedQuery.startsWith("EXPLAIN")
 	) {
-		result.meta.query_plan = await getQueryPlan(placement, query, params);
+		result.meta.query_plan = await getQueryPlan(
+			placement,
+			query,
+			params,
+			deadline,
+		);
 	}
 
 	return result;
@@ -437,6 +457,19 @@ async function handleDbRequest(
 	const requestStart = performance.now();
 	const correlationId = requestId(c.req.header(REQUEST_ID_HEADER));
 	c.header(REQUEST_ID_HEADER, correlationId);
+	const deadline = startDbDeadline(
+		parseDbBudget(
+			c.req.header(DB_BUDGET_HEADER),
+			// Runtime requests come from a worker. A platform caller that names no
+			// budget predates the header and may be running a migration.
+			runtimeScope ? DB_BUDGETS_MS.worker : DB_BUDGETS_MS.longRunning,
+		),
+		{
+			startedAt: requestStart,
+			requestId: correlationId,
+			callerLeft: () => c.req.raw.signal.aborted,
+		},
+	);
 	try {
 		req = await c.req.json<DBRequest>();
 		if (runtimeScope) {
@@ -637,6 +670,7 @@ async function handleDbRequest(
 					req.query!,
 					req.params,
 					captureQueryPlan,
+					deadline,
 				);
 
 				if (req.organizationId && result.success) {
@@ -669,6 +703,7 @@ async function handleDbRequest(
 							statement,
 							[],
 							captureQueryPlan,
+							deadline,
 						);
 
 						if (req.organizationId && result.success) {
@@ -706,7 +741,7 @@ async function handleDbRequest(
 			}
 
 			case "migrate": {
-				await executeMigration(placement, execStatements!);
+				await executeMigration(placement, execStatements!, deadline);
 				return c.json({ results: [], success: true, meta: emptyMeta() });
 			}
 
@@ -719,6 +754,7 @@ async function handleDbRequest(
 					const results = await executeBatch(
 						placement,
 						statements.map((query) => ({ query, params: [] })),
+						deadline,
 					);
 
 					if (req.organizationId) {
@@ -739,7 +775,11 @@ async function handleDbRequest(
 			}
 
 			case "batch": {
-				const results = await executeBatch(placement, req.statements ?? []);
+				const results = await executeBatch(
+					placement,
+					req.statements ?? [],
+					deadline,
+				);
 
 				if (req.organizationId) {
 					enqueueBatchUsage(req.organizationId, req.databaseId, results, {
@@ -752,7 +792,7 @@ async function handleDbRequest(
 			}
 
 			case "dump": {
-				const buffer = await dumpNamespace(placement);
+				const buffer = await dumpNamespace(placement, deadline);
 				return new Response(Buffer.from(buffer), {
 					headers: { "Content-Type": "application/octet-stream" },
 				});

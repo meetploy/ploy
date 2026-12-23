@@ -987,7 +987,8 @@ databases, and writes an audit row per applied migration to
 `database_migration_audit`. It needs `DATABASE_URL`, `ENCRYPTION_KEY`, the
 GitHub App credentials, Redis (for build logs), and `DB_URL`; once it runs, the
 builder no longer needs `DB_URL`, so restrict the DB service to the platform
-services that use it.
+services that use it. A single migration file may run for up to 5 minutes; keep
+any proxy between the migrator and the DB service above that.
 
 | Migrator variable       | Default | Purpose                                        |
 | ----------------------- | ------- | ---------------------------------------------- |

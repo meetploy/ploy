@@ -364,6 +364,33 @@ Exceeding a limit rejects the request before it reaches SQLite — a `batch()` t
 
 Self-hosted deployments can raise or lower each cap with the `DB_MAX_SQL_LENGTH_BYTES`, `DB_MAX_SQL_BOUND_PARAMS`, `DB_MAX_BATCH_STATEMENTS`, `DB_MAX_EXEC_LENGTH_BYTES`, and `DB_MAX_EXEC_STATEMENTS` environment variables. Set the same values for the emulator to mirror a tuned deployment during development.
 
+## Timeouts and retries
+
+A database call from your worker is answered within 10 seconds. If the database does not respond in that time, the call throws an error with `status` `503`; left uncaught, your worker answers with `503`.
+
+- **Reads** (a single `SELECT`) that get no response are sent a second time within those 10 seconds, so a short stall usually shows up only as a slower query.
+- **Everything else** counts as a write and is sent once. If a write times out, treat it as possibly applied, whatever the error message says. Ploy never repeats it for you, because that could apply it twice.
+
+To repeat a write safely, make it idempotent, for example with an ID you create before the first attempt:
+
+```typescript
+const id = crypto.randomUUID();
+const insert = env.DB.prepare(
+	"INSERT INTO orders (id, total) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
+).bind(id, total);
+
+try {
+	await insert.run();
+} catch (error) {
+	if ((error as { status?: number }).status !== 503) {
+		throw error;
+	}
+	await insert.run();
+}
+```
+
+Migrations that run during a deployment have their own limit of 5 minutes per file.
+
 ## Next Steps
 
 - [Next.js database guide](/nextjs/database) - Query the database from server components and route handlers

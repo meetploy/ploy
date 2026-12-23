@@ -7,6 +7,8 @@
 // calls to a platform service failed for which invocation attempt, and the
 // dispatcher reads that record when the attempt answers 503.
 
+import { DB_BUDGET_HEADER } from "@meetploy/shared";
+
 import type { DiagnosticService } from "@meetploy/shared";
 
 export interface DependencyFailure {
@@ -53,8 +55,12 @@ export class DependencyFailures {
 
 	/**
 	 * Calls a platform service with a handler-side timeout and records the
-	 * failures this side observed itself. A call the worker cancels is not
-	 * evidence: the worker controls when that happens.
+	 * failures this side observed itself, including a timeout the service
+	 * reports in its own answer. A call the worker cancels is not evidence: the
+	 * worker controls when that happens.
+	 *
+	 * The timeout travels with the request, replacing anything the worker set,
+	 * so the DB service can answer before it runs out.
 	 */
 	async fetch(
 		request: Request,
@@ -71,7 +77,15 @@ export class DependencyFailures {
 			controller.abort();
 		}, timeoutMs);
 		try {
-			return await send(new Request(request, { signal: controller.signal }));
+			const headers = new Headers(request.headers);
+			headers.set(DB_BUDGET_HEADER, String(timeoutMs));
+			const response = await send(
+				new Request(request, { headers, signal: controller.signal }),
+			);
+			if (response.headers.get("X-Ploy-Error-Code") === "timeout") {
+				this.record(attemptId, deploymentId, { service, code: "timeout" });
+			}
+			return response;
 		} catch (error) {
 			if (timedOut) {
 				this.record(attemptId, deploymentId, { service, code: "timeout" });

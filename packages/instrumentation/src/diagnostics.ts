@@ -28,6 +28,12 @@ export function withDiagnosticCause(
 	});
 	return error;
 }
+/** The failure code of the platform service that caused an error, if known. */
+export function diagnosticCauseCode(
+	error: unknown,
+): DiagnosticEvent["code"] | undefined {
+	return error instanceof Error ? diagnosticCauses.get(error)?.code : undefined;
+}
 const responseDependencies = new WeakMap<
 	Context,
 	{ service: DiagnosticService; code: DiagnosticEvent["code"] }
