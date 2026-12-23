@@ -75,10 +75,7 @@ function git(...args: string[]): string[] {
 
 export const trackedFiles = (): string[] => git("ls-files", "-z");
 
-/**
- * Every path a commit after `from` touched. Comparing only the two ends would
- * miss a change that is being built right now and was reverted since.
- */
+/** Every path a commit after `from` touched, also if it was reverted since. */
 export const touchedFiles = (from: string, to: string): string[] =>
 	git(
 		"log",
@@ -91,18 +88,37 @@ export const touchedFiles = (from: string, to: string): string[] =>
 		`${from}..${to}`,
 	);
 
+/** Whether the images of a commit differ from those of the pushed one. */
+function hasOtherImages(commit: string): boolean {
+	try {
+		const paths = git(
+			"diff",
+			"-z",
+			"--no-renames",
+			"--name-only",
+			commit,
+			"HEAD",
+		);
+		return paths.some((path) => !isSkipped(path));
+	} catch {
+		// A commit that is not known here, for example after a force-push.
+		return true;
+	}
+}
+
 interface Run {
 	id: number;
 	run_number: number;
 	head_sha: string;
 	status: string;
 	conclusion: string | null;
-	run_started_at: string;
+	updated_at: string;
 }
 
 interface Job {
 	name: string;
 	conclusion: string | null;
+	completed_at: string | null;
 }
 
 function github<T>(path: string): T {
@@ -115,28 +131,68 @@ function github<T>(path: string): T {
 	return JSON.parse(execFileSync("gh", ["api", url], options)) as T;
 }
 
-/** The latest pushes to main, newest first. */
-const listRuns = (): Run[] =>
-	github<{ workflow_runs: Run[] }>(
-		"workflows/release-images.yml/runs?branch=main&event=push&per_page=100",
-	).workflow_runs;
+/** GitHub repeats runs for 30 days. Older ones no longer change anything. */
+const RUN_AGE_MS = 31 * 24 * 60 * 60_000;
+
+function listRuns(workflow: string, filter = ""): Run[] {
+	const since = new Date(Date.now() - RUN_AGE_MS).toISOString();
+	const runs: Run[] = [];
+	for (let page = 1; ; page++) {
+		const { workflow_runs: found } = github<{ workflow_runs: Run[] }>(
+			`workflows/${workflow}/runs?created=%3E%3D${since}&per_page=100&page=${page}${filter}`,
+		);
+		runs.push(...found);
+		if (found.length < 100) {
+			return runs;
+		}
+	}
+}
+
+/**
+ * All that build images, for any branch or release. Branches from before
+ * release-images.yml, such as hotfix, still start images.yml directly.
+ */
+const listAllRuns = (): Run[] =>
+	["release-images.yml", "images.yml"].flatMap((workflow) =>
+		listRuns(workflow),
+	);
 
 /** The job that hands the images over; it runs only when all were built. */
 const RELEASE_JOB = "trigger-infra-update";
 
+interface Release {
+	commit: string;
+	at: string;
+}
+
 /**
- * The commit whose images were released last. A run that decided to skip also
- * counts as successful, so its jobs have to tell.
+ * The latest run that handed its images over. Its result does not tell: one
+ * that skipped is successful too, and one that is being repeated may have
+ * released before. Runs that ended after `at` still have to be looked at.
  */
-function findReleasedCommit(runs: Run[]): string | undefined {
-	return runs
-		.filter((run) => run.conclusion === "success")
-		.sort((a, b) => b.run_started_at.localeCompare(a.run_started_at))
-		.find((run) =>
-			github<{ jobs: Job[] }>(`runs/${run.id}/jobs?per_page=100`).jobs.some(
-				(job) => job.name.endsWith(RELEASE_JOB) && job.conclusion === "success",
-			),
-		)?.head_sha;
+function findRelease(runs: Run[]): Release | undefined {
+	const latestFirst = runs.toSorted((a, b) =>
+		b.updated_at.localeCompare(a.updated_at),
+	);
+	for (const run of latestFirst) {
+		const { jobs, total_count: count } = github<{
+			jobs: Job[];
+			total_count: number;
+		}>(`runs/${run.id}/jobs?filter=all&per_page=100`);
+		if (count > jobs.length) {
+			throw new Error(`run ${run.id} has more than ${jobs.length} jobs`);
+		}
+		const at = jobs
+			.filter((job) => job.name.endsWith(RELEASE_JOB))
+			.filter((job) => job.conclusion === "success")
+			.map((job) => job.completed_at ?? "")
+			.sort()
+			.at(-1);
+		if (at) {
+			return { commit: run.head_sha, at };
+		}
+	}
+	return undefined;
 }
 
 function isPartOfHistory(commit: string): boolean {
@@ -148,23 +204,41 @@ function isPartOfHistory(commit: string): boolean {
 	}
 }
 
+/** Why the push needs a build, or nothing if no image needs it. */
+function findReasonToBuild(): string | undefined {
+	const runs = listAllRuns();
+	const release = findRelease(runs);
+	if (!release) {
+		return "no released commit was found";
+	}
+	const { commit, at } = release;
+	if (!isPartOfHistory(commit)) {
+		return `the released commit ${commit} is not part of this history`;
+	}
+	if (needsImages(touchedFiles(commit, "HEAD")) || hasOtherImages(commit)) {
+		return `images need what changed since ${commit}`;
+	}
+	// These may still release their images or, as a published release or a
+	// failed run does, have tagged some of them as the latest.
+	const other = runs.find(
+		(run) =>
+			(run.status !== "completed" || run.updated_at > at) &&
+			hasOtherImages(run.head_sha),
+	);
+	return other && `run ${other.id} is about other images: ${other.head_sha}`;
+}
+
 /** Whether the push needs a build, and why. */
 function decide(): [build: boolean, reason: string] {
-	const released = findReleasedCommit(listRuns());
-	let reason = "no released commit was found";
-	if (released && !isPartOfHistory(released)) {
-		reason = `the released commit ${released} is not part of this history`;
-	} else if (released) {
-		if (!needsImages(touchedFiles(released, "HEAD"))) {
-			return [false, `no image needs what changed since ${released}`];
-		}
-		reason = `images need what changed since ${released}`;
+	const reason = findReasonToBuild();
+	if (!reason) {
+		return [false, "all images are the same as in the last release"];
 	}
 	// Checked last. The newer push contains this one and compares with the same
 	// released commit, so it builds this change too. Without this, the older
 	// push could enter the queue after the newer one and take its place.
 	const number = Number(process.env.GITHUB_RUN_NUMBER);
-	const newer = listRuns().find(
+	const newer = listRuns("release-images.yml", "&branch=main&event=push").find(
 		(run) =>
 			run.run_number > number &&
 			(run.status !== "completed" || run.conclusion === "success"),

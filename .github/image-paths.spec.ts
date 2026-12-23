@@ -134,8 +134,15 @@ interface FakeRun {
 	commit: string;
 	conclusion: Conclusion;
 	/** Whether the images were handed over; a run that skips has no such job. */
-	released?: boolean;
-	startedAt?: number;
+	released: boolean;
+	/** Minutes; by default every run starts and ends before the next one. */
+	startedAt: number;
+	endedAt: number;
+	/** When an earlier attempt of the run handed its images over. */
+	releasedBefore?: number;
+	workflow: string;
+	event: string;
+	branch: string;
 }
 
 /** Runs the decision as the workflow does, in a repository of its own. */
@@ -160,12 +167,28 @@ describe("a push to main", () => {
 	const run = (
 		sha: string,
 		conclusion: Conclusion,
-		released = conclusion === "success",
-		startedAt?: number,
-	) => runs.push({ commit: sha, conclusion, released, startedAt });
+		other: Partial<FakeRun> = {},
+	) => {
+		const item: FakeRun = {
+			commit: sha,
+			conclusion,
+			released: conclusion === "success",
+			startedAt: runs.length * 10,
+			endedAt: runs.length * 10 + 9,
+			workflow: "release-images.yml",
+			event: "push",
+			branch: "main",
+			...other,
+		};
+		runs.push(item);
+		return item;
+	};
 
 	/** The decision for the checked out commit, as run `number`. */
 	const decide = (number = runs.length + 1, answers = true) => {
+		const yesterday = Date.now() - 24 * 60 * 60_000;
+		const time = (minutes: number) =>
+			new Date(yesterday + minutes * 60_000).toISOString();
 		writeFileSync(
 			join(root, ".git/runs.json"),
 			JSON.stringify(
@@ -173,13 +196,37 @@ describe("a push to main", () => {
 					.map((item, index) => ({
 						id: index + 1,
 						run_number: index + 1,
+						path: `.github/workflows/${item.workflow}`,
+						event: item.event,
+						head_branch: item.branch,
 						head_sha: item.commit,
 						status: item.conclusion ? "completed" : "in_progress",
 						conclusion: item.conclusion,
-						run_started_at: new Date(
-							(item.startedAt ?? index) * 60_000,
-						).toISOString(),
-						released: item.released,
+						created_at: time(index * 10),
+						run_started_at: time(item.startedAt),
+						updated_at: time(item.endedAt),
+						jobs: [
+							...(item.releasedBefore === undefined
+								? []
+								: [
+										{
+											name: "images / trigger-infra-update",
+											conclusion: "success",
+											completed_at: time(item.releasedBefore),
+										},
+									]),
+							item.released
+								? {
+										name: `${item.workflow === "images.yml" ? "" : "images / "}trigger-infra-update`,
+										conclusion: item.conclusion,
+										completed_at: item.conclusion && time(item.endedAt),
+									}
+								: {
+										name: "images",
+										conclusion: "skipped",
+										completed_at: time(item.endedAt),
+									},
+						],
 					}))
 					.reverse(),
 			),
@@ -217,19 +264,28 @@ describe("a push to main", () => {
 			join(root, ".git/bin/gh"),
 			`#!${process.execPath}
 const runs = JSON.parse(require("node:fs").readFileSync(".git/runs.json", "utf8"));
-const [command, url] = process.argv.slice(2);
-const jobs = /^repos\\/owner\\/name\\/actions\\/runs\\/(\\d+)\\/jobs\\?/.exec(url);
+const [command, address] = process.argv.slice(2);
+const url = new URL(address, "https://example.com/");
+const query = url.searchParams;
 if (command !== "api" || process.env.ANSWERS !== "true") process.exit(1);
+const page = (name, items) => {
+	const size = Number(query.get("per_page") ?? 30);
+	const start = (Number(query.get("page") ?? 1) - 1) * size;
+	console.log(JSON.stringify({ total_count: items.length, [name]: items.slice(start, start + size) }));
+};
+const jobs = /^\\/repos\\/owner\\/name\\/actions\\/runs\\/(\\d+)\\/jobs$/.exec(url.pathname);
+const workflow = /^\\/repos\\/owner\\/name\\/actions\\/workflows\\/([\\w.-]+)\\/runs$/.exec(url.pathname);
 if (jobs) {
-	const { conclusion, released } = runs.find((run) => run.id === Number(jobs[1]));
-	console.log(JSON.stringify({ jobs: [
-		{ name: "decide", conclusion: "success" },
-		released
-			? { name: "images / trigger-infra-update", conclusion }
-			: { name: "images", conclusion: "skipped" },
-	] }));
-} else if (url.startsWith("repos/owner/name/actions/workflows/release-images.yml/runs?branch=main&event=push&")) {
-	console.log(JSON.stringify({ workflow_runs: runs }));
+	const all = runs.find((run) => run.id === Number(jobs[1])).jobs;
+	page("jobs", query.get("filter") === "all" ? all : all.slice(-1));
+} else if (workflow) {
+	const since = query.get("created");
+	if (since && !since.startsWith(">=")) process.exit(1);
+	page("workflow_runs", runs.filter((run) =>
+		run.path === ".github/workflows/" + workflow[1] &&
+		(query.get("branch") ?? run.head_branch) === run.head_branch &&
+		(query.get("event") ?? run.event) === run.event &&
+		(!since || Date.parse(run.created_at) >= Date.parse(since.slice(2)))));
 } else process.exit(1);
 `,
 			{ mode: 0o755 },
@@ -279,13 +335,13 @@ if (jobs) {
 		expect(decide().build).toBe(true);
 
 		run(head(), "success");
-		run(commit("docs/a.md", "3"), "success", false);
+		run(commit("docs/a.md", "3"), "success", { released: false });
 		commit("docs/a.md", "4");
 		expect(decide().build).toBe(false);
 	});
 
 	it("does not take a skipped run for a released one", () => {
-		run(commit("apps/api/src/a.ts", "2"), "success", false);
+		run(commit("apps/api/src/a.ts", "2"), "success", { released: false });
 		commit("docs/a.md", "1");
 		expect(decide().build).toBe(true);
 	});
@@ -301,7 +357,171 @@ if (jobs) {
 
 	it("compares with what was released last, also after an older run again", () => {
 		run(commit("apps/api/src/a.ts", "2"), "success");
-		runs[0]!.startedAt = 10;
+		Object.assign(runs[0]!, { startedAt: 20, endedAt: 29 });
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(true);
+	});
+
+	it("builds while an older run is repeated", () => {
+		run(commit("apps/api/src/a.ts", "2"), "success");
+		Object.assign(runs[0]!, {
+			conclusion: null,
+			released: false,
+			startedAt: 20,
+			endedAt: 21,
+		});
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(true);
+	});
+
+	it("builds while an earlier failed run is repeated", () => {
+		const failed = run(commit("apps/api/src/a.ts", "2"), "failure");
+		run(commit("apps/api/src/a.ts", "3"), "success");
+		Object.assign(failed, { conclusion: null, startedAt: 30, endedAt: 31 });
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(true);
+	});
+
+	it("knows a release from an earlier attempt of a run", () => {
+		run(commit("apps/api/src/a.ts", "2"), "success");
+		run(commit("docs/a.md", "1"), "success", { released: false });
+		Object.assign(runs[0]!, {
+			conclusion: "failure",
+			released: false,
+			releasedBefore: 35,
+			startedAt: 40,
+			endedAt: 45,
+		});
+		commit("docs/a.md", "2");
+		expect(decide()).toEqual({
+			build: true,
+			reason: expect.stringContaining(`since ${runs[0]!.commit}`),
+		});
+	});
+
+	it("orders releases by their end, not by their start", () => {
+		run(commit("apps/api/src/a.ts", "2"), "success");
+		Object.assign(runs[0]!, { startedAt: 5, endedAt: 25 });
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(true);
+	});
+
+	it("skips while a repeated run needs the same images", () => {
+		run(commit("docs/a.md", "1"), "success");
+		Object.assign(runs[0]!, { conclusion: null, startedAt: 20, endedAt: 21 });
+		commit("docs/a.md", "2");
+		expect(decide().build).toBe(false);
+	});
+
+	describe.each(["release-images.yml", "images.yml"])(
+		"with a hotfix from %s",
+		(workflow) => {
+			const hotfix = { workflow, branch: "hotfix" };
+			const commitHotfix = () => {
+				git("checkout", "--quiet", "-b", "hotfix", runs[0]!.commit);
+				const fix = commit("apps/api/src/b.ts", "1");
+				git("checkout", "--quiet", "main");
+				return fix;
+			};
+
+			it.each<Conclusion>(["success", "failure", null])(
+				"builds after or during a hotfix without the latest code: %s",
+				(conclusion) => {
+					run(commit("apps/api/src/a.ts", "2"), "success");
+					run(commitHotfix(), conclusion, hotfix);
+					commit("docs/a.md", "1");
+					expect(decide().build).toBe(true);
+				},
+			);
+
+			it("skips again once main was released after it", () => {
+				run(commitHotfix(), "success", hotfix);
+				run(commit("apps/api/src/a.ts", "2"), "success");
+				commit("docs/a.md", "1");
+				expect(decide().build).toBe(false);
+			});
+
+			it("does not leave its place to a hotfix", () => {
+				const own = commit("apps/api/src/a.ts", "2");
+				run(own, null);
+				run(commitHotfix(), null, hotfix);
+				expect(decide(2).build).toBe(true);
+			});
+		},
+	);
+
+	it.each<Conclusion>(["success", null])(
+		"builds after a commit that main no longer has: %s",
+		(conclusion) => {
+			const released = head();
+			run(commit("apps/api/src/a.ts", "2"), conclusion);
+			git("reset", "--quiet", "--hard", released);
+			commit("docs/a.md", "1");
+			expect(decide().build).toBe(true);
+		},
+	);
+
+	it("builds when the commit of an unfinished run is unknown", () => {
+		run("0".repeat(40), null);
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(true);
+	});
+
+	it("sees code that a merge left out", () => {
+		git("checkout", "--quiet", "-b", "branch");
+		commit("docs/a.md", "1");
+		git("checkout", "--quiet", "main");
+		run(commit("apps/api/src/a.ts", "2"), "success");
+		git("checkout", "--quiet", "branch");
+		git("merge", "--quiet", "--no-edit", "--strategy=ours", "main");
+		git("branch", "--force", "main", "branch");
+		git("checkout", "--quiet", "main");
+		expect(decide().build).toBe(true);
+	});
+
+	it.each<Conclusion>(["success", "failure", null])(
+		"builds after or during a release of an older commit: %s",
+		(conclusion) => {
+			const older = head();
+			run(commit("apps/api/src/a.ts", "2"), "success");
+			run(older, conclusion, {
+				event: "release",
+				branch: "v1.0.0",
+				released: false,
+			});
+			commit("docs/a.md", "1");
+			expect(decide().build).toBe(true);
+
+			run(head(), "success");
+			commit("docs/a.md", "2");
+			expect(decide().build).toBe(conclusion === null);
+		},
+	);
+
+	it.each<Conclusion>(["success", null])(
+		"builds after two pushes whose builds changed places: %s",
+		(conclusion) => {
+			const older = run(commit("apps/api/src/a.ts", "2"), conclusion);
+			run(commit("apps/api/src/a.ts", "3"), "success");
+			Object.assign(older, { startedAt: 11, endedAt: 39 });
+			commit("docs/a.md", "1");
+			expect(decide().build).toBe(true);
+		},
+	);
+
+	it("builds documentation after a failed handover", () => {
+		run(commit("apps/api/src/a.ts", "2"), "failure", { released: true });
+		commit("docs/a.md", "1");
+		expect(decide().build).toBe(true);
+	});
+
+	it("finds a repeated run behind more than 100 newer ones", () => {
+		const first = runs[0]!;
+		for (let index = 0; index < 100; index++) {
+			run(first.commit, "success", { released: false });
+		}
+		run(commit("apps/api/src/a.ts", "2"), "success");
+		Object.assign(first, { conclusion: null, startedAt: 1100, endedAt: 1101 });
 		commit("docs/a.md", "1");
 		expect(decide().build).toBe(true);
 	});
@@ -388,6 +608,10 @@ describe("the workflows", () => {
 		// On the workflow, the queue would also hold runs that skip.
 		expect(release.slice(0, jobs)).not.toContain("concurrency");
 		expect(release.match(/concurrency:/g)).toHaveLength(1);
+		// A running build is never cancelled.
+		expect(release.match(/cancel-in-progress:.*/g)).toEqual([
+			"cancel-in-progress: false",
+		]);
 		expect(release).toContain(
 			"group: ${{ needs.decide.outputs.build == 'false' && format('images-skipped-{0}', github.run_id) || format('images-{0}', github.ref) }}",
 		);
