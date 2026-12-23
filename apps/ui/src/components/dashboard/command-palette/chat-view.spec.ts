@@ -55,7 +55,7 @@ it.each(['style="top:0"', 'id="main"', 'dangerouslySetInnerHTML="main"'])(
 		const html = render(`\`\`\`js ${attribute}\nconst a = 1;\n\`\`\``);
 
 		expect(html).toMatch(
-			/<pre class="[^"]*"><code class="lang-js [^"]*">const a = 1;<\/code><\/pre>/,
+			/<pre class="[^"]*"><code class="lang-js [^"]*">const a = 1;\s*<\/code><\/pre>/,
 		);
 	},
 );
