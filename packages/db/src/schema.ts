@@ -84,6 +84,11 @@ export const secretEncryptionContexts = {
 	analyticsPersonEmail: "product_analytics_person.email",
 	analyticsPersonOrganization: "product_analytics_person.organization_id",
 	repositoryBrokerToken: "repository_broker_lease.token",
+	customerConsentAccountEmail:
+		"repository_broker_customer_consent.account_email",
+	customerConsentCodeVerifier:
+		"repository_broker_customer_consent.code_verifier",
+	customerConsentGithubToken: "repository_broker_customer_consent.github_token",
 	accountAccessToken: "account.access_token",
 	accountRefreshToken: "account.refresh_token",
 	accountIdToken: "account.id_token",
@@ -2987,6 +2992,17 @@ export const serviceRepositoryBroker = snakeCase.table(
 		updatedAt: timestamp().notNull().defaultNow(),
 	},
 );
+/** What GitHub confirmed when a customer connected a repository. */
+export interface RepositoryBrokerCustomerGithub {
+	appId: string;
+	installationId: number;
+	userId: number;
+	login: string;
+	repositoryId: number;
+	fullName: string;
+	defaultBranch: string;
+	private: boolean;
+}
 export const repositoryBrokerGrant = snakeCase.table(
 	"repository_broker_grant",
 	{
@@ -2995,9 +3011,11 @@ export const repositoryBrokerGrant = snakeCase.table(
 			.notNull()
 			.references(() => serviceRepositoryBroker.id, { onDelete: "cascade" }),
 		brokerVersion: integer().notNull(),
-		ownerUserId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// Exactly one principal: a Ploy user, or a customer of the service project.
+		ownerUserId: cText().references(() => user.id, { onDelete: "cascade" }),
+		customerIssuer: text(),
+		customerSubject: text(),
+		customerGithub: jsonb().$type<RepositoryBrokerCustomerGithub>(),
 		clientId: text().notNull(),
 		tenantId: text().notNull(),
 		repositoryId: cText().references(() => repository.id, {
@@ -3022,6 +3040,58 @@ export const repositoryBrokerGrant = snakeCase.table(
 		uniqueIndex("repository_broker_grant_active_repo_idx")
 			.on(t.brokerId, t.ownerUserId, t.tenantId, t.providerRepositoryId)
 			.where(sql`${t.status} = 'active'`),
+		uniqueIndex("repository_broker_grant_active_customer_repo_idx")
+			.on(
+				t.brokerId,
+				t.customerIssuer,
+				t.customerSubject,
+				t.tenantId,
+				t.providerRepositoryId,
+			)
+			.where(sql`${t.status} = 'active' AND ${t.customerSubject} IS NOT NULL`),
+		check(
+			"repository_broker_grant_principal",
+			sql`(${t.ownerUserId} IS NOT NULL AND ${t.customerIssuer} IS NULL AND ${t.customerSubject} IS NULL AND ${t.customerGithub} IS NULL) OR (${t.ownerUserId} IS NULL AND ${t.customerIssuer} IS NOT NULL AND ${t.customerSubject} IS NOT NULL AND ${t.customerGithub} IS NOT NULL)`,
+		),
+	],
+);
+// A customer's connection in progress. The grant is only written once GitHub has
+// confirmed the customer's access; secrets are erased when the consent expires.
+export const repositoryBrokerCustomerConsent = snakeCase.table(
+	"repository_broker_customer_consent",
+	{
+		id: cText().primaryKey(),
+		brokerId: cText()
+			.notNull()
+			.references(() => serviceRepositoryBroker.id, { onDelete: "cascade" }),
+		brokerVersion: integer().notNull(),
+		appId: text().notNull(),
+		tenantId: text().notNull(),
+		customerIssuer: text().notNull(),
+		customerSubject: text().notNull(),
+		accountEmail: encryptedText(
+			secretEncryptionContexts.customerConsentAccountEmail,
+		),
+		accountAttempts: integer().notNull().default(0),
+		permissions: text().array().notNull(),
+		// Null once a browser has claimed the one-use link.
+		ticketHash: text(),
+		browserHash: text(),
+		stateHash: text(),
+		codeVerifier: encryptedText(
+			secretEncryptionContexts.customerConsentCodeVerifier,
+		),
+		githubToken: encryptedText(
+			secretEncryptionContexts.customerConsentGithubToken,
+		),
+		githubUserId: bigint({ mode: "number" }),
+		githubLogin: text(),
+		grantExpiresAt: timestamp().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		index("repository_broker_customer_consent_expires_idx").on(t.expiresAt),
 	],
 );
 export const repositoryBrokerLease = snakeCase.table(

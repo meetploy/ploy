@@ -20,6 +20,15 @@ import {
 } from "@meetploy/source";
 
 import {
+	customerGrantApp,
+	customerOwner,
+	endCustomerGrant,
+	isCustomerGrant,
+	isCustomerIssuer,
+	recheckCustomerAccess,
+} from "./repository-broker-customer-access.js";
+import { customerApp } from "./repository-broker-customer-app.js";
+import {
 	db,
 	withRepositoryBrokerConnection,
 } from "./repository-broker-fence.js";
@@ -164,7 +173,24 @@ export async function eligibleRepositories(ownerUserId: string) {
 	);
 }
 export async function selectedRepository(g: Grant) {
-	if (!g.repositorySnapshot || !g.repositoryId) {
+	if (isCustomerGrant(g)) {
+		// GitHub confirmed these facts at consent and confirms them again for every
+		// credential (recheckCustomerAccess); customers have no Ploy repository rows.
+		const c = g.customerGithub;
+		return {
+			repo: {
+				id: `customer:${g.id}`,
+				githubId: c.repositoryId,
+				githubInstallationId: String(c.installationId),
+				fullName: c.fullName,
+				defaultBranch: c.defaultBranch,
+				private: c.private,
+			},
+			installation: { githubInstallationId: c.installationId },
+			url: canonicalGitHubUrl(c.fullName),
+		};
+	}
+	if (!g.repositorySnapshot || !g.repositoryId || !g.ownerUserId) {
 		deny();
 	}
 	const repo = (await eligibleRepositories(g.ownerUserId)).find(
@@ -327,7 +353,35 @@ export async function approveRepositoryConsent(
 	}
 	return await repositorySelection(b, updated);
 }
+/** Ledger owner for a request, from the identity namespace it names. */
+async function leaseOwner(
+	b: Broker,
+	identity: { issuer: string; subject: string },
+): Promise<string> {
+	if (identity.issuer === b.issuer) {
+		return identity.subject;
+	}
+	if (!(await isCustomerIssuer(b, identity.issuer))) {
+		deny();
+	}
+	return customerOwner(identity);
+}
+/** Extra mint argument for a customer grant: always the project's own App, never Ploy's. */
+export function grantCredentialApp(b: Broker, g: Grant) {
+	if (!isCustomerGrant(g)) {
+		return undefined;
+	}
+	const app = customerGrantApp(b, g);
+	if (!app) {
+		deny("Customer repository access is not configured");
+	}
+	return { appId: app.appId, privateKey: app.privateKey };
+}
 export async function repositorySelection(b: Broker, g: Grant) {
+	const identity = isCustomerGrant(g)
+		? { issuer: g.customerIssuer, subject: g.customerSubject }
+		: { issuer: b.issuer, subject: g.ownerUserId! };
+	grantCredentialApp(b, g);
 	const { repo, url } = await selectedRepository(g);
 	const repositoryId = `github_${repo.githubId}`;
 	if (g.providerRepositoryId !== repositoryId) {
@@ -349,7 +403,7 @@ export async function repositorySelection(b: Broker, g: Grant) {
 			url,
 			authorizationId: g.id,
 			version: g.version,
-			identity: { issuer: b.issuer, subject: g.ownerUserId },
+			identity,
 		},
 	};
 }
@@ -385,13 +439,19 @@ export async function listRepositoryGrants(
 	tenantId: string,
 	identity: { issuer: string; subject: string },
 ) {
-	if (identity.issuer !== b.issuer) {
+	const customer = identity.issuer !== b.issuer;
+	if (customer && customerApp(b.projectId)?.issuer !== identity.issuer) {
 		deny();
 	}
 	const grants = await db.query.repositoryBrokerGrant.findMany({
 		where: {
 			brokerId: b.id,
-			ownerUserId: identity.subject,
+			...(customer
+				? {
+						customerIssuer: identity.issuer,
+						customerSubject: identity.subject,
+					}
+				: { ownerUserId: identity.subject }),
 			tenantId,
 			status: "active",
 			expiresAt: { gt: new Date() },
@@ -401,6 +461,10 @@ export async function listRepositoryGrants(
 	});
 	const result = [];
 	for (const g of grants) {
+		// Connected with an App the project no longer uses.
+		if (isCustomerGrant(g) && !customerGrantApp(b, g)) {
+			continue;
+		}
 		result.push(await repositorySelection(b, g));
 	}
 	return result;
@@ -417,6 +481,7 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 		deny();
 	}
 	const { repo, installation } = await selectedRepository(g);
+	const app = grantCredentialApp(b, g);
 	// Installation tokens are not branch-scoped, so the trusted service enforces its
 	// branch policy. Refuse to mint for a command that declares the default branch.
 	if (input.command && input.command.branch === repo.defaultBranch) {
@@ -426,7 +491,7 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 	const context = {
 		brokerId: b.id,
 		tenantId: input.tenantId,
-		ownerUserId: input.identity.subject,
+		ownerUserId: await leaseOwner(b, input.identity),
 		grantId: g.id,
 		taskId: input.taskId,
 		scopeHash,
@@ -522,6 +587,7 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 			repo.githubId!,
 			input.operation,
 			pending.credentialExpiresAt!.getTime() - 3780000,
+			...(app ? [app] : []),
 		);
 	} catch (error) {
 		if (
@@ -537,6 +603,10 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 					credentialExpiresAt: null,
 				})
 				.where(sql`${repositoryBrokerLease.id} = ${pending.id}`);
+			// The App was uninstalled: the installation is gone for good.
+			if (isCustomerGrant(g) && "status" in error && error.status === 404) {
+				await endCustomerGrant(g);
+			}
 			throw new HTTPException(503, {
 				message:
 					"Selected-repository credential admission unavailable; no credential was issued",
@@ -578,6 +648,9 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 			deny("Operation cancelled during credential issuance");
 		}
 		const current = await findBroker(b.id);
+		if (isCustomerGrant(g)) {
+			await recheckCustomerAccess(g, credential.token, input.command);
+		}
 		await authorizeRepository(current, input);
 		const task = await db.query.repositoryBrokerLease.findFirst({
 			where: { taskBindingKey: key },
@@ -586,7 +659,7 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 			deny("Admission lease expired or task cancelled");
 		}
 		return echo(issued);
-	} catch {
+	} catch (error) {
 		const revoked = await revokeSelectedRepositoryCredential(
 			credential.token,
 		).catch(() => false);
@@ -602,6 +675,13 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 			})
 			.where(sql`${repositoryBrokerLease.id} = ${pending.id}`)
 			.catch(() => undefined);
+		if (
+			isCustomerGrant(g) &&
+			error instanceof HTTPException &&
+			error.status === 403
+		) {
+			throw error;
+		}
 		throw new HTTPException(503, {
 			message:
 				"Credential admission interrupted; resolve cleanup before continuing",
@@ -882,9 +962,7 @@ export async function revokeRepositoryCommand(
 		commandId?: string;
 	},
 ) {
-	if (input.identity.issuer !== b.issuer) {
-		deny();
-	}
+	const ownerUserId = await leaseOwner(b, input.identity);
 	if (!input.commandId) {
 		const key = taskBindingKey(b.id, input.taskId);
 		await db
@@ -892,7 +970,7 @@ export async function revokeRepositoryCommand(
 			.values({
 				brokerId: b.id,
 				tenantId: input.tenantId,
-				ownerUserId: input.identity.subject,
+				ownerUserId,
 				grantId: "cancelled",
 				taskId: input.taskId,
 				taskBindingKey: key,
@@ -909,7 +987,7 @@ export async function revokeRepositoryCommand(
 		if (
 			!binding ||
 			binding.tenantId !== input.tenantId ||
-			binding.ownerUserId !== input.identity.subject
+			binding.ownerUserId !== ownerUserId
 		) {
 			deny();
 		}
@@ -927,7 +1005,7 @@ export async function revokeRepositoryCommand(
 			.values({
 				brokerId: b.id,
 				tenantId: input.tenantId,
-				ownerUserId: input.identity.subject,
+				ownerUserId,
 				grantId: "cancelled",
 				taskId: input.taskId,
 				operationKey,
@@ -947,7 +1025,7 @@ export async function revokeRepositoryCommand(
 		if (
 			!operation ||
 			operation.tenantId !== input.tenantId ||
-			operation.ownerUserId !== input.identity.subject
+			operation.ownerUserId !== ownerUserId
 		) {
 			deny();
 		}
@@ -956,7 +1034,7 @@ export async function revokeRepositoryCommand(
 		where: {
 			brokerId: b.id,
 			tenantId: input.tenantId,
-			ownerUserId: input.identity.subject,
+			ownerUserId,
 			taskId: input.taskId,
 			operation: { ne: "bind" },
 			...(input.commandId ? { commandId: input.commandId } : {}),
@@ -985,9 +1063,7 @@ export async function repositoryCommandStatus(
 		commandId: string;
 	},
 ) {
-	if (input.identity.issuer !== b.issuer) {
-		deny();
-	}
+	const ownerUserId = await leaseOwner(b, input.identity);
 	const operationKey = hashBrokerSecret(
 		JSON.stringify([b.id, input.taskId, input.commandId]),
 	);
@@ -996,7 +1072,7 @@ export async function repositoryCommandStatus(
 			operationKey,
 			brokerId: b.id,
 			tenantId: input.tenantId,
-			ownerUserId: input.identity.subject,
+			ownerUserId,
 		},
 	});
 	if (!lease) {
@@ -1099,6 +1175,7 @@ async function assertPublicationDispatchCurrent(
 		where: { id: lease.grantId, brokerId: b.id },
 	});
 	const scopeHash = taskScopeHash(input);
+	const ownerUserId = await leaseOwner(b, input.identity);
 	if (
 		!binding ||
 		binding.status !== "bound" ||
@@ -1106,7 +1183,7 @@ async function assertPublicationDispatchCurrent(
 		binding.scopeHash !== scopeHash ||
 		binding.grantId !== g.id ||
 		binding.tenantId !== input.tenantId ||
-		binding.ownerUserId !== input.identity.subject ||
+		binding.ownerUserId !== ownerUserId ||
 		!operation ||
 		operation.status !== "issued" ||
 		operation.revokedAt ||
@@ -1115,7 +1192,7 @@ async function assertPublicationDispatchCurrent(
 		operation.grantId !== g.id ||
 		operation.taskId !== input.taskId ||
 		operation.tenantId !== input.tenantId ||
-		operation.ownerUserId !== input.identity.subject ||
+		operation.ownerUserId !== ownerUserId ||
 		operation.operation !== "pr" ||
 		operation.commandHash !== commandHash(input) ||
 		operation.commandId !== input.command?.commandId ||
@@ -1206,6 +1283,7 @@ async function dispatchBrokerPullRequest(
 						body: command.body || "",
 						head: command.branch,
 						base: command.base,
+						...(command.draft === undefined ? {} : { draft: command.draft }),
 					}),
 					redirect: "error",
 					signal: AbortSignal.any([fenceSignal, AbortSignal.timeout(15000)]),

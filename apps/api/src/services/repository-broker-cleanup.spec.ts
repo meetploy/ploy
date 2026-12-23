@@ -6,6 +6,9 @@ const f = vi.hoisted(() => ({ cleanup: vi.fn(), warn: vi.fn() }));
 vi.mock("./repository-broker.js", () => ({
 	cleanupRepositoryLeases: f.cleanup,
 }));
+vi.mock("./repository-broker-customer.js", () => ({
+	cleanupCustomerConsents: vi.fn(async () => undefined),
+}));
 vi.mock("@meetploy/logger", () => ({ logger: { warn: f.warn } }));
 describe("durable repository credential cleanup driver", () => {
 	beforeEach(() => {

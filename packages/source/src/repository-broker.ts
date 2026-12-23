@@ -1,11 +1,14 @@
 import { getGitHubAppInstallationCredential } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
+import type { GitHubAppCredentials } from "@meetploy/db";
+
 export async function issueSelectedRepositoryCredential(
 	installationId: number,
 	repositoryId: number,
 	operation: "read" | "push" | "pr" | "refs",
 	mintDeadline?: number,
+	app?: GitHubAppCredentials,
 ) {
 	// "refs" lists branch heads and open pull requests: read-only. GitHub needs
 	// contents:read for the branch list; nothing here writes.
@@ -20,15 +23,23 @@ export async function issueSelectedRepositoryCredential(
 					};
 	const deadline: [] | [number] =
 		mintDeadline === undefined ? [] : [mintDeadline];
+	const scope = { repositoryIds: [repositoryId] as [number], permissions };
 	let credential: Awaited<
 		ReturnType<typeof getGitHubAppInstallationCredential>
 	>;
 	try {
-		credential = await getGitHubAppInstallationCredential(
-			installationId,
-			{ repositoryIds: [repositoryId], permissions },
-			...deadline,
-		);
+		credential = app
+			? await getGitHubAppInstallationCredential(
+					installationId,
+					scope,
+					mintDeadline,
+					app,
+				)
+			: await getGitHubAppInstallationCredential(
+					installationId,
+					scope,
+					...deadline,
+				);
 	} catch (error) {
 		if (
 			error instanceof Error &&
@@ -36,6 +47,9 @@ export async function issueSelectedRepositoryCredential(
 		) {
 			throw new RepositoryCredentialNotIssued(
 				"Selected-repository signing admission unavailable; no credential issued",
+				"status" in error && typeof error.status === "number"
+					? error.status
+					: undefined,
 			);
 		}
 		throw error;
@@ -46,7 +60,10 @@ export async function issueSelectedRepositoryCredential(
 		);
 	}
 	const expiresAt = Date.parse(credential.expiresAt);
+	const scoped =
+		!app || isExactScope(credential.scope, repositoryId, permissions);
 	if (
+		!scoped ||
 		!Number.isFinite(expiresAt) ||
 		expiresAt <= Date.now() ||
 		expiresAt > Date.now() + 3_900_000
@@ -57,13 +74,45 @@ export async function issueSelectedRepositoryCredential(
 		).catch(() => false);
 		if (!revoked) {
 			logger.error(
-				"Could not revoke a GitHub credential refused for its expiry",
+				scoped
+					? "Could not revoke a GitHub credential refused for its expiry"
+					: "Could not revoke a GitHub credential refused for its scope",
 				{ installationId, repositoryId, operation },
 			);
 		}
-		throw new Error("Invalid GitHub credential expiry");
+		if (!scoped && revoked) {
+			throw new RepositoryCredentialNotIssued(
+				"GitHub credential was broader than requested and is revoked",
+			);
+		}
+		throw new Error("Invalid GitHub credential expiry or scope");
 	}
 	return { token: credential.token, credentialExpiresAt: expiresAt };
+}
+/** Refuses a token GitHub reports as covering more than the one repository or permission set. */
+function isExactScope(
+	scope: object | undefined,
+	repositoryId: number,
+	requested: Record<string, "read" | "write">,
+): boolean {
+	const { permissions, repositories, repository_selection } = (scope ?? {}) as {
+		permissions?: Record<string, unknown>;
+		repositories?: { id?: unknown }[];
+		repository_selection?: unknown;
+	};
+	return (
+		!!permissions &&
+		Object.entries(permissions).every(
+			([name, level]) =>
+				requested[name] === level ||
+				(requested[name] === "write" && level === "read"),
+		) &&
+		(repositories === undefined
+			? repository_selection === "selected"
+			: Array.isArray(repositories) &&
+				repositories.length === 1 &&
+				repositories[0].id === repositoryId)
+	);
 }
 export async function revokeSelectedRepositoryCredential(
 	token: string,
@@ -82,4 +131,10 @@ export async function revokeSelectedRepositoryCredential(
 }
 export class RepositoryCredentialNotIssued extends Error {
 	public override name = "RepositoryCredentialNotIssued";
+	public constructor(
+		message: string,
+		public readonly status?: number,
+	) {
+		super(message);
+	}
 }

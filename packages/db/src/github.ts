@@ -376,6 +376,17 @@ export async function getGitHubAppInstallationTokenForInstallation(
 
 	return token;
 }
+/** A GitHub App other than the platform's own, configured for one project. */
+export interface GitHubAppCredentials {
+	appId: string;
+	privateKey: string;
+}
+export interface GitHubAppInstallationCredential {
+	token: string;
+	expiresAt: string;
+	/** GitHub's raw answer, returned for a project's own App so its scope can be checked. */
+	scope?: object;
+}
 export async function getGitHubAppInstallationCredential(
 	githubInstallationId: number,
 	scope: {
@@ -383,9 +394,10 @@ export async function getGitHubAppInstallationCredential(
 		permissions: Record<string, "read" | "write">;
 	},
 	mintDeadline?: number,
-): Promise<{ token: string; expiresAt: string } | null> {
-	const appId = process.env.GITHUB_APP_ID;
-	const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
+	app?: GitHubAppCredentials,
+): Promise<GitHubAppInstallationCredential | null> {
+	const appId = app?.appId ?? process.env.GITHUB_APP_ID;
+	const privateKey = app?.privateKey ?? process.env.GITHUB_APP_PRIVATE_KEY;
 	if (!appId || !privateKey) {
 		return null;
 	}
@@ -410,9 +422,9 @@ export async function getGitHubAppInstallationCredential(
 				mintDeadline ?? Date.now() + 120000,
 			),
 	});
-	let app: { token: string };
+	let appToken: { token: string };
 	try {
-		app = await auth({ type: "app" });
+		appToken = await auth({ type: "app" });
 	} catch {
 		throw new GitHubInstallationCredentialNotIssued(
 			"GitHub mint admission expired or signing unavailable",
@@ -423,7 +435,7 @@ export async function getGitHubAppInstallationCredential(
 		{
 			method: "POST",
 			headers: {
-				Authorization: `Bearer ${app.token}`,
+				Authorization: `Bearer ${appToken.token}`,
 				Accept: "application/vnd.github+json",
 				"X-GitHub-Api-Version": "2022-11-28",
 				"Content-Type": "application/json",
@@ -437,6 +449,14 @@ export async function getGitHubAppInstallationCredential(
 		},
 	);
 	if (!response.ok) {
+		// GitHub answered: an uninstalled, suspended or narrowed installation of a
+		// project's own App issued nothing, so there is no token to clean up.
+		if (app && [401, 403, 404, 422].includes(response.status)) {
+			throw new GitHubInstallationCredentialNotIssued(
+				"GitHub refused the installation credential",
+				response.status,
+			);
+		}
 		throw new Error("GitHub installation credential request failed");
 	}
 	const result: unknown = await response.json();
@@ -450,7 +470,11 @@ export async function getGitHubAppInstallationCredential(
 	) {
 		throw new Error("Invalid GitHub installation credential response");
 	}
-	return { token: result.token, expiresAt: result.expires_at };
+	return {
+		token: result.token,
+		expiresAt: result.expires_at,
+		...(app ? { scope: result } : {}),
+	};
 }
 
 export function createBoundedGitHubAppJwt(
@@ -490,4 +514,10 @@ export function createBoundedGitHubAppJwt(
 }
 export class GitHubInstallationCredentialNotIssued extends Error {
 	public override name = "GitHubInstallationCredentialNotIssued";
+	public constructor(
+		message: string,
+		public readonly status?: number,
+	) {
+		super(message);
+	}
 }

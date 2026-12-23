@@ -69,6 +69,7 @@ export const publishCommand = z
 		base: gitBranch.optional(),
 		title: z.string().trim().min(1).max(256).optional(),
 		body: z.string().max(65536).optional(),
+		draft: z.boolean().optional(),
 	})
 	.strict()
 	.superRefine((v, c) => {
@@ -77,6 +78,9 @@ export const publishCommand = z
 				code: "custom",
 				message: "PR requires distinct base and branch and a title",
 			});
+		}
+		if (v.operation !== "pr" && v.draft !== undefined) {
+			c.addIssue({ code: "custom", message: "Only a PR can be a draft" });
 		}
 	});
 export const bindingInput = z
@@ -151,7 +155,10 @@ export interface OwnerGrant {
 	id: string;
 	brokerId: string;
 	brokerVersion: number;
-	ownerUserId: string;
+	ownerUserId: string | null;
+	/** Set instead of ownerUserId for a customer of the service project. */
+	customerIssuer?: string | null;
+	customerSubject?: string | null;
 	clientId: string;
 	tenantId: string;
 	repositoryId: string | null;
@@ -184,6 +191,9 @@ export function assertRepositoryGrant(
 	i: z.infer<typeof bindingInput>,
 	now = Date.now(),
 ): void {
+	const owner = g.customerSubject
+		? { issuer: g.customerIssuer, subject: g.customerSubject }
+		: { issuer: b.issuer, subject: g.ownerUserId };
 	if (
 		!b.enabled ||
 		g.brokerId !== b.id ||
@@ -191,8 +201,8 @@ export function assertRepositoryGrant(
 		g.clientId !== b.nativeClientId ||
 		g.status !== "active" ||
 		g.expiresAt.getTime() <= now ||
-		g.ownerUserId !== i.identity.subject ||
-		i.identity.issuer !== b.issuer ||
+		owner.subject !== i.identity.subject ||
+		owner.issuer !== i.identity.issuer ||
 		g.tenantId !== i.tenantId ||
 		g.repositoryId !== i.repositoryId ||
 		g.id !== i.authorizationId ||

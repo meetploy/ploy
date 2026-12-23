@@ -1,0 +1,1037 @@
+import {
+	createHash,
+	createHmac,
+	generateKeyPairSync,
+	randomBytes,
+	randomInt,
+	randomUUID,
+} from "node:crypto";
+
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
+
+import { cleanupCustomerConsents } from "@/services/repository-broker-customer.js";
+import {
+	cleanupRepositoryLeases,
+	configureBroker,
+} from "@/services/repository-broker.js";
+
+import { db, OrganizationRole, sql, tables } from "@meetploy/db";
+
+import { createRepositoryBrokerRoutes } from "./repository-broker.js";
+
+const suffix = randomUUID();
+const ORIGIN = "http://localhost:4002";
+const ISSUER = "https://accounts.customer.example";
+const orgId = `customer-org-${suffix}`;
+const projectId = `customer-project-${suffix}`;
+const otherProjectId = `other-project-${suffix}`;
+const adminId = `customer-admin-${suffix}`;
+const serviceSecret = randomBytes(32).toString("base64url");
+const clientSecret = randomBytes(20).toString("hex");
+const webhookSecret = randomBytes(20).toString("hex");
+const base = randomInt(1_000_000_000, 1_500_000_000);
+const APP_ID = String(base);
+const PLATFORM_APP_ID = String(base + 1);
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+
+const appConfig = {
+	projectId,
+	name: "Fixture Cloud",
+	issuer: ISSUER,
+	appId: APP_ID,
+	slug: "fixture-cloud",
+	clientId: "Iv23fixtureclient",
+	privateKeyEnv: "REPOSITORY_BROKER_APP_FIXTURE_PRIVATE_KEY",
+	clientSecretEnv: "REPOSITORY_BROKER_APP_FIXTURE_CLIENT_SECRET",
+	webhookSecretEnv: "REPOSITORY_BROKER_APP_FIXTURE_WEBHOOK_SECRET",
+};
+const alice = {
+	subject: randomUUID(),
+	tenantId: `tenant-a-${suffix}`,
+	email: "alice@example.test",
+	github: base + 10,
+};
+const mallory = {
+	subject: randomUUID(),
+	tenantId: `tenant-m-${suffix}`,
+	email: "mallory@example.test",
+	github: base + 11,
+};
+type Customer = typeof alice;
+
+interface FakeRepository {
+	id: number;
+	installation: number;
+	fullName: string;
+	access: Record<number, "read" | "write">;
+}
+/** GitHub as the broker sees it: only what is listed here is true. */
+function fakeGitHub() {
+	const aliceInstallation = base + 100;
+	const malloryInstallation = base + 101;
+	const state = {
+		installations: new Map([
+			[aliceInstallation, { appId: Number(APP_ID), suspended: false }],
+			[malloryInstallation, { appId: Number(APP_ID), suspended: false }],
+		]),
+		repositories: [
+			{
+				id: base + 200,
+				installation: aliceInstallation,
+				fullName: "alice/private",
+				access: { [alice.github]: "write" },
+			},
+			{
+				id: base + 201,
+				installation: aliceInstallation,
+				fullName: "alice/read-only",
+				access: { [alice.github]: "read" },
+			},
+			{
+				// Alice's organization installed the App on it, Alice cannot see it.
+				id: base + 202,
+				installation: aliceInstallation,
+				fullName: "alice/secret",
+				access: { [mallory.github]: "write" },
+			},
+			{
+				id: base + 203,
+				installation: malloryInstallation,
+				fullName: "mallory/private",
+				access: { [mallory.github]: "write" },
+			},
+		] as FakeRepository[],
+		codes: new Map<string, { user: number; challenge: string }>(),
+		userTokens: new Map<string, number>(),
+		tokens: new Map<
+			string,
+			{ repository: number; permissions: Record<string, string> }
+		>(),
+		minted: [] as {
+			installation: number;
+			issuer: string;
+			body: { repository_ids: number[]; permissions: Record<string, string> };
+		}[],
+		revoked: [] as string[],
+		/** Lets a test make GitHub answer with a broader token than requested. */
+		widen: (scope: Record<string, unknown>) => scope,
+	};
+	const login = (id: number) =>
+		id === alice.github ? "alice-gh" : "mallory-gh";
+	const reply = (body: unknown, status = 200) =>
+		Response.json(body, { status });
+	const fetcher = async (input: string | URL | Request, init?: RequestInit) => {
+		const url = new URL(input instanceof Request ? input.url : String(input));
+		const token = (
+			new Headers(init?.headers).get("authorization") ?? ""
+		).replace("Bearer ", "");
+		const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+		if (url.href === "https://github.com/login/oauth/access_token") {
+			const code = state.codes.get(body.code);
+			state.codes.delete(body.code);
+			if (
+				!code ||
+				body.client_id !== appConfig.clientId ||
+				body.client_secret !== clientSecret ||
+				body.redirect_uri !== `${ORIGIN}/repository-broker/customer/callback` ||
+				createHash("sha256").update(body.code_verifier).digest("base64url") !==
+					code.challenge
+			) {
+				return reply({ error: "bad_verification_code" });
+			}
+			const access_token = `ghu_${randomUUID()}`;
+			state.userTokens.set(access_token, code.user);
+			return reply({ access_token, token_type: "bearer", expires_in: 28800 });
+		}
+		if (url.origin !== "https://api.github.com") {
+			throw new Error(`Unexpected request to ${url.origin}`);
+		}
+		const mint = /^\/app\/installations\/([0-9]+)\/access_tokens$/.exec(
+			url.pathname,
+		);
+		if (mint) {
+			const installation = Number(mint[1]);
+			const issuer = JSON.parse(
+				Buffer.from(token.split(".")[1], "base64url").toString(),
+			).iss;
+			state.minted.push({ installation, issuer, body });
+			const known = state.installations.get(installation);
+			if (!known || String(known.appId) !== issuer) {
+				return reply({}, 404);
+			}
+			if (known.suspended) {
+				return reply({}, 403);
+			}
+			const repository = state.repositories.find(
+				(r) =>
+					r.id === body.repository_ids[0] && r.installation === installation,
+			);
+			if (!repository) {
+				return reply({}, 422);
+			}
+			const minted = `ghs_${randomUUID()}`;
+			state.tokens.set(minted, {
+				repository: repository.id,
+				permissions: body.permissions,
+			});
+			return reply(
+				state.widen({
+					token: minted,
+					expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+					permissions: body.permissions,
+					repository_selection: "selected",
+					repositories: [{ id: repository.id }],
+				}),
+				201,
+			);
+		}
+		if (url.pathname === "/installation/token" && init?.method === "DELETE") {
+			state.revoked.push(token);
+			return new Response(null, {
+				status: state.tokens.delete(token) ? 204 : 401,
+			});
+		}
+		const user = state.userTokens.get(token);
+		if (user !== undefined) {
+			if (url.pathname === "/user") {
+				return reply({ id: user, login: login(user) });
+			}
+			const visible = state.repositories.filter((r) => r.access[user]);
+			if (url.pathname === "/user/installations") {
+				return reply({
+					installations: [...state.installations]
+						.filter(([id]) => visible.some((r) => r.installation === id))
+						.map(([id, i]) => ({
+							id,
+							app_id: i.appId,
+							suspended_at: i.suspended ? new Date().toISOString() : null,
+						})),
+				});
+			}
+			const listed = /^\/user\/installations\/([0-9]+)\/repositories$/.exec(
+				url.pathname,
+			);
+			const repositories = visible.filter(
+				(r) => r.installation === Number(listed?.[1]),
+			);
+			return listed
+				? reply({
+						total_count: repositories.length,
+						repositories: repositories.map((r) => ({
+							id: r.id,
+							full_name: r.fullName,
+							private: true,
+							default_branch: "main",
+							permissions: { pull: true, push: r.access[user] === "write" },
+						})),
+					})
+				: reply({}, 404);
+		}
+		const scope = state.tokens.get(token);
+		const target = state.repositories.find((r) => r.id === scope?.repository);
+		if (!scope || !target) {
+			return reply({}, 401);
+		}
+		const path = `/repos/${target.fullName}`;
+		if (url.pathname === path) {
+			return reply({
+				id: target.id,
+				full_name: target.fullName,
+				default_branch: "main",
+			});
+		}
+		const member = new RegExp(
+			`^${path}/collaborators/([^/]+)/permission$`,
+		).exec(url.pathname);
+		if (member) {
+			const id = member[1] === "alice-gh" ? alice.github : mallory.github;
+			return reply({
+				permission: target.access[id] ?? "none",
+				user: { id },
+			});
+		}
+		if (url.pathname === `${path}/branches`) {
+			return reply([{ name: "main", commit: { sha: "a".repeat(40) } }]);
+		}
+		return reply({}, 404);
+	};
+	return { state, fetcher, aliceInstallation, malloryInstallation };
+}
+let github: ReturnType<typeof fakeGitHub> = fakeGitHub();
+let brokerId: string;
+let readOnly = false;
+const { publicRoutes } = createRepositoryBrokerRoutes({
+	nativeUserinfo: async () => null,
+	browserUser: async () => null,
+	registration: async () => ({
+		organizationId: orgId,
+		revision: 1,
+		deletedAt: null,
+	}),
+});
+
+async function service(
+	path: string,
+	body: unknown,
+	secret = serviceSecret,
+	method = "POST",
+) {
+	return await publicRoutes.request(`/${brokerId}${path}`, {
+		method,
+		headers: {
+			"Content-Type": "application/json",
+			Authorization: `Bearer ${secret}`,
+		},
+		body: method === "POST" ? JSON.stringify(body) : undefined,
+	});
+}
+const identity = (customer: Customer) => ({
+	issuer: ISSUER,
+	subject: customer.subject,
+});
+function consentRequest(customer: Customer) {
+	return {
+		tenantId: customer.tenantId,
+		identity: identity(customer),
+		account: { email: customer.email, emailVerified: true },
+		permissions: readOnly ? ["read"] : ["read", "publish"],
+		ttlSeconds: 3600,
+		consentTtlSeconds: 1800,
+	};
+}
+async function start(customer: Customer) {
+	const response = await service(
+		"/customer-consents",
+		consentRequest(customer),
+	);
+	expect(response.status).toBe(200);
+	const consent = (await response.json()) as {
+		consentId: string;
+		consentUrl: string;
+	};
+	return {
+		id: consent.consentId,
+		ticket: new URL(consent.consentUrl).searchParams.get("ticket")!,
+	};
+}
+/** A browser: keeps cookies, follows nothing on its own. */
+function browser() {
+	let cookie = "";
+	const request = async (path: string, form?: Record<string, string>) => {
+		const response = await publicRoutes.request(path, {
+			method: form ? "POST" : "GET",
+			headers: {
+				...(cookie ? { Cookie: cookie } : {}),
+				...(form
+					? {
+							Origin: ORIGIN,
+							"Content-Type": "application/x-www-form-urlencoded",
+						}
+					: {}),
+			},
+			body: form ? new URLSearchParams(form).toString() : undefined,
+		});
+		const set = response.headers.get("set-cookie");
+		if (set) {
+			cookie = set.split(";")[0];
+		}
+		return response;
+	};
+	return {
+		get: async (path: string) => await request(path),
+		post: async (path: string, form: Record<string, string>) =>
+			await request(path, form),
+		cookie: () => cookie,
+	};
+}
+type Browser = ReturnType<typeof browser>;
+/** The GitHub user approves on github.com; GitHub answers with a code for the callback. */
+function approveOnGitHub(location: string, user: number) {
+	const url = new URL(location);
+	expect(url.origin + url.pathname).toBe(
+		"https://github.com/login/oauth/authorize",
+	);
+	const code = randomUUID();
+	github.state.codes.set(code, {
+		user,
+		challenge: url.searchParams.get("code_challenge")!,
+	});
+	return `/customer/callback?${new URLSearchParams({ code, state: url.searchParams.get("state")! }).toString()}`;
+}
+async function claim(
+	b: Browser,
+	consent: { id: string; ticket: string },
+	email: string,
+) {
+	return await b.post(`/consent/${consent.id}`, {
+		ticket: consent.ticket,
+		email,
+	});
+}
+async function signedIn(customer: Customer, githubUser = customer.github) {
+	const consent = await start(customer);
+	const b = browser();
+	const claimed = await claim(b, consent, customer.email);
+	expect(claimed.status).toBe(303);
+	const callback = await b.get(
+		approveOnGitHub(claimed.headers.get("location")!, githubUser),
+	);
+	expect(callback.status).toBe(303);
+	expect(callback.headers.get("location")).toBe(
+		`/repository-broker/consent/${consent.id}`,
+	);
+	return { consent, b };
+}
+async function choose(b: Browser, id: string, repositoryId: number) {
+	return await b.post(`/consent/${id}`, {
+		repositoryId: String(repositoryId),
+		confirmation: "ALLOW",
+	});
+}
+async function status(customer: Customer, consentId: string) {
+	return await service("/customer-consents/status", {
+		tenantId: customer.tenantId,
+		identity: identity(customer),
+		consentId,
+	});
+}
+async function connected(customer = alice, repositoryId = base + 200) {
+	const { consent, b } = await signedIn(customer);
+	const response = await choose(b, consent.id, repositoryId);
+	expect(response.status).toBe(200);
+	const result = (await (await status(customer, consent.id)).json()) as {
+		status: string;
+		selection: { binding: Record<string, unknown> };
+	};
+	expect(result.status).toBe("active");
+	const { url: _url, ...binding } = result.selection.binding;
+	return binding;
+}
+function lease(
+	binding: Record<string, unknown>,
+	operation: "read" | "push" | "pr" = "read",
+	command: Record<string, unknown> = {},
+) {
+	return {
+		...binding,
+		taskId: randomUUID(),
+		revision: "a".repeat(40),
+		operation,
+		ttlSeconds: 60,
+		...(operation === "read"
+			? {}
+			: {
+					command: {
+						operation,
+						commandId: randomUUID(),
+						expectedRevision: "a".repeat(40),
+						expectedContentHash: "b".repeat(64),
+						confirm: true,
+						branch: "phantom/task-1",
+						...(operation === "pr" ? { base: "main", title: "Fixture" } : {}),
+						...command,
+					},
+				}),
+	};
+}
+async function webhook(
+	event: string,
+	payload: unknown,
+	secret = webhookSecret,
+) {
+	const body = JSON.stringify(payload);
+	return await publicRoutes.request(`/customer/webhook/${projectId}`, {
+		method: "POST",
+		headers: {
+			"X-GitHub-Event": event,
+			"X-Hub-Signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+		},
+		body,
+	});
+}
+
+beforeAll(async () => {
+	await db.insert(tables.user).values({
+		id: adminId,
+		name: adminId,
+		email: `${adminId}@example.test`,
+		emailVerified: true,
+	});
+	await db
+		.insert(tables.organization)
+		.values({ id: orgId, name: "Customer fixture" });
+	await db.insert(tables.userOrganization).values({
+		userId: adminId,
+		organizationId: orgId,
+		role: OrganizationRole.OWNER,
+	});
+	await db.insert(tables.project).values({
+		id: projectId,
+		organizationId: orgId,
+		name: "Customer service fixture",
+		deploymentUrl: `https://${suffix}.example.test`,
+	});
+});
+beforeEach(async () => {
+	vi.stubEnv("API_URL", ORIGIN);
+	vi.stubEnv("REPOSITORY_BROKER_ENABLED", "true");
+	vi.stubEnv("GITHUB_APP_ID", PLATFORM_APP_ID);
+	vi.stubEnv("GITHUB_APP_NAME", "platform-app");
+	vi.stubEnv("GITHUB_APP_PRIVATE_KEY", pem);
+	vi.stubEnv("REPOSITORY_BROKER_CUSTOMER_APPS", JSON.stringify([appConfig]));
+	vi.stubEnv(appConfig.privateKeyEnv, pem);
+	vi.stubEnv(appConfig.clientSecretEnv, clientSecret);
+	vi.stubEnv(appConfig.webhookSecretEnv, webhookSecret);
+	readOnly = false;
+	// Also revokes what the previous test left open, against its own GitHub.
+
+	vi.stubGlobal("fetch", vi.fn(github.fetcher));
+	brokerId = (
+		await configureBroker(adminId, orgId, projectId, {
+			nativeClientId: `org_${orgId}_fixture`,
+			nativeClientRevision: 1,
+			serviceSecret,
+			enabled: true,
+			publishEnabled: true,
+		})
+	).id;
+	github = fakeGitHub();
+	vi.stubGlobal("fetch", vi.fn(github.fetcher));
+});
+afterEach(() => {
+	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
+});
+afterAll(async () => {
+	if (brokerId) {
+		await db
+			.delete(tables.repositoryBrokerLease)
+			.where(sql`${tables.repositoryBrokerLease.brokerId} = ${brokerId}`);
+	}
+	await db
+		.delete(tables.organization)
+		.where(sql`${tables.organization.id} = ${orgId}`);
+	await db.delete(tables.user).where(sql`${tables.user.id} = ${adminId}`);
+});
+
+describe("customer connects a repository with GitHub", () => {
+	it("binds project, customer, installation and repository without a Ploy account", async () => {
+		const { consent, b } = await signedIn(alice);
+		expect(await (await status(alice, consent.id)).json()).toEqual({
+			status: "pending",
+		});
+		const page = await (await b.get(`/consent/${consent.id}`)).text();
+		expect(page).toContain(alice.email);
+		expect(page).toContain("alice-gh");
+		expect(page).toContain("alice/private");
+		expect(page).toContain(
+			"https://github.com/apps/fixture-cloud/installations/new",
+		);
+		expect((await choose(b, consent.id, base + 200)).status).toBe(200);
+		expect(await (await status(alice, consent.id)).json()).toMatchObject({
+			status: "active",
+			selection: {
+				repository: {
+					id: `github_${base + 200}`,
+					label: "alice/private",
+					permissions: ["read", "publish"],
+					visibility: "private",
+				},
+				binding: { tenantId: alice.tenantId, identity: identity(alice) },
+			},
+		});
+		const grant = await db.query.repositoryBrokerGrant.findFirst({
+			where: { id: consent.id },
+		});
+		expect(grant).toMatchObject({
+			ownerUserId: null,
+			customerSubject: alice.subject,
+			customerGithub: {
+				installationId: github.aliceInstallation,
+				userId: alice.github,
+				repositoryId: base + 200,
+			},
+		});
+		// The GitHub user token and the address are gone with the consent.
+		expect(
+			await db.query.repositoryBrokerCustomerConsent.findFirst({
+				where: { id: consent.id },
+			}),
+		).toBeUndefined();
+	});
+	it("needs the service secret, a verified address and the configured issuer", async () => {
+		const request = consentRequest(alice);
+		expect(
+			(await service("/customer-consents", request, "x".repeat(43))).status,
+		).toBe(403);
+		expect(
+			(
+				await service("/customer-consents", {
+					...request,
+					account: { email: alice.email, emailVerified: false },
+				})
+			).status,
+		).toBe(400);
+		expect(
+			(
+				await service("/customer-consents", {
+					...request,
+					identity: { issuer: ORIGIN, subject: adminId },
+				})
+			).status,
+		).toBe(403);
+	});
+	it("refuses a cross-site form", async () => {
+		const consent = await start(alice);
+		const response = await publicRoutes.request(`/consent/${consent.id}`, {
+			method: "POST",
+			headers: {
+				Origin: "https://evil.example",
+				"Content-Type": "application/x-www-form-urlencoded",
+			},
+			body: new URLSearchParams({
+				ticket: consent.ticket,
+				email: alice.email,
+			}).toString(),
+		});
+		expect(response.status).toBe(403);
+	});
+});
+
+describe("consent link", () => {
+	it("stops a victim who opens another customer's link", async () => {
+		const consent = await start(mallory);
+		const victim = browser();
+		const page = await victim.get(
+			`/consent/${consent.id}?ticket=${consent.ticket}`,
+		);
+		expect(await page.text()).not.toContain(mallory.email);
+		const response = await claim(victim, consent, alice.email);
+		expect(response.status).toBe(403);
+		expect(await response.text()).toContain("different Fixture Cloud account");
+		expect(victim.cookie()).toBe("");
+		expect(github.state.userTokens.size).toBe(0);
+	});
+	it("dies after five wrong addresses", async () => {
+		const consent = await start(alice);
+		for (let i = 0; i < 5; i++) {
+			expect((await claim(browser(), consent, "guess@x.test")).status).toBe(
+				403,
+			);
+		}
+		expect((await claim(browser(), consent, alice.email)).status).toBe(403);
+	});
+	it("works once: neither a second browser nor a second approval can reuse it", async () => {
+		const consent = await start(alice);
+		const first = browser();
+		expect((await claim(first, consent, alice.email)).status).toBe(303);
+		const second = browser();
+		expect((await claim(second, consent, alice.email)).status).toBe(403);
+		expect(
+			(await second.get(`/consent/${consent.id}?ticket=${consent.ticket}`))
+				.status,
+		).toBe(403);
+
+		const { consent: used, b } = await signedIn(alice);
+		const results = await Promise.all(
+			Array.from(
+				{ length: 4 },
+				async () => await choose(b, used.id, base + 200),
+			),
+		);
+		expect(results.filter((r) => r.status === 200)).toHaveLength(1);
+	});
+	it("expires, and cleanup erases what the customer left behind", async () => {
+		const { consent, b } = await signedIn(alice);
+		await db
+			.update(tables.repositoryBrokerCustomerConsent)
+			.set({ expiresAt: new Date(Date.now() - 1000) })
+			.where(sql`${tables.repositoryBrokerCustomerConsent.id} = ${consent.id}`);
+		expect((await choose(b, consent.id, base + 200)).status).toBe(403);
+		await cleanupCustomerConsents();
+		expect(
+			await db.query.repositoryBrokerCustomerConsent.findFirst({
+				where: { id: consent.id },
+			}),
+		).toMatchObject({ githubToken: null, accountEmail: null });
+	});
+	it("tells only its own customer about it", async () => {
+		const consent = await start(alice);
+		expect((await status(mallory, consent.id)).status).toBe(404);
+		expect(
+			(await status({ ...mallory, tenantId: alice.tenantId }, consent.id))
+				.status,
+		).toBe(404);
+	});
+});
+
+describe("return from GitHub", () => {
+	it("refuses a callback in a browser that did not start it", async () => {
+		const consent = await start(mallory);
+		const attacker = browser();
+		const claimed = await claim(attacker, consent, mallory.email);
+		const callback = approveOnGitHub(
+			claimed.headers.get("location")!,
+			alice.github,
+		);
+		expect((await browser().get(callback)).status).toBe(403);
+		// Not even a victim who has an own sign-in open in this browser.
+		const own = browser();
+		const ownClaim = await claim(own, await start(alice), alice.email);
+		const ownCallback = approveOnGitHub(
+			ownClaim.headers.get("location")!,
+			alice.github,
+		);
+		const foreignState = new URL(claimed.headers.get("location")!).searchParams;
+		const mixed = new URLSearchParams(ownCallback.split("?")[1]);
+		mixed.set("state", foreignState.get("state")!);
+		expect(
+			(await own.get(`/customer/callback?${mixed.toString()}`)).status,
+		).toBe(403);
+		expect(github.state.userTokens.size).toBe(0);
+		expect((await status(mallory, consent.id)).status).toBe(200);
+	});
+	it("refuses a browser that only knows the consent ID", async () => {
+		const { consent } = await signedIn(alice);
+		const response = await publicRoutes.request(`/consent/${consent.id}`, {
+			headers: {
+				Cookie: `__Host-ploy-customer-consent=${consent.id}.${"x".repeat(43)}`,
+			},
+		});
+		expect(response.status).toBe(403);
+	});
+	it("accepts the state once and never redirects to an address from the query", async () => {
+		const consent = await start(alice);
+		const b = browser();
+		const claimed = await claim(b, consent, alice.email);
+		const callback = `${approveOnGitHub(claimed.headers.get("location")!, alice.github)}&redirect_uri=https://evil.example&installation_id=${github.malloryInstallation}&setup_action=install`;
+		const response = await b.get(callback);
+		expect(response.headers.get("location")).toBe(
+			`/repository-broker/consent/${consent.id}`,
+		);
+		expect((await b.get(callback)).status).toBe(403);
+	});
+	it("sends GitHub a fixed return address, state and a PKCE challenge", async () => {
+		const consent = await start(alice);
+		const claimed = await claim(browser(), consent, alice.email);
+		const query = new URL(claimed.headers.get("location")!).searchParams;
+		expect(query.get("redirect_uri")).toBe(
+			`${ORIGIN}/repository-broker/customer/callback`,
+		);
+		expect(query.get("code_challenge_method")).toBe("S256");
+		expect(query.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		expect(query.get("state")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+	});
+	it("offers to sign in again after the user declined", async () => {
+		const consent = await start(alice);
+		const b = browser();
+		const claimed = await claim(b, consent, alice.email);
+		const state = new URL(claimed.headers.get("location")!).searchParams.get(
+			"state",
+		)!;
+		await b.get(`/customer/callback?error=access_denied&state=${state}`);
+		expect(await (await b.get(`/consent/${consent.id}`)).text()).toContain(
+			"GitHub is not connected yet",
+		);
+		expect((await choose(b, consent.id, base + 200)).status).toBe(403);
+	});
+});
+
+describe("repository choice", () => {
+	it.each([
+		["another customer's installation", base + 203],
+		[
+			"a repository of the same installation this user cannot access",
+			base + 202,
+		],
+		[
+			"a repository this user can only read when publishing is asked",
+			base + 201,
+		],
+	])("refuses %s", async (_name, repositoryId) => {
+		const { consent, b } = await signedIn(alice);
+		const page = await (await b.get(`/consent/${consent.id}`)).text();
+		expect(page).not.toContain(`value="${repositoryId}"`);
+		expect((await choose(b, consent.id, repositoryId)).status).toBe(403);
+		expect(await (await status(alice, consent.id)).json()).toEqual({
+			status: "pending",
+		});
+	});
+	it("ignores installations of other Apps and suspended ones", async () => {
+		const { consent, b } = await signedIn(alice);
+		const installation = github.state.installations.get(
+			github.aliceInstallation,
+		)!;
+		installation.appId = Number(PLATFORM_APP_ID);
+		expect((await choose(b, consent.id, base + 200)).status).toBe(403);
+		installation.appId = Number(APP_ID);
+		installation.suspended = true;
+		expect((await choose(b, consent.id, base + 200)).status).toBe(403);
+		installation.suspended = false;
+		expect((await choose(b, consent.id, base + 200)).status).toBe(200);
+	});
+	it("allows a read-only repository for read-only access", async () => {
+		readOnly = true;
+		const binding = await connected(alice, base + 201);
+		expect((await service("/leases", lease(binding))).status).toBe(200);
+		expect((await service("/leases", lease(binding, "push"))).status).toBe(403);
+	});
+});
+
+describe("short-lived credentials", () => {
+	it.each([
+		["read", { contents: "read", metadata: "read" }],
+		["push", { contents: "write", metadata: "read" }],
+		["pr", { contents: "read", metadata: "read", pull_requests: "write" }],
+	] as const)(
+		"mints %s with the project's App for the one repository",
+		async (operation, permissions) => {
+			const binding = await connected();
+			const response = await service("/leases", lease(binding, operation));
+			expect(response.status).toBe(200);
+			expect(github.state.minted).toEqual([
+				{
+					installation: github.aliceInstallation,
+					issuer: APP_ID,
+					body: { repository_ids: [base + 200], permissions },
+				},
+			]);
+		},
+	);
+	it("accepts a draft pull request command and no draft push", async () => {
+		const binding = await connected();
+		const pr = lease(binding, "pr", { draft: true });
+		const response = await service("/leases", pr);
+		expect(await response.json()).toMatchObject({ command: { draft: true } });
+		expect(
+			(await service("/leases", lease(binding, "push", { draft: true })))
+				.status,
+		).toBe(400);
+	});
+	it.each([
+		[
+			"another permission",
+			{
+				permissions: {
+					contents: "read",
+					metadata: "read",
+					administration: "read",
+				},
+			},
+		],
+		[
+			"write instead of read",
+			{ permissions: { contents: "write", metadata: "read" } },
+		],
+		[
+			"a second repository",
+			{ repositories: [{ id: base + 200 }, { id: base + 202 }] },
+		],
+		[
+			"all repositories",
+			{ repositories: undefined, repository_selection: "all" },
+		],
+	])("revokes and withholds a token with %s", async (_name, scope) => {
+		const binding = await connected();
+		github.state.widen = (granted) => ({ ...granted, ...scope });
+		const response = await service("/leases", lease(binding));
+		expect(response.status).toBe(503);
+		expect(github.state.revoked).toHaveLength(1);
+	});
+	it("refuses another customer, tenant, repository or version", async () => {
+		const binding = await connected();
+		for (const change of [
+			{ identity: identity(mallory) },
+			{ identity: { issuer: ORIGIN, subject: alice.subject } },
+			{ tenantId: mallory.tenantId },
+			{ repositoryId: `github_${base + 203}` },
+			{ version: 2 },
+		]) {
+			const response = await service(
+				"/leases",
+				lease({ ...binding, ...change }),
+			);
+			expect(response.status).toBe(403);
+		}
+		expect(github.state.minted).toHaveLength(0);
+		const list = async (customer: Customer) =>
+			await (
+				await service("/grants/list", {
+					tenantId: customer.tenantId,
+					identity: identity(customer),
+				})
+			).json();
+		expect(await list(alice)).toHaveLength(1);
+		expect(await list(mallory)).toEqual([]);
+	});
+	it("refuses the default branch GitHub reports now", async () => {
+		const binding = await connected();
+		expect(
+			(await service("/leases", lease(binding, "push", { branch: "main" })))
+				.status,
+		).toBe(403);
+	});
+	it("lists branches with a read-only token that is revoked again", async () => {
+		const { redisClient } = await import("@meetploy/cache");
+		const limiter = vi.spyOn(redisClient, "eval").mockResolvedValue(1 as never);
+		const binding = await connected();
+		const response = await service("/grants/refs", {
+			...binding,
+			kind: "branches",
+		});
+		limiter.mockRestore();
+		expect(response.status).toBe(200);
+		expect(github.state.minted[0]).toMatchObject({
+			issuer: APP_ID,
+			body: {
+				permissions: {
+					contents: "read",
+					metadata: "read",
+					pull_requests: "read",
+				},
+			},
+		});
+		expect(github.state.tokens.size).toBe(0);
+	});
+	it("lets the service cancel a customer's task", async () => {
+		const binding = await connected();
+		const input = lease(binding);
+		await service("/leases", input);
+		const response = await service("/leases/revoke-task", {
+			tenantId: alice.tenantId,
+			identity: identity(alice),
+			taskId: input.taskId,
+		});
+		expect(await response.json()).toMatchObject({
+			revoked: true,
+			pending: false,
+		});
+		expect(github.state.tokens.size).toBe(0);
+	});
+});
+
+describe("ended access", () => {
+	it("stops with the installation gone, and leaves no credential in doubt", async () => {
+		const binding = await connected();
+		github.state.installations.delete(github.aliceInstallation);
+		const input = lease(binding);
+		expect((await service("/leases", input)).status).toBe(403);
+		expect((await service("/grants/authorize", binding)).status).toBe(403);
+		expect(
+			await (
+				await service("/leases/revoke-task", {
+					tenantId: alice.tenantId,
+					identity: identity(alice),
+					taskId: input.taskId,
+				})
+			).json(),
+		).toMatchObject({ revoked: true, pending: false });
+	});
+	it("stops when the repository is taken out of the installation or it is suspended", async () => {
+		const binding = await connected();
+		const installation = github.state.installations.get(
+			github.aliceInstallation,
+		)!;
+		installation.suspended = true;
+		expect((await service("/leases", lease(binding))).status).toBe(503);
+		installation.suspended = false;
+		github.state.repositories[0].installation = github.malloryInstallation;
+		expect((await service("/leases", lease(binding))).status).toBe(503);
+		expect(github.state.tokens.size).toBe(0);
+	});
+	it("stops when the GitHub user lost access although the App stays installed", async () => {
+		const binding = await connected();
+		github.state.repositories[0].access = {};
+		expect((await service("/leases", lease(binding))).status).toBe(403);
+		expect(github.state.revoked).toHaveLength(1);
+		expect((await service("/grants/authorize", binding)).status).toBe(403);
+	});
+	it("refuses to publish when the user can only read by now", async () => {
+		const binding = await connected();
+		github.state.repositories[0].access = { [alice.github]: "read" };
+		expect((await service("/leases", lease(binding, "push"))).status).toBe(403);
+	});
+	it.each([
+		[
+			"github_app_authorization",
+			() => ({ action: "revoked", sender: { id: alice.github } }),
+		],
+		[
+			"installation",
+			() => ({
+				action: "deleted",
+				installation: { id: github.aliceInstallation },
+			}),
+		],
+		[
+			"installation_repositories",
+			() => ({
+				action: "removed",
+				installation: { id: github.aliceInstallation },
+				repositories_removed: [{ id: base + 200 }],
+			}),
+		],
+	])("ends grants on a signed %s webhook only", async (event, payload) => {
+		const binding = await connected();
+		const other = await connected(mallory, base + 203);
+		await service("/leases", lease(binding));
+		expect((await webhook(event, payload(), "wrong")).status).toBe(401);
+		expect((await service("/grants/authorize", binding)).status).toBe(200);
+		expect((await webhook(event, payload())).status).toBe(200);
+		expect((await service("/grants/authorize", binding)).status).toBe(403);
+		expect((await service("/grants/authorize", other)).status).toBe(200);
+		await cleanupRepositoryLeases();
+		expect(github.state.tokens.size).toBe(0);
+	});
+});
+
+describe("configuration", () => {
+	const available = async () =>
+		await (await service("/customer-access", { issuer: ISSUER })).json();
+	it("is available with a complete App of the project", async () => {
+		expect(await available()).toEqual({ available: true });
+	});
+	it.each([
+		["no Apps", undefined],
+		["invalid JSON", "{"],
+		["another project's App", [{ ...appConfig, projectId: otherProjectId }]],
+		["two Apps for the project", [appConfig, { ...appConfig }]],
+		["the platform's App ID", [{ ...appConfig, appId: PLATFORM_APP_ID }]],
+		["the platform's App name", [{ ...appConfig, slug: "platform-app" }]],
+		["Ploy as the customer issuer", [{ ...appConfig, issuer: ORIGIN }]],
+		[
+			"a missing secret",
+			[{ ...appConfig, clientSecretEnv: "REPOSITORY_BROKER_APP_MISSING" }],
+		],
+		[
+			"a reference to a platform secret",
+			[{ ...appConfig, privateKeyEnv: "GITHUB_APP_PRIVATE_KEY" }],
+		],
+		[
+			"a secret instead of a reference",
+			[{ ...appConfig, clientSecret: "value" }],
+		],
+	])("is off with %s", async (_name, config) => {
+		const binding = await connected();
+		vi.stubEnv(
+			"REPOSITORY_BROKER_CUSTOMER_APPS",
+			typeof config === "string" ? config : config && JSON.stringify(config),
+		);
+		expect(await available()).toEqual({ available: false });
+		expect(
+			(await service("/customer-consents", consentRequest(alice))).status,
+		).toBe(503);
+		expect((await service("/leases", lease(binding))).status).toBe(403);
+		expect(github.state.minted).toHaveLength(0);
+	});
+});

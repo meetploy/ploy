@@ -7,9 +7,14 @@ import {
 	revokeSelectedRepositoryCredential,
 } from "@meetploy/source";
 
+import {
+	isCustomerGrant,
+	recheckCustomerAccess,
+} from "./repository-broker-customer-access.js";
 import { gitBranch, gitSha } from "./repository-broker-policy.js";
 import {
 	authorizeRepository,
+	grantCredentialApp,
 	selectedRepository,
 } from "./repository-broker.js";
 
@@ -123,13 +128,22 @@ export async function listRepositoryRefs(
 		});
 	}
 	const { repo, installation } = await selectedRepository(g);
+	const app = grantCredentialApp(b, g);
 	let credential: { token: string };
 	try {
-		credential = await issueSelectedRepositoryCredential(
-			installation.githubInstallationId,
-			repo.githubId!,
-			"refs",
-		);
+		credential = app
+			? await issueSelectedRepositoryCredential(
+					installation.githubInstallationId,
+					repo.githubId!,
+					"refs",
+					undefined,
+					app,
+				)
+			: await issueSelectedRepositoryCredential(
+					installation.githubInstallationId,
+					repo.githubId!,
+					"refs",
+				);
 	} catch {
 		throw new HTTPException(503, {
 			message: "Repository refs are unavailable right now",
@@ -137,6 +151,9 @@ export async function listRepositoryRefs(
 	}
 	const fetcher = deps.fetch ?? fetch;
 	try {
+		if (isCustomerGrant(g)) {
+			await recheckCustomerAccess(g, credential.token);
+		}
 		const api = `https://api.github.com/repos/${repo.fullName}`;
 		const get = async (path: string) => {
 			const response = await fetcher(`${api}${path}`, {

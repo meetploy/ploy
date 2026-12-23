@@ -24,6 +24,11 @@ vi.mock("@meetploy/logger", () => ({
 vi.mock("./repository-broker.js", () => ({
 	authorizeRepository: f.authorize,
 	selectedRepository: f.selected,
+	grantCredentialApp: () => undefined,
+}));
+vi.mock("./repository-broker-customer-access.js", () => ({
+	isCustomerGrant: () => false,
+	recheckCustomerAccess: vi.fn(),
 }));
 vi.mock("@meetploy/source", () => ({
 	issueSelectedRepositoryCredential: f.mint,

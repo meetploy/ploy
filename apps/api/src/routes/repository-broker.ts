@@ -6,6 +6,15 @@ import { z } from "zod";
 
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 import {
+	customerAppsConfigured,
+	customerAppStatus,
+} from "@/services/repository-broker-customer-app.js";
+import {
+	customerConsentStatus,
+	isCustomerConsent,
+	startCustomerConsent,
+} from "@/services/repository-broker-customer.js";
+import {
 	bindingInput,
 	brokerId,
 	consentTicketSeconds,
@@ -36,6 +45,12 @@ import {
 import { repositoryCommandStatus } from "@/services/repository-broker.js";
 
 import { db } from "@meetploy/db";
+
+import {
+	registerCustomerAppRoutes,
+	showCustomerConsent,
+	submitCustomerConsent,
+} from "./repository-broker-customer.js";
 
 import type { ServerTypes } from "@/vars.js";
 import type { Context } from "hono";
@@ -114,6 +129,7 @@ const ok = {
 					status: z.string(),
 					selection: selectionResponse.optional(),
 				}),
+				z.object({ available: z.boolean() }),
 				leaseInput.safeExtend({
 					url: z.string().url(),
 					grantId: brokerId,
@@ -207,7 +223,16 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 	const publicRoutes = new OpenAPIHono<ServerTypes>();
 	const managementRoutes = new OpenAPIHono<ServerTypes>();
 	for (const routes of [publicRoutes, managementRoutes]) {
-		routes.use("/*", bodyLimit({ maxSize: 96 * 1024 }));
+		routes.use(
+			"/*",
+			async (c, next) =>
+				// GitHub lists every repository of an installation in its webhooks.
+				await bodyLimit({
+					maxSize: /\/customer\/webhook\/[^/]+$/.test(c.req.path)
+						? 25 * 1024 * 1024
+						: 96 * 1024,
+				})(c, next),
+		);
 		routes.use("/*", async (c, next) => {
 			c.header("Cache-Control", "no-store");
 			c.header("Pragma", "no-cache");
@@ -510,7 +535,83 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 			);
 		},
 	);
+	publicRoutes.openapi(
+		createRoute({
+			method: "post",
+			path: "/{brokerId}/customer-access",
+			request: {
+				params,
+				body: jsonBody(z.object({ issuer: z.string().url() }).strict()),
+			},
+			responses: { 200: ok, ...errors },
+		}),
+		async (c) => {
+			const b = await service(c);
+			const app = customerAppStatus(b.projectId);
+			return c.json(
+				{ available: app?.issuer === c.req.valid("json").issuer },
+				200,
+			);
+		},
+	);
+	publicRoutes.openapi(
+		createRoute({
+			method: "post",
+			path: "/{brokerId}/customer-consents",
+			request: {
+				params,
+				body: jsonBody(
+					listInput
+						.extend({
+							account: z
+								.object({
+									email: z.string().email().max(320),
+									// An unverified address could be a stranger's.
+									emailVerified: z.literal(true),
+								})
+								.strict(),
+							permissions: repositoryPermissions,
+							ttlSeconds: z.number().int().min(60).max(2592000),
+							consentTtlSeconds: consentTicketSeconds.optional(),
+						})
+						.strict(),
+				),
+			},
+			responses: { 200: ok, ...errors },
+		}),
+		async (c) => {
+			const b = await service(c);
+			const { account, ...input } = c.req.valid("json");
+			return c.json(
+				await startCustomerConsent(b, { ...input, email: account.email }),
+				200,
+			);
+		},
+	);
+	publicRoutes.openapi(
+		createRoute({
+			method: "post",
+			path: "/{brokerId}/customer-consents/status",
+			request: {
+				params,
+				body: jsonBody(listInput.extend({ consentId: brokerId }).strict()),
+			},
+			responses: { 200: ok, ...errors },
+		}),
+		async (c) =>
+			c.json(
+				await customerConsentStatus(await service(c), c.req.valid("json")),
+				200,
+			),
+	);
+	registerCustomerAppRoutes(publicRoutes);
 	publicRoutes.get("/consent/:consentId", async (c) => {
+		if (
+			customerAppsConfigured() &&
+			(await isCustomerConsent(c.req.param("consentId")))
+		) {
+			return await showCustomerConsent(c, c.req.param("consentId"));
+		}
 		const user = await auth.browserUser(c.req.raw);
 		if (!user) {
 			return await c.html(
@@ -635,6 +736,12 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 		);
 	});
 	publicRoutes.post("/consent/:consentId", async (c) => {
+		if (
+			customerAppsConfigured() &&
+			(await isCustomerConsent(c.req.param("consentId")))
+		) {
+			return await submitCustomerConsent(c, c.req.param("consentId"));
+		}
 		if (c.req.header("origin") !== brokerIssuer()) {
 			throw new HTTPException(403, { message: "Same-origin consent required" });
 		}
