@@ -1,9 +1,6 @@
 import type { AuthAnalyticsRuntime } from "./analytics.js";
 import type { AuthHooksRuntime } from "./hooks.js";
-import type {
-	AuthEmailTemplates,
-	AuthVerificationLinkSignIn,
-} from "@meetploy/shared";
+import type { AuthEmailTemplates } from "@meetploy/shared";
 
 export {
 	AUTH_EMAIL_KINDS,
@@ -134,10 +131,11 @@ export interface AuthSettings {
 	 */
 	requireEmailVerification: boolean;
 	/**
-	 * Where the email verification link also signs in. Missing means
-	 * `any_browser`.
+	 * Sign in from the email verification link only in the browser that signed
+	 * up; elsewhere the link asks for a click and only verifies the address. Off,
+	 * the first browser to open the link is signed in.
 	 */
-	verificationLinkSignIn?: AuthVerificationLinkSignIn;
+	verificationLinkSameBrowser?: boolean;
 	/** Enabled social providers with their credentials. */
 	providers: Partial<Record<AuthProviderId, OAuthCredentials>>;
 	/** Per-email wording overrides. */

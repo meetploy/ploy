@@ -77,7 +77,7 @@ describe("production auth provisioning", () => {
 		expect(newAuthSettings(undefined)).toEqual({
 			allowSignups: false,
 			requireEmailVerification: true,
-			verificationLinkSignIn: "any_browser",
+			verificationLinkSameBrowser: false,
 		});
 		expect(
 			newAuthSettings({ binding: "AUTH_DB", allow_signups: false }),
@@ -130,13 +130,13 @@ test.each([true, false])(
 	},
 );
 
-test("seeds an explicit verification link mode", () => {
+test("seeds the same-browser verification link when set", () => {
 	expect(
 		newAuthSettings({
 			binding: "AUTH_DB",
-			verification_link_sign_in: "same_browser",
-		}).verificationLinkSignIn,
-	).toBe("same_browser");
+			verification_link_same_browser: true,
+		}).verificationLinkSameBrowser,
+	).toBe(true);
 });
 
 test.each([true, false])(

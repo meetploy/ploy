@@ -226,7 +226,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
 			accessTokenTtl: binding.accessTokenExpiry,
 			requireEmailVerification: binding.requireEmailVerification,
-			verificationLinkSignIn: binding.verificationLinkSignIn,
+			verificationLinkSameBrowser: binding.verificationLinkSameBrowser,
 			providers,
 			emailTemplates: binding.emailTemplates,
 		},

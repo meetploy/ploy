@@ -12,7 +12,6 @@ import { exitOnApiError, requireData } from "@/lib/api-request.js";
 import { parseIntStrict, parseMaxLifetime } from "@/lib/cli.js";
 
 import {
-	AUTH_VERIFICATION_LINK_SIGN_IN_MODES,
 	parseAllowedSignupEmailInput,
 	parseBlockedEmailDomainInput,
 } from "@meetploy/shared";
@@ -73,7 +72,7 @@ export interface AuthUpdateOptions {
 	magicLink?: boolean;
 	emailCode?: boolean;
 	requireEmailVerification?: boolean;
-	verificationLinkSignIn?: AuthBinding["verificationLinkSignIn"];
+	verificationLinkSameBrowser?: boolean;
 	sessionExpiry?: number;
 	sessionUpdateAge?: number;
 	sessionMaxLifetime?: number | null;
@@ -209,11 +208,13 @@ export function createAuthCommand(): Command {
 			"--no-require-email-verification",
 			"Let unverified password users sign in",
 		)
-		.addOption(
-			new Option(
-				"--verification-link-sign-in <mode>",
-				"Where the email verification link also signs in",
-			).choices(AUTH_VERIFICATION_LINK_SIGN_IN_MODES),
+		.option(
+			"--verification-link-same-browser",
+			"Sign in from the verification link only in the browser that signed up",
+		)
+		.option(
+			"--no-verification-link-same-browser",
+			"Sign in the first browser that opens the verification link",
 		)
 		.option(
 			"--session-expiry <seconds>",
@@ -433,7 +434,7 @@ function printBinding(binding: AuthBinding): void {
 		`  Email verification:   ${binding.requireEmailVerification ? "required" : "not required"}`,
 	);
 	console.log(
-		`  Verification link:    signs in ${binding.verificationLinkSignIn === "same_browser" ? "the browser that signed up" : "any browser"}`,
+		`  Verification link:    signs in ${binding.verificationLinkSameBrowser ? "only the browser that signed up" : "the first browser to open it"}`,
 	);
 	console.log(`  Session expiry:       ${String(binding.sessionExpiry)}s`);
 	console.log(
@@ -644,7 +645,7 @@ export async function buildAuthBindingUpdate(
 		magicLinkEnabled: options.magicLink,
 		emailCodeEnabled: options.emailCode,
 		requireEmailVerification: options.requireEmailVerification,
-		verificationLinkSignIn: options.verificationLinkSignIn,
+		verificationLinkSameBrowser: options.verificationLinkSameBrowser,
 		sessionExpiry: options.sessionExpiry,
 		sessionUpdateAge: options.sessionUpdateAge,
 		sessionMaxLifetime: options.sessionMaxLifetime,

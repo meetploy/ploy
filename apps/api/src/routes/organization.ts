@@ -39,7 +39,6 @@ import {
 	authSessionSettingsError,
 	AUTH_PROVIDER_IDENTITY_SCOPES,
 	AUTH_SCOPE_LIMITS,
-	AUTH_VERIFICATION_LINK_SIGN_IN_MODES,
 	canManageOrganization,
 	isDevAiSandboxProject,
 	isValidAuthScope,
@@ -2538,8 +2537,8 @@ const authBindingSchema = z.object({
 	/** Verified custom domains of the project and their parents. */
 	cookieDomainOptions: z.array(z.string()),
 	requireEmailVerification: z.boolean(),
-	/** Where the email verification link also signs the user in. */
-	verificationLinkSignIn: z.enum(AUTH_VERIFICATION_LINK_SIGN_IN_MODES),
+	/** Sign in from the email verification link only in the sign-up browser. */
+	verificationLinkSameBrowser: z.boolean(),
 	/** Call the deployment's `auth` hooks on sign-up, sign-in and other events. */
 	hooksEnabled: z.boolean(),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
@@ -2590,7 +2589,7 @@ function serializeAuthBinding(
 		cookieDomain: binding.cookieDomain,
 		cookieDomainOptions,
 		requireEmailVerification: binding.requireEmailVerification,
-		verificationLinkSignIn: binding.verificationLinkSignIn,
+		verificationLinkSameBrowser: binding.verificationLinkSameBrowser,
 		hooksEnabled: binding.hooksEnabled,
 		emailDomainId: binding.emailDomainId,
 		emailFromLocalPart: binding.emailFromLocalPart,
@@ -2836,8 +2835,7 @@ const updateAuthBindingSettingsSchema = z.object({
 	/** Share the session across this domain's subdomains; null is host-only. */
 	cookieDomain: z.string().trim().max(253).nullable().optional(),
 	requireEmailVerification: z.boolean().optional(),
-	verificationLinkSignIn:
-		authBindingSchema.shape.verificationLinkSignIn.optional(),
+	verificationLinkSameBrowser: z.boolean().optional(),
 	hooksEnabled: z.boolean().optional(),
 	emailDomainId: z.string().min(1).nullable().optional(),
 	emailFromLocalPart: z

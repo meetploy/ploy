@@ -49,6 +49,7 @@ import {
 	renderHostedPage,
 	renderMagicLinkPage,
 	renderResetPasswordPage,
+	renderVerifiedPage,
 	renderVerifyEmailPage,
 } from "./hosted-pages.js";
 import {
@@ -2349,56 +2350,44 @@ function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
 }
 
 /**
- * Open an email verification link. With `same_browser` sign-in only the browser
- * that signed up acts on the link itself; any other visitor, mail scanners
- * included, gets a page whose button verifies the address (`confirmed`) without
- * signing in.
+ * Open an email verification link: verifies the address and signs in the
+ * browser that signed up. The first open signs in any other browser too, unless
+ * `verificationLinkSameBrowser` is on: then the link changes nothing there and
+ * returns the address to confirm, and the confirmation (`confirmed`) only
+ * verifies it.
  */
 async function openVerificationLink(
 	c: AuthContext,
 	rt: AuthRuntime,
-	link: {
-		token: string | undefined;
-		redirect: string | undefined;
-		confirmed: boolean;
-	},
-): Promise<Response> {
-	await rateLimit(rt, "credentialPerIp", rt.clientIp);
-	const target = resolveRedirect(rt, link.redirect);
+	link: { token: string | undefined; confirmed: boolean },
+): Promise<{ error: string | null; confirm?: string }> {
+	const sameBrowserOnly = rt.settings.verificationLinkSameBrowser === true;
+	await rateLimit(
+		rt,
+		sameBrowserOnly && !link.confirmed ? "sessionPerIp" : "credentialPerIp",
+		rt.clientIp,
+	);
 	const payload = verifyEmailVerificationToken(link.token, rt.secret);
 	const user = payload ? await findUserById(rt, payload.sub) : undefined;
-	if (!link.token || !payload || user?.email !== payload.email) {
-		return c.redirect(withError(target, "invalid_token"), 302);
+	if (!payload || user?.email !== payload.email) {
+		return { error: "invalid_token" };
 	}
 	const firstUse = user.email_verified !== 1;
-	const anyBrowser =
-		!link.confirmed && rt.settings.verificationLinkSignIn !== "same_browser";
 	if (
 		firstUse &&
-		!anyBrowser &&
+		sameBrowserOnly &&
 		!link.confirmed &&
 		!readPendingVerification(c, rt).validFor(user) &&
 		(await currentUser(c, rt))?.id !== user.id
 	) {
-		const nonce = randomId();
-		return c.html(
-			renderVerifyEmailPage({
-				appName: rt.rpName,
-				redirectTo: target,
-				token: link.token,
-				email: user.email,
-				nonce,
-			}),
-			200,
-			hostedPageHeaders(nonce),
-		);
+		return { error: null, confirm: user.email };
 	}
 	if (
 		firstUse &&
 		!isScreeningExempt(rt, user) &&
 		(await isClientIpBlocked(rt))
 	) {
-		return c.redirect(withError(target, "ip_blocked"), 302);
+		return { error: "ip_blocked" };
 	}
 	if (firstUse) {
 		await rt.store.execute(
@@ -2411,13 +2400,13 @@ async function openVerificationLink(
 			notify(rt, "afterEmailVerified", { user: toPublicUser(verified) });
 		}
 	}
-	// Following the link signs in, so nobody types their password twice. With
-	// `any_browser` it does so once as a sign-in link: the open that verifies
-	// the address. Otherwise only in the browser that proved the password
-	// (sign-up or a refused sign-in), so a forwarded or leaked mail is not a
-	// lasting login.
+	// Following the link signs in, so nobody types their password twice: once as
+	// a sign-in link, on the open that verifies the address, and otherwise only
+	// in the browser that proved the password (sign-up or a refused sign-in), so
+	// a forwarded or leaked mail is not a lasting login.
 	const samePasswordBrowser = takePendingVerification(c, rt, user);
-	if ((firstUse && anyBrowser) || samePasswordBrowser) {
+	const firstOpenSignsIn = firstUse && !sameBrowserOnly && !link.confirmed;
+	if (firstOpenSignsIn || samePasswordBrowser) {
 		const verified = (await findUserById(rt, user.id)) ?? user;
 		try {
 			await signIn(c, rt, verified, {
@@ -2432,7 +2421,14 @@ async function openVerificationLink(
 			}
 		}
 	}
-	return c.redirect(withStatus(target, "email_verified"), 302);
+	return { error: null };
+}
+
+/** Where a verification link leads, with its outcome for the app to show. */
+function verificationTarget(target: string, error: string | null): string {
+	return error
+		? withError(target, error)
+		: withStatus(target, "email_verified");
 }
 
 /**
@@ -2709,25 +2705,66 @@ export function createAuthRoutes(
 
 	app.get(
 		"/email/verify",
-		handle(
-			async (c, rt) =>
-				await openVerificationLink(c, rt, {
-					token: c.req.query("token"),
-					redirect: c.req.query("redirect"),
-					confirmed: false,
+		handle(async (c, rt) => {
+			const token = c.req.query("token");
+			const { error, confirm } = await openVerificationLink(c, rt, {
+				token,
+				confirmed: false,
+			});
+			const target = resolveRedirect(rt, c.req.query("redirect"));
+			if (!confirm || !token) {
+				return c.redirect(verificationTarget(target, error), 302);
+			}
+			const nonce = randomId();
+			return c.html(
+				renderVerifyEmailPage({
+					appName: rt.rpName,
+					redirectTo: target,
+					token,
+					email: confirm,
+					nonce,
 				}),
-		),
+				200,
+				hostedPageHeaders(nonce, { secretUrl: true }),
+			);
+		}),
 	);
 
+	// The button of that page. Browsers apply the page's `form-action 'self'` to
+	// redirects of the form too, so the answer is a page that moves on by itself:
+	// the app may be on another origin than these pages.
 	app.post(
 		"/email/verify",
 		handle(async (c, rt) => {
 			const form = await readForm(c);
-			return await openVerificationLink(c, rt, {
-				token: form.token,
-				redirect: form.redirect,
-				confirmed: true,
-			});
+			let error: string | null;
+			let refused: AuthHttpError | null = null;
+			try {
+				({ error } = await openVerificationLink(c, rt, {
+					token: form.token,
+					confirmed: true,
+				}));
+			} catch (cause) {
+				if (!(cause instanceof AuthHttpError)) {
+					throw cause;
+				}
+				refused = cause;
+				error = cause.code;
+			}
+			const nonce = randomId();
+			return c.html(
+				renderVerifiedPage({
+					appName: rt.rpName,
+					redirectTo: verificationTarget(
+						resolveRedirect(rt, form.redirect),
+						error,
+					),
+					error,
+					nonce,
+				}),
+				refused?.status ?? 200,
+				{ ...hostedPageHeaders(nonce), ...refused?.headers },
+			);
 		}),
 	);
 

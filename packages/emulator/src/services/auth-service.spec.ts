@@ -429,19 +429,16 @@ it("normalizes an omitted interval when updating the emulator idle lifetime", as
 	expect((await update({ sessionUpdateAge: 300 })).status).toBe(400);
 });
 
-it("applies the verification link mode saved in the dev dashboard", async () => {
+it("applies the verification link setting saved in the dev dashboard", async () => {
 	const dashboard = new Hono();
 	createDashboardRoutes(dashboard, manager, { auth: { binding: "AUTH_DB" } });
-	const save = (verificationLinkSignIn: string) =>
-		dashboard.request("/api/auth/settings", {
-			method: "PATCH",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ verificationLinkSignIn }),
-		});
-	expect((await save("everywhere")).status).toBe(400);
-	const saved = await save("same_browser");
+	const saved = await dashboard.request("/api/auth/settings", {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ verificationLinkSameBrowser: true }),
+	});
 	expect(await saved.json()).toMatchObject({
-		verificationLinkSignIn: "same_browser",
+		verificationLinkSameBrowser: true,
 	});
 
 	const app = createEmulatorAuthRoutes(manager.emulatorDb, {});

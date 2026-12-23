@@ -1,1 +1,0 @@
-ALTER TABLE "project_auth_binding" ADD COLUMN "verification_link_sign_in" text DEFAULT 'any_browser' NOT NULL;

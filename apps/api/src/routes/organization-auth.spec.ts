@@ -680,11 +680,11 @@ describe("organization auth binding settings", () => {
 		).toBe(false);
 
 		const sameBrowser = await patch(adminId, {
-			verificationLinkSignIn: "same_browser",
+			verificationLinkSameBrowser: true,
 		});
 		expect(sameBrowser.status).toBe(200);
 		expect(
-			(await patch(adminId, { verificationLinkSignIn: "everywhere" })).status,
+			(await patch(adminId, { verificationLinkSameBrowser: "yes" })).status,
 		).toBe(400);
 
 		const reset = await patch(adminId, {
@@ -699,7 +699,7 @@ describe("organization auth binding settings", () => {
 			emailDomainId: null,
 			emailFromName: null,
 			requireEmailVerification: false,
-			verificationLinkSignIn: "same_browser",
+			verificationLinkSameBrowser: true,
 		});
 	});
 

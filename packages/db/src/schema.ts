@@ -37,7 +37,6 @@ import {
 
 import type {
 	AuthEmailTemplates,
-	AuthVerificationLinkSignIn,
 	EmailAlertChannelConfig,
 	ErrorAlertChannelType,
 	ErrorAlertIgnoreRule,
@@ -2524,11 +2523,8 @@ export const projectAuthBinding = snakeCase.table(
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(true), // Require email verification
-		// Where the email verification link also signs in.
-		verificationLinkSignIn: text()
-			.$type<AuthVerificationLinkSignIn>()
-			.notNull()
-			.default("any_browser"),
+		// Sign in from the email verification link only in the sign-up browser.
+		verificationLinkSameBrowser: boolean().notNull().default(false),
 		requireName: boolean().notNull().default(false), // Require name during signup
 		// Accept sign-up addresses like name+tag@example.com.
 		allowPlusAddresses: boolean().notNull().default(false),

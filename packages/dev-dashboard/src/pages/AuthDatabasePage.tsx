@@ -99,9 +99,8 @@ function AuthSettingsPanel({
 	const [requireEmailVerification, setRequireEmailVerification] = useState(
 		settings.requireEmailVerification,
 	);
-	const [verificationLinkSignIn, setVerificationLinkSignIn] = useState(
-		settings.verificationLinkSignIn,
-	);
+	const [verificationLinkSameBrowser, setVerificationLinkSameBrowser] =
+		useState(settings.verificationLinkSameBrowser);
 	const [requireName, setRequireName] = useState(settings.requireName);
 	const [cookieDomain, setCookieDomain] = useState(settings.cookieDomain ?? "");
 
@@ -120,7 +119,7 @@ function AuthSettingsPanel({
 			...sessions,
 			allowSignups,
 			requireEmailVerification,
-			verificationLinkSignIn,
+			verificationLinkSameBrowser,
 			requireName,
 			cookieDomain: cookieDomain.trim() || null,
 		});
@@ -133,7 +132,7 @@ function AuthSettingsPanel({
 		sessions.sessionCookieCacheMaxAge !== settings.sessionCookieCacheMaxAge ||
 		allowSignups !== settings.allowSignups ||
 		requireEmailVerification !== settings.requireEmailVerification ||
-		verificationLinkSignIn !== settings.verificationLinkSignIn ||
+		verificationLinkSameBrowser !== settings.verificationLinkSameBrowser ||
 		requireName !== settings.requireName ||
 		(cookieDomain.trim() || null) !== settings.cookieDomain;
 
@@ -259,12 +258,8 @@ function AuthSettingsPanel({
 						</p>
 					</div>
 					<Switch
-						checked={verificationLinkSignIn === "same_browser"}
-						onCheckedChange={(checked) => {
-							setVerificationLinkSignIn(
-								checked ? "same_browser" : "any_browser",
-							);
-						}}
+						checked={verificationLinkSameBrowser}
+						onCheckedChange={setVerificationLinkSameBrowser}
 					/>
 				</div>
 

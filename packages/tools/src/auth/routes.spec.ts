@@ -539,8 +539,19 @@ describe("signing in from the email verification link", () => {
 		};
 	}
 
+	/** Where a hosted page sends the browser. */
+	function pageTarget(html: string): string {
+		const config = /id="ploy-auth-config">(.*?)<\/script>/.exec(html);
+		return (JSON.parse(config?.[1] ?? "{}") as { redirectTo: string })
+			.redirectTo;
+	}
+
 	/** Sign up on the hosted page while an authorize request is pending. */
-	async function signUp(settings: Partial<AuthSettings> = {}) {
+	async function signUp(
+		settings: Partial<AuthSettings> = {},
+		overrides: Partial<AuthRuntime> = {},
+		returnTo = PENDING_REQUEST,
+	) {
 		const events: { name: string; method?: string }[] = [];
 		const context = withInbox(
 			{ requireEmailVerification: true, ...settings },
@@ -555,18 +566,14 @@ describe("signing in from the email verification link", () => {
 						return Promise.resolve();
 					},
 				},
+				...overrides,
 			},
 		);
 		const browser = openBrowser(context.app);
 		const page = await browser.request(
-			`/sign-up?redirectTo=${encodeURIComponent(PENDING_REQUEST)}`,
+			`/sign-up?redirectTo=${encodeURIComponent(returnTo)}`,
 		);
-		const config = /id="ploy-auth-config">(.*?)<\/script>/.exec(
-			await page.text(),
-		);
-		const { redirectTo } = JSON.parse(config?.[1] ?? "{}") as {
-			redirectTo: string;
-		};
+		const redirectTo = pageTarget(await page.text());
 		const signup = await browser.request(
 			"/signup",
 			json({
@@ -695,10 +702,7 @@ describe("signing in from the email verification link", () => {
 	});
 
 	it("signs in any browser that verifies the address by default", async () => {
-		for (const settings of [
-			{},
-			{ verificationLinkSignIn: "any_browser" },
-		] as const) {
+		for (const settings of [{}, { verificationLinkSameBrowser: false }]) {
 			const { app, link } = await signUp(settings);
 			const other = openBrowser(app);
 			expect(await other.open(link)).toBe(VERIFIED);
@@ -707,7 +711,10 @@ describe("signing in from the email verification link", () => {
 	});
 
 	describe("only in the browser that signed up", () => {
-		const signUpHere = () => signUp({ verificationLinkSignIn: "same_browser" });
+		const signUpHere = (
+			overrides: Partial<AuthRuntime> = {},
+			returnTo?: string,
+		) => signUp({ verificationLinkSameBrowser: true }, overrides, returnTo);
 		const verified = (store: ReturnType<typeof sqliteStore>) =>
 			(
 				store.db
@@ -760,7 +767,8 @@ describe("signing in from the email verification link", () => {
 			const other = openBrowser(app);
 			for (let i = 0; i < 2; i++) {
 				const res = await other.request("/email/verify", confirmation(link));
-				expect(res.headers.get("Location")).toBe(VERIFIED);
+				expect(res.status).toBe(200);
+				expect(pageTarget(await res.text())).toBe(VERIFIED);
 			}
 			expect(await other.open(link)).toBe(VERIFIED);
 			expect(verified(store)).toBe(true);
@@ -804,13 +812,13 @@ describe("signing in from the email verification link", () => {
 			const forged = new URL(link);
 			forged.searchParams.set("token", `${link.searchParams.get("token")}x`);
 			const tampered = await app.request("/email/verify", confirmation(forged));
-			expect(tampered.headers.get("Location")).toBe(
+			expect(pageTarget(await tampered.text())).toBe(
 				`${RESUMED}&ploy_auth_error=invalid_token`,
 			);
 
 			travel(25 * 60 * 60);
 			const expired = await app.request("/email/verify", confirmation(link));
-			expect(expired.headers.get("Location")).toBe(
+			expect(pageTarget(await expired.text())).toBe(
 				`${RESUMED}&ploy_auth_error=invalid_token`,
 			);
 			expect(verified(store)).toBe(false);
@@ -822,9 +830,98 @@ describe("signing in from the email verification link", () => {
 			const page = await (await app.request(routeOf(link))).text();
 			expect(page).not.toContain("evil.example");
 			const res = await app.request("/email/verify", confirmation(link));
-			expect(res.headers.get("Location")).toBe(
+			expect(pageTarget(await res.text())).toBe(
 				"https://app.example.com/?ploy_auth_status=email_verified",
 			);
+		});
+
+		it("returns to an app on another origin without a form redirect", async () => {
+			const auth = "https://auth.example.com";
+			const { app, browser, link, store } = await signUpHere(
+				{
+					authBaseUrl: `${auth}/_ploy/auth`,
+					appOrigin: auth,
+					cookieDomain: "example.com",
+					isAllowedAppOrigin: (origin) =>
+						[auth, "https://app.example.com"].includes(origin),
+				},
+				RESUMED,
+			);
+			expect(link.origin).toBe(auth);
+
+			const page = await app.request(routeOf(link));
+			const res = await app.request(
+				"/email/verify",
+				confirmation(link, { Origin: auth }),
+			);
+			// Browsers block a form redirect that leaves `form-action 'self'`.
+			for (const { headers } of [page, res]) {
+				expect(headers.get("Content-Security-Policy")).toContain(
+					"form-action 'self';",
+				);
+				expect(headers.get("Location")).toBeNull();
+			}
+			expect(res.status).toBe(200);
+			const html = await res.text();
+			expect(pageTarget(html)).toBe(VERIFIED);
+			expect(html).toContain(`href="${VERIFIED.replaceAll("&", "&amp;")}"`);
+			expect(html).not.toContain(link.searchParams.get("token"));
+			expect(verified(store)).toBe(true);
+
+			expect(await browser.open(link)).toBe(VERIFIED);
+			expect(browser.session()).toBeTruthy();
+		});
+
+		it("keeps the token out of the referrer and tells strangers to stop", async () => {
+			const { app, link } = await signUpHere();
+			const page = await app.request(routeOf(link));
+			expect(page.headers.get("Referrer-Policy")).toBe("strict-origin");
+			expect(await page.text()).toContain(
+				"Only continue if you created this account.",
+			);
+		});
+
+		it("returns to the app with an error when clicks are rate limited", async () => {
+			const { app, link, store } = await signUpHere();
+			const bad = new URL(link);
+			bad.searchParams.set("token", "invalid");
+			let res = await app.request("/email/verify", confirmation(bad));
+			for (let i = 0; i < 100 && res.status === 200; i++) {
+				res = await app.request("/email/verify", confirmation(bad));
+			}
+			res = await app.request("/email/verify", confirmation(link));
+			expect(res.status).toBe(429);
+			expect(res.headers.get("Retry-After")).toBeTruthy();
+			expect(res.headers.get("Content-Type")).toContain("text/html");
+			expect(pageTarget(await res.text())).toBe(
+				`${RESUMED}&ploy_auth_error=rate_limited`,
+			);
+			expect(verified(store)).toBe(false);
+		});
+
+		it("does not count opening the page as an attempt", async () => {
+			const { app, link } = await signUpHere();
+			for (let i = 0; i < 50; i++) {
+				expect((await app.request(routeOf(link))).status).toBe(200);
+			}
+			const res = await app.request("/email/verify", confirmation(link));
+			expect(pageTarget(await res.text())).toBe(VERIFIED);
+		});
+
+		it("needs no button in a browser signed in to the account", async () => {
+			const { app, inbox, store } = withInbox({
+				verificationLinkSameBrowser: true,
+			});
+			const signup = await app.request("/signup", signupBody("a@example.com"));
+			const session = cookieValue(signup, SESSION_COOKIE);
+			const res = await app.request(routeOf(linkIn(inbox[0])), {
+				headers: { Cookie: `${SESSION_COOKIE}=${session}` },
+			});
+			expect(res.headers.get("Location")).toBe(
+				"https://app.example.com/welcome?ploy_auth_status=email_verified",
+			);
+			expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
+			expect(verified(store)).toBe(true);
 		});
 	});
 });

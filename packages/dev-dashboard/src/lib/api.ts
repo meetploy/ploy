@@ -440,8 +440,8 @@ export interface AuthSettings {
 	sessionCookieCacheMaxAge: number;
 	allowSignups: boolean;
 	requireEmailVerification: boolean;
-	/** Where the email verification link also signs in. */
-	verificationLinkSignIn: "any_browser" | "same_browser";
+	/** Sign in from the verification link only in the sign-up browser. */
+	verificationLinkSameBrowser: boolean;
 	requireName: boolean;
 	/** `*.localhost` parent domain the session is shared across, or null. */
 	cookieDomain: string | null;

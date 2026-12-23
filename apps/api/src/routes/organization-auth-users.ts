@@ -318,7 +318,7 @@ async function adminAuthRuntime(
 				requireName: binding.requireName,
 				sessionExpiry: binding.sessionExpiry,
 				requireEmailVerification: binding.requireEmailVerification,
-				verificationLinkSignIn: binding.verificationLinkSignIn,
+				verificationLinkSameBrowser: binding.verificationLinkSameBrowser,
 				providers: {},
 				emailTemplates: binding.emailTemplates,
 			},

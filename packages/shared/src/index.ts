@@ -7,10 +7,6 @@ export * from "./auth-email-restrictions.js";
 export * from "./auth-email-templates.js";
 export * from "./auth-hook-runtime.js";
 export * from "./auth-session.js";
-export {
-	AUTH_VERIFICATION_LINK_SIGN_IN_MODES,
-	type AuthVerificationLinkSignIn,
-} from "./auth-verification-link.js";
 export * from "./auth-scopes.js";
 export * from "./cache-runtime.js";
 export * from "./client-ip.js";
