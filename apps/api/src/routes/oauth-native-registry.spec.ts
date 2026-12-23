@@ -115,7 +115,7 @@ async function consentPage(
 	user = owner,
 	requestedScope = scope,
 ) {
-	browser.getSession.mockResolvedValue({ user });
+	browser.getSession.mockResolvedValue({ user, session: { id: user.id } });
 	const response = await app.request(authorize(clientId, requestedScope));
 	if (response.status === 200) {
 		expect(response.headers.get("referrer-policy")).toBe("same-origin");
@@ -133,7 +133,7 @@ async function approve(
 	action = "approve",
 	origin = "http://localhost:4002",
 ) {
-	browser.getSession.mockResolvedValue({ user });
+	browser.getSession.mockResolvedValue({ user, session: { id: user.id } });
 	return await app.request("/oauth/native/authorize", {
 		method: "POST",
 		headers: {
@@ -161,9 +161,19 @@ async function grant(clientId: string, user = owner) {
 	return result!;
 }
 
+const testSession = (id: string) => ({
+	id,
+	userId: id,
+	token: id,
+	expiresAt: new Date(Date.now() + 3_600_000),
+});
+
 beforeAll(async () => {
 	await prepareNativeOAuthTestDatabase();
 	await db.insert(tables.user).values(users);
+	await db
+		.insert(tables.session)
+		.values(users.map(({ id }) => testSession(id)));
 	await db.insert(tables.organization).values([
 		{ id: orgId, name: "<script>untrusted organization</script>" },
 		{ id: foreignOrg, name: "Other" },
@@ -511,6 +521,20 @@ describe("explicit public identity consent", () => {
 		expect(callback.searchParams.get("state")).toBe(state);
 		expect(callback.searchParams.has("code")).toBe(false);
 	});
+	it("sends no code when the session ended before the consent", async () => {
+		const created = await client(true);
+		const page = await consentPage(created.clientId, outsider);
+		await db
+			.delete(tables.session)
+			.where(sql`${tables.session.id} = ${outsider.id}`);
+
+		const response = await approve(page.ticket!, outsider);
+
+		expect(response.status).toBe(401);
+		expect(response.headers.get("location")).toBeNull();
+		await db.insert(tables.session).values(testSession(outsider.id));
+	});
+
 	it("rejects expired or policy-stale consent and disables external identities when public login is revoked", async () => {
 		const created = await client(true);
 		const expired = await consentPage(created.clientId, outsider);
@@ -699,7 +723,10 @@ it("pins the consent form redirect to the validated callback origin without inte
 		}
 		const query = new URL(authorize(created.clientId), "http://localhost:4002");
 		query.searchParams.set("redirect_uri", redirect);
-		browser.getSession.mockResolvedValue({ user: owner });
+		browser.getSession.mockResolvedValue({
+			user: owner,
+			session: { id: owner.id },
+		});
 		const response = await app.request(query.pathname + query.search);
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-security-policy")).toBe(
@@ -732,7 +759,10 @@ it("rejects callback hosts that would introduce CSP wildcards, delimiters or quo
 		);
 		const query = new URL(authorize(created.clientId), "http://localhost:4002");
 		query.searchParams.set("redirect_uri", redirect);
-		browser.getSession.mockResolvedValue({ user: owner });
+		browser.getSession.mockResolvedValue({
+			user: owner,
+			session: { id: owner.id },
+		});
 		const response = await app.request(query.pathname + query.search);
 		expect(response.status).toBe(400);
 		expect(response.headers.get("content-security-policy")).toBeNull();
