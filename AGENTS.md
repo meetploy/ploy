@@ -209,7 +209,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 ### Development Tools
 
 - **Monorepo**: Turbo with pnpm workspaces
-- **TypeScript**: Strict mode enabled
+- **TypeScript**: Strict mode enabled. `tsc` is TypeScript 7 (`@typescript/native`); the root `typescript` package is the TypeScript 6 compatibility build, kept because ESLint, tsup and openapi-typescript need the JavaScript compiler API that 7 does not ship. Packages using such tools must alias `typescript` the same way
 - **Testing**: Vitest for unit and E2E tests
 - **Linting**: ESLint with custom configuration
 - **Formatting**: Prettier
