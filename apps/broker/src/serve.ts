@@ -252,14 +252,13 @@ app.all(
 
 // Mount routes
 app.route("/cache", cacheRoutes);
+// Each step of a sweep is complete in itself, so shutdown need not wait for it.
+startCacheSweeper(existingOrganizationIds);
 app.route("/state", stateRoutes);
 app.route("/fs", fsRoutes);
 app.route("/queue", queueRoutes);
 app.route("/workflow", workflowRoutes);
 app.route("/timer", timerRoutes);
-
-// Each step of a sweep is complete in itself, so shutdown need not wait for it.
-startCacheSweeper(existingOrganizationIds);
 
 // Start background polling and capture cleanup functions
 const cleanupWorkflowPolling = startWorkflowPolling();
