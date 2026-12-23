@@ -69,6 +69,9 @@ async function incoming(
 			"@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nPrivate transport, public Caf=C3=A9 body.\r\n",
 	);
 	const { signatures } = await dkimSign(raw, {
+		// Without signTime the signer reads the clock twice, so a second ticking over
+		// between the two reads yields an invalid signature.
+		signTime: new Date(),
 		headerList: "from:to:subject:date:message-id",
 		signatureData: [
 			{

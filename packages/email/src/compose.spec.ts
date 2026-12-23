@@ -52,6 +52,9 @@ async function signed(
 	extra: Record<string, unknown> = {},
 ) {
 	const { signatures } = await dkimSign(raw, {
+		// Without signTime the signer reads the clock twice, so a second ticking over
+		// between the two reads yields an invalid signature.
+		signTime: new Date(),
 		headerList: headers,
 		signatureData: [
 			{
