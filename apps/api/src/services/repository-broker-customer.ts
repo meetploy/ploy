@@ -528,6 +528,9 @@ export async function customerConsentStatus(
 async function endGitHubUserTokens(): Promise<void> {
 	const now = Date.now();
 	const consents = await db.query.repositoryBrokerCustomerConsent.findMany({
+		// Tokens are read one by one: one that cannot be decrypted must not keep
+		// the others alive.
+		columns: { id: true, brokerId: true, appId: true, expiresAt: true },
 		where: {
 			githubToken: { isNotNull: true },
 			OR: [
@@ -547,7 +550,14 @@ async function endGitHubUserTokens(): Promise<void> {
 			const ended =
 				app?.appId !== c.appId ||
 				c.expiresAt.getTime() + GITHUB_USER_TOKEN_MS <= now ||
-				(await revokeGitHubUserToken(app, c.githubToken!));
+				(await db.query.repositoryBrokerCustomerConsent
+					.findFirst({ columns: { githubToken: true }, where: { id: c.id } })
+					.then(
+						async (row) =>
+							!row?.githubToken ||
+							(await revokeGitHubUserToken(app, row.githubToken)),
+					)
+					.catch(() => false));
 			if (ended) {
 				await db
 					.update(consent)

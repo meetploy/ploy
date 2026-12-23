@@ -1040,6 +1040,20 @@ describe("confirmation by the account that started", () => {
 		expect(await stored()).toBeNull();
 		expect(github.state.userTokens.size).toBe(0);
 	});
+	it("ends the other user tokens when one cannot be decrypted", async () => {
+		const broken = await approved();
+		await approved(mallory, base + 203);
+		await db.execute(
+			sql`UPDATE repository_broker_customer_consent SET github_token = 'ploy:v1:broken' WHERE id = ${broken.consent.id}`,
+		);
+		await cleanupCustomerConsents();
+		expect([...github.state.userTokens.values()]).toEqual([alice.github]);
+		await db
+			.delete(tables.repositoryBrokerCustomerConsent)
+			.where(
+				sql`${tables.repositoryBrokerCustomerConsent.id} = ${broken.consent.id}`,
+			);
+	});
 	it("ends the user token as soon as it is not needed, and not before", async () => {
 		const { consent, b } = await signedIn(alice);
 		await cleanupCustomerConsents();
