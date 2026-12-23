@@ -219,7 +219,9 @@ describe("cache store", () => {
 			const share =
 				used.reduce<number>((sum, bytes) => sum + Number(bytes), 0) /
 				(await chargedBytes("a"));
-			expect(share).toBeGreaterThan(0.5);
+			// The smallest entries take from a third (Redis 8.12) to four fifths
+			// (Redis 7.0) of what is counted: newer sorted sets are smaller.
+			expect(share).toBeGreaterThan(0.25);
 			expect(share).toBeLessThan(1);
 		},
 	);
@@ -458,6 +460,9 @@ describe("cache store", () => {
 					redis.set(`full${index % 12}:c:${index}`, KB),
 				),
 			).rejects.toThrow("OOM");
+			// The refused writes free their buffers: stay full without them.
+			const [, max] = (await redis.config("GET", "maxmemory")) as string[];
+			await redis.config("SET", "maxmemory", Number(max) - 1024 * 1024);
 			await expect(redis.xadd("stream", "*", "a", KB)).rejects.toThrow("OOM");
 
 			const store = createCacheStore(redis);
