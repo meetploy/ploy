@@ -58,8 +58,8 @@ destinations below. Point `apps/api` at this service via `SANDBOX_URL`.
 ### Egress proxy
 
 `SANDBOX_AI_URL` opens its path on its host and port: with
-`http://internal:80/ai`, a sandbox reaches `/ai` and everything below `/ai/`,
-and any other path on that host and port answers 403. The proxy decides on the
+`http://internal:80/ai`, the proxy allows `/ai` and everything below `/ai/`, and
+answers 403 for any other path on that host and port. The proxy decides on the
 normalised path and forwards that same path. On this host it refuses backslashes
 and percent-encoded dots, slashes and backslashes (also encoded more than once).
 
