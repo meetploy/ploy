@@ -839,6 +839,26 @@ describe("cache calls", () => {
 		expect(activeTimers.size).toBe(0);
 	}, 5000);
 
+	it.each(KINDS)(
+		"still end when calls and the worker's timers reach the limit (as a $kind)",
+		async ({ kind, as }) => {
+			answer = HANG;
+			heldTimers = MAX_TIMERS - 8;
+			const { cache, runAsDelivery } = startWorker();
+
+			const { result, ms } = await timed(() =>
+				as(runAsDelivery)(() =>
+					Promise.all(Array.from({ length: 8 }, () => outcome(cache.get("a")))),
+				),
+			);
+
+			expect(result).toEqual(Array.from({ length: 8 }, () => unavailable));
+			expect(ms).toBeLessThan(kind === "request" ? 1600 : 11_500);
+			expect(activeTimers.size).toBe(0);
+		},
+		15_000,
+	);
+
 	it("pass on an error answer without a pause", async () => {
 		answer = (response) => {
 			response.statusCode = 500;

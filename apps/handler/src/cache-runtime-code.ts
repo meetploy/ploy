@@ -132,8 +132,11 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery, spentMs = 0) {
 	let meter;
 	let timer;
 	let late = false;
+	// A timer that fired still counts while its callback runs. Each callback here
+	// clears it first, so that the next timer is not refused for being one too many.
 	const wait = (callback, ms) => {
 		timer = setTimeout(() => {
+			clearTimeout(timer);
 			timer = setTimeout(callback, ${String(CACHE_LATE_ANSWER_MS)});
 		}, Math.max(0, ms - ${String(CACHE_LATE_ANSWER_MS)}));
 	};
@@ -142,6 +145,7 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery, spentMs = 0) {
 		controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
 	};
 	const expire = () => {
+		clearTimeout(timer);
 		const now = clock();
 		const remainingMs = sentAt + maxLimitMs - now;
 		const latest = progress.findLast((answer) => answer.startedAt < startedAt + ${String(CACHE_BURST_MS)});
