@@ -164,12 +164,12 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery, spentMs = 0) {
 		meter = setTimeout(measureOn, ${String(CACHE_WAIT_STEP_MS)});
 	};
 	const allow = (bytes) => {
-		if (sentAt === undefined) {
-			sentAt = clock();
-			measureOn();
-		}
+		if (sentAt === undefined) sentAt = clock();
 		clearTimeout(timer);
 		wait(expire, sentAt + limitFor(bytes) - clock());
+		// After the limit: the runtime refuses more than 10,000 timers of one
+		// request, and a call must end also when it refuses this one.
+		if (measuredAt === undefined) measureOn();
 	};
 	// The request leaves when the worker is done computing, and so does this
 	// timer. Time the worker spends before that is not the service's.
@@ -284,9 +284,9 @@ async function requestCache(service, url, payload) {
 
 // Both calls may reach the service twice (see fetchAnswer). A get changes
 // nothing. A set stores the same value under the same key again, and its TTL
-// starts again a moment later; a set from elsewhere in between ran at the same
-// time as this one, so either may win. A call that adds, counts or deletes must
-// not be sent again: extend fetchAnswer before adding one here.
+// starts again, at most one time limit later; a set from elsewhere in between
+// ran at the same time as this one, so either may win. A call that adds, counts
+// or deletes must not be sent again: extend fetchAnswer before adding one here.
 export function initializeCache(service, endpoint) {
 	return {
 		async get(key) {

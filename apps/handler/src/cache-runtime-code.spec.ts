@@ -134,6 +134,11 @@ class RuntimeDate extends Date {
 }
 /** Those of the instances that the current test started. */
 let activeTimers = new Set<NodeJS.Timeout>();
+/** The runtime refuses more timers of one request; a fired one still counts. */
+const MAX_TIMERS = 10_000;
+/** Those that the worker itself keeps open. */
+let heldTimers = 0;
+class TimerRefusedError extends Error {}
 
 /** Evaluates a runtime module once, as one worker instance does. */
 function startInstance<Binding>(name: string, initializer: string) {
@@ -160,9 +165,20 @@ function startInstance<Binding>(name: string, initializer: string) {
 		Date: RuntimeDate,
 		performance: runtimePerformance,
 		setTimeout: (callback: () => void, delayMs: number) => {
+			if (heldTimers + timers.size >= MAX_TIMERS) {
+				throw new TimerRefusedError();
+			}
 			const timer = setTimeout(() => {
-				timers.delete(timer);
-				callback();
+				try {
+					callback();
+				} catch (error) {
+					// It ends only the callback, as in the runtime.
+					if (!(error instanceof TimerRefusedError)) {
+						throw error;
+					}
+				} finally {
+					timers.delete(timer);
+				}
 			}, delayMs);
 			timers.add(timer);
 			return timer;
@@ -332,6 +348,7 @@ beforeEach(async () => {
 	clockOffsetMs = 0;
 	dateReads = 0;
 	activeTimers = new Set();
+	heldTimers = 0;
 	await listen();
 });
 
@@ -808,6 +825,20 @@ describe("cache calls", () => {
 		expect(ms).toBeLessThan(1600);
 	});
 
+	it("still end when the worker holds nearly all timers it may have", async () => {
+		answer = HANG;
+		heldTimers = MAX_TIMERS - 10;
+		const cache = startCache();
+
+		const { result, ms } = await timed(() =>
+			Promise.all(Array.from({ length: 8 }, () => outcome(cache.get("a")))),
+		);
+
+		expect(result).toEqual(Array.from({ length: 8 }, () => unavailable));
+		expect(ms).toBeLessThan(1600);
+		expect(activeTimers.size).toBe(0);
+	}, 5000);
+
 	it("pass on an error answer without a pause", async () => {
 		answer = (response) => {
 			response.statusCode = 500;
@@ -910,6 +941,24 @@ describe("cache calls of deliveries", () => {
 		expect(seen).toEqual({ slow: 2, stuck: 2 });
 		expect(activeTimers.size).toBe(0);
 	}, 20_000);
+
+	it("and those of requests do not cost each other the second send", async () => {
+		const { cache, runAsDelivery } = startWorker();
+		const asRequest: RunAsDelivery = (handler) => handler();
+		for (const [failing, next] of [
+			[runAsDelivery, asRequest],
+			[asRequest, runAsDelivery],
+		]) {
+			received = [];
+			answer = (response, body) =>
+				received.length <= 3 ? response.destroy() : VALUE(response, body);
+			expect(await outcome(failing(() => cache.get("a")))).toEqual(unavailable);
+			expect(received).toHaveLength(2);
+
+			expect(await next(() => cache.get("a"))).toBe("stored");
+			expect(received).toHaveLength(4);
+		}
+	});
 
 	it("get an answer that comes long after a request gave up", async () => {
 		answer = after(4000, VALUE);
