@@ -14,6 +14,17 @@ vi.hoisted(() => {
 	process.env.DB_POOL_MAX = "20";
 });
 
+/** The tests write rows and add a trigger, so they refuse any other database. */
+function assertLocalDatabase(): void {
+	const { hostname } = new URL(
+		process.env.DATABASE_URL ?? "postgres://localhost:5433/ploy",
+	);
+	if (!["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
+		throw new Error("AI delegation tests require a local PostgreSQL database");
+	}
+}
+assertLocalDatabase();
+
 const suffix = randomUUID();
 const organizationId = `ai-grants-${suffix}`;
 const projectId = `project-${suffix}`;
