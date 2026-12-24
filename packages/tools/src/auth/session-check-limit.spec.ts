@@ -34,6 +34,7 @@ const BROWSER = { "X-Ploy-Auth-Transport": "browser" };
 
 const SECRET = "test-secret";
 const PER_SESSION = 6000;
+const SIGN_OUTS_PER_SESSION = 600;
 const PER_IP = 600;
 
 let scopeCounter = 0;
@@ -134,7 +135,9 @@ async function setup(
 		}
 		return counts;
 	};
-	return { app, runtime, keys, statements, addSession, me, statuses };
+	const signOut = (headers: Record<string, string>) =>
+		app.request("/signout", { method: "POST", headers, body: "{}" });
+	return { app, runtime, keys, statements, addSession, me, signOut, statuses };
 }
 
 const encode = (value: unknown) =>
@@ -427,4 +430,119 @@ describe("session checks outside the auth binding", () => {
 			expect((await me(headers(1))).status).toBe(429);
 		},
 	);
+});
+
+describe("sign-out through the auth binding", () => {
+	it("signs a session out while other tokens do not verify", async () => {
+		const { addSession, me, signOut } = await setup();
+		const { token } = addSession();
+		const refused = refusedTokens.map(([, create]) => create());
+		for (let index = 0; index < PER_IP * 2; index++) {
+			const response = await signOut(binding(refused[index % refused.length]));
+			expect(response.status).toBe(200);
+		}
+		expect((await me(binding(token))).status).toBe(200);
+		expect((await signOut(binding(token))).status).toBe(200);
+		expect((await me(binding(token))).status).toBe(401);
+	});
+
+	it("ends every session of a project at once when all sign out", async () => {
+		const { addSession, me, signOut } = await setup();
+		const sessions = Array.from({ length: PER_IP + 100 }, () => addSession());
+		for (const { token } of sessions) {
+			const response = await signOut(binding(token));
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ success: true });
+			expect((await me(binding(token))).status).toBe(401);
+		}
+	});
+
+	it("limits one session without affecting the others", async () => {
+		const { addSession, me, signOut } = await setup();
+		const busy = addSession();
+		const sameUser = addSession(busy.userId);
+		const other = addSession();
+		for (let call = 0; call < SIGN_OUTS_PER_SESSION; call++) {
+			expect((await signOut(binding(busy.token))).status).toBe(200);
+		}
+		const limited = await signOut(binding(busy.token));
+		expect(limited.status).toBe(429);
+		expect(limited.headers.get("Retry-After")).toBe("60");
+		for (const { token } of [sameUser, other]) {
+			expect((await signOut(binding(token))).status).toBe(200);
+			expect((await me(binding(token))).status).toBe(401);
+		}
+	});
+
+	it("answers a second sign-out like the first and counts both per session", async () => {
+		const { addSession, keys, runtime, signOut } = await setup();
+		const { token, sessionId } = addSession();
+		for (let call = 0; call < 2; call++) {
+			const response = await signOut(binding(token));
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ success: true });
+		}
+		const key = `ploy-auth:${runtime.scope}:signOutPerSession:${sessionId}`;
+		expect(keys).toEqual([key, key]);
+	});
+
+	it.each(refusedTokens)(
+		"confirms a sign-out with %s without the database or a counter",
+		async (_name, token) => {
+			const { keys, signOut, statements } = await setup();
+			const response = await signOut(binding(token()));
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ success: true });
+			expect(statements).toEqual([]);
+			expect(keys).toEqual([]);
+		},
+	);
+
+	it("signs out a session that is over its limit of checks", async () => {
+		const { addSession, me, signOut, statuses } = await setup();
+		const { token } = addSession();
+		await statuses(PER_SESSION, () => binding(token));
+		expect((await me(binding(token))).status).toBe(429);
+		expect((await signOut(binding(token))).status).toBe(200);
+		vi.setSystemTime(Date.now() + 60_000);
+		expect((await me(binding(token))).status).toBe(401);
+	});
+
+	it("signs out while the limit store is unavailable", async () => {
+		consumeRateLimit.mockImplementation(
+			(_key, _limit, windowSeconds: number, _amount, failOpen: boolean) =>
+				Promise.resolve({
+					allowed: failOpen,
+					retryAfter: failOpen ? 0 : windowSeconds,
+					unavailable: true,
+				}),
+		);
+		const { addSession, me, signOut } = await setup(
+			{},
+			{ rateLimiter: redisAuthRateLimiter },
+		);
+		const { token } = addSession();
+		expect((await signOut(binding(token))).status).toBe(200);
+		expect((await me(binding(token))).status).toBe(401);
+	});
+});
+
+describe("sign-out outside the auth binding", () => {
+	it.each([
+		["an address", "203.0.113.4"],
+		["no address", null],
+	])("keeps the limit per address with %s", async (_name, clientIp) => {
+		const { addSession, me, runtime, signOut } = await setup({}, { clientIp });
+		const { token } = addSession();
+		const refused = { ...binding("made-up"), ...BROWSER };
+		for (let call = 0; call < PER_IP; call++) {
+			expect((await signOut(refused)).status).toBe(200);
+		}
+		const cookie = { Cookie: `${SESSION_COOKIE}=${token}`, ...BROWSER };
+		expect((await signOut(cookie)).status).toBe(429);
+
+		runtime.clientIp = "203.0.113.5";
+		expect((await signOut(cookie)).status).toBe(200);
+		expect((await me({ ...binding(token), ...BROWSER })).status).toBe(401);
+	});
 });
