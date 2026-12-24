@@ -2576,10 +2576,15 @@ export function createAuthRoutes(
 				);
 			}
 			if (result.needsRehash) {
+				const passwordHash = await hashPassword(password);
 				await rt.store.execute(
 					`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
-					[await hashPassword(password), now(), user.id, user.password_hash],
+					[passwordHash, now(), user.id, user.password_hash],
 				);
+				// The pending verification cookie below is tied to the stored hash. If
+				// the password changed meanwhile, this one was not stored and matches
+				// nothing.
+				user.password_hash = passwordHash;
 			}
 			if (transport === "cookie" && requiresVerification(rt, user)) {
 				rememberPendingVerification(c, rt, user);
