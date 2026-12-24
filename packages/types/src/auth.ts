@@ -47,6 +47,97 @@ export interface PloyAuth {
 	getSignInMethods: (userIds: string[]) => Promise<PloyUserSignInMethods[]>;
 
 	/**
+	 * Create an account with an email address and a password for the visitor
+	 * your server code is serving.
+	 *
+	 * With `options`, this does what a sign-up on `/_ploy/auth/signup` does: it
+	 * sends the verification email, whose link points to the host your worker
+	 * is served on, and the limits for sign-ups and auth emails count for `ip`.
+	 * Without `options`, as before, it sends no verification email and all
+	 * callers share the sign-up limit of an unknown address.
+	 *
+	 * The browser challenge is not asked for: check visitors yourself if you
+	 * need one. Runs the `beforeSignUp` hook with `ip`.
+	 * @param metadata Custom metadata stored with the user, up to 1 KB
+	 * @throws An error with `status` and `code`, e.g. 409 `user_exists`, 400
+	 * `weak_password` or 429 `rate_limited`
+	 */
+	signup: (
+		email: string,
+		password: string,
+		metadata?: Record<string, unknown>,
+		options?: PloyAuthSignUpOptions,
+	) => Promise<PloyAuthSignUpResult>;
+
+	/**
+	 * Sign a visitor in with their email address and password. The limit for
+	 * sign-in attempts counts for `ip`; the limit per email address holds
+	 * whatever address you pass. Runs the `beforeSignIn` hook with `ip`.
+	 * @throws An error with `status` and `code`, e.g. 401
+	 * `invalid_credentials` for a wrong password and an unknown address alike,
+	 * 403 `email_not_verified` or 429 `rate_limited`
+	 */
+	signin: (
+		email: string,
+		password: string,
+		options?: PloyAuthPasswordSignInOptions,
+	) => Promise<PloyAuthPasswordSignInResult>;
+
+	/**
+	 * Email a visitor a 6-digit sign-in code. Resolves the same way whether or
+	 * not the address has an account. The limits for auth emails count for `ip`
+	 * and for the email address. With sign-in links on, the email also carries
+	 * a link to the host your worker is served on.
+	 *
+	 * The browser challenge is not asked for: check visitors yourself if you
+	 * need one.
+	 * @throws An error with `status` and `code`, e.g. 429 `rate_limited` or 403
+	 * `email_code_disabled`
+	 */
+	requestEmailCode: (
+		email: string,
+		options?: PloyAuthEmailCodeOptions,
+	) => Promise<void>;
+
+	/**
+	 * Sign in with a code from `requestEmailCode`, creating the account when
+	 * sign-ups are on. Returns a token pair instead of setting a cookie. Runs
+	 * the `beforeSignUp` hook for a new account and `beforeSignIn` for an
+	 * existing one, with `ip`.
+	 * @throws An error with `status` and `code`, e.g. 400 `invalid_code`, 400
+	 * `too_many_attempts` or 429 `rate_limited`
+	 */
+	verifyEmailCode: (
+		email: string,
+		code: string,
+		options?: PloyAuthRequestOptions,
+	) => Promise<{ user: PloyUser; session: PloyAuthSession }>;
+
+	/**
+	 * Email a visitor a link to choose a new password, on the host your worker
+	 * is served on. Resolves the same way whether or not the address has an
+	 * account. The limits for auth emails count for `ip` and for the email
+	 * address.
+	 * @throws An error with `status` and `code`, e.g. 429 `rate_limited`
+	 */
+	requestPasswordReset: (
+		email: string,
+		options?: PloyAuthRedirectOptions,
+	) => Promise<void>;
+
+	/**
+	 * Set a new password with the `token` from the link of a password reset
+	 * email. Ends every session of the user and signs nobody in.
+	 * @throws An error with `status` and `code`, e.g. 400 `invalid_token`, 400
+	 * `weak_password` or 429 `rate_limited`
+	 */
+	resetPassword: (
+		token: string,
+		password: string,
+		options?: PloyAuthRequestOptions,
+	) => Promise<void>;
+
+	/**
 	 * Sign in with an ID token from Sign in with Apple or Google Sign-In on a
 	 * native app. The token's signature, issuer, audience, expiry and nonce
 	 * are verified, and each token signs in only once. Returns a token pair
@@ -132,8 +223,48 @@ export interface PloyIdTokenSignInInput {
 }
 
 export interface PloyAuthRequestOptions {
-	/** The end user's IP address, for rate limits and hooks. */
-	ip?: string;
+	/**
+	 * The visitor's IP address, for the limits per address, sign-up screening
+	 * and hooks: `request.headers.get("X-Real-IP")` of the request your worker
+	 * is serving. IPv6 addresses share the limits of their /64. Without it, or
+	 * with a value that is not one IP address, the call counts for one bucket
+	 * that all such calls of the project share, and hooks get `ip: null`.
+	 */
+	ip?: string | null;
+}
+
+export interface PloyAuthRedirectOptions extends PloyAuthRequestOptions {
+	/** Where the link in the email leads in the end: a path or URL of your app. */
+	redirect?: string;
+}
+
+export interface PloyAuthEmailCodeOptions extends PloyAuthRedirectOptions {
+	/** Stored with the user if the code creates the account, up to 1 KB. */
+	metadata?: Record<string, unknown>;
+}
+
+export interface PloyAuthPasswordSignInOptions extends PloyAuthRequestOptions {
+	/**
+	 * Pass `token` to get a token pair. A binding call cannot set the session
+	 * cookie, so without it you only learn that the password was right.
+	 */
+	transport?: "token";
+}
+
+export interface PloyAuthSignUpOptions extends PloyAuthRedirectOptions {
+	/** Pass `token` to get a token pair for the new user. */
+	transport?: "token";
+}
+
+export interface PloyAuthPasswordSignInResult {
+	user: PloyUser;
+	/** Present with `transport: "token"`. */
+	session?: PloyAuthSession;
+}
+
+export interface PloyAuthSignUpResult extends PloyAuthPasswordSignInResult {
+	/** The user has to verify the address first; there is no session yet. */
+	emailVerificationRequired?: true;
 }
 
 /** A native session's token pair. Times are ISO 8601. */
