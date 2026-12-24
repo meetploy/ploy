@@ -525,6 +525,8 @@ export async function runLibsqlWrite<T>(
 	}
 }
 
+type OnFailedUsage = (usage: StatementUsage[]) => void;
+
 // Each query gets its own client so the usage its pipeline reports cannot mix
 // with a concurrent query's. Creating an HTTP client is cheap: connections are
 // pooled by the global fetch dispatcher, not by the client.
@@ -533,6 +535,7 @@ async function runQuery<T>(
 	readOnly: boolean,
 	deadline: DbDeadline,
 	run: (client: Client) => Promise<T>,
+	onFailedUsage?: OnFailedUsage,
 ): Promise<{ value: T; usage: Array<StatementUsage | undefined> }> {
 	const attempt = async (timeoutMs: number, cancel?: AbortSignal) => {
 		const usage: Array<StatementUsage | undefined> = [];
@@ -546,6 +549,9 @@ async function runQuery<T>(
 		});
 		try {
 			return { value: await run(client), usage };
+		} catch (error) {
+			onFailedUsage?.(usage.filter((entry) => entry !== undefined));
+			throw error;
 		} finally {
 			client.close();
 		}
@@ -623,10 +629,15 @@ export async function executeStatement(
  */
 const BATCH_LEADING_STEPS = 1;
 
+/**
+ * `onFailedUsage` receives what the server metered for the steps that ran in a
+ * batch that ends in an error.
+ */
 export async function executeBatch(
 	placement: LibsqlPlacement,
 	statements: Array<{ query: string; params?: unknown[] }>,
 	deadline: DbDeadline,
+	onFailedUsage?: OnFailedUsage,
 ): Promise<DbResult[]> {
 	const readOnly =
 		statements.length > 0 &&
@@ -643,6 +654,7 @@ export async function executeBatch(
 					args: (statement.params ?? []) as InValue[],
 				})),
 			),
+		onFailedUsage,
 	);
 	const duration = performance.now() - start;
 	const statementUsage =

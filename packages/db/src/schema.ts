@@ -4062,6 +4062,13 @@ export const timerEntry = snakeCase.table(
 		primaryKey({ columns: [table.timerId, table.id] }),
 		index("timer_entry_status_time_idx").on(table.status, table.scheduledTime),
 		index("timer_entry_timer_id_idx").on(table.timerId),
+		// Lets the poller take turns between projects, see `claimDueTimerEntries`.
+		index("timer_entry_pending_owner_idx")
+			.on(
+				sql`coalesce(${table.sourceProjectId}, ${table.timerId})`,
+				table.scheduledTime,
+			)
+			.where(sql`${table.status} = 'pending'`),
 	],
 );
 

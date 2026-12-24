@@ -25,6 +25,7 @@ import {
 	invocationKind,
 	generateWrapperCode,
 	resolvePublicProtocol,
+	shouldRunWorkerFirst,
 	shouldUseLegacyAssetFallback,
 	tryServeDynamicAsset,
 	workerStartupLimits,
@@ -127,6 +128,41 @@ function loadPloyContextRuntimeWithGlobals(
 
 afterEach(() => {
 	vi.restoreAllMocks();
+});
+
+describe("shouldRunWorkerFirst", () => {
+	it.each<[string, string[], boolean]>([
+		["/api/users", ["/api/*"], true],
+		["/api/", ["/api/*"], true],
+		["/api", ["/api/*"], false],
+		["/v1/api/users", ["/api/*"], false],
+		["/api/docs/intro", ["/api/*", "!/api/docs/*"], false],
+		["/api/users", ["/api/*", "!/api/docs/*"], true],
+		["/anything/else", ["*"], true],
+		["/exact", ["/exact"], true],
+		["/exact/more", ["/exact"], false],
+		["/a.json", ["/*.json"], true],
+		["/axjson", ["/*.json"], false],
+		["/a.json/b", ["/*.json"], false],
+		["/en/blog/post/edit", ["/*/blog/*/edit"], true],
+		["/en/blog/edit", ["/*/blog/*/edit"], false],
+		["/abab", ["/*ab*ab"], true],
+		["/ab", ["/*ab*ab"], false],
+		["/aba", ["/aba*aba"], false],
+		["/abcabc", ["/**abc"], true],
+		["/a", ["/a**"], true],
+		["/a", [""], false],
+	])("%s with %j is %s", (pathname, patterns, expected) => {
+		expect(shouldRunWorkerFirst(pathname, patterns)).toBe(expected);
+	});
+
+	it("matches long paths against several wildcards", () => {
+		const start = performance.now();
+		expect(shouldRunWorkerFirst(`/${"a".repeat(180)}`, ["/*a*a*a*a*b"])).toBe(
+			false,
+		);
+		expect(performance.now() - start).toBeLessThan(500);
+	});
 });
 
 describe("shouldUseLegacyAssetFallback", () => {
