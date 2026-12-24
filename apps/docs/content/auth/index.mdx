@@ -78,6 +78,7 @@ Open **Auth** in the dashboard and select your project. The **Settings** tab has
 
 | Setting                    | Description                                                                                                                                                                    |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Display name               | The name your users see instead of the project name. Empty by default. See [Display name](#display-name).                                                                      |
 | Email and password         | Allow sign-up and sign-in with a password.                                                                                                                                     |
 | Magic link                 | Allow sign-in, and sign-up when allowed, with a one-time link sent by email. Needs email enabled for the organization. See [Sign-in links](/auth/emails#sign-in-links).        |
 | Email code                 | Allow sign-in, and sign-up when allowed, with a 6-digit code sent by email. Needs email enabled for the organization. See [Sign-in codes](/auth/emails#sign-in-codes).         |
@@ -101,6 +102,21 @@ Changes take effect on the next request; no redeploy is needed. At least one sig
 	credentials. Provider secrets are write-only: the dashboard shows whether one
 	is saved, never its value.
 </Callout>
+
+## Display name
+
+Your users see the project name, such as `acme-production`, on the [hosted pages](/auth/hosted-pages), in auth emails, including `{{app_name}}` in [templates](/auth/emails#email-templates), and in passkey prompts. Set a display name to show another one:
+
+```bash
+ploy api auth update my-app --org <org-id> --display-name "Acme"
+ploy api auth update my-app --org <org-id> --no-display-name
+```
+
+In the dashboard it is under **Auth → Settings → Display name**; through the API it is `displayName` on `PATCH /orgs/{id}/auth-bindings/{authBindingId}`, where `null` clears it.
+
+- Pages opened and emails sent after the change show the new name; there is no cache to wait for. Emails already sent and passkeys already saved on a device keep the old one.
+- The name is 1 to 60 characters on one line. Letters of any language, digits, spaces, punctuation and emoji are fine. Invisible characters, `<`, `>`, `@`, `://`, `{{` and `}}` are refused, and so is anything mail programs turn into a link, such as a phone number or `example.com`: write `Example` instead.
+- It does not change the project, its URLs, the [sender name and address](/auth/emails#sender-settings) of emails, sessions, or the domain passkeys belong to. Existing passkeys keep working.
 
 ## Sign-up screening
 
