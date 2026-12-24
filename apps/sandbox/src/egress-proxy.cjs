@@ -4,8 +4,9 @@
  * Sandboxes run on an `internal` Docker network with no internet route; their
  * only egress is this proxy (HTTP_PROXY / HTTPS_PROXY). The proxy allows the
  * public internet but DENIES any destination that resolves to a private,
- * loopback, link-local, CGNAT, or cloud-metadata address — except hosts on an
- * explicit allowlist (the Ploy AI endpoint), which are intentionally local.
+ * loopback, link-local, CGNAT, or cloud-metadata address. Two settings allow a
+ * local destination: SANDBOX_EGRESS_ALLOW opens a whole host:port, and an
+ * http:// SANDBOX_AI_URL opens its path on its host:port.
  *
  * This file is both the container runtime (run directly with node) and a
  * module required by net tests. No external dependencies.
@@ -80,45 +81,87 @@ function isBlockedIp(ip) {
 	return isBlockedIpv4(normalized);
 }
 
-/** Parse "host:port,host2:port2" plus the AI URL into a Set of "host:port". */
-function buildAllowlist(rawAllow, aiUrl) {
+/** One spelling per host: lower case, without the trailing dot. */
+function canonicalHost(host) {
+	return host.toLowerCase().replace(/\.$/, "");
+}
+
+/** Parse "host:port,host2:port2" into a Set of "host:port". */
+function buildAllowlist(rawAllow) {
 	const allow = new Set();
-	const add = (host, port) => {
-		if (host) {
-			allow.add(`${host.toLowerCase()}:${port}`);
-		}
-	};
 	for (const entry of (rawAllow ?? "").split(",")) {
-		const trimmed = entry.trim();
-		if (!trimmed) {
-			continue;
-		}
-		const [host, port] = trimmed.split(":");
-		add(host, port ?? "443");
-	}
-	if (aiUrl) {
-		try {
-			const url = new URL(aiUrl);
-			const port = url.port || (url.protocol === "https:" ? "443" : "80");
-			add(url.hostname, port);
-		} catch {
-			// ignore malformed AI URL
+		const [host, port] = entry.trim().split(":");
+		if (host) {
+			allow.add(`${canonicalHost(host)}:${port ?? "443"}`);
 		}
 	}
 	return allow;
 }
 
 function isAllowlisted(host, port, allowlist) {
-	return allowlist.has(`${host.toLowerCase()}:${port}`);
+	return allowlist.has(`${canonicalHost(host)}:${port}`);
+}
+
+/**
+ * The host, port and path that SANDBOX_AI_URL opens, or null when there is no
+ * path the proxy can hold a request to: a URL without one, or an https:// URL,
+ * whose requests arrive as tunnels.
+ */
+function parseAiEndpoint(aiUrl) {
+	if (!aiUrl || !URL.canParse(aiUrl)) {
+		return null;
+	}
+	const url = new URL(aiUrl);
+	const path = url.pathname.replace(/\/+$/, "");
+	if (url.protocol !== "http:" || !path) {
+		return null;
+	}
+	return { host: canonicalHost(url.hostname), port: url.port || "80", path };
+}
+
+const MAX_DECODE_ROUNDS = 5;
+
+/**
+ * Whether decoding the path, once or repeatedly, reveals a dot, slash or
+ * backslash that was not visible, or the path has a backslash at all. Servers
+ * differ in how they read those, so such a path has no single meaning.
+ */
+function hasAmbiguousPath(rawPath) {
+	if (rawPath.includes("\\")) {
+		return true;
+	}
+	const separators = (value) => value.match(/[./\\]/g)?.length ?? 0;
+	let path = rawPath;
+	for (let round = 0; round < MAX_DECODE_ROUNDS; round++) {
+		const decoded = path.replace(/%([0-9a-f]{2})/gi, (_match, hex) =>
+			String.fromCharCode(parseInt(hex, 16)),
+		);
+		if (decoded === path) {
+			return false;
+		}
+		if (separators(decoded) > separators(path)) {
+			return true;
+		}
+		path = decoded;
+	}
+	return true;
+}
+
+/** Whether a request may use the AI endpoint, given its raw and parsed URL. */
+function isAiPath(rawUrl, pathname, aiPath) {
+	return (
+		!hasAmbiguousPath(rawUrl.split(/[?#]/, 1)[0]) &&
+		(pathname === aiPath || pathname.startsWith(`${aiPath}/`))
+	);
 }
 
 /**
  * Resolve `host` and decide whether egress is permitted. Calls back with the
  * concrete IP to connect to (pinned, to defeat DNS rebinding) or an error.
+ * `allowLocal` is set for destinations a setting opens.
  */
-function checkDestination(host, port, allowlist, callback) {
-	if (isAllowlisted(host, port, allowlist)) {
-		// Allowlisted host may legitimately be local; resolve and connect as-is.
+function checkDestination(host, allowLocal, callback) {
+	if (allowLocal) {
 		dns.lookup(host, (err, address) => {
 			if (err) {
 				callback(err);
@@ -142,12 +185,25 @@ function checkDestination(host, port, allowlist, callback) {
 	});
 }
 
+/**
+ * Request headers for the upstream: the checked host, and no protocol switch,
+ * after which the proxy could not read the requests on the connection.
+ */
+function upstreamHeaders(headers, host) {
+	const forwarded = { ...headers, host };
+	if (forwarded.upgrade !== undefined) {
+		delete forwarded.upgrade;
+		delete forwarded.connection;
+	}
+	return forwarded;
+}
+
 function startServer(options = {}) {
 	const port = Number(options.port ?? process.env.PORT ?? 8080);
 	const allowlist = buildAllowlist(
 		options.allow ?? process.env.SANDBOX_EGRESS_ALLOW,
-		options.aiUrl ?? process.env.SANDBOX_AI_URL,
 	);
+	const ai = parseAiEndpoint(options.aiUrl ?? process.env.SANDBOX_AI_URL);
 
 	const server = http.createServer((req, res) => {
 		// Plain HTTP forwarding: req.url is an absolute URI.
@@ -158,8 +214,21 @@ function startServer(options = {}) {
 			res.writeHead(400).end("bad request");
 			return;
 		}
+		if (target.protocol !== "http:" && target.protocol !== "https:") {
+			res.writeHead(400).end("bad request");
+			return;
+		}
+		const host = canonicalHost(target.hostname);
 		const targetPort = target.port || "80";
-		checkDestination(target.hostname, targetPort, allowlist, (err, ip) => {
+		let allowLocal = isAllowlisted(host, targetPort, allowlist);
+		if (!allowLocal && ai?.host === host && ai.port === targetPort) {
+			if (!isAiPath(req.url, target.pathname, ai.path)) {
+				res.writeHead(403).end("egress blocked");
+				return;
+			}
+			allowLocal = true;
+		}
+		checkDestination(host, allowLocal, (err, ip) => {
 			if (err) {
 				res.writeHead(403).end("egress blocked");
 				return;
@@ -170,7 +239,10 @@ function startServer(options = {}) {
 					port: Number(targetPort),
 					method: req.method,
 					path: target.pathname + target.search,
-					headers: { ...req.headers, host: target.host },
+					headers: upstreamHeaders(
+						req.headers,
+						target.port ? `${host}:${target.port}` : host,
+					),
 				},
 				(proxyRes) => {
 					res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
@@ -182,11 +254,14 @@ function startServer(options = {}) {
 		});
 	});
 
-	// HTTPS tunneling via CONNECT host:port.
+	// HTTPS tunneling via CONNECT host:port. A tunnel hides the path, so the AI
+	// endpoint opens nothing here: its host follows the rule for every host.
 	server.on("connect", (req, clientSocket, head) => {
-		const [host, rawPort] = req.url.split(":");
+		const [rawHost, rawPort] = req.url.split(":");
+		const host = canonicalHost(rawHost);
 		const targetPort = rawPort || "443";
-		checkDestination(host, targetPort, allowlist, (err, ip) => {
+		const allowLocal = isAllowlisted(host, targetPort, allowlist);
+		checkDestination(host, allowLocal, (err, ip) => {
 			if (err) {
 				clientSocket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
 				clientSocket.end();
@@ -206,7 +281,7 @@ function startServer(options = {}) {
 	server.listen(port, () => {
 		// eslint-disable-next-line no-console
 		console.log(
-			`[ploy-egress] listening on ${port}; allowlist=${[...allowlist].join(",") || "(none)"}`,
+			`[ploy-egress] listening on ${port}; allowlist=${[...allowlist].join(",") || "(none)"}; ai=${ai ? `${ai.host}:${ai.port}${ai.path}` : "(none)"}`,
 		);
 	});
 	return server;

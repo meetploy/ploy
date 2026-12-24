@@ -327,6 +327,12 @@ run on a pluggable backend, selected with `SANDBOX_PROVIDER`:
 - `docker` is the default and the runtime Ploy ships. Each sandbox is a
   Docker container on the sandbox host, with per-project network isolation.
   This requires the sandbox service to have access to a Docker daemon.
+  Sandboxes reach private addresses only where you allow it: `SANDBOX_AI_URL`
+  opens its path on its host (use an `http://` URL with a path for a private
+  address; a private `https://` address is refused), and `SANDBOX_EGRESS_ALLOW`
+  opens whole `host:port` entries. After an update or a change to these settings,
+  the sandbox service replaces its egress proxy container at startup, which cuts
+  connections open through it. Running sandboxes stay up.
 - `boat` runs sandboxes on the hosted [Boat](https://docs.boat.dev) provider
   instead. No local Docker daemon or network-isolation setup is needed — Boat
   manages the machines. Set `BOAT_API_KEY` (from the Boat dashboard; a paid

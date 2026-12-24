@@ -348,9 +348,77 @@ export async function createInternalNetwork(name: string): Promise<void> {
 export async function connectNetwork(
 	network: string,
 	container: string,
+	ip?: string,
 ): Promise<void> {
+	if (ip) {
+		// Engines before 29 refuse a chosen address on these networks. They assign
+		// the lowest free one, so connect without it and let the caller compare.
+		const pinned = await runDocker([
+			"network",
+			"connect",
+			"--ip",
+			ip,
+			network,
+			container,
+		]);
+		if (pinned.exitCode === 0) {
+			return;
+		}
+	}
 	// Idempotent: ignore "already exists" errors.
 	await runDocker(["network", "connect", network, container]);
+}
+
+export async function disconnectNetwork(
+	network: string,
+	container: string,
+): Promise<void> {
+	await runDocker(["network", "disconnect", network, container]);
+}
+
+/** The container's address on each of its networks; empty when it is missing. */
+export async function containerNetworks(
+	container: string,
+): Promise<Record<string, string>> {
+	const result = await runDocker([
+		"inspect",
+		"-f",
+		"{{json .NetworkSettings.Networks}}",
+		container,
+	]);
+	if (result.exitCode !== 0) {
+		return {};
+	}
+	const networks = JSON.parse(result.stdout) as Record<
+		string,
+		{ IPAddress?: string }
+	>;
+	return Object.fromEntries(
+		Object.entries(networks).map(([name, { IPAddress }]) => [
+			name,
+			IPAddress ?? "",
+		]),
+	);
+}
+
+export async function containerLabel(
+	container: string,
+	label: string,
+): Promise<string | null> {
+	const result = await runDocker([
+		"inspect",
+		"-f",
+		`{{ index .Config.Labels "${label}" }}`,
+		container,
+	]);
+	return result.exitCode === 0 ? result.stdout.trim() : null;
+}
+
+export async function renameContainer(from: string, to: string): Promise<void> {
+	const result = await runDocker(["rename", from, to]);
+	if (result.exitCode !== 0) {
+		throw new Error(`docker rename failed: ${result.stderr}`);
+	}
 }
 
 export async function getContainerIpOnNetwork(
@@ -469,6 +537,7 @@ export interface RunEgressProxyOptions {
 	port: number;
 	allow?: string;
 	aiUrl?: string;
+	labels?: Record<string, string>;
 }
 
 /**
@@ -501,6 +570,9 @@ export async function runEgressProxy(
 	}
 	if (opts.aiUrl) {
 		args.push("-e", `SANDBOX_AI_URL=${opts.aiUrl}`);
+	}
+	for (const [key, value] of Object.entries(opts.labels ?? {})) {
+		args.push("--label", `${key}=${value}`);
 	}
 	args.push(opts.image, "node", "/egress-proxy.cjs");
 
