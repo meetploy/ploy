@@ -26,6 +26,12 @@ type EmailInboundList =
 export type EmailInbound = EmailInboundList["messages"][number];
 type EmailInboundRetryResponse =
 	paths["/orgs/{orgId}/email/inbound/{id}/retry"]["post"]["responses"]["200"]["content"]["application/json"];
+type EmailDeliverability =
+	paths["/orgs/{orgId}/email/deliverability"]["get"]["responses"]["200"]["content"]["application/json"];
+export type EmailBlockedAddress =
+	EmailDeliverability["blocked"]["addresses"][number];
+type EmailLiftResponse =
+	paths["/orgs/{orgId}/email/blocked/lift"]["post"]["responses"]["200"]["content"]["application/json"];
 
 export interface EmailOrgOptions {
 	org: string;
@@ -42,6 +48,11 @@ export interface EmailRemoveDomainOptions extends EmailOrgOptions {
 
 export interface EmailInboundListOptions extends EmailOrgOptions {
 	project?: string;
+}
+
+export interface EmailBlockedListOptions extends EmailOrgOptions {
+	project?: string;
+	offset?: string;
 }
 
 export interface EmailAddDomainOptions extends EmailOrgOptions {
@@ -271,6 +282,52 @@ export function createEmailCommand(): Command {
 			await retryInboundEmail(id, options);
 		});
 
+	const blocked = email
+		.command("blocked")
+		.description("List blocked addresses and lift a block");
+
+	blocked
+		.command("list")
+		.alias("ls")
+		.description(
+			"List addresses that are no longer emailed, why, and when the block can be lifted",
+		)
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--project <id>", "Only addresses this project's email got blocked")
+		.option("--offset <n>", "Skip this many addresses (100 are listed at once)")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api email blocked list --org org123",
+				"  ploy api email blocked list --org org123 --project prj123 --json",
+			].join("\n"),
+		)
+		.action(async (options: EmailBlockedListOptions) => {
+			await listBlockedEmail(options);
+		});
+
+	blocked
+		.command("lift <address>")
+		.description(
+			"Allow email to an address again after its mailbox was created or repaired (owners and admins; a new bounce blocks it for longer)",
+		)
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Example:",
+				"  ploy api email blocked lift user@example.com --org org123",
+			].join("\n"),
+		)
+		.action(async (address: string, options: EmailOrgOptions) => {
+			await liftBlockedEmail(address, options);
+		});
+
 	email.addHelpText(
 		"after",
 		["", "<domain> is a domain name (mail.example.com) or a domain ID."].join(
@@ -364,6 +421,95 @@ export async function retryInboundEmail(
 		);
 	} catch (error) {
 		exitOnApiError(error, INBOUND_HINTS);
+	}
+}
+
+const BLOCKED_PAGE_SIZE = 100;
+
+const BLOCK_REASONS: Record<EmailBlockedAddress["reason"], string> = {
+	bounce: "bounced",
+	complaint: "marked as spam",
+	manual: "blocked",
+};
+
+function describeLift(lift: EmailBlockedAddress["lift"]): string {
+	if (lift.status === "available") {
+		return "now";
+	}
+	return lift.availableAt ? `from ${lift.availableAt}` : "only by Ploy support";
+}
+
+export async function listBlockedEmail(
+	options: EmailBlockedListOptions,
+): Promise<void> {
+	const offset = Number(options.offset ?? 0);
+	if (!Number.isInteger(offset) || offset < 0) {
+		console.error("Error: --offset must be a whole number, 0 or more.");
+		process.exit(1);
+	}
+	try {
+		const client = await getApiClient();
+		const { blocked } = await requireData<EmailDeliverability>(
+			client.GET("/orgs/{orgId}/email/deliverability", {
+				params: {
+					path: { orgId: options.org },
+					query: {
+						...(options.project ? { projectId: options.project } : {}),
+						blockedLimit: BLOCKED_PAGE_SIZE,
+						blockedOffset: offset,
+					},
+				},
+			}),
+			"Failed to list blocked addresses",
+		);
+		if (options.json) {
+			console.log(JSON.stringify(blocked, null, 2));
+			return;
+		}
+		if (blocked.total === 0) {
+			console.log("No address is blocked.");
+			return;
+		}
+		for (const address of blocked.addresses) {
+			console.log(
+				`${address.email}  ${BLOCK_REASONS[address.reason]}  ${address.createdAt}`,
+			);
+			if (address.detail) {
+				console.log(`  ${address.detail}`);
+			}
+			console.log(`  Can be lifted: ${describeLift(address.lift)}`);
+		}
+		const next = offset + blocked.addresses.length;
+		if (next < blocked.total) {
+			console.log(
+				`${String(blocked.total - next)} more. Continue with --offset ${String(next)}.`,
+			);
+		}
+	} catch (error) {
+		exitOnApiError(error);
+	}
+}
+
+export async function liftBlockedEmail(
+	address: string,
+	options: EmailOrgOptions,
+): Promise<void> {
+	try {
+		const client = await getApiClient();
+		const { lift } = await requireData<EmailLiftResponse>(
+			client.POST("/orgs/{orgId}/email/blocked/lift", {
+				params: { path: { orgId: options.org } },
+				body: { email: address },
+			}),
+			"Failed to lift the block",
+		);
+		if (options.json) {
+			console.log(JSON.stringify(lift, null, 2));
+			return;
+		}
+		console.log(`Lifted the block of ${lift.email}. Nothing was sent.`);
+	} catch (error) {
+		exitOnApiError(error);
 	}
 }
 

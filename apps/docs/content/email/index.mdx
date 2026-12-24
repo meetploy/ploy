@@ -216,3 +216,43 @@ mistyped or invented addresses, then contact support to resume sending.
 
 After sending is resumed, the bounce and spam rates are measured from that
 moment, and Ploy waits 7 days before it warns or pauses automatically again.
+
+### Lift a block
+
+Lift a block when the mailbox did not exist or did not work at the time, and has
+been created or repaired since. Lifting only allows the next email: it sends
+nothing, does not send refused emails again, does not change your rates and does
+not resume paused sending.
+
+Organization owners and admins lift a block with **Lift block** next to the
+address, under **Settings** on the organization's or the project's **Email**
+page. On a project's page the list only holds addresses that project's email got
+blocked. The same works from the command line:
+
+```bash
+ploy api email blocked list --org <organization-id>
+ploy api email blocked lift user@example.com --org <organization-id>
+```
+
+A bounce blocks the address for every sender on Ploy, so its bounces are counted
+together, whoever sent the email:
+
+| Bounces | When the block can be lifted |
+| ------- | ---------------------------- |
+| First   | At once                      |
+| Second  | 7 days after the bounce      |
+| Third   | 30 days after the bounce     |
+| Later   | Only by Ploy support         |
+
+An organization can lift up to 20 blocks per UTC day.
+
+These blocks stay until you contact support:
+
+- addresses whose owner marked an email as spam
+- addresses that were blocked by hand
+
+You can only lift blocks that your own organization's email caused. Any other
+address gets the answer that it is not blocked, even if sending to it is refused
+with `recipient_suppressed`; contact support in that case.
+
+Owners and admins see under **Lifted blocks** who lifted which block and when.

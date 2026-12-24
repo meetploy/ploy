@@ -334,13 +334,16 @@ describe("both lists", () => {
 		await sendAndBounce(orgA, to);
 		removeSuppression.mockImplementationOnce(async () => {
 			await lift(orgA, to);
-			await sendAndBounce(orgA, to);
+			// Could be lifted at once, but SES was asked before it existed.
+			const refused = await send(orgA, to);
+			await bounce(refused.providerMessageId, to, "OnAccountSuppressionList");
 		});
-		expect(["lift_failed", "lift_not_yet"]).toContain(
-			(await refusal(lift(orgA, to))).code,
-		);
+		expect((await refusal(lift(orgA, to))).code).toBe("lift_failed");
 		expect(await rows(to)).toHaveLength(1);
 		expect(await lifts(to)).toHaveLength(1);
+
+		await lift(orgA, to);
+		expect(await rows(to)).toHaveLength(0);
 	});
 
 	test("changes no rates and does not resume paused sending", async () => {
@@ -580,11 +583,14 @@ describe("what an organization cannot lift", () => {
 		await sendAndBounce(orgB, to);
 		const foreign = await refusal(lift(orgA, to));
 		const unknown = await refusal(lift(orgA, address("unknown")));
-		expect({ ...foreign, message: foreign.message }).toEqual({
-			...unknown,
-			message: unknown.message,
-		});
-		expect(foreign.code).toBe("not_blocked");
+		for (const error of [foreign, unknown]) {
+			expect(error).toMatchObject({
+				code: "not_blocked",
+				status: 404,
+				message: "This address is not blocked.",
+				availableAt: undefined,
+			});
+		}
 		expect(getSuppression).not.toHaveBeenCalled();
 		expect(await rows(to)).toHaveLength(1);
 	});
