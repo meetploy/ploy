@@ -264,6 +264,10 @@ logger.info("Broker service starting", { hostname, port });
 const server = serve({
 	hostname,
 	port,
+	// A handler that computes cannot see that a connection was closed and would
+	// send its next call on it. So this outlasts the time a handler is busy; a
+	// handler that is not closes unused connections itself, after 5 seconds.
+	serverOptions: { keepAliveTimeout: 65_000 },
 	fetch: app.fetch,
 });
 

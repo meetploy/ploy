@@ -1,5 +1,3 @@
-import { createServer, type Server, type Socket, connect } from "node:net";
-
 import { expect } from "vitest";
 
 /** Few seconds, so the time-based tests wait for a real window. */
@@ -112,45 +110,4 @@ export function expectCached(page: Page, state: "hit" | "stale" = "hit") {
 	expect(page.age).not.toBeNull();
 	expect(Number.isInteger(page.age)).toBe(true);
 	expect(page.age).toBeGreaterThanOrEqual(0);
-}
-
-/**
- * A TCP proxy in front of Redis, so a test can take Redis away from the
- * broker (and only the broker) without touching the shared Redis itself.
- */
-export async function startRedisProxy(targetPort: number) {
-	const sockets = new Set<Socket>();
-	const server: Server = createServer((client) => {
-		const upstream = connect(targetPort, "127.0.0.1");
-		sockets.add(client);
-		sockets.add(upstream);
-		client.pipe(upstream).pipe(client);
-		const close = () => {
-			client.destroy();
-			upstream.destroy();
-			sockets.delete(client);
-			sockets.delete(upstream);
-		};
-		client.on("error", close);
-		upstream.on("error", close);
-		client.on("close", close);
-		upstream.on("close", close);
-	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const address = server.address();
-	if (address === null || typeof address === "string") {
-		throw new Error("No proxy port");
-	}
-	return {
-		port: address.port,
-		async stop() {
-			await new Promise<void>((resolve) => {
-				server.close(() => resolve());
-				for (const socket of sockets) {
-					socket.destroy();
-				}
-				sockets.clear();
-			});
-		},
-	};
 }
