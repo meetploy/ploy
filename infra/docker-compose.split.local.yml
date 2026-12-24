@@ -247,6 +247,7 @@ services:
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       - SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://internal:80/ai}
+      - SANDBOX_EGRESS_ALLOW=${SANDBOX_EGRESS_ALLOW:-}
       - SANDBOX_EGRESS_SCRIPT=${SANDBOX_EGRESS_SCRIPT:-/opt/ploy-sandbox/egress-proxy.cjs}
       # Pulled from the registry — local compose has no build step for the
       # runtime image, and the in-container Dockerfile-build fallback can't fire

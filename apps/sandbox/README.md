@@ -61,7 +61,9 @@ destinations below. Point `apps/api` at this service via `SANDBOX_URL`.
 `http://internal:80/ai`, the proxy allows `/ai` and everything below `/ai/`, and
 answers 403 for any other path on that host and port. The proxy decides on the
 normalised path and forwards that same path. On this host it refuses backslashes
-and percent-encoded dots, slashes and backslashes (also encoded more than once).
+and percent-encoded dots, slashes and backslashes (also encoded more than once),
+so AI paths that contain `%2F`, such as `/ai/v1/models/openai%2Fgpt`, are
+answered with 403.
 
 - **A URL without a path** (`http://gateway:80`) opens nothing, because there is
   no path to hold requests to. The host follows the general rule: public
@@ -90,8 +92,10 @@ settings changed: the first at startup, the build proxy at the next build.
   files.
 - Connections open through the proxy at that moment are cut, including streaming
   answers and downloads. Clients have to retry them.
-- If Docker cannot create the new container, the old one stays in place and
-  launches fail with the error until it can.
+- The new proxy takes over once it answers on its port. If it does not within 15
+  seconds, or Docker cannot create it, the old one stays in place and launches
+  fail with the error.
+- A replacement that is interrupted is completed at the next start.
 
 Set `SANDBOX_AUTH_TOKEN` to a long random secret (the same value on `apps/api`):
 the control plane rejects any request that doesn't present it as

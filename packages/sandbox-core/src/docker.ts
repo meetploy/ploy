@@ -4,6 +4,8 @@
  * container plus a named volume that survives stop/resume.
  */
 import { spawn } from "node:child_process";
+import { isIP } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import {
 	HARDENED_SANDBOX_PIDS_LIMIT,
@@ -376,7 +378,7 @@ export async function disconnectNetwork(
 	await runDocker(["network", "disconnect", network, container]);
 }
 
-/** The container's address on each of its networks; empty when it is missing. */
+/** The container's address on each of its networks; "" while it is stopped. */
 export async function containerNetworks(
 	container: string,
 ): Promise<Record<string, string>> {
@@ -387,7 +389,7 @@ export async function containerNetworks(
 		container,
 	]);
 	if (result.exitCode !== 0) {
-		return {};
+		throw new Error(`docker inspect failed: ${result.stderr}`);
 	}
 	const networks = JSON.parse(result.stdout) as Record<
 		string,
@@ -435,7 +437,7 @@ export async function getContainerIpOnNetwork(
 		return null;
 	}
 	const ip = result.stdout.trim();
-	return ip.length > 0 ? ip : null;
+	return isIP(ip) ? ip : null;
 }
 
 export async function imageExists(image: string): Promise<boolean> {
@@ -584,6 +586,29 @@ export async function runEgressProxy(
 	// Give the proxy internet access via the default bridge.
 	await connectNetwork("bridge", opts.name);
 	return id;
+}
+
+const PROXY_START_TIMEOUT_MS = 15_000;
+
+/** Wait until the proxy answers HTTP on its port, asked from inside it. */
+export async function waitForEgressProxy(
+	container: string,
+	port: number,
+): Promise<void> {
+	const probe = `require("node:http").get({ port: ${String(port)}, path: "/" }, () => process.exit(0)).on("error", () => process.exit(1))`;
+	const deadline = Date.now() + PROXY_START_TIMEOUT_MS;
+	while (Date.now() < deadline) {
+		const result = await runDocker(["exec", container, "node", "-e", probe], {
+			timeoutMs: 5000,
+		});
+		if (result.exitCode === 0) {
+			return;
+		}
+		await sleep(250);
+	}
+	throw new Error(
+		`egress proxy ${container} does not answer on port ${String(port)}`,
+	);
 }
 
 export async function startContainer(containerId: string): Promise<void> {

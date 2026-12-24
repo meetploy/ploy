@@ -89,4 +89,17 @@ describe.runIf(dockerReady)("egress proxy container", () => {
 		await ensureEgressProxy();
 		expect(docker("inspect", "-f", "{{.Id}}", proxyName)).toBe(after);
 	}, 60000);
+
+	test("a new proxy that does not answer leaves the running one in place", async () => {
+		const before = docker("inspect", "-f", "{{.Id}}", proxyName);
+		vi.stubEnv("SANDBOX_EGRESS_PORT", "99999");
+		vi.resetModules();
+		const restarted = await import("./network.js");
+		await expect(restarted.ensureEgressProxy()).rejects.toThrow(
+			"does not answer on port 99999",
+		);
+		expect(docker("inspect", "-f", "{{.Id}}", proxyName)).toBe(before);
+		expect(docker("ps", "-aq", "-f", `name=${proxyName}-next`)).toBe("");
+		expect(get(`http://${aiHost}/base/ai/x`)).toBe("200 /base/ai/x");
+	}, 60000);
 });

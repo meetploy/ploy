@@ -16,6 +16,7 @@ import {
 	renameContainer,
 	runEgressProxy,
 	startContainer,
+	waitForEgressProxy,
 } from "@meetploy/sandbox-core";
 
 import type { SandboxScope } from "@meetploy/shared";
@@ -28,6 +29,7 @@ const PROXY_NAME = process.env.SANDBOX_EGRESS_NAME ?? "ploy-sandbox-egress";
 const PROXY_IMAGE = process.env.SANDBOX_EGRESS_IMAGE ?? "node:22-bookworm-slim";
 const PROXY_PORT = Number(process.env.SANDBOX_EGRESS_PORT ?? 8080);
 const PROXY_CONFIG_LABEL = "ploy.egress.config";
+const PROXY_NETWORKS_LABEL = "ploy.egress.networks";
 
 // The proxy script ships next to this module (copied into dist on build) and is
 // bind-mounted into the proxy container. When this service runs in a container
@@ -68,51 +70,97 @@ function networkName(scope: SandboxScope): string {
 		: `${SANDBOX_NETWORK_PREFIX}-${safe}`;
 }
 
+async function moveNetwork(
+	network: string,
+	ip: string,
+	from: string,
+	to: string,
+): Promise<void> {
+	await disconnectNetwork(network, from);
+	await connectNetwork(network, to, ip);
+	const nextIp = await getContainerIpOnNetwork(to, network);
+	if (ip && nextIp !== ip) {
+		logger.warn(
+			"Sandbox egress proxy changed address; running sandboxes on this network have no egress until they are suspended and resumed",
+			{ network, previousIp: ip, ip: nextIp },
+		);
+	}
+}
+
 /**
- * Start a proxy with the current script and settings and let it take over the
- * networks of the one it replaces. A running sandbox has the proxy's address in
- * its environment, so the new proxy takes the same address on each.
+ * Undo a replacement that a stop of this service interrupted, so that one proxy
+ * holds every network again. The label on the new proxy lists them all, also
+ * the one that was on neither proxy at that moment.
+ */
+async function recoverEgressProxy(
+	proxyName: string,
+	nextName: string,
+): Promise<void> {
+	if ((await containerState(nextName)) === "missing") {
+		return;
+	}
+	if ((await containerState(proxyName)) === "missing") {
+		await renameContainer(nextName, proxyName);
+		return;
+	}
+	const saved = await containerLabel(nextName, PROXY_NETWORKS_LABEL);
+	const held = await containerNetworks(proxyName);
+	for (const [network, ip] of Object.entries(
+		JSON.parse(saved || "{}") as Record<string, string>,
+	)) {
+		if (!(network in held)) {
+			await moveNetwork(network, ip, nextName, proxyName);
+		}
+	}
+	await removeContainer(nextName);
+}
+
+/**
+ * Start a proxy with the current script and settings and, once it answers, let
+ * it take over the networks of the one it replaces. A running sandbox has the
+ * proxy's address in its environment, so the new proxy takes the same address
+ * on each.
  */
 async function installEgressProxy(
 	proxyName: string,
+	nextName: string,
 	config: { allow?: string; aiUrl?: string },
 	configHash: string,
 ): Promise<void> {
-	const nextName = `${proxyName}-next`;
-	// A leftover `-next` is an interrupted takeover that may hold networks already.
-	const networks = {
-		...(await containerNetworks(nextName)),
-		...(await containerNetworks(proxyName)),
-	};
-	await removeContainer(nextName);
+	const networks =
+		(await containerState(proxyName)) === "missing"
+			? {}
+			: await containerNetworks(proxyName);
+	delete networks.bridge;
 	ensureProxyScript();
-	await runEgressProxy({
-		name: nextName,
-		image: PROXY_IMAGE,
-		network: "bridge",
-		scriptHostPath: PROXY_SCRIPT_PATH,
-		port: PROXY_PORT,
-		labels: { [PROXY_CONFIG_LABEL]: configHash },
-		...config,
-	});
+	try {
+		await runEgressProxy({
+			name: nextName,
+			image: PROXY_IMAGE,
+			network: "bridge",
+			scriptHostPath: PROXY_SCRIPT_PATH,
+			port: PROXY_PORT,
+			labels: {
+				[PROXY_CONFIG_LABEL]: configHash,
+				[PROXY_NETWORKS_LABEL]: JSON.stringify(networks),
+			},
+			...config,
+		});
+		await waitForEgressProxy(nextName, PROXY_PORT);
+	} catch (error) {
+		await removeContainer(nextName);
+		throw error;
+	}
 	for (const [network, ip] of Object.entries(networks)) {
-		if (network === "bridge") {
-			continue;
-		}
-		await disconnectNetwork(network, proxyName);
-		await connectNetwork(network, nextName, ip);
-		const nextIp = await getContainerIpOnNetwork(nextName, network);
-		if (ip && nextIp !== ip) {
-			logger.warn(
-				"Sandbox egress proxy changed address; running sandboxes on this network have no egress until they are suspended and resumed",
-				{ network, previousIp: ip, ip: nextIp },
-			);
-		}
+		await moveNetwork(network, ip, proxyName, nextName);
 	}
 	await removeContainer(proxyName);
 	await renameContainer(nextName, proxyName);
 	logger.info("Started sandbox egress proxy");
 }
+
+/** Proxies this process has seen answer; a launch does not ask them again. */
+const answeringProxies = new Set<string>();
 
 async function startEgressProxy(
 	proxyName: string,
@@ -134,12 +182,19 @@ async function startEgressProxy(
 			]),
 		)
 		.digest("hex");
+	const nextName = `${proxyName}-next`;
+	await recoverEgressProxy(proxyName, nextName);
 	if ((await containerLabel(proxyName, PROXY_CONFIG_LABEL)) === configHash) {
-		if ((await containerState(proxyName)) === "running") {
+		const running = (await containerState(proxyName)) === "running";
+		if (running && answeringProxies.has(proxyName)) {
 			return;
 		}
 		try {
-			await startContainer(proxyName);
+			if (!running) {
+				await startContainer(proxyName);
+			}
+			await waitForEgressProxy(proxyName, PROXY_PORT);
+			answeringProxies.add(proxyName);
 			return;
 		} catch (error) {
 			// A pinned address can be taken while the proxy is down.
@@ -148,7 +203,8 @@ async function startEgressProxy(
 			});
 		}
 	}
-	await installEgressProxy(proxyName, config, configHash);
+	await installEgressProxy(proxyName, nextName, config, configHash);
+	answeringProxies.add(proxyName);
 }
 
 const startingProxies = new Map<string, Promise<void>>();
