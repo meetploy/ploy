@@ -654,6 +654,26 @@ describe("password reset", () => {
 				callbackURL: "http://localhost:3002/dashboard",
 			},
 		});
+		// Better Auth refuses a link for a session that already ended, so the
+		// reset lands after that check, just before the provider is stored.
+		const create = db.insert.bind(db);
+		const insert = vi.spyOn(db, "insert").mockImplementation((table) => {
+			const query = create(table);
+			if ((table as unknown) !== tables.account) {
+				return query;
+			}
+			const values = query.values.bind(query);
+			query.values = ((...args: Parameters<typeof values>) => {
+				const statement = values(...args);
+				const execute = statement.execute.bind(statement);
+				statement.execute = (async (...input: Parameters<typeof execute>) => {
+					await resetPassword(user.email);
+					return await execute(...input);
+				}) as typeof execute;
+				return statement;
+			}) as typeof values;
+			return query;
+		});
 		const remove = db.delete.bind(db);
 		let signedIn = false;
 		const spy = vi.spyOn(db, "delete").mockImplementation((table) => {
@@ -675,10 +695,8 @@ describe("password reset", () => {
 			accountId: `github-${user.id}`,
 			email: user.email,
 			cookie: user.cookie,
-			during: async () => {
-				await resetPassword(user.email);
-			},
 		});
+		insert.mockRestore();
 		spy.mockRestore();
 
 		expect(signedIn).toBe(true);
