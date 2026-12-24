@@ -17,6 +17,8 @@ import {
 	signFlow,
 } from "./tokens.js";
 
+import type { AuthHooksRuntime } from "./hooks.js";
+import type { NativeSessionTokens } from "./token-sessions.js";
 import type { AuthRuntime, AuthSettings } from "./types.js";
 
 const { consumeRateLimit } = vi.hoisted(() => ({ consumeRateLimit: vi.fn() }));
@@ -36,6 +38,7 @@ const SECRET = "test-secret";
 const PER_SESSION = 6000;
 const SIGN_OUTS_PER_SESSION = 600;
 const PER_IP = 600;
+const TOKENS_PER_IP = 120;
 
 let scopeCounter = 0;
 
@@ -137,7 +140,48 @@ async function setup(
 	};
 	const signOut = (headers: Record<string, string>) =>
 		app.request("/signout", { method: "POST", headers, body: "{}" });
-	return { app, runtime, keys, statements, addSession, me, signOut, statuses };
+	const post = (
+		path: string,
+		body: object,
+		headers: Record<string, string> = binding(),
+	) =>
+		app.request(path, { method: "POST", headers, body: JSON.stringify(body) });
+	const revoke = (
+		token: string | undefined,
+		headers?: Record<string, string>,
+		body: object = {},
+	) => post("/token/revoke", { token, ...body }, headers);
+	const addNativeSession = async (userId = addUser()) => {
+		const { session } = (await (
+			await post("/sessions", { userId })
+		).json()) as { session: NativeSessionTokens };
+		return session;
+	};
+	const refresh = (refreshToken: string) =>
+		post("/token", {
+			grant_type: "refresh_token",
+			refresh_token: refreshToken,
+			clientIp: "203.0.113.99",
+		});
+	const sessionRows = () =>
+		db
+			.prepare(`SELECT id, user_id, revoked FROM ${PLOY_AUTH_TABLES.sessions}`)
+			.all() as { id: string; user_id: string; revoked: number }[];
+	return {
+		app,
+		db,
+		runtime,
+		keys,
+		statements,
+		addNativeSession,
+		addSession,
+		me,
+		refresh,
+		revoke,
+		sessionRows,
+		signOut,
+		statuses,
+	};
 }
 
 const encode = (value: unknown) =>
@@ -545,4 +589,229 @@ describe("sign-out outside the auth binding", () => {
 		expect((await signOut(cookie)).status).toBe(200);
 		expect((await me({ ...binding(token), ...BROWSER })).status).toBe(401);
 	});
+});
+
+describe("revoking through the auth binding", () => {
+	const unmatchedTokens = refusedTokens.flatMap(([name, create]) => {
+		const token = create();
+		return token ? [[name, token] as const] : [];
+	});
+
+	it("revokes a session while other tokens match no session", async () => {
+		const { addNativeSession, me, refresh, revoke } = await setup();
+		const session = await addNativeSession();
+		for (let index = 0; index < TOKENS_PER_IP * 2; index++) {
+			const [, token] = unmatchedTokens[index % unmatchedTokens.length];
+			expect((await revoke(token)).status).toBe(200);
+		}
+		expect((await me(binding(session.accessToken))).status).toBe(200);
+		expect((await revoke(session.refreshToken)).status).toBe(200);
+		expect((await me(binding(session.accessToken))).status).toBe(401);
+		expect((await refresh(session.refreshToken)).status).toBe(401);
+	});
+
+	it("ends every session of a project when all are revoked at once", async () => {
+		const { addSession, me, revoke } = await setup();
+		const sessions = Array.from({ length: TOKENS_PER_IP + 30 }, () =>
+			addSession(),
+		);
+		for (const { token } of sessions) {
+			expect((await revoke(token)).status).toBe(200);
+			expect((await me(binding(token))).status).toBe(401);
+		}
+	});
+
+	it("limits one session without affecting the others", async () => {
+		const { addSession, me, revoke } = await setup();
+		const busy = addSession();
+		const sameUser = addSession(busy.userId);
+		const other = addSession();
+		for (let call = 0; call < SIGN_OUTS_PER_SESSION; call++) {
+			expect((await revoke(busy.token)).status).toBe(200);
+		}
+		const limited = await revoke(busy.token);
+		expect(limited.status).toBe(429);
+		expect(limited.headers.get("Retry-After")).toBe("60");
+		expect(await limited.json()).toMatchObject({ code: "rate_limited" });
+		for (const { token } of [sameUser, other]) {
+			expect((await revoke(token)).status).toBe(200);
+			expect((await me(binding(token))).status).toBe(401);
+		}
+	});
+
+	it("counts every token of a session together with its sign-outs", async () => {
+		const { addNativeSession, keys, refresh, revoke, runtime, ...rest } =
+			await setup();
+		const first = await addNativeSession();
+		const second = (
+			(await (await refresh(first.refreshToken)).json()) as {
+				session: NativeSessionTokens;
+			}
+		).session;
+		const [{ id }] = rest.sessionRows();
+		keys.length = 0;
+		await rest.signOut(binding(second.accessToken));
+		for (const token of [
+			first.accessToken,
+			first.refreshToken,
+			second.accessToken,
+			second.refreshToken,
+		]) {
+			expect((await revoke(token)).status).toBe(200);
+		}
+		expect(keys).toEqual(
+			Array(5).fill(`ploy-auth:${runtime.scope}:signOutPerSession:${id}`),
+		);
+	});
+
+	it.each([
+		...unmatchedTokens,
+		["a verified access token", jwt(claims({ exp: 4102444800 }))] as const,
+	])(
+		"counts nothing for a token that matches no session: %s",
+		async (_name, token) => {
+			const { keys, revoke, statements } = await setup();
+			const response = await revoke(token);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ success: true });
+			expect(keys).toEqual([]);
+			expect(statements.length).toBeLessThanOrEqual(1);
+		},
+	);
+
+	it("finds the session of a refresh token with one indexed query", async () => {
+		const { addNativeSession, db, revoke, statements } = await setup();
+		const { refreshToken } = await addNativeSession();
+		for (const token of [createRefreshToken(), refreshToken]) {
+			statements.length = 0;
+			await revoke(token);
+			const reads = statements.filter((sql) => sql.startsWith("SELECT"));
+			expect(reads).toHaveLength(1);
+			const plan = db.prepare(`EXPLAIN QUERY PLAN ${reads[0]}`).all("hash");
+			expect(plan.map(({ detail }) => detail)).toEqual([
+				expect.stringMatching(/^SEARCH r USING INDEX .*\(token_hash=\?\)$/),
+				expect.stringMatching(/^SEARCH s USING INDEX .*\(id=\?\)$/),
+			]);
+		}
+	});
+
+	it("asks for a token without the database or a counter", async () => {
+		const { keys, revoke, statements } = await setup();
+		const response = await revoke(undefined);
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({ code: "invalid_request" });
+		expect(statements).toEqual([]);
+		expect(keys).toEqual([]);
+	});
+
+	it.each<
+		[
+			string,
+			(first: NativeSessionTokens, second: NativeSessionTokens) => string,
+		]
+	>([
+		["its access token", (_first, second) => second.accessToken],
+		["its refresh token", (_first, second) => second.refreshToken],
+		["a replaced access token", (first) => first.accessToken],
+		["a replaced refresh token", (first) => first.refreshToken],
+	])("ends a session by %s, and once only", async (_name, pick) => {
+		const after = vi.fn<AuthHooksRuntime["after"]>(() => Promise.resolve());
+		const { addNativeSession, me, refresh, revoke, sessionRows } = await setup(
+			{},
+			{
+				hooks: {
+					before: () => Promise.resolve({ allow: true, message: null }),
+					after,
+				},
+			},
+		);
+		const first = await addNativeSession();
+		const { session: second } = (await (
+			await refresh(first.refreshToken)
+		).json()) as { session: NativeSessionTokens };
+		expect((await me(binding(second.accessToken))).status).toBe(200);
+		after.mockClear();
+		for (let call = 0; call < 2; call++) {
+			const response = await revoke(pick(first, second));
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ success: true });
+			expect(sessionRows()).toMatchObject([{ revoked: 1 }]);
+		}
+		expect((await me(binding(second.accessToken))).status).toBe(401);
+		expect((await refresh(second.refreshToken)).status).toBe(401);
+		expect(after.mock.calls).toEqual([
+			["afterSignOut", expect.objectContaining({ userId: "user-1" })],
+		]);
+	});
+
+	it("ends a session by an expired access token", async () => {
+		const { addNativeSession, refresh, revoke, sessionRows } = await setup({
+			accessTokenTtl: 300,
+		});
+		const session = await addNativeSession();
+		vi.setSystemTime(Date.now() + 301_000);
+		const response = await revoke(session.accessToken);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true });
+		expect(sessionRows()).toMatchObject([{ revoked: 1 }]);
+		expect((await refresh(session.refreshToken)).status).toBe(401);
+	});
+
+	it("confirms a session that was already signed out", async () => {
+		const { addSession, revoke, sessionRows, signOut } = await setup();
+		const { token } = addSession();
+		await signOut(binding(token));
+		const response = await revoke(token);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true });
+		expect(sessionRows()).toMatchObject([{ revoked: 1 }]);
+	});
+
+	it("revokes while the limit store is unavailable", async () => {
+		consumeRateLimit.mockImplementation(
+			(_key, _limit, windowSeconds: number, _amount, failOpen: boolean) =>
+				Promise.resolve({
+					allowed: failOpen,
+					retryAfter: failOpen ? 0 : windowSeconds,
+					unavailable: true,
+				}),
+		);
+		const { addSession, me, revoke } = await setup(
+			{},
+			{ rateLimiter: redisAuthRateLimiter },
+		);
+		const { token } = addSession();
+		expect((await revoke(token)).status).toBe(200);
+		expect((await me(binding(token))).status).toBe(401);
+	});
+});
+
+describe("revoking with an address or outside the auth binding", () => {
+	it.each<[string, string | null, Record<string, string>, object]>([
+		["a call that names an address", null, {}, { clientIp: "203.0.113.4" }],
+		["a call that carries an address", "203.0.113.4", {}, {}],
+		["a public call with an address", "203.0.113.4", BROWSER, {}],
+		["a public call without an address", null, BROWSER, {}],
+	])(
+		"keeps the limit per address for %s",
+		async (_name, clientIp, marker, body) => {
+			const { addSession, keys, me, revoke, runtime } = await setup(
+				{},
+				{ clientIp },
+			);
+			const { token } = addSession();
+			const headers = { ...binding(), ...marker };
+			for (let call = 0; call < TOKENS_PER_IP; call++) {
+				expect((await revoke("made-up", headers, body)).status).toBe(200);
+			}
+			expect((await revoke(token, headers, body)).status).toBe(429);
+			expect(new Set(keys).size).toBe(1);
+			expect(keys[0]).toContain(":tokenPerIp:");
+			expect((await me(binding(token))).status).toBe(200);
+
+			runtime.clientIp = "203.0.113.5";
+			expect((await revoke(token, headers)).status).toBe(200);
+			expect((await me(binding(token))).status).toBe(401);
+		},
+	);
 });
