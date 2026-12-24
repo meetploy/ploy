@@ -41,6 +41,11 @@ export const AUTH_RATE_LIMITS = {
 	 * hundred such pages in one session.
 	 */
 	checkPerSession: { limit: 6000, windowSeconds: 60 },
+	/**
+	 * Sign-outs by the app's server code, counted per session and apart from
+	 * its checks, so a session over its limit of checks can still sign out.
+	 */
+	signOutPerSession: { limit: 600, windowSeconds: 60 },
 	/** Verification, password reset and sign-in link emails requested from one IP. */
 	emailPerIp: { limit: 10, windowSeconds: 60 * 60 },
 	/** Short burst shared by every auth email endpoint, including sign-up. */
