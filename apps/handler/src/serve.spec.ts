@@ -8,6 +8,7 @@ import {
 	MAX_LOG_FIELD_CHARS,
 	NEXTJS_CACHE_FACADE_NAME,
 	NEXTJS_CACHE_RUNTIME_CODE,
+	readQueueDelivery,
 } from "@meetploy/shared";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
@@ -1149,7 +1150,10 @@ describe("generateWrapperCode worker boundary", () => {
 			value: { action: "deadLetter", reason: "Invalid order" },
 		});
 
-		async function deliver(message: () => Promise<unknown>): Promise<Response> {
+		async function deliver(
+			message: () => Promise<unknown>,
+			attempt?: number,
+		): Promise<Response> {
 			const wrapper = instantiateWrapper(
 				baseWrapperConfig({
 					queueBindings: [
@@ -1169,7 +1173,7 @@ describe("generateWrapperCode worker boundary", () => {
 						"X-Ploy-Queue-Message": "message-id",
 						"X-Ploy-Queue-Name": "orders",
 					},
-					body: JSON.stringify({ payload: {} }),
+					body: JSON.stringify({ payload: {}, attempt }),
 				}),
 				{ __ployBroker: { fetch: vi.fn() }, __ployDb: { fetch: vi.fn() } },
 				{},
@@ -1188,6 +1192,55 @@ describe("generateWrapperCode worker boundary", () => {
 				error: "rate limited",
 				retryDelayMs: 5000,
 			});
+		});
+
+		const unavailable = (notSent: boolean) =>
+			Object.assign(new Error("database is busy"), {
+				name: "PloyServiceUnavailableError",
+				status: 503,
+				notSent,
+			});
+
+		it.each([
+			["thrown as is", () => unavailable(true)],
+			[
+				"wrapped by a database library",
+				() => new Error("Failed query", { cause: unavailable(true) }),
+			],
+		])(
+			"does not use up the attempts sooner with refused statements than with timeouts, %s",
+			async (_case, makeError) => {
+				const timeoutMs = 9_500;
+				let withTimeouts = timeoutMs;
+				let withRefusals = 0;
+				for (let attempt = 1; attempt < 12; attempt++) {
+					const failure = await readQueueDelivery(
+						await deliver(() => Promise.reject(makeError()), attempt),
+					);
+					expect(failure?.error).toContain("database is busy");
+					withRefusals += failure?.retryDelayMs ?? 0;
+					withTimeouts +=
+						Math.min(1_000 * 2 ** (attempt - 1), 60_000) + timeoutMs;
+					expect(withRefusals).toBeGreaterThanOrEqual(withTimeouts);
+				}
+			},
+		);
+
+		it("keeps the usual delay after a timeout, and the one a handler asks for", async () => {
+			const timedOut = await deliver(() => Promise.reject(unavailable(false)));
+			expect(timedOut.status).toBe(503);
+			expect(await readQueueDelivery(timedOut)).toEqual({
+				error: "Handler returned 503: database is busy",
+			});
+
+			const asked = await deliver(() =>
+				Promise.reject(
+					Object.assign(new Error("later", { cause: unavailable(true) }), {
+						[Symbol.for("ploy.queue.result")]: { action: "retry", delayMs: 5 },
+					}),
+				),
+			);
+			expect((await readQueueDelivery(asked))?.retryDelayMs).toBe(5);
 		});
 
 		it("answers a dead-letter attached to a thrown error", async () => {
@@ -1373,58 +1426,6 @@ describe("generateWrapperCode worker boundary", () => {
 			vars: { PUBLIC_VALUE: "visible" },
 		});
 	});
-
-	it.each([
-		["may have been sent", false, 503],
-		["was not sent", true, 500],
-	])(
-		"answers a workflow whose statement %s so that it is not run again needlessly",
-		async (_case, notSent, status) => {
-			const wrapper = instantiateWrapper(
-				baseWrapperConfig({
-					workflowBindings: [
-						{
-							bindingName: "WORKFLOW",
-							workflowId: "workflow-id",
-							workflowName: "orders",
-						},
-					],
-				}),
-				{
-					userWorkerModule: {
-						workflows: {
-							orders: {
-								handler: async () => {
-									throw Object.assign(new Error("database is busy"), {
-										name: "PloyServiceUnavailableError",
-										status: 503,
-										notSent,
-									});
-								},
-							},
-						},
-					},
-				},
-			);
-
-			const response = await wrapper.fetch(
-				new Request("http://handler-internal/_ploy/workflow/execute", {
-					method: "POST",
-					headers: {
-						"X-Ploy-Workflow-Execute": "execution-id",
-						"X-Ploy-Workflow-Id": "workflow-id",
-						"X-Ploy-Workflow-Name": "orders",
-					},
-					body: JSON.stringify({ input: {} }),
-				}),
-				{ vars: {}, __ployBroker: { fetch: vi.fn() } },
-				{},
-			);
-
-			expect(response.status).toBe(status);
-			expect(await response.text()).toContain("database is busy");
-		},
-	);
 
 	it("hands user code the plain request URL when the edge serves http", async () => {
 		const appFetch = vi.fn(

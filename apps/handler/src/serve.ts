@@ -2763,13 +2763,15 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		const queueName = request.headers.get("X-Ploy-Queue-Name");
 		if (queueMessageId && queueName && ${handlerSource}.message) {
 			const __ployQueueMessageFailureBody = ${queueMessageFailureBody.toString()};
+			let __ployQueueAttempt = 1;
 			try {
 				const body = await request.json();
+				__ployQueueAttempt = body.attempt || 1;
 				const event = {
 					id: queueMessageId,
 					queueName: queueName,
 					payload: body.payload,
-					attempt: body.attempt || 1,
+					attempt: __ployQueueAttempt,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
 				const __ployQueueResult = await ${handlerSource}.message(event, userEnv, ctx);
@@ -2784,10 +2786,22 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
+				const __ployQueueFailure = __ployQueueMessageFailureBody(error, true);
+				if (!__ployQueueFailure && isStatementNotSent(error)) {
+					// A refusal is quicker than a timeout. Without a longer pause the
+					// message would use up its attempts sooner than with timeouts.
+					return new Response(JSON.stringify({
+						success: false,
+						error: formatErrorForStorage(error),
+						retryDelayMs: 20000 + Math.min(1000 * 2 ** (__ployQueueAttempt - 1), 60000),
+					}), {
+						status: 503,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
 				if (isServiceUnavailableError(error)) {
 					return createServiceUnavailableResponse(error, request);
 				}
-				const __ployQueueFailure = __ployQueueMessageFailureBody(error, true);
 				return new Response(JSON.stringify(__ployQueueFailure || { success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
@@ -2836,9 +2850,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 						headers: { "Content-Type": "application/json" },
 					});
 				}
-				// The dispatcher sends a workflow again on a 503. A statement the
-				// database refused was already repeated by its step.
-				if (isServiceUnavailableError(error) && error.notSent !== true) {
+				if (isServiceUnavailableError(error)) {
 					return createServiceUnavailableResponse(error, request);
 				}
 				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
@@ -2908,6 +2920,17 @@ ${FORMAT_ERROR_JS}
 
 function isServiceUnavailableError(error) {
 	return error instanceof Error && error.name === "PloyServiceUnavailableError" && error.status === 503;
+}
+
+// Database libraries wrap the error, so this looks at its causes too.
+function isStatementNotSent(error) {
+	for (let depth = 0; error instanceof Error && depth < 10; depth++) {
+		if (error.notSent === true) {
+			return true;
+		}
+		error = error.cause;
+	}
+	return false;
 }
 
 // TLS is terminated at the platform edge, so workerd always receives plain HTTP

@@ -28,12 +28,26 @@ export const DEFAULT_MAX_WAITING_STATEMENTS = 100;
 
 /**
  * How long a statement keeps its place after this side stopped waiting for its
- * answer, because the database may still be working on it. Three times what a
- * worker waits, so that few statements outlast it. It is also the longest a database that is healthy again can be locked
- * out by places that nobody uses any more.
+ * answer, because the database may still be working on it. A database that
+ * answers again does not have to wait for this: see `QUICK_ANSWER_MS`.
  */
-export const DEFAULT_UNANSWERED_HOLD_MS = 30_000;
+export const DEFAULT_UNANSWERED_HOLD_MS = 60_000;
 const MAX_UNANSWERED_HOLD_MS = 300_000;
+
+/**
+ * An answer within this time shows that the database works. Every statement it
+ * has left open for longer is then slow by itself, and all of those together
+ * count for at most half of the places. Without quick answers each of them
+ * counts in full, so a stalled or overloaded database gets no more than its
+ * limit.
+ */
+const QUICK_ANSWER_MS = 2_000;
+
+/**
+ * The most statements that may be open, slow ones included, as a multiple of
+ * the places.
+ */
+const MAX_OPEN_FACTOR = 4;
 
 /** A database counts as recovered after this long without a refusal. */
 const RECOVERED_AFTER_MS = 10_000;
@@ -105,21 +119,25 @@ export class DatabaseBusyError extends Error {
 export interface StatementPlace {
 	/**
 	 * Gives the place back: at once when the statement is over, or after the
-	 * hold time when the database may still be working on it.
+	 * hold time when it is `unanswered` and the database may still be working on
+	 * it.
 	 */
-	close: (mayStillRun: boolean) => void;
+	close: (outcome: StatementOutcome) => void;
 }
+
+export type StatementOutcome = "answered" | "failed" | "unanswered";
 
 interface OpenStatement extends StatementPlace {
 	background: boolean;
 	since: number;
-	/** Set once nobody waits for the answer any more. */
-	heldUntil?: number;
+	/** Nobody waits for the answer any more. */
+	held: boolean;
+	/** The database answered others quickly while it left this one open. */
+	slow: boolean;
 }
 
 interface Waiter {
 	background: boolean;
-	startBy: number;
 	start: () => void;
 	refuse: () => void;
 }
@@ -133,7 +151,7 @@ interface Database {
 }
 
 /** The part of the places and of the line that background work may take. */
-function backgroundShare(total: number): number {
+function half(total: number): number {
 	return Math.max(1, Math.floor(total / 2));
 }
 
@@ -143,6 +161,30 @@ function backgroundShare(total: number): number {
  */
 function isBackground(deadline: DbDeadline): boolean {
 	return deadline.optional === true || deadline.budgetMs > DB_BUDGETS_MS.worker;
+}
+
+/** Whether these statements leave one of the places free. */
+function hasRoom(statements: OpenStatement[], places: number): boolean {
+	const slow = statements.filter((statement) => statement.slow).length;
+	return (
+		statements.length < places * MAX_OPEN_FACTOR &&
+		statements.length - slow + Math.min(slow, half(places)) < places
+	);
+}
+
+/**
+ * Whether one more statement may find out if the database answers again: only
+ * while nobody waits for the answer to another one.
+ */
+function mayProbe(
+	statements: OpenStatement[],
+	places: number,
+	own = statements,
+): boolean {
+	return (
+		statements.length < places * MAX_OPEN_FACTOR &&
+		own.every(({ held }) => held)
+	);
 }
 
 function countBackground(entries: Iterable<{ background: boolean }>): number {
@@ -186,9 +228,7 @@ export class StatementPlaces {
 		const { maxWaiting } = this.settings;
 		if (
 			database.waiting.length >= maxWaiting ||
-			(background &&
-				countBackground(database.waiting) >= backgroundShare(maxWaiting)) ||
-			this.isLockedUntil(database, startBy)
+			(background && countBackground(database.waiting) >= half(maxWaiting))
 		) {
 			throw this.refuse(database);
 		}
@@ -198,8 +238,9 @@ export class StatementPlaces {
 	/**
 	 * A place for something the database can do without, such as the second copy
 	 * of a silent read: only if one is free right now, nobody waits, and the
-	 * database shows no other sign of a stall. That is a statement it did not
-	 * answer in time, or one that has been silent for `silentMs`.
+	 * database shows no other sign of trouble. That is a statement it did not
+	 * answer in time or for `silentMs`, unless it is known to be slow by itself,
+	 * or half of the places taken by slow ones.
 	 */
 	public openSpare(
 		databaseId: string,
@@ -214,12 +255,15 @@ export class StatementPlaces {
 			waiting: [],
 		};
 		const silentSince = performance.now() - silentMs;
-		const stalls = [...database.open].some(
+		const open = [...database.open];
+		const stalls = open.some(
 			(statement) =>
 				statement !== own &&
-				(statement.heldUntil !== undefined || statement.since <= silentSince),
+				!statement.slow &&
+				(statement.held || statement.since <= silentSince),
 		);
 		return stalls ||
+			open.filter(({ slow }) => slow).length >= half(this.settings.maxOpen) ||
 			database.waiting.length > 0 ||
 			!this.hasPlace(database, background)
 			? undefined
@@ -246,38 +290,56 @@ export class StatementPlaces {
 
 	private unanswered(open: Set<OpenStatement>): number {
 		let unanswered = 0;
-		for (const { heldUntil } of open) {
-			unanswered += heldUntil === undefined ? 0 : 1;
+		for (const { held } of open) {
+			unanswered += held ? 1 : 0;
 		}
 		return unanswered;
 	}
 
-	private hasPlace({ open }: Database, background: boolean): boolean {
+	private hasPlace(database: Database, background: boolean): boolean {
 		const { maxOpen } = this.settings;
+		if (maxOpen === Number.POSITIVE_INFINITY) {
+			return true;
+		}
+		const open = [...database.open];
+		const own = open.filter((statement) => statement.background === background);
+		if (!background) {
+			return hasRoom(open, maxOpen) || mayProbe(open, maxOpen, own);
+		}
+		const share = half(maxOpen);
 		return (
-			open.size < maxOpen &&
-			(!background ||
-				maxOpen === Number.POSITIVE_INFINITY ||
-				countBackground(open) < backgroundShare(maxOpen))
+			(hasRoom(open, maxOpen) || mayProbe(open, maxOpen)) &&
+			(hasRoom(own, share) || mayProbe(own, share))
 		);
 	}
 
 	private take(database: Database, background: boolean): StatementPlace {
+		const since = performance.now();
 		const statement: OpenStatement = {
 			background,
-			since: performance.now(),
-			close: (mayStillRun) => {
-				if (!database.open.has(statement) || statement.heldUntil) {
+			since,
+			held: false,
+			slow: false,
+			close: (outcome) => {
+				if (!database.open.has(statement) || statement.held) {
 					return;
 				}
-				if (!mayStillRun) {
-					this.free(database, statement);
-					return;
+				if (outcome === "unanswered") {
+					statement.held = true;
+					setTimeout(() => {
+						database.open.delete(statement);
+						this.startWaiting(database);
+					}, this.settings.holdMs).unref();
+				} else {
+					database.open.delete(statement);
 				}
-				const { holdMs } = this.settings;
-				statement.heldUntil = performance.now() + holdMs;
-				setTimeout(() => this.free(database, statement), holdMs).unref();
-				this.refuseHopeless(database);
+				const quickSince = performance.now() - QUICK_ANSWER_MS;
+				if (outcome === "answered" && since > quickSince) {
+					for (const other of database.open) {
+						other.slow ||= other.since <= quickSince;
+					}
+				}
+				this.startWaiting(database);
 			},
 		};
 		database.open.add(statement);
@@ -286,8 +348,7 @@ export class StatementPlaces {
 		return statement;
 	}
 
-	private free(database: Database, statement: OpenStatement): void {
-		database.open.delete(statement);
+	private startWaiting(database: Database): void {
 		for (const waiter of [...database.waiting]) {
 			if (this.hasPlace(database, waiter.background)) {
 				waiter.start();
@@ -317,7 +378,6 @@ export class StatementPlaces {
 			};
 			const waiter: Waiter = {
 				background,
-				startBy,
 				start: () => {
 					leave();
 					resolve(this.take(database, background));
@@ -335,27 +395,6 @@ export class StatementPlaces {
 				callerSignal?.addEventListener("abort", callerLeft);
 			}
 		});
-	}
-
-	/**
-	 * Whether every place is held by a statement nobody waits for any more, and
-	 * none of them comes back before `startBy`.
-	 */
-	private isLockedUntil({ open }: Database, startBy: number): boolean {
-		for (const { heldUntil } of open) {
-			if (heldUntil === undefined || heldUntil <= startBy) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	private refuseHopeless(database: Database): void {
-		for (const waiter of [...database.waiting]) {
-			if (this.isLockedUntil(database, waiter.startBy)) {
-				waiter.refuse();
-			}
-		}
 	}
 
 	/** Logs the first refusal; the rest are counted until the database recovers. */
@@ -386,7 +425,10 @@ export class StatementPlaces {
 	): void {
 		setTimeout(() => {
 			const quietMs = performance.now() - refusing.lastAt;
-			if (quietMs < RECOVERED_AFTER_MS || !this.hasPlace(database, false)) {
+			if (
+				quietMs < RECOVERED_AFTER_MS ||
+				!hasRoom([...database.open], this.settings.maxOpen)
+			) {
 				this.watchRecovery(
 					database,
 					refusing,

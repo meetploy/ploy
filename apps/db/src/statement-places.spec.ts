@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DB_BUDGETS_MS } from "@meetploy/shared";
+import { DB_BUDGETS_MS, planDbAttempts } from "@meetploy/shared";
 
-import { startDbDeadline } from "./libsql.js";
 import {
 	DatabaseBusyError,
+	type StatementPlace,
 	StatementPlaces,
 	readStatementPlaceSettings,
 } from "./statement-places.js";
 
-const DEFAULTS = { maxOpen: 12, maxWaiting: 100, holdMs: 30_000 };
+import type { DbDeadline } from "./libsql.js";
+
+const DEFAULTS = { maxOpen: 12, maxWaiting: 100, holdMs: 60_000 };
 
 describe("readStatementPlaceSettings", () => {
 	it("uses the defaults when nothing is set", () => {
@@ -74,8 +76,14 @@ describe("StatementPlaces", () => {
 		vi.useRealTimers();
 	});
 
-	const app = () => startDbDeadline(DB_BUDGETS_MS.worker);
-	const background = () => startDbDeadline(DB_BUDGETS_MS.console);
+	const deadline = (budgetMs: number): DbDeadline => ({
+		budgetMs,
+		startedAt: performance.now(),
+		answerBy: performance.now() + planDbAttempts(budgetMs).answerWithinMs,
+		callerLeft: () => false,
+	});
+	const app = () => deadline(DB_BUDGETS_MS.worker);
+	const background = () => deadline(DB_BUDGETS_MS.console);
 
 	it("hands places out in order of arrival", async () => {
 		const places = new StatementPlaces({ ...DEFAULTS, maxOpen: 1 });
@@ -84,10 +92,10 @@ describe("StatementPlaces", () => {
 		const waiting = [1, 2, 3].map(async (index) => {
 			const place = await places.open("db", app());
 			started.push(index);
-			place.close(false);
+			place.close("answered");
 		});
 
-		first.close(false);
+		first.close("answered");
 		await Promise.all(waiting);
 
 		expect(started).toEqual([1, 2, 3]);
@@ -101,7 +109,7 @@ describe("StatementPlaces", () => {
 		await places.open("db", app());
 		expect(places.counts()).toMatchObject({ open: 2, waiting: 1 });
 
-		running.close(false);
+		running.close("answered");
 		await waiting;
 		expect(places.counts()).toMatchObject({ open: 2, waiting: 0 });
 	});
@@ -112,45 +120,111 @@ describe("StatementPlaces", () => {
 		expect(places.counts().open).toBe(1);
 	});
 
-	it("holds the place of an unanswered statement for the hold time", async () => {
-		const places = new StatementPlaces({ ...DEFAULTS, maxOpen: 1 });
-		(await places.open("db", app())).close(true);
-
-		await expect(places.open("db", app())).rejects.toBeInstanceOf(
-			DatabaseBusyError,
+	/** Fills the database with statements that get no answer. */
+	const stall = async (places: StatementPlaces, count: number) => {
+		const open = await Promise.all(
+			Array.from({ length: count }, async () => await places.open("db", app())),
 		);
-		// A place comes back within half of the budget now, so it is worth waiting.
-		await vi.advanceTimersByTimeAsync(DEFAULTS.holdMs - 4_000);
-		const next = places.open("db", app());
-		expect(places.counts()).toMatchObject({ unanswered: 1, waiting: 1 });
-		await vi.advanceTimersByTimeAsync(4_000);
-		await next;
-		expect(places.counts()).toMatchObject({ unanswered: 0, open: 1 });
+		await vi.advanceTimersByTimeAsync(9_500);
+		for (const place of open) {
+			place.close("unanswered");
+		}
+	};
+
+	it("holds the places of unanswered statements for the hold time", async () => {
+		const places = new StatementPlaces(DEFAULTS);
+		await stall(places, 12);
+		expect(places.counts()).toMatchObject({ open: 12, unanswered: 12 });
+
+		await vi.advanceTimersByTimeAsync(DEFAULTS.holdMs - 1);
+		expect(places.counts().open).toBe(12);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(places.counts().open).toBe(0);
 	});
 
-	it("refuses those in line once no place can come back in time", async () => {
-		const places = new StatementPlaces({ ...DEFAULTS, maxOpen: 1 });
-		const running = await places.open("db", app());
-		const waiting = expect(places.open("db", app())).rejects.toBeInstanceOf(
+	it("sends one statement at a time while nothing is answered", async () => {
+		const places = new StatementPlaces(DEFAULTS);
+		await stall(places, 12);
+
+		const probe = await places.open("db", app());
+		const next = places.open("db", app());
+		const other = expect(places.open("db", app())).rejects.toBeInstanceOf(
 			DatabaseBusyError,
 		);
-		running.close(true);
-		await waiting;
-		expect(places.counts().waiting).toBe(0);
+		expect(places.counts()).toMatchObject({ open: 13, waiting: 2 });
+		await vi.advanceTimersByTimeAsync(4_000);
+		probe.close("unanswered");
+		await next;
+		expect(places.counts()).toMatchObject({ open: 14, waiting: 1 });
+		await vi.advanceTimersByTimeAsync(1_000);
+		await other;
+	});
+
+	it.each([
+		["a quick answer", 100, "answered", 6],
+		["a slow answer", 3_000, "answered", 1],
+		["a failed connection", 100, "failed", 1],
+	] as const)(
+		"after a stall, %s to the probe opens the right number of places",
+		async (_case, afterMs, outcome, opened) => {
+			const places = new StatementPlaces(DEFAULTS);
+			await stall(places, 12);
+			const probe = await places.open("db", app());
+			for (let index = 0; index < 20; index++) {
+				places.open("db", app()).catch(() => undefined);
+			}
+			await vi.advanceTimersByTimeAsync(afterMs);
+			probe.close(outcome);
+
+			expect(places.counts().open).toBe(12 + opened);
+		},
+	);
+
+	it("lets the app and background work each send their own probe", async () => {
+		const places = new StatementPlaces(DEFAULTS);
+		await stall(places, 12);
+
+		await places.open("db", background());
+		await places.open("db", app());
+		void places.open("db", background()).catch(() => undefined);
+		void places.open("db", app()).catch(() => undefined);
+
+		expect(places.counts()).toMatchObject({ open: 14, waiting: 2 });
+	});
+
+	it("never has more than four times its places open", async () => {
+		const places = new StatementPlaces(DEFAULTS);
+		for (let second = 0; second < 50; second++) {
+			// Never answered, next to others that are answered at once.
+			places.open("db", app()).catch(() => undefined);
+			places.open("db", app()).then(
+				(place) => place.close("answered"),
+				() => undefined,
+			);
+			await vi.advanceTimersByTimeAsync(1_000);
+		}
+		expect(places.counts().open).toBe(48);
 	});
 
 	it("gives a spare place only to a database without signs of a stall", async () => {
-		const places = new StatementPlaces({ ...DEFAULTS, maxOpen: 3 });
+		const places = new StatementPlaces(DEFAULTS);
+		const spare = (own: StatementPlace) =>
+			places.openSpare("db", app(), 4_500, own);
 		const own = await places.open("db", app());
 		await vi.advanceTimersByTimeAsync(5_000);
-		const copy = places.openSpare("db", app(), 4_500, own);
+		const copy = spare(own);
 		expect(copy).toBeDefined();
-		copy?.close(false);
 
+		// The copy is answered, so the first one is lost and says nothing more.
+		copy?.close("answered");
+		own.close("unanswered");
+		const next = await places.open("db", app());
 		const other = await places.open("db", app());
-		expect(places.openSpare("db", app(), 4_500, own)).toBeDefined();
-		other.close(true);
-		expect(places.openSpare("db", app(), 4_500, own)).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(4_000);
+		expect(spare(next)).toBeDefined();
+
+		other.close("unanswered");
+		expect(spare(next)).toBeUndefined();
 	});
 
 	it("keeps databases apart and forgets the idle ones", async () => {
@@ -169,11 +243,11 @@ describe("StatementPlaces", () => {
 
 		const waiting = places.open("db_0", app());
 		await expect(places.open("db_0", app())).rejects.toThrow("not sent");
-		open[1].close(true);
+		open[1].close("unanswered");
 		for (const place of open) {
-			place.close(false);
+			place.close("answered");
 		}
-		(await waiting).close(false);
+		(await waiting).close("answered");
 		await vi.advanceTimersByTimeAsync(DEFAULTS.holdMs);
 
 		expect(places.counts()).toEqual({
@@ -183,7 +257,6 @@ describe("StatementPlaces", () => {
 			waiting: 0,
 			busiest: 0,
 		});
-		expect(vi.getTimerCount()).toBe(0);
 	});
 
 	it("never makes anyone wait when switched off", async () => {

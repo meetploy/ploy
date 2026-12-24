@@ -302,6 +302,64 @@ describe("createWorkflowRuntime", () => {
 afterEach(() => {
 	vi.useRealTimers();
 });
+describe("a step whose statements the database refuses", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it.each([
+		["refused", true, 0],
+		["timed out", false, 9_500],
+	])(
+		"survives a stall of 30 seconds when they are %s",
+		async (_case, notSent, failsAfterMs) => {
+			vi.useFakeTimers();
+			const broker = createBroker();
+			const stallEndsAt = Date.now() + 30_000;
+			const result = createWorkflowRuntime(broker.transport).executeWorkflow(
+				"exec",
+				async ({ step }) =>
+					await step.run("query", async () => {
+						if (Date.now() < stallEndsAt) {
+							await new Promise((resolve) => setTimeout(resolve, failsAfterMs));
+							throw new Error("Failed query", {
+								cause: Object.assign(new Error("busy"), { notSent }),
+							});
+						}
+						return "done";
+					}),
+				{},
+				{},
+			);
+			await vi.advanceTimersByTimeAsync(60_000);
+
+			await expect(result).resolves.toBe("done");
+			expect(broker.count("step/retry")).toBe(3);
+		},
+	);
+
+	it("gives up no later than a step may take", async () => {
+		vi.useFakeTimers();
+		const startedAt = Date.now();
+		const failed = createWorkflowRuntime(createBroker().transport)
+			.executeWorkflow(
+				"exec",
+				async ({ step }) =>
+					await step.run("query", () => {
+						throw Object.assign(new Error("busy"), { notSent: true });
+					}),
+				{},
+				{},
+			)
+			.catch(() => Date.now() - startedAt);
+		await vi.advanceTimersByTimeAsync(120_000);
+
+		// 45 s is when a step gives up whose four attempts all time out.
+		expect(await failed).toBeGreaterThanOrEqual(45_000);
+		expect(await failed).toBeLessThan(60_000);
+	});
+});
+
 describe("durable suspension acknowledgement safety", () => {
 	it("retains the persisted wake deadline when a sleep completion reply is lost", async () => {
 		vi.useFakeTimers();

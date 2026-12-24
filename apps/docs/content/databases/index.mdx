@@ -370,11 +370,15 @@ With `DB_STORAGE_MODE=turso-cloud`, these variables of the DB service control ho
 | --------------------------------- | ------- | -------------------------------------------------------------------------------------------- |
 | `DB_MAX_OPEN_STATEMENTS`          | `12`    | Statements open at the same time per database. `off` removes the limit                       |
 | `DB_MAX_WAITING_STATEMENTS`       | `100`   | Statements that wait for their turn per database. Any further ones are refused               |
-| `DB_UNANSWERED_STATEMENT_HOLD_MS` | `30000` | How long a statement that got no answer still counts as open, in milliseconds, up to 300,000 |
+| `DB_UNANSWERED_STATEMENT_HOLD_MS` | `60000` | How long a statement that got no answer still counts as open, in milliseconds, up to 300,000 |
 
 ## Timeouts and retries
 
 Each database works on a limited number of statements at the same time. In a burst, further ones wait for their turn, and that wait counts toward the time limit below. A `batch()` counts as one statement, so it is the better choice for many small writes. When too many are waiting, or a statement cannot start in time, the call fails with `status` `503` and `notSent` `true`: the statement was not sent, and nothing was applied.
+
+A few queries that always run into the time limit don't block the rest: as long as the database answers other queries quickly, they share only part of the available room. When a database answers nothing at all, one statement at a time is sent to find out whether it is back.
+
+A queue message or workflow step that fails with such an error is retried after a longer pause than usual, so a short stall does not use up its attempts.
 
 A database call from your worker is answered within 10 seconds. If the database does not respond in that time, the call throws an error with `status` `503`; left uncaught, your worker answers with `503`.
 

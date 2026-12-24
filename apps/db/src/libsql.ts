@@ -402,16 +402,18 @@ async function settleAttempt<T>(
 ): Promise<Settled<T>> {
 	const timeoutMs = remainingMs(deadline);
 	if (timeoutMs <= 0) {
-		place.close(false);
+		place.close("failed");
 		return { ok: false, error: new LibsqlNotSentError(deadline.budgetMs) };
 	}
 	try {
 		const value = await run(timeoutMs, cancel);
-		place.close(false);
+		place.close("answered");
 		return { ok: true, value };
 	} catch (caught) {
 		const error = normalizeLibsqlError(caught, timeoutMs);
-		place.close(cancel?.aborted === true || mayStillRun(error));
+		place.close(
+			cancel?.aborted === true || mayStillRun(error) ? "unanswered" : "failed",
+		);
 		return { ok: false, error };
 	}
 }
@@ -482,6 +484,9 @@ export async function runLibsqlRead<T>(
 			return unwrap(early);
 		}
 		if (early) {
+			if (remainingMs(deadline) <= DB_RETRY_DELAY_MAX_MS) {
+				return unwrap(early);
+			}
 			await retryDelay();
 			if (deadline.callerLeft()) {
 				return unwrap(early);
@@ -491,7 +496,9 @@ export async function runLibsqlRead<T>(
 				return unwrap(early);
 			}
 			logRetry(options, true, early.ok ? undefined : early.error);
-			return unwrap(await attempt(place));
+			const again = await attempt(place);
+			// The first one was sent, so the read as a whole was.
+			return unwrap(!again.ok && isNotSentError(again.error) ? early : again);
 		}
 
 		const secondPlace =
