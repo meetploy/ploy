@@ -872,7 +872,10 @@ export async function killRemainingProcesses(ports: number[]): Promise<void> {
 
 	for (const port of ports) {
 		try {
-			await execAsync(`lsof -ti:${port} | xargs kill -9 2>/dev/null || true`);
+			// Only the server: this process may still hold a connection to it.
+			await execAsync(
+				`lsof -ti:${port} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true`,
+			);
 		} catch {
 			// Ignore errors - port might already be free
 		}
@@ -887,7 +890,7 @@ export async function waitForPortFree(
 	while (Date.now() - start < timeout) {
 		try {
 			const { stdout } = await execAsync(
-				`lsof -ti:${port} 2>/dev/null || echo ""`,
+				`lsof -ti:${port} -sTCP:LISTEN 2>/dev/null || echo ""`,
 			);
 			if (!stdout.trim()) {
 				return true;

@@ -51,7 +51,10 @@ async function post(path: string, form: Record<string, string | undefined>) {
 	});
 }
 async function nativeTokens() {
-	browser.getSession.mockResolvedValue({ user: { id: userId } });
+	browser.getSession.mockResolvedValue({
+		user: { id: userId },
+		session: { id: userId },
+	});
 	const response = await app.request(authorize());
 	const callback = new URL(response.headers.get("location")!);
 	expect(callback.origin).toBe("http://127.0.0.1:49152");
@@ -86,6 +89,12 @@ beforeAll(async () => {
 		id: userId,
 		email: `${userId}@example.test`,
 		name: "Native HTTP test",
+	});
+	await db.insert(tables.session).values({
+		id: userId,
+		userId,
+		token: userId,
+		expiresAt: new Date(Date.now() + 3_600_000),
 	});
 });
 beforeEach(() => {
@@ -315,6 +324,24 @@ describe("native OAuth HTTP contract", () => {
 		expect((await userinfo(result.access_token, false)).status).toBe(200);
 		expect((await userinfo(result.access_token)).status).toBe(401);
 	});
+});
+
+it("sends no code for a session that ended meanwhile", async () => {
+	browser.getSession.mockResolvedValue({
+		user: { id: userId },
+		session: { id: "ended" },
+	});
+	const cli = `/oauth/authorize?${new URLSearchParams({
+		response_type: "code",
+		client_id: "ploy-cli",
+		redirect_uri: "http://localhost:9999/callback",
+	})}`;
+
+	for (const path of [authorize(), cli]) {
+		const response = await app.request(path);
+		expect(response.status).toBe(401);
+		expect(response.headers.get("location")).toBeNull();
+	}
 });
 
 it("rejects duplicate valid refresh fields without consuming the credential", async () => {

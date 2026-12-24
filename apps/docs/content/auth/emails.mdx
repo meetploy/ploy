@@ -18,7 +18,7 @@ Ploy Auth sends these emails for your app, through [Ploy Email](/email):
 | Reset your password | A user asks for a reset on the **Forgot password?** page                     |
 | Password changed    | A password was reset, changed, or added, as a notice to the account owner    |
 
-The emails show your project name and work without any code in your app. You can change their wording with [email templates](#email-templates).
+The emails show your project name, or the [display name](/auth#display-name) you set, and work without any code in your app. You can change their wording with [email templates](#email-templates).
 
 <Callout type="info">
 	Auth emails are off until email sending is enabled for your organization under
@@ -56,7 +56,7 @@ When it is on, the [hosted sign-in page](/auth/hosted-pages) and `SignInForm` of
 - Opening the link shows a confirmation page with a **Continue as** button. The link itself never signs anyone in, so email security scanners that open links ahead of the user don't use it up.
 - For an address without an account, the link creates the account when sign-ups are allowed. **Require name** applies: send `metadata.name` with the request, or the request fails with code `name_required` and the forms ask for the name.
 - The response is the same whether or not an account exists, and no email is sent for unknown addresses while sign-ups are off.
-- Opening the link marks the email as verified. If the account was never verified, its password and passkeys are removed first, so someone who registered an address they don't own loses access. The owner can then [set a password](#change-or-set-a-password).
+- Opening the link marks the email as verified. If the account was never verified, its password, passkeys, and linked providers are removed first, so someone who registered an address they don't own loses access. The owner can then [set a password](#change-or-set-a-password).
 - After confirming, the user lands on the `redirect` passed with the request, signed in. An expired or used link returns there with `?ploy_auth_error=invalid_token`.
 
 ```typescript
@@ -104,7 +104,7 @@ With both sign-in links and codes on, users get a single email with the code and
 When password sign-in is on and auth emails are enabled, the hosted sign-in page and `SignInForm` show **Forgot password?**. It opens `/_ploy/auth/forgot-password`, which emails a link to `/_ploy/auth/reset-password`.
 
 - The link is valid for one hour and works once: it stops working as soon as the password changes.
-- Setting the new password signs the user out on every device and marks their email as verified.
+- Setting the new password signs the user out on every device and marks their email as verified. If it was not verified before, the account starts over with the new password only: its passkeys and linked providers are removed and can be added again.
 - The forgot-password page responds the same whether or not an account exists, so it can't be used to find out who has an account. Accounts that only use passkeys, social sign-in, or sign-in links have no password and get no email.
 
 After the reset the user lands on the sign-in page with a confirmation and continues to the `redirectTo` you passed to `/forgot-password`.
@@ -137,7 +137,7 @@ Configure the sender under **Auth → Settings → Emails**:
 | ------------ | -------------------------------------------------------------------------------------------------- |
 | Send from    | Your organization's `<name>.ploy.email` domain (the default) or one of its verified custom domains |
 | Address      | The part before the `@`, for example `noreply` (the default) or `hello`                            |
-| Display name | The name shown in the inbox. Defaults to the project name                                          |
+| Display name | The name shown in the inbox. Defaults to the project name, not the auth display name               |
 
 The settings show a preview of the From address, for example `Acme <noreply@acme.ploy.email>`. If a custom domain stops being verified, emails are sent from the `ploy.email` domain until it is verified again. See [Email](/email) to add a custom domain.
 
@@ -156,7 +156,7 @@ The fields are plain text and can use these placeholders:
 
 | Placeholder      | Value                                                        |
 | ---------------- | ------------------------------------------------------------ |
-| `{{app_name}}`   | Your project name                                            |
+| `{{app_name}}`   | Your [display name](/auth#display-name), or the project name |
 | `{{email}}`      | The recipient's address                                      |
 | `{{link}}`       | The link in the email, in emails that have one               |
 | `{{code}}`       | The sign-in code, in sign-in code emails                     |

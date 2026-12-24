@@ -1,18 +1,9 @@
 name: images
 
+# Called by release-images.yml, which decides whether to build and keeps the
+# queue.
 on:
-  release:
-    types: [published]
-  push:
-    branches:
-      - main
-      - hotfix
-
-# A running build/deploy is never cancelled. A newer push only replaces the
-# run still waiting in the queue, so the latest commit ships next.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  workflow_call:
 
 jobs:
   setup:

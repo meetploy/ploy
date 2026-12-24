@@ -27,6 +27,7 @@ import {
 	approveRepositoryConsent,
 	configureBroker,
 	findBroker,
+	eligibleRepositories,
 	issueRepositoryLease,
 	revokeRepositoryCommand,
 	revokeRepositoryLease,
@@ -43,6 +44,38 @@ if (!isNativeOAuthTestDatabaseUrl(process.env.DATABASE_URL)) {
 	);
 }
 const provider = vi.hoisted(() => ({ mint: vi.fn(), revoke: vi.fn() }));
+const github = vi.hoisted(() => ({
+	/** What the owner's own GitHub connection may do, by repository id. */
+	repositories: new Map<number, { push: boolean }>(),
+	failure: null as { status?: number } | null,
+}));
+vi.mock("@octokit/rest", () => ({
+	Octokit: class {
+		public constructor(private readonly options: { auth: unknown }) {}
+
+		public async request(
+			route: string,
+			{ repository_id: id = 0, page = 1 }: Record<string, number>,
+		) {
+			if (github.failure) {
+				throw Object.assign(new Error("GitHub"), github.failure);
+			}
+			expect(this.options.auth).toBe("owner-token");
+			if (route === "GET /user/repos") {
+				const all = [...github.repositories].map(([id, permissions]) => ({
+					id,
+					permissions,
+				}));
+				return { data: all.slice((page - 1) * 100, page * 100) };
+			}
+			const permissions = github.repositories.get(id);
+			if (!permissions) {
+				throw Object.assign(new Error("Not Found"), { status: 404 });
+			}
+			return { data: { id, permissions } };
+		}
+	},
+}));
 vi.mock("@meetploy/source", () => ({
 	issueSelectedRepositoryCredential: provider.mint,
 	revokeSelectedRepositoryCredential: provider.revoke,
@@ -151,6 +184,12 @@ beforeAll(async () => {
 			emailVerified: true,
 		})),
 	);
+	await db.insert(tables.account).values({
+		userId: ownerId,
+		providerId: "github",
+		accountId: ownerId,
+		accessToken: "owner-token",
+	});
 	await db
 		.insert(tables.organization)
 		.values({ id: orgId, name: "Broker operator fixture" });
@@ -250,6 +289,8 @@ beforeAll(async () => {
 	brokerId = configured.id;
 });
 beforeEach(() => {
+	github.repositories = new Map([[githubId, { push: true }]]);
+	github.failure = null;
 	provider.mint.mockReset().mockImplementation(async () => ({
 		token: `fixture-${randomUUID()}`,
 		credentialExpiresAt: Date.now() + 3600000,
@@ -285,6 +326,101 @@ describe("repository broker with isolated PostgreSQL and scoped native identity"
 		});
 		expect(selection.binding.identity.subject).toBe(ownerId);
 		expect(provider.mint).not.toHaveBeenCalled();
+	});
+	it("offers the repositories GitHub shows to the user", async () => {
+		const names = async (permissions: string[]) =>
+			(await eligibleRepositories(ownerId, permissions)).map(({ id }) => id);
+		const others = Array.from({ length: 120 }, (_, index) => index + 1);
+		github.repositories = new Map(
+			[...others, githubId].map((id) => [id, { push: false }]),
+		);
+		expect(await names(["read"])).toEqual([repositoryId]);
+		expect(await names(["read", "publish"])).toEqual([]);
+
+		github.repositories.set(githubId, { push: true });
+		expect(await names(["read", "publish"])).toEqual([repositoryId]);
+
+		github.repositories.delete(githubId);
+		expect(await names(["read"])).toEqual([]);
+
+		github.failure = { status: 502 };
+		await expect(names(["read"])).rejects.toMatchObject({ status: 503 });
+	});
+	it("works for an installation without a recorded owner", async () => {
+		const setOwner = async (userId: string | null) =>
+			await db
+				.update(tables.githubInstallation)
+				.set({ userId })
+				.where(sql`${tables.githubInstallation.id} = ${installationId}`);
+		await setOwner(null);
+		try {
+			expect(await eligibleRepositories(ownerId, ["read"])).toHaveLength(1);
+			const { b, selection } = await selected();
+			const lease = await issueRepositoryLease(b, scope(selection.binding));
+			expect(lease.token).toBeTruthy();
+		} finally {
+			await setOwner(ownerId);
+		}
+	});
+	it("asks GitHub before a repository is approved", async () => {
+		const approve = async (permissions: string[]) => {
+			const c = await consent(permissions);
+			return await approveRepositoryConsent(
+				c.pending.consentId,
+				c.ticket,
+				ownerId,
+				repositoryId,
+			);
+		};
+		github.repositories = new Map([[githubId, { push: false }]]);
+		await expect(approve(["read", "publish"])).rejects.toMatchObject({
+			status: 403,
+		});
+		expect((await approve(["read"])).repository.permissions).toEqual(["read"]);
+
+		github.repositories.clear();
+		await expect(approve(["read"])).rejects.toMatchObject({ status: 403 });
+		github.failure = {};
+		await expect(approve(["read"])).rejects.toMatchObject({ status: 503 });
+	});
+	it("asks GitHub before each credential is issued", async () => {
+		const { b, selection } = await selected();
+		const issue = async (operation: "read" | "push") =>
+			await issueRepositoryLease(b, {
+				...scope(selection.binding),
+				operation,
+				...(operation === "push"
+					? {
+							command: {
+								operation,
+								commandId: randomUUID(),
+								expectedRevision: "b".repeat(40),
+								expectedContentHash: "c".repeat(64),
+								confirm: true as const,
+								branch: "task/fixture",
+							},
+						}
+					: {}),
+			});
+		github.repositories.set(githubId, { push: false });
+		await expect(issue("push")).rejects.toMatchObject({ status: 403 });
+		expect(provider.mint).not.toHaveBeenCalled();
+		expect((await issue("read")).token).toBeTruthy();
+		provider.mint.mockClear();
+
+		github.repositories.clear();
+		await expect(issue("read")).rejects.toMatchObject({ status: 403 });
+		for (const failure of [{}, { status: 500 }, { status: 429 }]) {
+			github.failure = failure;
+			await expect(issue("read")).rejects.toMatchObject({ status: 503 });
+		}
+		github.failure = { status: 401 };
+		await expect(issue("read")).rejects.toMatchObject({ status: 403 });
+		expect(provider.mint).not.toHaveBeenCalled();
+
+		github.failure = null;
+		github.repositories.set(githubId, { push: true });
+		expect((await issue("push")).token).toBeTruthy();
 	});
 	it("rejects foreign repository ownership and nonmember service credential provisioning", async () => {
 		const c = await consent();

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { runInContext, runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 
@@ -25,6 +26,7 @@ import {
 	invocationKind,
 	generateWrapperCode,
 	resolvePublicProtocol,
+	shouldRunWorkerFirst,
 	shouldUseLegacyAssetFallback,
 	tryServeDynamicAsset,
 	workerStartupLimits,
@@ -127,6 +129,41 @@ function loadPloyContextRuntimeWithGlobals(
 
 afterEach(() => {
 	vi.restoreAllMocks();
+});
+
+describe("shouldRunWorkerFirst", () => {
+	it.each<[string, string[], boolean]>([
+		["/api/users", ["/api/*"], true],
+		["/api/", ["/api/*"], true],
+		["/api", ["/api/*"], false],
+		["/v1/api/users", ["/api/*"], false],
+		["/api/docs/intro", ["/api/*", "!/api/docs/*"], false],
+		["/api/users", ["/api/*", "!/api/docs/*"], true],
+		["/anything/else", ["*"], true],
+		["/exact", ["/exact"], true],
+		["/exact/more", ["/exact"], false],
+		["/a.json", ["/*.json"], true],
+		["/axjson", ["/*.json"], false],
+		["/a.json/b", ["/*.json"], false],
+		["/en/blog/post/edit", ["/*/blog/*/edit"], true],
+		["/en/blog/edit", ["/*/blog/*/edit"], false],
+		["/abab", ["/*ab*ab"], true],
+		["/ab", ["/*ab*ab"], false],
+		["/aba", ["/aba*aba"], false],
+		["/abcabc", ["/**abc"], true],
+		["/a", ["/a**"], true],
+		["/a", [""], false],
+	])("%s with %j is %s", (pathname, patterns, expected) => {
+		expect(shouldRunWorkerFirst(pathname, patterns)).toBe(expected);
+	});
+
+	it("matches long paths against several wildcards", () => {
+		const start = performance.now();
+		expect(shouldRunWorkerFirst(`/${"a".repeat(180)}`, ["/*a*a*a*a*b"])).toBe(
+			false,
+		);
+		expect(performance.now() - start).toBeLessThan(500);
+	});
 });
 
 describe("shouldUseLegacyAssetFallback", () => {
@@ -871,6 +908,9 @@ function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
 	};
 }
 
+/** Stands in for the mark that the cache runtime puts on deliveries. */
+const cacheCaller = new AsyncLocalStorage<true>();
+
 function wrapperModuleExports(
 	config: WrapperConfig,
 	modules: {
@@ -932,6 +972,11 @@ function wrapperModuleExports(
 		initializeAI: () => ({ run: vi.fn() }),
 		bindAiTokenService: () => undefined,
 		currentAiToken: async () => "scoped-ai-token",
+		initializeCache: () => ({}),
+		runAsDelivery: (handler: () => unknown) => cacheCaller.run(true, handler),
+		initializeEmail: () => ({}),
+		initializeAuth: () => ({}),
+		createInboundEmail: async () => ({ message: {}, result: () => ({}) }),
 	};
 	runInNewContext(source, sandbox);
 	return sandbox.moduleExports as never;
@@ -1070,6 +1115,157 @@ describe("generateWrapperCode cron trigger delivery", () => {
 		const body = (await response.json()) as { success: boolean; error: string };
 		expect(body.success).toBe(false);
 		expect(body.error).toContain("tick failed");
+	});
+});
+
+describe("generateWrapperCode cache calls", () => {
+	const deliveries: [string, Record<string, string>][] = [
+		[
+			"message",
+			{ "X-Ploy-Queue-Message": "message-id", "X-Ploy-Queue-Name": "orders" },
+		],
+		[
+			"workflow",
+			{
+				"X-Ploy-Workflow-Execute": "execution-id",
+				"X-Ploy-Workflow-Id": "workflow-id",
+				"X-Ploy-Workflow-Name": "flow",
+			},
+		],
+		["timer", { "X-Ploy-Timer-Fire": "true", "X-Ploy-Timer-Id": "timer-id" }],
+		[
+			"scheduled",
+			{
+				"X-Ploy-Cron-Trigger": "true",
+				"X-Ploy-Cron-Expression": "* * * * *",
+				"X-Ploy-Cron-Scheduled-Time": "1700000000000",
+			},
+		],
+		["email", { "X-Ploy-Email-Trigger": "true" }],
+		["afterSignUp", { "X-Ploy-Auth-Hook": "afterSignUp" }],
+	];
+
+	/** Which handler ran, and whether its cache calls count as a delivery's. */
+	async function call(headers: Record<string, string>, withHandlers = false) {
+		const calls: [string, boolean][] = [];
+		const background: Promise<unknown>[] = [];
+		const record =
+			(name: string, result?: unknown) =>
+			async (_event: unknown, _env: unknown, ctx: unknown) => {
+				await Promise.resolve();
+				calls.push([name, cacheCaller.getStore() === true]);
+				(
+					ctx as { waitUntil?: (work: unknown) => void } | undefined
+				)?.waitUntil?.(
+					Promise.resolve().then(() =>
+						calls.push([`${name} waitUntil`, cacheCaller.getStore() === true]),
+					),
+				);
+				return result;
+			};
+		const handlers = {
+			message: record("message"),
+			timer: record("timer"),
+			scheduled: record("scheduled"),
+			email: record("email"),
+			workflows: {
+				flow: { handler: async () => await record("workflow")(0, 0, ctx) },
+			},
+			auth: {
+				beforeSignUp: record("beforeSignUp"),
+				afterSignUp: record("afterSignUp"),
+			},
+		} as unknown as WorkerModuleLike;
+		const app = {
+			fetch: record("fetch", new Response("page")),
+		} as unknown as WorkerModuleLike;
+		const ctx = {
+			waitUntil: (work: Promise<unknown>) => background.push(work),
+		};
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				cacheBindings: [
+					{ bindingName: "CACHE", cacheId: "cache-id", cacheName: "cache" },
+				],
+				queueBindings: [
+					{ bindingName: "QUEUE", queueId: "queue-id", queueName: "orders" },
+				],
+				workflowBindings: [
+					{
+						bindingName: "FLOW",
+						workflowId: "workflow-id",
+						workflowName: "flow",
+					},
+				],
+				timerBindings: [
+					{ bindingName: "TIMER", timerId: "timer-id", timerName: "timer" },
+				],
+				emailBinding: { bindingName: "EMAIL" },
+				authBinding: { databaseId: "database-id" },
+				...(withHandlers
+					? { handlersKey: "sites/project/deployment/handlers.js" }
+					: {}),
+			}),
+			withHandlers
+				? { userWorkerModule: app, ployHandlers: handlers }
+				: { userWorkerModule: { ...app, ...handlers } },
+		);
+		const response = await wrapper.fetch(
+			new Request("https://example.com/", {
+				method: "POST",
+				headers,
+				body: JSON.stringify({ payload: {}, input: {}, event: {} }),
+			}),
+			{ vars: {} },
+			ctx,
+		);
+		expect(response.status).toBe(200);
+		await Promise.all(background);
+		return calls;
+	}
+
+	it.each(
+		deliveries.flatMap(([name, headers]) =>
+			[false, true].map((withHandlers) => ({ name, headers, withHandlers })),
+		),
+	)(
+		"mark $name as a delivery (handlers module: $withHandlers)",
+		async ({ name, headers, withHandlers }) => {
+			expect(
+				await call(
+					{ ...headers, "X-Ploy-Trusted-Internal": "true" },
+					withHandlers,
+				),
+			).toEqual([
+				[name, true],
+				[`${name} waitUntil`, true],
+			]);
+		},
+	);
+
+	it.each(deliveries)(
+		"never mark a call with the headers of %s that did not come from the platform",
+		async (_name, headers) => {
+			const calls = await call(headers);
+			expect(calls).toHaveLength(2);
+			expect(calls.filter(([, isDelivery]) => isDelivery)).toEqual([]);
+		},
+	);
+
+	it("leave requests, their waitUntil work and hooks a user waits for as they are", async () => {
+		const trusted = { "X-Ploy-Trusted-Internal": "true" };
+		for (const headers of [{}, trusted]) {
+			expect(await call(headers)).toEqual([
+				["fetch", false],
+				["fetch waitUntil", false],
+			]);
+		}
+		expect(
+			await call({ ...trusted, "X-Ploy-Auth-Hook": "beforeSignUp" }),
+		).toEqual([
+			["beforeSignUp", false],
+			["beforeSignUp waitUntil", false],
+		]);
 	});
 });
 

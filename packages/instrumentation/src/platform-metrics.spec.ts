@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	NEXTJS_CACHE_OPERATIONS,
 	NEXTJS_CACHE_OUTCOMES,
+	observeDbStatements,
+	recordDbStatement,
 	PLATFORM_OPERATION_KINDS,
 	recordNextjsCacheOperation,
 	recordPlatformHttpRequest,
@@ -262,4 +264,27 @@ it("exports Next.js ISR cache aggregates with fixed labels only once used", () =
 		expect(NEXTJS_CACHE_OPERATIONS).toContain(op);
 		expect(NEXTJS_CACHE_OUTCOMES).toContain(outcome);
 	}
+});
+
+it("exports DB statement aggregates only for the service that observes them", () => {
+	expect(renderPlatformMetrics()).not.toContain("ploy_db_statement");
+
+	observeDbStatements(() => ({
+		unanswered: 9,
+		waiting: 4,
+		mostUnanswered: 8,
+	}));
+	recordDbStatement("sent");
+	recordDbStatement("sent");
+	recordDbStatement("refused");
+	recordDbStatement("db-secret" as "sent");
+
+	const body = renderPlatformMetrics();
+	expect(body.match(/^ploy_db_statement.*$/gm)).toEqual([
+		'ploy_db_statements_total{outcome="sent"} 2',
+		'ploy_db_statements_total{outcome="refused"} 1',
+		'ploy_db_statements_open{state="unanswered"} 9',
+		'ploy_db_statements_open{state="waiting"} 4',
+		"ploy_db_statements_most_unanswered 8",
+	]);
 });

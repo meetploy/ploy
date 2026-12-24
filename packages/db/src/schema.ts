@@ -1351,9 +1351,8 @@ export const githubInstallation = snakeCase.table(
 		githubInstallationId: integer()
 			.notNull()
 			.unique("github_installation_githubInstallationId_unique"),
-		userId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// Who installed the app; null until that is known.
+		userId: cText().references(() => user.id, { onDelete: "cascade" }),
 		githubAccountId: text().notNull(),
 		githubAccountLogin: text().notNull(),
 		appId: integer(),
@@ -2524,6 +2523,8 @@ export const projectAuthBinding = snakeCase.table(
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(true), // Require email verification
 		requireName: boolean().notNull().default(false), // Require name during signup
+		// Shown to the app's users instead of the project name; null shows that.
+		displayName: text(),
 		// Accept sign-up addresses like name+tag@example.com.
 		allowPlusAddresses: boolean().notNull().default(false),
 		// Refuse sign-ups from the platform's blocked registration domains.
@@ -4061,6 +4062,13 @@ export const timerEntry = snakeCase.table(
 		primaryKey({ columns: [table.timerId, table.id] }),
 		index("timer_entry_status_time_idx").on(table.status, table.scheduledTime),
 		index("timer_entry_timer_id_idx").on(table.timerId),
+		// Lets the poller take turns between projects, see `claimDueTimerEntries`.
+		index("timer_entry_pending_owner_idx")
+			.on(
+				sql`coalesce(${table.sourceProjectId}, ${table.timerId})`,
+				table.scheduledTime,
+			)
+			.where(sql`${table.status} = 'pending'`),
 	],
 );
 
