@@ -27,6 +27,7 @@ export interface SesEvent {
 	};
 	bounce?: {
 		bounceType: string;
+		bounceSubType?: string;
 		bouncedRecipients?: { emailAddress: string; diagnosticCode?: string }[];
 	};
 	complaint?: {

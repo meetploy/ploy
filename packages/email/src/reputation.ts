@@ -21,6 +21,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
+import type { BlockLift } from "@/block-lift.js";
 import type { EmailSuppressionReason } from "@meetploy/db";
 
 /** Rates above these pause an organization until someone reviews it. */
@@ -297,10 +298,18 @@ async function warnAboutBounceRate(
 }
 
 export interface BlockedAddress {
+	/** The `email_suppression` row. */
+	id: string;
 	email: string;
 	reason: EmailSuppressionReason;
 	detail: string | null;
 	createdAt: Date;
+	/** Permanent bounces so far, across organizations; 0 for other reasons. */
+	bounces: number;
+	/** Project of the organization's latest email that bounced on the address. */
+	projectId: string | null;
+	/** Whether and from when the organization can lift the block itself. */
+	lift: BlockLift;
 }
 
 /**
@@ -311,7 +320,15 @@ export interface BlockedAddress {
  */
 export async function listBlockedAddresses(
 	organizationId: string,
-	{ limit = 100, offset = 0 }: { limit?: number; offset?: number } = {},
+	{
+		limit = 100,
+		offset = 0,
+	}: {
+		limit?: number;
+		offset?: number;
+		projectId?: string;
+		email?: string;
+	} = {},
 ): Promise<{ total: number; addresses: BlockedAddress[] }> {
 	const ownRecipients = db
 		.select({ email: tables.emailMessage.toAddress })
@@ -335,6 +352,7 @@ export async function listBlockedAddresses(
 	const [rows, [count]] = await Promise.all([
 		db
 			.select({
+				id: tables.emailSuppression.id,
 				email: tables.emailSuppression.email,
 				reason: tables.emailSuppression.reason,
 				detail: tables.emailSuppression.detail,
@@ -353,5 +371,13 @@ export async function listBlockedAddresses(
 			.from(tables.emailSuppression)
 			.where(visible),
 	]);
-	return { total: count?.total ?? 0, addresses: rows };
+	return {
+		total: count?.total ?? 0,
+		addresses: rows.map((row) => ({
+			...row,
+			bounces: 0,
+			projectId: null,
+			lift: { status: "support", availableAt: null },
+		})),
+	};
 }

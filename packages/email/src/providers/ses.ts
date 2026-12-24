@@ -275,5 +275,13 @@ export function createSesProvider(): EmailProvider {
 				client.send(new DeleteEmailIdentityCommand({ EmailIdentity: domain })),
 			);
 		},
+
+		async getSuppression() {
+			throw new Error("Not implemented yet");
+		},
+
+		async removeSuppression() {
+			throw new Error("Not implemented yet");
+		},
 	};
 }
