@@ -936,8 +936,7 @@ function AuthSettingsPanel({
 				<CardHeader>
 					<CardTitle>Display name</CardTitle>
 					<CardDescription>
-						Shown to your users on the auth pages, in auth emails and in passkey
-						prompts. Leave it empty to show the project name.
+						The name your users see instead of the project name.
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-2">
@@ -952,7 +951,12 @@ function AuthSettingsPanel({
 							setDisplayName(e.target.value);
 						}}
 					/>
-					{!savedDisplayName.ok && (
+					{savedDisplayName.ok ? (
+						<p className="text-xs text-muted-foreground">
+							Shown on the auth pages, in auth emails and in passkey prompts.
+							Leave it empty to show the project name.
+						</p>
+					) : (
 						<p className="text-xs text-destructive">{savedDisplayName.error}</p>
 					)}
 				</CardContent>
