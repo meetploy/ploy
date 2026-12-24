@@ -167,4 +167,5 @@ export type {
 	AiRunOptions,
 	AiDelegationOptions,
 	AiDelegationResult,
+	AiRevocationResult,
 } from "./ai.js";

@@ -11,6 +11,11 @@ export interface AIDelegationResult {
 	grantId: string;
 	expiresAt: number;
 }
+export interface AIRevocationResult {
+	revoked: true;
+	/** Requests the grant admitted; final. Absent if the platform sent no usable count. */
+	requestCount?: number;
+}
 
 // Closure-free so the same client runs inside generated workerd runtime modules.
 export function createAIDelegationClient(
@@ -64,12 +69,17 @@ export function createAIDelegationClient(
 				expiresAt: result.expiresAt,
 			};
 		},
-		async revoke(grantId: string): Promise<{ revoked: true }> {
+		async revoke(grantId: string): Promise<AIRevocationResult> {
 			const result = await transport.call("delegate/revoke", { grantId });
 			if (result.revoked !== true) {
 				throw new Error("Invalid AI revocation response");
 			}
-			return { revoked: true };
+			const requestCount = result.requestCount;
+			return typeof requestCount === "number" &&
+				Number.isSafeInteger(requestCount) &&
+				requestCount >= 0
+				? { revoked: true, requestCount }
+				: { revoked: true };
 		},
 	};
 }
