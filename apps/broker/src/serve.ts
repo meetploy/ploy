@@ -22,7 +22,7 @@ import { logger } from "@meetploy/logger";
 import { startCronPolling } from "./cron-polling.js";
 import { createNextjsCacheService } from "./nextjs-cache-service.js";
 import { startQueuePolling } from "./queue-polling.js";
-import { cacheRoutes } from "./routes/cache.js";
+import { cacheRoutes, startCacheSweeper } from "./routes/cache.js";
 import { fsRoutes } from "./routes/fs.js";
 import { NEXTJS_CACHE_RUNTIME_ROUTE } from "./routes/nextjs-cache.js";
 import { queueRoutes } from "./routes/queue.js";
@@ -106,6 +106,14 @@ async function findActiveRuntimeProject(
 		},
 		columns: { deploymentUrl: true },
 	});
+}
+
+async function existingOrganizationIds(ids: string[]): Promise<Set<string>> {
+	const organizations = await db.query.organization.findMany({
+		where: { id: { in: ids } },
+		columns: { id: true },
+	});
+	return new Set(organizations.map(({ id }) => id));
 }
 
 async function runtimeDeploymentExists(
@@ -244,6 +252,8 @@ app.all(
 
 // Mount routes
 app.route("/cache", cacheRoutes);
+// Each step of a sweep is complete in itself, so shutdown need not wait for it.
+startCacheSweeper(existingOrganizationIds);
 app.route("/state", stateRoutes);
 app.route("/fs", fsRoutes);
 app.route("/queue", queueRoutes);

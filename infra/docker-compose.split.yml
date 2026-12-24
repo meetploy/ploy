@@ -310,6 +310,8 @@ services:
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - DB_URL=${DB_URL:-http://db:80}
       - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
+      - CACHE_ORGANIZATION_LIMIT_BYTES=${CACHE_ORGANIZATION_LIMIT_BYTES:-}
+      - CACHE_TOTAL_LIMIT_BYTES=${CACHE_TOTAL_LIMIT_BYTES:-}
 
   # DB Service
   db:

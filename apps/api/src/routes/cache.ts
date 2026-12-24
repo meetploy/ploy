@@ -5,7 +5,10 @@ import { z } from "zod";
 import { redisClient } from "@meetploy/cache";
 import { and, db, eq, ProjectStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { canManageOrganization } from "@meetploy/shared";
+import {
+	canManageOrganization,
+	REMOVE_CACHE_ENTRIES_SCRIPT,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -435,7 +438,14 @@ async function purgeCacheEntries(
 	let deleted = 0;
 	for await (const keys of stream as AsyncIterable<string[]>) {
 		if (keys.length > 0) {
-			deleted += await redisClient.unlink(...keys);
+			deleted += Number(
+				await redisClient.eval(
+					REMOVE_CACHE_ENTRIES_SCRIPT,
+					keys.length,
+					...keys,
+					organizationId,
+				),
+			);
 		}
 	}
 	return deleted;

@@ -86,7 +86,7 @@ const value = await env.CACHE.get("my-key");
 
 Stores a string value, overwriting any existing value for the key. Pass an
 optional `ttl` (in seconds) to make the entry expire automatically. Without a
-`ttl`, the value is stored until it is overwritten or evicted by Redis.
+`ttl`, the value is stored until it is overwritten or evicted.
 
 ```typescript
 // Store without expiry
@@ -164,8 +164,13 @@ async function getReport(env: PloyEnv, id: string) {
 	}
 
 	const report = await computeExpensiveReport(id);
-	// Cache for 10 minutes
-	await env.CACHE.set(`report:${id}`, JSON.stringify(report), { ttl: 600 });
+	try {
+		// Cache for 10 minutes
+		await env.CACHE.set(`report:${id}`, JSON.stringify(report), { ttl: 600 });
+	} catch (error) {
+		// The report is still good when it cannot be cached
+		console.error("Report not cached", error);
+	}
 	return report;
 }
 ```
@@ -196,6 +201,20 @@ await env.CACHE.set(`otp:${userId}`, code, { ttl: 900 });
 const stored = await env.CACHE.get(`otp:${userId}`);
 const valid = stored !== null && stored === submittedCode;
 ```
+
+## Memory limit
+
+An organization can hold up to 64 MiB in Ploy Cache, across all its projects and
+cache stores. Keys and a small overhead for each entry count too. When a new
+value does not fit, Ploy removes other entries of your organization, starting
+with the ones that were written longest ago. An entry can go before its `ttl`
+ends.
+
+When the cache as a whole is full, Ploy makes room the same way in the
+organizations that hold the most.
+
+`set()` throws when a single value is larger than the limit. If you host Ploy
+yourself, you can [change the limits](/self-host#redis).
 
 ## Multiple Cache Bindings
 

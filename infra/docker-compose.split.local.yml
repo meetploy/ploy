@@ -336,6 +336,8 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - DB_URL=${DB_URL:-http://db:80}
       - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
+      - CACHE_ORGANIZATION_LIMIT_BYTES=${CACHE_ORGANIZATION_LIMIT_BYTES:-}
+      - CACHE_TOTAL_LIMIT_BYTES=${CACHE_TOTAL_LIMIT_BYTES:-}
 
   # DB Service
   db:
