@@ -94,9 +94,10 @@ import {
 	cookieSessionToken,
 } from "./session.js";
 import {
+	findNativeSession,
 	issueNativeSession,
 	NativeSessionError,
-	revokeNativeSession,
+	revokeSessionById,
 	rotateRefreshToken,
 	type NativeSessionTokens,
 } from "./token-sessions.js";
@@ -2576,10 +2577,15 @@ export function createAuthRoutes(
 				);
 			}
 			if (result.needsRehash) {
+				const passwordHash = await hashPassword(password);
 				await rt.store.execute(
 					`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
-					[await hashPassword(password), now(), user.id, user.password_hash],
+					[passwordHash, now(), user.id, user.password_hash],
 				);
+				// The pending verification cookie below is tied to the stored hash. If
+				// the password changed meanwhile, this one was not stored and matches
+				// nothing.
+				user.password_hash = passwordHash;
 			}
 			if (transport === "cookie" && requiresVerification(rt, user)) {
 				rememberPendingVerification(c, rt, user);
@@ -2974,9 +2980,15 @@ export function createAuthRoutes(
 	app.post(
 		"/signout",
 		handle(async (c, rt) => {
-			await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			const browser = isBrowserRequest(c);
+			if (browser) {
+				await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			}
 			const token = sessionToken(c, rt);
 			const payload = token ? verifySessionToken(token, rt.secret) : null;
+			if (!browser && payload) {
+				await rateLimit(rt, "signOutPerSession", payload.jti);
+			}
 			if (token && payload) {
 				// The remote store discards mutation rows; claim revocation before selecting.
 				const marker = `revoked:${randomUUID()}`;
@@ -3007,10 +3019,22 @@ export function createAuthRoutes(
 	app.get(
 		"/me",
 		handle(async (c, rt) => {
-			await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			const browser = isBrowserRequest(c);
+			if (browser) {
+				await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			}
 			const token = sessionToken(c, rt);
 			if (!token) {
 				throw new AuthHttpError(401, "Missing authentication", "unauthorized");
+			}
+			if (!browser) {
+				// The binding sends no client address, so its calls are counted per
+				// session. A token that does not verify is not counted; it is refused
+				// below before any query.
+				const payload = verifySessionToken(token, rt.secret);
+				if (payload) {
+					await rateLimit(rt, "checkPerSession", payload.jti);
+				}
 			}
 			const cached = readSessionCache(c, rt, token);
 			if (cached) {
@@ -3301,14 +3325,21 @@ export function createAuthRoutes(
 			c.header("Cache-Control", "no-store");
 			const body = isFormPost(c) ? await readForm(c) : await readJson(c);
 			const rt = withClientIp(c, requestRt, body);
-			await rateLimit(rt, "tokenPerIp", rt.clientIp);
+			const perSession = !isBrowserRequest(c) && !rt.clientIp;
+			if (!perSession) {
+				await rateLimit(rt, "tokenPerIp", rt.clientIp);
+			}
 			const token = optionalString(body, "token");
 			if (!token) {
 				throw new AuthHttpError(400, "Token is required", "invalid_request");
 			}
-			const revoked = await revokeNativeSession(rt, token);
-			if (revoked) {
-				notify(rt, "afterSignOut", { userId: revoked.userId });
+			const session = await findNativeSession(rt, token);
+			if (session && perSession) {
+				await rateLimit(rt, "signOutPerSession", session.id);
+			}
+			if (session && !session.revoked) {
+				await revokeSessionById(rt, session.id);
+				notify(rt, "afterSignOut", { userId: session.userId });
 			}
 			// Like RFC 7009, an unknown token is not an error.
 			return c.json({ success: true });

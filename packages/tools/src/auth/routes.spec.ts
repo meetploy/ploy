@@ -28,6 +28,7 @@ import {
 	SESSION_COOKIE,
 	createSessionToken,
 	MAX_SESSION_LIFETIME,
+	PENDING_VERIFICATION_COOKIE,
 	SESSION_CACHE_COOKIE,
 	SESSION_FRESH_COOKIE,
 	verifySessionToken,
@@ -489,6 +490,80 @@ describe("required email verification", () => {
 		);
 		expect(signin.status).toBe(200);
 		expect(cookieValue(signin, SESSION_COOKIE)).toBeTruthy();
+	});
+
+	describe("a refused sign-in that renews an older password hash", () => {
+		const signInBody = json({
+			email: "a@example.com",
+			password: "password123",
+		});
+
+		async function legacyAccount() {
+			const context = withInbox({ requireEmailVerification: true });
+			await context.app.request("/signup", signupBody("a@example.com"));
+			const legacy = `salt:${pbkdf2Sync("password123", "salt", 100000, 64, "sha512").toString("hex")}`;
+			context.store.db
+				.prepare("UPDATE ploy_users SET password_hash = ?")
+				.run(legacy);
+			return { ...context, link: routeOf(linkIn(context.inbox[0])) };
+		}
+
+		async function refusedSignIn({
+			app,
+		}: Awaited<ReturnType<typeof legacyAccount>>) {
+			const refused = await app.request("/signin", signInBody);
+			expect(refused.status).toBe(403);
+			expect(cookieValue(refused, SESSION_COOKIE)).toBeUndefined();
+			const pending = cookieValue(refused, PENDING_VERIFICATION_COOKIE);
+			expect(pending).toBeTruthy();
+			return { Cookie: `${PENDING_VERIFICATION_COOKIE}=${pending}` };
+		}
+
+		it("signs that browser in once the email is verified elsewhere", async () => {
+			const context = await legacyAccount();
+			const headers = await refusedSignIn(context);
+			expect(
+				context.store.db.prepare("SELECT password_hash FROM ploy_users").get(),
+			).toEqual({ password_hash: expect.stringMatching(/^scrypt\$/) });
+			await context.app.request(context.link);
+
+			const waiting = await context.app.request("/email/verify/continue", {
+				method: "POST",
+				headers,
+			});
+			expect(waiting.status).toBe(200);
+			expect(cookieValue(waiting, SESSION_COOKIE)).toBeTruthy();
+
+			const opened = await context.app.request(context.link, { headers });
+			expect(cookieValue(opened, SESSION_COOKIE)).toBeTruthy();
+		});
+
+		it("does not sign in when the password changed in between", async () => {
+			const context = await legacyAccount();
+			const { store } = context;
+			const { execute } = store;
+			store.execute = async (sql, params) => {
+				if (sql.includes("SET password_hash = ?, updated_at")) {
+					store.db
+						.prepare("UPDATE ploy_users SET password_hash = 'changed'")
+						.run();
+				}
+				await execute(sql, params);
+			};
+			const headers = await refusedSignIn(context);
+			expect(
+				store.db.prepare("SELECT password_hash FROM ploy_users").get(),
+			).toEqual({ password_hash: "changed" });
+			await context.app.request(context.link);
+
+			const waiting = await context.app.request("/email/verify/continue", {
+				method: "POST",
+				headers,
+			});
+			expect(waiting.status).toBe(401);
+			const opened = await context.app.request(context.link, { headers });
+			expect(cookieValue(opened, SESSION_COOKIE)).toBeUndefined();
+		});
 	});
 
 	it("is not enforced while email is not configured", async () => {

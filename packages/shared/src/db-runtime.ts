@@ -15,7 +15,7 @@
  *
  * Function signature: initializeDB(bindingName: string, serviceUrl: string)
  */
-import { DB_SERVICE_TIMEOUT_MS } from "./db-budget.js";
+import { DB_NOT_SENT_HEADER, DB_SERVICE_TIMEOUT_MS } from "./db-budget.js";
 import { DB_ERROR_RUNTIME_CODE } from "./db-error.js";
 import { DB_PARAMS_RUNTIME_CODE } from "./db-params.js";
 import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.js";
@@ -240,11 +240,16 @@ var DB_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS + 1000)};
 
 // The DB service answers a stalled database itself, just before the handler
 // would give up. That is the same outage to the worker: a 503, not a bad query.
+// \`notSent\` tells it whether the statement can be sent again without applying
+// it twice.
 async function createDbResponseError(action, response) {
 	const error = new Error(\`DB \${action} failed: \${await readDbErrorMessage(response)}\`);
-	return response.headers?.get("X-Ploy-Error-Code") === "timeout"
-		? createServiceUnavailableError("database", error)
-		: error;
+	if (response.headers?.get("X-Ploy-Error-Code") !== "timeout") {
+		return error;
+	}
+	const unavailable = createServiceUnavailableError("database", error);
+	unavailable.notSent = response.headers.get("${DB_NOT_SENT_HEADER}") === "true";
+	return unavailable;
 }
 
 function getFirstValueOrThrow(row, colName) {

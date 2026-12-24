@@ -16,6 +16,7 @@ import {
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
+import { REMOVE_CACHE_ENTRIES_SCRIPT } from "@meetploy/shared";
 
 import cacheRoutes from "./cache.js";
 
@@ -24,14 +25,14 @@ import type * as CachePackage from "@meetploy/cache";
 
 const mocks = vi.hoisted(() => ({
 	scanStream: vi.fn(),
-	unlink: vi.fn(),
+	eval: vi.fn(),
 }));
 
 vi.mock("@meetploy/cache", async (importOriginal) => {
 	const original = await importOriginal<typeof CachePackage>();
 	return {
 		...original,
-		redisClient: { scanStream: mocks.scanStream, unlink: mocks.unlink },
+		redisClient: { scanStream: mocks.scanStream, eval: mocks.eval },
 	};
 });
 
@@ -145,9 +146,9 @@ describe("DELETE /orgs/org/{orgId}/caches/{cacheId}", () => {
 	beforeEach(() => {
 		mocks.scanStream.mockReset();
 		mocks.scanStream.mockImplementation(() => scanBatches());
-		mocks.unlink.mockReset();
-		mocks.unlink.mockImplementation((...keys: string[]) =>
-			Promise.resolve(keys.length),
+		mocks.eval.mockReset();
+		mocks.eval.mockImplementation((_script: string, count: number) =>
+			Promise.resolve(count),
 		);
 	});
 
@@ -184,12 +185,67 @@ describe("DELETE /orgs/org/{orgId}/caches/{cacheId}", () => {
 			match: `${organizationId}:${cache.name}:*`,
 			count: 1000,
 		});
-		expect(mocks.unlink).toHaveBeenCalledTimes(1);
-		expect(mocks.unlink).toHaveBeenCalledWith(
+		expect(mocks.eval).toHaveBeenCalledTimes(1);
+		expect(mocks.eval).toHaveBeenCalledWith(
+			REMOVE_CACHE_ENTRIES_SCRIPT,
+			2,
 			`${organizationId}:${cache.name}:a`,
 			`${organizationId}:${cache.name}:b`,
+			organizationId,
 		);
 		expect(await cacheExists(cache.id)).toBe(false);
+	});
+
+	test("gives back the bytes of the entries in Redis", async () => {
+		const { redisClient } =
+			await vi.importActual<typeof CachePackage>("@meetploy/cache");
+		mocks.scanStream.mockImplementation((options) =>
+			redisClient.scanStream(options as { match: string }),
+		);
+		mocks.eval.mockImplementation(
+			(script: string, count: number, ...args: string[]) =>
+				redisClient.eval(script, count, ...args),
+		);
+		const cache = await createCache("counted");
+		const entry = (name: string) => `${organizationId}:${name}`;
+		const usage = `cache-usage:${organizationId}`;
+		const organizations = "cache-usage:organizations";
+		const write = async (key: string, bytes: number) => {
+			await redisClient.set(key, "value");
+			await redisClient.hset(`${usage}:sizes`, key, bytes);
+			await redisClient.zadd(`${usage}:written`, 1, key);
+			await redisClient.zadd(`${usage}:expiry`, 1, key);
+			await redisClient.zincrby(organizations, bytes, organizationId);
+			await redisClient.incrby("cache-usage:total", bytes);
+		};
+		await write(entry(`${cache.name}:a`), 1000);
+		await write(entry(`${cache.name}:b`), 200);
+		await write(entry("other:a"), 30);
+		const total = Number(await redisClient.get("cache-usage:total"));
+
+		expect(
+			(await remove(ownerId, cache.id, { confirm: "DELETE" })).status,
+		).toBe(200);
+
+		expect(await redisClient.keys(entry("*"))).toEqual([entry("other:a")]);
+		expect(await redisClient.zscore(organizations, organizationId)).toBe("30");
+		expect(await redisClient.hgetall(`${usage}:sizes`)).toEqual({
+			[entry("other:a")]: "30",
+		});
+		expect(await redisClient.zcard(`${usage}:written`)).toBe(1);
+		expect(await redisClient.zcard(`${usage}:expiry`)).toBe(1);
+		expect(Number((await redisClient.get("cache-usage:total")) ?? 0)).toBe(
+			total - 1200,
+		);
+
+		await redisClient.eval(
+			REMOVE_CACHE_ENTRIES_SCRIPT,
+			1,
+			entry("other:a"),
+			organizationId,
+		);
+		expect(await redisClient.exists(`${usage}:sizes`)).toBe(0);
+		redisClient.disconnect();
 	});
 
 	test("refuses developers", async () => {

@@ -79,6 +79,7 @@ import {
 	type WorkerInvocationKind,
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
+	AUTH_BEFORE_HOOKS,
 	AUTH_HOOK_HEADER,
 	queueMessageFailureBody,
 	runAuthHook,
@@ -98,6 +99,7 @@ import {
 	normalizeClientIp,
 } from "@meetploy/shared";
 
+import { CACHE_RUNTIME_CODE } from "./cache-runtime-code.js";
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 import {
@@ -281,7 +283,8 @@ export function initializeAuth(service, endpoint) {
 }
 `;
 
-// Shared retry helper for all broker-backed runtimes (state, cache, fs)
+// Retry helper for the state runtime. The cache has a shorter limit of its own
+// (cache-runtime-code.ts).
 const BROKER_RETRY_CODE = `
 var BROKER_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS)};
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
@@ -533,41 +536,6 @@ export function initializeState(service, endpoint) {
 
 		async update(key, update) {
 			await requestState(service, endpoint, "update", { key, update });
-		},
-	};
-}`;
-
-// Cache runtime code - Redis-backed ephemeral key-value store via broker.
-// Mirrors the documented/emulator API (packages/shared/src/cache-runtime.ts):
-// get/set with optional TTL (seconds).
-const CACHE_RUNTIME_CODE = `
-import { fetchWithRetry } from "./broker-retry.js";
-
-export function initializeCache(service, endpoint) {
-	return {
-		async get(key) {
-			const response = await fetchWithRetry(service, endpoint + "get", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache get failed (status " + response.status + "): " + errorText);
-			}
-			const result = await response.json();
-			return result.value ?? null;
-		},
-		async set(key, value, options) {
-			const response = await fetchWithRetry(service, endpoint + "set", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ key, value, ttl: options?.ttl ?? null }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache set failed (status " + response.status + "): " + errorText);
-			}
 		},
 	};
 }`;
@@ -1428,7 +1396,7 @@ function loadDeploymentWorker(
 					js: QUEUE_RUNTIME_CODE,
 				};
 			}
-			if (hasCacheBindings || hasStateBindings) {
+			if (hasStateBindings) {
 				modules["__ploy_runtime/broker-retry.js"] = {
 					js: BROKER_RETRY_CODE,
 				};
@@ -2241,12 +2209,26 @@ function shouldTreatAsNavigationRequest(
 }
 
 function matchWorkerFirstPattern(pathname: string, pattern: string): boolean {
-	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-	const regex = new RegExp(`^${escaped.replace(/\*/g, ".*")}$`);
-	return regex.test(pathname);
+	const [prefix = "", ...rest] = pattern.split("*");
+	const suffix = rest.pop();
+	if (suffix === undefined) {
+		return pathname === pattern;
+	}
+	if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) {
+		return false;
+	}
+	let position = prefix.length;
+	for (const part of rest) {
+		const index = pathname.indexOf(part, position);
+		if (index === -1) {
+			return false;
+		}
+		position = index + part.length;
+	}
+	return position <= pathname.length - suffix.length;
 }
 
-function shouldRunWorkerFirst(
+export function shouldRunWorkerFirst(
 	pathname: string,
 	runWorkerFirst: boolean | string[] | undefined,
 ): boolean {
@@ -2479,7 +2461,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// Cache bindings
 	if (config.cacheBindings.length > 0) {
 		imports.push(
-			'import { initializeCache } from "./__ploy_runtime/cache-runtime.js";',
+			'import { initializeCache, runAsDelivery } from "./__ploy_runtime/cache-runtime.js";',
 		);
 		for (const b of config.cacheBindings) {
 			initializations.push(
@@ -2688,6 +2670,14 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		? "applyNextjsCacheHeaders(await settleNextjsCacheRevalidations(await userWorkerModule.fetch(userRequest, userEnv, ctx), __ployNextCacheObserver), userRequest, __ployNextCacheObserver)"
 		: "await userWorkerModule.fetch(userRequest, userEnv, ctx)";
 
+	// Cache calls of a delivery wait longer than those of a request (see
+	// cache-runtime-code.ts). Only the platform's own dispatchers reach the
+	// trusted internal path, so no outside request can ask for it.
+	const asDelivery = (call: string) =>
+		config.cacheBindings.length > 0
+			? `(trustedInternal ? runAsDelivery(() => ${call}) : ${call})`
+			: call;
+
 	// Determine which module has queue/workflow handlers
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
 	const handlerSource = config.handlersKey
@@ -2722,7 +2712,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			}
 			const inbound = await createInboundEmail(request, withDiagnosticContext(platformEnv.__ployInternal, request), ${emailEndpoint});
 			try {
-				await emailHandlerModule.email(inbound.message, userEnv, ctx);
+				await ${asDelivery("emailHandlerModule.email(inbound.message, userEnv, ctx)")};
 				return new Response(JSON.stringify(inbound.result()), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2741,16 +2731,21 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		}`;
 
 	// Ploy Auth hooks, called by the internal service on the trusted internal
-	// path while it serves an auth request for this deployment.
+	// path while it serves an auth request for this deployment. A user waits for
+	// a before hook, so its cache calls are those of a request.
+	const authHookCall = `__ployRunAuthHook(${
+		config.handlersKey
+			? "(ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)"
+			: "userWorkerModule"
+	}, request, userEnv, ctx)`;
 	const authHookHandler = config.authBinding
 		? `
 		if (trustedInternal && request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)})) {
 			const __ployRunAuthHook = ${runAuthHook.toString()};
-			return await __ployRunAuthHook(${
-				config.handlersKey
-					? "(ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)"
-					: "userWorkerModule"
-			}, request, userEnv, ctx);
+			if (${JSON.stringify(AUTH_BEFORE_HOOKS)}.includes(request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)}))) {
+				return await ${authHookCall};
+			}
+			return await ${asDelivery(authHookCall)};
 		}`
 		: "";
 
@@ -2772,7 +2767,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				const __ployQueueResult = await ${handlerSource}.message(event, userEnv, ctx);
+				const __ployQueueResult = await ${asDelivery(`${handlerSource}.message(event, userEnv, ctx)`)};
 				const __ployQueueFailure = __ployQueueMessageFailureBody(__ployQueueResult, false);
 				if (__ployQueueFailure) {
 					return new Response(JSON.stringify(__ployQueueFailure), {
@@ -2820,7 +2815,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				const input = body.input;
 				const workflowEndpoint = ${brokerEndpoint("workflow", "__runtime__", "__runtime__")}.replace("__runtime__/__runtime__", encodeURIComponent(request.headers.get("X-Ploy-Workflow-Id") || "") + "/" + encodeURIComponent(workflowName));
 				const resume = { suspendable: body.suspendable === true, completedSteps: body.completedSteps };
-				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume);
+				const output = await ${asDelivery("executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume)")};
 				if (output && output[Symbol.for("ploy.workflow.suspended")]) {
 					return new Response(JSON.stringify({ success: true, suspended: true, resumeAt: output.resumeAt }), {
 						headers: { "Content-Type": "application/json" },
@@ -2863,7 +2858,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					payload: body.payload,
 					intervalMs: body.intervalMs,
 				};
-				await ${handlerSource}.timer(event, userEnv, ctx);
+				await ${asDelivery(`${handlerSource}.timer(event, userEnv, ctx)`)};
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -3098,7 +3093,7 @@ export default {
 				};
 			}
 			try {
-				await cronHandlerModule.scheduled(event, userEnv, ctx);
+				await ${asDelivery("cronHandlerModule.scheduled(event, userEnv, ctx)")};
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -3869,6 +3864,7 @@ const handler = {
 
 					return await handleImageProxy({
 						imageUrl,
+						method: event.method,
 						fsDir,
 						env,
 					});

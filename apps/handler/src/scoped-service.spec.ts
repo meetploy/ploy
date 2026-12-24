@@ -243,7 +243,7 @@ describe("runtime service scopes", () => {
 		expect(source).toContain(
 			'if (trustedInternal && request.headers.get("X-Ploy-Email-Trigger") === "true") {',
 		);
-		expect(source).toContain("await emailHandlerModule.email(inbound.message");
+		expect(source).toContain("emailHandlerModule.email(inbound.message");
 
 		const withoutEmail = generateWrapperCode({
 			...config,

@@ -17,7 +17,11 @@ import {
 } from "@meetploy/db";
 import { EmailError } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
-import { canManageOrganization, getClientIp } from "@meetploy/shared";
+import {
+	authAppName,
+	canManageOrganization,
+	getClientIp,
+} from "@meetploy/shared";
 import { redisAuthRateLimiter, sendAuthAfterHook } from "@meetploy/tools";
 import {
 	AuthHttpError,
@@ -327,7 +331,7 @@ async function adminAuthRuntime(
 			clientIp: getClientIp(c.req.raw.headers, process.env),
 			secureCookies: origin.startsWith("https:"),
 			rateLimiter: redisAuthRateLimiter,
-			rpName: project.name,
+			rpName: authAppName(binding.displayName, project.name),
 			email,
 			onEmailError: logAuthEmailError(project.id),
 			hooks: hookTarget

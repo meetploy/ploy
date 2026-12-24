@@ -7,6 +7,7 @@ import { dbService } from "@/services/db.js";
 import { db, EmailDomainKind, EmailDomainStatus } from "@meetploy/db";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import { authAppName } from "@meetploy/shared";
 import {
 	deploymentAuthHookCall,
 	redisAuthRateLimiter,
@@ -243,7 +244,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			? origin.startsWith("https:")
 			: process.env.NODE_ENV === "production",
 		rateLimiter: redisAuthRateLimiter,
-		rpName: deployment.project.name,
+		rpName: authAppName(binding.displayName, deployment.project.name),
 		email: authEmailSender({
 			organizationId: deployment.project.organizationId,
 			projectId,

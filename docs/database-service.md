@@ -24,12 +24,40 @@ Every caller sends the time it is willing to wait in the `X-Ploy-Db-Budget-Ms` h
 - Broker and internal apply `platform` to each query, not to the whole request. An auth request that runs several queries during a stall can still outlast the worker's 10 s.
 - `DELETE /databases/:id` and `GET /backup/oldest-restore-point` call the Turso platform API and are not covered by the budget.
 
+## When a database stops answering
+
+`ploy-db` counts the statements it has sent to a database since the last answer. Any answer sets the count back to zero, however slow it is. That includes errors: an SQL error such as a constraint, and an HTTP error such as 403, 429 or 500. At 100 without a single answer, further statements are held back. The code is in `apps/db/src/statement-limit.ts`.
+
+- **Statements are sent as they come while answers keep coming.** Slow reports, blocked writes and queries that always time out hold nothing back, as long as anything else gets an answer.
+- **A burst of more than 100 on a quiet database** is sent in two parts: the first 100, and the rest at the first answer.
+- **Every 2 s one more statement is sent** to a database at the limit, also while others are still running. It is the newest one whose query has not just timed out, because it can wait longest for its answer.
+- **The first answer releases everything that waits**, in order of arrival.
+- **A held back statement waits for as long as its caller does**, so it fails no earlier than one that was sent and got no answer. It is then never sent. The same goes for one whose caller hangs up.
+- **What counts:** `prepare`, `exec`, `batch`, `migrate`, `dump`, each statement of a `multi` script, sampled query plans, and the second copy of a read. A batch or a script sent as one request counts once.
+- **What does not count:** a statement whose connection failed or that got a 502 or 503, which a gateway sends when it cannot reach the database. A 504 is a statement without an answer. One that got no answer in time is no longer counted after five minutes.
+- Each database and each `ploy-db` replica counts for itself.
+
+A database that answers nothing gets at most 250 statements from each replica in five minutes, whatever the load: the first 100, and then one every 2 s.
+
+`DB_MAX_UNANSWERED_STATEMENTS` sets the limit. `off` removes it. An unusable value falls back to 100, and the service logs `Invalid DB statement limit configuration, using fallback` at the start.
+
+A stall cannot always be told from slowness. In these cases statements of a working database can fail that would have been answered without the limit:
+
+- More than 100 statements that all take longer than about 4.5 s are started, and nothing at all is answered before the first of them is done.
+- After a stall, the database needs longer than about 3.5 s for each statement. The first ones may then have waited too long.
+- More than 100 queries in a row time out while nothing else runs. The next query waits up to 2 s for its turn, or longer when the text of the slow ones is different every time.
+
+What databases still share is the `ploy-db` process itself: its CPU, its memory (a waiting request keeps its body), and DNS lookups for new connections. Connections are pooled per database host without a common limit.
+
+The readiness probe of a new database (`waitForTursoDatabaseReady`) is not counted. It runs before the first statement can.
+
 ## What is sent again
 
 **Reads** (a single `SELECT`, the `EXPLAIN` of one, or a batch of only those) are sent at most twice:
 
 - After a connection error, a reset, or a 502/503/504, the read is sent again after a short pause.
 - After silence for the attempt limit, the read is sent again **next to** the first one, and the first answer wins. The first attempt is not cancelled, so a query that is slow but alive still has the whole budget.
+- The second copy of a silent read counts as a statement of its own. For a database at the limit it waits for the next answer, and it is never the one that is sent every 2 s. If no answer comes in time, or less than 100 ms are left, the read ends with the result of the first attempt.
 - Nothing is sent again for a caller that has hung up.
 
 Anything the check is not sure about counts as a write, for example a query with a semicolon before its end.
@@ -41,10 +69,11 @@ Anything the check is not sure about counts as a write, for example a query with
 
 ## What a caller sees
 
-When Turso stays silent, `ploy-db` answers 500 with `X-Ploy-Error-Code: timeout`:
+When Turso stays silent, `ploy-db` answers 500 with `X-Ploy-Error-Code: timeout`. If the statement was held back until its time was up, it adds `X-Ploy-Db-Not-Sent: true`:
 
-- **A worker** gets the same `PloyServiceUnavailableError` (503) as when the handler gives up. The message says so if a write may have been applied. The request is attributed as `dependency_timeout`.
-- **Ploy Auth** calls from a worker get the same 503.
+- **A worker** gets the same `PloyServiceUnavailableError` (503) as when the handler gives up. The message says so if a write may have been applied. `error.notSent` is `true` when the statement was not sent and can safely be repeated. The request is attributed as `dependency_timeout`.
+- **Ploy Auth** calls from a worker get the same 503, without `notSent`: one call runs several statements.
+- **State** calls get an error with the message.
 - **The SQL console** shows the message in the result.
 - **A deployment** fails with the message in its build log. A migration and its bookkeeping row commit together, so redeploying applies it only if it did not commit.
 
@@ -59,6 +88,15 @@ All are warnings from the `ploy-db` container and carry `databaseId`, `request_i
 | `Retrying libSQL request` | A first attempt failed or stayed silent and a second was sent. `errorCode: ETIMEDOUT` is silence. `readOnly: false` is a write that never connected. |
 | `DB write stalled`        | A write got no answer, or was never sent.                                                                                                            |
 | `DB write abandoned`      | The caller hung up before the write was done.                                                                                                        |
+
+Refused statements are not logged one by one. Instead there is one pair of lines per database:
+
+| Message                        | Level | Meaning                                                                                                                                                      |
+| ------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DB statements refused`        | warn  | The time of a held back statement was up, for the first time since the last answer. With the number of `unanswered` and `waiting` statements, and the limit. |
+| `DB statements accepted again` | info  | The database answered. `refused` is the number of refusals, `durationMs` the time since the first of them.                                                   |
+
+The metrics are listed in [platform-monitoring.md](platform-monitoring.md).
 
 The two write lines carry the outcome:
 

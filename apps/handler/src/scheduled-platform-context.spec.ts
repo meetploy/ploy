@@ -56,6 +56,7 @@ function scheduledFixture() {
 		userWorkerModule: { fetch, scheduled },
 		initializeDB: database,
 		initializeCache: cache,
+		runAsDelivery: (handler: () => unknown) => handler(),
 		withDiagnosticContext: (service: unknown) => service,
 		runWithPloyContext: (_context: unknown, callback: () => unknown) =>
 			callback(),

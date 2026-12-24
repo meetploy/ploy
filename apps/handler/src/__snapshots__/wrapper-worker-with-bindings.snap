@@ -1,7 +1,7 @@
 import "./__ploy_runtime/worker-console.js";
 import { runWithPloyContext, runWithWorkflowLogContext, withDiagnosticContext } from "./__ploy_runtime/context-runtime.js";
 import { initializeQueue } from "./__ploy_runtime/queue-runtime.js";
-import { initializeCache } from "./__ploy_runtime/cache-runtime.js";
+import { initializeCache, runAsDelivery } from "./__ploy_runtime/cache-runtime.js";
 import "./__ploy_runtime/env-inject.js";
 import userWorkerModule from "./sites/project/deployment/worker.js";
 
@@ -240,7 +240,7 @@ export default {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				const __ployQueueResult = await userWorkerModule.message(event, userEnv, ctx);
+				const __ployQueueResult = await (trustedInternal ? runAsDelivery(() => userWorkerModule.message(event, userEnv, ctx)) : userWorkerModule.message(event, userEnv, ctx));
 				const __ployQueueFailure = __ployQueueMessageFailureBody(__ployQueueResult, false);
 				if (__ployQueueFailure) {
 					return new Response(JSON.stringify(__ployQueueFailure), {
@@ -309,7 +309,7 @@ export default {
 				};
 			}
 			try {
-				await cronHandlerModule.scheduled(event, userEnv, ctx);
+				await (trustedInternal ? runAsDelivery(() => cronHandlerModule.scheduled(event, userEnv, ctx)) : cronHandlerModule.scheduled(event, userEnv, ctx));
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
 					headers: { "Content-Type": "application/json" },
 				});
