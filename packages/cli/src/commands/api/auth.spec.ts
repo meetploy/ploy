@@ -39,6 +39,7 @@ const binding = {
 	bindingName: "PLOY_AUTH",
 	allowSignups: true,
 	requireName: false,
+	displayName: null as string | null,
 	allowPlusAddresses: false,
 	blockDisposableEmails: true,
 	blockAbusiveIps: true,
@@ -185,6 +186,44 @@ describe("auth command", () => {
 			},
 		);
 		expect(output.join("\n")).toContain("Auth settings updated.");
+	});
+
+	it("sets and clears the display name", async () => {
+		mockClient.GET.mockResolvedValue(ok({ authBindings: [binding] }));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({
+				message: "Updated",
+				authBinding: { ...binding, displayName: "Acme & Co" },
+			}),
+		);
+		const update = (...args: string[]) =>
+			runAuth(["update", "ab1", "--org", "org1", ...args]);
+
+		await update("--display-name", "Acme & Co");
+		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
+			body: { displayName: "Acme & Co" },
+		});
+		expect(output.join("\n")).toContain("Display name:         Acme & Co");
+
+		output.length = 0;
+		mockClient.PATCH.mockResolvedValue(
+			ok({ message: "Updated", authBinding: binding }),
+		);
+		await update("--no-display-name");
+		await update("--display-name", "");
+		await update("--require-name");
+		expect(
+			mockClient.PATCH.mock.calls
+				.slice(1)
+				.map(([, options]) => (options as { body: unknown }).body),
+		).toEqual([
+			{ displayName: null },
+			{ displayName: null },
+			{ requireName: true },
+		]);
+		expect(output.join("\n")).toContain(
+			"Display name:         none (shows my-app)",
+		);
 	});
 
 	it("clears the sender domain with 'none'", async () => {

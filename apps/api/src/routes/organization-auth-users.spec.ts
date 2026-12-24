@@ -245,6 +245,33 @@ describe("organization auth users", () => {
 		).toBe(404);
 	});
 
+	test("names the display name in the email, not in the sender", async () => {
+		const setDisplayName = (displayName: string | null) =>
+			db
+				.update(tables.projectAuthBinding)
+				.set({ displayName })
+				.where(eq(tables.projectAuthBinding.id, authBindingId));
+		await setDisplayName("Acme & Co");
+		try {
+			const response = await request(
+				ownerId,
+				"/users/u22/verification-email",
+				"POST",
+			);
+			expect(response.status).toBe(200);
+			expect(sendEmail).toHaveBeenCalledWith(
+				expect.objectContaining({
+					from: `Shop <noreply@users-${key}.ploy.email>`,
+					subject: "Verify your email for Acme & Co",
+					text: expect.stringContaining("your Acme & Co account") as unknown,
+					html: expect.stringContaining("Acme &amp; Co</p>") as unknown,
+				}),
+			);
+		} finally {
+			await setDisplayName(null);
+		}
+	});
+
 	test("marks an email verified without sending email", async () => {
 		const response = await request(ownerId, "/users/u1/verify", "POST");
 		expect(response.status).toBe(200);
