@@ -15,6 +15,12 @@ import {
 } from "@meetploy/shared";
 
 import { guardedMigrationStatements } from "./migration.js";
+import {
+	DatabaseBusyError,
+	type StatementPlace,
+	StatementPlaces,
+	readStatementPlaceSettings,
+} from "./statement-places.js";
 
 interface DbMeta {
 	duration: number;
@@ -57,6 +63,10 @@ export interface DbDeadline {
 	requestId?: string;
 	/** Whether the caller has hung up. */
 	callerLeft: () => boolean;
+	/** Aborts when the caller hangs up, to stop waiting for a place. */
+	callerSignal?: AbortSignal;
+	/** Not worth waiting for: it runs only if the database has room to spare. */
+	optional?: boolean;
 }
 
 export function startDbDeadline(
@@ -65,6 +75,7 @@ export function startDbDeadline(
 		startedAt?: number;
 		requestId?: string;
 		callerLeft?: () => boolean;
+		callerSignal?: AbortSignal;
 	} = {},
 ): DbDeadline {
 	const startedAt = options.startedAt ?? performance.now();
@@ -73,7 +84,9 @@ export function startDbDeadline(
 		startedAt,
 		answerBy: startedAt + planDbAttempts(budgetMs).answerWithinMs,
 		requestId: options.requestId,
-		callerLeft: options.callerLeft ?? (() => false),
+		callerLeft:
+			options.callerLeft ?? (() => options.callerSignal?.aborted ?? false),
+		callerSignal: options.callerSignal,
 	};
 }
 
@@ -98,6 +111,11 @@ const READ_RETRY_ERROR_CODES = new Set([
 	"ECONNRESET",
 	"EPIPE",
 	"UND_ERR_SOCKET",
+	"UND_ERR_HEADERS_TIMEOUT",
+	"UND_ERR_BODY_TIMEOUT",
+	"ETIMEDOUT",
+]);
+const UNANSWERED_ERROR_CODES = new Set([
 	"UND_ERR_HEADERS_TIMEOUT",
 	"UND_ERR_BODY_TIMEOUT",
 	"ETIMEDOUT",
@@ -325,6 +343,24 @@ function normalizeLibsqlError(error: unknown, timeoutMs: number): unknown {
 	return timedOut ? new LibsqlTimeoutError(timeoutMs, error) : error;
 }
 
+// An unanswered statement may still run in the database: this side gave up on
+// it, or a gateway on the way did. A connection the other side closed does not
+// count, so that a restart of the database does not lock anybody out.
+function mayStillRun(error: unknown): boolean {
+	return (
+		error instanceof LibsqlTimeoutError ||
+		extractHttpStatus(error) === 504 ||
+		errorCodes(error).some((code) => UNANSWERED_ERROR_CODES.has(code))
+	);
+}
+
+/** Whether a request failed before any of its statements was sent. */
+export function isNotSentError(error: unknown): boolean {
+	return (
+		error instanceof LibsqlNotSentError || error instanceof DatabaseBusyError
+	);
+}
+
 type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
 interface QueryOptions {
@@ -334,19 +370,49 @@ interface QueryOptions {
 
 type RunAttempt<T> = (timeoutMs: number, cancel?: AbortSignal) => Promise<T>;
 
+export const statementPlaces = new StatementPlaces(
+	readStatementPlaceSettings(process.env, (invalid) => {
+		logger.warn("Invalid DB statement limit configuration, using fallback", {
+			...invalid,
+		});
+	}),
+);
+
+async function openPlace({
+	databaseId,
+	deadline,
+}: QueryOptions): Promise<StatementPlace> {
+	if (!deadline.optional) {
+		return await statementPlaces.open(databaseId, deadline);
+	}
+	const { readAttemptMs } = planDbAttempts(deadline.budgetMs);
+	const place = statementPlaces.openSpare(databaseId, deadline, readAttemptMs);
+	if (!place) {
+		throw new DatabaseBusyError();
+	}
+	return place;
+}
+
+/** Sends one statement, or one batch, in the place it was given. */
 async function settleAttempt<T>(
 	deadline: DbDeadline,
+	place: StatementPlace,
 	run: RunAttempt<T>,
 	cancel?: AbortSignal,
 ): Promise<Settled<T>> {
 	const timeoutMs = remainingMs(deadline);
 	if (timeoutMs <= 0) {
+		place.close(false);
 		return { ok: false, error: new LibsqlNotSentError(deadline.budgetMs) };
 	}
 	try {
-		return { ok: true, value: await run(timeoutMs, cancel) };
-	} catch (error) {
-		return { ok: false, error: normalizeLibsqlError(error, timeoutMs) };
+		const value = await run(timeoutMs, cancel);
+		place.close(false);
+		return { ok: true, value };
+	} catch (caught) {
+		const error = normalizeLibsqlError(caught, timeoutMs);
+		place.close(cancel?.aborted === true || mayStillRun(error));
+		return { ok: false, error };
 	}
 }
 
@@ -385,7 +451,8 @@ async function retryDelay(): Promise<void> {
  * A silent first attempt keeps running next to the second and the first answer
  * wins: a query that is merely slow still gets the whole budget, instead of
  * being cancelled and started over. Nothing more is sent for a caller that has
- * hung up.
+ * hung up, and a silent read is not sent again while its database shows other
+ * signs of a stall: a second copy would only add to the load.
  */
 export async function runLibsqlRead<T>(
 	options: QueryOptions,
@@ -397,11 +464,12 @@ export async function runLibsqlRead<T>(
 		settled.ok ||
 		settled.error instanceof LibsqlNotSentError ||
 		!isRetryableLibsqlError(settled.error, true);
+	const firstPlace = await openPlace(options);
 	const cancel = new AbortController();
 	try {
-		const attempt = async () =>
-			await settleAttempt(deadline, run, cancel.signal);
-		const first = attempt();
+		const attempt = async (place: StatementPlace) =>
+			await settleAttempt(deadline, place, run, cancel.signal);
+		const first = attempt(firstPlace);
 		if (readAttempts === 1) {
 			return unwrap(await first);
 		}
@@ -415,20 +483,31 @@ export async function runLibsqlRead<T>(
 		}
 		if (early) {
 			await retryDelay();
-		}
-		if (deadline.callerLeft()) {
-			return unwrap(early ?? (await first));
-		}
-		logRetry(
-			options,
-			true,
-			early && !early.ok ? early.error : new LibsqlTimeoutError(readAttemptMs),
-		);
-		if (early) {
-			return unwrap(await attempt());
+			if (deadline.callerLeft()) {
+				return unwrap(early);
+			}
+			const place = await openPlace(options).catch(() => undefined);
+			if (!place) {
+				return unwrap(early);
+			}
+			logRetry(options, true, early.ok ? undefined : early.error);
+			return unwrap(await attempt(place));
 		}
 
-		const second = attempt();
+		const secondPlace =
+			deadline.callerLeft() || remainingMs(deadline) <= DB_RETRY_DELAY_MAX_MS
+				? undefined
+				: statementPlaces.openSpare(
+						options.databaseId,
+						deadline,
+						readAttemptMs,
+						firstPlace,
+					);
+		if (!secondPlace) {
+			return unwrap(await first);
+		}
+		logRetry(options, true, new LibsqlTimeoutError(readAttemptMs));
+		const second = attempt(secondPlace);
 		const winner = await Promise.race([first, second]);
 		if (isAnswer(winner)) {
 			return unwrap(winner);
@@ -450,7 +529,7 @@ type WriteOutcome = "committed" | "rejected" | "not_sent" | "unknown";
 
 function failedWriteOutcome(error: unknown): WriteOutcome {
 	if (
-		error instanceof LibsqlNotSentError ||
+		isNotSentError(error) ||
 		errorCodes(error).some((code) => CONNECT_ERROR_CODES.has(code))
 	) {
 		return "not_sent";
@@ -497,7 +576,8 @@ export async function runLibsqlWrite<T>(
 	run: RunAttempt<T>,
 ): Promise<T> {
 	for (let attempt = 1; ; attempt++) {
-		const settled = await settleAttempt(options.deadline, run);
+		const place = await openPlace(options);
+		const settled = await settleAttempt(options.deadline, place, run);
 		if (settled.ok) {
 			logUnsettledWrite(options, "committed");
 			return settled.value;
@@ -667,7 +747,8 @@ export async function dumpNamespace(
 		headers.Authorization = `Bearer ${placement.authToken}`;
 	}
 
-	const settled = await settleAttempt(deadline, async (timeoutMs) => {
+	const place = await openPlace({ databaseId: placement.databaseId, deadline });
+	const settled = await settleAttempt(deadline, place, async (timeoutMs) => {
 		const response = await createTimeoutFetch(timeoutMs)(`${httpUrl}/dump`, {
 			headers,
 		});

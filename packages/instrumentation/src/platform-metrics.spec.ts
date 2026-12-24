@@ -6,6 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	NEXTJS_CACHE_OPERATIONS,
 	NEXTJS_CACHE_OUTCOMES,
+	observeDbStatements,
+	recordDbStatement,
+	recordDbStatementWait,
 	PLATFORM_OPERATION_KINDS,
 	recordNextjsCacheOperation,
 	recordPlatformHttpRequest,
@@ -262,4 +265,39 @@ it("exports Next.js ISR cache aggregates with fixed labels only once used", () =
 		expect(NEXTJS_CACHE_OPERATIONS).toContain(op);
 		expect(NEXTJS_CACHE_OUTCOMES).toContain(outcome);
 	}
+});
+
+it("exports DB statement aggregates only for the service that observes them", () => {
+	expect(renderPlatformMetrics()).not.toContain("ploy_db_statement");
+
+	observeDbStatements(() => ({
+		databases: 2,
+		open: 9,
+		unanswered: 3,
+		waiting: 4,
+		busiest: 8,
+	}));
+	recordDbStatement("sent");
+	recordDbStatement("sent");
+	recordDbStatement("refused");
+	recordDbStatement("db-secret" as "sent");
+	recordDbStatementWait(1_500);
+
+	const body = renderPlatformMetrics();
+	for (const line of [
+		'ploy_db_statements_total{outcome="sent"} 2',
+		'ploy_db_statements_total{outcome="refused"} 1',
+		'ploy_db_statements_total{outcome="abandoned"} 0',
+		"ploy_db_statement_waits_total 1",
+		"ploy_db_statement_wait_seconds_total 1.5",
+		'ploy_db_statement_places{state="open"} 9',
+		'ploy_db_statement_places{state="unanswered"} 3',
+		'ploy_db_statement_places{state="waiting"} 4',
+		"ploy_db_statement_places_busiest 8",
+		"ploy_db_statement_databases 2",
+	]) {
+		expect(body).toContain(line);
+	}
+	expect(body.match(/^ploy_db_statement/gm)).toHaveLength(10);
+	expect(body).not.toContain("db-secret");
 });

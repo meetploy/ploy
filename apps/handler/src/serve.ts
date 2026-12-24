@@ -2836,7 +2836,9 @@ export function generateWrapperCode(config: WrapperConfig): string {
 						headers: { "Content-Type": "application/json" },
 					});
 				}
-				if (isServiceUnavailableError(error)) {
+				// The dispatcher sends a workflow again on a 503. A statement the
+				// database refused was already repeated by its step.
+				if (isServiceUnavailableError(error) && error.notSent !== true) {
 					return createServiceUnavailableResponse(error, request);
 				}
 				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {

@@ -20,6 +20,7 @@ import {
 import {
 	createDiagnosticMiddleware,
 	createPlatformMetricsMiddleware,
+	observeDbStatements,
 	startPlatformMetrics,
 	stopPlatformMetrics,
 } from "@meetploy/instrumentation";
@@ -27,6 +28,7 @@ import { logger } from "@meetploy/logger";
 import {
 	DB_BUDGET_HEADER,
 	DB_BUDGETS_MS,
+	DB_NOT_SENT_HEADER,
 	DbLimitError,
 	decodeDbParams,
 	dbUsagePrice,
@@ -54,7 +56,9 @@ import {
 	type LibsqlPlacement,
 	executeMigration,
 	extractErrorCode,
+	isNotSentError,
 	startDbDeadline,
+	statementPlaces,
 } from "./libsql.js";
 import { executeBasicMigration } from "./migration.js";
 import {
@@ -64,6 +68,7 @@ import {
 	openReadOnlyDatabase,
 } from "./read-only.js";
 import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
+import { DatabaseBusyError } from "./statement-places.js";
 
 import type { Context } from "hono";
 
@@ -397,6 +402,7 @@ async function getQueryPlan(
 			params,
 			{
 				...planDeadline,
+				optional: true,
 				answerBy: Math.min(planDeadline.answerBy, deadline.answerBy),
 			},
 		);
@@ -467,7 +473,7 @@ async function handleDbRequest(
 		{
 			startedAt: requestStart,
 			requestId: correlationId,
-			callerLeft: () => c.req.raw.signal.aborted,
+			callerSignal: c.req.raw.signal,
 		},
 	);
 	try {
@@ -827,11 +833,13 @@ async function handleDbRequest(
 		const durationMs = Math.round(performance.now() - requestStart);
 		const errorCode = extractErrorCode(error);
 		const isUserError = error instanceof DbLimitError;
+		const isBusy = error instanceof DatabaseBusyError;
 		const diagnosticCode = isUserError
 			? "resource_limit"
 			: ["SQLITE_ERROR", "SQLITE_CONSTRAINT"].includes(errorCode ?? "")
 				? "invalid_input"
-				: [
+				: isBusy ||
+					  [
 							"UND_ERR_HEADERS_TIMEOUT",
 							"UND_ERR_CONNECT_TIMEOUT",
 							"ETIMEDOUT",
@@ -839,6 +847,21 @@ async function handleDbRequest(
 					? "timeout"
 					: "internal";
 		c.header("X-Ploy-Error-Code", diagnosticCode);
+		if (isNotSentError(error)) {
+			c.header(DB_NOT_SENT_HEADER, "true");
+		}
+		const failure = {
+			results: [],
+			success: false,
+			meta: emptyMeta(),
+			error: message,
+			errorCode: diagnosticCode,
+		};
+		if (isBusy) {
+			// Refusals come in bursts: the statement places log when they start
+			// and when they end.
+			return c.json(failure, 500);
+		}
 
 		// User-facing line surfaced in the worker's dashboard logs (the
 		// [__worker__] prefix routes it there and is stripped before display).
@@ -880,16 +903,7 @@ async function handleDbRequest(
 			});
 		}
 
-		return c.json(
-			{
-				results: [],
-				success: false,
-				meta: emptyMeta(),
-				error: message,
-				errorCode: diagnosticCode,
-			},
-			isUserError ? 400 : 500,
-		);
+		return c.json(failure, isUserError ? 400 : 500);
 	} finally {
 		readOnlyDb?.close();
 	}
@@ -997,6 +1011,8 @@ const port = Number(process.env.PORT) || 4004;
 const hostname = process.env.HOST ?? "127.0.0.1";
 // eslint-disable-next-line no-console
 console.log(`DB service starting on ${hostname}:${String(port)}`);
+
+observeDbStatements(() => statementPlaces.counts());
 
 const server = serve({ hostname, port, fetch: app.fetch }, () => {
 	void startPlatformMetrics();

@@ -898,6 +898,7 @@ function wrapperModuleExports(
 		withDiagnosticContext: (service: unknown) => service,
 		runWithPloyContext: (_context: unknown, handler: () => Promise<Response>) =>
 			handler(),
+		Error,
 		Response,
 		Request,
 		Headers,
@@ -1372,6 +1373,58 @@ describe("generateWrapperCode worker boundary", () => {
 			vars: { PUBLIC_VALUE: "visible" },
 		});
 	});
+
+	it.each([
+		["may have been sent", false, 503],
+		["was not sent", true, 500],
+	])(
+		"answers a workflow whose statement %s so that it is not run again needlessly",
+		async (_case, notSent, status) => {
+			const wrapper = instantiateWrapper(
+				baseWrapperConfig({
+					workflowBindings: [
+						{
+							bindingName: "WORKFLOW",
+							workflowId: "workflow-id",
+							workflowName: "orders",
+						},
+					],
+				}),
+				{
+					userWorkerModule: {
+						workflows: {
+							orders: {
+								handler: async () => {
+									throw Object.assign(new Error("database is busy"), {
+										name: "PloyServiceUnavailableError",
+										status: 503,
+										notSent,
+									});
+								},
+							},
+						},
+					},
+				},
+			);
+
+			const response = await wrapper.fetch(
+				new Request("http://handler-internal/_ploy/workflow/execute", {
+					method: "POST",
+					headers: {
+						"X-Ploy-Workflow-Execute": "execution-id",
+						"X-Ploy-Workflow-Id": "workflow-id",
+						"X-Ploy-Workflow-Name": "orders",
+					},
+					body: JSON.stringify({ input: {} }),
+				}),
+				{ vars: {}, __ployBroker: { fetch: vi.fn() } },
+				{},
+			);
+
+			expect(response.status).toBe(status);
+			expect(await response.text()).toContain("database is busy");
+		},
+	);
 
 	it("hands user code the plain request URL when the edge serves http", async () => {
 		const appFetch = vi.fn(

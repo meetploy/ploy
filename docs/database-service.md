@@ -24,27 +24,58 @@ Every caller sends the time it is willing to wait in the `X-Ploy-Db-Budget-Ms` h
 - Broker and internal apply `platform` to each query, not to the whole request. An auth request that runs several queries during a stall can still outlast the worker's 10 s.
 - `DELETE /databases/:id` and `GET /backup/oldest-restore-point` call the Turso platform API and are not covered by the budget.
 
+## How many statements are open
+
+`ploy-db` keeps at most 12 statements open per database. The next 100 wait in line, in order of arrival, and the rest are refused. The code is in `apps/db/src/statement-places.ts`.
+
+| Variable                          | Default | Meaning                                                                                             |
+| --------------------------------- | ------- | --------------------------------------------------------------------------------------------------- |
+| `DB_MAX_OPEN_STATEMENTS`          | `12`    | Open statements per database and `ploy-db` replica. `off` removes the limit; nothing else does.     |
+| `DB_MAX_WAITING_STATEMENTS`       | `100`   | Statements in line per database and replica.                                                        |
+| `DB_UNANSWERED_STATEMENT_HOLD_MS` | `30000` | How long a statement that `ploy-db` stopped waiting for still counts as open. At most five minutes. |
+
+A missing value, zero, a negative number, or anything that is not a whole number falls back to the default. The service logs `Invalid DB statement limit configuration, using fallback` at the start.
+
+- **Every statement needs a place:** `prepare`, `exec`, `batch`, `migrate`, `dump`, each statement of a `multi` script, sampled query plans, and the second copy of a read. A batch or a script sent as one request takes one place.
+- **Replicas count for themselves.** Two replicas can have 24 statements open on one database.
+- **Waiting counts against the budget** and uses up at most half of what is left of it. A worker's statement waits up to 4.75 s. Whoever gets no place by then is refused, and so is everybody at once when no place can come back in time.
+- **Callers with a budget above 10 s get at most half of the places and of the line** (dashboard, API, deployments, first-use table setup), so the app always has the other half.
+- **A statement that got no answer keeps its place** for the hold time, because the database may still be working on it. This covers time limits, reads that lost against their second copy, and a 504. A connection that the other side closed or refused gives its place back at once.
+- **When all places are held this way,** new statements are refused immediately. The first place comes back 30 s after its statement was given up on, at the latest. That is the longest a database that is healthy again stays closed.
+- **A caller that hangs up while waiting** leaves the line, and its statement is never sent.
+- Each database has its own places and line, and is forgotten when it is idle.
+
+Choosing a limit: `open statements = statements per second x seconds per statement`. 12 places carry 400 statements per second at 20 ms, or 100 per second at 100 ms, per replica.
+
+What databases still share is the `ploy-db` process itself: its CPU, its memory (a waiting request keeps its body), and DNS lookups for new connections. Connections are pooled per database host without a common limit.
+
+The readiness probe of a new database (`waitForTursoDatabaseReady`) is not counted. It runs before the first statement can.
+
 ## What is sent again
 
 **Reads** (a single `SELECT`, the `EXPLAIN` of one, or a batch of only those) are sent at most twice:
 
 - After a connection error, a reset, or a 502/503/504, the read is sent again after a short pause.
 - After silence for the attempt limit, the read is sent again **next to** the first one, and the first answer wins. The first attempt is not cancelled, so a query that is slow but alive still has the whole budget.
+- The second copy of a silent read needs a free place of its own. It is not sent while statements wait in line, while a statement of the same database is held without an answer, or while another one has been silent for as long.
 - Nothing is sent again for a caller that has hung up.
 
 Anything the check is not sure about counts as a write, for example a query with a semicolon before its end.
 
 **Writes** (everything else, including `WITH …`, `PRAGMA`, `exec`, and migrations) are sent once and may use the whole budget. A write is sent again only when the connection was never made (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `UND_ERR_CONNECT_TIMEOUT`). In every other case it may have been applied, and sending it again could apply it twice.
 
-- A write whose time is up before it was sent is not sent.
+- A write whose time is up before it was sent, or that gets no place, is not sent.
 - A caller that hangs up does not cancel a write in flight. It runs to its end and its outcome is logged.
 
 ## What a caller sees
 
-When Turso stays silent, `ploy-db` answers 500 with `X-Ploy-Error-Code: timeout`:
+When Turso stays silent or a statement is refused, `ploy-db` answers 500 with `X-Ploy-Error-Code: timeout`. If nothing was sent, it adds `X-Ploy-Db-Not-Sent: true`:
 
-- **A worker** gets the same `PloyServiceUnavailableError` (503) as when the handler gives up. The message says so if a write may have been applied. The request is attributed as `dependency_timeout`.
-- **Ploy Auth** calls from a worker get the same 503.
+- **A worker** gets the same `PloyServiceUnavailableError` (503) as when the handler gives up. The message says so if a write may have been applied. `error.notSent` is `true` when the statement was not sent and can safely be repeated. The request is attributed as `dependency_timeout`.
+- **Ploy Auth** calls from a worker get the same 503, without `notSent`: one call runs several statements.
+- **State** calls get an error with the message.
+- **A workflow** repeats the step as usual. When a refusal ends it, the handler answers 500, so the dispatcher does not run it again as it does after a 503.
+- **Queues, timers and crons** repeat a failed run on their own schedule. A refusal arrives sooner than a timeout, so the attempts of a queue message are used up sooner too.
 - **The SQL console** shows the message in the result.
 - **A deployment** fails with the message in its build log. A migration and its bookkeeping row commit together, so redeploying applies it only if it did not commit.
 
@@ -59,6 +90,15 @@ All are warnings from the `ploy-db` container and carry `databaseId`, `request_i
 | `Retrying libSQL request` | A first attempt failed or stayed silent and a second was sent. `errorCode: ETIMEDOUT` is silence. `readOnly: false` is a write that never connected. |
 | `DB write stalled`        | A write got no answer, or was never sent.                                                                                                            |
 | `DB write abandoned`      | The caller hung up before the write was done.                                                                                                        |
+
+Refused statements are not logged one by one. Instead there is one pair of lines per database:
+
+| Message                        | Level | Meaning                                                                                                                                     |
+| ------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DB statements refused`        | warn  | The first refusal, with the places that are `open`, how many of them are `unanswered`, the statements `waiting`, and both limits.           |
+| `DB statements accepted again` | info  | No refusal for 10 s and a place is free. `refused` is the number of refusals, `durationMs` the time between the first and the last of them. |
+
+The metrics are listed in [platform-monitoring.md](platform-monitoring.md).
 
 The two write lines carry the outcome:
 
