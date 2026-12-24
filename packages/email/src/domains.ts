@@ -759,7 +759,9 @@ export async function refreshEmailDomain(
 
 /** Removes the domain, its provider identity and any records Ploy wrote. */
 export async function removeEmailDomain(row: EmailDomainRow): Promise<void> {
-	await emailProvider().deleteDomainIdentity(row.domain);
+	await emailProvider().deleteDomainIdentity(row.domain, {
+		tenant: tenantName(row.organizationId),
+	});
 	if (row.kind === EmailDomainKind.PLATFORM) {
 		await removePlatformRecords(emailDomainDnsRecords(row));
 	}

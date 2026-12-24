@@ -84,5 +84,9 @@ export interface EmailProvider {
 		options: { tenant: string | null; mailFromDomain: string },
 	) => Promise<DomainIdentity>;
 	getDomainIdentityStatus: (domain: string) => Promise<DomainIdentityStatus>;
-	deleteDomainIdentity: (domain: string) => Promise<void>;
+	/** `tenant` is the one the identity was created with. */
+	deleteDomainIdentity: (
+		domain: string,
+		options: { tenant: string | null },
+	) => Promise<void>;
 }
