@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { once } from "node:events";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { runInNewContext } from "node:vm";
+import { Worker } from "node:worker_threads";
 
 import {
 	afterAll,
@@ -131,7 +132,8 @@ class RuntimeDate extends Date {
 		return Date.now() + clockOffsetMs;
 	}
 }
-const activeTimers = new Set<NodeJS.Timeout>();
+/** Those of the instances that the current test started. */
+let activeTimers = new Set<NodeJS.Timeout>();
 
 /** Evaluates a runtime module once, as one worker instance does. */
 function startInstance<Binding>(name: string, initializer: string) {
@@ -143,6 +145,7 @@ function startInstance<Binding>(name: string, initializer: string) {
 					imported === "broker-retry.js" ? source(imported) : "",
 			)
 			.replaceAll(/^export /gm, "");
+	const timers = activeTimers;
 	return runInNewContext(`${source(name)}\n${initializer}`, {
 		AbortController,
 		AbortSignal,
@@ -158,14 +161,14 @@ function startInstance<Binding>(name: string, initializer: string) {
 		performance: runtimePerformance,
 		setTimeout: (callback: () => void, delayMs: number) => {
 			const timer = setTimeout(() => {
-				activeTimers.delete(timer);
+				timers.delete(timer);
 				callback();
 			}, delayMs);
-			activeTimers.add(timer);
+			timers.add(timer);
 			return timer;
 		},
 		clearTimeout: (timer: NodeJS.Timeout) => {
-			activeTimers.delete(timer);
+			timers.delete(timer);
 			clearTimeout(timer);
 		},
 	}) as Initialize<Binding>;
@@ -216,10 +219,39 @@ async function close() {
 	await once(server, "close");
 }
 
-const service: Service = {
+/** The runtime marks an error of a call that got no answer as retryable. */
+const serviceOn = (getPort: () => number): Service => ({
 	fetch: (url, init) =>
-		fetch(url.replace("http://broker", `http://127.0.0.1:${port}`), init),
-};
+		fetch(
+			url.replace("http://broker", `http://127.0.0.1:${getPort()}`),
+			init,
+		).catch((error: Error) => {
+			throw Object.assign(error, { retryable: true });
+		}),
+});
+const service = serviceOn(() => port);
+
+/**
+ * A service in a thread of its own, which goes on while the worker computes.
+ * It is ready to answer: the connection of a first call is already open.
+ */
+async function startServiceThread(delayMs: number) {
+	const thread = new Worker(
+		`const { createServer } = require("node:http");
+		const { parentPort } = require("node:worker_threads");
+		const server = createServer((request, response) => {
+			request.resume().on("end", () => setTimeout(() => {
+				response.end('{"success":true,"value":"stored"}');
+			}, ${delayMs}));
+		});
+		server.listen(0, "127.0.0.1", () => parentPort.postMessage(server.address().port));`,
+		{ eval: true },
+	);
+	const [threadPort] = (await once(thread, "message")) as [number];
+	const threadService = serviceOn(() => threadPort);
+	await (await threadService.fetch("http://broker/")).text();
+	return { service: threadService, stop: () => thread.terminate() };
+}
 
 function startCache(from: Service = service): CacheBinding {
 	return startInstance<CacheBinding>("cache-runtime.js", "initializeCache")(
@@ -256,6 +288,17 @@ function block(ms: number): void {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/**
+ * A gap between two block() calls. It starts in a turn of its own, because a
+ * timer set right after a block counts the block as well. It ends in one where
+ * Node looks at timers before it reads answers, the order that loses calls.
+ */
+async function pauseAfterBlock(ms: number): Promise<void> {
+	await new Promise((resolve) => setImmediate(resolve));
+	await new Promise((resolve) => setTimeout(resolve, ms));
+	await new Promise((resolve) => setImmediate(resolve));
+}
+
 async function timed<T>(run: () => Promise<T>) {
 	const startedAt = performance.now();
 	const result = await run();
@@ -288,7 +331,7 @@ beforeEach(async () => {
 	received = [];
 	clockOffsetMs = 0;
 	dateReads = 0;
-	activeTimers.clear();
+	activeTimers = new Set();
 	await listen();
 });
 
@@ -356,11 +399,6 @@ describe("cache calls", () => {
 		expect(refused.ms).toBeLessThan(500);
 
 		await listen(port);
-		expect(await outcome(cache.get("a"))).toEqual(unavailable);
-		expect(received).toHaveLength(0);
-
-		clockOffsetMs += PAUSE_MS;
-		expect(await cache.get("a")).toBe("stored");
 		expect(await cache.get("a")).toBe("stored");
 	});
 
@@ -391,9 +429,11 @@ describe("cache calls", () => {
 	});
 
 	it("try again even when the call that tried never finished", async () => {
-		let answers: Service["fetch"] = () => Promise.reject(new Error("refused"));
+		answer = HANG;
+		let answers = service.fetch;
 		const cache = startCache({ fetch: (...args) => answers(...args) });
 		await outcome(cache.get("a"));
+		answer = VALUE;
 
 		clockOffsetMs += PAUSE_MS;
 		// The runtime drops the calls of a request that was cancelled.
@@ -404,6 +444,7 @@ describe("cache calls", () => {
 
 		clockOffsetMs += PAUSE_MS;
 		expect(await cache.get("a")).toBe("stored");
+		await vi.waitFor(() => expect(activeTimers.size).toBe(0), 2000);
 	});
 
 	it("share the pause between bindings of an instance, not between instances", async () => {
@@ -526,8 +567,10 @@ describe("cache calls", () => {
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		}
 
+		// The last answer to its burst comes after up to 500 ms, and the call
+		// waits on for up to 1500 ms from there.
 		expect((await stuck).result).toEqual(unavailable);
-		expect((await stuck).ms).toBeLessThan(1600);
+		expect((await stuck).ms).toBeLessThan(2500);
 	});
 
 	it("keep using the cache when one slow call fails next to answered ones", async () => {
@@ -542,29 +585,119 @@ describe("cache calls", () => {
 		expect(await cache.get("b")).toBe("stored");
 	});
 
-	it("keep using the cache after one lost connection right after an answer", async () => {
-		const cache = startCache();
-		expect(await cache.get("a")).toBe("stored");
+	it.each(KINDS)(
+		"are sent once more after a lost connection (as a $kind)",
+		async ({ as }) => {
+			let calls = 0;
+			answer = (response, body) =>
+				++calls % 2 === 1 ? response.destroy() : VALUE(response, body);
+			const { cache, runAsDelivery } = startWorker();
+			const run = as(runAsDelivery);
 
-		answer = (response) => response.destroy();
-		expect(await outcome(cache.get("b"))).toEqual(unavailable);
+			expect(await run(() => cache.get("a"))).toBe("stored");
+			await run(() => cache.set("a", "1"));
+
+			expect(received).toEqual([
+				"/cache/get",
+				"/cache/get",
+				"/cache/set",
+				"/cache/set",
+			]);
+			expect(activeTimers.size).toBe(0);
+		},
+	);
+
+	it("are not sent again after an answer began", async () => {
+		answer = (response) => {
+			response.setHeader("Content-Length", 100);
+			response.write('{"success":true,');
+			setTimeout(() => response.destroy(), 20);
+		};
+		const cache = startCache();
+		expect(await outcome(cache.get("a"))).toEqual(unavailable);
+		expect(received).toHaveLength(1);
 
 		answer = VALUE;
-		expect(await cache.get("c")).toBe("stored");
+		expect(await cache.get("a")).toBe("stored");
 	});
 
-	it("pause when connections keep failing after an answer", async () => {
+	it("are not sent again after an error that is no lost connection", async () => {
+		const failing = vi.fn(() => Promise.reject(new Error("failed")));
+		expect(await outcome(startCache({ fetch: failing }).get("a"))).toEqual(
+			unavailable,
+		);
+		expect(failing).toHaveBeenCalledTimes(1);
+	});
+
+	it("wait no longer than one time limit for both sends together", async () => {
+		answer = (response) => {
+			if (received.length === 1) {
+				setTimeout(() => response.destroy(), 700);
+			}
+		};
 		const cache = startCache();
-		expect(await cache.get("a")).toBe("stored");
+
+		const { result, ms } = await timed(() => outcome(cache.get("a")));
+
+		expect(result).toEqual(unavailable);
+		expect(received).toHaveLength(2);
+		expect(ms).toBeGreaterThan(900);
+		expect(ms).toBeLessThan(1300);
+
+		// The limit was reached, so this does start the pause.
+		expect((await timed(() => outcome(cache.get("a")))).ms).toBeLessThan(100);
+		expect(received).toHaveLength(2);
+		expect(activeTimers.size).toBe(0);
+	});
+
+	it("have time for the second send when the worker computed meanwhile", async () => {
+		answer = (response, body) => {
+			if (received.length === 1) {
+				setTimeout(() => response.destroy(), 100);
+			} else {
+				after(500, VALUE)(response, body);
+			}
+		};
+		const call = startCache().get("a");
+		await vi.waitFor(() => expect(received).toHaveLength(1), { interval: 5 });
+		block(1500);
+
+		expect(await call).toBe("stored");
+	});
+
+	it("start no pause when connections fail, and are then sent only once", async () => {
+		const flaky = vi.fn(service.fetch);
+		const cache = startCache({ fetch: flaky });
 		await close();
 
-		expect(await outcome(cache.get("b"))).toEqual(unavailable);
-		clockOffsetMs += 600;
-		expect(await outcome(cache.get("c"))).toEqual(unavailable);
+		expect(await outcome(cache.get("a"))).toEqual(unavailable);
+		expect(flaky).toHaveBeenCalledTimes(2);
+		const { ms } = await timed(async () => {
+			for (let call = 0; call < 20; call++) {
+				expect(await outcome(cache.get("a"))).toEqual(unavailable);
+			}
+		});
+		expect(flaky).toHaveBeenCalledTimes(22);
+		expect(ms).toBeLessThan(400);
 
 		await listen(port);
-		expect(await outcome(cache.get("d"))).toEqual(unavailable);
-		expect(received).toEqual(["/cache/get"]);
+		expect(await cache.get("a")).toBe("stored");
+		await close();
+		expect(await outcome(cache.get("a"))).toEqual(unavailable);
+		expect(flaky).toHaveBeenCalledTimes(25);
+	});
+
+	it("do not renew the pause when the call that tries again is refused", async () => {
+		answer = HANG;
+		const cache = startCache();
+		await outcome(cache.get("a"));
+		await close();
+		clockOffsetMs += PAUSE_MS;
+		expect(await outcome(cache.get("a"))).toEqual(unavailable);
+
+		answer = VALUE;
+		await listen(port);
+		expect(await cache.get("a")).toBe("stored");
 	});
 
 	it("pause after one time limit when the service hangs right after an answer", async () => {
@@ -642,18 +775,21 @@ describe("cache calls", () => {
 	it.each(KINDS)(
 		"lose nothing while the worker computes between them (as a $kind)",
 		async ({ as }) => {
-			answer = after(20, VALUE);
-			const { cache, runAsDelivery } = startWorker();
+			// The calls leave in a pause of 30 ms, and their answers arrive while
+			// the worker computes again.
+			const { service: busyService, stop } = await startServiceThread(100);
+			const { cache, runAsDelivery } = startWorker(busyService);
 
 			const results = await as(runAsDelivery)(async () => {
 				const calls = [];
 				for (let round = 0; round < 3; round++) {
 					calls.push(outcome(cache.get("a")), outcome(cache.set("a", "1")));
 					block(1200);
-					await new Promise((resolve) => setTimeout(resolve, 5));
+					await pauseAfterBlock(30);
 				}
 				return await Promise.all(calls);
 			});
+			await stop();
 
 			expect(results.filter((result) => "error" in result)).toEqual([]);
 			expect(activeTimers.size).toBe(0);
@@ -688,7 +824,7 @@ describe("cache calls", () => {
 		expect(received).toHaveLength(2);
 	});
 
-	it("send a call again only when the service was overloaded", async () => {
+	it("send a call again when the service was overloaded", async () => {
 		const overloaded = Object.assign(new Error("overloaded"), {
 			overloaded: true,
 		});
@@ -703,6 +839,8 @@ describe("cache calls", () => {
 		const cache = startCache({ fetch: failing });
 		expect(await outcome(cache.get("a"))).toEqual(unavailable);
 		expect(failing).toHaveBeenCalledTimes(3);
+		expect(await outcome(cache.get("a"))).toEqual(unavailable);
+		expect(failing).toHaveBeenCalledTimes(4);
 	});
 });
 
@@ -713,9 +851,10 @@ describe("cache calls of deliveries", () => {
 		const overloaded = Object.assign(new Error("overloaded"), {
 			overloaded: true,
 		});
-		const flaky = vi.fn(async () => {
+		const flaky = vi.fn(async (_url: string, init?: RequestInit) => {
 			const attempt = flaky.mock.calls.length;
 			await new Promise((resolve) => setTimeout(resolve, 6000));
+			init!.signal!.throwIfAborted();
 			if (attempt === 1) {
 				throw overloaded;
 			}
@@ -740,6 +879,35 @@ describe("cache calls of deliveries", () => {
 		expect(ms).toBeLessThan(11_500);
 		expect(retried).toEqual({ value: "stored" });
 		expect(flaky).toHaveBeenCalledTimes(2);
+
+		answer = VALUE;
+		expect(await hanging.cache.get("a")).toBe("stored");
+		expect(activeTimers.size).toBe(0);
+	}, 20_000);
+
+	it("have ten seconds for both sends after a lost connection", async () => {
+		const seen: Record<string, number> = {};
+		answer = (response, body) => {
+			const first = (seen[body.key!] = (seen[body.key!] ?? 0) + 1) === 1;
+			if (first) {
+				setTimeout(() => response.destroy(), 4000);
+			} else if (body.key === "slow") {
+				after(4000, VALUE)(response, body);
+			}
+		};
+		const { cache, runAsDelivery } = startWorker();
+
+		const [slow, stuck] = await runAsDelivery(() =>
+			Promise.all(
+				["slow", "stuck"].map((key) => timed(() => outcome(cache.get(key)))),
+			),
+		);
+
+		expect(slow.result).toEqual({ value: "stored" });
+		expect(stuck.result).toEqual(unavailable);
+		expect(stuck.ms).toBeGreaterThan(9_500);
+		expect(stuck.ms).toBeLessThan(11_000);
+		expect(seen).toEqual({ slow: 2, stuck: 2 });
 		expect(activeTimers.size).toBe(0);
 	}, 20_000);
 
@@ -783,24 +951,14 @@ describe("cache calls of deliveries", () => {
 		expect(await cache.get("a")).toBe("stored");
 	});
 
-	it("start no pause", async () => {
-		const { cache, runAsDelivery } = startWorker();
-		await close();
-		expect(await runAsDelivery(() => outcome(cache.get("a")))).toEqual(
-			unavailable,
-		);
-
-		await listen(port);
-		expect(await cache.get("a")).toBe("stored");
-		expect(await runAsDelivery(() => cache.get("a"))).toBe("stored");
-	});
-
 	it("renew no pause and take no turn from the request that tries again", async () => {
+		answer = HANG;
 		const { cache, runAsDelivery } = startWorker();
-		await close();
 		await outcome(cache.get("a"));
+		await close();
 
 		clockOffsetMs += PAUSE_MS;
+		answer = VALUE;
 		await runAsDelivery(() => outcome(cache.get("a")));
 
 		await listen(port);
@@ -821,7 +979,7 @@ describe("cache calls of deliveries", () => {
 		);
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		const request = timed(() => outcome(cache.get("stuck")));
-		await new Promise((resolve) => setTimeout(resolve, 800));
+		await new Promise((resolve) => setTimeout(resolve, 650));
 		const working = setInterval(() => turns.shift()?.(), 200);
 
 		const { result, ms } = await request;

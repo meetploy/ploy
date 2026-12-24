@@ -49,12 +49,24 @@ export const CACHE_BURST_MS = 500;
 export const CACHE_PAUSE_MS = 3000;
 
 /**
- * A call that fails this soon after another was answered does not start a
- * pause, so one lost connection costs one call. Shorter than the time limit: a
- * call that waited its whole limit always starts it, unless another call was
- * answered meanwhile.
+ * A call that reaches its limit this soon after another was answered does not
+ * start a pause: the service is there. Shorter than the time limit, so without
+ * an answer meanwhile a call that waited its whole limit always starts it.
  */
 export const CACHE_RECENT_ANSWER_MS = 500;
+
+/**
+ * Wait before a call that lost its connection is sent once more. A worker that
+ * was busy may hold several connections that the service has closed; the wait
+ * lets the runtime notice them all, so the second send gets a new one.
+ */
+export const CACHE_RESEND_WAIT_MS = 20;
+
+/**
+ * How closely a call measures its waiting. Of a longer stretch without a turn
+ * only this much counts, because the worker was computing in the rest.
+ */
+export const CACHE_WAIT_STEP_MS = 50;
 
 /**
  * Cache runtime module loaded next to every deployment with cache bindings:
@@ -91,6 +103,9 @@ export function runAsDelivery(handler) {
 	return deliveries.run(true, handler);
 }
 
+// Until then a request's call is sent only once, because sending one again did
+// not help. That keeps many calls in a row short without skipping the cache.
+let sendOnceUntil = 0;
 // When a call was last answered completely.
 let answeredAt = 0;
 // Calls whose answer began to arrive, oldest answer first. An entry is dropped
@@ -105,9 +120,16 @@ function recordProgress(startedAt) {
 	progress.push({ startedAt, at });
 }
 
-function startTimeLimit(startedAt, payloadBytes, isDelivery) {
+// spentMs is what an earlier send of the same call has already waited. It comes
+// off every limit below, so both sends together wait no longer than one.
+function startTimeLimit(startedAt, payloadBytes, isDelivery, spentMs = 0) {
 	const controller = new AbortController();
+	const maxLimitMs = ${String(CACHE_MAX_TIME_LIMIT_MS)} - spentMs;
+	const limitFor = (bytes) => Math.min(${String(CACHE_TIME_LIMIT_MS)} + bytes / ${String(CACHE_TRANSFER_BYTES_PER_MS)}, ${String(CACHE_MAX_TIME_LIMIT_MS)}) - spentMs;
 	let sentAt;
+	let waitedMs = 0;
+	let measuredAt;
+	let meter;
 	let timer;
 	let late = false;
 	const wait = (callback, ms) => {
@@ -115,10 +137,13 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery) {
 			timer = setTimeout(callback, ${String(CACHE_LATE_ANSWER_MS)});
 		}, Math.max(0, ms - ${String(CACHE_LATE_ANSWER_MS)}));
 	};
-	const abort = () => controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+	const abort = () => {
+		clearTimeout(meter);
+		controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+	};
 	const expire = () => {
 		const now = clock();
-		const remainingMs = sentAt + ${String(CACHE_MAX_TIME_LIMIT_MS)} - now;
+		const remainingMs = sentAt + maxLimitMs - now;
 		const latest = progress.findLast((answer) => answer.startedAt < startedAt + ${String(CACHE_BURST_MS)});
 		if (remainingMs > 0 && latest && now - latest.at < ${String(CACHE_TIME_LIMIT_MS)}) {
 			timer = setTimeout(expire, ${String(CACHE_BURST_MS)});
@@ -129,11 +154,22 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery) {
 			abort();
 		}
 	};
+	const measure = () => {
+		const now = clock();
+		if (measuredAt !== undefined) waitedMs += Math.min(now - measuredAt, ${String(CACHE_WAIT_STEP_MS)});
+		measuredAt = now;
+	};
+	const measureOn = () => {
+		measure();
+		meter = setTimeout(measureOn, ${String(CACHE_WAIT_STEP_MS)});
+	};
 	const allow = (bytes) => {
-		sentAt ??= clock();
-		const limitMs = Math.min(${String(CACHE_TIME_LIMIT_MS)} + bytes / ${String(CACHE_TRANSFER_BYTES_PER_MS)}, ${String(CACHE_MAX_TIME_LIMIT_MS)});
+		if (sentAt === undefined) {
+			sentAt = clock();
+			measureOn();
+		}
 		clearTimeout(timer);
-		wait(expire, sentAt + limitMs - clock());
+		wait(expire, sentAt + limitFor(bytes) - clock());
 	};
 	// The request leaves when the worker is done computing, and so does this
 	// timer. Time the worker spends before that is not the service's.
@@ -141,7 +177,17 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery) {
 	return {
 		signal: controller.signal,
 		allow,
-		stop: () => clearTimeout(timer),
+		stop: () => {
+			clearTimeout(timer);
+			clearTimeout(meter);
+		},
+		// What the call has waited for the service by now, computing left out, or
+		// undefined when that leaves no time for a second send.
+		spentBeforeResend: () => {
+			if (measuredAt !== undefined) measure();
+			const totalMs = waitedMs + ${String(CACHE_RESEND_WAIT_MS)};
+			return totalMs < (isDelivery ? maxLimitMs : limitFor(payloadBytes)) ? totalMs : undefined;
+		},
 		// A request would have given up by now. What a delivery still gets says
 		// nothing about how requests fare, so it is not counted for them.
 		isLate: () => late,
@@ -150,28 +196,49 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery) {
 
 async function fetchAnswer(startedAt, service, url, body, isDelivery) {
 	let limit = startTimeLimit(startedAt, body.length, isDelivery);
+	let resent = false;
+	let overloads = 0;
 	try {
-		for (let attempt = 0; ; attempt++) {
+		for (;;) {
+			let response;
 			try {
-				const response = await service.fetch(url, {
+				response = await service.fetch(url, {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body,
 					signal: limit.signal,
 				});
-				if (!limit.isLate()) recordProgress(startedAt);
-				limit.allow(body.length + (Number(response.headers.get("Content-Length")) || 0));
-				const text = await response.text();
-				return { ok: response.ok, status: response.status, text, isLate: limit.isLate() };
 			} catch (error) {
-				if (!error?.overloaded || attempt >= 2 || limit.signal.aborted) throw error;
-				await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
-				if (isDelivery) {
-					limit.stop();
-					limit = startTimeLimit(startedAt, body.length, isDelivery);
+				if (limit.signal.aborted || (!isDelivery && clock() < sendOnceUntil)) throw error;
+				if (error?.overloaded) {
+					if (overloads >= 2) throw error;
+					await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** overloads++));
+					if (isDelivery) {
+						limit.stop();
+						limit = startTimeLimit(startedAt, body.length, isDelivery);
+					}
+					continue;
 				}
+				// The runtime marks a lost connection as retryable. The service may
+				// have done the call by then: that is harmless for a get and a set
+				// (see initializeCache), the only calls that come here.
+				if (!error?.retryable || resent) throw error;
+				const spentMs = limit.spentBeforeResend();
+				if (spentMs === undefined) throw error;
+				resent = true;
+				limit.stop();
+				await new Promise((resolve) => setTimeout(resolve, ${String(CACHE_RESEND_WAIT_MS)}));
+				limit = startTimeLimit(startedAt, body.length, isDelivery, spentMs);
+				continue;
 			}
+			if (!limit.isLate()) recordProgress(startedAt);
+			limit.allow(body.length + (Number(response.headers.get("Content-Length")) || 0));
+			const text = await response.text();
+			return { ok: response.ok, status: response.status, text, isLate: limit.isLate() };
 		}
+	} catch (error) {
+		if (!isDelivery && (resent || overloads > 0)) sendOnceUntil = clock() + ${String(CACHE_PAUSE_MS)};
+		throw { error, timedOut: limit.signal.aborted };
 	} finally {
 		limit.stop();
 	}
@@ -184,10 +251,11 @@ async function requestCache(service, url, payload) {
 	if (!isDelivery && now < pausedUntil) {
 		throw createServiceUnavailableError("broker", new Error("cache calls are paused after a call without an answer"));
 	}
-	if (!isDelivery && pausedUntil > 0) {
+	const triesUntil = !isDelivery && pausedUntil > 0 ? now + ${String(CACHE_PAUSE_MS)} : undefined;
+	if (triesUntil !== undefined) {
 		// This call tries again. The others keep failing at once meanwhile, and
 		// if its request ends before it does, a later call tries instead.
-		pausedUntil = now + ${String(CACHE_PAUSE_MS)};
+		pausedUntil = triesUntil;
 	}
 	try {
 		const answer = await fetchAnswer(now, service, url, body, isDelivery);
@@ -195,18 +263,30 @@ async function requestCache(service, url, payload) {
 		if (!answer.isLate) {
 			answeredAt = clock();
 			pausedUntil = 0;
+			sendOnceUntil = 0;
 		}
 		return answer;
-	} catch (error) {
-		// One failed call next to answered ones is no reason to skip the cache.
+	} catch ({ error, timedOut }) {
 		const failedAt = clock();
-		if (!isDelivery && answeredAt <= now && failedAt - answeredAt >= ${String(CACHE_RECENT_ANSWER_MS)}) {
-			pausedUntil = failedAt + ${String(CACHE_PAUSE_MS)};
+		if (!isDelivery && timedOut) {
+			// One such call next to answered ones is no reason to skip the cache.
+			if (answeredAt <= now && failedAt - answeredAt >= ${String(CACHE_RECENT_ANSWER_MS)}) {
+				pausedUntil = failedAt + ${String(CACHE_PAUSE_MS)};
+			}
+		} else if (triesUntil !== undefined && pausedUntil === triesUntil) {
+			// It failed before its limit, for example because the connection was
+			// lost. That does not prolong the pause: the next call tries.
+			pausedUntil = now;
 		}
 		throw createServiceUnavailableError("broker", error);
 	}
 }
 
+// Both calls may reach the service twice (see fetchAnswer). A get changes
+// nothing. A set stores the same value under the same key again, and its TTL
+// starts again a moment later; a set from elsewhere in between ran at the same
+// time as this one, so either may win. A call that adds, counts or deletes must
+// not be sent again: extend fetchAnswer before adding one here.
 export function initializeCache(service, endpoint) {
 	return {
 		async get(key) {

@@ -108,10 +108,11 @@ How long a call waits depends on what your worker is doing.
 - **Time limit** - A call that gets no answer gives up after about one second.
   Large values get more time in proportion to their size, and so do calls that
   wait their turn in a large burst, up to 10 seconds.
-- **Pause** - After a call got no answer, further cache calls of requests in the
-  same worker instance throw at once for about three seconds. Then one call tries
-  the cache again. If it gets an answer, the cache is used as before. One lost
-  connection while other calls are answered does not start a pause.
+- **Pause** - After a call reached its time limit, further cache calls of
+  requests in the same worker instance throw at once for about three seconds.
+  Then one call tries the cache again. If it gets an answer, the cache is used
+  as before. One such call while others are answered does not start a pause, and
+  neither does a lost connection.
 
 **While it handles a [queue message](/queues), a [workflow](/workflows), a
 [timer](/workers/timers), a [cron trigger](/workers/cron), an [inbound
@@ -119,6 +120,9 @@ email](/email/workers) or an [auth hook](/auth/hooks) that runs after the
 action**, a call waits up to 10 seconds for an answer. The pause does not apply.
 A worker you call through a [service binding](/workers/service-bindings) from
 there serves a request, with the short limit.
+
+In both cases, a call that loses its connection to the cache before an answer
+may be sent once more, within the same time limit.
 
 Left uncaught, the error makes your worker answer with `503`. Catch it where
 your worker can do without the cache:
@@ -141,7 +145,9 @@ async function getCached(env: PloyEnv, key: string) {
 	uncaught cache error counts like any other failed try. If the cache stays
 	unreachable until all tries are used, the message is dead-lettered and the
 	workflow fails. In a workflow, read the cache inside `step.run()`: only steps
-	are tried again after an error.
+	are tried again after an error. After an uncaught cache error outside a step,
+	the workflow is marked as failed and does not recover, although its code can
+	run up to three more times.
 </Callout>
 
 `ploy dev` has neither the time limit nor the pause.

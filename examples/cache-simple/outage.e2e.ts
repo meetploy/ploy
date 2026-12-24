@@ -1,4 +1,5 @@
 import { mkdtemp, rm, writeFile } from "fs/promises";
+import { Agent, get } from "http";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -118,6 +119,23 @@ describe("cache outage", () => {
 			await rm(distDir, { recursive: true, force: true });
 		}
 	}, 30000);
+
+	test("keeps a connection to the broker that a busy worker left unused", async () => {
+		const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+		const callBroker = async () =>
+			await new Promise<boolean>((resolve, reject) => {
+				const request = get({ port: 4005, agent }, (response) => {
+					response.resume();
+					response.on("end", () => resolve(request.reusedSocket));
+				});
+				request.on("error", reject);
+			});
+
+		expect(await callBroker()).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 8000));
+		expect(await callBroker()).toBe(true);
+		agent.destroy();
+	}, 20000);
 
 	test("ends requests after about a second, and queue messages and workflows get through", async () => {
 		expect((await call("/fill")).status).toBe(200);
