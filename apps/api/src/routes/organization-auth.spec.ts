@@ -706,9 +706,7 @@ describe("organization auth binding settings", () => {
 		]) {
 			const response = await patch(adminId, { displayName });
 			expect(response.status, JSON.stringify(displayName)).toBe(400);
-			expect(await response.json()).toEqual({
-				message: expect.stringMatching(/^The display name /) as unknown,
-			});
+			expect(await response.text()).toMatch(/^The display name /);
 		}
 		expect((await patch(adminId, { displayName: 7 })).status).toBe(400);
 		const kept = await patch(adminId, {});

@@ -2523,6 +2523,8 @@ export const projectAuthBinding = snakeCase.table(
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(true), // Require email verification
 		requireName: boolean().notNull().default(false), // Require name during signup
+		// Shown to the app's users instead of the project name; null shows that.
+		displayName: text(),
 		// Accept sign-up addresses like name+tag@example.com.
 		allowPlusAddresses: boolean().notNull().default(false),
 		// Refuse sign-ups from the platform's blocked registration domains.
