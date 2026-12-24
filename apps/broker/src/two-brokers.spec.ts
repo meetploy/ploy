@@ -16,6 +16,7 @@ import {
 	CronExecutionStatus,
 	db,
 	eq,
+	MessageStatus,
 	tables,
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
@@ -23,6 +24,7 @@ import {
 import { WORKFLOW_DISPATCH_HEADER } from "@meetploy/shared";
 
 import {
+	type Broker,
 	call,
 	createScope,
 	type HandlerCall,
@@ -63,6 +65,30 @@ function maxAtOnce(calls: HandlerCall[]): number {
 						(other.endedAt ?? Infinity) > startedAt,
 				).length,
 		),
+	);
+}
+
+/** Claims of messages and cron runs that wait for a lock. */
+async function waitingClaims() {
+	// Not in the caller's transaction, which would see the same state every time.
+	const { rows } = await db.execute(sql`
+		select query from pg_stat_activity
+		where datname = current_database()
+			and wait_event_type = 'Lock'
+			and (
+				query like '%pending_pair%'
+				or query ilike 'insert into "cron_execution"%'
+			)
+	`);
+	return rows;
+}
+
+/** Stops a broker and returns once it has begun to shut down. */
+async function stop(broker: Broker): Promise<void> {
+	broker.kill();
+	await vi.waitFor(
+		() => expect(broker.output()).toContain("SIGTERM received"),
+		{ timeout: 5_000 },
 	);
 }
 
@@ -235,30 +261,75 @@ describe("two brokers on one database", () => {
 		await vi.waitFor(() => expect(callsOf("cron")).toHaveLength(1), {
 			timeout: 5_000,
 		});
-		await db.transaction(async (tx) => {
-			// Holds up what a poll does before it claims.
-			await tx.execute(
-				sql`lock table queue_message, cron_execution in access exclusive mode`,
-			);
-			await tx.insert(tables.queueMessage).values({
-				id: "two-unclaimed",
-				queueId: scope.queueId,
-				sourceProjectId: scope.projectId,
-				deploymentHost: scope.deploymentHost,
-				payload: {},
+		let stopped = false;
+		while (!stopped) {
+			await db.transaction(async (tx) => {
+				// Holds up what a poll does before it claims.
+				await tx.execute(
+					sql`lock table queue_message, cron_execution in access exclusive mode`,
+				);
+				await wait(1_500);
+				// A claim under way is completed, so wait for a poll before that.
+				if ((await waitingClaims()).length > 0) {
+					return;
+				}
+				await tx.insert(tables.queueMessage).values({
+					id: "two-unclaimed",
+					queueId: scope.queueId,
+					sourceProjectId: scope.projectId,
+					deploymentHost: scope.deploymentHost,
+					payload: {},
+				});
+				services.calls.length = 0;
+				await stop(old);
+				stopped = true;
 			});
-			await wait(1_500);
-			services.calls.length = 0;
-			old.kill();
-			await wait(300);
-		});
+		}
 		expect((await old.exited).code).toBe(0);
 
 		expect(services.calls).toEqual([]);
 		const message = await db.query.queueMessage.findFirst({
 			where: { id: "two-unclaimed" },
 		});
-		expect(message?.status).toBe("pending");
+		expect(message?.status).toBe(MessageStatus.PENDING);
+	});
+
+	test("a message the old one is claiming when stopped is delivered once", async () => {
+		services.respond = async () => {
+			await wait(2_500);
+			return { success: true };
+		};
+		const old = await startBroker(services, DRAIN);
+		await db.transaction(async (tx) => {
+			// Of the steps of a queue poll, only the claim reads this table.
+			await tx.execute(sql`lock table organization in access exclusive mode`);
+			await tx.insert(tables.queueMessage).values({
+				id: "two-claiming",
+				queueId: scope.queueId,
+				sourceProjectId: scope.projectId,
+				deploymentHost: scope.deploymentHost,
+				payload: {},
+				// A claim takes only what was visible when it began.
+				visibleAt: new Date(0),
+			});
+			await vi.waitFor(
+				async () => expect(await waitingClaims()).not.toEqual([]),
+				{ timeout: 5_000 },
+			);
+			await stop(old);
+		});
+		await startBroker(services, DRAIN);
+		expect((await old.exited).code).toBe(0);
+		await wait(1_000);
+
+		expect(callsOf("queue").map(({ id }) => id)).toEqual(["two-claiming"]);
+		const message = await db.query.queueMessage.findFirst({
+			where: { id: "two-claiming" },
+		});
+		expect(message).toMatchObject({
+			status: MessageStatus.ACKNOWLEDGED,
+			attempt: 1,
+		});
 	});
 
 	test.each([
