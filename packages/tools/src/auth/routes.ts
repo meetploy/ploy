@@ -2974,9 +2974,15 @@ export function createAuthRoutes(
 	app.post(
 		"/signout",
 		handle(async (c, rt) => {
-			await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			const browser = isBrowserRequest(c);
+			if (browser) {
+				await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			}
 			const token = sessionToken(c, rt);
 			const payload = token ? verifySessionToken(token, rt.secret) : null;
+			if (!browser && payload) {
+				await rateLimit(rt, "signOutPerSession", payload.jti);
+			}
 			if (token && payload) {
 				// The remote store discards mutation rows; claim revocation before selecting.
 				const marker = `revoked:${randomUUID()}`;
