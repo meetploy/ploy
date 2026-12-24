@@ -296,7 +296,7 @@ Ploy Auth applies these limits to every project. Requests over a limit get `429`
 | Verification, sign-in link, and reset emails                                                  | 3 per hour per address, 10 per hour per IP |
 | `/_ploy/auth/me` and `/_ploy/auth/signout`                                                    | 600 per minute per IP                      |
 | `getUser` and `verifyToken` in your worker                                                    | 6,000 per minute per session               |
-| Sign-out through the `PLOY_AUTH` binding                                                      | 600 per minute per session                 |
+| `signout` and `revokeSession` in your worker                                                  | 600 per minute per session                 |
 
 Also built in:
 

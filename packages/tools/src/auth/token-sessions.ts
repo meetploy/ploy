@@ -183,7 +183,7 @@ function invalidGrant(): NativeSessionError {
 	);
 }
 
-async function revokeSessionById(
+export async function revokeSessionById(
 	rt: AuthRuntime,
 	sessionId: string,
 ): Promise<void> {
@@ -348,34 +348,34 @@ export async function rotateRefreshToken(
 }
 
 /**
- * Revoke the session of an access or refresh token. Returns the session's
- * user, or null when the token matched no live session.
+ * The session an access or refresh token belongs to, ended or not, or null
+ * when the token matches none. Takes one indexed query at most.
  */
-export async function revokeNativeSession(
+export async function findNativeSession(
 	rt: AuthRuntime,
 	token: string,
-): Promise<{ userId: string } | null> {
-	let sessionId: string | null = null;
+): Promise<{ id: string; userId: string; revoked: boolean } | null> {
 	if (token.startsWith(REFRESH_TOKEN_PREFIX)) {
-		sessionId =
-			(await findRefreshRow(rt, "token_hash", hashToken(token)))?.session_id ??
-			null;
-	} else {
-		// An expired access token still names its session; the signature is
-		// checked all the same.
-		sessionId =
-			verifySessionToken(token, rt.secret, { allowExpired: true })?.jti ?? null;
+		const row = await findRefreshRow(rt, "token_hash", hashToken(token));
+		return row
+			? {
+					id: row.session_id,
+					userId: row.user_id,
+					revoked: row.revoked === 1,
+				}
+			: null;
 	}
-	if (!sessionId) {
+	// An expired access token still names its session; the signature is
+	// checked all the same.
+	const id = verifySessionToken(token, rt.secret, { allowExpired: true })?.jti;
+	if (!id) {
 		return null;
 	}
 	const [session] = await rt.store.query<{ user_id: string; revoked: number }>(
 		`SELECT user_id, revoked FROM ${rt.tables.sessions} WHERE id = ?`,
-		[sessionId],
+		[id],
 	);
-	if (!session || session.revoked === 1) {
-		return null;
-	}
-	await revokeSessionById(rt, sessionId);
-	return { userId: session.user_id };
+	return session
+		? { id, userId: session.user_id, revoked: session.revoked === 1 }
+		: null;
 }
