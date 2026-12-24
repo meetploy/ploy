@@ -191,7 +191,7 @@ export interface AuthRuntime {
 	clientIp: string | null;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
-	/** Displayed in passkey prompts and auth emails. */
+	/** Displayed on hosted pages, in passkey prompts and in auth emails. */
 	rpName: string;
 	/** Sends auth emails. Null or missing when email is not configured. */
 	email?: AuthEmailSender | null;

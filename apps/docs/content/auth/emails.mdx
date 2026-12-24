@@ -18,7 +18,7 @@ Ploy Auth sends these emails for your app, through [Ploy Email](/email):
 | Reset your password | A user asks for a reset on the **Forgot password?** page                     |
 | Password changed    | A password was reset, changed, or added, as a notice to the account owner    |
 
-The emails show your project name and work without any code in your app. You can change their wording with [email templates](#email-templates).
+The emails show your project name, or the [display name](/auth#display-name) you set, and work without any code in your app. You can change their wording with [email templates](#email-templates).
 
 <Callout type="info">
 	Auth emails are off until email sending is enabled for your organization under
@@ -137,7 +137,7 @@ Configure the sender under **Auth → Settings → Emails**:
 | ------------ | -------------------------------------------------------------------------------------------------- |
 | Send from    | Your organization's `<name>.ploy.email` domain (the default) or one of its verified custom domains |
 | Address      | The part before the `@`, for example `noreply` (the default) or `hello`                            |
-| Display name | The name shown in the inbox. Defaults to the project name                                          |
+| Display name | The name shown in the inbox. Defaults to the project name, not the auth display name               |
 
 The settings show a preview of the From address, for example `Acme <noreply@acme.ploy.email>`. If a custom domain stops being verified, emails are sent from the `ploy.email` domain until it is verified again. See [Email](/email) to add a custom domain.
 
@@ -156,7 +156,7 @@ The fields are plain text and can use these placeholders:
 
 | Placeholder      | Value                                                        |
 | ---------------- | ------------------------------------------------------------ |
-| `{{app_name}}`   | Your project name                                            |
+| `{{app_name}}`   | Your [display name](/auth#display-name), or the project name |
 | `{{email}}`      | The recipient's address                                      |
 | `{{link}}`       | The link in the email, in emails that have one               |
 | `{{code}}`       | The sign-in code, in sign-in code emails                     |

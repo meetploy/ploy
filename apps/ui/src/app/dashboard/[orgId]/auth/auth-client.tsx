@@ -23,6 +23,7 @@ import {
 	AUTH_SCOPE_LIMITS,
 	canManageOrganization,
 	isValidAuthScope,
+	normalizeAuthDisplayName,
 	parseAuthScopes,
 	AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS,
 	parseAllowedSignupEmailInput,
@@ -738,6 +739,11 @@ function AuthSettingsPanel({
 	const emailApproved = email?.access?.status === "approved";
 	const [allowSignups, setAllowSignups] = useState(authBinding.allowSignups);
 	const [requireName, setRequireName] = useState(authBinding.requireName);
+	const [displayName, setDisplayName] = useState(authBinding.displayName ?? "");
+	const savedDisplayName = normalizeAuthDisplayName(displayName);
+	const displayNameChanged =
+		!savedDisplayName.ok ||
+		savedDisplayName.name !== (authBinding.displayName ?? null);
 	const [allowPlusAddresses, setAllowPlusAddresses] = useState(
 		authBinding.allowPlusAddresses,
 	);
@@ -812,6 +818,7 @@ function AuthSettingsPanel({
 		emailCodeEnabled !== authBinding.emailCodeEnabled ||
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
+		displayNameChanged ||
 		allowPlusAddresses !== authBinding.allowPlusAddresses ||
 		blockDisposableEmails !== authBinding.blockDisposableEmails ||
 		blockAbusiveIps !== authBinding.blockAbusiveIps ||
@@ -869,6 +876,9 @@ function AuthSettingsPanel({
 				emailCodeEnabled,
 				allowSignups,
 				requireName,
+				...(displayNameChanged && savedDisplayName.ok
+					? { displayName: savedDisplayName.name }
+					: {}),
 				allowPlusAddresses,
 				blockDisposableEmails,
 				blockAbusiveIps,
@@ -922,6 +932,35 @@ function AuthSettingsPanel({
 					provider credentials.
 				</p>
 			)}
+			<Card>
+				<CardHeader>
+					<CardTitle>Display name</CardTitle>
+					<CardDescription>
+						The name your users see instead of the project name.
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="space-y-2">
+					<Input
+						id="auth-display-name"
+						aria-label="Display name"
+						value={displayName}
+						placeholder={authBinding.projectName}
+						aria-invalid={!savedDisplayName.ok}
+						disabled={disabled}
+						onChange={(e) => {
+							setDisplayName(e.target.value);
+						}}
+					/>
+					{savedDisplayName.ok ? (
+						<p className="text-xs text-muted-foreground">
+							Shown on the auth pages, in auth emails and in passkey prompts.
+							Leave it empty to show the project name.
+						</p>
+					) : (
+						<p className="text-xs text-destructive">{savedDisplayName.error}</p>
+					)}
+				</CardContent>
+			</Card>
 			<Card>
 				<CardHeader>
 					<CardTitle>Sign-in methods</CardTitle>
@@ -1149,6 +1188,7 @@ function AuthSettingsPanel({
 						!sessionValid ||
 						!hasSignInMethod ||
 						!emailValid ||
+						!savedDisplayName.ok ||
 						!scopesValid ||
 						Boolean(blockedDomainsError) ||
 						Boolean(allowedEmailsError)

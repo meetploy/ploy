@@ -3,6 +3,7 @@ export * from "./ai-sdk-provider.js";
 export * from "./ai-token.js";
 export * from "./asset-cache-control.js";
 export * from "./asset-index.js";
+export * from "./auth-display-name.js";
 export * from "./auth-email-restrictions.js";
 export * from "./auth-email-templates.js";
 export * from "./auth-hook-runtime.js";

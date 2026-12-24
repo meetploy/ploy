@@ -33,15 +33,18 @@ import {
 import {
 	AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS,
 	AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS,
+	AUTH_DISPLAY_NAME_MAX_LENGTH,
 	AUTH_EMAIL_KINDS,
 	AUTH_EMAIL_TEMPLATE_LIMITS,
 	AUTH_SESSION_LIMITS,
+	authAppName,
 	authSessionSettingsError,
 	AUTH_PROVIDER_IDENTITY_SCOPES,
 	AUTH_SCOPE_LIMITS,
 	canManageOrganization,
 	isDevAiSandboxProject,
 	isValidAuthScope,
+	normalizeAuthDisplayName,
 	normalizeAuthEmailTemplates,
 	normalizeAllowedSignupEmail,
 	normalizeBlockedEmailDomain,
@@ -2473,6 +2476,12 @@ const authBindingSchema = z.object({
 	bindingName: z.string(),
 	allowSignups: z.boolean(),
 	requireName: z.boolean(),
+	displayName: z
+		.string()
+		.nullable()
+		.describe(
+			"Name shown on the auth pages, in auth emails and in passkey prompts; null shows the project's name.",
+		),
 	allowPlusAddresses: z
 		.boolean()
 		.describe(
@@ -2570,6 +2579,7 @@ function serializeAuthBinding(
 		bindingName: binding.bindingName,
 		allowSignups: binding.allowSignups,
 		requireName: binding.requireName,
+		displayName: binding.displayName,
 		allowPlusAddresses: binding.allowPlusAddresses,
 		blockDisposableEmails: binding.blockDisposableEmails,
 		blockAbusiveIps: binding.blockAbusiveIps,
@@ -2775,6 +2785,13 @@ function customAuthScopes(provider: AuthProvider, scopes: string[]): string[] {
 const updateAuthBindingSettingsSchema = z.object({
 	allowSignups: z.boolean().optional(),
 	requireName: z.boolean().optional(),
+	displayName: z
+		.string()
+		.nullable()
+		.describe(
+			`Plain name of 1 to ${AUTH_DISPLAY_NAME_MAX_LENGTH} characters on one line, without markup, placeholders or anything that looks like a link. null or "" clears it.`,
+		)
+		.optional(),
 	allowPlusAddresses: z.boolean().optional(),
 	blockDisposableEmails: z.boolean().optional(),
 	blockAbusiveIps: z.boolean().optional(),
@@ -3111,6 +3128,13 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	if (settings.emailFromName === "") {
 		settings.emailFromName = null;
 	}
+	if (settings.displayName !== undefined) {
+		const result = normalizeAuthDisplayName(settings.displayName);
+		if (!result.ok) {
+			throw new HTTPException(400, { message: result.error });
+		}
+		settings.displayName = result.name;
+	}
 	if (settings.blockedEmailDomains !== undefined) {
 		const domains = new Set<string>();
 		for (const value of settings.blockedEmailDomains) {
@@ -3286,7 +3310,7 @@ organization.openapi(previewOrganizationAuthEmail, async (c) => {
 		where: {
 			id: authBindingId,
 		},
-		columns: { projectId: true, magicLinkEnabled: true },
+		columns: { projectId: true, magicLinkEnabled: true, displayName: true },
 	});
 	const project = authBinding
 		? await db.query.project.findFirst({
@@ -3305,7 +3329,7 @@ organization.openapi(previewOrganizationAuthEmail, async (c) => {
 	}
 
 	const message = previewAuthEmail(kind, {
-		appName: project.name,
+		appName: authAppName(authBinding.displayName, project.name),
 		template: normalizeAuthEmailTemplates({ [kind]: template })?.[kind],
 		withLink: authBinding.magicLinkEnabled,
 	});
