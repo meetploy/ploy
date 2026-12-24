@@ -234,21 +234,6 @@ export function createWorkflowRuntime(
 		}
 	};
 
-	// A statement the database refused fails sooner than one that times out.
-	// Counting such an attempt as this long keeps a step from using up its
-	// attempts during a stall that it would survive with timeouts.
-	const refusedAttemptMs = 13_000;
-	const isStatementNotSent = (error: unknown): boolean => {
-		let cause = error;
-		for (let depth = 0; cause instanceof Error && depth < 10; depth++) {
-			if ((cause as { notSent?: unknown }).notSent === true) {
-				return true;
-			}
-			cause = cause.cause;
-		}
-		return false;
-	};
-
 	const inLogContext = <T>(context: WorkflowLogContext, fn: () => T): T =>
 		withLogContext ? withLogContext(context, fn) : fn();
 
@@ -399,7 +384,6 @@ export function createWorkflowRuntime(
 				let lastError: Error | null = null;
 				for (let attempt = 0; attempt <= maxRetries; attempt++) {
 					let result: T;
-					const attemptStartedAt = Date.now();
 					try {
 						result = await inLogContext(logContext(attempt + 1), () => fn());
 					} catch (error) {
@@ -438,13 +422,10 @@ export function createWorkflowRuntime(
 									maxRetries,
 								},
 							);
-							const refusedPauseMs = isStatementNotSent(error)
-								? Math.max(0, attemptStartedAt + refusedAttemptMs - Date.now())
-								: 0;
 							await new Promise((resolve) =>
 								setTimeout(
 									resolve,
-									refusedPauseMs + Math.min(1000 * Math.pow(2, attempt), 30000),
+									Math.min(1000 * Math.pow(2, attempt), 30000),
 								),
 							);
 						}

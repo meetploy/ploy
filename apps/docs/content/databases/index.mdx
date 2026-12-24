@@ -364,26 +364,16 @@ Exceeding a limit rejects the request before it reaches SQLite — a `batch()` t
 
 Self-hosted deployments can raise or lower each cap with the `DB_MAX_SQL_LENGTH_BYTES`, `DB_MAX_SQL_BOUND_PARAMS`, `DB_MAX_BATCH_STATEMENTS`, `DB_MAX_EXEC_LENGTH_BYTES`, and `DB_MAX_EXEC_STATEMENTS` environment variables. Set the same values for the emulator to mirror a tuned deployment during development.
 
-With `DB_STORAGE_MODE=turso-cloud`, these variables of the DB service control how many statements run on one database at the same time. Each instance of the service counts for itself:
-
-| Variable                          | Default | Purpose                                                                                      |
-| --------------------------------- | ------- | -------------------------------------------------------------------------------------------- |
-| `DB_MAX_OPEN_STATEMENTS`          | `12`    | Statements open at the same time per database. `off` removes the limit                       |
-| `DB_MAX_WAITING_STATEMENTS`       | `100`   | Statements that wait for their turn per database. Any further ones are refused               |
-| `DB_UNANSWERED_STATEMENT_HOLD_MS` | `60000` | How long a statement that got no answer still counts as open, in milliseconds, up to 300,000 |
+With `DB_STORAGE_MODE=turso-cloud`, `DB_MAX_UNANSWERED_STATEMENTS` controls when the DB service stops sending statements to a database that no longer answers: after `100` in a row without a single answer. Any answer starts the count again. `off` removes the limit. Each instance of the service counts for itself.
 
 ## Timeouts and retries
 
-Each database works on a limited number of statements at the same time. In a burst, further ones wait for their turn, and that wait counts toward the time limit below. A `batch()` counts as one statement, so it is the better choice for many small writes. When too many are waiting, or a statement cannot start in time, the call fails with `status` `503` and `notSent` `true`: the statement was not sent, and nothing was applied.
-
-A few queries that always run into the time limit don't block the rest: as long as the database answers other queries quickly, they share only part of the available room. When a database answers nothing at all, one statement at a time is sent to find out whether it is back.
-
-A queue message or workflow step that fails with such an error is retried after a longer pause than usual, so a short stall does not use up its attempts.
-
 A database call from your worker is answered within 10 seconds. If the database does not respond in that time, the call throws an error with `status` `503`; left uncaught, your worker answers with `503`.
 
-- **Reads** (a single `SELECT`) that get no response are sent a second time within those 10 seconds, so a short stall usually shows up only as a slower query. While a database is overloaded they are sent once.
+- **Reads** (a single `SELECT`) that get no response are sent a second time within those 10 seconds, so a short stall usually shows up only as a slower query.
 - **Everything else** counts as a write and is sent once. If a write times out, treat it as possibly applied unless the error has `notSent` set to `true`. Ploy never repeats it for you, because that could apply it twice.
+
+When a database answers nothing at all, Ploy holds further statements back and sends only one from time to time until it answers again. A statement whose 10 seconds end before it was sent fails with `status` `503` and `notSent` `true`, and nothing was applied.
 
 To repeat a write safely, make it idempotent, for example with an ID you create before the first attempt. Wait a moment before the repeat, so that a busy database can catch up:
 

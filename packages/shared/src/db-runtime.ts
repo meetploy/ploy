@@ -239,9 +239,9 @@ ${DB_PARAMS_RUNTIME_CODE}
 var DB_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS + 1000)};
 
 // The DB service answers a stalled database itself, just before the handler
-// would give up, and refuses a statement when too many are open. That is the same
-// outage to the worker: a 503, not a bad query. \`notSent\` tells it whether the
-// statement can be sent again without applying it twice.
+// would give up. That is the same outage to the worker: a 503, not a bad query.
+// \`notSent\` tells it whether the statement can be sent again without applying
+// it twice.
 async function createDbResponseError(action, response) {
 	const error = new Error(\`DB \${action} failed: \${await readDbErrorMessage(response)}\`);
 	if (response.headers?.get("X-Ploy-Error-Code") !== "timeout") {

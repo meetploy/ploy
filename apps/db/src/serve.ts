@@ -58,7 +58,7 @@ import {
 	extractErrorCode,
 	isNotSentError,
 	startDbDeadline,
-	statementPlaces,
+	statementLimit,
 } from "./libsql.js";
 import { executeBasicMigration } from "./migration.js";
 import {
@@ -68,7 +68,7 @@ import {
 	openReadOnlyDatabase,
 } from "./read-only.js";
 import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
-import { DatabaseBusyError } from "./statement-places.js";
+import { DatabaseBusyError } from "./statement-limit.js";
 
 import type { Context } from "hono";
 
@@ -858,8 +858,7 @@ async function handleDbRequest(
 			errorCode: diagnosticCode,
 		};
 		if (isBusy) {
-			// Refusals come in bursts: the statement places log when they start
-			// and when they end.
+			// Refusals come in bursts: the limit logs when they start and end.
 			return c.json(failure, 500);
 		}
 
@@ -1012,7 +1011,7 @@ const hostname = process.env.HOST ?? "127.0.0.1";
 // eslint-disable-next-line no-console
 console.log(`DB service starting on ${hostname}:${String(port)}`);
 
-observeDbStatements(() => statementPlaces.counts());
+observeDbStatements(() => statementLimit.counts());
 
 const server = serve({ hostname, port, fetch: app.fetch }, () => {
 	void startPlatformMetrics();

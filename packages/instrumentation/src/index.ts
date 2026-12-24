@@ -134,7 +134,6 @@ export {
 	type NextjsCacheOutcome,
 	observeDbStatements,
 	recordDbStatement,
-	recordDbStatementWait,
 	type DbStatementCounts,
 	PLATFORM_OPERATION_KINDS,
 	recordPlatformOperation,

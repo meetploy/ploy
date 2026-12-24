@@ -39,17 +39,6 @@ function isServiceUnavailableError(error) {
 	return error instanceof Error && error.name === "PloyServiceUnavailableError" && error.status === 503;
 }
 
-// Database libraries wrap the error, so this looks at its causes too.
-function isStatementNotSent(error) {
-	for (let depth = 0; error instanceof Error && depth < 10; depth++) {
-		if (error.notSent === true) {
-			return true;
-		}
-		error = error.cause;
-	}
-	return false;
-}
-
 // TLS is terminated at the platform edge, so workerd always receives plain HTTP
 // and every request URL reads http:// no matter how the client connected. When
 // the edge is configured for HTTPS, hand user code a request that reflects the

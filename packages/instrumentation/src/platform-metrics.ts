@@ -216,25 +216,21 @@ function renderNextjsCacheMetrics(): string[] {
 
 // Statements of the DB service, over all databases. The database that refuses is
 // logged, never a label.
-export const DB_STATEMENT_OUTCOMES = ["sent", "refused", "abandoned"] as const;
+export const DB_STATEMENT_OUTCOMES = ["sent", "refused"] as const;
 export type DbStatementOutcome = (typeof DB_STATEMENT_OUTCOMES)[number];
 
 export interface DbStatementCounts {
-	/** Databases with an open or waiting statement, or a recent refusal. */
-	databases: number;
-	/** Places taken, including those of unanswered statements. */
-	open: number;
-	/** Places held by statements the service stopped waiting for. */
+	/** Statements sent since their database last answered. */
 	unanswered: number;
+	/** Statements held back until their database answers. */
 	waiting: number;
-	/** The most places one database has taken. */
-	busiest: number;
+	/** The most unanswered statements of one database. */
+	mostUnanswered: number;
 }
 
 const dbStatements = new Map<DbStatementOutcome, number>(
 	DB_STATEMENT_OUTCOMES.map((outcome) => [outcome, 0]),
 );
-const dbStatementWaits = { count: 0, seconds: 0 };
 let readDbStatementCounts: (() => DbStatementCounts) | undefined;
 
 /** Exports the statement series, reading the gauges at every scrape. */
@@ -249,43 +245,26 @@ export function recordDbStatement(outcome: DbStatementOutcome): void {
 	}
 }
 
-/** Time a statement stood in line, whether or not it was sent in the end. */
-export function recordDbStatementWait(waitMs: number): void {
-	dbStatementWaits.count++;
-	dbStatementWaits.seconds += waitMs / 1000;
-}
-
 /** Only the DB service exports these series. */
 function renderDbStatementMetrics(): string[] {
 	if (!readDbStatementCounts) {
 		return [];
 	}
-	const { databases, open, unanswered, waiting, busiest } =
-		readDbStatementCounts();
+	const { unanswered, waiting, mostUnanswered } = readDbStatementCounts();
 	return [
-		"# HELP ploy_db_statements_total Statements sent to a database, refused, or abandoned by a caller that left the line.",
+		"# HELP ploy_db_statements_total Statements sent to a database, or refused because it did not answer.",
 		"# TYPE ploy_db_statements_total counter",
 		...[...dbStatements].map(
 			([outcome, total]) =>
 				`ploy_db_statements_total{outcome="${outcome}"} ${total}`,
 		),
-		"# HELP ploy_db_statement_waits_total Statements that had to wait for a place.",
-		"# TYPE ploy_db_statement_waits_total counter",
-		`ploy_db_statement_waits_total ${dbStatementWaits.count}`,
-		"# HELP ploy_db_statement_wait_seconds_total Time statements spent waiting for a place.",
-		"# TYPE ploy_db_statement_wait_seconds_total counter",
-		`ploy_db_statement_wait_seconds_total ${dbStatementWaits.seconds}`,
-		"# HELP ploy_db_statement_places Places taken by open statements, those held by unanswered ones, and statements in line.",
-		"# TYPE ploy_db_statement_places gauge",
-		`ploy_db_statement_places{state="open"} ${open}`,
-		`ploy_db_statement_places{state="unanswered"} ${unanswered}`,
-		`ploy_db_statement_places{state="waiting"} ${waiting}`,
-		"# HELP ploy_db_statement_places_busiest Most places one database has taken.",
-		"# TYPE ploy_db_statement_places_busiest gauge",
-		`ploy_db_statement_places_busiest ${busiest}`,
-		"# HELP ploy_db_statement_databases Databases with an open or waiting statement, or a recent refusal.",
-		"# TYPE ploy_db_statement_databases gauge",
-		`ploy_db_statement_databases ${databases}`,
+		"# HELP ploy_db_statements_open Statements sent since the last answer of their database, and those held back.",
+		"# TYPE ploy_db_statements_open gauge",
+		`ploy_db_statements_open{state="unanswered"} ${unanswered}`,
+		`ploy_db_statements_open{state="waiting"} ${waiting}`,
+		"# HELP ploy_db_statements_most_unanswered Most statements one database has left without an answer since its last one.",
+		"# TYPE ploy_db_statements_most_unanswered gauge",
+		`ploy_db_statements_most_unanswered ${mostUnanswered}`,
 	];
 }
 

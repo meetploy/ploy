@@ -27,13 +27,11 @@ Only finite, reviewed label values are allowed:
 - `ploy_platform_last_operation_timestamp_seconds{kind}`: Unix time of the last completed operation, or zero before the first completion. This is a progress gauge, not an event counter.
 - `ploy_platform_metrics_heartbeat`: scrape-time Unix time, plus `process_uptime_seconds`, `process_resident_memory_bytes`, `process_external_memory_bytes` and `process_heap_bytes{state="used"|"total"}`.
 
-Only the DB service adds these ten series, summed over all databases:
+Only the DB service adds these five series, summed over all databases:
 
-- `ploy_db_statements_total{outcome}`: statements `sent`, `refused` because a database had no place for them, or `abandoned` by a caller that left the line.
-- `ploy_db_statement_waits_total` and `ploy_db_statement_wait_seconds_total`: how many statements stood in line and for how long in total. Dividing their rates gives the average wait.
-- `ploy_db_statement_places{state}`: places that are `open`, those of them that are held by `unanswered` statements, and statements `waiting`.
-- `ploy_db_statement_places_busiest`: the most places one database has open. At the limit, its next statement waits.
-- `ploy_db_statement_databases`: databases with an open or waiting statement, or a recent refusal.
+- `ploy_db_statements_total{outcome}`: statements `sent`, or `refused` because their database did not answer for as long as the caller could wait.
+- `ploy_db_statements_open{state}`: statements that are `unanswered` since the last answer of their database, and those `waiting` for one.
+- `ploy_db_statements_most_unanswered`: the most unanswered statements of one database. At the limit, its next statement waits.
 
 Fixed operation kinds are `deployment`, `sandbox_create`, `sandbox_restore`, `sandbox_restore_attempt`, `cron`, `workflow`, `queue`, `cron_attempt`, `workflow_attempt`, `queue_attempt`, `background_task`, `cron_poll`, `workflow_poll`, `queue_poll` and `timer_poll`.
 

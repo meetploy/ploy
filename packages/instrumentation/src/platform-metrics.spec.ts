@@ -8,7 +8,6 @@ import {
 	NEXTJS_CACHE_OUTCOMES,
 	observeDbStatements,
 	recordDbStatement,
-	recordDbStatementWait,
 	PLATFORM_OPERATION_KINDS,
 	recordNextjsCacheOperation,
 	recordPlatformHttpRequest,
@@ -271,33 +270,21 @@ it("exports DB statement aggregates only for the service that observes them", ()
 	expect(renderPlatformMetrics()).not.toContain("ploy_db_statement");
 
 	observeDbStatements(() => ({
-		databases: 2,
-		open: 9,
-		unanswered: 3,
+		unanswered: 9,
 		waiting: 4,
-		busiest: 8,
+		mostUnanswered: 8,
 	}));
 	recordDbStatement("sent");
 	recordDbStatement("sent");
 	recordDbStatement("refused");
 	recordDbStatement("db-secret" as "sent");
-	recordDbStatementWait(1_500);
 
 	const body = renderPlatformMetrics();
-	for (const line of [
+	expect(body.match(/^ploy_db_statement.*$/gm)).toEqual([
 		'ploy_db_statements_total{outcome="sent"} 2',
 		'ploy_db_statements_total{outcome="refused"} 1',
-		'ploy_db_statements_total{outcome="abandoned"} 0',
-		"ploy_db_statement_waits_total 1",
-		"ploy_db_statement_wait_seconds_total 1.5",
-		'ploy_db_statement_places{state="open"} 9',
-		'ploy_db_statement_places{state="unanswered"} 3',
-		'ploy_db_statement_places{state="waiting"} 4',
-		"ploy_db_statement_places_busiest 8",
-		"ploy_db_statement_databases 2",
-	]) {
-		expect(body).toContain(line);
-	}
-	expect(body.match(/^ploy_db_statement/gm)).toHaveLength(10);
-	expect(body).not.toContain("db-secret");
+		'ploy_db_statements_open{state="unanswered"} 9',
+		'ploy_db_statements_open{state="waiting"} 4',
+		"ploy_db_statements_most_unanswered 8",
+	]);
 });

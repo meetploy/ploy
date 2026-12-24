@@ -19,11 +19,6 @@ import {
 	startDbDeadline,
 } from "./libsql.js";
 
-// The tests share one database, so none may leave a place behind.
-vi.hoisted(() => {
-	process.env.DB_UNANSWERED_STATEMENT_HOLD_MS = "1";
-});
-
 function fetchFailed(code: string): Error {
 	return new TypeError("fetch failed", {
 		cause: Object.assign(new Error(`read ${code}`), { code }),

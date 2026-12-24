@@ -8,24 +8,24 @@ import { logger } from "@meetploy/logger";
 import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
 
 /**
- * The limit on open statements, driven over the HTTP routes of the DB service
- * against a stand-in database that keeps count itself and finishes a statement
- * even when the client has left.
+ * The limit on unanswered statements with its default settings and the real
+ * time limits, driven over the HTTP routes of the DB service. The stand-in
+ * database keeps count itself and finishes a statement even when the client has
+ * left.
  */
 
-const HOLD_MS = 8_000;
-const MAX_OPEN = 12;
-const MAX_WAITING = 100;
+const LIMIT = 100;
+const TEST_INTERVAL_MS = 2_000;
+/** What a statement of a worker may take, waiting included. */
+const ANSWER_WITHIN_MS = 9_500;
 
 const { DB_SERVICE_URL, upstream } = vi.hoisted(() => {
 	const port = "41519";
 	process.env.PORT = port;
 	process.env.HOST = "127.0.0.1";
 	process.env.QUERY_PLAN_SAMPLE_RATE = "1";
-	process.env.DB_UNANSWERED_STATEMENT_HOLD_MS = "8000";
-	// Unusable values fall back to the defaults, 12 and 100.
-	process.env.DB_MAX_OPEN_STATEMENTS = "0";
-	process.env.DB_MAX_WAITING_STATEMENTS = "-5";
+	// An unusable value falls back to the default.
+	process.env.DB_MAX_UNANSWERED_STATEMENTS = "0";
 	return {
 		DB_SERVICE_URL: `http://127.0.0.1:${port}`,
 		upstream: { url: "" },
@@ -56,11 +56,9 @@ vi.mock("@meetploy/db", () => ({
 }));
 
 /** How the database treats a statement: finish after a while, or cut the line. */
-type Behaviour = (sql: string, nth: number) => number | "reset";
+type Behaviour = (sql: string, nth: number) => number | "reset" | "error";
 
 class StandInDatabase {
-	public open = 0;
-	public mostOpen = 0;
 	public received: string[] = [];
 	/** The value of every INSERT that was applied. */
 	public rows: string[] = [];
@@ -115,11 +113,8 @@ function startUpstream(): Server {
 					.join(";") || "DUMP";
 
 			target.received.push(sql);
-			target.open++;
-			target.mostOpen = Math.max(target.mostOpen, target.open);
 			const outcome = target.behaviour(sql, target.received.length);
-			await sleep(outcome === "reset" ? 0 : outcome);
-			target.open--;
+			await sleep(typeof outcome === "number" ? outcome : 0);
 			for (const [, value] of sql.matchAll(/INSERT INTO t VALUES \((\d+)\)/g)) {
 				target.rows.push(value);
 			}
@@ -133,7 +128,8 @@ function startUpstream(): Server {
 					baton: null,
 					base_url: null,
 					results: requests.map(({ type, batch }) => ({
-						type: "ok",
+						type: outcome === "error" ? "error" : "ok",
+						error: { message: "no such table: t", code: "SQLITE_ERROR" },
 						response: {
 							type,
 							result: batch
@@ -229,7 +225,6 @@ function workerDatabase(databaseId: string, budgetMs: number): WorkerDatabase {
 
 const warn = vi.spyOn(logger, "warn");
 const info = vi.spyOn(logger, "info");
-const error = vi.spyOn(logger, "error");
 
 function lines(spy: { mock: { calls: unknown[][] } }, databaseId: string) {
 	return spy.mock.calls.filter(
@@ -239,7 +234,37 @@ function lines(spy: { mock: { calls: unknown[][] } }, databaseId: string) {
 	);
 }
 
-describe.concurrent("the limit on open statements", () => {
+/** Sends `perSecond` requests for a while, and gives their answers in order. */
+async function load(
+	databaseId: string,
+	perSecond: number,
+	seconds: number,
+	body: (index: number) => Record<string, unknown> = () => SELECT,
+): Promise<Answer[]> {
+	const start = performance.now();
+	const answers: Array<Promise<Answer>> = [];
+	for (let index = 0; index < perSecond * seconds; index++) {
+		await sleep(start + (index * 1_000) / perSecond - performance.now());
+		answers.push(send(databaseId, body(index)));
+	}
+	return await Promise.all(answers);
+}
+
+const failed = (answers: Answer[]) => answers.filter(({ ok }) => !ok);
+
+/** Leaves the database with as many unanswered statements as it may have. */
+async function exhaust(databaseId: string): Promise<StandInDatabase> {
+	const target = database(databaseId, () => 60_000);
+	const answers = await Promise.all(
+		times(LIMIT, (index) =>
+			send(databaseId, insert(index), { budgetMs: 1_000 }),
+		),
+	);
+	expect(answers.some(({ ok, notSent }) => ok || notSent)).toBe(false);
+	return target;
+}
+
+describe.concurrent("the limit on unanswered statements", () => {
 	let server: Server;
 
 	beforeAll(async () => {
@@ -263,9 +288,8 @@ describe.concurrent("the limit on open statements", () => {
 		server.close();
 	});
 
-	// These measure time, so nothing else runs next to them.
 	it.sequential("does not slow another database down", async () => {
-		database("busy", () => 400);
+		database("busy", () => 60_000);
 		database("quiet", () => 5);
 		const median = async () => {
 			const samples: number[] = [];
@@ -277,7 +301,7 @@ describe.concurrent("the limit on open statements", () => {
 		const before = await median();
 
 		const burst = Promise.all(
-			times(100, (index) => send("busy", insert(index))),
+			times(300, (index) => send("busy", insert(index), { budgetMs: 2_000 })),
 		);
 		await sleep(50);
 		const during = await median();
@@ -286,159 +310,180 @@ describe.concurrent("the limit on open statements", () => {
 		await burst;
 	});
 
-	it.sequential(
-		"answers within the budget, and 'not sent' is always true",
-		async () => {
-			const budgetMs = 2_000;
-			const target = database("overloaded", () => 1_000);
+	it.sequential.each([
+		[200, 5],
+		[200, 20],
+		[500, 20],
+	])("answers %i statements at once of %i ms each", async (count, ms) => {
+		const id = `burst ${String(count)} ${String(ms)}`;
+		const target = database(id, () => ms);
 
-			const answers = await Promise.all(
-				times(150, (index) => send("overloaded", insert(index), { budgetMs })),
-			);
-			await vi.waitFor(() => expect(target.open).toBe(0), 5_000);
+		const answers = await Promise.all(
+			times(count, (index) => send(id, insert(index))),
+		);
 
-			expect(target.mostOpen).toBe(MAX_OPEN);
-			const applied = target.rows.map(Number);
-			expect(new Set(applied).size).toBe(applied.length);
-			for (const [index, answer] of answers.entries()) {
-				expect(answer.ms).toBeLessThan(budgetMs);
-				if (answer.ok) {
-					expect(applied).toContain(index);
-				} else if (answer.notSent) {
-					expect(applied).not.toContain(index);
-					expect(answer.error).toContain("not sent");
-				} else {
-					expect(answer.error).toContain("may have been applied");
-				}
+		expect(failed(answers)).toEqual([]);
+		expect(target.rows.map(Number).sort((a, b) => a - b)).toEqual(
+			times(count, (index) => index),
+		);
+	});
+
+	it.each([
+		[200, 100],
+		[100, 500],
+		[10, 8_000],
+	])("answers %i statements a second of %i ms each", async (rate, ms) => {
+		const id = `steady ${String(rate)} ${String(ms)}`;
+		database(id, () => ms);
+		expect(failed(await load(id, rate, 3))).toEqual([]);
+	});
+
+	it("answers short reads next to long reports", async () => {
+		database("reports", (sql) => (sql.includes("INSERT") ? 8_000 : 20));
+		const reports = times(12, (index) => send("reports", insert(index)));
+
+		expect(failed(await load("reports", 10, 14))).toEqual([]);
+		expect(failed(await Promise.all(reports))).toEqual([]);
+	}, 30_000);
+
+	it("answers reads while all writes are blocked", async () => {
+		const target = database("locked", (sql) =>
+			sql.includes("INSERT") ? 60_000 : 20,
+		);
+		const [reads, writes] = await Promise.all([
+			load("locked", 12, 25),
+			load("locked", 10, 25, insert),
+		]);
+
+		expect(failed(reads)).toEqual([]);
+		// They are sent as before, so none of them is called "not sent".
+		expect(writes.some(({ notSent }) => notSent)).toBe(false);
+		expect(
+			target.received.filter((sql) => sql.includes("INSERT")),
+		).toHaveLength(writes.length);
+	}, 45_000);
+
+	it.each([3, 6, 8, 10])(
+		"loses nothing in a stall of %i s that could still be answered",
+		async (seconds) => {
+			const id = `stall ${String(seconds)}`;
+			const stallEndsAt = performance.now() + seconds * 1_000;
+			database(id, () => Math.max(0, stallEndsAt - performance.now()) + 20);
+
+			const answers = await load(id, 30, seconds, insert);
+
+			const tooEarly = answers.filter(
+				(_answer, index) =>
+					(index * 1_000) / 30 + ANSWER_WITHIN_MS < seconds * 1_000 + 300,
+			).length;
+			expect(failed(answers).length).toBeLessThanOrEqual(tooEarly);
+		},
+		30_000,
+	);
+
+	it("sends a stalled database little, and everything once it is back", async () => {
+		const stallMs = 15_000;
+		const stallEndsAt = performance.now() + stallMs;
+		// What it got during the stall is lost, and it comes back slower.
+		const target = database("full stall", () =>
+			performance.now() < stallEndsAt ? 60_000 : 2_500,
+		);
+
+		const during = load("full stall", 30, stallMs / 1_000, (index) =>
+			index % 2 ? SELECT : insert(index),
+		);
+		await sleep(stallEndsAt - performance.now() - 100);
+		expect(target.received.length).toBeGreaterThan(LIMIT);
+		expect(target.received.length).toBeLessThanOrEqual(
+			LIMIT + 1 + stallMs / TEST_INTERVAL_MS,
+		);
+		await sleep(100);
+
+		expect(failed(await load("full stall", 10, 10))).toEqual([]);
+		// A statement that is called "not sent" was not.
+		const applied = target.received.join();
+		for (const [index, answer] of (await during).entries()) {
+			expect(answer.ms).toBeLessThan(10_000);
+			if (answer.notSent && index % 2 === 0) {
+				expect(applied).not.toContain(`(${String(index)})`);
 			}
-			expect(answers.some(({ ok }) => ok)).toBe(true);
-			expect(answers.some(({ notSent }) => notSent)).toBe(true);
-		},
-	);
+		}
+	}, 60_000);
 
-	it.sequential(
-		"keeps answering others next to queries that always time out",
-		async () => {
-			const target = database("mixed", (sql) =>
-				sql.includes("INSERT") ? 60_000 : 20,
-			);
-			const measure = async (seconds: number) => {
-				const samples: number[] = [];
-				const until = performance.now() + seconds * 1_000;
-				while (performance.now() < until) {
-					const answers = await Promise.all(
-						times(3, () => send("mixed", SELECT, { budgetMs: 3_000 })),
-					);
-					expect(answers.every(({ ok }) => ok)).toBe(true);
-					samples.push(...answers.map(({ ms }) => ms));
-				}
-				samples.sort((a, b) => a - b);
-				return {
-					median: samples[Math.floor(samples.length / 2)],
-					p99: samples[Math.floor(samples.length * 0.99)],
-				};
-			};
-			const alone = await measure(1);
+	it("takes an error of the database as an answer", async () => {
+		const target = await exhaust("error");
+		target.behaviour = (_sql, nth) => (nth === LIMIT + 1 ? "error" : 0);
+		await sleep(TEST_INTERVAL_MS);
 
-			let slow = 0;
-			const stream = setInterval(() => {
-				void send("mixed", insert(slow++), { budgetMs: 3_000 });
-			}, 500);
-			const next = await measure(12);
-			clearInterval(stream);
+		expect((await send("error", SELECT)).error).toContain("no such table");
+		const next = await Promise.all(times(20, () => send("error", SELECT)));
+		expect(failed(next)).toEqual([]);
+	});
 
-			expect(target.received.join().match(/INSERT/g)).toHaveLength(slow);
-			expect(slow).toBeGreaterThan(MAX_OPEN + 5);
-			expect(next.median).toBeLessThan(alone.median + 10);
-			expect(next.p99).toBeLessThan(alone.p99 + 100);
-		},
-		20_000,
-	);
+	it("does not count connections that the database cuts", async () => {
+		const target = database("restarted", (_sql, nth) =>
+			nth <= 2 * LIMIT ? "reset" : 0,
+		);
+		const answers = await Promise.all(
+			times(2 * LIMIT, (index) => send("restarted", insert(index))),
+		);
 
-	it.sequential(
-		"sends one at a time in a stall, and all again after the first answer",
-		async () => {
-			let stalled = true;
-			const budgetMs = 2_500;
-			const target = database("stall", () => (stalled ? 60_000 : 0));
-			const answers: Array<Promise<Answer>> = [];
-			const start = performance.now();
-			while (performance.now() - start < 6_000) {
-				answers.push(
-					send("stall", insert(answers.length), { budgetMs }),
-					send("stall", SELECT, { budgetMs }),
-				);
-				await sleep(50);
-			}
-			const sent = target.open;
-			expect((await Promise.all(answers)).some(({ ok }) => ok)).toBe(false);
+		// They may have been applied, so they are not sent again either.
+		expect(answers.some(({ ok, notSent }) => ok || notSent)).toBe(false);
+		expect(target.received).toHaveLength(2 * LIMIT);
+		expect((await send("restarted", SELECT)).ok).toBe(true);
+	});
 
-			// The first 12 give up after 2 s. From then on there is one at a time,
-			// each for at least the half of its budget that waiting leaves it.
-			expect(sent).toBeGreaterThan(MAX_OPEN);
-			expect(sent).toBeLessThanOrEqual(MAX_OPEN + 1 + 4_000 / 1_000);
+	it("never sends the statement of a caller that left", async () => {
+		const target = await exhaust("left");
+		target.behaviour = () => 0;
 
-			stalled = false;
-			expect((await send("stall", SELECT, { budgetMs })).ok).toBe(true);
-			const after = await Promise.all(
-				times(30, () => send("stall", SELECT, { budgetMs })),
-			);
-			expect(after.every(({ ok }) => ok)).toBe(true);
-			expect(Math.max(...after.map(({ ms }) => ms))).toBeLessThan(500);
-		},
-		15_000,
-	);
+		await expect(
+			send("left", insert(999), { signal: AbortSignal.timeout(200) }),
+		).rejects.toThrow();
 
-	it.sequential(
-		"answers again after many queries timed out at once",
-		async () => {
-			database("quiet hour", (sql) => (sql.includes("INSERT") ? 60_000 : 0));
-			const slow = await Promise.all(
-				times(MAX_OPEN * 2, (index) =>
-					send("quiet hour", insert(index), { budgetMs: 1_500 }),
-				),
-			);
-			expect(slow.some(({ ok }) => ok)).toBe(false);
+		// This one waits until it may test the database, and would bring it along.
+		expect((await send("left", SELECT)).ok).toBe(true);
+		await sleep(200);
+		expect(target.received.join()).not.toContain("(999)");
+	});
 
-			const answer = await send("quiet hour", SELECT);
+	it("holds back every kind of request", async () => {
+		const target = await exhaust("kinds");
+		const kinds = [
+			SELECT,
+			{ method: "batch", statements: [{ query: "SELECT 1" }] },
+			{ method: "exec", query: "CREATE TABLE a (x); CREATE TABLE b (x)" },
+			{ method: "migrate", query: "CREATE TABLE a (x)" },
+			{ method: "dump" },
+			{ method: "prepare", query: "SELECT vector_extract(v) FROM t" },
+		];
 
-			expect(answer.ok).toBe(true);
-			expect(answer.ms).toBeLessThan(200);
-		},
-	);
+		const answers = await Promise.all(
+			kinds.map((body) => send("kinds", body, { budgetMs: 1_500 })),
+		);
 
-	it.sequential(
-		"counts abandoned statements until the hold time is over",
-		async () => {
-			const target = database("abandoned", () => 60_000);
-			const wave = async () =>
-				await Promise.all(
-					times(MAX_OPEN, (index) =>
-						send("abandoned", insert(index), { budgetMs: 1_500 }),
-					),
-				);
+		for (const answer of answers) {
+			expect(answer).toMatchObject({ ok: false, notSent: true });
+			expect(answer.error).toContain("not sent");
+			expect(answer.ms).toBeLessThan(1_500);
+		}
+		expect(target.received).toHaveLength(LIMIT);
+	});
 
-			const first = await wave();
-			const timedOutAt = performance.now();
-			expect(first.some(({ ok, notSent }) => ok || notSent)).toBe(false);
+	it("sends a lost read again, but not to a database at its limit", async () => {
+		const budgetMs = 3_000;
+		const lost = database("lost", (_sql, nth) => (nth <= 20 ? 60_000 : 0));
+		const answers = await Promise.all(
+			times(20, () => send("lost", SELECT, { budgetMs })),
+		);
+		expect(failed(answers)).toEqual([]);
+		expect(lost.received).toHaveLength(40);
 
-			const second = await wave();
-			for (const { ok, notSent, ms } of second) {
-				expect(ok).toBe(false);
-				expect(ms).toBeLessThan(notSent ? 1_000 : 1_500);
-			}
-			const probes = second.filter(({ notSent }) => !notSent).length;
-			expect(target.received).toHaveLength(MAX_OPEN + probes);
-			expect(probes).toBeLessThanOrEqual(2);
-
-			await sleep(HOLD_MS + 200 - (performance.now() - timedOutAt));
-			const third = await wave();
-			expect(third.filter(({ notSent }) => !notSent).length).toBeGreaterThan(
-				MAX_OPEN / 2,
-			);
-		},
-		20_000,
-	);
+		const stalled = database("silent", () => 60_000);
+		await Promise.all(times(LIMIT, () => send("silent", SELECT, { budgetMs })));
+		expect(stalled.received).toHaveLength(LIMIT);
+	});
 
 	it("never calls a read 'not sent' once it was sent", async () => {
 		const budgetMs = 3_000;
@@ -451,234 +496,57 @@ describe.concurrent("the limit on open statements", () => {
 		expect(answer.ms).toBeLessThan(budgetMs - 300);
 	});
 
-	it.sequential("refuses at once when the line is full", async () => {
-		const target = database("full", () => 250);
-		const accepted = times(MAX_OPEN + MAX_WAITING, (index) =>
-			send("full", insert(index)),
-		);
-		await vi.waitFor(() => expect(target.open).toBe(MAX_OPEN));
-		await sleep(150);
-
-		const late = await send("full", insert(999));
-
-		expect(late).toMatchObject({ ok: false, notSent: true });
-		expect(late.ms).toBeLessThan(200);
-		expect((await Promise.all(accepted)).every(({ ok }) => ok)).toBe(true);
-		expect(target.rows).toHaveLength(MAX_OPEN + MAX_WAITING);
-	});
-
-	it.sequential("refuses a statement whose time runs out in line", async () => {
-		const target = database("late", () => 1_500);
-		const running = times(MAX_OPEN, (index) => send("late", insert(index)));
-		await vi.waitFor(() => expect(target.open).toBe(MAX_OPEN));
-
-		const answer = await send("late", insert(99), { budgetMs: 1_500 });
-
-		expect(answer).toMatchObject({ ok: false, notSent: true });
-		expect(answer.ms).toBeGreaterThan(400);
-		expect(answer.ms).toBeLessThan(1_000);
-		await Promise.all(running);
-		expect(target.received.join()).not.toContain("(99)");
-	});
-
-	it("lets a burst through in turns and applies every write once", async () => {
-		const target = database("burst", () => 300);
-
-		const answers = await Promise.all(
-			times(100, (index) => send("burst", insert(index))),
-		);
-
-		expect(answers.filter(({ ok }) => !ok)).toEqual([]);
-		expect(target.mostOpen).toBe(MAX_OPEN);
-		expect(target.rows.map(Number).sort((a, b) => a - b)).toEqual(
-			times(100, (index) => index),
-		);
-	});
-
-	it("gives places back at once when the database cuts the connection", async () => {
-		const target = database("restarted", (_sql, nth) =>
-			nth <= MAX_OPEN ? "reset" : 0,
-		);
-
-		const answers = await Promise.all(
-			times(MAX_OPEN, (index) => send("restarted", insert(index))),
-		);
-
-		// They may have been applied, so they are not sent again either.
-		expect(answers.some(({ ok, notSent }) => ok || notSent)).toBe(false);
-		expect(target.received).toHaveLength(MAX_OPEN);
-		expect((await send("restarted", SELECT)).ok).toBe(true);
-	});
-
-	it("never sends the statement of a caller that left the line", async () => {
-		const target = database("left", () => 800);
-		const running = times(MAX_OPEN, (index) => send("left", insert(index)));
-		await vi.waitFor(() => expect(target.open).toBe(MAX_OPEN));
-
-		await expect(
-			send("left", insert(99), { signal: AbortSignal.timeout(200) }),
-		).rejects.toThrow();
-		await Promise.all(running);
-		await sleep(300);
-
-		expect(target.received.join()).not.toContain("(99)");
-		expect((await send("left", SELECT)).ok).toBe(true);
-	});
-
-	it.each([
-		SELECT,
-		{ method: "batch", statements: [{ query: "SELECT 1" }] },
-		{ method: "exec", query: "CREATE TABLE a (x); CREATE TABLE b (x)" },
-		{ method: "migrate", query: "CREATE TABLE a (x)" },
-		{ method: "dump" },
-		{ method: "prepare", query: "SELECT vector_extract(v) FROM t" },
-	])("holds for every kind of request: %j", async (body) => {
-		const id = `kind_${JSON.stringify(body)}`;
-		const target = database(id, () => 1_500);
-		const running = times(MAX_OPEN, (index) => send(id, insert(index)));
-		await vi.waitFor(() => expect(target.open).toBe(MAX_OPEN));
-
-		const refused = await send(id, body, { budgetMs: 1_000 });
-
-		expect(refused).toMatchObject({ ok: false, notSent: true });
-		expect(target.received).toHaveLength(MAX_OPEN);
-		await Promise.all(running);
-	});
-
-	it("counts a batch as one statement", async () => {
-		const target = database("batches", () => 300);
-
-		const answers = await Promise.all(
-			times(MAX_OPEN, () =>
-				send("batches", {
-					method: "batch",
-					statements: times(20, (index) => ({ query: insert(index).query })),
-				}),
-			),
-		);
-
-		expect(answers.every(({ ok }) => ok)).toBe(true);
-		expect(target.mostOpen).toBe(MAX_OPEN);
-	});
-
-	it("keeps half of the places free of deployments and the dashboard", async () => {
-		const target = database("shared", (sql) =>
-			sql.includes("INSERT") ? 1_000 : 0,
-		);
-		const background = times(20, (index) =>
-			send("shared", insert(index), { budgetMs: 30_000 }),
-		);
-		await sleep(200);
-		expect(target.open).toBe(MAX_OPEN / 2);
-
-		const answer = await send("shared", SELECT);
-
-		expect(answer.ok).toBe(true);
-		expect(answer.ms).toBeLessThan(500);
-		expect((await Promise.all(background)).every(({ ok }) => ok)).toBe(true);
-	});
-
-	it("sends a lost read again only while nothing else is silent", async () => {
-		const budgetMs = 3_000;
-		const lost = database("lost", (_sql, nth) => (nth === 1 ? 5_000 : 0));
-		expect((await send("lost", SELECT, { budgetMs })).ok).toBe(true);
-		expect(lost.received).toHaveLength(2);
-
-		const stalled = database("stalled", () => 5_000);
-		await Promise.all([
-			send("stalled", insert(1), { budgetMs }),
-			...times(5, () => send("stalled", SELECT, { budgetMs })),
-		]);
-		expect(stalled.received).toHaveLength(6);
-	});
-
-	it("does not send silent reads again when every place is taken", async () => {
-		const target = database("silent", () => 5_000);
-
-		await Promise.all(
-			times(40, () => send("silent", SELECT, { budgetMs: 3_000 })),
-		);
-
-		expect(target.received).toHaveLength(MAX_OPEN);
-	});
-
-	it("samples query plans only while the database answers them", async () => {
-		const target = database("plans", (sql) =>
-			sql.includes("EXPLAIN") ? 5_000 : 0,
-		);
-		const db = workerDatabase("plans", 10_000);
-
-		for (let index = 0; index < 5; index++) {
-			await db.prepare("SELECT 1").run();
-		}
-
-		expect(
-			target.received.filter((sql) => sql.includes("EXPLAIN")),
-		).toHaveLength(1);
-	});
-
 	it("tells the worker whether a statement was sent", async () => {
-		const target = database("worker", () => 3_000);
-		const db = workerDatabase("worker", 1_500);
-		const run = async (value: number) =>
-			await db
-				.prepare(insert(value).query)
+		await exhaust("worker");
+		const run = async (budgetMs: number) =>
+			await workerDatabase("worker", budgetMs)
+				.prepare(insert(1).query)
 				.run()
 				.then(
 					() => undefined,
 					(caught: unknown) => caught,
 				);
+		const unavailable = { name: "PloyServiceUnavailableError", status: 503 };
 
-		const sent = await Promise.all(times(MAX_OPEN, run));
-		// One of the two finds out whether the database answers, the other waits.
-		const [, refused] = await Promise.all([run(98), run(99)]);
-
-		for (const failure of sent) {
-			expect(failure).toMatchObject({
-				name: "PloyServiceUnavailableError",
-				status: 503,
-				notSent: false,
-			});
-		}
-		expect(refused).toMatchObject({
-			name: "PloyServiceUnavailableError",
-			status: 503,
-			notSent: true,
-		});
-		expect(target.received).toHaveLength(MAX_OPEN + 1);
+		expect(await run(1_000)).toMatchObject({ ...unavailable, notSent: true });
+		await sleep(TEST_INTERVAL_MS);
+		expect(await run(1_000)).toMatchObject({ ...unavailable, notSent: false });
 	});
 
 	it("logs the start and the end of the refusals, not each of them", async () => {
-		database("logged", () => 1_000);
+		const target = await exhaust("logged");
 		const answers = await Promise.all(
-			times(200, (index) =>
-				send("logged", { ...insert(index), organizationId: "org_1" }),
+			times(50, (index) =>
+				send(
+					"logged",
+					{ ...insert(index), organizationId: "org_1" },
+					{ budgetMs: 1_500 },
+				),
 			),
 		);
-		const refused = answers.filter(({ notSent }) => notSent).length;
-		expect(refused).toBeGreaterThan(50);
+		expect(answers.every(({ notSent }) => notSent)).toBe(true);
+		target.behaviour = () => 0;
+		expect((await send("logged", SELECT)).ok).toBe(true);
 
-		await vi.waitFor(
-			() => expect(lines(info, "logged")).toHaveLength(1),
-			18_000,
+		const refusals = lines(warn, "logged").filter(([message]) =>
+			String(message).includes("refused"),
 		);
-		expect(lines(info, "logged")[0]).toEqual([
-			"DB statements accepted again",
-			expect.objectContaining({ refused }),
-		]);
-		expect(lines(warn, "logged")).toEqual([
+		expect(refusals).toEqual([
 			[
 				"DB statements refused",
 				{
 					databaseId: "logged",
-					open: MAX_OPEN,
-					unanswered: 0,
-					waiting: MAX_WAITING,
-					maxOpen: MAX_OPEN,
-					maxWaiting: MAX_WAITING,
+					unanswered: LIMIT,
+					waiting: 49,
+					maxUnanswered: LIMIT,
 				},
 			],
 		]);
-		expect(lines(error, "logged")).toEqual([]);
+		expect(lines(info, "logged")).toEqual([
+			[
+				"DB statements accepted again",
+				expect.objectContaining({ refused: 50 }),
+			],
+		]);
 	});
 });
