@@ -245,6 +245,32 @@ export function recordDbStatement(outcome: DbStatementOutcome): void {
 	}
 }
 
+/**
+ * Requests to the DB service that a database server refused to answer for lack
+ * of memory. `not_retried` means that the statement was sent once; otherwise a
+ * read was sent twice and got an answer, or did not.
+ */
+export const DB_RESPONSE_MEMORY_ERROR_OUTCOMES = [
+	"retried_answered",
+	"retried_failed",
+	"not_retried",
+] as const;
+export type DbResponseMemoryErrorOutcome =
+	(typeof DB_RESPONSE_MEMORY_ERROR_OUTCOMES)[number];
+
+const dbResponseMemoryErrors = new Map<DbResponseMemoryErrorOutcome, number>(
+	DB_RESPONSE_MEMORY_ERROR_OUTCOMES.map((outcome) => [outcome, 0]),
+);
+
+export function recordDbResponseMemoryError(
+	outcome: DbResponseMemoryErrorOutcome,
+): void {
+	const total = dbResponseMemoryErrors.get(outcome);
+	if (total !== undefined) {
+		dbResponseMemoryErrors.set(outcome, total + 1);
+	}
+}
+
 /** Only the DB service exports these series. */
 function renderDbStatementMetrics(): string[] {
 	if (!readDbStatementCounts) {
@@ -265,6 +291,12 @@ function renderDbStatementMetrics(): string[] {
 		"# HELP ploy_db_statements_most_unanswered Most statements one database has left without an answer since its last one.",
 		"# TYPE ploy_db_statements_most_unanswered gauge",
 		`ploy_db_statements_most_unanswered ${mostUnanswered}`,
+		"# HELP ploy_db_response_memory_errors_total Statements whose answer the database server refused for lack of memory.",
+		"# TYPE ploy_db_response_memory_errors_total counter",
+		...[...dbResponseMemoryErrors].map(
+			([outcome, total]) =>
+				`ploy_db_response_memory_errors_total{outcome="${outcome}"} ${total}`,
+		),
 	];
 }
 

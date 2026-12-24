@@ -58,7 +58,8 @@ The readiness probe of a new database (`waitForTursoDatabaseReady`) is not count
 - After a connection error, a reset, or a 502/503/504, the read is sent again after a short pause.
 - After silence for the attempt limit, the read is sent again **next to** the first one, and the first answer wins. The first attempt is not cancelled, so a query that is slow but alive still has the whole budget.
 - The second copy of a silent read counts as a statement of its own. For a database at the limit it waits for the next answer, and it is never the one that is sent every 2 s. If no answer comes in time, or less than 100 ms are left, the read ends with the result of the first attempt.
-- Nothing is sent again for a caller that has hung up.
+- When the server refuses the answer for lack of memory (`Resource exhausted: mem_hrana_response`, sent as HTTP 200 with the error in the body), a single `SELECT` is sent again after the same short pause. A batch is not, not even one of reads. If a second copy is already running, its answer is awaited instead. The refusal is an answer for the count of unanswered statements.
+- Nothing is sent again for a caller that has hung up. A read that failed or was refused is not sent again with 500 ms or less left.
 
 Anything the check is not sure about counts as a write, for example a query with a semicolon before its end.
 
@@ -76,6 +77,8 @@ When Turso stays silent, `ploy-db` answers 500 with `X-Ploy-Error-Code: timeout`
 - **State** calls get an error with the message.
 - **The SQL console** shows the message in the result.
 - **A deployment** fails with the message in its build log. A migration and its bookkeeping row commit together, so redeploying applies it only if it did not commit.
+
+When the server refuses an answer for lack of memory, and a second request does not help or is not allowed, the caller gets 500 with `X-Ploy-Error-Code: internal` and the message of the server, `SQLITE_UNKNOWN` included. Only the log lines call it `DB_RESPONSE_MEMORY`.
 
 `db service did not respond within 10000 ms` now means that `ploy-db` itself did not answer: it is down, overloaded, unreachable, or still provisioning a new database. A stalled Turso no longer causes it. This message comes from the handler, which does not know what was sent, so treat a write that fails with it as possibly applied. If `ploy-db` got the request, its `DB write` line has the outcome.
 
@@ -108,6 +111,8 @@ The two write lines carry the outcome:
 | `not_sent`  | `false`            | Never reached Turso. Safe to repeat.                 |
 
 A request that fails also logs `DB request failed` as an error, with `host`, `namespace` and `method`.
+
+In all these lines `errorCode: DB_RESPONSE_MEMORY` means that the server refused the answer for lack of memory. Other errors that libSQL reports as `SQLITE_UNKNOWN` keep that code.
 
 ```text
 resource.type="k8s_container"
