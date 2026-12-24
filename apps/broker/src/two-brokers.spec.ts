@@ -508,6 +508,8 @@ describe("two brokers on one database", () => {
 					where: { id: "two-handed-back" },
 				});
 				expect(row?.status).toBe(WorkflowExecutionStatus.COMPLETED);
+				// The broker has answered too, so stopping it cuts off no call.
+				expect(callsOf("workflow").at(-1)?.endedAt).toBeDefined();
 			},
 			{ timeout: 5_000 },
 		);
