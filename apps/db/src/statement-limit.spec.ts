@@ -201,6 +201,36 @@ describe("StatementLimit", () => {
 		expect(sent).toEqual([3, 1, 2]);
 	});
 
+	it("never tests the database with a second copy", async () => {
+		const limit = new StatementLimit(1);
+		const end = await limit.open("db", deadline());
+		const stop = new AbortController();
+		const stopped = limit.openSecond("db", deadline(), stop.signal);
+		let sent = false;
+		const second = limit
+			.openSecond("db", deadline(), new AbortController().signal)
+			.then(() => (sent = true));
+		const caller = new AbortController();
+		const left = limit.open("db", {
+			...deadline(),
+			callerSignal: caller.signal,
+		});
+		stop.abort();
+		await expect(stopped).rejects.toThrow("not sent");
+		caller.abort();
+		await expect(left).rejects.toThrow("not sent");
+
+		const timers = vi.spyOn(globalThis, "setTimeout");
+		await vi.advanceTimersByTimeAsync(9_000);
+		expect(sent).toBe(false);
+		expect(timers.mock.calls.length).toBeLessThan(5);
+		timers.mockRestore();
+
+		end("answered");
+		await second;
+		expect(sent).toBe(true);
+	});
+
 	it("does not wait for what is optional", async () => {
 		const limit = new StatementLimit(1);
 		const end = limit.openNow("db");

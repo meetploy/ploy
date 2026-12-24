@@ -26,14 +26,15 @@ Every caller sends the time it is willing to wait in the `X-Ploy-Db-Budget-Ms` h
 
 ## When a database stops answering
 
-`ploy-db` counts the statements it has sent to a database since the last answer. Any answer sets the count back to zero, however slow it is, and so does an error from the database itself, such as a constraint. At 100 without a single answer, further statements are held back. The code is in `apps/db/src/statement-limit.ts`.
+`ploy-db` counts the statements it has sent to a database since the last answer. Any answer sets the count back to zero, however slow it is. That includes errors: an SQL error such as a constraint, and an HTTP error such as 403, 429 or 500. At 100 without a single answer, further statements are held back. The code is in `apps/db/src/statement-limit.ts`.
 
-- **A database that answers is not limited.** Bursts, slow reports, blocked writes and queries that always time out are sent as they come, as long as anything else gets an answer.
+- **Statements are sent as they come while answers keep coming.** Slow reports, blocked writes and queries that always time out hold nothing back, as long as anything else gets an answer.
+- **A burst of more than 100 on a quiet database** is sent in two parts: the first 100, and the rest at the first answer.
 - **Every 2 s one more statement is sent** to a database at the limit, also while others are still running. It is the newest one whose query has not just timed out, because it can wait longest for its answer.
 - **The first answer releases everything that waits**, in order of arrival.
 - **A held back statement waits for as long as its caller does**, so it fails no earlier than one that was sent and got no answer. It is then never sent. The same goes for one whose caller hangs up.
 - **What counts:** `prepare`, `exec`, `batch`, `migrate`, `dump`, each statement of a `multi` script, sampled query plans, and the second copy of a read. A batch or a script sent as one request counts once.
-- **What does not count:** a statement whose connection failed. One that got no answer in time is no longer counted after five minutes.
+- **What does not count:** a statement whose connection failed or that got a 502 or 503, which a gateway sends when it cannot reach the database. A 504 is a statement without an answer. One that got no answer in time is no longer counted after five minutes.
 - Each database and each `ploy-db` replica counts for itself.
 
 A database that answers nothing gets at most 250 statements from each replica in five minutes, whatever the load: the first 100, and then one every 2 s.
@@ -56,7 +57,7 @@ The readiness probe of a new database (`waitForTursoDatabaseReady`) is not count
 
 - After a connection error, a reset, or a 502/503/504, the read is sent again after a short pause.
 - After silence for the attempt limit, the read is sent again **next to** the first one, and the first answer wins. The first attempt is not cancelled, so a query that is slow but alive still has the whole budget.
-- The second copy of a silent read counts as a statement of its own. A database at the limit does not get it.
+- The second copy of a silent read counts as a statement of its own. For a database at the limit it waits for the next answer, and it is never the one that is sent every 2 s. If no answer comes in time, or less than 100 ms are left, the read ends with the result of the first attempt.
 - Nothing is sent again for a caller that has hung up.
 
 Anything the check is not sure about counts as a write, for example a query with a semicolon before its end.

@@ -121,6 +121,8 @@ const UNANSWERED_ERROR_CODES = new Set([
 	"UND_ERR_BODY_TIMEOUT",
 	"ETIMEDOUT",
 ]);
+/** A second copy of a read is not worth sending with less time than this. */
+const SECOND_COPY_MIN_MS = 100;
 const READ_RETRY_HTTP_STATUSES = new Set([502, 503, 504]);
 
 const READ_ONLY_STATEMENT =
@@ -345,17 +347,14 @@ function normalizeLibsqlError(error: unknown, timeoutMs: number): unknown {
 }
 
 function failedStatementOutcome(error: unknown): StatementOutcome {
-	const status = extractHttpStatus(error);
 	if (
 		error instanceof LibsqlTimeoutError ||
-		status === 504 ||
+		extractHttpStatus(error) === 504 ||
 		errorCodes(error).some((code) => UNANSWERED_ERROR_CODES.has(code))
 	) {
 		return "unanswered";
 	}
-	return status !== undefined || isRetryableLibsqlError(error, true)
-		? "failed"
-		: "answered";
+	return isRetryableLibsqlError(error, true) ? "failed" : "answered";
 }
 
 /** Whether a request failed before any of its statements was sent. */
@@ -459,9 +458,9 @@ async function retryDelay(): Promise<void> {
  *
  * A silent first attempt keeps running next to the second and the first answer
  * wins: a query that is merely slow still gets the whole budget, instead of
- * being cancelled and started over. Nothing more is sent for a caller that has
- * hung up, and a silent read is not sent again once its database has reached
- * the limit of unanswered statements.
+ * being cancelled and started over. When the database has reached the limit of
+ * unanswered statements, the second attempt waits until it answers something.
+ * Nothing more is sent for a caller that has hung up.
  */
 export async function runLibsqlRead<T>(
 	options: QueryOptions,
@@ -475,10 +474,17 @@ export async function runLibsqlRead<T>(
 		!isRetryableLibsqlError(settled.error, true);
 	const endFirst = await openStatement(options);
 	const cancel = new AbortController();
+	const stopSecond = new AbortController();
 	try {
 		const attempt = async (end: EndStatement) =>
 			await settleAttempt(deadline, end, run, cancel.signal);
-		const first = attempt(endFirst);
+		const first = attempt((outcome) => {
+			// Before its answer releases what waits, the second copy included.
+			if (outcome !== "failed") {
+				stopSecond.abort();
+			}
+			endFirst(outcome);
+		});
 		if (readAttempts === 1) {
 			return unwrap(await first);
 		}
@@ -508,14 +514,30 @@ export async function runLibsqlRead<T>(
 			return unwrap(!again.ok && isNotSentError(again.error) ? early : again);
 		}
 
-		const endSecond = deadline.callerLeft()
-			? undefined
-			: statementLimit.openNow(options.databaseId, options.sql);
-		if (!endSecond) {
+		const answerBy = deadline.answerBy - SECOND_COPY_MIN_MS;
+		if (deadline.callerLeft() || performance.now() >= answerBy) {
 			return unwrap(await first);
 		}
-		logRetry(options, true, new LibsqlTimeoutError(readAttemptMs));
-		const second = attempt(endSecond);
+		const sendSecond = async () => {
+			const end = await statementLimit
+				.openSecond(
+					options.databaseId,
+					{ ...deadline, answerBy },
+					stopSecond.signal,
+					options.sql,
+				)
+				.catch(() => undefined);
+			if (!end) {
+				return await first;
+			}
+			logRetry(options, true, new LibsqlTimeoutError(readAttemptMs));
+			const settled = await attempt(end);
+			// The first one was sent, so the read as a whole was.
+			return !settled.ok && isNotSentError(settled.error)
+				? await first
+				: settled;
+		};
+		const second = sendSecond();
 		const winner = await Promise.race([first, second]);
 		if (isAnswer(winner)) {
 			return unwrap(winner);

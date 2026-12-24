@@ -18,6 +18,8 @@ const LIMIT = 100;
 const TEST_INTERVAL_MS = 2_000;
 /** What a statement of a worker may take, waiting included. */
 const ANSWER_WITHIN_MS = 9_500;
+/** When a read without an answer is due to be sent again. */
+const READ_AGAIN_AFTER_MS = 4_500;
 
 const { DB_SERVICE_URL, upstream } = vi.hoisted(() => {
 	const port = "41519";
@@ -55,8 +57,14 @@ vi.mock("@meetploy/db", () => ({
 	getTursoReadOnlyGroupAuthToken: vi.fn(),
 }));
 
-/** How the database treats a statement: finish after a while, or cut the line. */
-type Behaviour = (sql: string, nth: number) => number | "reset" | "error";
+/**
+ * How the database treats a statement: finish after a while, cut the line, or
+ * answer with an SQL error or an HTTP status.
+ */
+type Behaviour = (
+	sql: string,
+	nth: number,
+) => number | "reset" | "error" | { status: number };
 
 class StandInDatabase {
 	public received: string[] = [];
@@ -120,6 +128,11 @@ function startUpstream(): Server {
 			}
 			if (outcome === "reset") {
 				request.socket.destroy();
+				return;
+			}
+			if (typeof outcome === "object") {
+				response.statusCode = outcome.status;
+				response.end(`status ${String(outcome.status)}`);
 				return;
 			}
 			response.setHeader("Content-Type", "application/json");
@@ -381,6 +394,41 @@ describe.concurrent("the limit on unanswered statements", () => {
 		30_000,
 	);
 
+	it.each([
+		[6, 30],
+		[8, 10],
+	])(
+		"after a stall of %i s, answers reads that were lost at %i a second",
+		async (seconds, perSecond) => {
+			const id = `lost ${String(seconds)} ${String(perSecond)}`;
+			const stallEndsAt = performance.now() + seconds * 1_000;
+			const target = database(id, () =>
+				performance.now() < stallEndsAt ? 60_000 : 20,
+			);
+
+			const answers = await load(id, perSecond, seconds, (index) => ({
+				method: "prepare",
+				query: `SELECT ${String(index)} FROM t`,
+			}));
+
+			// Only a read whose second copy was due in the stall can lose both.
+			const tooEarly = answers.filter(
+				(_answer, index) =>
+					(index * 1_000) / perSecond + READ_AGAIN_AFTER_MS < seconds * 1_000,
+			).length;
+			expect(failed(answers).length).toBeLessThanOrEqual(tooEarly);
+			const reads = target.received.filter((sql) => sql.startsWith("SELECT"));
+			const copies = times(
+				answers.length,
+				(index) =>
+					reads.filter((sql) => sql === `SELECT ${String(index)} FROM t`)
+						.length,
+			);
+			expect(Math.max(...copies)).toBe(2);
+		},
+		30_000,
+	);
+
 	it("sends a stalled database little, and everything once it is back", async () => {
 		const stallMs = 15_000;
 		const stallEndsAt = performance.now() + stallMs;
@@ -418,6 +466,36 @@ describe.concurrent("the limit on unanswered statements", () => {
 		expect((await send("error", SELECT)).error).toContain("no such table");
 		const next = await Promise.all(times(20, () => send("error", SELECT)));
 		expect(failed(next)).toEqual([]);
+	});
+
+	it.each([403, 429, 500])(
+		"takes the HTTP status %i as an answer",
+		async (status) => {
+			const id = `status ${String(status)}`;
+			const target = await exhaust(id);
+			target.behaviour = () => ({ status });
+			await sleep(TEST_INTERVAL_MS);
+
+			expect((await send(id, SELECT)).error).toContain(String(status));
+			for (const answer of await Promise.all(
+				times(20, () => send(id, SELECT)),
+			)) {
+				expect(answer).toMatchObject({ ok: false, notSent: false });
+				expect(answer.error).toContain(String(status));
+				expect(answer.ms).toBeLessThan(1_000);
+			}
+		},
+	);
+
+	it("takes a gateway that cannot reach the database for no answer", async () => {
+		const target = await exhaust("gateway");
+		target.behaviour = () => ({ status: 502 });
+		await sleep(TEST_INTERVAL_MS);
+
+		expect((await send("gateway", insert(1))).error).toContain("502");
+		expect(await send("gateway", insert(2), { budgetMs: 1_000 })).toMatchObject(
+			{ ok: false, notSent: true },
+		);
 	});
 
 	it("does not count connections that the database cuts", async () => {
@@ -471,7 +549,7 @@ describe.concurrent("the limit on unanswered statements", () => {
 		expect(target.received).toHaveLength(LIMIT);
 	});
 
-	it("sends a lost read again, but not to a database at its limit", async () => {
+	it("sends a lost read again, but does not test a stalled database with it", async () => {
 		const budgetMs = 3_000;
 		const lost = database("lost", (_sql, nth) => (nth <= 20 ? 60_000 : 0));
 		const answers = await Promise.all(

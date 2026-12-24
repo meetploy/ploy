@@ -10,10 +10,10 @@ import type { DbDeadline } from "./libsql.js";
 
 /**
  * How many statements in a row a database may leave without a single answer
- * before further ones wait. Any answer starts the count again, so a database
- * that answers is not limited, however slow or busy it is. Only a load of more
- * than this many statements that all take many seconds, with nothing else
- * answered in between, reaches it without a stall.
+ * before further ones wait. Any answer starts the count again and releases
+ * everything that waits, however slow it is. A larger burst on a quiet database
+ * therefore waits for its first answer. That costs statements only when they
+ * all take many seconds and nothing else is answered in between.
  */
 export const DEFAULT_MAX_UNANSWERED_STATEMENTS = 100;
 
@@ -64,8 +64,9 @@ export class DatabaseBusyError extends Error {
 }
 
 /**
- * - `answered`: the database replied, with a result or an error of its own.
- * - `failed`: the connection failed, so the statement is not running.
+ * - `answered`: the database replied, with a result or any error.
+ * - `failed`: the statement did not get through: the connection failed, or a
+ *   gateway reported that it could not reach the database.
  * - `unanswered`: nobody waits any more, but it may still be running.
  */
 export type StatementOutcome = "answered" | "failed" | "unanswered";
@@ -74,8 +75,11 @@ export type StatementOutcome = "answered" | "failed" | "unanswered";
 export type EndStatement = (outcome: StatementOutcome) => void;
 
 interface Waiter {
-	/** Recognizes the same query again, see `queryKey`. */
-	query: string;
+	/**
+	 * Recognizes the same query again, see `queryKey`. A second copy has none, and
+	 * never tests the database.
+	 */
+	query?: string;
 	send: () => void;
 }
 
@@ -131,6 +135,23 @@ export class StatementLimit {
 	public openNow(databaseId: string, sql = ""): EndStatement | undefined {
 		const database = this.database(databaseId);
 		return this.hasRoom(database) ? this.send(database, sql) : undefined;
+	}
+
+	/**
+	 * For the second copy of a read whose first one is still open. It waits for
+	 * an answer of the database, but is not a refused statement when none comes.
+	 * Abort `stop` when it is no longer needed.
+	 */
+	public async openSecond(
+		databaseId: string,
+		deadline: DbDeadline,
+		stop: AbortSignal,
+		sql = "",
+	): Promise<EndStatement> {
+		const database = this.database(databaseId);
+		return this.hasRoom(database)
+			? this.send(database, sql)
+			: await this.wait(database, deadline, sql, stop);
 	}
 
 	/** Totals over all databases, and the most unanswered ones of one of them. */
@@ -214,20 +235,22 @@ export class StatementLimit {
 		database: Database,
 		{ answerBy, callerSignal }: DbDeadline,
 		sql: string,
+		stopSecond?: AbortSignal,
 	): Promise<EndStatement> {
 		return await new Promise((resolve, reject) => {
 			const leave = () => {
 				clearTimeout(timer);
-				callerSignal?.removeEventListener("abort", callerLeft);
+				callerSignal?.removeEventListener("abort", dropped);
+				stopSecond?.removeEventListener("abort", dropped);
 				database.waiting.delete(waiter);
 			};
-			const callerLeft = () => {
+			const dropped = () => {
 				leave();
 				reject(new DatabaseBusyError());
 				this.forgetIfIdle(database);
 			};
 			const waiter: Waiter = {
-				query: queryKey(sql),
+				query: stopSecond ? undefined : queryKey(sql),
 				send: () => {
 					leave();
 					resolve(this.send(database, sql));
@@ -235,15 +258,18 @@ export class StatementLimit {
 			};
 			const timer = setTimeout(() => {
 				leave();
-				reject(this.refuse(database));
+				reject(stopSecond ? new DatabaseBusyError() : this.refuse(database));
 				this.forgetIfIdle(database);
 			}, answerBy - performance.now());
 			database.waiting.add(waiter);
-			this.scheduleTest(database);
-			if (callerSignal?.aborted) {
-				callerLeft();
+			if (!stopSecond) {
+				this.scheduleTest(database);
+			}
+			if (callerSignal?.aborted || stopSecond?.aborted) {
+				dropped();
 			} else {
-				callerSignal?.addEventListener("abort", callerLeft);
+				callerSignal?.addEventListener("abort", dropped);
+				stopSecond?.addEventListener("abort", dropped);
 			}
 		});
 	}
@@ -255,18 +281,20 @@ export class StatementLimit {
 	 * database is back.
 	 */
 	private scheduleTest(database: Database): void {
+		const testable = () =>
+			[...database.waiting].filter(({ query }) => query !== undefined);
 		database.testTimer ??= setTimeout(
 			() => {
 				database.testTimer = undefined;
 				if (performance.now() - database.lastSentAt >= TEST_INTERVAL_MS) {
 					const timedOut = new Set(database.unanswered.values());
-					const newestFirst = [...database.waiting].reverse();
+					const newestFirst = testable().reverse();
 					const test =
 						newestFirst.find(({ query }) => !timedOut.has(query)) ??
 						newestFirst[0];
 					test?.send();
 				}
-				if (database.waiting.size > 0) {
+				if (testable().length > 0) {
 					this.scheduleTest(database);
 				}
 			},
