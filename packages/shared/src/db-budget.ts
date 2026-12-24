@@ -10,6 +10,12 @@
 /** Milliseconds the caller waits for the whole DB request, retry included. */
 export const DB_BUDGET_HEADER = "X-Ploy-Db-Budget-Ms";
 
+/**
+ * Set to `true` on a DB error when no statement of the request was sent, so it
+ * is safe to send again. Without it, a write may have been applied.
+ */
+export const DB_NOT_SENT_HEADER = "X-Ploy-Db-Not-Sent";
+
 /** Kept back from every budget for the answer to travel to the caller. */
 export const DB_ANSWER_RESERVE_MS = 500;
 
