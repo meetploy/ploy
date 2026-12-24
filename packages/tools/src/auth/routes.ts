@@ -3012,10 +3012,22 @@ export function createAuthRoutes(
 	app.get(
 		"/me",
 		handle(async (c, rt) => {
-			await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			const browser = isBrowserRequest(c);
+			if (browser) {
+				await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			}
 			const token = sessionToken(c, rt);
 			if (!token) {
 				throw new AuthHttpError(401, "Missing authentication", "unauthorized");
+			}
+			if (!browser) {
+				// The binding sends no client address, so its calls are counted per
+				// session. A token that does not verify is not counted; it is refused
+				// below before any query.
+				const payload = verifySessionToken(token, rt.secret);
+				if (payload) {
+					await rateLimit(rt, "checkPerSession", payload.jti);
+				}
 			}
 			const cached = readSessionCache(c, rt, token);
 			if (cached) {
