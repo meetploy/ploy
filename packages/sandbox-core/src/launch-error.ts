@@ -24,6 +24,22 @@ export class SandboxStartTimeoutError extends SandboxProviderError {
 	}
 }
 
+/** The provider rejected a create outright, so no machine exists. */
+export class SandboxCreationRefusedError extends SandboxProviderError {}
+
+/**
+ * A create call was never answered, so a machine may exist that Ploy doesn't
+ * know. Launching again repeats the same creation and adopts that machine.
+ */
+export class SandboxCreationPendingError extends Error {
+	public constructor() {
+		super(
+			"Provider creation outcome is unknown; reconcile the same creation attempt before destruction",
+		);
+		this.name = "SandboxCreationPendingError";
+	}
+}
+
 export interface SandboxLaunchContext {
 	sandboxId: string;
 	projectId: string;

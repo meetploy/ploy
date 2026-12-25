@@ -193,6 +193,31 @@ function isStartTimeout(error: unknown): boolean {
 		: error instanceof Error && error.name === "TimeoutError";
 }
 
+/**
+ * How many cached machines may be replaced per window, over all branches and
+ * builders. More late starts than that mean the provider is slow, and then
+ * deleting healthy caches makes it worse.
+ */
+export const REPLACEMENT_LIMIT = 3;
+const REPLACEMENT_WINDOW_SECONDS = 600;
+
+/** Takes one of the shared replacement slots; each frees itself. */
+async function takeReplacementSlot(deploymentId: string): Promise<boolean> {
+	for (let slot = 0; slot < REPLACEMENT_LIMIT; slot++) {
+		const taken = await redisClient.set(
+			`build-replacement:${String(slot)}`,
+			deploymentId,
+			"EX",
+			REPLACEMENT_WINDOW_SECONDS,
+			"NX",
+		);
+		if (taken) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /** Retries idempotent control steps through short provider outages. */
 async function retryTransient<T>(
 	step: () => Promise<T>,
@@ -450,6 +475,25 @@ export async function executeBuild(
 				{ timeoutMs: 240_000 },
 			),
 		);
+	/**
+	 * Deletes the branch's machine. One whose creation was never answered can't
+	 * be deleted yet; it is still empty, and the next launch adopts it.
+	 */
+	const deleteMachine = async (destroy: () => Promise<unknown>) => {
+		try {
+			await destroy();
+		} catch (error) {
+			if (
+				!(error instanceof SandboxControlError) ||
+				error.code !== "creation_pending"
+			) {
+				throw error;
+			}
+			logger.info("Build sandbox creation is still open; continuing it", {
+				deploymentId,
+			});
+		}
+	};
 	const cleanup = async () => {
 		await ownsBranch();
 		try {
@@ -459,7 +503,7 @@ export async function executeBuild(
 			if (isTransientSandboxError(error)) {
 				throw error;
 			}
-			await control("destroy");
+			await deleteMachine(() => control("destroy"));
 		}
 	};
 	// A finished build leaves its sandbox running this long so the next push on
@@ -581,6 +625,17 @@ export async function executeBuild(
 		 */
 		const replaceCached = async (startError: unknown): Promise<void> => {
 			await ownsBranch();
+			if (!(await takeReplacementSlot(deploymentId))) {
+				logger.warn(
+					"Cached build sandbox did not start in time; replacement limit reached, keeping it",
+					{
+						deploymentId,
+						limit: REPLACEMENT_LIMIT,
+						windowSeconds: REPLACEMENT_WINDOW_SECONDS,
+					},
+				);
+				throw startError;
+			}
 			logger.warn("Cached build sandbox did not start in time; replacing it", {
 				deploymentId,
 				error:
@@ -635,7 +690,9 @@ export async function executeBuild(
 								? "Clearing this branch's build cache; creating a fresh build environment..."
 								: "No build cache for this branch yet; creating a fresh build environment..."),
 					);
-					await retryTransient(() => call("destroy"), signal);
+					await deleteMachine(() =>
+						retryTransient(() => call("destroy", {}, 240_000), signal),
+					);
 					await redisClient.del(cacheKey);
 				} else {
 					addLogEntry(
