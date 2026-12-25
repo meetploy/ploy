@@ -38,7 +38,11 @@ import {
 	resetPasswordMessage,
 	verifyEmailMessage,
 } from "./emails.js";
-import { accountChangedError, AuthHttpError } from "./errors.js";
+import {
+	accountChangedError,
+	AuthHttpError,
+	invalidCredentialsError,
+} from "./errors.js";
 import {
 	AUTH_METADATA_MAX_BYTES,
 	AuthHookFailedError,
@@ -534,10 +538,8 @@ async function startSession(
 	c: AuthContext,
 	rt: AuthRuntime,
 	user: StoredUser,
+	checkedHash?: string,
 ): Promise<void> {
-	const previous = verifySessionToken(sessionToken(c, rt) ?? "", rt.secret);
-	clearPreviousCookieScope(c, rt, SESSION_COOKIE, previous?.cookieDomain);
-	clearSessionFresh(c, rt);
 	const { token, sessionId, expiresAt } = createSessionToken(
 		user.id,
 		user.email,
@@ -546,13 +548,23 @@ async function startSession(
 		rt.cookieDomain,
 		sessionLifetime(rt.settings),
 	);
-	await insertForUser(rt, user, rt.tables.sessions, {
-		id: sessionId,
-		user_id: user.id,
-		token_hash: hashToken(token),
-		expires_at: expiresAt.toISOString(),
-		created_at: now(),
-	});
+	await insertForUser(
+		rt,
+		user,
+		rt.tables.sessions,
+		{
+			id: sessionId,
+			user_id: user.id,
+			token_hash: hashToken(token),
+			expires_at: expiresAt.toISOString(),
+			created_at: now(),
+		},
+		checkedHash,
+	);
+	// Only now, so a refused sign-in leaves the browser's cookies alone.
+	const previous = verifySessionToken(sessionToken(c, rt) ?? "", rt.secret);
+	clearPreviousCookieScope(c, rt, SESSION_COOKIE, previous?.cookieDomain);
+	clearSessionFresh(c, rt);
 	if (rt.cookieDomain) {
 		// A host-only cookie from before the domain was set would shadow this one.
 		deleteCookie(c, SESSION_COOKIE, { path: "/" });
@@ -790,7 +802,8 @@ async function createUser(
 
 /**
  * Start a session after `beforeSignIn` allowed it; a sign-up approved by
- * `beforeSignUp` skips that check.
+ * `beforeSignUp` skips that check. For a password sign-in, `user` must carry the
+ * hash the password was checked against, see `insertForUser`.
  */
 async function signIn(
 	c: AuthContext,
@@ -811,10 +824,14 @@ async function signIn(
 			},
 		);
 	}
+	const checkedHash =
+		source.method === "password" ? (user.password_hash ?? "") : undefined;
 	const tokens =
-		transport === "token" ? await issueNativeSession(rt, user) : null;
+		transport === "token"
+			? await issueNativeSession(rt, user, checkedHash)
+			: null;
 	if (!tokens) {
-		await startSession(c, rt, user);
+		await startSession(c, rt, user, checkedHash);
 	}
 	notify(rt, "afterSignIn", { user: publicUser, ...source });
 	return tokens;
@@ -1577,6 +1594,33 @@ function assertFormOrigin(c: AuthContext, rt: AuthRuntime): void {
 			"invalid_origin",
 		);
 	}
+}
+
+/**
+ * Replace an outdated hash of `password` unless the stored one changed since it
+ * was checked, and return the user's current hash. A concurrent sign-in may
+ * have upgraded it first; after a reset or change `password` no longer matches
+ * and the sign-in fails like a wrong password.
+ */
+async function upgradePasswordHash(
+	rt: AuthRuntime,
+	userId: string,
+	password: string,
+	checkedHash: string,
+): Promise<string> {
+	const upgraded = await hashPassword(password);
+	await rt.store.execute(
+		`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
+		[upgraded, now(), userId, checkedHash],
+	);
+	const current = (await findUserById(rt, userId))?.password_hash;
+	if (
+		!current ||
+		(current !== upgraded && !(await verifyPassword(password, current)).valid)
+	) {
+		throw invalidCredentialsError();
+	}
+	return current;
 }
 
 /** The user a reset token belongs to, while it is unexpired and unused. */
@@ -2576,30 +2620,21 @@ export function createAuthRoutes(
 			const user = await findUserByEmail(rt, email);
 			if (!user?.password_hash) {
 				await verifyDummyPassword(password);
-				throw new AuthHttpError(
-					401,
-					"Invalid credentials",
-					"invalid_credentials",
-				);
+				throw invalidCredentialsError();
 			}
 			const result = await verifyPassword(password, user.password_hash);
 			if (!result.valid) {
-				throw new AuthHttpError(
-					401,
-					"Invalid credentials",
-					"invalid_credentials",
-				);
+				throw invalidCredentialsError();
 			}
 			if (result.needsRehash) {
-				const passwordHash = await hashPassword(password);
-				await rt.store.execute(
-					`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
-					[passwordHash, now(), user.id, user.password_hash],
+				// The session and the pending verification cookie below are tied to
+				// the stored hash.
+				user.password_hash = await upgradePasswordHash(
+					rt,
+					user.id,
+					password,
+					user.password_hash,
 				);
-				// The pending verification cookie below is tied to the stored hash. If
-				// the password changed meanwhile, this one was not stored and matches
-				// nothing.
-				user.password_hash = passwordHash;
 			}
 			if (transport === "cookie" && requiresVerification(rt, user)) {
 				rememberPendingVerification(c, rt, user);
@@ -2670,9 +2705,9 @@ export function createAuthRoutes(
 			// address. After that, only in the browser that proved the password
 			// (sign-up or a refused sign-in), so a forwarded or leaked mail is not
 			// a lasting login.
-			const samePasswordBrowser = takePendingVerification(c, rt, user);
+			const verified = (await findUserById(rt, user.id)) ?? user;
+			const samePasswordBrowser = takePendingVerification(c, rt, verified);
 			if (firstUse || samePasswordBrowser) {
-				const verified = (await findUserById(rt, user.id)) ?? user;
 				try {
 					await signIn(c, rt, verified, {
 						method: samePasswordBrowser ? "password" : "magic_link",
