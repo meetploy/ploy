@@ -5,14 +5,16 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { freePorts } from "./testing/free-ports.js";
+
 /**
  * Exercises read-only requests against the real DB service over HTTP, on
  * basic (SQLite file) storage: every way of sending a write must come back
  * 403 and leave the data untouched, while reads keep working.
  */
 
-const PORT = 41413;
-const URL = `http://localhost:${PORT}`;
+const [PORT] = await freePorts(1);
+const URL = `http://localhost:${String(PORT)}`;
 const DATABASE_ID = "read-only-e2e";
 
 const repoRoot = join(import.meta.dirname, "..", "..", "..");

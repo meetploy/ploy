@@ -9,6 +9,7 @@ import {
 	DB_SERVICE_TIMEOUT_MS,
 } from "@meetploy/shared";
 
+import { startDbService } from "./start-db-service.js";
 import { execDatabaseQuery } from "../../builder/src/services/db-service.js";
 import { DependencyFailures } from "../../handler/src/dependency-failures.js";
 
@@ -18,16 +19,15 @@ import { DependencyFailures } from "../../handler/src/dependency-failures.js";
  * limit, the DB service over HTTP, and an upstream that behaves per statement.
  */
 
-const { DB_SERVICE_URL, upstream } = vi.hoisted(() => {
-	const port = "41517";
-	process.env.PORT = port;
+const { upstream } = vi.hoisted(() => {
 	process.env.HOST = "127.0.0.1";
 	process.env.QUERY_PLAN_SAMPLE_RATE = "0";
 	return {
-		DB_SERVICE_URL: `http://127.0.0.1:${port}`,
 		upstream: { url: "" },
 	};
 });
+
+let dbServiceUrl: string;
 
 vi.mock("@meetploy/cache", () => ({
 	publishDbUsageLogEntry: async () => undefined,
@@ -153,7 +153,7 @@ function workerDatabase(databaseId: string) {
 					"db",
 					DB_SERVICE_TIMEOUT_MS,
 					async (scoped) =>
-						await fetch(DB_SERVICE_URL + new URL(scoped.url).pathname, {
+						await fetch(dbServiceUrl + new URL(scoped.url).pathname, {
 							method: "POST",
 							headers: scoped.headers,
 							body: await scoped.text(),
@@ -190,10 +190,7 @@ describe.concurrent("a database that stops answering", () => {
 			throw new Error("Missing upstream address");
 		}
 		upstream.url = `http://127.0.0.1:${String(address.port)}`;
-		await import("../src/serve.js");
-		await vi.waitFor(async () => {
-			expect((await fetch(DB_SERVICE_URL)).ok).toBe(true);
-		});
+		dbServiceUrl = await startDbService();
 	});
 
 	afterAll(() => {
@@ -297,7 +294,7 @@ describe.concurrent("a database that stops answering", () => {
 		delays.set("abandoned_read", () => 6_000);
 
 		await expect(
-			fetch(`${DB_SERVICE_URL}/runtime/org_1/db_abandoned_read`, {
+			fetch(`${dbServiceUrl}/runtime/org_1/db_abandoned_read`, {
 				method: "POST",
 				body: JSON.stringify({
 					method: "prepare",
@@ -315,7 +312,7 @@ describe.concurrent("a database that stops answering", () => {
 		delays.set("abandoned_write", () => 1_500);
 
 		await expect(
-			fetch(`${DB_SERVICE_URL}/runtime/org_1/db_abandoned`, {
+			fetch(`${dbServiceUrl}/runtime/org_1/db_abandoned`, {
 				method: "POST",
 				body: JSON.stringify({
 					method: "prepare",
@@ -346,7 +343,7 @@ describe.concurrent("a database that stops answering", () => {
 					migration: true,
 					query: "CREATE TABLE rebuilt_table (id INTEGER PRIMARY KEY)",
 				},
-				DB_SERVICE_URL,
+				dbServiceUrl,
 			),
 		).resolves.toMatchObject({ success: true });
 		expect(received.get("rebuilt_table")).toBe(1);
