@@ -329,9 +329,12 @@ describe("auth command", () => {
 			signInRecordsEnabled: false,
 			signInRecordsConfirmation: "DELETE",
 		});
+		mockClient.PATCH.mockClear();
 		await expect(
-			buildAuthBindingUpdate("org1", { org: "org1", signInRecords: false }),
-		).rejects.toThrow("--yes");
+			runAuth(["update", "ab1", "--org", "org1", "--no-sign-in-records"]),
+		).rejects.toThrow("process.exit(1)");
+		expect(errors.join("\n")).toContain("Re-run with --yes to confirm");
+		expect(mockClient.PATCH).not.toHaveBeenCalled();
 	});
 
 	it("clears the blocked domains with 'none' and refuses invalid ones", async () => {

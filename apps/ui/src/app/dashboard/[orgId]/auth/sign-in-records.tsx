@@ -68,7 +68,7 @@ export function SignInRecordsSetting({
 }) {
 	const { docsUrl } = useAppConfig();
 	const [error, setError] = useState<string>();
-	const description = `Keep time, IP address, browser, method and result of each user's sign-ins for ${String(AUTH_SIGN_IN_RECORD_RETENTION_DAYS)} days in this project's auth database. Only organization owners and admins can read them, under Users.`;
+	const description = `Keep time, IP address, browser, method and result of each user's sign-ins for ${String(AUTH_SIGN_IN_RECORD_RETENTION_DAYS)} days in this project's auth database. Organization owners and admins read them under Users. Other members can only see time, method and result, by querying the database.`;
 	return (
 		<div className="space-y-2">
 			{enabled ? (
@@ -79,7 +79,7 @@ export function SignInRecordsSetting({
 					</div>
 					<DestructiveConfirmation
 						title="Turn off sign-in records?"
-						description="New sign-ins are no longer recorded, and the records kept so far are permanently deleted within minutes."
+						description="New sign-ins are no longer recorded, and the records kept so far are permanently deleted, usually within ten minutes."
 						trigger="Turn off and delete"
 						triggerVariant="outline"
 						disabled={disabled}

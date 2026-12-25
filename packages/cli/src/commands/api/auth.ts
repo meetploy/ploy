@@ -217,7 +217,7 @@ export function createAuthCommand(): Command {
 		)
 		.option(
 			"--sign-in-records",
-			"Keep each user's sign-ins (time, IP address, browser, method, result) for 90 days; say so in your app's privacy policy first",
+			"Keep each user's sign-ins (time, IP address, browser, method, result) for 90 days; describe them in your app's privacy policy first",
 		)
 		.option(
 			"--no-sign-in-records",
@@ -644,11 +644,6 @@ export async function buildAuthBindingUpdate(
 	orgId: string,
 	options: AuthUpdateOptions,
 ): Promise<UpdateAuthBindingBody> {
-	if (options.signInRecords === false && !options.yes) {
-		throw new Error(
-			"Turning off sign-in records deletes them. Re-run with --yes to confirm.",
-		);
-	}
 	const body: UpdateAuthBindingBody = {
 		allowSignups: options.allowSignups,
 		requireName: options.requireName,
@@ -711,6 +706,12 @@ export async function updateAuthBinding(
 	ref: string,
 	options: AuthUpdateOptions,
 ): Promise<void> {
+	if (options.signInRecords === false && !options.yes) {
+		console.error(
+			"Error: Turning off sign-in records deletes them. Re-run with --yes to confirm.",
+		);
+		process.exit(1);
+	}
 	try {
 		const target = await resolveAuthBinding(options.org, ref);
 		const body = await buildAuthBindingUpdate(options.org, options);

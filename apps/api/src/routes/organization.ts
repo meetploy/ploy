@@ -2552,7 +2552,7 @@ const authBindingSchema = z.object({
 	signInRecordsEnabled: z
 		.boolean()
 		.describe(
-			"Keep a record of every user's sign-ins (time, IP address, browser, method, result) in the project's auth database for 90 days, readable by organization owners and admins.",
+			"Keep a record of every user's sign-ins (time, IP address, browser, method, result) in the project's auth database for 90 days. Organization owners and admins can read them; other members can query time, method and result in the auth database, but not the IP address or browser.",
 		),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
 	emailDomainId: z.string().nullable(),
