@@ -6,7 +6,7 @@ title: "Cheap database hosting: what a small database costs in 2026"
 label: "Cheap database hosting"
 metaTitle: "Cheap database hosting compared: prices for 2026"
 description: "What does a small SQL database cost per month? Eight providers compared at the same size, with free plans, what pauses, and who should pick which one."
-answer: "The cheapest hosting for a small SQL database is a free plan: Neon, Turso, Supabase, and Cloudflare D1 all have one. The cheapest paid plans start at about $5 to $6 per month. If you also pay for hosting the app, compare the total, because the database is often the smaller part of the bill."
+answer: "The cheapest hosting for a small SQL database is a free plan: Neon, Turso, Supabase, and Cloudflare D1 all have one. Paid plans for a small one start at about $3 to $6 per month. If you also pay for hosting the app, compare the total, because the database is often the smaller part of the bill."
 updated: "2026-12-25"
 docs:
   - label: "Databases on Ploy"
@@ -69,7 +69,7 @@ These plans are not equal. Render gives you a server that keeps running and Post
 ## Which one should I choose?
 
 - **A hobby project that must cost nothing:** Neon for Postgres, Turso for SQLite.
-- **You want the lowest paid price and know Cloudflare Workers:** D1.
+- **You want the lowest paid price for app and database together:** Cloudflare Workers with D1.
 - **You need Postgres and backups for a business:** Neon, Supabase, or Render.
 - **You want app, database, and background jobs at one flat price:** Ploy. Check first whether SQLite and one region are enough, and keep in mind that automatic backups do not exist yet.
 - **You know how to run a server:** a virtual server for a few dollars runs any database. Updates, backups, and security are then your job.
@@ -78,7 +78,7 @@ These plans are not equal. Render gives you a server that keeps running and Post
 
 ### What is the cheapest way to host a database?
 
-A free plan, as long as your data fits. Neon, Turso, Supabase, and Cloudflare D1 offer one without an end date. Among paid plans, prices for a small database start at about $5 per month.
+A free plan, as long as your data fits. Neon, Turso, Supabase, and Cloudflare D1 offer one without an end date. Paid plans for a small database start at about $3 to $6 per month.
 
 ### Can I host a database for free forever?
 

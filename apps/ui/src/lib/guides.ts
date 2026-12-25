@@ -47,7 +47,7 @@ export const GUIDE_SECTIONS: Record<GuideSection, GuideSectionInfo> = {
 export const GUIDE_SECTION_KEYS = Object.keys(GUIDE_SECTIONS) as GuideSection[];
 
 export function isGuideSection(value: string): value is GuideSection {
-	return value in GUIDE_SECTIONS;
+	return Object.hasOwn(GUIDE_SECTIONS, value);
 }
 
 export async function getGuides(section?: GuideSection): Promise<Guide[]> {
@@ -92,8 +92,9 @@ If your code is on GitHub, connect the repository in the dashboard instead. Ever
 
 /** The guide's markdown with the shared deploy section filled in. */
 export function guideBody(guide: Guide) {
-	return guide.project
-		? guide.content.replace(DEPLOY_MARKER, deploySection(guide.project))
+	const { project } = guide;
+	return project
+		? guide.content.replace(DEPLOY_MARKER, () => deploySection(project))
 		: guide.content;
 }
 
