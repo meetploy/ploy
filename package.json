@@ -10,8 +10,8 @@
 	],
 	"scripts": {
 		"reset-and-check": "p clean && p clean:node_modules; p i; p build --force",
-		"build": "TURBO_TOKEN=turbotokenoss pnpm turbo run build --filter @meetploy/cli --filter @meetploy/vite --concurrency=${TURBO_CONCURRENCY:-10} && pnpm install && TURBO_TOKEN=turbotokenoss turbo run build --concurrency=${TURBO_CONCURRENCY:-10} 2>&1",
-		"build:core": "TURBO_TOKEN=turbotokenoss turbo run build --filter=!ui --filter=!docs --filter=!admin --filter='!./examples/*'",
+		"build": "pnpm turbo run build --filter @meetploy/cli --filter @meetploy/vite --concurrency=${TURBO_CONCURRENCY:-10} && pnpm install && turbo run build --concurrency=${TURBO_CONCURRENCY:-10} 2>&1",
+		"build:core": "turbo run build --filter=!ui --filter=!docs --filter=!admin --filter='!./examples/*'",
 		"clean": "find . -path \"./node_modules\" -prune -o \\( -type d -name \"dist\" -o -name \".turbo\" -o -name \".source\" -o -name \".vercel\" -o -name \".out\" -o -name \".vinxi\" -o -name \".next-dev\" -o -name \".next\" \\) -exec rm -rf {} +",
 		"clean:node_modules": "find . -type d -name \"node_modules\" -exec rm -rf {} +",
 		"dev": "pnpm build:core && turbo run dev",

@@ -43,6 +43,16 @@ jobs:
       - name: Install Ploy's workerd build
         run: sudo sh infra/install-workerd.sh /usr/local/bin/workerd
 
+      # Forks and Dependabot get no setting of the cache at all.
+      - name: Connect to the build cache
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+        run: node .github/build-cache.mts start
+        env:
+          TURBO_API: ${{ vars.TURBO_API }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
+
       - name: Setup and run e2e shard ${{ matrix.shard }}
         run: |
           set -eux
@@ -59,6 +69,10 @@ jobs:
         env:
           LLM_GATEWAY_API_KEY: ${{ secrets.LLM_GATEWAY_API_KEY }}
           WORKERD_BIN: /usr/local/bin/workerd
+
+      - name: Report on the build cache
+        if: always()
+        run: node .github/build-cache.mts report
 
       - name: Upload shard results
         if: always()
