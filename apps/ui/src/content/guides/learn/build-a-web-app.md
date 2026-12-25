@@ -39,6 +39,7 @@ Then list what has to be remembered. Here it is a list of notes, and each note h
 npx @meetploy/cli init notes -t nextjs
 cd notes
 npm install
+npm install @meetploy/nextjs
 ```
 
 This creates a small Next.js app. Next.js is a framework in which the page and the server code live in one project. If you prefer plain HTML without a framework, build the [guestbook](/use-cases/website-with-database) instead.
@@ -62,7 +63,26 @@ CREATE TABLE notes (
 );
 ```
 
-This file is called a migration. It runs once on your machine and once online, so both databases have the same tables. Then create the types, so that your editor knows the database:
+This file is called a migration. It runs once on your machine and once online, so both databases have the same tables.
+
+Replace `next.config.mjs`. The middle part starts the database on your machine:
+
+```js
+import { initPloyForDev } from "@meetploy/nextjs";
+
+if (process.env.NODE_ENV === "development") {
+  await initPloyForDev();
+}
+
+/** @type {import("next").NextConfig} */
+const nextConfig = {
+  output: "standalone",
+};
+
+export default nextConfig;
+```
+
+Then create the types, so that your editor knows the database:
 
 ```bash
 npx ploy types

@@ -33,7 +33,7 @@ related:
 npx @meetploy/cli init notes-mcp -t nextjs
 cd notes-mcp
 npm install
-npm install @modelcontextprotocol/sdk@1 zod@4
+npm install @meetploy/nextjs @modelcontextprotocol/sdk@1 zod@4
 ```
 
 Add a database in `ploy.yaml`:
@@ -51,6 +51,23 @@ CREATE TABLE notes (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	text TEXT NOT NULL
 );
+```
+
+Replace `next.config.mjs`, so that the database also exists on your machine:
+
+```js
+import { initPloyForDev } from "@meetploy/nextjs";
+
+if (process.env.NODE_ENV === "development") {
+  await initPloyForDev();
+}
+
+/** @type {import("next").NextConfig} */
+const nextConfig = {
+  output: "standalone",
+};
+
+export default nextConfig;
 ```
 
 Generate the types and set a token for local use:

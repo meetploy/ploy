@@ -63,7 +63,13 @@ Commit the lockfile. The build uses it to pick npm, pnpm, or Yarn.
 
 ## Add a database, a queue, or a schedule
 
-Each of these is a line in `ploy.yaml`. Ploy creates the resource on the next deploy:
+Install the helper package:
+
+```bash
+npm install @meetploy/nextjs
+```
+
+Then each resource is a line in `ploy.yaml`, and Ploy creates it on the next deploy:
 
 ```yaml
 kind: nextjs
@@ -73,6 +79,23 @@ queue:
   EMAILS: my_app_emails
 cron:
   CLEANUP: "0 3 * * *"
+```
+
+To use them on your machine as well, load them in `next.config.mjs`:
+
+```js
+import { initPloyForDev } from "@meetploy/nextjs";
+
+if (process.env.NODE_ENV === "development") {
+  await initPloyForDev();
+}
+
+/** @type {import("next").NextConfig} */
+const nextConfig = {
+  output: "standalone",
+};
+
+export default nextConfig;
 ```
 
 - The [database](/learn/build-a-web-app) is SQLite. Server Components and route handlers query it with `getPloyContext().env.DB`.

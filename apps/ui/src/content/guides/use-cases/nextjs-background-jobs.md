@@ -33,6 +33,7 @@ related:
 npx @meetploy/cli init jobs -t nextjs
 cd jobs
 npm install
+npm install @meetploy/nextjs
 ```
 
 The example answers a sign-up at once, sends the welcome email in the background, and deletes old records every night.
@@ -59,6 +60,23 @@ CREATE TABLE sent_emails (
 	recipient TEXT NOT NULL,
 	sent_at INTEGER NOT NULL
 );
+```
+
+Replace `next.config.mjs`, so that the queue and the database also exist on your machine:
+
+```js
+import { initPloyForDev } from "@meetploy/nextjs";
+
+if (process.env.NODE_ENV === "development") {
+  await initPloyForDev();
+}
+
+/** @type {import("next").NextConfig} */
+const nextConfig = {
+  output: "standalone",
+};
+
+export default nextConfig;
 ```
 
 Generate the types for these names:
