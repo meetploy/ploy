@@ -564,7 +564,9 @@ describe("runs of another broker", () => {
 		await addRun(triggeredMinutes * MINUTE);
 		await db
 			.update(tables.projectCronBinding)
-			.set({ updatedAt: new Date(NOW - renewedMinutes * MINUTE) })
+			.set({
+				updatedAt: sql`NOW() - MAKE_INTERVAL(mins => ${renewedMinutes})`,
+			})
 			.where(eq(tables.projectCronBinding.id, binding.id));
 
 		expect(await find(upMinutes * MINUTE)).toMatchObject(held ? [binding] : []);
