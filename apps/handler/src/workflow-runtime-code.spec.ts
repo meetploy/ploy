@@ -161,6 +161,34 @@ function registerWorkflowRuntimeSuspensionCases() {
 				sent,
 			]);
 		});
+
+		it("ends quietly when the broker refuses it as replaced", async () => {
+			const onError = vi.fn();
+			const result = await loadRuntime()(
+				"exec",
+				async ({ step }) => await step.run("a", async () => 1),
+				{},
+				{},
+				{
+					fetch: async () =>
+						Response.json(
+							{ success: false, error: "Replaced by a later dispatch" },
+							{ status: 409 },
+						),
+				},
+				"workflow/",
+				0,
+				onError,
+				{ suspendable: true },
+				"1700000000000",
+			);
+
+			expect(result).toMatchObject({
+				[SUSPENDED]: true,
+				resumeAt: expect.any(Number),
+			});
+			expect(onError).not.toHaveBeenCalled();
+		});
 	});
 
 	describe("workflow runtime suspension", () => {

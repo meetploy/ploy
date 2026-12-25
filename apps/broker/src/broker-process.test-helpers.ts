@@ -85,6 +85,8 @@ export async function startServices(deploymentHost: string) {
 			success: true,
 		}),
 		dbDelayMs: 0,
+		/** Answers the statements a broker sends to the database service. */
+		query: (_query: string, _params: string[]): unknown[] => [],
 		url: "",
 		close() {
 			server.closeAllConnections();
@@ -98,10 +100,13 @@ export async function startServices(deploymentHost: string) {
 			if (!route) {
 				if (incoming.url === "/") {
 					await wait(services.dbDelayMs);
+					const { query, params } = JSON.parse(body) as {
+						query: string;
+						params?: string[];
+					};
+					const results = services.query(query, params ?? []);
 					outgoing.setHeader("Content-Type", "application/json");
-					outgoing.end(
-						JSON.stringify({ results: [], success: true, meta: {} }),
-					);
+					outgoing.end(JSON.stringify({ results, success: true, meta: {} }));
 					return;
 				}
 				outgoing.end();

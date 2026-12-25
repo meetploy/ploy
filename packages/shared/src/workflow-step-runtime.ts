@@ -165,6 +165,28 @@ export function createWorkflowRuntime(
 			this.name = "WorkflowAcknowledgementError";
 		}
 	}
+	// The dispatch was replaced: a later one runs the execution, so this
+	// invocation has nothing left to do or to report. It has the name of a
+	// suspension, because user code and SDKs already let that pass.
+	class WorkflowReplacedError extends Error {
+		public constructor() {
+			super("Workflow dispatch replaced by a later one");
+			this.name = "WorkflowSuspension";
+		}
+	}
+	// The status alone does not tell: the broker's refusal of a replaced dispatch
+	// (apps/broker/src/routes/workflow.ts) is the one conflict with this text.
+	const isReplaced = (status: number | undefined, text: string): boolean => {
+		if (status !== 409) {
+			return false;
+		}
+		try {
+			const body = JSON.parse(text) as { error?: unknown } | null;
+			return body?.error === "Replaced by a later dispatch";
+		} catch {
+			return false;
+		}
+	};
 	const acknowledge = async (
 		path: string,
 		payload: unknown,
@@ -193,6 +215,9 @@ export function createWorkflowRuntime(
 					status >= 500;
 				if (!response.ok) {
 					const text = await response.text();
+					if (isReplaced(status, text)) {
+						throw new WorkflowReplacedError();
+					}
 					const detail =
 						text.length > 8192 ? text.slice(0, 8192) + " [truncated]" : text;
 					throw new Error(
@@ -231,6 +256,9 @@ export function createWorkflowRuntime(
 					text: async () => JSON.stringify(result),
 				};
 			} catch (error) {
+				if (error instanceof WorkflowReplacedError) {
+					throw error;
+				}
 				if (!repeatable || !retryable || attempt >= 2) {
 					throw new WorkflowAcknowledgementError(path, error);
 				}
@@ -614,6 +642,14 @@ export function createWorkflowRuntime(
 				[suspendedMarker]: true,
 				resumeAt: suspension.resumeAt,
 			});
+			// Ends the invocation with an error, or quietly if it was replaced.
+			// `resumeAt` is a time, as null asks the dispatcher to go on at once.
+			const stop = (error: unknown) => {
+				if (error instanceof WorkflowReplacedError) {
+					return { [suspendedMarker]: true, resumeAt: Date.now() };
+				}
+				throw error;
+			};
 			let output: unknown;
 			try {
 				output = await workflowFn(context);
@@ -625,7 +661,7 @@ export function createWorkflowRuntime(
 				}
 			} catch (error) {
 				if (state.acknowledgementError) {
-					throw state.acknowledgementError;
+					return stop(state.acknowledgementError);
 				}
 				if (state.suspension) {
 					return suspended(state.suspension);
@@ -643,15 +679,23 @@ export function createWorkflowRuntime(
 				}
 				const acknowledgementFailure = currentFailure(state);
 				if (acknowledgementFailure) {
-					throw acknowledgementFailure;
+					return stop(acknowledgementFailure);
 				}
-				await acknowledge("fail", {
-					executionId,
-					error: formatError(error),
-				});
+				try {
+					await acknowledge("fail", {
+						executionId,
+						error: formatError(error),
+					});
+				} catch (refusal) {
+					return stop(refusal);
+				}
 				throw error;
 			}
-			await acknowledge("complete", { executionId, output });
+			try {
+				await acknowledge("complete", { executionId, output });
+			} catch (error) {
+				return stop(error);
+			}
 			return output;
 		},
 
