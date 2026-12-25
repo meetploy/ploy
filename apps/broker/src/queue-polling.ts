@@ -18,6 +18,7 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { jobConcurrencySql, usageHeldSql } from "./admission.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
+import { InFlightWork, type StopPolling } from "./in-flight.js";
 import { recordQueueOutcome } from "./operation-outcomes.js";
 import { measureBrokerPoll } from "./poll-metrics.js";
 
@@ -34,6 +35,8 @@ const QUEUE_POLL_BATCH_SIZE = Math.max(
 );
 
 let isShuttingDown = false;
+let dropsUnsentClaims = false;
+const deliveries = new InFlightWork();
 
 interface ClaimedQueueMessage {
 	id: string;
@@ -326,21 +329,26 @@ export async function pollQueueMessages(): Promise<void> {
 		recoveryError = error;
 	}
 
-	const pendingMessages = await claimPendingQueueMessages();
+	const pendingMessages = isShuttingDown
+		? []
+		: await claimPendingQueueMessages();
 
 	for (const message of pendingMessages) {
-		// Don't start new messages during shutdown
-		if (isShuttingDown) {
+		// A shutdown that waits for deliveries also sends what was claimed as it
+		// began: no other broker can claim it before it counts as abandoned.
+		if (dropsUnsentClaims) {
 			break;
 		}
 
-		// Process each message (don't await to allow parallel processing)
-		processQueueMessage(message).catch((error) => {
-			logger.error("Unexpected error processing queue message", {
-				messageId: message.id,
-				error: error instanceof Error ? error.message : String(error),
-			});
-		});
+		// Not awaited, to allow parallel processing.
+		deliveries.track(
+			processQueueMessage(message).catch((error) => {
+				logger.error("Unexpected error processing queue message", {
+					messageId: message.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}),
+		);
 	}
 
 	if (recoveryError !== null) {
@@ -351,7 +359,7 @@ export async function pollQueueMessages(): Promise<void> {
 	}
 }
 
-export function startQueuePolling(): () => Promise<void> {
+export function startQueuePolling(): StopPolling {
 	const loop = startPollingLoop({
 		name: "queue-messages",
 		intervalMs: QUEUE_POLL_INTERVAL,
@@ -364,9 +372,13 @@ export function startQueuePolling(): () => Promise<void> {
 	});
 
 	// Return cleanup function for graceful shutdown
-	return async () => {
+	return async ({ waitForWork = false } = {}) => {
 		isShuttingDown = true;
+		dropsUnsentClaims = !waitForWork;
 		await loop.stop();
+		if (waitForWork) {
+			await deliveries.settled();
+		}
 	};
 }
 /**

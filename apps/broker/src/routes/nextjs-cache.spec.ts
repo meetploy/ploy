@@ -1447,6 +1447,30 @@ describe("lazy connection", () => {
 		}
 	});
 
+	it("revalidates tags after the first connect that another call started", async () => {
+		const limits = testLimits();
+		const lazy = createNextjsCacheRedis(limits);
+		try {
+			const { call } = createApp({
+				limits,
+				store: createNextjsCacheStore(lazy, limits),
+				connect: connectOnFirstUse(lazy, () => sleep(100)),
+			});
+			const first = call(scopeA, "get", { key: "/a" });
+			await sleep(10);
+			expect(
+				(
+					await call(scopeA, "tags/revalidate", {
+						tags: [{ tag: "during-connect" }],
+					})
+				).json,
+			).toMatchObject({ success: true });
+			await first;
+		} finally {
+			lazy.disconnect();
+		}
+	});
+
 	it("answers at once while the first connect is pending, and opens the breaker when it outlives the timeout", async () => {
 		const fake = await startFakeRedis("silent");
 		const limits = testLimits({ operationTimeoutMs: 300 });
