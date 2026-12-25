@@ -867,7 +867,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			{
 				question: "Is Ploy Auth an alternative to a hosted auth service?",
 				answer:
-					"Yes, when your app runs on Ploy. It covers sign-up, sign-in, sessions, passkeys, social providers, and React components, and it is included on every plan, with the data in your own database rather than a third party's.",
+					"Yes, when your app runs on Ploy. It covers sign-up, sign-in, sessions, passkeys, social providers, and React components, and it is included on every plan, with the data in a database attached to your project that you can query yourself.",
 			},
 		],
 		guides: [guide.start, guide.nextjs],
