@@ -1,8 +1,7 @@
 {
 	"$schema": "https://turbo.build/schema.json",
 	"remoteCache": {
-		"teamSlug": "ducktors",
-		"apiUrl": "https://trrc.ducktors.dev"
+		"signature": true
 	},
 	"dangerouslyDisablePackageManagerCheck": true,
 	"globalDependencies": [
@@ -26,6 +25,7 @@
 			"outputs": [
 				"dist/**",
 				".next/**",
+				"!.next/cache/**",
 				".vercel/**",
 				".output/**",
 				".vinxi/**",

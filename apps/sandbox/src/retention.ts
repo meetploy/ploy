@@ -17,7 +17,10 @@ import {
 	SandboxStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "@meetploy/sandbox-core";
+import {
+	isCreationAbandonable,
+	PRIVATE_EXECUTION_SANDBOX_PREFIX,
+} from "@meetploy/sandbox-core";
 
 import { BoatRuntime } from "./boat-runtime.js";
 import { manager, runtime } from "./manager.js";
@@ -245,6 +248,10 @@ export async function sweepAbandonedBuilds(): Promise<number> {
 				bindingName: "__ploy_build",
 				externalId: row.externalId,
 			};
+			if (isCreationAbandonable(row.creationAttempt)) {
+				destroyed += Number(await destroyRow(row, "unanswered-creation"));
+				continue;
+			}
 			// A finished build keeps its sandbox running for the next push on the
 			// branch (keepAlive off, idle sweeper on). With no build process left
 			// it is idle, not abandoned: the idle sweeper suspends it later.

@@ -1,7 +1,10 @@
 import { ResponseError } from "@boatdev/sdk";
 import { describe, expect, test, vi } from "vitest";
 
-import { SANDBOX_OUTPUT_LIMIT } from "@meetploy/sandbox-core";
+import {
+	SANDBOX_OUTPUT_LIMIT,
+	SandboxProviderError,
+} from "@meetploy/sandbox-core";
 
 import { BoatRuntime, isPrivateUrl } from "./boat-runtime.js";
 
@@ -694,6 +697,77 @@ describe("BoatRuntime resume size", () => {
 		await expect(resumeWith(resume)).resolves.toBe("bx_cached");
 		expect(resume).toHaveBeenCalledTimes(2);
 		expect(resume.mock.calls[1][0].resumeRequest.type).toBeUndefined();
+	});
+});
+
+describe("BoatRuntime start timeouts", () => {
+	const archived = {
+		sandbox: { state: "archived", snapshotAvailable: true },
+	};
+	const launch = (
+		overrides: Record<string, unknown>,
+		readyTimeoutMs?: number,
+	) => {
+		const { api } = fakeApi(overrides);
+		return new BoatRuntime({ api, readyTimeoutMs }).launch({
+			env: {},
+			previousHandle: "bx_cached",
+		} as never);
+	};
+
+	test("reports a resume Boat did not answer in time", async () => {
+		const unanswered = new Error("no response", {
+			cause: new DOMException("aborted due to timeout", "TimeoutError"),
+		});
+		await expect(
+			launch({
+				get: () => Promise.resolve(archived),
+				resume: () => Promise.reject(unanswered),
+			}),
+		).rejects.toMatchObject({
+			code: "start_timeout",
+			message: "boat resume failed: no answer within 120s",
+		});
+	});
+
+	test("reports a resumed machine that never becomes ready", async () => {
+		await expect(
+			launch(
+				{
+					get: vi
+						.fn()
+						.mockResolvedValueOnce(archived)
+						.mockResolvedValueOnce(archived)
+						.mockResolvedValue({
+							sandbox: { state: "provisioned", snapshotAvailable: true },
+						}),
+					resume: () => Promise.resolve({}),
+				},
+				-1,
+			),
+		).rejects.toMatchObject({
+			code: "start_timeout",
+			message:
+				"Timed out waiting for Boat sandbox bx_cached (state provisioned)",
+		});
+	});
+
+	test("does not report a rejected resume as a timeout", async () => {
+		const error = await launch({
+			get: () => Promise.resolve(archived),
+			resume: () =>
+				Promise.reject(
+					new ResponseError(
+						Response.json({ code: "unknown_error" }, { status: 500 }),
+					),
+				),
+		}).catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(SandboxProviderError);
+		expect(error).not.toHaveProperty("code");
+		expect(error).toHaveProperty(
+			"message",
+			"boat resume failed: HTTP 500 unknown_error",
+		);
 	});
 });
 

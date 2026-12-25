@@ -2,10 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import {
-	NATIVE_BOAT_POLICY_MAX_TTL_SECONDS,
-	NATIVE_SETUP_DIAGNOSTIC_V1 as diagnosticProducer,
-} from "@meetploy/shared";
+import { NATIVE_SETUP_DIAGNOSTIC_V1 as diagnosticProducer } from "@meetploy/shared";
 
 import { sandboxRecipeRoutes } from "./sandbox-recipes.js";
 
@@ -195,7 +192,7 @@ describe("recipe activation echoes the project's approved Boat TTL", () => {
 			},
 		);
 	}
-	test.each([1800, NATIVE_BOAT_POLICY_MAX_TTL_SECONDS])(
+	test.each([1800, 3600, 10800])(
 		"reactivation with a raised stored TTL of %i s succeeds and echoes it",
 		async (ttlSeconds) => {
 			mocks.fetch.mockResolvedValue(
@@ -217,11 +214,11 @@ describe("recipe activation echoes the project's approved Boat TTL", () => {
 			);
 		},
 	);
-	test("a stored TTL above the shared maximum is still rejected", async () => {
+	test("a stored TTL above 10800 s is still rejected", async () => {
 		mocks.fetch.mockResolvedValue(
 			Response.json({
 				operation: { ...operation, phase: "active" },
-				policy: policy(NATIVE_BOAT_POLICY_MAX_TTL_SECONDS + 1),
+				policy: policy(10801),
 			}),
 		);
 		expect((await activate()).status).toBe(503);

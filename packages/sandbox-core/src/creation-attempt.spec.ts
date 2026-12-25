@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+	isCreationAbandonable,
 	reserveSandboxCreation,
 	SANDBOX_CREATION_RETRY_MS,
 } from "./creation-attempt.js";
@@ -88,6 +89,19 @@ function attemptTests() {
 		);
 		expect(next.key).not.toBe(first.key);
 		expect(next.allocatedHandle).toBeNull();
+	});
+	test("can be abandoned only while unanswered and past its deadline", () => {
+		const named = { ...pending(), named: true as const };
+		const deadline = at + SANDBOX_CREATION_RETRY_MS;
+		const day = at + 24 * 60 * 60 * 1000;
+		expect(isCreationAbandonable(named, deadline - 1)).toBe(false);
+		expect(isCreationAbandonable(named, deadline)).toBe(true);
+		expect(isCreationAbandonable(pending(), day - 1)).toBe(false);
+		expect(isCreationAbandonable(pending(), day)).toBe(true);
+		expect(
+			isCreationAbandonable({ ...named, allocatedHandle: "bx_known" }, day),
+		).toBe(false);
+		expect(isCreationAbandonable(null, day)).toBe(false);
 	});
 	test.each([
 		"corrupt",

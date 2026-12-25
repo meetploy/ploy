@@ -178,6 +178,7 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 					orgId={orgId}
 					projectId={projectId}
 					organization
+					canManage={canManage}
 					sendingDomains={
 						access?.status === "approved" && (
 							<SendingDomainsSection
@@ -529,7 +530,18 @@ function RateStat({
 
 const BLOCKED_PAGE_SIZE = 10;
 
-function DeliverabilitySection({ orgId }: { orgId: string }) {
+/** Bounce rates (organization page only) and blocked addresses. */
+function DeliverabilitySection({
+	orgId,
+	projectId,
+	organization,
+	canManage,
+}: {
+	orgId: string;
+	projectId?: string;
+	organization: boolean;
+	canManage: boolean;
+}) {
 	const api = useApi();
 	const [blockedOffset, setBlockedOffset] = useState(0);
 	const { data, isLoading, isError, isPlaceholderData, refetch } = api.useQuery(
@@ -538,7 +550,7 @@ function DeliverabilitySection({ orgId }: { orgId: string }) {
 		{
 			params: {
 				path: { orgId },
-				query: { blockedOffset, blockedLimit: BLOCKED_PAGE_SIZE },
+				query: { projectId, blockedOffset, blockedLimit: BLOCKED_PAGE_SIZE },
 			},
 		},
 		{ placeholderData: keepPreviousData },
@@ -549,10 +561,10 @@ function DeliverabilitySection({ orgId }: { orgId: string }) {
 			<CardHeader className="flex-col items-start gap-1.5">
 				<CardTitle>Deliverability</CardTitle>
 				<CardDescription>
-					Sending pauses automatically when too many of your emails bounce or
-					are marked as spam, and owners and admins get a warning email before
-					that happens. Addresses that bounced permanently or reported spam are
-					blocked, and every later email to them is refused before it is sent.
+					{organization &&
+						"Sending pauses automatically when too many of your emails bounce or are marked as spam, and owners and admins get a warning email before that happens. "}
+					Addresses that bounced permanently or reported spam are blocked, and
+					every later email to them is refused before it is sent.
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-4">
@@ -565,13 +577,16 @@ function DeliverabilitySection({ orgId }: { orgId: string }) {
 					/>
 				) : (
 					<>
-						<ReputationDetails reputation={data.reputation} />
+						{organization && <ReputationDetails reputation={data.reputation} />}
 						<BlockedAddresses
+							orgId={orgId}
+							canManage={canManage}
 							blocked={data.blocked}
 							offset={blockedOffset}
 							loading={isPlaceholderData}
 							onOffsetChange={setBlockedOffset}
 						/>
+						{canManage && <LiftedBlocks orgId={orgId} projectId={projectId} />}
 					</>
 				)}
 			</CardContent>
@@ -626,17 +641,24 @@ function ReputationDetails({
 	);
 }
 
+type BlockedAddress = Deliverability["blocked"]["addresses"][number];
+
 function BlockedAddresses({
+	orgId,
+	canManage,
 	blocked,
 	offset,
 	loading,
 	onOffsetChange,
 }: {
+	orgId: string;
+	canManage: boolean;
 	blocked: Deliverability["blocked"];
 	offset: number;
 	loading: boolean;
 	onOffsetChange: (offset: number) => void;
 }) {
+	const [lifting, setLifting] = useState<BlockedAddress | null>(null);
 	return (
 		<div className="space-y-2">
 			<h3 className="text-sm font-medium">
@@ -649,24 +671,38 @@ function BlockedAddresses({
 				</p>
 			) : (
 				<>
+					<p className="text-sm text-muted-foreground">
+						{canManage
+							? "Lift a block once the mailbox exists or works again."
+							: "Only organization owners and admins can lift a block."}
+					</p>
 					<ul
 						className={`divide-y rounded-md border text-xs ${loading ? "opacity-60" : ""}`}
 					>
 						{blocked.addresses.map((address) => (
 							<li
 								key={`${address.email}:${address.reason}`}
-								className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2"
+								className="flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
 							>
-								<span className="min-w-0 flex-1 truncate font-mono">
-									{address.email}
-								</span>
-								<span
-									className="text-muted-foreground"
-									title={address.detail ?? undefined}
-								>
-									{BLOCK_REASONS[address.reason]} ·{" "}
-									{formatDateTime(address.createdAt)}
-								</span>
+								<div className="min-w-0 space-y-0.5">
+									<p className="break-all font-mono">{address.email}</p>
+									<p className="text-muted-foreground">
+										{BLOCK_REASONS[address.reason]} ·{" "}
+										{formatDateTime(address.createdAt)}
+									</p>
+									{address.detail && (
+										<p className="break-words text-muted-foreground">
+											{address.detail}
+										</p>
+									)}
+								</div>
+								{canManage && (
+									<BlockLiftAction
+										address={address}
+										disabled={loading}
+										onLift={() => setLifting(address)}
+									/>
+								)}
 							</li>
 						))}
 					</ul>
@@ -680,6 +716,196 @@ function BlockedAddresses({
 					/>
 				</>
 			)}
+			{lifting && (
+				<LiftBlockDialog
+					orgId={orgId}
+					email={lifting.email}
+					onClose={() => setLifting(null)}
+					onLifted={() => {
+						setLifting(null);
+						// The last address of a later page is gone: show the page before.
+						if (blocked.addresses.length === 1 && offset > 0) {
+							onOffsetChange(Math.max(0, offset - BLOCKED_PAGE_SIZE));
+						}
+					}}
+				/>
+			)}
+		</div>
+	);
+}
+
+function BlockLiftAction({
+	address,
+	disabled,
+	onLift,
+}: {
+	address: BlockedAddress;
+	disabled: boolean;
+	onLift: () => void;
+}) {
+	if (address.lift.status === "available") {
+		return (
+			<Button
+				variant="outline"
+				size="sm"
+				className="self-start sm:self-center"
+				aria-label={`Lift block of ${address.email}`}
+				disabled={disabled}
+				onClick={onLift}
+			>
+				Lift block
+			</Button>
+		);
+	}
+	return (
+		<p className="shrink-0 text-muted-foreground sm:max-w-56 sm:text-right">
+			{address.lift.availableAt
+				? `Bounced again. Possible from ${formatDateTime(address.lift.availableAt)}`
+				: "Only Ploy support can lift this block."}
+		</p>
+	);
+}
+
+function LiftBlockDialog({
+	orgId,
+	email,
+	onClose,
+	onLifted,
+}: {
+	orgId: string;
+	email: string;
+	onClose: () => void;
+	onLifted: () => void;
+}) {
+	const api = useApi();
+	const queryClient = useQueryClient();
+	const mutation = api.useMutation("post", "/orgs/{orgId}/email/blocked/lift", {
+		onSuccess: () => {
+			toast.success(`${email} can receive email again`);
+			onLifted();
+		},
+		onSettled: () => {
+			for (const path of [
+				"/orgs/{orgId}/email/deliverability",
+				"/orgs/{orgId}/email/blocked/lifts",
+			]) {
+				void queryClient.invalidateQueries({ queryKey: ["get", path] });
+			}
+		},
+	});
+	return (
+		<Dialog
+			open
+			onOpenChange={(open) => {
+				if (!open && !mutation.isPending) {
+					onClose();
+				}
+			}}
+		>
+			<DialogContent>
+				<DialogHeader>
+					<DialogTitle>Lift block</DialogTitle>
+					<DialogDescription className="break-words">
+						Allow email to <span className="break-all">{email}</span> again? Do
+						this only if the mailbox was created or repaired. Nothing is sent
+						now, and refused emails are not sent again.
+					</DialogDescription>
+				</DialogHeader>
+				<p className="text-sm text-muted-foreground">
+					If an email bounces again, the address is blocked for longer: 7 days
+					after the second bounce, 30 days after the third. After that only Ploy
+					support can lift the block.
+				</p>
+				<DialogFooter>
+					<Button
+						variant="outline"
+						disabled={mutation.isPending}
+						onClick={onClose}
+					>
+						Cancel
+					</Button>
+					<Button
+						disabled={mutation.isPending}
+						onClick={() => {
+							mutation.mutate({
+								params: { path: { orgId } },
+								body: { email },
+							});
+						}}
+					>
+						{mutation.isPending && (
+							<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+						)}
+						{mutation.isPending ? "Lifting…" : "Lift block"}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/** Who lifted which block, for owners and admins. */
+function LiftedBlocks({
+	orgId,
+	projectId,
+}: {
+	orgId: string;
+	projectId?: string;
+}) {
+	const api = useApi();
+	const [offset, setOffset] = useState(0);
+	const { data, isError, isPlaceholderData, refetch } = api.useQuery(
+		"get",
+		"/orgs/{orgId}/email/blocked/lifts",
+		{
+			params: {
+				path: { orgId },
+				query: { projectId, offset, limit: BLOCKED_PAGE_SIZE },
+			},
+		},
+		{ placeholderData: keepPreviousData },
+	);
+	if (isError) {
+		return (
+			<QueryError
+				title="Unable to load lifted blocks"
+				onRetry={() => void refetch()}
+			/>
+		);
+	}
+	if (!data || data.total === 0) {
+		return null;
+	}
+	return (
+		<div className="space-y-2">
+			<h3 className="text-sm font-medium">
+				Lifted blocks ({numberFormatter.format(data.total)})
+			</h3>
+			<ul
+				className={`divide-y rounded-md border text-xs ${isPlaceholderData ? "opacity-60" : ""}`}
+			>
+				{data.lifts.map((lift) => (
+					<li key={lift.id} className="space-y-0.5 px-3 py-2">
+						<p className="break-all font-mono">{lift.email}</p>
+						<p className="break-words text-muted-foreground">
+							Lifted {formatDateTime(lift.liftedAt)} by{" "}
+							{lift.admin
+								? "Ploy support"
+								: (lift.liftedBy ?? "a deleted user")}
+							{lift.viaToken && !lift.admin && " with an API token"} ·{" "}
+							{BLOCK_REASONS[lift.reason]} {formatDateTime(lift.blockedAt)}
+						</p>
+					</li>
+				))}
+			</ul>
+			<Pager
+				offset={offset}
+				count={data.lifts.length}
+				total={data.total}
+				pageSize={BLOCKED_PAGE_SIZE}
+				disabled={isPlaceholderData}
+				onOffsetChange={setOffset}
+			/>
 		</div>
 	);
 }
@@ -938,11 +1164,13 @@ function EmailTabs({
 	orgId,
 	projectId,
 	organization = false,
+	canManage,
 	sendingDomains,
 }: {
 	orgId: string;
 	projectId?: string;
 	organization?: boolean;
+	canManage: boolean;
 	sendingDomains?: ReactNode;
 }) {
 	const searchParams = useSearchParams();
@@ -998,8 +1226,8 @@ function EmailTabs({
 						{sendingDomains}
 						{!organization && (
 							<p className="text-sm text-muted-foreground">
-								Sending access, sending domains, bounce rates, and blocked
-								addresses are shared across your organization and managed in{" "}
+								Sending access, sending domains, and bounce rates are shared
+								across your organization and managed in{" "}
 								<Link
 									href={`/dashboard/${orgId}/email?tab=settings`}
 									className="font-medium text-foreground underline underline-offset-4"
@@ -1010,7 +1238,13 @@ function EmailTabs({
 							</p>
 						)}
 						<RoutesCard orgId={orgId} projectId={projectId} />
-						{organization && <DeliverabilitySection orgId={orgId} />}
+						<DeliverabilitySection
+							key={projectId ?? "all"}
+							orgId={orgId}
+							projectId={projectId}
+							organization={organization}
+							canManage={canManage}
+						/>
 					</>
 				)}
 			</TabsContent>
@@ -2231,6 +2465,8 @@ export function ProjectEmailClient({
 	projectId: string;
 }) {
 	const api = useApi();
+	const { selectedOrganization } = useDashboardContext();
+	const canManage = canManageOrganization(selectedOrganization?.userRole);
 	const project = api.useQuery("get", "/projects/{id}", {
 		params: { path: { id: projectId } },
 	});
@@ -2264,7 +2500,11 @@ export function ProjectEmailClient({
 			) : (
 				<>
 					<EmailOverview orgId={orgId} projectId={projectId} />
-					<EmailTabs orgId={orgId} projectId={projectId} />
+					<EmailTabs
+						orgId={orgId}
+						projectId={projectId}
+						canManage={canManage}
+					/>
 				</>
 			)}
 		</div>

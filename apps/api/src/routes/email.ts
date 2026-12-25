@@ -35,7 +35,9 @@ import {
 	getEmailReputation,
 	inboundRetryState,
 	isReceivingDomain,
+	liftOwnBlock,
 	listBlockedAddresses,
+	listSuppressionLifts,
 	normalizeDomain,
 	refreshEmailDomain,
 	removeEmailDomain,
@@ -47,7 +49,8 @@ import {
 import { EMAIL_INBOUND_MANUAL_RETRIES } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
-import type { EmailDomainRow } from "@meetploy/email";
+import type { EmailDomainRow, SuppressionLift } from "@meetploy/email";
+import type { Context } from "hono";
 
 export const email = new OpenAPIHono<ServerTypes>();
 email.use("/:orgId/email/*", requireOrgRoleForMutations());
@@ -206,6 +209,59 @@ function projectFilter(projectId: string | undefined) {
 	return projectId ? { projectId: { eq: projectId } } : {};
 }
 
+const blockLiftSchema = z
+	.object({
+		status: z.enum(["available", "waiting", "support"]),
+		availableAt: z.date().nullable(),
+	})
+	.openapi({
+		description:
+			"Whether an owner or admin of the organization can lift the block: available now, waiting until availableAt after repeated bounces, or only through Ploy support.",
+	});
+
+const suppressionLiftSchema = z.object({
+	id: z.string(),
+	email: z.string(),
+	projectId: z.string().nullable(),
+	projectName: z.string().nullable(),
+	reason: z.nativeEnum(EmailSuppressionReason),
+	detail: z.string().nullable(),
+	blockedAt: z.date(),
+	liftedAt: z.date(),
+	/** Null for Ploy's admins and for deleted users. */
+	liftedBy: z.string().nullable(),
+	/** Lifted by a Ploy admin. */
+	admin: z.boolean(),
+	/** Lifted with an API token instead of in the dashboard. */
+	viaToken: z.boolean(),
+});
+
+function serializeLift(
+	lift: SuppressionLift,
+): z.infer<typeof suppressionLiftSchema> {
+	return {
+		id: lift.id,
+		email: lift.email,
+		projectId: lift.projectId,
+		projectName: lift.projectName,
+		reason: lift.reason,
+		detail: lift.detail,
+		blockedAt: lift.blockedAt,
+		liftedAt: lift.createdAt,
+		liftedBy: lift.admin ? null : lift.userEmail,
+		admin: lift.admin,
+		viaToken: lift.viaToken,
+	};
+}
+
+/** Whether the request's session came as a bearer token, as the CLI sends it. */
+export function usesApiToken(c: Context<ServerTypes>): boolean {
+	const token = c.get("session")?.token;
+	return (
+		token !== undefined && c.req.header("authorization") === `Bearer ${token}`
+	);
+}
+
 const emailAccessSchema = z.object({
 	status: z.nativeEnum(EmailAccessStatus),
 	useCase: z.string(),
@@ -337,7 +393,7 @@ const deliverabilityRoute = createRoute({
 	path: "/{orgId}/email/deliverability",
 	request: {
 		params: z.object({ orgId: z.string() }),
-		query: z.object({
+		query: projectFilterQuerySchema.extend({
 			blockedOffset: z.coerce.number().int().min(0).default(0),
 			blockedLimit: z.coerce.number().int().min(1).max(100).default(10),
 		}),
@@ -367,6 +423,7 @@ const deliverabilityRoute = createRoute({
 									reason: z.nativeEnum(EmailSuppressionReason),
 									detail: z.string().nullable(),
 									createdAt: z.date(),
+									lift: blockLiftSchema,
 								}),
 							),
 						}),
@@ -374,7 +431,7 @@ const deliverabilityRoute = createRoute({
 				},
 			},
 			description:
-				"Bounce and spam-complaint rates sending is paused on, and the addresses Ploy no longer sends the organization's email to.",
+				"Bounce and spam-complaint rates sending is paused on, and the addresses Ploy no longer sends the organization's email to. With projectId, only the addresses that project's email got blocked; the rates always cover the organization.",
 		},
 	},
 });
@@ -382,7 +439,7 @@ const deliverabilityRoute = createRoute({
 email.openapi(deliverabilityRoute, async (c) => {
 	const user = requireUser(c.get("user"));
 	const { orgId } = c.req.valid("param");
-	const { blockedOffset, blockedLimit } = c.req.valid("query");
+	const { blockedOffset, blockedLimit, projectId } = c.req.valid("query");
 	await assertMember(user.id, orgId);
 
 	const [reputation, blocked] = await Promise.all([
@@ -390,9 +447,104 @@ email.openapi(deliverabilityRoute, async (c) => {
 		listBlockedAddresses(orgId, {
 			limit: blockedLimit,
 			offset: blockedOffset,
+			projectId,
 		}),
 	]);
-	return c.json({ reputation, blocked }, 200);
+	return c.json(
+		{
+			reputation,
+			blocked: {
+				total: blocked.total,
+				addresses: blocked.addresses.map((address) => ({
+					email: address.email,
+					reason: address.reason,
+					detail: address.detail,
+					createdAt: address.createdAt,
+					lift: address.lift,
+				})),
+			},
+		},
+		200,
+	);
+});
+
+const liftBlockRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/email/blocked/lift",
+	request: {
+		params: z.object({ orgId: z.string() }),
+		body: {
+			content: {
+				"application/json": {
+					// In the body, so that no access log contains the address.
+					schema: z.object({ email: z.string().trim().min(1).max(320) }),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({ lift: suppressionLiftSchema }),
+				},
+			},
+			description:
+				"Lifts the block of an address the organization's own email bounced on, for every sender. Organization owners and admins only. Refusals carry a code: not_blocked, lift_not_allowed (complaints, manual blocks and repeated bounces need Ploy support), lift_not_yet and lift_limit_reached (both with availableAt), or lift_failed (nothing was lifted; try again).",
+		},
+	},
+});
+
+email.openapi(liftBlockRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	await assertOrganizationManager(user.id, orgId);
+
+	const lift = await liftOwnBlock(orgId, c.req.valid("json").email, {
+		userId: user.id,
+		viaToken: usesApiToken(c),
+	});
+	return c.json({ lift: serializeLift(lift) }, 200);
+});
+
+const listLiftsRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/email/blocked/lifts",
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: projectFilterQuerySchema.extend({
+			offset: z.coerce.number().int().min(0).default(0),
+			limit: z.coerce.number().int().min(1).max(100).default(10),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						total: z.number(),
+						lifts: z.array(suppressionLiftSchema),
+					}),
+				},
+			},
+			description:
+				"Blocks lifted for the organization, newest first, optionally of one project. Organization owners and admins only.",
+		},
+	},
+});
+
+email.openapi(listLiftsRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	const { projectId, offset, limit } = c.req.valid("query");
+	await assertOrganizationManager(user.id, orgId);
+
+	const { total, lifts } = await listSuppressionLifts(orgId, {
+		projectId,
+		offset,
+		limit,
+	});
+	return c.json({ total, lifts: lifts.map(serializeLift) }, 200);
 });
 
 const statsRoute = createRoute({
