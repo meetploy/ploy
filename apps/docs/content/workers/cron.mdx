@@ -97,7 +97,7 @@ A run can take up to 60 minutes. After that, Ploy records it as failed and the s
 In a few cases two runs of the same trigger can still overlap, so make your handler safe for that:
 
 - A run that reaches the 60 minutes or loses its connection to Ploy is recorded as failed and is not started again. Its code may still be going when the next run starts.
-- After a platform restart, the next run can start while a run from before the restart is still going.
+- A run that a Ploy release cuts off is not started again either. It is recorded as failed about an hour after it started, and the next run can start before that, while its code is still going.
 - A run that you trigger by hand starts right away, even if another one is going.
 
 For work that takes longer than one run's CPU limit, trigger a [workflow](/workflows) from the cron handler and split the work into steps.
