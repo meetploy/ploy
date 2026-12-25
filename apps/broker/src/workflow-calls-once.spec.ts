@@ -5,12 +5,18 @@ import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
 	db,
 	eq,
+	inArray,
 	ProjectKind,
 	tables,
 	WorkflowExecutionStatus,
 } from "@meetploy/db";
+import { WORKFLOW_DISPATCH_HEADER } from "@meetploy/shared";
 
-import { processWorkflowExecution } from "./workflow-polling.js";
+import { workflowRoutes } from "./routes/workflow.js";
+import {
+	processWorkflowExecution,
+	recoverOrphanedRunningExecutions,
+} from "./workflow-polling.js";
 
 import type { AddressInfo } from "node:net";
 
@@ -29,6 +35,17 @@ async function listen(server: Server): Promise<string> {
 }
 
 async function clean() {
+	await db
+		.delete(tables.workflowStepExecution)
+		.where(
+			inArray(
+				tables.workflowStepExecution.workflowExecutionId,
+				db
+					.select({ id: tables.workflowExecution.id })
+					.from(tables.workflowExecution)
+					.where(eq(tables.workflowExecution.workflowId, ID)),
+			),
+		);
 	await db
 		.delete(tables.workflowExecution)
 		.where(eq(tables.workflowExecution.workflowId, ID));
@@ -83,8 +100,7 @@ function shortenCallLimit() {
 	});
 }
 
-/** Dispatches directly: a poll would also claim the rows of other spec files. */
-async function runWorkflow(timeoutS: number | null = null) {
+async function addExecution(timeoutS: number | null = null) {
 	await db
 		.insert(tables.workflow)
 		.values({ id: ID, name: ID, organizationId: ID, timeoutS });
@@ -97,10 +113,89 @@ async function runWorkflow(timeoutS: number | null = null) {
 			sourceProjectId: ID,
 		})
 		.returning();
-	await processWorkflowExecution(execution);
-	return await db.query.workflowExecution.findFirst({
-		where: { id: execution.id },
+	return execution;
+}
+
+const readExecution = async () =>
+	await db.query.workflowExecution.findFirst({ where: { workflowId: ID } });
+
+/** Dispatches directly: a poll would also claim the rows of other spec files. */
+async function runWorkflow(timeoutS: number | null = null) {
+	await processWorkflowExecution(await addExecution(timeoutS));
+	return await readExecution();
+}
+
+/** Dispatches as if it were `minutes` ago. */
+async function dispatchMinutesAgo(minutes: number) {
+	const execution = await readExecution();
+	vi.useFakeTimers({
+		toFake: ["Date"],
+		now: Date.now() - minutes * MINUTE_MS,
 	});
+	try {
+		await processWorkflowExecution(execution!);
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
+/** Recovers as a broker with BROKER_DRAIN_SECONDS that is up for an hour. */
+async function recover() {
+	await recoverOrphanedRunningExecutions(
+		{ otherBrokers: true },
+		Date.now() - 60 * MINUTE_MS,
+	);
+	return (await readExecution())?.status;
+}
+
+interface WorkflowCall {
+	completedSteps: Record<string, unknown>;
+}
+
+/**
+ * A handler that runs the steps "one" and "two" and reports them as the real
+ * one does. With `diesAfter`, it is gone for good once that step is saved.
+ */
+async function startPod(name: string, ran: string[], diesAfter?: string) {
+	const pod = createServer((request, response) => {
+		void (async () => {
+			let text = "";
+			for await (const chunk of request) {
+				text += String(chunk);
+			}
+			const { completedSteps } = JSON.parse(text) as WorkflowCall;
+			const executionId = String(request.headers["x-ploy-workflow-execute"]);
+			const report = async (path: string, body: object) => {
+				const answer = await workflowRoutes.request(path, {
+					method: "POST",
+					headers: {
+						[WORKFLOW_DISPATCH_HEADER]: String(
+							request.headers[WORKFLOW_DISPATCH_HEADER.toLowerCase()],
+						),
+					},
+					body: JSON.stringify({ executionId, ...body }),
+				});
+				expect(answer.status).toBe(200);
+			};
+			for (const [stepIndex, stepName] of ["one", "two"].entries()) {
+				if (stepName in completedSteps) {
+					continue;
+				}
+				await report("/step/start", { stepName, stepIndex });
+				ran.push(`${stepName} on ${name}`);
+				await report("/step/complete", { stepName, stepIndex, output: name });
+				if (stepName === diesAfter) {
+					pod.close();
+					pod.closeAllConnections();
+					return;
+				}
+			}
+			await report("/complete", { output: "done" });
+			response.end(JSON.stringify({ success: true }));
+		})();
+	});
+	const url = `http://127.0.0.1:${await listen(pod)}`;
+	return { url, close: () => pod.close() };
 }
 
 test.each([
@@ -117,9 +212,32 @@ test.each([
 		expect(callLimits).toEqual([limitMinutes * MINUTE_MS]);
 		expect(requests).toBe(1);
 		expect(execution?.status).toBe(WorkflowExecutionStatus.FAILED);
+		expect(await recover()).toBe(WorkflowExecutionStatus.FAILED);
 	},
 	30_000,
 );
+
+test("a workflow goes on with another pod when its pod dies between two steps", async () => {
+	const ran: string[] = [];
+	const first = await startPod("first", ran, "one");
+	const second = await startPod("second", ran);
+	await addExecution();
+
+	vi.stubEnv("HANDLER_URL", first.url);
+	await dispatchMinutesAgo(6);
+	expect(ran).toEqual(["one on first"]);
+
+	vi.stubEnv("HANDLER_URL", second.url);
+	expect(await recover()).toBe(WorkflowExecutionStatus.PENDING);
+	await dispatchMinutesAgo(0);
+
+	expect(ran).toEqual(["one on first", "two on second"]);
+	expect(await readExecution()).toMatchObject({
+		status: WorkflowExecutionStatus.COMPLETED,
+		output: "done",
+	});
+	second.close();
+});
 
 test("a call that is cut off is not repeated, and the workflow goes on", async () => {
 	answers = ["break", 200];

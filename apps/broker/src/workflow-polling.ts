@@ -83,6 +83,10 @@ const STARTED_STATUSES = [
 	WorkflowExecutionStatus.RUNNING,
 	WorkflowExecutionStatus.PENDING,
 ];
+const ACTIVE_STEP_STATUSES = [
+	WorkflowStepExecutionStatus.RUNNING,
+	WorkflowStepExecutionStatus.PENDING,
+];
 const FETCH_MAX_RETRIES = 4;
 const FETCH_INITIAL_BACKOFF_MS = 1000;
 const RETRIABLE_STATUS_CODES = new Set([502, 503, 504]);
@@ -91,16 +95,19 @@ const RETRIABLE_STATUS_CODES = new Set([502, 503, 504]);
 // dispatched them. That time identifies the invocation: once another broker has
 // dispatched the execution again, this process must not write its outcome.
 const inFlightExecutions = new Map<string, Date>();
-// The dispatches of this process that have ended without their end being saved,
-// for example because the database was unavailable. No other broker knows that
-// they ended.
-const unsavedEnds = new Map<string, Date>();
+// The dispatches of this process whose execution still runs although their call
+// has ended: it was cut off, or its end could not be saved, for example because
+// the database was unavailable. No other broker knows that they ended.
+const knownEnds = new Map<string, Date>();
 const dispatches = new InFlightWork();
 let isShuttingDown = false;
 
 /** True for an execution that has no step in one of `statuses`. */
-function hasNoStep(...statuses: WorkflowStepExecutionStatus[]): SQL {
-	return sql`NOT EXISTS (SELECT 1 FROM ${tables.workflowStepExecution} WHERE ${tables.workflowStepExecution.workflowExecutionId} = ${tables.workflowExecution.id} AND ${inArray(tables.workflowStepExecution.status, statuses)})`;
+function hasNoStep(
+	statuses: WorkflowStepExecutionStatus[],
+	execution = tables.workflowExecution,
+): SQL {
+	return sql`NOT EXISTS (SELECT 1 FROM ${tables.workflowStepExecution} WHERE ${tables.workflowStepExecution.workflowExecutionId} = ${execution.id} AND ${inArray(tables.workflowStepExecution.status, statuses)})`;
 }
 
 function isOwnInvocation(executionId: string, dispatchedAt: Date) {
@@ -219,6 +226,7 @@ async function runWorkflowInvocation(
 	let continueNow = false;
 	let acknowledgementPending = false;
 	let endSaved = true;
+	let cutOff = false;
 	// Whether the handler may go on running a call that got no answer of its own.
 	let mayStillRun = false;
 
@@ -288,7 +296,7 @@ async function runWorkflowInvocation(
 				await returnToPending(
 					execution.id,
 					dispatchedAt,
-					hasNoStep(WorkflowStepExecutionStatus.RUNNING),
+					hasNoStep([WorkflowStepExecutionStatus.RUNNING]),
 				);
 				return false;
 			}
@@ -316,8 +324,10 @@ async function runWorkflowInvocation(
 					if (signal.aborted) {
 						throw error;
 					}
+					cutOff = true;
 					// The handler may still run it and save its steps, so the execution
-					// keeps running. The timeouts or the recovery end it otherwise.
+					// keeps running. If the handler is gone, the recovery dispatches it
+					// again; that refuses the steps of a handler that is not.
 					logger.warn("Workflow handler call was cut off", {
 						executionId: execution.id,
 						error: formatErrorForStorage(error),
@@ -439,8 +449,8 @@ async function runWorkflowInvocation(
 		);
 	} finally {
 		inFlightExecutions.delete(execution.id);
-		if (!endSaved && !mayStillRun) {
-			unsavedEnds.set(execution.id, dispatchedAt);
+		if (cutOff || (!endSaved && !mayStillRun)) {
+			knownEnds.set(execution.id, dispatchedAt);
 		}
 	}
 
@@ -561,9 +571,9 @@ export async function recoverOrphanedRunningExecutions(
 		now - WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S * 1000,
 	);
 	const stallThreshold = new Date(now - WORKFLOW_STALL_TIMEOUT_S * 1000);
-	for (const [executionId, dispatchedAt] of unsavedEnds) {
+	for (const [executionId, dispatchedAt] of knownEnds) {
 		if (dispatchedAt < stallThreshold) {
-			unsavedEnds.delete(executionId);
+			knownEnds.delete(executionId);
 		}
 	}
 
@@ -572,6 +582,7 @@ export async function recoverOrphanedRunningExecutions(
 			id: { notIn: [...inFlightExecutions.keys()] },
 			status: WorkflowExecutionStatus.RUNNING,
 			dispatchedAt: { lt: orphanedThreshold },
+			RAW: (execution) => hasNoStep(ACTIVE_STEP_STATUSES, execution),
 			AND: [
 				{
 					OR: [
@@ -585,7 +596,7 @@ export async function recoverOrphanedRunningExecutions(
 								OR: [
 									{ dispatchedAt: { lt: new Date(takenOverAt) } },
 									{ RAW: isPastCallLimit },
-									...[...unsavedEnds].map(([id, dispatchedAt]) => ({
+									...[...knownEnds].map(([id, dispatchedAt]) => ({
 										id,
 										dispatchedAt: { eq: dispatchedAt },
 									})),
@@ -613,10 +624,7 @@ export async function recoverOrphanedRunningExecutions(
 					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 					// Another broker may have recovered and dispatched it since it was read.
 					lt(tables.workflowExecution.dispatchedAt, orphanedThreshold),
-					hasNoStep(
-						WorkflowStepExecutionStatus.RUNNING,
-						WorkflowStepExecutionStatus.PENDING,
-					),
+					hasNoStep(ACTIVE_STEP_STATUSES),
 				),
 			)
 			.returning({ id: tables.workflowExecution.id });

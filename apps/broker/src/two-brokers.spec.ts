@@ -666,7 +666,38 @@ describe("recovery beside another broker", () => {
 		expect(row?.status).toBe(WorkflowExecutionStatus.RUNNING);
 	});
 
-	describe("of a dispatch whose end this broker could not save", () => {
+	test("is not held up by older executions with a running step", async () => {
+		const busy = ids("busy", 10);
+		await scope.addWorkflows(busy);
+		await db.insert(tables.workflowStepExecution).values(
+			busy.map((workflowExecutionId) => ({
+				workflowExecutionId,
+				stepName: "one",
+				stepIndex: 0,
+				status: WorkflowStepExecutionStatus.RUNNING,
+				idempotencyKey: `${workflowExecutionId}:one`,
+			})),
+		);
+		await db
+			.update(tables.workflowExecution)
+			.set({
+				status: WorkflowExecutionStatus.RUNNING,
+				dispatchedAt: sql`now() - case when ${tables.workflowExecution.id} = ${ID} then interval '6 minutes' else interval '7 minutes' end`,
+			})
+			.where(eq(tables.workflowExecution.workflowId, scope.workflowId));
+
+		await recoverOrphanedRunningExecutions();
+
+		const pending = await db.query.workflowExecution.findMany({
+			where: {
+				workflowId: scope.workflowId,
+				status: WorkflowExecutionStatus.PENDING,
+			},
+		});
+		expect(pending.map(({ id }) => id)).toEqual([ID]);
+	});
+
+	describe("of a dispatch that this broker knows to have ended", () => {
 		let services: Services;
 
 		const read = async () =>
@@ -749,8 +780,11 @@ describe("recovery beside another broker", () => {
 			expect(await recover()).toBe(WorkflowExecutionStatus.PENDING);
 		});
 
-		test("leaves it alone while a step is running", async () => {
-			await dispatch(6, SUSPENDED);
+		test.each([
+			["a suspension", SUSPENDED],
+			["a cut-off call", CUT_OFF],
+		])("leaves it alone while a step is running: %s", async (_name, answer) => {
+			await dispatch(6, answer);
 			await db.insert(tables.workflowStepExecution).values({
 				workflowExecutionId: ID,
 				stepName: "one",
@@ -779,8 +813,30 @@ describe("recovery beside another broker", () => {
 			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
 		});
 
-		test("waits when the call was cut off, and does not repeat it", async () => {
-			await dispatch(6, CUT_OFF);
+		test.each([
+			[4, WorkflowExecutionStatus.RUNNING],
+			[6, WorkflowExecutionStatus.PENDING],
+		])(
+			"does not repeat a call that was cut off, after %i minutes it is %s",
+			async (minutes, status) => {
+				await dispatch(minutes, CUT_OFF);
+
+				expect(services.calls).toHaveLength(1);
+				expect(await recover()).toBe(status);
+			},
+		);
+
+		test("recovers it when the call was cut off after a gateway error", async () => {
+			await dispatch(6, 503, CUT_OFF);
+
+			expect(services.calls).toHaveLength(2);
+			expect(await recover()).toBe(WorkflowExecutionStatus.PENDING);
+		});
+
+		test("waits when the call reached its limit", async () => {
+			const timeout = AbortSignal.timeout.bind(AbortSignal);
+			vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout(300));
+			await dispatch(6, new Promise(() => undefined));
 
 			expect(services.calls).toHaveLength(1);
 			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
