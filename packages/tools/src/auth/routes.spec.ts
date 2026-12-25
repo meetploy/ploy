@@ -260,10 +260,13 @@ describe("password sign-in overtaken by a password reset or change", () => {
 	const HASH_UPGRADE =
 		/UPDATE ploy_users SET password_hash = \?, updated_at = \?/;
 
-	async function account(legacyHash = false) {
+	async function account({ legacyHash = false, verified = true } = {}) {
 		const context = withInbox();
 		const { app, store, inbox } = context;
 		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		if (verified) {
+			store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+		}
 		if (legacyHash) {
 			const salt = "00112233445566778899aabbccddeeff";
 			store.db
@@ -305,17 +308,21 @@ describe("password sign-in overtaken by a password reset or change", () => {
 		["browser", undefined],
 		["native", "token"],
 	] as const) {
-		it(`gives a ${name} sign-in no session when a reset lands before the insert`, async () => {
-			const { store, signin, reset, liveSessions } = await account();
-			const wrong = await answer(await signin("wrong-password", transport));
-			const interrupted = interruptBefore(store, SESSION_INSERT, reset);
-			const late = await answer(await signin(OLD, transport));
-			expect(interrupted.fired).toBe(true);
-			expect(late).toEqual(wrong);
-			expect(late.status).toBe(401);
-			expect(liveSessions()).toEqual([]);
-			expect((await signin(NEW, transport)).status).toBe(200);
-		});
+		for (const verified of [true, false]) {
+			it(`gives a ${name} sign-in no session when a reset lands before the insert (${verified ? "verified" : "unverified"} email)`, async () => {
+				const { store, signin, reset, liveSessions } = await account({
+					verified,
+				});
+				const wrong = await answer(await signin("wrong-password", transport));
+				const interrupted = interruptBefore(store, SESSION_INSERT, reset);
+				const late = await answer(await signin(OLD, transport));
+				expect(interrupted.fired).toBe(true);
+				expect(liveSessions()).toEqual([]);
+				expect(late).toEqual(wrong);
+				expect(late.status).toBe(401);
+				expect((await signin(NEW, transport)).status).toBe(200);
+			});
+		}
 
 		it(`gives a ${name} sign-in no session when a change lands before the insert`, async () => {
 			const { app, store, cookie, signin, liveSessions } = await account();
@@ -332,20 +339,22 @@ describe("password sign-in overtaken by a password reset or change", () => {
 		});
 
 		it(`keeps the reset password when a ${name} sign-in upgrades an old hash`, async () => {
-			const { store, signin, reset, liveSessions } = await account(true);
+			const { store, signin, reset, liveSessions } = await account({
+				legacyHash: true,
+			});
 			const wrong = await answer(await signin("wrong-password", transport));
 			const interrupted = interruptBefore(store, HASH_UPGRADE, reset);
 			const late = await answer(await signin(OLD, transport));
 			expect(interrupted.fired).toBe(true);
-			expect(late).toEqual(wrong);
 			expect(liveSessions()).toEqual([]);
+			expect(late).toEqual(wrong);
 			expect((await signin(OLD, transport)).status).toBe(401);
 			expect((await signin(NEW, transport)).status).toBe(200);
 		});
 	}
 
 	it("signs both in when two sign-ins upgrade the same old hash", async () => {
-		const { store, signin, liveSessions } = await account(true);
+		const { store, signin, liveSessions } = await account({ legacyHash: true });
 		const before = liveSessions().length;
 		let first: Response | undefined;
 		interruptBefore(store, HASH_UPGRADE, async () => {
@@ -354,6 +363,28 @@ describe("password sign-in overtaken by a password reset or change", () => {
 		expect((await signin(OLD)).status).toBe(200);
 		expect(first?.status).toBe(200);
 		expect(liveSessions()).toHaveLength(before + 2);
+	});
+
+	it("does not sign in from the verification link with a password replaced while it opens", async () => {
+		const { app, store, inbox } = withInbox({ requireEmailVerification: true });
+		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		const pending = signup.headers.getSetCookie()[0].split(";")[0];
+		const link = linkIn(inbox.at(-1));
+		store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+		const query = store.query;
+		let reads = 0;
+		store.query = async <T>(sql: string, params?: unknown[]) => {
+			if (/FROM ploy_users WHERE id = \?/.test(sql) && ++reads === 2) {
+				store.db.prepare("UPDATE ploy_users SET password_hash = 'other'").run();
+			}
+			return await query<T>(sql, params);
+		};
+		const res = await app.request(routeOf(link), {
+			headers: { Cookie: pending },
+		});
+		expect(reads).toBeGreaterThanOrEqual(2);
+		expect(res.status).toBe(302);
+		expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
 	});
 
 	it("does not continue a pending verification with a replaced password", async () => {
