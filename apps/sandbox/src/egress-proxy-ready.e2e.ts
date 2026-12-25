@@ -9,7 +9,7 @@ import {
 	beforeAll,
 	describe,
 	expect,
-	test,
+	test as vitestTest,
 	vi,
 } from "vitest";
 
@@ -85,6 +85,26 @@ function docker(...args: string[]): string {
 	return execFileSync("docker", args, { encoding: "utf8" }).trim();
 }
 
+const running: Promise<unknown>[] = [];
+
+/** The clean-up waits for this call, also when the test has failed before. */
+function track<T>(call: Promise<T>): Promise<T> {
+	running.push(Promise.allSettled([call]));
+	return call;
+}
+
+/** Tracks the whole test, because Vitest does not stop one that times out. */
+function test(name: string, body: () => Promise<void>) {
+	vitestTest(name, () => track(body()));
+}
+
+/** Id of the proxy container in any state, or "" if there is none. */
+function proxyId(): string {
+	return docker(
+		...["ps", "-aq", "--no-trunc", "--filter", `name=^/${proxyName}$`],
+	);
+}
+
 /** One request from a sandbox that is already running, through the proxy. */
 async function requestFromSandbox(proxyUrl: string) {
 	const { exitCode, stdout, stderr } = await execInContainer(
@@ -130,10 +150,16 @@ describe.runIf(await dockerAvailable())("egress proxy readiness", () => {
 		});
 	}, 180000);
 
+	// `docker rm -f` finds nothing, and reports no error, while the container is
+	// still being created. So first every call has to end.
 	afterEach(async () => {
+		while (running.length > 0) {
+			await Promise.all(running.splice(0));
+		}
 		script.path = late;
-		await removeContainer(proxyName);
-	});
+		docker("rm", "-f", "-v", proxyName);
+		expect(proxyId()).toBe("");
+	}, 90000);
 
 	afterAll(async () => {
 		await removeContainer(sandboxName);
@@ -169,30 +195,23 @@ describe.runIf(await dockerAvailable())("egress proxy readiness", () => {
 	});
 
 	test("two sandboxes that start at the same moment share one ready proxy", async () => {
-		const answers = await Promise.all(
-			[1, 2].map(async () => {
-				const { proxyUrl } = await ensureSandboxNetwork(scope);
-				return await requestFromSandbox(proxyUrl);
-			}),
-		);
+		const launch = async () => {
+			const { proxyUrl } = await ensureSandboxNetwork(scope);
+			return await requestFromSandbox(proxyUrl);
+		};
+		const answers = await Promise.all([track(launch()), track(launch())]);
 		expect(answers).toEqual([ANSWERED, ANSWERED]);
 	});
 
 	test("a proxy that is ready already is kept and costs no wait", async () => {
-		await ensureSandboxNetwork(scope);
-		await vi.waitFor(
-			async () => {
-				const { proxyUrl } = await ensureSandboxNetwork(scope);
-				expect(await requestFromSandbox(proxyUrl)).toEqual(ANSWERED);
-			},
-			{ timeout: 15000 },
-		);
-		const before = docker("inspect", "-f", "{{.Id}}", proxyName);
+		const { proxyUrl } = await ensureSandboxNetwork(scope);
+		expect(await requestFromSandbox(proxyUrl)).toEqual(ANSWERED);
+		const before = proxyId();
 
 		const startedAt = Date.now();
 		await ensureSandboxNetwork(scope);
 		expect(Date.now() - startedAt).toBeLessThan(LISTEN_DELAY_MS);
-		expect(docker("inspect", "-f", "{{.Id}}", proxyName)).toBe(before);
+		expect(proxyId()).toBe(before);
 	});
 
 	test("a proxy that never listens is reported and removed", async () => {
