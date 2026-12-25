@@ -43,7 +43,7 @@ async function showTypingIndicator(
 function buildAgentContext(
 	config: AgentConfig,
 	env: PloyEnv,
-	ctx: ExecutionContext,
+	ctx: Partial<ExecutionContext> | undefined,
 ): AgentContext {
 	const state = createStateManager(env.PLOY_AGENT_STATE);
 	const commands = createCommands(config, state, env);
@@ -67,7 +67,8 @@ function buildAgentContext(
 		if (result.status === "started") {
 			// The message is accepted. If this call failed or waited now, a webhook
 			// sender would deliver the message again and get a second answer.
-			ctx.waitUntil(showTypingIndicator(messenger, chatId));
+			const shown = showTypingIndicator(messenger, chatId);
+			ctx?.waitUntil?.(shown);
 		}
 	};
 

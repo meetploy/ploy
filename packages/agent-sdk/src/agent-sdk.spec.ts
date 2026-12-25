@@ -1975,6 +1975,8 @@ interface TestPlatformOptions {
 	) => Promise<Partial<ChatMessage> | undefined> | undefined;
 	latency?: () => Promise<void>;
 	sendTypingIndicator?: Messenger["sendTypingIndicator"];
+	/** What the caller passes instead of an execution context. */
+	context?: { value: unknown };
 }
 
 const nextTurn = () =>
@@ -1999,12 +2001,16 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 	const executions: TestExecution[] = [];
 	const running = new Set<Promise<void>>();
 	const background: Array<Promise<unknown>> = [];
-	const executionContext: ExecutionContext = {
-		waitUntil: (promise) => {
-			background.push(promise);
-		},
-		passThroughOnException: () => undefined,
-	};
+	const executionContext = (
+		options.context
+			? options.context.value
+			: {
+					waitUntil: (promise: Promise<unknown>) => {
+						background.push(promise);
+					},
+					passThroughOnException: () => undefined,
+				}
+	) as ExecutionContext;
 	const beforeStep = new Map<string, () => Promise<unknown>>();
 	const crashAfterStep = new Set<string>();
 	const hooks: {
@@ -2843,6 +2849,23 @@ test("a run whose lock ran out leaves the next run and its chat alone", async ()
 });
 
 describe("the typing indicator", () => {
+	/** A webhook sender delivers again after an error or without an answer. */
+	async function deliverAsWebhook(platform: TestPlatform): Promise<boolean> {
+		const deliver = async () =>
+			await Promise.race([
+				platform.send("first").then(
+					() => true,
+					() => false,
+				),
+				waitTurns(200).then(() => false),
+			]);
+		const isAccepted = await deliver();
+		if (!isAccepted) {
+			await deliver();
+		}
+		return isAccepted;
+	}
+
 	test.each([
 		{
 			indicator: "fails",
@@ -2862,24 +2885,50 @@ describe("the typing indicator", () => {
 		"does not fail or hold up an accepted message when it $indicator",
 		async ({ sendTypingIndicator }) => {
 			const platform = createTestPlatform({ sendTypingIndicator });
-			const deliver = async () =>
-				await Promise.race([
-					platform.send("first").then(
-						() => true,
-						() => false,
-					),
-					waitTurns(200).then(() => false),
-				]);
-			// A webhook sender delivers again after an error or without an answer.
-			const isAccepted = await deliver();
-			if (!isAccepted) {
-				await deliver();
-			}
+			const isAccepted = await deliverAsWebhook(platform);
 			await platform.settle();
 			expect(platform.answered()).toEqual(["Answer to first"]);
 			expect(isAccepted).toBe(true);
 			expect(await platform.history()).toEqual(conversation("first"));
 			await expectIdle(platform);
+		},
+	);
+
+	test.each([
+		{ context: "no context", value: undefined, fails: false },
+		{ context: "no context", value: undefined, fails: true },
+		{ context: "an empty context", value: {}, fails: false },
+		{ context: "an empty context", value: {}, fails: true },
+	])(
+		"does not need a context: $context, indicator fails: $fails",
+		async ({ value, fails }) => {
+			const unhandled: unknown[] = [];
+			const onUnhandled = (reason: unknown) => {
+				unhandled.push(reason);
+			};
+			process.on("unhandledRejection", onUnhandled);
+			try {
+				const shown: string[] = [];
+				const platform = createTestPlatform({
+					context: { value },
+					sendTypingIndicator: async (chatId) => {
+						shown.push(chatId);
+						await nextTurn();
+						if (fails) {
+							throw new Error("no connection");
+						}
+					},
+				});
+				const isAccepted = await deliverAsWebhook(platform);
+				await platform.settle();
+				expect(platform.answered()).toEqual(["Answer to first"]);
+				expect(isAccepted).toBe(true);
+				expect(shown).toEqual(["chat-1"]);
+				expect(unhandled).toEqual([]);
+				await expectIdle(platform);
+			} finally {
+				process.off("unhandledRejection", onUnhandled);
+			}
 		},
 	);
 
