@@ -2861,6 +2861,59 @@ export const sandboxRecipeOperation = snakeCase.table(
 		index("sandbox_recipe_operation_project_idx").on(table.projectId),
 	],
 );
+
+/**
+ * What a recipe operation of a deleted project may still own at the sandbox
+ * provider. Written in the transaction that deletes the operation. It has no
+ * foreign keys on purpose: it must outlive the project and its organization.
+ */
+export const sandboxRecipeLeftover = snakeCase.table(
+	"sandbox_recipe_leftover",
+	{
+		operationId: cText().primaryKey(),
+		organizationId: cText().notNull(),
+		projectId: cText().notNull(),
+		/** Provider billing organization the resources were created under. */
+		providerOrg: text(),
+		templateName: text(),
+		templateSnapshotId: text(),
+		templateStatus: text().$type<"kept" | "none" | "unverified">().notNull(),
+		builderSandboxId: text(),
+		builderStatus: text().$type<"none" | "unverified">().notNull(),
+		operationCreatedAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		check(
+			"sandbox_recipe_leftover_status_check",
+			sql`${table.templateStatus} IN ('kept', 'none', 'unverified') AND ${table.builderStatus} IN ('none', 'unverified')`,
+		),
+	],
+);
+
+/**
+ * Progress of removing a deleted project, shared by every builder. It goes
+ * away with the project row.
+ */
+export const projectCleanup = snakeCase.table(
+	"project_cleanup",
+	{
+		projectId: cText()
+			.primaryKey()
+			.references(() => project.id, { onDelete: "cascade" }),
+		createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+		claimToken: text(),
+		waitingSince: timestamp({ withTimezone: true }),
+		storageDeletedAt: timestamp({ withTimezone: true }),
+		lastReason: text(),
+	},
+	(table) => [
+		index("project_cleanup_next_attempt_idx").on(table.nextAttemptAt),
+	],
+);
+
 export const privateProfileConnection = snakeCase.table(
 	"private_profile_connection",
 	{

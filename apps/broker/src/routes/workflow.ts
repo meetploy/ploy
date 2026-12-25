@@ -1,6 +1,6 @@
 import { Decimal } from "decimal.js";
 import { and, eq, ne, inArray } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 
 import { recordWorkflowOutcome } from "@/operation-outcomes.js";
 
@@ -11,7 +11,7 @@ import {
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { extractTraceId } from "@meetploy/shared";
+import { extractTraceId, WORKFLOW_DISPATCH_HEADER } from "@meetploy/shared";
 
 // Workflow pricing constants
 const WORKFLOW_EXECUTION_RATE = new Decimal("0.00001"); // $10 / 1M executions
@@ -186,7 +186,58 @@ async function logWorkflowUsage(
 	}
 }
 
+/**
+ * A completed step is final: an earlier invocation of the same execution that
+ * is still running must neither undo it nor replace its output.
+ */
+function unfinishedStep(idempotencyKey: string) {
+	return and(
+		eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
+		ne(
+			tables.workflowStepExecution.status,
+			WorkflowStepExecutionStatus.COMPLETED,
+		),
+	);
+}
+
+/**
+ * Refuses the calls of an invocation that another dispatch has replaced, so that
+ * it cannot change what the current one records. An invocation whose execution
+ * waits for its next dispatch may still record an outcome, but starts no step.
+ * Handlers that predate the header send none and are not checked.
+ */
+const refuseReplacedDispatch: MiddlewareHandler = async (c, next) => {
+	const dispatch = Number(c.req.header(WORKFLOW_DISPATCH_HEADER));
+	if (dispatch) {
+		const { executionId } = await c.req.json<{ executionId: string }>();
+		const execution = await db.query.workflowExecution.findFirst({
+			where: { id: executionId },
+			columns: { dispatchedAt: true },
+		});
+		const current = execution?.dispatchedAt?.getTime();
+		if (
+			execution &&
+			current !== dispatch &&
+			(current !== undefined || c.req.path.endsWith("/step/start"))
+		) {
+			logger.warn("Refused a call of a replaced workflow dispatch", {
+				executionId,
+				path: c.req.path,
+			});
+			return c.json(
+				{ success: false, error: "Replaced by a later dispatch" },
+				409,
+			);
+		}
+	}
+	return await next();
+};
+
 export const workflowRoutes = new Hono();
+
+workflowRoutes.use("/step/*", refuseReplacedDispatch);
+workflowRoutes.use("/complete", refuseReplacedDispatch);
+workflowRoutes.use("/fail", refuseReplacedDispatch);
 
 // Trigger a new workflow execution
 workflowRoutes.post("/trigger", async (c) => {
@@ -341,15 +392,7 @@ workflowRoutes.post("/step/start", async (c) => {
 					// Bump timestamp so timeout enforcement treats resumed steps as freshly started
 					createdAt: new Date(),
 				})
-				.where(
-					and(
-						eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
-						ne(
-							tables.workflowStepExecution.status,
-							WorkflowStepExecutionStatus.COMPLETED,
-						),
-					),
-				);
+				.where(unfinishedStep(idempotencyKey));
 
 			return c.json({
 				success: true,
@@ -443,7 +486,7 @@ workflowRoutes.post("/step/retry", async (c) => {
 				attempt: req.attempt,
 				maxRetries: req.maxRetries,
 			})
-			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
+			.where(unfinishedStep(idempotencyKey));
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -488,7 +531,7 @@ workflowRoutes.post("/step/complete", async (c) => {
 				attempt: req.attempt,
 				maxRetries: req.maxRetries,
 			})
-			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
+			.where(unfinishedStep(idempotencyKey));
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -532,7 +575,7 @@ workflowRoutes.post("/step/fail", async (c) => {
 				attempt: req.attempt,
 				maxRetries: req.maxRetries,
 			})
-			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
+			.where(unfinishedStep(idempotencyKey));
 
 		return c.json({ success: true });
 	} catch (error) {

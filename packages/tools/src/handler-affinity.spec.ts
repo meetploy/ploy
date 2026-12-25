@@ -254,6 +254,22 @@ describe("handlerInternalFetch", () => {
 		]);
 	});
 
+	it("tells the caller about each candidate it leaves behind", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockRejectedValueOnce(connectionError("ECONNREFUSED"))
+			.mockRejectedValueOnce(connectionError("ECONNRESET"))
+			.mockResolvedValue(new Response("ok"));
+		vi.stubGlobal("fetch", fetchMock);
+		const onNextCandidate = vi.fn();
+
+		await handlerInternalFetch("myapp", "/_ploy/x", init, onNextCandidate);
+		expect(onNextCandidate).toHaveBeenCalledTimes(2);
+
+		await handlerInternalFetch("myapp", "/_ploy/x", init, onNextCandidate);
+		expect(onNextCandidate).toHaveBeenCalledTimes(2);
+	});
+
 	it("throws the last error once every candidate failed", async () => {
 		const fetchMock = vi
 			.fn()

@@ -212,12 +212,14 @@ function wasNeverSent(error: unknown): boolean {
  * on to the next candidate. Any later failure is thrown: the request may have
  * been sent, and a second one could start the same work again. An HTTP
  * response of any status is returned as-is. The caller's own abort signal is
- * honoured and never retried.
+ * honoured and never retried. `onNextCandidate` is called before each move, as
+ * the candidate left behind may have received the request.
  */
 export async function handlerInternalFetch(
 	host: string,
 	path: string,
 	init: RequestInit = {},
+	onNextCandidate?: () => void,
 ): Promise<Response> {
 	const urls = await resolveHandlerInternalUrls(host);
 	let lastError: unknown;
@@ -253,6 +255,7 @@ export async function handlerInternalFetch(
 				next: urls[index + 1],
 				error: error instanceof Error ? error.message : String(error),
 			});
+			onNextCandidate?.();
 		}
 	}
 
