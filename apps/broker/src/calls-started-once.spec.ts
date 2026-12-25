@@ -176,6 +176,7 @@ async function fireTimer() {
 			deploymentHost: HOST,
 			sourceProjectId: ID,
 			scheduledTime: new Date(Date.now() + 60 * MINUTE_MS),
+			claimedAt: new Date(),
 		})
 		.returning();
 	await processTimerEntry({ ...entry, timer });
@@ -252,7 +253,7 @@ test("a timer that never answers is retried after its own limit", async () => {
 
 	const entry = await fireTimer();
 
-	expect(setLimits).toEqual([5 * MINUTE_MS]);
+	expect(setLimits).toEqual([30 * MINUTE_MS]);
 	expect(requests).toBe(1);
 	expect(entry?.status).toBe(TimerEntryStatus.PENDING);
 	expect(entry?.scheduledTime.getTime()).toBeLessThan(Date.now() + MINUTE_MS);

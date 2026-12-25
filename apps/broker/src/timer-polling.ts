@@ -6,20 +6,22 @@ import { logger } from "@meetploy/logger";
 import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql } from "./active-scope.js";
+import { withRenewedClaim } from "./claim-renewal.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 import { measureBrokerPoll } from "./poll-metrics.js";
 
 const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
 
 /**
- * How long a claimed timer entry stays invisible to other polls. Long enough to
- * cover a slow handler call, short enough that a broker that died mid-fire does
- * not strand the entry for long.
+ * How long a claimed timer entry stays invisible to other polls. The broker
+ * renews its claim while the handler runs, so this is how long an entry whose
+ * broker died mid-fire waits. It holds when one renewal fails.
  */
 const TIMER_CLAIM_LEASE_SECONDS = 60;
+const TIMER_CLAIM_RENEWAL_MS = 20 * 1000;
 
-/** Outlasts the claim, so a timer that runs past the claim can fire again. */
-const TIMER_FIRE_LIMIT_MS = 5 * 60 * 1000;
+/** How long a handler may take before the fire counts as failed. */
+const TIMER_FIRE_LIMIT_MS = 30 * 60 * 1000;
 
 let isShuttingDown = false;
 
@@ -47,43 +49,62 @@ export async function processTimerEntry(
 		return;
 	}
 
-	try {
-		const response = await handlerInternalFetch(
-			entry.deploymentHost,
-			"/_ploy/timer/fire",
-			{
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"X-Ploy-Timer-Fire": "true",
-					"X-Ploy-Timer-Id": entry.id,
-					"X-Ploy-Timer-Name": entry.timer?.name ?? "",
-					"X-Ploy-Host": entry.deploymentHost,
-					...buildTrustedDeploymentHeaders(entry),
-				},
-				body: JSON.stringify({
-					scheduledTime: entry.scheduledTime.getTime(),
-					payload: entry.payload,
-					intervalMs: entry.intervalMs ?? undefined,
-				}),
-				signal: AbortSignal.timeout(TIMER_FIRE_LIMIT_MS),
-			},
-		);
-
-		if (!response.ok) {
-			const errorText = await response.text();
-			throw new Error(`Handler returned ${response.status}: ${errorText}`);
-		}
-
-		const result = await response.json();
-		if (!result.success) {
-			throw new Error(result.error || "Timer processing failed");
-		}
-
-		const entryWhere = and(
+	const { deploymentHost, claimedAt } = entry;
+	if (!claimedAt) {
+		// Set again since the claim, so it fires at its new time.
+		return;
+	}
+	let currentClaim = claimedAt;
+	// Another broker, or a handler that sets its timer again, changes the claim.
+	const isStillOurs = () =>
+		and(
 			eq(tables.timerEntry.id, entry.id),
 			eq(tables.timerEntry.timerId, entry.timerId),
+			eq(tables.timerEntry.claimedAt, currentClaim),
 		);
+	const renewClaim = async () => {
+		const [renewed] = await db
+			.update(tables.timerEntry)
+			.set({ claimedAt: sql`date_trunc('milliseconds', now())` })
+			.where(isStillOurs())
+			.returning({ claimedAt: tables.timerEntry.claimedAt });
+		currentClaim = renewed?.claimedAt ?? currentClaim;
+	};
+
+	try {
+		await withRenewedClaim(TIMER_CLAIM_RENEWAL_MS, renewClaim, async () => {
+			const response = await handlerInternalFetch(
+				deploymentHost,
+				"/_ploy/timer/fire",
+				{
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"X-Ploy-Timer-Fire": "true",
+						"X-Ploy-Timer-Id": entry.id,
+						"X-Ploy-Timer-Name": entry.timer?.name ?? "",
+						"X-Ploy-Host": deploymentHost,
+						...buildTrustedDeploymentHeaders(entry),
+					},
+					body: JSON.stringify({
+						scheduledTime: entry.scheduledTime.getTime(),
+						payload: entry.payload,
+						intervalMs: entry.intervalMs ?? undefined,
+					}),
+					signal: AbortSignal.timeout(TIMER_FIRE_LIMIT_MS),
+				},
+			);
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error(`Handler returned ${response.status}: ${errorText}`);
+			}
+
+			const result = await response.json();
+			if (!result.success) {
+				throw new Error(result.error || "Timer processing failed");
+			}
+		});
 
 		if (entry.intervalMs) {
 			// Recurring timer: reschedule at next interval
@@ -92,8 +113,9 @@ export async function processTimerEntry(
 			);
 			await db
 				.update(tables.timerEntry)
-				.set({ scheduledTime: nextTime })
-				.where(entryWhere);
+				// The first claim again, so renewals do not delay the next fire.
+				.set({ scheduledTime: nextTime, claimedAt })
+				.where(isStillOurs());
 
 			logger.info("Recurring timer fired and rescheduled", {
 				timerEntryId: entry.id,
@@ -105,7 +127,7 @@ export async function processTimerEntry(
 			await db
 				.update(tables.timerEntry)
 				.set({ status: TimerEntryStatus.FIRED })
-				.where(entryWhere);
+				.where(isStillOurs());
 
 			logger.info("Timer fired", {
 				timerEntryId: entry.id,
@@ -124,13 +146,9 @@ export async function processTimerEntry(
 			.update(tables.timerEntry)
 			.set({
 				scheduledTime: new Date(Date.now() + 5000),
+				claimedAt,
 			})
-			.where(
-				and(
-					eq(tables.timerEntry.id, entry.id),
-					eq(tables.timerEntry.timerId, entry.timerId),
-				),
-			);
+			.where(isStillOurs());
 	}
 }
 
@@ -271,7 +289,8 @@ export async function claimDueTimerEntries(
 				and not due_entries.active
 		), claimed as (
 			update timer_entry
-			set claimed_at = now()
+			-- To the millisecond, so that the broker can compare it.
+			set claimed_at = date_trunc('milliseconds', now())
 			from due_entries
 			where timer_entry.id = due_entries.id
 				and timer_entry.timer_id = due_entries.timer_id

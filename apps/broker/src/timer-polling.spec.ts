@@ -19,9 +19,13 @@ import {
 	type SQL,
 } from "@meetploy/db";
 
+import { mockLongWork, wait } from "./long-work.test-helpers.js";
 import * as timerPolling from "./timer-polling.js";
 
 const deliveries = vi.hoisted(() => [] as { host: string; id: string }[]);
+const longWork = vi.hoisted(() => ({
+	response: undefined as Promise<Response> | undefined,
+}));
 vi.mock("@meetploy/tools", async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	handlerInternalFetch: (
@@ -30,7 +34,9 @@ vi.mock("@meetploy/tools", async (importOriginal) => ({
 		init: { headers: Record<string, string> },
 	) => {
 		deliveries.push({ host, id: init.headers["X-Ploy-Timer-Id"] });
-		return Promise.resolve(Response.json({ success: true }));
+		return (
+			longWork.response ?? Promise.resolve(Response.json({ success: true }))
+		);
 	},
 }));
 
@@ -340,6 +346,112 @@ describe("timer entry claim", () => {
 
 			expect(batches.map((batch) => batch.length)).toEqual([50, 50]);
 			expect(new Set(batches.flat()).size).toBe(100);
+		});
+	});
+
+	describe("while the timer's handler takes long", () => {
+		const ID = "long-work";
+
+		afterEach(() => {
+			vi.useRealTimers();
+			longWork.response = undefined;
+		});
+
+		const read = async () =>
+			(await db.query.timerEntry.findFirst({
+				where: { id: ID, timerId: TIMER_ID },
+			}))!;
+
+		async function ageClaim(seconds: number) {
+			await db.execute(sql`
+				update timer_entry
+				set claimed_at = claimed_at - make_interval(secs => ${seconds})
+				where id = ${ID} and timer_id = ${TIMER_ID}
+			`);
+		}
+
+		const isTakenOver = async () => (await claimDueTimerEntries()).includes(ID);
+
+		/** Fires a due entry that was claimed `secondsAgo`. */
+		async function fire(secondsAgo: number, intervalMs: number | null = null) {
+			const work = mockLongWork(20_000);
+			longWork.response = work.response;
+			await seedEntry(ID);
+			await db
+				.update(tables.timerEntry)
+				.set({ intervalMs })
+				.where(eq(tables.timerEntry.id, ID));
+			await claimDueTimerEntries();
+			await ageClaim(secondsAgo);
+			const firing = timerPolling.processTimerEntry({
+				...(await read()),
+				timer: null,
+			});
+			await vi.waitFor(() => expect(deliveries).toHaveLength(1));
+			return { ...work, firing };
+		}
+
+		test("does not fire it again after 60 seconds", async () => {
+			const { answer, firing, passRenewal } = await fire(59);
+			await passRenewal();
+			await wait(1_200);
+
+			expect(await isTakenOver()).toBe(false);
+
+			answer({ success: true });
+			await firing;
+			expect((await read()).status).toBe(TimerEntryStatus.FIRED);
+		});
+
+		test("takes it over 60 seconds after the last renewal if its broker died", async () => {
+			const { passRenewal, stopBroker } = await fire(59);
+			await passRenewal();
+			stopBroker();
+
+			await ageClaim(58);
+			expect(await isTakenOver()).toBe(false);
+			await ageClaim(3);
+			expect(await isTakenOver()).toBe(true);
+		});
+
+		test.each([true, false])(
+			"does not write its result after another broker took over (success: %s)",
+			async (success) => {
+				const { answer, firing, passRenewal } = await fire(61, 60_000);
+				expect(await isTakenOver()).toBe(true);
+				const takenOver = await read();
+
+				await passRenewal();
+				answer({ success });
+				await firing;
+
+				expect(await read()).toEqual(takenOver);
+			},
+		);
+
+		test("keeps the new time that its handler has set", async () => {
+			const { answer, firing } = await fire(0);
+			await db
+				.delete(tables.timerEntry)
+				.where(eq(tables.timerEntry.timerId, TIMER_ID));
+			await seedEntry(ID, { secondsFromNow: 3600 });
+			const set = await read();
+
+			answer({ success: true });
+			await firing;
+
+			expect(await read()).toEqual(set);
+		});
+
+		test("does not hold back the next fire by its renewals", async () => {
+			const { answer, firing, passRenewal } = await fire(59, 1_000);
+			await passRenewal();
+			answer({ success: true });
+			await firing;
+			await wait(1_200);
+
+			expect(vi.getTimerCount()).toBe(0);
+			expect(await isTakenOver()).toBe(true);
 		});
 	});
 
