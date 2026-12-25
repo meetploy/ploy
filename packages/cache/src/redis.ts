@@ -52,6 +52,24 @@ streamsRedisClient.on("error", (err) => {
 	);
 });
 
+/**
+ * Counts requests for billing. By default the client sends a command again if
+ * the connection broke before the answer came. Redis may have counted it by
+ * then, so the customer would pay twice. This one sends every command at most
+ * once; an unanswered one may be lost, in the customer's favour.
+ */
+export const requestCounterRedisClient = new Redis({
+	...streamsRedisClient.options,
+	autoResendUnfulfilledCommands: false,
+	// Only the internal API counts requests.
+	lazyConnect: true,
+	// The client never settles a command it does not send again.
+	commandTimeout: 5000,
+});
+requestCounterRedisClient.on("error", (error) => {
+	logger.error("Request counter Redis connection failed", error);
+});
+
 export const aiUsageRedisClient = new Redis({
 	...streamsRedisClient.options,
 	enableOfflineQueue: false,
@@ -1881,6 +1899,7 @@ export async function consumeFromQueue(
 
 export function closeRedisClient(): void {
 	aiUsageRedisClient.disconnect();
+	requestCounterRedisClient.disconnect();
 	try {
 		redisClient.disconnect();
 		streamsRedisClient.disconnect();

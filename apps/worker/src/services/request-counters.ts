@@ -6,9 +6,10 @@ import {
 } from "@meetploy/cache";
 import { notInArray, sql, tables, withStatementTimeout } from "@meetploy/db";
 
-const STATEMENT_TIMEOUT_MS = 10_000;
+// Short, so that a drain that is held up ends before the process has to.
+const STATEMENT_TIMEOUT_MS = 3_000;
 /** Lets others go on if Redis does not answer while the lock is held. */
-const IDLE_TIMEOUT_MS = 10_000;
+const IDLE_TIMEOUT_MS = 3_000;
 /** Rows per insert, well below Postgres' limit of 65535 parameters. */
 const INSERT_CHUNK = 1000;
 
@@ -68,15 +69,20 @@ export async function forgetDiscardedBatches(): Promise<void> {
  * Moves the counted requests from Redis to the batches that are billed. It can
  * stop at any point and run any number of times at once: a batch stays in
  * Redis until it is stored, and its id stays in Postgres until it is gone from
- * Redis.
+ * Redis. Batches left when `signal` is aborted are stored by the next drain.
  */
-export async function drainRequestCounters(): Promise<number> {
+export async function drainRequestCounters(
+	signal?: AbortSignal,
+): Promise<number> {
 	const batchIds = await closeRequestCounters();
 	for (const batchId of batchIds) {
+		if (signal?.aborted) {
+			return batchIds.length;
+		}
 		await storeRequestCounterBatch(batchId);
 		await discardRequestCounterBatch(batchId);
 	}
-	if (batchIds.length > 0) {
+	if (batchIds.length > 0 && !signal?.aborted) {
 		await forgetDiscardedBatches();
 	}
 	return batchIds.length;

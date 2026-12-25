@@ -262,6 +262,9 @@ export async function stopWorker(): Promise<void> {
 	isShuttingDown = true;
 	stopController.abort();
 
+	// While the jobs finish, so that it takes no time of its own.
+	const requestCountersStopped = stopRequestCounterProcessor();
+
 	const pollInterval = 100;
 	// Below the pod's 15s terminationGracePeriodSeconds, leaving time to flush
 	// the log processors and close connections.
@@ -286,7 +289,7 @@ export async function stopWorker(): Promise<void> {
 		if (!EDGE_TLS_MODE) {
 			await stopLiveLogQueueProcessor();
 			await stopRequestLogQueueProcessor();
-			await stopRequestCounterProcessor();
+			await requestCountersStopped;
 			await stopDbUsageLogQueueProcessor();
 			await stopDiagnostics();
 			await stopAIUsageQueueProcessor();

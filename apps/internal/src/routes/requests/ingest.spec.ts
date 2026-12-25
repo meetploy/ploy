@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const publishRequestLogEntry = vi.fn();
-const resolveDeploymentId = vi.fn();
+const resolveHostRequestLogs = vi.fn();
 const recordAnalyticsRequestLink = vi.fn();
 const findDeployment = vi.fn();
 
@@ -18,7 +18,7 @@ vi.mock("@meetploy/db", async (importOriginal) => {
 });
 
 vi.mock("@/services/deployment-resolver.js", () => ({
-	resolveDeploymentId,
+	resolveHostRequestLogs,
 }));
 
 vi.mock("@meetploy/cache", async (importOriginal) => {
@@ -50,7 +50,12 @@ async function ingest(body: Record<string, unknown>): Promise<unknown> {
 describe("request log ingestion", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		resolveDeploymentId.mockResolvedValue("deployment_123");
+		resolveHostRequestLogs.mockResolvedValue({
+			projectId: "project_1",
+			organizationId: "organization_1",
+			deploymentId: "deployment_123",
+			keepsRequestLogs: true,
+		});
 		publishRequestLogEntry.mockResolvedValue(undefined);
 		findDeployment.mockResolvedValue({ projectId: "project_1" });
 		recordAnalyticsRequestLink.mockResolvedValue(true);

@@ -1,4 +1,8 @@
-import { REQUEST_ID_HEADER, type WorkerJobCpuLimitsMs } from "@meetploy/shared";
+import {
+	REQUEST_ID_HEADER,
+	type RequestLogsSetting,
+	type WorkerJobCpuLimitsMs,
+} from "@meetploy/shared";
 
 export interface DatabaseBinding {
 	bindingName: string;
@@ -111,6 +115,10 @@ export interface ResolvedDeployment {
 	usageLimited?: boolean;
 	// The host requires a Ploy sign-in before it serves anything.
 	accessProtection?: { signInUrl: string };
+	// Absent from internal APIs that predate the setting.
+	requestLogs?: RequestLogsSetting;
+	// The setting may have changed since the internal API read it.
+	requestLogsOutdated?: true;
 	// Opt-in browser web analytics for the project.
 	webAnalytics?: { siteToken: string; autoInject: boolean };
 }

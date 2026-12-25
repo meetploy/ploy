@@ -385,6 +385,13 @@ export enum DeploymentProtection {
 	ALL = "all",
 }
 
+export enum RequestLogs {
+	/** Every request is stored with its details. */
+	FULL = "full",
+	/** Requests are only counted per hour; nothing about a caller is stored. */
+	OFF = "off",
+}
+
 export enum DeploymentAccessTokenKind {
 	/** Single-use code handed to the deployment host after sign-in. */
 	CODE = "code",
@@ -682,6 +689,10 @@ export const projectKindEnum = pgEnum(
 export const deploymentProtectionEnum = pgEnum(
 	"deployment_protection",
 	enumToPgEnum(DeploymentProtection),
+);
+export const requestLogsEnum = pgEnum(
+	"request_logs",
+	enumToPgEnum(RequestLogs),
 );
 export const deploymentAccessTokenKindEnum = pgEnum(
 	"deployment_access_token_kind",
@@ -1056,6 +1067,7 @@ export const project = snakeCase.table(
 		deploymentProtection: deploymentProtectionEnum()
 			.notNull()
 			.default(DeploymentProtection.NONE),
+		requestLogs: requestLogsEnum().notNull().default(RequestLogs.FULL),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -1064,6 +1076,29 @@ export const project = snakeCase.table(
 		index("project_latest_deployment_id_idx").on(table.latestDeploymentId),
 		// The builder scans for soft-deleted projects once a second.
 		index("project_status_idx").on(table.status),
+	],
+);
+
+/** Every change of a project's request logs setting. Rows are never updated. */
+export const projectRequestLogsChange = snakeCase.table(
+	"project_request_logs_change",
+	{
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Null once the account that made the change is deleted.
+		userId: cText().references(() => user.id, { onDelete: "set null" }),
+		oldValue: requestLogsEnum().notNull(),
+		newValue: requestLogsEnum().notNull(),
+	},
+	(table) => [
+		index("project_request_logs_change_project_id_created_at_idx").on(
+			table.projectId,
+			table.createdAt,
+		),
+		index("project_request_logs_change_user_id_idx").on(table.userId),
 	],
 );
 
