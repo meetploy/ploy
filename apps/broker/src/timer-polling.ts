@@ -18,12 +18,15 @@ const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
  */
 const TIMER_CLAIM_LEASE_SECONDS = 60;
 
+/** Outlasts the claim, so a timer that runs past the claim can fire again. */
+const TIMER_FIRE_LIMIT_MS = 5 * 60 * 1000;
+
 let isShuttingDown = false;
 
 /** Where the last batch ended, so that the next one starts after it. */
 let lastOwner = "";
 
-async function processTimerEntry(
+export async function processTimerEntry(
 	entry: typeof tables.timerEntry.$inferSelect & {
 		timer: typeof tables.timer.$inferSelect | null;
 	},
@@ -63,6 +66,7 @@ async function processTimerEntry(
 					payload: entry.payload,
 					intervalMs: entry.intervalMs ?? undefined,
 				}),
+				signal: AbortSignal.timeout(TIMER_FIRE_LIMIT_MS),
 			},
 		);
 

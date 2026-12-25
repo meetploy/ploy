@@ -9,6 +9,7 @@ import {
 } from "@meetploy/db";
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import { CRON_RUN_LIMIT_MS } from "@meetploy/shared";
 
 import { handlerInternalFetch } from "./handler-affinity.js";
 import { recordProjectFailure } from "./project-failure-log.js";
@@ -160,6 +161,7 @@ export async function triggerCronBinding(
 					"X-Ploy-Host": deploymentHost,
 					"X-Trace-Id": execution.id,
 				},
+				signal: AbortSignal.timeout(CRON_RUN_LIMIT_MS),
 			},
 		);
 

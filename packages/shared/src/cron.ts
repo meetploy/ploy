@@ -4,6 +4,13 @@
 // hosted cron services (Cloudflare, AWS EventBridge) and avoids
 // non-determinism between developer machines and production servers.
 
+/**
+ * How long a cron run may take before it is recorded as failed. Until then it
+ * holds back the next tick of its own trigger and takes one of the runs its
+ * project may have at once, so on a plan with one it holds back all of them.
+ */
+export const CRON_RUN_LIMIT_MS = 60 * 60 * 1000;
+
 export interface CronField {
 	values: Set<number>;
 }

@@ -55,6 +55,9 @@ interface ClaimedQueueMessage {
 // broker died mid-delivery stops holding a slot after this.
 const QUEUE_IN_FLIGHT_GRACE_SECONDS = 15 * 60;
 
+/** Ends a delivery before the message would count as abandoned. */
+const QUEUE_DELIVERY_LIMIT_MS = (QUEUE_IN_FLIGHT_GRACE_SECONDS - 60) * 1000;
+
 /**
  * Claims the next batch of visible messages. Messages of a deleted project or
  * organization are dead-lettered in the same statement instead of being
@@ -264,6 +267,7 @@ export async function processQueueMessage(
 					attempt: message.attempt,
 					timestamp: createdAt.toISOString(),
 				}),
+				signal: AbortSignal.timeout(QUEUE_DELIVERY_LIMIT_MS),
 			},
 		);
 
