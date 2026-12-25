@@ -1,15 +1,20 @@
-import { clearActiveRunLock, createActiveRunLock } from "@/run-lock.js";
+import { createId } from "@/id.js";
+import {
+	abandonRun,
+	beginRun,
+	releaseRun,
+	startNextRun,
+	updateActiveRun,
+} from "@/runs.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool } from "@/tools.js";
 import {
 	buildConversationSummaryBlock,
 	buildMemoryBlock,
-	createDefaultWorkspace,
 	loadWorkspace,
-	saveWorkspace,
-	updateWorkspace,
 } from "@/workspace.js";
 
+import type { StartedRun } from "@/runs.js";
 import type { InternalToolContext } from "@/tools.js";
 import type {
 	AgentConfig,
@@ -20,7 +25,6 @@ import type {
 	Messenger,
 	PloyEnv,
 	RunPartial,
-	StateManager,
 	StreamingConfig,
 	ToolCall,
 	Workspace,
@@ -209,40 +213,31 @@ function buildRuntimeSystemPrompt(
 	return basePrompt + memoryBlock + summaryBlock;
 }
 
-async function maybeCompressConversation(params: {
-	config: AgentConfig;
+interface CompressedConversation {
+	conversationSummary: string;
+	messages: ChatMessage[];
+}
+
+/**
+ * Summarize older history once the prompt is over its budget. Returns null when
+ * nothing has to change.
+ */
+async function compressConversation(params: {
+	compression: Required<ContextCompressionConfig>;
 	env: PloyEnv;
 	userId: string;
 	model: string;
 	basePrompt: string;
 	workspace: Workspace;
-	state: StateManager;
-}): Promise<Workspace> {
-	const { config, env, userId, model, basePrompt, workspace, state } = params;
-	const compression = getContextCompressionConfig(config.contextCompression);
-	if (!compression) {
-		if (workspace.messages.length > 50) {
-			// eslint-disable-next-line no-console
-			console.debug(
-				TAG,
-				"trimming conversation history from " +
-					String(workspace.messages.length) +
-					" to 50 messages",
-				{ userId },
-			);
-			workspace.messages = workspace.messages.slice(-50);
-			await saveWorkspace(state, workspace);
-		}
-		return workspace;
-	}
-
+}): Promise<CompressedConversation | null> {
+	const { compression, env, userId, model, basePrompt, workspace } = params;
 	const systemPrompt = buildRuntimeSystemPrompt(basePrompt, workspace);
 	const estimatedTokens = estimatePromptTokens({
 		systemPrompt,
 		messages: workspace.messages,
 	});
 	if (estimatedTokens <= compression.maxTokens) {
-		return workspace;
+		return null;
 	}
 
 	if (workspace.messages.length <= compression.preserveRecentMessages) {
@@ -257,7 +252,7 @@ async function maybeCompressConversation(params: {
 				messageCount: workspace.messages.length,
 			},
 		);
-		return workspace;
+		return null;
 	}
 
 	const splitIndex = Math.max(
@@ -302,10 +297,7 @@ async function maybeCompressConversation(params: {
 		throw new Error("Context compression failed: summarizer returned no text");
 	}
 
-	workspace.conversationSummary = summary;
-	workspace.messages = recentMessages;
-	await saveWorkspace(state, workspace);
-	return workspace;
+	return { conversationSummary: summary, messages: recentMessages };
 }
 
 function buildAiInputs(params: {
@@ -674,6 +666,24 @@ export async function callAiWithStreaming(params: {
 	return (await response.json()) as AiResponse;
 }
 
+/** The execution id of each run, for cleaning up after it failed. */
+const executionIds = new WeakMap<object, string>();
+
+/** Release a failed run and start the next queued message. Safe to repeat. */
+export async function cleanUpFailedRun(
+	ctx: WorkflowContext<PloyEnv, AgentRunInput>,
+): Promise<void> {
+	await abandonRun(ctx.env, ctx.input, executionIds.get(ctx));
+}
+
+/**
+ * The runtime stops a workflow after each step by throwing through it, and
+ * replays it later. That is not a failure.
+ */
+function isSuspension(error: unknown): boolean {
+	return error instanceof Error && error.name === "WorkflowSuspension";
+}
+
 /**
  * The ploy_agent_run workflow handler.
  * This is the durable tick loop that processes a user message.
@@ -682,13 +692,6 @@ export function createAgentWorkflow(config: AgentConfig) {
 	return async function agentRun(
 		ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 	): Promise<void> {
-		const state = createStateManager(ctx.env.PLOY_AGENT_STATE);
-		const clearRunLock = async (): Promise<void> => {
-			await updateWorkspace(state, ctx.input.userId, {
-				$set: clearActiveRunLock(),
-			});
-		};
-
 		// eslint-disable-next-line no-console
 		console.debug(TAG, "workflow agentRun started", {
 			userId: ctx.input.userId,
@@ -700,6 +703,9 @@ export function createAgentWorkflow(config: AgentConfig) {
 		try {
 			await runAgentWorkflow(config, ctx);
 		} catch (err) {
+			if (isSuspension(err)) {
+				throw err;
+			}
 			const error = err instanceof Error ? err : new Error(String(err));
 			// eslint-disable-next-line no-console
 			console.error(TAG, "workflow failed with error", {
@@ -737,15 +743,15 @@ export function createAgentWorkflow(config: AgentConfig) {
 				}
 			}
 			try {
-				await clearRunLock();
-			} catch (clearErr) {
+				await cleanUpFailedRun(ctx);
+			} catch (cleanUpErr) {
 				// eslint-disable-next-line no-console
 				console.error(
 					TAG,
-					"failed to clear active run lock after workflow error",
-					clearErr instanceof Error
-						? { userId: ctx.input.userId, error: clearErr.message }
-						: { userId: ctx.input.userId, error: String(clearErr) },
+					"failed to release the run after a workflow error",
+					cleanUpErr instanceof Error
+						? { userId: ctx.input.userId, error: cleanUpErr.message }
+						: { userId: ctx.input.userId, error: String(cleanUpErr) },
 				);
 			}
 			throw error;
@@ -762,96 +768,89 @@ async function runAgentWorkflow(
 ): Promise<void> {
 	const { input, env, step } = ctx;
 	const { userId, chatId, platform, text } = input;
-
 	const state = createStateManager(env.PLOY_AGENT_STATE);
-	const maxSteps = config.maxSteps ?? 30;
-	const model = config.model ?? "auto";
-	const streamingConfig = getStreamingConfig(config.streaming);
 
-	// eslint-disable-next-line no-console
-	console.debug(TAG, "runAgentWorkflow starting", {
-		userId,
-		chatId,
-		model,
-		maxSteps,
-		streamingEnabled: streamingConfig.enabled,
-	});
+	// Tells a repeated step of this execution from a second execution.
+	const execution = await step.run("create_execution_id", createId);
+	executionIds.set(ctx, execution);
 
-	// Step 1: Load or create workspace, append user message
-	const workspace = await step.run(
+	const loaded = await step.run<StartedRun | Workspace | null>(
 		"load_workspace",
 		async () => {
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "step: load_workspace", { userId });
-			const ws =
-				(await loadWorkspace(state, userId)) ??
-				createDefaultWorkspace(userId, chatId, platform);
-			ws.chatId = chatId;
-			ws.platform = platform;
-
-			ws.messages.push({ role: "user", content: text });
-			// eslint-disable-next-line no-console
-			console.debug(TAG, "appended user message to workspace", {
-				userId,
-				messageCount: ws.messages.length,
-			});
-
-			if (ws.messages.length > 50) {
-				// eslint-disable-next-line no-console
-				console.debug(
-					TAG,
-					"trimming conversation history from " +
-						String(ws.messages.length) +
-						" to 50 messages",
-					{ userId },
-				);
-				ws.messages = ws.messages.slice(-50);
-			}
-
-			await saveWorkspace(state, ws);
-			return ws;
+			return await beginRun(env, input, execution);
 		},
 		{
 			input: { userId, chatId, platform, text },
 		},
 	);
+	// A run that loaded its workspace under an earlier version stored only that.
+	const run =
+		loaded && "messages" in loaded
+			? { runId: loaded.activeRunId ?? "run_", workspace: loaded }
+			: loaded;
 
-	const activeRunId = workspace.activeRunId ?? `run_${String(Date.now())}`;
-	const activeRunStartedAt = workspace.activeRunStartedAt ?? Date.now();
+	if (run) {
+		await answerMessage(config, ctx, run);
+	}
+
 	await step.run(
-		"refresh_run_lock_initial",
+		"check_queue",
 		async () => {
-			const lock = createActiveRunLock(
-				activeRunId,
-				Date.now(),
-				activeRunStartedAt,
-			);
-			await updateWorkspace(state, userId, {
-				$set: lock,
-			});
+			if (run) {
+				await releaseRun(state, userId, run.runId);
+			}
+			const next = await startNextRun(env, userId, run?.runId);
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "check_queue", { userId, next: next.status });
 		},
 		{
-			input: { activeRunId, activeRunStartedAt },
+			input: { runId: run?.runId ?? null },
 		},
 	);
+
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "workflow completed", { userId });
+}
+
+/**
+ * The tick loop of the active run: model calls and tools until the answer.
+ *
+ * The runtime replays the code between steps, so `messages` and
+ * `conversationSummary` are rebuilt from step results only. Memory, scheduled
+ * tasks and MCP servers can change meanwhile and are read again where they are
+ * used. Ends early when the run is no longer active.
+ */
+async function answerMessage(
+	config: AgentConfig,
+	ctx: WorkflowContext<PloyEnv, AgentRunInput>,
+	{ runId, workspace }: StartedRun,
+): Promise<void> {
+	const { env, step } = ctx;
+	const { userId } = ctx.input;
+	const state = createStateManager(env.PLOY_AGENT_STATE);
+	const maxSteps = config.maxSteps ?? 30;
+	const model = config.model ?? "auto";
+	const streamingConfig = getStreamingConfig(config.streaming);
+	const compression = getContextCompressionConfig(config.contextCompression);
+
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "answerMessage starting", {
+		userId,
+		runId,
+		chatId: workspace.chatId,
+		model,
+		maxSteps,
+		streamingEnabled: streamingConfig.enabled,
+	});
 
 	const baseSystemPrompt = await step.run(
 		"build_prompt",
 		async () => {
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "step: build_prompt", { userId });
-			const base = await resolveSystemPrompt(config, userId);
-			const prompt = buildRuntimeSystemPrompt(base, workspace);
-			const memoryKeyCount = Object.keys(workspace.memory).length;
-			// eslint-disable-next-line no-console
-			console.debug(TAG, "system prompt built", {
-				userId,
-				basePromptLength: base.length,
-				memoryKeys: memoryKeyCount,
-				hasConversationSummary: workspace.conversationSummary !== null,
-				totalPromptLength: prompt.length,
-			});
-			return base;
+			return await resolveSystemPrompt(config, userId);
 		},
 		{
 			input: {
@@ -866,11 +865,23 @@ async function runAgentWorkflow(
 		},
 	);
 
-	let currentWorkspace = workspace;
+	let messages = [...workspace.messages];
+	let { conversationSummary } = workspace;
 
-	function buildInternalCtx(): InternalToolContext {
+	/** The stored workspace with this run's own view of the conversation. */
+	async function readWorkspace(): Promise<Workspace> {
+		const current = (await loadWorkspace(state, userId)) ?? workspace;
 		return {
-			workspace: currentWorkspace,
+			...current,
+			chatId: workspace.chatId,
+			messages,
+			conversationSummary,
+		};
+	}
+
+	function buildInternalCtx(current: Workspace): InternalToolContext {
+		return {
+			workspace: current,
 			state,
 			messenger: createNoopMessenger(),
 			hooks: config.hooks,
@@ -880,39 +891,43 @@ async function runAgentWorkflow(
 	}
 
 	function buildHookContext(): HookContext {
-		const internalCtx = buildInternalCtx();
 		return {
 			userId,
-			chatId: currentWorkspace.chatId,
+			chatId: workspace.chatId,
 			env,
 			state,
 			execute: async (name: string, args: Record<string, unknown>) => {
-				const result = await executeTool(name, args, internalCtx);
+				const result = await executeTool(
+					name,
+					args,
+					buildInternalCtx(await readWorkspace()),
+				);
 				return result.output;
 			},
 		};
 	}
 
-	let stepCount = 0;
+	const features = config.features ?? {};
+	const tools = buildOpenAITools(config, features, workspace.mcpServers);
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "built OpenAI tools", {
+		userId,
+		toolCount: tools.length,
+		toolNames: tools.map((t) => t.function.name),
+	});
 
-	while (stepCount < maxSteps) {
-		stepCount++;
-		await step.run(
+	for (let stepCount = 1; stepCount <= maxSteps; stepCount++) {
+		const isActive = await step.run<boolean | null>(
 			`refresh_run_lock_${String(stepCount)}`,
-			async () => {
-				const lock = createActiveRunLock(
-					activeRunId,
-					Date.now(),
-					activeRunStartedAt,
-				);
-				await updateWorkspace(state, userId, {
-					$set: lock,
-				});
-			},
+			() => updateActiveRun(state, userId, runId),
 			{
-				input: { activeRunId, activeRunStartedAt, iteration: stepCount },
+				input: { activeRunId: runId, iteration: stepCount },
 			},
 		);
+		// Earlier versions stored no result for this step and for saving.
+		if (isActive === false) {
+			return;
+		}
 
 		// eslint-disable-next-line no-console
 		console.debug(
@@ -920,48 +935,61 @@ async function runAgentWorkflow(
 			"tick loop iteration " + String(stepCount) + "/" + String(maxSteps),
 			{
 				userId,
-				messageCount: currentWorkspace.messages.length,
+				messageCount: messages.length,
 			},
 		);
 
-		const features = config.features ?? {};
-		const tools = buildOpenAITools(
-			config,
-			features,
-			currentWorkspace.mcpServers,
-		);
-		// eslint-disable-next-line no-console
-		console.debug(TAG, "built OpenAI tools", {
-			userId,
-			toolCount: tools.length,
-			toolNames: tools.map((t) => t.function.name),
-		});
+		if (compression) {
+			const compressed = await step.run(
+				`compress_${String(stepCount)}`,
+				async () => {
+					const result = await compressConversation({
+						compression,
+						env,
+						userId,
+						model,
+						basePrompt: baseSystemPrompt,
+						workspace: await readWorkspace(),
+					});
+					if (result) {
+						await updateActiveRun(state, userId, runId, { ...result });
+					}
+					return result;
+				},
+				{ input: { messageCount: messages.length } },
+			);
+			if (compressed) {
+				messages = [...compressed.messages];
+				({ conversationSummary } = compressed);
+			}
+		} else if (messages.length > 50) {
+			// eslint-disable-next-line no-console
+			console.debug(
+				TAG,
+				"trimming conversation history from " +
+					String(messages.length) +
+					" to 50 messages",
+				{ userId },
+			);
+			messages = messages.slice(-50);
+		}
 
 		const aiResponse = await step.run(
 			`ai_call_${String(stepCount)}`,
 			async () => {
-				currentWorkspace = await maybeCompressConversation({
-					config,
-					env,
-					userId,
-					model,
-					basePrompt: baseSystemPrompt,
-					workspace: currentWorkspace,
-					state,
-				});
 				const systemPrompt = buildRuntimeSystemPrompt(
 					baseSystemPrompt,
-					currentWorkspace,
+					await readWorkspace(),
 				);
-				const messages: ChatMessage[] = [
+				const prompt: ChatMessage[] = [
 					{ role: "system", content: systemPrompt },
-					...currentWorkspace.messages,
+					...messages,
 				];
 				// eslint-disable-next-line no-console
 				console.debug(TAG, "sending AI request", {
 					userId,
 					model,
-					messageCount: messages.length,
+					messageCount: prompt.length,
 					toolCount: tools.length,
 					streamingEnabled: streamingConfig.enabled,
 				});
@@ -971,7 +999,7 @@ async function runAgentWorkflow(
 						env,
 						userId,
 						model,
-						messages,
+						messages: prompt,
 						tools,
 					});
 				}
@@ -981,16 +1009,16 @@ async function runAgentWorkflow(
 					messenger: createNoopMessenger(),
 					hooks: config.hooks,
 					buildHookContext,
-					chatId: currentWorkspace.chatId,
+					chatId: workspace.chatId,
 					step: stepCount,
-					key: `${activeRunId}_step_${String(stepCount)}`,
+					key: `${runId}_step_${String(stepCount)}`,
 				});
 
 				return await callAiWithStreaming({
 					env,
 					userId,
 					model,
-					messages,
+					messages: prompt,
 					tools,
 					emitter,
 					step: stepCount,
@@ -1000,7 +1028,7 @@ async function runAgentWorkflow(
 				input: {
 					model,
 					streamingEnabled: streamingConfig.enabled,
-					messages: currentWorkspace.messages,
+					messages,
 					tools: tools.map((tool) => tool.function),
 				},
 			},
@@ -1022,13 +1050,11 @@ async function runAgentWorkflow(
 			toolCallCount: choice.message.tool_calls?.length ?? 0,
 		});
 
-		const assistantMessage: ChatMessage = {
+		messages.push({
 			role: "assistant",
 			content: choice.message.content,
 			tool_calls: choice.message.tool_calls,
-		};
-
-		currentWorkspace.messages.push(assistantMessage);
+		});
 
 		if (!choice.message.tool_calls || choice.message.tool_calls.length === 0) {
 			// eslint-disable-next-line no-console
@@ -1037,62 +1063,58 @@ async function runAgentWorkflow(
 				stepCount,
 			});
 
-			await step.run(
+			const isSaved = await step.run<boolean | null>(
 				`save_final_${String(stepCount)}`,
-				async () => {
-					const clearedLock = clearActiveRunLock();
-					currentWorkspace.activeRunId = clearedLock.activeRunId;
-					currentWorkspace.activeRunStartedAt = clearedLock.activeRunStartedAt;
-					currentWorkspace.activeRunLeaseExpiresAt =
-						clearedLock.activeRunLeaseExpiresAt;
-					await saveWorkspace(state, currentWorkspace);
-					// eslint-disable-next-line no-console
-					console.debug(TAG, "final workspace saved, activeRunId cleared", {
-						userId,
-					});
-				},
+				() => updateActiveRun(state, userId, runId, { messages }),
 				{
 					input: {
 						finalMessage: choice.message.content,
-						messageCount: currentWorkspace.messages.length,
+						messageCount: messages.length,
 					},
 				},
 			);
+			if (isSaved === false) {
+				return;
+			}
 
-			if (choice.message.content) {
+			const response = choice.message.content;
+			if (!response) {
+				return;
+			}
+
+			await step.run(
+				`send_response_${String(stepCount)}`,
+				async () => {
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "storing response in state", {
+						userId,
+						chatId: workspace.chatId,
+						responseLength: response.length,
+					});
+					await state.set(
+						`agent:response:${userId}:${workspace.chatId}`,
+						response,
+					);
+				},
+				{
+					input: { chatId: workspace.chatId, response },
+				},
+			);
+
+			const onRunComplete = config.hooks?.onRunComplete;
+			if (onRunComplete) {
+				// A step, because code between steps runs again on every replay.
 				await step.run(
-					`send_response_${String(stepCount)}`,
+					`run_complete_${String(stepCount)}`,
 					async () => {
 						// eslint-disable-next-line no-console
-						console.debug(TAG, "storing response in state", {
-							userId,
-							chatId: currentWorkspace.chatId,
-							responseLength: choice.message.content?.length ?? 0,
-						});
-						await state.set(
-							`agent:response:${userId}:${currentWorkspace.chatId}`,
-							choice.message.content ?? "",
-						);
+						console.debug(TAG, "calling onRunComplete hook", { userId });
+						await onRunComplete(buildHookContext(), response);
 					},
-					{
-						input: {
-							chatId: currentWorkspace.chatId,
-							response: choice.message.content ?? "",
-						},
-					},
+					{ retries: false },
 				);
 			}
-
-			if (config.hooks?.onRunComplete && choice.message.content) {
-				// eslint-disable-next-line no-console
-				console.debug(TAG, "calling onRunComplete hook", { userId });
-				await config.hooks.onRunComplete(
-					buildHookContext(),
-					choice.message.content,
-				);
-			}
-
-			break;
+			return;
 		}
 
 		const toolCalls: ToolCall[] = choice.message.tool_calls;
@@ -1111,7 +1133,10 @@ async function runAgentWorkflow(
 
 		const toolResults = await step.run(
 			`tools_${String(stepCount)}`,
-			async () => {
+			async (): Promise<ChatMessage[] | null> => {
+				if (!(await updateActiveRun(state, userId, runId))) {
+					return null;
+				}
 				const results: ChatMessage[] = [];
 
 				for (const toolCall of toolCalls) {
@@ -1166,10 +1191,9 @@ async function runAgentWorkflow(
 						const result = await executeTool(
 							toolCall.function.name,
 							parsedArgs,
-							buildInternalCtx(),
+							buildInternalCtx(await readWorkspace()),
 						);
 						output = result.output;
-						currentWorkspace = result.workspace;
 					} catch (error) {
 						// eslint-disable-next-line no-console
 						console.error(TAG, "tool execution threw unexpected error", {
@@ -1205,102 +1229,31 @@ async function runAgentWorkflow(
 				})),
 			},
 		);
-
-		for (const result of toolResults) {
-			currentWorkspace.messages.push(result);
+		if (toolResults === null) {
+			return;
 		}
+		messages.push(...toolResults);
 
-		await step.run(
+		const isSaved = await step.run<boolean | null>(
 			`save_step_${String(stepCount)}`,
-			async () => {
-				await saveWorkspace(state, currentWorkspace);
-				// eslint-disable-next-line no-console
-				console.debug(TAG, "workspace saved after step " + String(stepCount), {
-					userId,
-					messageCount: currentWorkspace.messages.length,
-				});
-			},
+			() => updateActiveRun(state, userId, runId, { messages }),
 			{
 				input: {
-					messageCount: currentWorkspace.messages.length,
-					lastMessages: currentWorkspace.messages.slice(-3),
+					messageCount: messages.length,
+					lastMessages: messages.slice(-3),
 				},
 			},
 		);
+		if (isSaved === false) {
+			return;
+		}
 	}
-
-	if (stepCount >= maxSteps) {
-		// eslint-disable-next-line no-console
-		console.warn(TAG, "agent hit max steps limit", {
-			userId,
-			maxSteps,
-		});
-	}
-
-	await step.run(
-		"check_queue",
-		async () => {
-			const ws = await loadWorkspace(state, userId);
-			if (!ws) {
-				// eslint-disable-next-line no-console
-				console.debug(TAG, "check_queue: no workspace found", { userId });
-				return;
-			}
-
-			if (ws.queue.length > 0) {
-				// eslint-disable-next-line no-console
-				console.debug(TAG, "found queued message(s), triggering next run", {
-					userId,
-					queueLength: ws.queue.length,
-				});
-				const queued = ws.queue[0];
-				await updateWorkspace(state, userId, {
-					$set: createActiveRunLock(`run_${String(Date.now())}`),
-				});
-
-				try {
-					await env.PLOY_AGENT_WORKFLOW.trigger({
-						userId,
-						chatId: ws.chatId,
-						platform: ws.platform,
-						text: queued.text,
-					});
-					// eslint-disable-next-line no-console
-					console.debug(TAG, "queued message workflow triggered", { userId });
-				} catch (err) {
-					// eslint-disable-next-line no-console
-					console.error(TAG, "failed to trigger workflow for queued message", {
-						userId,
-						error: err instanceof Error ? err.message : String(err),
-					});
-					await updateWorkspace(state, userId, {
-						$set: clearActiveRunLock(),
-					});
-					return;
-				}
-
-				await updateWorkspace(state, userId, {
-					$pop: { queue: -1 },
-				});
-			} else {
-				// eslint-disable-next-line no-console
-				console.debug(TAG, "no queued messages, clearing activeRunId", {
-					userId,
-				});
-				await updateWorkspace(state, userId, {
-					$set: clearActiveRunLock(),
-				});
-			}
-		},
-		{
-			input: {
-				queueLength: currentWorkspace.queue.length,
-			},
-		},
-	);
 
 	// eslint-disable-next-line no-console
-	console.debug(TAG, "workflow completed", { userId, totalSteps: stepCount });
+	console.warn(TAG, "agent hit max steps limit", {
+		userId,
+		maxSteps,
+	});
 }
 
 /**

@@ -201,8 +201,9 @@ hooks: {
 ```
 
 <Callout type="info">
-	Hooks run inside the durable workflow, so they benefit from automatic retries
-	on failure. Keep hooks lightweight to avoid slowing down the agent loop.
+	Hooks run inside the durable workflow. `onRunComplete` is a step of its own
+	and is not retried: if it throws, the run fails and `onRunError` is called.
+	Keep hooks lightweight to avoid slowing down the agent loop.
 </Callout>
 
 ## Next Steps
