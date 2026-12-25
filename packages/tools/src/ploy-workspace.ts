@@ -4,9 +4,8 @@ import { basename, dirname, join, relative, sep } from "node:path";
 
 import { parse as parseYaml } from "yaml";
 
+import { findLocalConfigRoot, loadPloyConfigFile } from "./ploy-config-file.js";
 import {
-	findLocalConfigRoot,
-	loadPloyConfigFile,
 	validateDeployConfig,
 	validatePloyConfig,
 	type PloyConfig,

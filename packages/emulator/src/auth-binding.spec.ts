@@ -372,6 +372,17 @@ describe.each([
 		}
 	});
 
+	it("reads the file that ploy dev -c names", async () => {
+		await writeFile(join(projectDir, "ploy.yaml"), "kind: nextjs\n");
+		await writeFile(
+			join(projectDir, "ploy.preview.yaml"),
+			"extends: ./ploy.yaml\nauth: { binding: AUTH_DB }\n",
+		);
+		vi.stubEnv("PLOY_CONFIG", join(projectDir, "ploy.preview.yaml"));
+		await init();
+		expect(getPloyContext().env).toHaveProperty("PLOY_AUTH");
+	});
+
 	it("does not take a browser for the binding", async () => {
 		const appUrl = await startApp();
 		await init();

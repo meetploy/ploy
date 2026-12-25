@@ -51,7 +51,7 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
 export interface PloyDevConfig {
 	/**
 	 * Path to ploy.yaml configuration.
-	 * @default "./ploy.yaml"
+	 * @default the file `ploy dev -c` names, else "./ploy.yaml"
 	 */
 	configPath?: string;
 	/**
@@ -844,12 +844,11 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		if (cliMockServerUrl) {
 			// When running under `ploy dev`, the CLI already started the mock server.
 			// We just need to set up the DB clients to point to it.
-			const configPath = config?.configPath ?? "./ploy.yaml";
 			const projectDir = process.cwd();
 
 			let ployConfig: PloyConfig;
 			try {
-				ployConfig = readPloyConfig(projectDir, configPath);
+				ployConfig = readPloyConfig(projectDir, config?.configPath);
 			} catch {
 				if (
 					config?.bindings?.db ||
@@ -974,13 +973,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			return;
 		}
 
-		const configPath = config?.configPath ?? "./ploy.yaml";
 		const projectDir = process.cwd();
 
 		// Read ploy.yaml config or use manual bindings
 		let ployConfig: PloyConfig;
 		try {
-			ployConfig = readPloyConfig(projectDir, configPath);
+			ployConfig = readPloyConfig(projectDir, config?.configPath);
 		} catch {
 			if (
 				config?.bindings?.db ||
