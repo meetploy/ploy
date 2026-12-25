@@ -186,6 +186,8 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - DB_URL=${DB_URL:-http://db:80}
       - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
+      # Private deployments send visitors here to sign in
+      - UI_URL=${UI_URL:-http://localhost:3002}
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       - ABUSE_IPDB_API_KEY=${ABUSE_IPDB_API_KEY:-}
       - AUTH_TURNSTILE_SITE_KEY=${AUTH_TURNSTILE_SITE_KEY:-}

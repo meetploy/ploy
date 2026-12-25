@@ -303,6 +303,7 @@ GITHUB_CLIENT_SECRET=your_github_client_secret
 
 # URLs (update these for your domain)
 # UI_URL=https://your-domain.com
+# PUBLIC_PROTOCOL=https   # http when deployments are served without TLS
 # API_URL=https://api.your-domain.com
 # COOKIE_DOMAIN=your-domain.com
 # PASSKEY_RP_ID=your-domain.com
