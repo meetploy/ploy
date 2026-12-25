@@ -13,7 +13,10 @@ import { CRON_RUN_LIMIT_MS, cronRunLimitMs } from "@meetploy/shared";
 
 import { wasNeverSent } from "./call-failure.js";
 import { handlerInternalFetch } from "./handler-affinity.js";
-import { recordProjectFailure } from "./project-failure-log.js";
+import {
+	recordProjectFailure,
+	type ProjectFailure,
+} from "./project-failure-log.js";
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
 
@@ -75,12 +78,13 @@ function responseError(status: number, body: string): string {
 	return body.trim() || `HTTP ${String(status)}`;
 }
 
-async function recordCronFailure(
+/** A failed cron run as the project's logs, issues and alerts show it. */
+export function cronFailure(
 	binding: typeof tables.projectCronBinding.$inferSelect,
-	execution: typeof tables.cronExecution.$inferSelect,
+	execution: Pick<typeof tables.cronExecution.$inferSelect, "id">,
 	error: string,
-): Promise<void> {
-	await recordProjectFailure({
+): ProjectFailure {
+	return {
 		projectId: binding.projectId,
 		source: "cron",
 		type: "CronExecutionError",
@@ -94,7 +98,7 @@ async function recordCronFailure(
 			cronExecutionId: execution.id,
 			cronExpression: binding.cronExpression,
 		},
-	});
+	};
 }
 
 export interface TriggerCronOptions {
@@ -259,10 +263,12 @@ export async function deliverCronRun(
 		if (updated) {
 			recordPlatformOperation("cron", "failure");
 			recordPlatformOperation("cron_attempt", "failure");
-			await recordCronFailure(
-				binding,
-				execution,
-				responseError(response.status, errorText),
+			await recordProjectFailure(
+				cronFailure(
+					binding,
+					execution,
+					responseError(response.status, errorText),
+				),
 			);
 		}
 
@@ -302,7 +308,7 @@ export async function deliverCronRun(
 		if (updated) {
 			recordPlatformOperation("cron", "failure");
 			recordPlatformOperation("cron_attempt", "failure");
-			await recordCronFailure(binding, execution, errorMessage);
+			await recordProjectFailure(cronFailure(binding, execution, errorMessage));
 		}
 
 		logger.warn("Cron execution error", {

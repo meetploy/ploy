@@ -23,6 +23,11 @@ export interface ProjectFailure {
 	 * fingerprint, so the same error in two cron jobs is two issues.
 	 */
 	subject: string;
+	/**
+	 * The one run this reports, for a failure that sends an alert every time
+	 * and not only the first time. The Issues tab still groups them.
+	 */
+	occurrence?: string;
 	/** Leads the message, e.g. `Cron NIGHTLY_REPORT failed`. */
 	summary: string;
 	error: string;
@@ -41,6 +46,48 @@ export function projectFailureMessage(
 }
 
 /**
+ * What `recordProjectFailure` does, but it rejects when the failure cannot be
+ * logged. Pass a transaction to settle the work and log its failure together.
+ */
+export async function insertProjectFailure(
+	failure: ProjectFailure,
+	database: Pick<typeof db, "query" | "insert"> = db,
+	now = new Date(),
+): Promise<void> {
+	const deploymentId =
+		failure.deploymentId ??
+		(
+			await database.query.project.findFirst({
+				where: { id: failure.projectId },
+				columns: { latestDeploymentId: true },
+			})
+		)?.latestDeploymentId;
+	if (!deploymentId) {
+		return;
+	}
+	const issueKey = `${failure.source}:${failure.subject}`;
+	await database.insert(tables.liveLog).values({
+		deploymentId,
+		requestUrl: failure.requestUrl,
+		level: LiveLogLevel.ERROR,
+		message: { message: projectFailureMessage(failure) },
+		metadata: {
+			...failure.metadata,
+			source: failure.source,
+			issueKey,
+			...(failure.occurrence
+				? { alertKey: `${issueKey}:${failure.occurrence}` }
+				: {}),
+			projectId: failure.projectId,
+		},
+		traceId: failure.traceId ?? null,
+		timestamp: now,
+		processedAt: now,
+		billedAt: now,
+	});
+}
+
+/**
  * Logs the failure as an error on the project's deployment, where the Logs and
  * Issues tabs show it and error alerts pick it up. Only failure paths call
  * this. Platform rows are never billed. Never rejects: a failure that cannot
@@ -50,34 +97,7 @@ export async function recordProjectFailure(
 	failure: ProjectFailure,
 ): Promise<void> {
 	try {
-		const deploymentId =
-			failure.deploymentId ??
-			(
-				await db.query.project.findFirst({
-					where: { id: failure.projectId },
-					columns: { latestDeploymentId: true },
-				})
-			)?.latestDeploymentId;
-		if (!deploymentId) {
-			return;
-		}
-		const now = new Date();
-		await db.insert(tables.liveLog).values({
-			deploymentId,
-			requestUrl: failure.requestUrl,
-			level: LiveLogLevel.ERROR,
-			message: { message: projectFailureMessage(failure) },
-			metadata: {
-				...failure.metadata,
-				source: failure.source,
-				issueKey: `${failure.source}:${failure.subject}`,
-				projectId: failure.projectId,
-			},
-			traceId: failure.traceId ?? null,
-			timestamp: now,
-			processedAt: now,
-			billedAt: now,
-		});
+		await insertProjectFailure(failure);
 	} catch (error) {
 		logger.warn("Could not log a project failure", {
 			projectId: failure.projectId,

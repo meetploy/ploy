@@ -194,3 +194,40 @@ export function mostRecentTick(
 	}
 	return null;
 }
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+/** February 29 on a given weekday can be 40 years away. */
+const NEXT_TICK_SEARCH_DAYS = 41 * 366;
+
+/** The first tick after `after`, or `null` for a date that never comes. */
+export function nextTick(
+	fields: ReturnType<typeof parseCronExpression>,
+	after: Date,
+): Date | null {
+	const [seconds, minutes, hours, daysOfMonth, months, daysOfWeek] = fields.map(
+		({ values }) => [...values].sort((a, b) => a - b),
+	);
+	const today = new Date(after).setUTCHours(0, 0, 0, 0);
+	for (let i = 0; i < NEXT_TICK_SEARCH_DAYS; i++) {
+		const day = new Date(today + i * MS_PER_DAY);
+		if (
+			!daysOfMonth.includes(day.getUTCDate()) ||
+			!months.includes(day.getUTCMonth() + 1) ||
+			!daysOfWeek.includes(day.getUTCDay())
+		) {
+			continue;
+		}
+		for (const hour of hours) {
+			for (const minute of minutes) {
+				for (const second of seconds) {
+					const tick =
+						day.getTime() + ((hour * 60 + minute) * 60 + second) * 1000;
+					if (tick > after.getTime()) {
+						return new Date(tick);
+					}
+				}
+			}
+		}
+	}
+	return null;
+}

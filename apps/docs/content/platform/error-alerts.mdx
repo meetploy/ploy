@@ -9,7 +9,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Error Alerts
 
-Error alerts email you the first time your project hits an error it has not hit before, so a bug introduced by a deploy, a cron job that stopped working or a failing queue consumer reaches you without watching the logs. Each error is reported once: the same error recurring a thousand times sends nothing more.
+Error alerts email you the first time your project hits an error it has not hit before, so a bug introduced by a deploy, a cron job that stopped working or a failing queue consumer reaches you without watching the logs. Each error is reported once: the same error recurring a thousand times sends nothing more. The one exception is a [cron run that a Ploy release cuts off](#what-is-covered), which is reported every time.
 
 <Callout type="info">
 	Error alerts are in **beta**. They are off by default for every project and
@@ -24,17 +24,19 @@ Error alerts email you the first time your project hits an error it has not hit 
 
 ## What is covered
 
-| Source            | Alerts when                                                                                                                                 | Grouped by              | Path                      |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------- |
-| **Worker errors** | Your code throws an uncaught exception or calls `console.error`                                                                             | Error type and stack    | The request path          |
-| **Cron jobs**     | A scheduled run throws, answers with an error, or the deployment exports no `scheduled` handler                                             | Cron name and error     | `/_ploy/cron/<name>`      |
-| **Workflows**     | A workflow run fails or times out                                                                                                           | Workflow name and error | `/_ploy/workflow/<name>`  |
-| **Queues**        | A message is dead-lettered after its last delivery attempt, or by its handler                                                               | Queue name and error    | `/_ploy/queue/<name>`     |
-| **Inbound email** | Your `email` handler fails to process a received email                                                                                      | Error                   | `/_ploy/email/trigger`    |
-| **Auth hooks**    | A before hook (`beforeSignUp`, `beforeSignIn`) or after hook (`afterSignUp`, `afterEmailVerified`, …) throws, times out or can't be reached | Hook name and error     | `/_ploy/auth-hook/<hook>` |
-| **Deploys**       | A deploy of the production branch fails or times out                                                                                        | Error                   | `/_ploy/deploy/<branch>`  |
+| Source            | Alerts when                                                                                                                                          | Grouped by              | Path                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------- |
+| **Worker errors** | Your code throws an uncaught exception or calls `console.error`                                                                                      | Error type and stack    | The request path          |
+| **Cron jobs**     | A scheduled run throws, answers with an error or is [cut off](/workers/cron#when-a-run-is-cut-off), or the deployment exports no `scheduled` handler | Cron name and error     | `/_ploy/cron/<name>`      |
+| **Workflows**     | A workflow run fails or times out                                                                                                                    | Workflow name and error | `/_ploy/workflow/<name>`  |
+| **Queues**        | A message is dead-lettered after its last delivery attempt, or by its handler                                                                        | Queue name and error    | `/_ploy/queue/<name>`     |
+| **Inbound email** | Your `email` handler fails to process a received email                                                                                               | Error                   | `/_ploy/email/trigger`    |
+| **Auth hooks**    | A before hook (`beforeSignUp`, `beforeSignIn`) or after hook (`afterSignUp`, `afterEmailVerified`, …) throws, times out or can't be reached          | Hook name and error     | `/_ploy/auth-hook/<hook>` |
+| **Deploys**       | A deploy of the production branch fails or times out                                                                                                 | Error                   | `/_ploy/deploy/<branch>`  |
 
 Failures outside a request are written to the project's logs as errors, with a type that names the source: `CronExecutionError`, `WorkflowExecutionError`, `QueueDeadLetterError`, `EmailDeliveryError`, `AuthHookError` and `DeploymentError`. So they also show on the **Logs** and **Issues** tabs, and ignore rules match them like any other error. Failed deploys of other branches are previews and never alert; their build logs show what went wrong. These logs are not billed.
+
+A cron run that a Ploy release or restart cuts off alerts every time, not only the first time, because its work may not be done until the next scheduled time. The alert names that time and arrives a little over an hour after the run started. The daily limit and your ignore rules apply to it as well.
 
 Queue messages alert only once they are dead-lettered, not on each retry. After hooks are retried for about two days, and each failed attempt is logged, so a broken hook alerts on its first failure.
 
