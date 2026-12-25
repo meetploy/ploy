@@ -312,6 +312,7 @@ describe("the limit of a cron run", () => {
 
 	beforeEach(() => {
 		setNodeLimit(MINUTE_MS);
+		vi.stubEnv("HOSTED", "true");
 		const timeout = AbortSignal.timeout.bind(AbortSignal);
 		vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
 			setLimits.push(ms);
@@ -390,6 +391,20 @@ describe("the limit of a cron run", () => {
 		expect(run.status).toBe(CronExecutionStatus.FAILED);
 		expect(run.errorMessage).toContain(`Cut off after ${reason}`);
 		expect(run.errorMessage).not.toContain("TimeoutError");
+	});
+
+	test("on self-hosted Ploy is 60 minutes, whatever the plan", async () => {
+		answerAfterMs = "never";
+		vi.stubEnv("HOSTED", undefined);
+		await setPlan(OrganizationPlan.FREE);
+		await addTriggers("TICK");
+
+		const run = await start(await claim("TICK"));
+
+		expect(setLimits).toEqual([60 * MINUTE_MS]);
+		expect(run.errorMessage).toContain(
+			"Cut off after 60 minutes, the limit for one cron run.",
+		);
 	});
 
 	test("holds for a run that is triggered by hand", async () => {

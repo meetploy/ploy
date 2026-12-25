@@ -9,7 +9,7 @@ import {
 } from "@meetploy/db";
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { cronRunLimitMs } from "@meetploy/shared";
+import { CRON_RUN_LIMIT_MS, cronRunLimitMs } from "@meetploy/shared";
 
 import { wasNeverSent } from "./call-failure.js";
 import { handlerInternalFetch } from "./handler-affinity.js";
@@ -151,13 +151,12 @@ export async function triggerCronBinding(
 function cutOffReason(
 	error: unknown,
 	limitMs: number,
-	plan: string | undefined,
 	isPastLimit: boolean,
 ): string {
 	const consequence =
 		"The run is not started again; the trigger goes on at its next scheduled time. The handler's code may still be running.";
 	if (isPastLimit) {
-		const onPlan = plan === "free" ? " on the Free plan" : "";
+		const onPlan = limitMs < CRON_RUN_LIMIT_MS ? " on the Free plan" : "";
 		return `Cut off after ${String(limitMs / 60_000)} minutes, the limit${onPlan} for one cron run. ${consequence}`;
 	}
 	return wasNeverSent(error)
@@ -176,7 +175,7 @@ export async function deliverCronRun(
 	}: { deploymentHost: string; scheduledTime: Date; plan: string | undefined },
 ): Promise<typeof tables.cronExecution.$inferSelect> {
 	const startedAt = Date.now();
-	const limitMs = cronRunLimitMs(plan);
+	const limitMs = cronRunLimitMs(plan, process.env);
 	const signal = AbortSignal.timeout(limitMs);
 	let answered = false;
 
@@ -284,7 +283,7 @@ export async function deliverCronRun(
 		const durationMs = Date.now() - startedAt;
 		const errorMessage = answered
 			? formatErrorChain(err)
-			: cutOffReason(err, limitMs, plan, signal.aborted);
+			: cutOffReason(err, limitMs, signal.aborted);
 		const [updated] = await db
 			.update(tables.cronExecution)
 			.set({

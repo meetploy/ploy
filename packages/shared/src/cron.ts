@@ -4,31 +4,27 @@
 // hosted cron services (Cloudflare, AWS EventBridge) and avoids
 // non-determinism between developer machines and production servers.
 
-import { isPaidPlan, type OrganizationPlanName } from "./plan.js";
-
-const MINUTE_MS = 60 * 1000;
-
 /**
  * How long a cron run may take before it is recorded as failed. Until then it
  * holds back the next tick of its own trigger and takes one of the runs its
- * project may have at once. Free has only one, so a run that hangs holds back
- * all triggers of the project, and the limit is shorter.
+ * project may have at once.
  */
-const CRON_RUN_LIMIT_MS: Record<OrganizationPlanName, number> = {
-	free: 15 * MINUTE_MS,
-	pro: 60 * MINUTE_MS,
-	enterprise: 60 * MINUTE_MS,
-};
+export const CRON_RUN_LIMIT_MS = 60 * 60 * 1000;
 
-export const LONGEST_CRON_RUN_LIMIT_MS = Math.max(
-	...Object.values(CRON_RUN_LIMIT_MS),
-);
+/**
+ * A project on Free has one run at once, so one that hangs holds back all its
+ * triggers. Self-hosted Ploy keeps the longer limit.
+ */
+const HOSTED_FREE_CRON_RUN_LIMIT_MS = 15 * 60 * 1000;
 
-/** An unknown plan gets the longest limit, so that no paid run is cut off. */
-export function cronRunLimitMs(plan: string | null | undefined): number {
-	return plan === "free" || isPaidPlan(plan)
-		? CRON_RUN_LIMIT_MS[plan]
-		: LONGEST_CRON_RUN_LIMIT_MS;
+/** An unknown plan gets the longer limit, so that no paid run is cut off. */
+export function cronRunLimitMs(
+	plan: string | null | undefined,
+	env: Record<string, string | undefined>,
+): number {
+	return plan === "free" && env.HOSTED === "true"
+		? HOSTED_FREE_CRON_RUN_LIMIT_MS
+		: CRON_RUN_LIMIT_MS;
 }
 
 export interface CronField {

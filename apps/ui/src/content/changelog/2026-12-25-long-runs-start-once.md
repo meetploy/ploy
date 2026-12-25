@@ -15,13 +15,14 @@ Work that ran for several minutes could be started a second time while the first
 
 ## Clear limits
 
-| Work           | Limit                           | While it runs                                                       | When it reaches the limit                                    |
-| -------------- | ------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Cron run       | 60 minutes, 15 on the Free plan | Holds back its own trigger and uses one of the project's cron slots | Recorded as failed. The trigger continues with its next tick |
-| Queue delivery | 30 minutes                      | Uses one of the project's delivery slots                            | Retried, or dead-lettered after the last attempt             |
-| Timer          | 30 minutes                      | Does not fire again                                                 | Fires again                                                  |
+| Work           | Limit                           | While it runs                                                       | When it reaches the limit                                            |
+| -------------- | ------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Cron run       | 60 minutes, 15 on the Free plan | Holds back its own trigger and uses one of the project's cron slots | Recorded as failed. The trigger continues at its next scheduled time |
+| Queue delivery | 30 minutes                      | Uses one of the project's delivery slots                            | Retried, or dead-lettered after the last attempt                     |
+| Timer          | 30 minutes                      | Does not fire again                                                 | Fires again                                                          |
 
 - The Free plan has one cron slot, so a cron run that hangs holds back every other cron trigger of its project. That is why its limit is shorter: after 15 minutes the slot is free, and the trigger that has waited longest goes next. A scheduled time that has to wait for more than a minute is skipped. Set a timeout on the requests your handler makes.
+- Self-hosted Ploy has a limit of 60 minutes for a cron run on every plan.
 - Ploy does not stop your code when the limit is reached, so the next run can start while it is still running.
 
 ## When a run is cut off

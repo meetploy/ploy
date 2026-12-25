@@ -16,7 +16,7 @@ import {
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
-	LONGEST_CRON_RUN_LIMIT_MS,
+	CRON_RUN_LIMIT_MS,
 	mostRecentTick,
 	parseCronExpression,
 	usageLimitsEnforced,
@@ -33,7 +33,7 @@ import { measureBrokerPoll } from "./poll-metrics.js";
 // A run whose broker stops mid-flight (deploy, crash) never records its outcome
 // and would read as running forever. A live broker records a run that reaches
 // its limit itself, so the sweep starts a little later.
-export const ABANDONED_CRON_RUN_MS = LONGEST_CRON_RUN_LIMIT_MS + 5 * 60 * 1000;
+export const ABANDONED_CRON_RUN_MS = CRON_RUN_LIMIT_MS + 5 * 60 * 1000;
 const ABANDONED_CRON_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 const CRON_POLL_INTERVAL_MS = Number(process.env.CRON_POLL_INTERVAL) || 1_000;
