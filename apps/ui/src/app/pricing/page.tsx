@@ -32,7 +32,10 @@ const description =
 export const metadata: Metadata = {
 	title: `${title} | ${SITE_NAME}`,
 	description,
-	alternates: { canonical: canonical("/pricing") },
+	alternates: {
+		canonical: canonical("/pricing"),
+		types: { "text/markdown": canonical("/pricing.md") },
+	},
 	openGraph: {
 		title,
 		description,

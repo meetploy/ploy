@@ -15,6 +15,13 @@ import {
 	COMPARISONS_REVIEWED,
 } from "@/lib/comparisons";
 import {
+	getGuide,
+	getGuides,
+	guideMarkdown,
+	isGuideSection,
+} from "@/lib/guides";
+import {
+	absoluteLinks,
 	markdownFaq,
 	markdownResponse,
 	markdownTable,
@@ -28,12 +35,15 @@ export const dynamic = "force-static";
 const DOCS_URL = "https://docs.meetploy.com";
 
 /**
- * Markdown mirrors of the feature, comparison, and alternatives pages, reached
+ * Markdown mirrors of the feature, comparison, alternatives, blog, and guide pages, reached
  * as /features/<slug>.md and so on through a rewrite. They are generated from
  * the same data the HTML pages render, so the two cannot drift.
  */
-export function generateStaticParams() {
+export async function generateStaticParams() {
+	const guides = await getGuides();
 	return [
+		...guides.map(({ section, slug }) => ({ section, slug })),
+		...(await publishedPosts()).map(({ slug }) => ({ section: "blog", slug })),
 		...Object.keys(featureData).map((slug) => ({ section: "features", slug })),
 		...comparisons.map(({ slug }) => ({ section: "compare", slug })),
 		...alternatives.map(({ slug }) => ({ section: "alternatives", slug })),
@@ -196,6 +206,33 @@ function alternativesMarkdown(slug: string) {
 	].join("\n\n");
 }
 
+async function publishedPosts() {
+	const { allBlogs } = await import("content-collections");
+	return allBlogs.filter((post) => !post.draft);
+}
+
+async function postText(slug: string) {
+	const post = (await publishedPosts()).find((entry) => entry.slug === slug);
+	return post
+		? absoluteLinks(
+				[
+					`# ${post.title}`,
+					post.summary,
+					`Last updated ${post.updated ?? post.date}.`,
+					post.content,
+				].join("\n\n"),
+			)
+		: null;
+}
+
+async function guideText(section: string, slug: string) {
+	if (!isGuideSection(section)) {
+		return null;
+	}
+	const guide = await getGuide(section, slug);
+	return guide ? guideMarkdown(guide) : null;
+}
+
 const renderers: Record<string, (slug: string) => string | null> = {
 	features: featureMarkdown,
 	compare: compareMarkdown,
@@ -207,7 +244,10 @@ export async function GET(
 	{ params }: { params: Promise<{ section: string; slug: string }> },
 ) {
 	const { section, slug } = await params;
-	const body = renderers[section]?.(slug);
+	const body =
+		section === "blog"
+			? await postText(slug)
+			: (renderers[section]?.(slug) ?? (await guideText(section, slug)));
 
 	if (!body) {
 		return new Response("Not found", { status: 404 });

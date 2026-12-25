@@ -52,7 +52,10 @@ export async function generateMetadata({
 	return {
 		title: `${entry.metaTitle} | ${SITE_NAME}`,
 		description: entry.metaDescription,
-		alternates: { canonical: canonical(`/alternatives/${slug}`) },
+		alternates: {
+			canonical: canonical(`/alternatives/${slug}`),
+			types: { "text/markdown": canonical(`/alternatives/${slug}.md`) },
+		},
 		openGraph: {
 			title: entry.metaTitle,
 			description: entry.metaDescription,

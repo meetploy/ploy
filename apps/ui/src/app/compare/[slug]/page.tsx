@@ -48,7 +48,10 @@ export async function generateMetadata({
 	return {
 		title,
 		description: comparison.metaDescription,
-		alternates: { canonical: canonical(`/compare/${slug}`) },
+		alternates: {
+			canonical: canonical(`/compare/${slug}`),
+			types: { "text/markdown": canonical(`/compare/${slug}.md`) },
+		},
 		openGraph: {
 			title: ogTitle,
 			description: comparison.metaDescription,

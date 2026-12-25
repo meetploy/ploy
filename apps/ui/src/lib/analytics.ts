@@ -84,6 +84,10 @@ export interface AnalyticsEventMap {
 	alternatives_viewed: {
 		competitor: string;
 	};
+	guide_viewed: {
+		section: string;
+		slug: string;
+	};
 	blog_post_viewed: {
 		slug: string;
 		title: string;

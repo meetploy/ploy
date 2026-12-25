@@ -72,7 +72,13 @@ function ListItem({
 	);
 }
 
-export const Navbar = ({ children }: { children?: React.ReactNode }) => {
+interface NavbarProps {
+	children?: React.ReactNode;
+	/** Leaves out the links to the source repository. */
+	hideSource?: boolean;
+}
+
+export const Navbar = ({ children, hideSource = false }: NavbarProps) => {
 	const config = useAppConfig();
 
 	const menuItems = [
@@ -84,11 +90,15 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 	];
 
 	const resourcesItems = [
+		{ name: "Use cases", href: "/use-cases" },
+		{ name: "Learn", href: "/learn" },
 		{ name: "Compare", href: "/compare" },
 		{ name: "Alternatives", href: "/alternatives" },
 		{ name: "Changelog", href: "/changelog" },
 		{ name: "Docs", href: config.docsUrl ?? "", external: true },
-		{ name: "GitHub", href: config.githubUrl ?? "", external: true },
+		...(hideSource
+			? []
+			: [{ name: "GitHub", href: config.githubUrl ?? "", external: true }]),
 		{ name: "Contact Us", href: "mailto:contact@meetploy.com" },
 	];
 
@@ -112,6 +122,18 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 				"Deploys, workers, databases, queues, workflows, cron, storage, sandboxes, AI, and auth.",
 		},
 		{
+			title: "Use cases",
+			href: "/use-cases",
+			description:
+				"Complete examples to copy: websites, APIs, background jobs, MCP servers, and agents.",
+		},
+		{
+			title: "Learn",
+			href: "/learn",
+			description:
+				"Building a web app, choosing a database, and what serverless hosting costs.",
+		},
+		{
 			title: "Compare",
 			href: "/compare",
 			description:
@@ -128,12 +150,17 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 			href: "/changelog",
 			description: "What's new in Ploy across releases.",
 		},
-		{
-			title: "GitHub",
-			href: config.githubUrl ?? "#",
-			description: "Read the source, file an issue, or self-host it yourself.",
-			external: true,
-		},
+		...(hideSource
+			? []
+			: [
+					{
+						title: "GitHub",
+						href: config.githubUrl ?? "#",
+						description:
+							"Read the source, file an issue, or self-host it yourself.",
+						external: true,
+					},
+				]),
 		{
 			title: "Contact sales",
 			href: "/enterprise",
@@ -335,15 +362,17 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 
 									{/* Mobile Social Icons */}
 									<li className="flex items-center gap-4 pt-4 border-t border-border">
-										<a
-											href={config.githubUrl}
-											target="_blank"
-											rel="noopener noreferrer"
-											className="text-muted-foreground hover:text-accent-foreground p-2 rounded-md transition-colors"
-											aria-label="GitHub"
-										>
-											<Github className="h-5 w-5" />
-										</a>
+										{!hideSource && (
+											<a
+												href={config.githubUrl}
+												target="_blank"
+												rel="noopener noreferrer"
+												className="text-muted-foreground hover:text-accent-foreground p-2 rounded-md transition-colors"
+												aria-label="GitHub"
+											>
+												<Github className="h-5 w-5" />
+											</a>
+										)}
 										<a
 											href={config.discordUrl}
 											target="_blank"
@@ -366,15 +395,17 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 							<div className="flex w-full flex-col space-y-3 sm:flex-row sm:gap-3 sm:space-y-0 md:w-fit items-center">
 								{children}
 								<div className="flex items-center gap-1 lg:order-first">
-									<a
-										href={config.githubUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										className="text-muted-foreground hover:text-accent-foreground p-2 rounded-md transition-colors hidden xl:block"
-										aria-label="GitHub"
-									>
-										<Github className="h-5 w-5" />
-									</a>
+									{!hideSource && (
+										<a
+											href={config.githubUrl}
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-muted-foreground hover:text-accent-foreground p-2 rounded-md transition-colors hidden xl:block"
+											aria-label="GitHub"
+										>
+											<Github className="h-5 w-5" />
+										</a>
+									)}
 									<a
 										href={config.discordUrl}
 										target="_blank"
