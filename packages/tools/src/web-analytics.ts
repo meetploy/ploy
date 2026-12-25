@@ -13,6 +13,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	browserFamily,
 	isBrowserUserAgent,
 	isWebAnalyticsSiteToken,
 	resolveLogRetentionDays,
@@ -270,20 +271,7 @@ export function classifyWebAnalyticsUserAgent(userAgent: string): {
 		: /mobi|iphone|ipod|android|phone/i.test(userAgent)
 			? "mobile"
 			: "desktop";
-	const browser = /edg(e|a|ios)?\//i.test(userAgent)
-		? "Edge"
-		: /opr\/|opera/i.test(userAgent)
-			? "Opera"
-			: /samsungbrowser/i.test(userAgent)
-				? "Samsung Internet"
-				: /firefox|fxios/i.test(userAgent)
-					? "Firefox"
-					: /chrome|crios|chromium/i.test(userAgent)
-						? "Chrome"
-						: /safari/i.test(userAgent)
-							? "Safari"
-							: "Other";
-	return { device, browser };
+	return { device, browser: browserFamily(userAgent) };
 }
 
 export interface WebAnalyticsBeaconInput {

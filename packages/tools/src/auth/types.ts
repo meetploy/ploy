@@ -103,6 +103,8 @@ export interface AuthSettings {
 	 * skip every sign-up screen and the verification IP check.
 	 */
 	allowedSignupEmails?: readonly string[];
+	/** Record every sign-in of a user, see `recordSignIn`. Missing does not. */
+	signInRecords?: boolean;
 	/** Session lifetime in seconds. */
 	sessionExpiry: number;
 	/**
@@ -152,6 +154,8 @@ export interface RateLimitResult {
 	allowed: boolean;
 	/** Seconds until the window resets. */
 	retryAfter: number;
+	/** The counter could not be read, so `allowed` is only a default. */
+	unavailable?: boolean;
 }
 
 export interface RateLimiter {
@@ -189,6 +193,8 @@ export interface AuthRuntime {
 	 */
 	cookieDomain?: string | null;
 	clientIp: string | null;
+	/** The visitor's browser, when the request came from it. */
+	userAgent?: string | null;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
 	/** Displayed on hosted pages, in passkey prompts and in auth emails. */

@@ -93,6 +93,7 @@ import {
 	type StoredSession,
 	cookieSessionToken,
 } from "./session.js";
+import { deleteUserSignInRecords, recordSignIn } from "./sign-in-records.js";
 import {
 	findNativeSession,
 	issueNativeSession,
@@ -800,6 +801,11 @@ async function signIn(
 	transport: SessionTransport = "cookie",
 ): Promise<NativeSessionTokens | null> {
 	const publicUser = toPublicUser(user);
+	const record = {
+		userId: user.id,
+		method: source.method,
+		provider: source.provider,
+	};
 	if (!source.newUser) {
 		await runBeforeHook(
 			rt,
@@ -809,13 +815,19 @@ async function signIn(
 				code: "signin_blocked",
 				message: "Sign-in is not allowed for this account.",
 			},
-		);
+		).catch((error: unknown) => {
+			if (error instanceof AuthHttpError && error.code === "signin_blocked") {
+				recordSignIn(rt, { ...record, result: "refused" });
+			}
+			throw error;
+		});
 	}
 	const tokens =
 		transport === "token" ? await issueNativeSession(rt, user) : null;
 	if (!tokens) {
 		await startSession(c, rt, user);
 	}
+	recordSignIn(rt, { ...record, result: "success" });
 	notify(rt, "afterSignIn", { user: publicUser, ...source });
 	return tokens;
 }
@@ -2568,8 +2580,14 @@ export function createAuthRoutes(
 					"invalid_credentials",
 				);
 			}
+			const record = {
+				userId: user.id,
+				method: "password",
+				provider: null,
+			} as const;
 			const result = await verifyPassword(password, user.password_hash);
 			if (!result.valid) {
+				recordSignIn(rt, { ...record, result: "failed" });
 				throw new AuthHttpError(
 					401,
 					"Invalid credentials",
@@ -2589,6 +2607,9 @@ export function createAuthRoutes(
 			}
 			if (transport === "cookie" && requiresVerification(rt, user)) {
 				rememberPendingVerification(c, rt, user);
+			}
+			if (requiresVerification(rt, user)) {
+				recordSignIn(rt, { ...record, result: "refused" });
 			}
 			assertEmailVerified(rt, user);
 			const session = await signIn(
@@ -2901,6 +2922,14 @@ export function createAuthRoutes(
 				);
 			}
 			if (!emailCodeMatches(row.token_hash, row.id, code, rt.secret)) {
+				if (row.user_id) {
+					recordSignIn(rt, {
+						userId: row.user_id,
+						method: "email_code",
+						provider: null,
+						result: "failed",
+					});
+				}
 				throw invalidEmailCode();
 			}
 			const claimed = await consumeToken(
@@ -3448,6 +3477,7 @@ export function createAuthRoutes(
 					user.id,
 				]);
 			}
+			await deleteUserSignInRecords(rt.store, user.id);
 			await rt.store.execute(`DELETE FROM ${users} WHERE id = ?`, [user.id]);
 			return c.json({ success: true, revokedProviders });
 		}),
@@ -3904,6 +3934,11 @@ export function createAuthRoutes(
 				verification = null;
 			}
 			if (!verification?.verified) {
+				recordSignIn(rt, {
+					...PASSKEY_SOURCE,
+					userId: user.id,
+					result: "failed",
+				});
 				throw new AuthHttpError(
 					401,
 					"Passkey verification failed",
@@ -3914,6 +3949,13 @@ export function createAuthRoutes(
 				`UPDATE ${rt.tables.passkeys} SET counter = ?, last_used_at = ? WHERE id = ?`,
 				[verification.authenticationInfo.newCounter, now(), passkey.id],
 			);
+			if (requiresVerification(rt, user)) {
+				recordSignIn(rt, {
+					...PASSKEY_SOURCE,
+					userId: user.id,
+					result: "refused",
+				});
+			}
 			assertEmailVerified(rt, user);
 			await signIn(c, rt, user, { ...PASSKEY_SOURCE, newUser: false });
 			return c.json({ user: toPublicUser(user) });

@@ -8,6 +8,7 @@ export * from "./auth-email-restrictions.js";
 export * from "./auth-email-templates.js";
 export * from "./auth-hook-runtime.js";
 export * from "./auth-session.js";
+export * from "./auth-sign-in-records.js";
 export * from "./auth-scopes.js";
 export * from "./cache-runtime.js";
 export * from "./client-ip.js";
