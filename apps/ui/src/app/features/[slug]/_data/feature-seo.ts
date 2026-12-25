@@ -812,7 +812,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 	auth: {
 		seoTitle: "User authentication for React and Next.js apps",
 		seoDescription:
-			"Ploy Auth adds sign-up and sign-in with email, passkeys, Google, Apple, and GitHub in one line of ploy.yaml, with users stored in a database you own.",
+			"Ploy Auth adds sign-up and sign-in with email, passkeys, Google, Apple, and GitHub in one line of ploy.yaml, with users stored in a database attached to your project.",
 		answer: {
 			question: "How do I add user authentication to my app?",
 			text: "Add auth: with a database binding to ploy.yaml and deploy. Ploy Auth creates the user tables in a SQLite database attached to your project, serves sign-up, sign-in, and session endpoints on your own domain, and ships React components for the forms. Email and password, passkeys, Google, Apple, and GitHub sign-in are toggled per project in the dashboard.",
