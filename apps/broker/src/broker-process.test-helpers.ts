@@ -198,6 +198,8 @@ export async function startBroker(
 				S3_REGION: "auto",
 				S3_ACCESS_KEY_ID: "test",
 				S3_SECRET_ACCESS_KEY: "test",
+				// Formatted output keeps the process alive after its last line.
+				LOG_PRETTY: "false",
 				...env,
 			},
 			stdio: ["ignore", "pipe", "pipe"],
