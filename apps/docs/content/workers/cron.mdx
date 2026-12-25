@@ -92,13 +92,30 @@ interface ScheduledEvent {
 
 The schedule does not start a run while the previous run of the same trigger is still going. The next run waits for it, and it is skipped if the earlier run takes longer than a minute past the scheduled time. A project runs up to 1 (Free), 2 (Pro), or 5 (Enterprise) cron triggers at once.
 
-A run can take up to 60 minutes. After that, Ploy records it as failed and the schedule continues. Until then, a run that hangs holds back its own trigger and counts towards the number your project can run at once. On Free, it holds back all cron triggers of the project. To avoid this, set a timeout on the requests your handler makes.
+## Time Limit
 
-In a few cases two runs of the same trigger can still overlap, so make your handler safe for that:
+| Plan       | Longest run |
+| ---------- | ----------- |
+| Free       | 15 minutes  |
+| Pro        | 60 minutes  |
+| Enterprise | 60 minutes  |
 
-- A run that reaches the 60 minutes or loses its connection to Ploy is recorded as failed and is not started again. Its code may still be going when the next run starts.
-- A run that a Ploy release cuts off is not started again either. It is recorded as failed about an hour after it started, and the next run can start before that, while its code is still going.
-- A run that you trigger by hand starts right away, even if another one is going.
+After that, Ploy records the run as failed and frees its place, so waiting triggers can start. If your plan changes during a run, the new limit counts from the next run. On a self-hosted instance, the limit follows the plan of the organization, which is Free unless you assign another one.
+
+Until the limit, a run that hangs holds back its own trigger and counts towards the number your project can run at once. A Free project runs one cron trigger at a time, so a run that hangs holds back all its other cron triggers for up to 15 minutes. To avoid this, set a timeout on the requests your handler makes.
+
+## When a Run Is Cut Off
+
+A run is cut off when it reaches the time limit, when its connection to Ploy breaks, or when a Ploy release interrupts it. **Ploy records it as failed and never starts it again. The trigger waits for its next scheduled time.**
+
+For a job that runs once a day, this means that its work is not done until the next day. So write the handler to catch up: save how far the last successful run got, and start there instead of handling only the current day. If the work can't wait, trigger the cron by hand.
+
+Ploy does not stop the code of a run that is cut off, so it can still be running when the next run starts. Two runs of the same trigger can overlap in these cases, so make your handler safe for that:
+
+- A run is cut off, and the next one starts while its code is still running.
+- You trigger a run by hand while another one is going.
+
+A run that a Ploy release interrupts is shown as running at first and is recorded as failed about an hour after it started. The next run does not wait for that.
 
 For work that takes longer than one run's CPU limit, trigger a [workflow](/workflows) from the cron handler and split the work into steps.
 

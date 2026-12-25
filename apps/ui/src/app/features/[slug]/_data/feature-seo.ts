@@ -534,7 +534,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 				question:
 					"What happens if a run is still going when the next one is due?",
 				answer:
-					"The next run waits for the current one, and it is skipped if the earlier run is still going more than a minute past the scheduled time. A run can take up to 60 minutes. After that it is recorded as failed and the schedule continues, although its code may still be running.",
+					"The next run waits for the current one, and it is skipped if the earlier run is still going more than a minute past the scheduled time. A run can take up to 15 minutes on Free and 60 minutes on Pro and Enterprise. After that it is recorded as failed and is not started again. The schedule continues, although the code of that run may still be running.",
 			},
 			{
 				question: "What is the difference between cron and timers?",

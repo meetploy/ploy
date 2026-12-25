@@ -2,7 +2,15 @@ import dns from "node:dns";
 import { createServer, type Server } from "node:http";
 
 import { Agent, setGlobalDispatcher } from "undici";
-import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	test,
+	vi,
+} from "vitest";
 
 import {
 	CronExecutionStatus,
@@ -20,6 +28,12 @@ import {
 	triggerCronBinding,
 } from "@meetploy/tools";
 
+import {
+	claimCronRuns,
+	deliverClaimedRun,
+	findActiveCronBindings,
+	trackCronRun,
+} from "./cron-polling.js";
 import { processQueueMessage } from "./queue-polling.js";
 import { processTimerEntry } from "./timer-polling.js";
 import { processWorkflowExecution } from "./workflow-polling.js";
@@ -201,6 +215,7 @@ test("a cron run whose connection breaks after sending is not started again", as
 
 	expect(requests).toBe(1);
 	expect(run.status).toBe(CronExecutionStatus.FAILED);
+	expect(run.errorMessage).toContain("connection to the handler broke");
 });
 
 test("a cron run moves on from a pod that is gone", async () => {
@@ -233,18 +248,6 @@ test("a call does not fail on a connection that the pod has just closed", async 
 	}
 	expect(requests).toBe(3);
 });
-
-test("a cron run that never answers fails after its own limit", async () => {
-	answerAfterMs = "never";
-	shortenOwnLimits();
-
-	const run = await runCron();
-
-	expect(setLimits).toEqual([60 * MINUTE_MS]);
-	expect(requests).toBe(1);
-	expect(run.status).toBe(CronExecutionStatus.FAILED);
-	expect(run.errorMessage).toContain("TimeoutError");
-}, 8_000);
 
 test("a queue message that outlasts Node's own limit is delivered once", async () => {
 	const message = await deliverMessage();
@@ -301,4 +304,138 @@ test("a workflow call that outlasts Node's own limit is sent once", async () => 
 	await processWorkflowExecution(execution);
 
 	expect(requests).toBe(1);
+});
+
+describe("the limit of a cron run", () => {
+	/** How long a minute of work, or of a limit, lasts here. */
+	const SHORT_MINUTE_MS = 40;
+
+	beforeEach(() => {
+		setNodeLimit(MINUTE_MS);
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+			setLimits.push(ms);
+			return timeout((ms / MINUTE_MS) * SHORT_MINUTE_MS);
+		});
+	});
+
+	const setPlan = async (plan: OrganizationPlan) =>
+		await db
+			.update(tables.organization)
+			.set({ plan })
+			.where(eq(tables.organization.id, ID));
+
+	async function addTriggers(...names: string[]) {
+		await db.insert(tables.projectCronBinding).values(
+			names.map((bindingName) => ({
+				projectId: ID,
+				bindingName,
+				cronExpression: "* * * * *",
+			})),
+		);
+	}
+
+	/** Claims a tick of the trigger, as the poll does when it is due. */
+	async function claim(name: string, tickSecond = 1) {
+		const due = (await findActiveCronBindings())
+			.filter((row) => row.projectId === ID && row.bindingName === name)
+			.map((binding) => ({
+				binding,
+				tick: new Date(tickSecond * 1000),
+				tickSecond,
+			}));
+		const [run] = await claimCronRuns(due, false);
+		return run as typeof run | undefined;
+	}
+
+	const start = async (run: Awaited<ReturnType<typeof claim>>) =>
+		await trackCronRun(run!.binding, () => deliverClaimedRun(run!));
+
+	test.each([
+		[OrganizationPlan.FREE, CronExecutionStatus.FAILED],
+		[OrganizationPlan.PRO, CronExecutionStatus.COMPLETED],
+		[OrganizationPlan.ENTERPRISE, CronExecutionStatus.COMPLETED],
+	])("ends a run of 30 minutes on %s as %s", async (plan, status) => {
+		answerAfterMs = 30 * SHORT_MINUTE_MS;
+		await setPlan(plan);
+		await addTriggers("TICK");
+
+		expect((await start(await claim("TICK"))).status).toBe(status);
+		expect(requests).toBe(1);
+	});
+
+	test.each([
+		[
+			OrganizationPlan.FREE,
+			15,
+			"15 minutes, the limit on the Free plan for one cron run.",
+		],
+		[OrganizationPlan.PRO, 60, "60 minutes, the limit for one cron run."],
+	])("on %s is %i minutes", async (plan, minutes, reason) => {
+		answerAfterMs = "never";
+		await setPlan(plan);
+		await addTriggers("TICK");
+
+		const run = await start(await claim("TICK"));
+
+		expect(setLimits).toEqual([minutes * MINUTE_MS]);
+		expect(requests).toBe(1);
+		expect(run.status).toBe(CronExecutionStatus.FAILED);
+		expect(run.errorMessage).toContain(`Cut off after ${reason}`);
+		expect(run.errorMessage).not.toContain("TimeoutError");
+	});
+
+	test("holds for a run that is triggered by hand", async () => {
+		answerAfterMs = 0;
+		await setPlan(OrganizationPlan.FREE);
+
+		await runCron();
+
+		expect(setLimits).toEqual([15 * MINUTE_MS]);
+	});
+
+	test("is the longer one while the plan is not known", async () => {
+		answerAfterMs = 0;
+		await setPlan(OrganizationPlan.FREE);
+		await addTriggers("TICK");
+		const run = (await claim("TICK"))!;
+
+		await start({ ...run, binding: { ...run.binding, project: null } });
+
+		expect(setLimits).toEqual([60 * MINUTE_MS]);
+	});
+
+	test("changes with the plan from the next run on", async () => {
+		answerAfterMs = 30 * SHORT_MINUTE_MS;
+		await setPlan(OrganizationPlan.FREE);
+		await addTriggers("TICK");
+
+		const running = start(await claim("TICK", 1));
+		await vi.waitFor(() => expect(requests).toBe(1));
+		await setPlan(OrganizationPlan.PRO);
+
+		expect((await running).status).toBe(CronExecutionStatus.FAILED);
+		expect((await start(await claim("TICK", 2))).status).toBe(
+			CronExecutionStatus.COMPLETED,
+		);
+		expect(setLimits).toEqual([15 * MINUTE_MS, 60 * MINUTE_MS]);
+	});
+
+	test("frees the slot of a Free project for its next trigger", async () => {
+		answerAfterMs = "never";
+		await setPlan(OrganizationPlan.FREE);
+		await addTriggers("HANGS", "OTHER");
+
+		const hanging = start(await claim("HANGS"));
+		await vi.waitFor(() => expect(requests).toBe(1));
+		expect(await claim("OTHER")).toBeUndefined();
+		await hanging;
+
+		answerAfterMs = 0;
+		expect((await start(await claim("OTHER"))).status).toBe(
+			CronExecutionStatus.COMPLETED,
+		);
+		expect(await claim("HANGS", 1)).toBeUndefined();
+		expect(await claim("HANGS", 2)).toBeDefined();
+	});
 });

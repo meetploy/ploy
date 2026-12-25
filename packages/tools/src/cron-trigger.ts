@@ -9,8 +9,9 @@ import {
 } from "@meetploy/db";
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { CRON_RUN_LIMIT_MS } from "@meetploy/shared";
+import { cronRunLimitMs } from "@meetploy/shared";
 
+import { wasNeverSent } from "./call-failure.js";
 import { handlerInternalFetch } from "./handler-affinity.js";
 import { recordProjectFailure } from "./project-failure-log.js";
 
@@ -106,7 +107,7 @@ export async function triggerCronBinding(
 ): Promise<typeof tables.cronExecution.$inferSelect> {
 	const project = await db.query.project.findFirst({
 		where: { id: { eq: binding.projectId } },
-		with: { organization: { columns: { status: true } } },
+		with: { organization: { columns: { status: true, plan: true } } },
 	});
 	if (!project) {
 		throw new Error(`Cron binding ${binding.id} has no project`);
@@ -142,7 +143,26 @@ export async function triggerCronBinding(
 	return await deliverCronRun(binding, execution, {
 		deploymentHost,
 		scheduledTime,
+		plan: project.organization.plan,
 	});
+}
+
+/** What the project reads about a run whose call got no answer. */
+function cutOffReason(
+	error: unknown,
+	limitMs: number,
+	plan: string | undefined,
+	isPastLimit: boolean,
+): string {
+	const consequence =
+		"The run is not started again; the trigger goes on at its next scheduled time. The handler's code may still be running.";
+	if (isPastLimit) {
+		const onPlan = plan === "free" ? " on the Free plan" : "";
+		return `Cut off after ${String(limitMs / 60_000)} minutes, the limit${onPlan} for one cron run. ${consequence}`;
+	}
+	return wasNeverSent(error)
+		? formatErrorChain(error)
+		: `Cut off: the connection to the handler broke before the run ended. ${consequence}\n${formatErrorChain(error)}`;
 }
 
 /** Sends a run that is already recorded as running, and records its outcome. */
@@ -152,9 +172,13 @@ export async function deliverCronRun(
 	{
 		deploymentHost,
 		scheduledTime,
-	}: { deploymentHost: string; scheduledTime: Date },
+		plan,
+	}: { deploymentHost: string; scheduledTime: Date; plan: string | undefined },
 ): Promise<typeof tables.cronExecution.$inferSelect> {
 	const startedAt = Date.now();
+	const limitMs = cronRunLimitMs(plan);
+	const signal = AbortSignal.timeout(limitMs);
+	let answered = false;
 
 	try {
 		// All trigger metadata is carried in headers — sending no body keeps
@@ -176,9 +200,10 @@ export async function deliverCronRun(
 					"X-Ploy-Host": deploymentHost,
 					"X-Trace-Id": execution.id,
 				},
-				signal: AbortSignal.timeout(CRON_RUN_LIMIT_MS),
+				signal,
 			},
 		);
+		answered = true;
 
 		const durationMs = Date.now() - startedAt;
 
@@ -257,7 +282,9 @@ export async function deliverCronRun(
 		);
 	} catch (err) {
 		const durationMs = Date.now() - startedAt;
-		const errorMessage = formatErrorChain(err);
+		const errorMessage = answered
+			? formatErrorChain(err)
+			: cutOffReason(err, limitMs, plan, signal.aborted);
 		const [updated] = await db
 			.update(tables.cronExecution)
 			.set({

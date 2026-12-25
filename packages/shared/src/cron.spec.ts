@@ -2,9 +2,21 @@ import { describe, expect, test } from "vitest";
 
 import {
 	cronMatchesDate,
+	cronRunLimitMs,
 	mostRecentTick,
 	parseCronExpression,
 } from "./cron.js";
+
+test.each([
+	["free", 15],
+	["pro", 60],
+	["enterprise", 60],
+	["something new", 60],
+	[null, 60],
+	[undefined, 60],
+])("a cron run on the plan %s may take %i minutes", (plan, minutes) => {
+	expect(cronRunLimitMs(plan)).toBe(minutes * 60_000);
+});
 
 describe("parseCronExpression", () => {
 	test("normalizes a 5-field expression to 6 fields pinned to second 0", () => {

@@ -246,7 +246,7 @@ describe("abandoned cron runs", () => {
 		const stale = await run(STALE);
 		expect(stale?.status).toBe(CronExecutionStatus.FAILED);
 		expect(stale?.completedAt).not.toBeNull();
-		expect(stale?.errorMessage).toContain("Abandoned");
+		expect(stale?.errorMessage).toContain("Cut off");
 		expect((await run(RECENT))?.status).toBe(CronExecutionStatus.RUNNING);
 		expect((await run(DONE))?.status).toBe(CronExecutionStatus.COMPLETED);
 	});

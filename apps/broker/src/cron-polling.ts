@@ -16,7 +16,7 @@ import {
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
-	CRON_RUN_LIMIT_MS,
+	LONGEST_CRON_RUN_LIMIT_MS,
 	mostRecentTick,
 	parseCronExpression,
 	usageLimitsEnforced,
@@ -33,7 +33,7 @@ import { measureBrokerPoll } from "./poll-metrics.js";
 // A run whose broker stops mid-flight (deploy, crash) never records its outcome
 // and would read as running forever. A live broker records a run that reaches
 // its limit itself, so the sweep starts a little later.
-export const ABANDONED_CRON_RUN_MS = CRON_RUN_LIMIT_MS + 5 * 60 * 1000;
+export const ABANDONED_CRON_RUN_MS = LONGEST_CRON_RUN_LIMIT_MS + 5 * 60 * 1000;
 const ABANDONED_CRON_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 const CRON_POLL_INTERVAL_MS = Number(process.env.CRON_POLL_INTERVAL) || 1_000;
@@ -343,6 +343,7 @@ export async function deliverClaimedRun({
 			deliverCronRun(row, execution, {
 				deploymentHost: project?.deploymentUrl ?? "",
 				scheduledTime: tick,
+				plan: project?.organization?.plan,
 			}),
 	);
 }
@@ -467,7 +468,8 @@ export async function failAbandonedCronRuns(now = new Date()): Promise<number> {
 		.set({
 			status: CronExecutionStatus.FAILED,
 			completedAt: now,
-			errorMessage: "Abandoned: the run never reported an outcome",
+			errorMessage:
+				"Cut off, most likely by a Ploy release or restart. Whether the run ended is not known. It is not started again; the trigger goes on at its next scheduled time.",
 		})
 		.where(
 			and(
