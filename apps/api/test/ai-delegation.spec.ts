@@ -336,13 +336,26 @@ for (const [name, routes] of [
 				).toBe(403);
 			}
 		});
-		it("revokes only matching project/deployment grants and is idempotent", async () => {
-			for (let i = 0; i < 2; i++) {
-				expect(
-					(await request("/delegate/revoke", owner, { grantId: "grant" }))
-						.status,
-				).toBe(200);
-			}
+		it.each([0, 2])(
+			"revokes with the final count %i from the revoking statement alone and is idempotent",
+			async (requestCount) => {
+				mocks.returning.mockResolvedValue([{ requestCount }]);
+				for (let i = 1; i <= 2; i++) {
+					const response = await request("/delegate/revoke", owner, {
+						grantId: "grant",
+					});
+					expect(response.status).toBe(200);
+					expect(await response.json()).toEqual({
+						revoked: true,
+						requestCount,
+					});
+					expect(mocks.update).toHaveBeenCalledTimes(i);
+				}
+				expect(mocks.grant).not.toHaveBeenCalled();
+				expect(mocks.fetch).not.toHaveBeenCalled();
+			},
+		);
+		it("answers 404 for a grant it may not revoke and 400 without one", async () => {
 			mocks.returning.mockResolvedValue([]);
 			expect(
 				(await request("/delegate/revoke", owner, { grantId: "foreign" }))

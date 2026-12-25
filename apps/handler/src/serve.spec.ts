@@ -969,7 +969,11 @@ function wrapperModuleExports(
 		initializeCache: () => ({}),
 		runAsDelivery: (handler: () => unknown) => cacheCaller.run(true, handler),
 		initializeEmail: () => ({}),
-		initializeAuth: () => ({}),
+		initializeAuth: (
+			_service: unknown,
+			_endpoint: string,
+			publicOrigin: string,
+		) => ({ publicOrigin }),
 		createInboundEmail: async () => ({ message: {}, result: () => ({}) }),
 	};
 	runInNewContext(source, sandbox);
@@ -987,6 +991,49 @@ function cronTriggerRequest(headers: Record<string, string> = {}): Request {
 		},
 	});
 }
+
+describe("generateWrapperCode auth binding", () => {
+	it.each([
+		["https", "http://app.example.com/account", {}, "https://app.example.com"],
+		["http", "http://app.test:8080/account", {}, "http://app.test:8080"],
+		[
+			"https",
+			"http://127.0.0.1:4000/account",
+			{
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Host": "app.example.com",
+			},
+			"https://app.example.com",
+		],
+		[
+			"https",
+			"http://app.example.com/account",
+			{ "X-Ploy-Host": "other.example.com", "X-Forwarded-Host": "x.test" },
+			"https://app.example.com",
+		],
+	] as const)(
+		"names the origin the worker is served on (%s, %s)",
+		async (publicProtocol, url, headers, publicOrigin) => {
+			let seen: unknown;
+			const wrapper = instantiateWrapper(
+				baseWrapperConfig({
+					authBinding: { databaseId: "auth-db" },
+					publicProtocol,
+				}),
+				{
+					userWorkerModule: {
+						fetch: async (_request: unknown, env: unknown) => {
+							seen = (env as { PLOY_AUTH: unknown }).PLOY_AUTH;
+							return new Response(null, { status: 204 });
+						},
+					},
+				},
+			);
+			await wrapper.fetch(new Request(url, { headers }), {}, {});
+			expect(seen).toEqual({ publicOrigin });
+		},
+	);
+});
 
 describe("generateWrapperCode cron trigger delivery", () => {
 	it("invokes the scheduled handler of a pure worker module", async () => {

@@ -187,11 +187,14 @@ const AUTH_RUNTIME_CODE = `
 var AUTH_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS)};
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
-export function initializeAuth(service, endpoint) {
-	async function makeAuthRequest(path, method, body, authToken) {
+export function initializeAuth(service, endpoint, publicOrigin) {
+	async function makeAuthRequest(path, method, body, authToken, origin) {
 		const headers = {
 			"Content-Type": "application/json",
 		};
+		if (origin) {
+			headers["X-Ploy-Public-Origin"] = origin;
+		}
 		if (authToken) {
 			headers["Authorization"] = "Bearer " + authToken;
 		}
@@ -213,9 +216,19 @@ export function initializeAuth(service, endpoint) {
 		return data;
 	}
 
+	// The links in an email point to the origin the worker is served on. Without
+	// one, Ploy Auth sends no email with a link.
+	async function makeEmailRequest(path, body, options) {
+		return await makeAuthRequest(path, "POST", { ...body, redirect: options?.redirect, clientIp: options?.ip }, undefined, publicOrigin);
+	}
+
 	return {
-		async signup(email, password, metadata) {
-			return await makeAuthRequest("/signup", "POST", { email, password, metadata });
+		async signup(email, password, metadata, options) {
+			const body = { email, password, metadata };
+			// The call without options sends no verification email and must stay so.
+			if (!options) return await makeAuthRequest("/signup", "POST", body);
+			if (options.transport === "token") body.transport = "token";
+			return await makeEmailRequest("/signup", body, options);
 		},
 		async signin(email, password, options) {
 			// Server code signing a visitor in passes the IP of the request it is
@@ -224,6 +237,18 @@ export function initializeAuth(service, endpoint) {
 			if (typeof options?.ip === "string" && options.ip) body.clientIp = options.ip;
 			if (options?.transport === "token") body.transport = "token";
 			return await makeAuthRequest("/signin", "POST", body);
+		},
+		async requestEmailCode(email, options) {
+			await makeEmailRequest("/email-code", { email, metadata: options?.metadata }, options);
+		},
+		async verifyEmailCode(email, code, options) {
+			return await makeAuthRequest("/email-code/verify", "POST", { email, code, transport: "token", clientIp: options?.ip });
+		},
+		async requestPasswordReset(email, options) {
+			await makeEmailRequest("/password/forgot", { email }, options);
+		},
+		async resetPassword(token, password, options) {
+			await makeAuthRequest("/password/reset", "POST", { token, password, clientIp: options?.ip });
 		},
 		async signout(sessionToken) {
 			return await makeAuthRequest("/signout", "POST", {}, sessionToken);
@@ -2547,7 +2572,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAuth } from "./__ploy_runtime/auth-runtime.js";',
 		);
 		initializations.push(
-			`const __PLOY_AUTH = initializeAuth(withDiagnosticContext(platformEnv.__ployInternal, request), ${JSON.stringify(`http://internal${authRuntimePath(config.projectId, config.deploymentId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
+			`const __PLOY_AUTH = initializeAuth(withDiagnosticContext(platformEnv.__ployInternal, request), ${JSON.stringify(`http://internal${authRuntimePath(config.projectId, config.deploymentId)}`)}, ${JSON.stringify(`${config.publicProtocol ?? "https"}://`)} + runtimeHost);`,
 		);
 		envInjections.push("userEnv.PLOY_AUTH = __PLOY_AUTH;");
 	}
