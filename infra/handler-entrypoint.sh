@@ -61,10 +61,25 @@ if [ -n "$cache_bytes" ]; then
 	echo "Worker cache budget: $cache_bytes bytes"
 fi
 
+# A job container shares the owning pod's identity, not its execution thread.
+# Never expose its trusted ingress on a pod IP, or forward it back to itself.
+set --
+case "${HANDLER_ROLE:-http}" in
+	http) ;;
+	jobs)
+		export HANDLER_JOB_ISOLATION=false
+		set -- --socket-addr http=127.0.0.1:8083 --socket-addr internal=127.0.0.1:8082
+		;;
+	*)
+		echo "ERROR: HANDLER_ROLE must be http or jobs" >&2
+		exit 1
+		;;
+esac
+
 # Bypass pnpm's shell launcher so tini delivers SIGTERM to the draining server.
 # The image sets WORKERD_BIN to Ploy's workerd build, which enforces per-request
 # CPU limits; the npm binary is the fallback for other images.
-exec "${WORKERD_BIN:-/app/node_modules/workerd/bin/workerd}" serve --experimental workerd.capnp \
+exec "${WORKERD_BIN:-/app/node_modules/workerd/bin/workerd}" serve --experimental "$@" workerd.capnp \
 	--external-addr "internal=$INTERNAL_ADDR" \
 	--external-addr "s3=$S3_ADDR" \
 	--external-addr "db=$DB_ADDR" \
