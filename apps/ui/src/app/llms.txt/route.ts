@@ -2,7 +2,7 @@ import { featureList } from "@/app/features/[slug]/_data/features";
 import { alternatives } from "@/lib/alternatives";
 import { comparisons } from "@/lib/comparisons";
 import { getGuides, guidePath } from "@/lib/guides";
-import { PRICING_PLANS } from "@/lib/pricing";
+import { AI_USAGE_TERMS, PRICING_PLANS } from "@/lib/pricing";
 import { canonical, SITE_DESCRIPTION, SITE_ENTITY, SITE_NAME } from "@/lib/seo";
 
 import type { GuideSection } from "@/lib/guides";
@@ -65,6 +65,8 @@ git init -b main && git add -A && git commit -m "First version"
 npx @meetploy/cli push --project <project-id>
 \`\`\`
 
+\`git init -b main\` is for a project that is not a git repository of its own yet; without it, \`git add\` fails or puts the files into a repository around the folder. The branch name matters: \`main\` goes live, and a push from any other branch gives only a preview.
+
 - [Docs index for agents](${DOCS_URL}/llms.txt): common tasks first, then every docs page as markdown
 - [Agent setup](${DOCS_URL}/agent-setup/prompt.md): installs the CLI and the Ploy skill, and sums up the platform in one page
 - [ploy.yaml reference](${DOCS_URL}/platform/configuration.md): every configuration key
@@ -84,6 +86,8 @@ ${guideLinks("learn")}
 ## Pricing
 
 ${plans}
+
+${AI_USAGE_TERMS}
 
 - [Pricing](${canonical("/pricing.md")}): plans, per-plan limits, and pricing FAQ
 

@@ -236,7 +236,7 @@ curl http://localhost:8787/runs/<executionId>
 
 <!-- deploy -->
 
-In production, Ploy sets `PLOY_AI_URL` and `PLOY_AI_TOKEN` itself. The AI gateway is part of the Pro plan, also during the 7 free days, and not of the Free plan.
+In production, Ploy sets `PLOY_AI_URL` and `PLOY_AI_TOKEN` itself. The AI gateway is part of the Pro plan, also during the 7 free days, and not of the Free plan. A price for model usage is not published yet.
 
 ## Before real users talk to it
 
@@ -261,4 +261,4 @@ No. An agent is a loop: ask the model, run the tools it names, add the results, 
 
 ### What does running an agent on Ploy cost?
 
-Pro is $10 per month for the organization after 7 free days, and it includes workflows, the database, logs, and the AI gateway. If you call another model provider with your own key, that provider bills you for the model calls.
+Pro is $10 per month for the organization after 7 free days, and it includes workflows, the database, and logs. The AI gateway is part of the Pro plan. A price for model usage is not published yet. If you call a model provider with your own key instead, that provider bills you.

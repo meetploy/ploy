@@ -93,11 +93,13 @@ The user needs a Ploy account. Sign-up is at https://meetploy.com/signup, asks f
 npx @meetploy/cli auth login                                        # opens a browser once
 npx @meetploy/cli api org list --json                               # organization id
 npx @meetploy/cli api project create my-app --source ploy --org <org-id> --json
-git add -A && git commit -m "Deploy"
+git init -b main && git add -A && git commit -m "First version"
 npx @meetploy/cli push --project <project-id>
 npx @meetploy/cli api deployment list --project <project-id> --json
 npx @meetploy/cli api deployment logs <deployment-id>
 ```
+
+`git init -b main` is for a project that is not a git repository of its own yet; without it, `git add` fails or puts the files into a repository around the folder. The branch name matters: `main` goes live, and a push from any other branch gives only a preview.
 
 Commit the lockfile: the build installs with it, and npm, pnpm, and Yarn are supported. On a machine without a browser, set `PLOY_API_TOKEN` to the `accessToken` that `ploy auth login` stored in `~/.ploy/config.json` on another machine. It is valid for 30 days. Treat it as a password.
 

@@ -145,16 +145,20 @@ Deploy it from the command line. This needs a Ploy account: a person signs up at
 npx @meetploy/cli auth login                                  # opens a browser once
 npx @meetploy/cli api org list --json                         # organization id
 npx @meetploy/cli api project create my-app --source ploy --org <org-id> --json
-git init -b main && git add -A && git commit -m "Initial commit"
+git init -b main && git add -A && git commit -m "First version"
 npx @meetploy/cli push --project <project-id>                 # builds and deploys
 npx @meetploy/cli api deployment list --project <project-id>  # status
 \`\`\`
+
+\`git init -b main\` is for a project that is not a git repository of its own yet; without it, \`git add\` fails or puts the files into a repository around the folder. The branch name matters: \`main\` goes live, and a push from any other branch gives only a preview.
 
 Without a browser, set \`PLOY_API_TOKEN\` to the \`accessToken\` that \`ploy auth login\` stored in \`~/.ploy/config.json\` on another machine. It is valid for 30 days.
 
 ## Common tasks
 
 ${tasks}
+
+The AI gateway behind \`ai: true\` is part of the Pro plan. A price for model usage is not published yet.
 
 ## Reading these docs
 

@@ -56,7 +56,7 @@ export const platforms: Record<PlatformId, Platform> = {
 		strengths:
 			"Git push deploys Next.js, Vite, and TanStack Start apps, static sites, and TypeScript workers, with SQLite databases, queues, cron, durable workflows, state, file storage, sandboxes, auth, and an AI gateway declared in one ploy.yaml. The whole platform is open source and runs on your own servers.",
 		tradeoffs:
-			"Ploy runs TypeScript and JavaScript, not arbitrary Docker containers, so Python, Go, or Rails services need another home. Databases are SQLite rather than Postgres, git sources are GitHub and Ploy Git, and the ecosystem is younger than the incumbents'.",
+			"Ploy runs TypeScript and JavaScript, not arbitrary Docker containers, so Python, Go, or Rails services need another home. Databases are SQLite rather than Postgres, git sources are GitHub and Ploy Git, and the ecosystem is younger than the incumbents'. The AI gateway is part of the Pro plan. A price for model usage is not published yet.",
 	},
 	vercel: {
 		id: "vercel",

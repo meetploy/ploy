@@ -197,7 +197,7 @@ Use a `db` binding and a `messages` table with `chat_id`, `role`, `content`, and
 
 ### Does the cron run on the Free plan?
 
-Cron and state do; each cron run has a CPU-time budget that depends on the plan (10 s on Free). The AI gateway this bot uses for its replies needs a paid plan or the 7-day Pro trial every new account starts with. Self-hosting removes the plan limits.
+Cron and state do; each cron run has a CPU-time budget that depends on the plan (10 s on Free). The AI gateway this bot uses for its replies needs a paid plan or the 7-day Pro trial every new account starts with. A price for model usage is not published yet. Self-hosting removes the plan limits.
 
 ## Get started
 

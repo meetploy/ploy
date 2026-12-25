@@ -19,6 +19,13 @@ const UI = "https://meetploy.com";
 const DOCS = "https://docs.meetploy.com";
 const SOURCE_REPOSITORY = "github.com/meetploy/ploy";
 const GUIDE_PATH = /^\/(deploy|use-cases|learn)(\/|$)/;
+const AGENT_FILES = [
+	`${UI}/llms.txt`,
+	`${UI}/pricing.md`,
+	`${DOCS}/llms.txt`,
+	`${DOCS}/agent-setup/prompt.md`,
+	`${DOCS}/.well-known/agent-skills/ploy/SKILL.md`,
+];
 
 const appsDir = join(import.meta.dirname, "../..");
 const serverPath = (app: string) =>
@@ -382,11 +389,7 @@ describe.skipIf(!built && !process.env.CI)("public sites", () => {
 
 	it("has no dead link in the files agents read", async () => {
 		const files = [
-			`${UI}/llms.txt`,
-			`${UI}/pricing.md`,
-			`${DOCS}/llms.txt`,
-			`${DOCS}/agent-setup/prompt.md`,
-			`${DOCS}/.well-known/agent-skills/ploy/SKILL.md`,
+			...AGENT_FILES,
 			...pages.flatMap((page) => markdownUrl(page) ?? []),
 		];
 		const bodies = await mapConcurrently(files, async (url) => {
@@ -411,16 +414,56 @@ describe.skipIf(!built && !process.env.CI)("public sites", () => {
 					tags(page.html, "a").some((tag) => tag.includes(SOURCE_REPOSITORY)),
 			),
 		).toEqual([]);
-		for (const url of [
-			`${UI}/llms.txt`,
-			`${DOCS}/llms.txt`,
-			`${DOCS}/agent-setup/prompt.md`,
-			`${DOCS}/.well-known/agent-skills/ploy/SKILL.md`,
-		]) {
+		for (const url of AGENT_FILES) {
 			expect(await (await get(url)).text(), url).not.toContain(
 				SOURCE_REPOSITORY,
 			);
 		}
+	});
+
+	it("creates the repository before the first commit of a new project", async () => {
+		const files = [
+			...AGENT_FILES,
+			...pages.flatMap((page) =>
+				GUIDE_PATH.test(page.path) ? (markdownUrl(page) ?? []) : [],
+			),
+		];
+		const results = await mapConcurrently(files, async (url) => {
+			const text = await (await get(url)).text();
+			const commits = text.match(/^.*git add -A.*$/gm) ?? [];
+			const complete =
+				commits.every((line) => line.includes("git init -b main && ")) &&
+				text.includes("not a git repository of its own yet") &&
+				text.includes("only a preview");
+			return { url, commits: commits.length, complete };
+		});
+		const deploying = results.filter(({ commits }) => commits > 0);
+		expect(deploying.length).toBeGreaterThan(5);
+		expect(
+			deploying.filter(({ complete }) => !complete).map(({ url }) => url),
+		).toEqual([]);
+	});
+
+	it("never prices the AI gateway without a word on model usage", async () => {
+		const files = await mapConcurrently(AGENT_FILES, async (url) => ({
+			url,
+			text: squash(await (await get(url)).text()),
+		}));
+		const contents = pages
+			.filter(({ url }) => url.startsWith(UI))
+			.map(({ url, html }) => ({
+				url,
+				text: visibleText(/<main[\s>][\s\S]*<\/main>/.exec(html)?.[0] ?? html),
+			}));
+		expect(
+			[...contents, ...files].flatMap(({ url, text }) =>
+				/AIgateway/i.test(text) &&
+				text.includes("$10") &&
+				!text.includes("Apriceformodelusageisnotpublishedyet")
+					? [url]
+					: [],
+			),
+		).toEqual([]);
 	});
 
 	it("publishes a skill index whose digest matches the skill", async () => {

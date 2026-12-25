@@ -87,6 +87,8 @@ npx @meetploy/cli push --project <project-id>
 
 \`auth login\` opens a browser once. The other commands print the ids you need for the next one. The push builds the project, applies the migrations, and puts the app on an HTTPS address, which \`npx @meetploy/cli api deployment list --project <project-id>\` shows. Later changes need only a commit and the last command.
 
+\`git init -b main\` is for a project that is not a git repository of its own yet; without it, \`git add\` fails or puts the files into a repository around the folder. The branch name matters: \`main\` goes live, and a push from any other branch gives only a preview.
+
 If your code is on GitHub, connect the repository in the dashboard instead. Every push then deploys, and every branch gets its own preview address.`;
 }
 

@@ -14,6 +14,9 @@ export interface PricingPlan {
 export const TRIAL_TERMS =
 	"New accounts add a card at sign-up and get 7 days of Pro free. Cancel before the trial ends and nothing is charged.";
 
+export const AI_USAGE_TERMS =
+	"The AI gateway is part of the Pro plan. A price for model usage is not published yet.";
+
 /** Single source of truth for the pricing page, /pricing.md, and /llms.txt. */
 export const PRICING_PLANS: PricingPlan[] = [
 	{
@@ -120,7 +123,7 @@ export const pricingFaq: FaqItem[] = [
 	{
 		question: "What does the Pro plan add?",
 		answer:
-			"Pro adds unlimited repositories, custom domains, the AI gateway, higher concurrency, advanced analytics, 90-day data retention, and priority support. Runtime limits rise too: 30 seconds of CPU time per HTTP request instead of 1 second, 5 minutes per cron run and workflow step, and 10 queue messages or workflow executions at once per project instead of 2.",
+			"Pro adds unlimited repositories, custom domains, the AI gateway, higher concurrency, advanced analytics, 90-day data retention, and priority support. Runtime limits rise too: 30 seconds of CPU time per HTTP request instead of 1 second, 5 minutes per cron run and workflow step, and 10 queue messages or workflow executions at once per project instead of 2. A price for model usage is not published yet.",
 	},
 	{
 		question: "Is Ploy priced per seat?",
@@ -130,7 +133,7 @@ export const pricingFaq: FaqItem[] = [
 	{
 		question: "Do databases, queues, cron, and workflows cost extra?",
 		answer:
-			"No. SQLite databases, queues, cron triggers, durable workflows, state, file storage, and auth are part of every plan, including Free and self-hosted, and none of them has a meter of its own. Custom domains and the AI gateway need Pro or Enterprise on the managed cloud.",
+			"No. SQLite databases, queues, cron triggers, durable workflows, state, file storage, and auth are part of every plan, including Free and self-hosted, and none of them has a meter of its own. Custom domains and the AI gateway need Pro or Enterprise on the managed cloud. A price for model usage is not published yet.",
 	},
 	{
 		question: "What are the limits on the Free plan?",

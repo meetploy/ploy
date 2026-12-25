@@ -35,7 +35,7 @@ This guide covers the move itself. For the feature-by-feature table, see the [Pl
 | Cron                | Included, 5- or 6-field expressions                      | Scheduled Functions                         |
 | Durable workflows   | Included, step retries and resume                        | Not a platform feature                      |
 | Authentication      | Included (`auth:` in `ploy.yaml`)                        | Via integrations                            |
-| AI gateway          | Included, OpenAI-compatible                              | Not a platform feature                      |
+| AI gateway          | Part of Pro, OpenAI-compatible                           | Not a platform feature                      |
 | Entry price         | 7 days free, then Pro $10/month; self-host free          | Free tier; paid plans per member            |
 
 ## Where Ploy is the better fit
@@ -71,7 +71,7 @@ Ploy's source is public and the platform runs on your own servers with Docker Co
 
 ### Flat pricing
 
-Hosted Ploy is free for up to 3 repositories and 1 concurrent deployment; Pro is $10 per month with unlimited repositories and custom domains. There is no per-member charge.
+Hosted Ploy is free for up to 3 repositories and 1 concurrent deployment; Pro is $10 per month with unlimited repositories and custom domains. There is no per-member charge. The AI gateway is part of the Pro plan. A price for model usage is not published yet.
 
 ## Where Netlify is the better fit
 

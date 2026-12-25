@@ -4,6 +4,7 @@ import {
 	markdownTable,
 } from "@/lib/markdown-mirror";
 import {
+	AI_USAGE_TERMS,
 	PLAN_LIMIT_COLUMNS,
 	PLAN_LIMITS,
 	PRICING_PLANS,
@@ -51,6 +52,7 @@ Self-hosted installs have none of these limits.
 
 - Self-hosting has no licence fee and no usage limits; you supply the infrastructure.
 - ${TRIAL_TERMS}
+- ${AI_USAGE_TERMS}
 - Pro is billed monthly, per organization, not per member.
 - Enterprise pricing is quoted per organization: contact sales@meetploy.com.
 - Full pricing page: ${canonical("/pricing")}

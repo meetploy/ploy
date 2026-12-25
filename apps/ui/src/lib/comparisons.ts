@@ -95,8 +95,9 @@ const platformServices = (competitor: {
 		},
 		{
 			title: "AI gateway",
-			description: "Model access without provider keys",
-			ploy: "Included, OpenAI-compatible",
+			description:
+				"Model access without provider keys. A price for model usage is not published yet.",
+			ploy: "Part of Pro, OpenAI-compatible",
 			competitor: competitor.ai,
 		},
 		{
@@ -608,8 +609,9 @@ export const comparisons: Comparison[] = [
 					},
 					{
 						title: "AI gateway",
-						description: "Model access from your own backend",
-						ploy: "Included, OpenAI-compatible",
+						description:
+							"Model access from your own backend. A price for model usage is not published yet.",
+						ploy: "Part of Pro, OpenAI-compatible",
 						competitor: "Via integrations",
 					},
 				],

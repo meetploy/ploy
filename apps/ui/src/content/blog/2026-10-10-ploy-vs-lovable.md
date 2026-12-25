@@ -127,7 +127,7 @@ Any tool that produces a repository on GitHub works the same way. Ploy also host
 
 ### What does it cost to host a Lovable app on Ploy?
 
-The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with custom domains and unlimited repositories. Cancel before the trial ends and nothing is charged. Self-hosting is free.
+The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with custom domains and unlimited repositories. Cancel before the trial ends and nothing is charged. Self-hosting is free. The AI gateway is part of the Pro plan. A price for model usage is not published yet.
 
 ## Get started
 

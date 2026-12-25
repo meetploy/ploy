@@ -15,7 +15,7 @@ image:
 
 Managed deployment platforms are convenient right up to the moment you need your code, environment variables, and databases to stay on infrastructure you control, or the bill stops matching the traffic. At that point the choice is usually "build an internal platform" or "accept it".
 
-**Ploy** is a third option: an open-source (AGPLv3), self-hostable serverless cloud. Run it on your own servers and you get push-to-deploy from GitHub, a preview URL per branch, serverless workers, SQLite databases, queues, durable workflows, cron, sandboxes, managed auth, and an AI gateway, for free, with no usage limits. This post is a practical guide to self-hosting Ploy as your own Vercel alternative.
+**Ploy** is a third option: an open-source (AGPLv3), self-hostable serverless cloud. Run it on your own servers and you get push-to-deploy from GitHub, a preview URL per branch, serverless workers, SQLite databases, queues, durable workflows, cron, sandboxes, managed auth, and an AI gateway, for free, with no usage limits. Model calls through your own gateway run on your own LLM Gateway account. This post is a practical guide to self-hosting Ploy as your own Vercel alternative.
 
 ## What you need
 
@@ -122,7 +122,7 @@ Set `LOG_LEVEL=debug` in `.env` when something misbehaves, and check the builder
 
 ### Is self-hosted Ploy feature-complete?
 
-Yes. Databases, queues, workflows, cron, sandboxes, auth, and the AI gateway are part of the open-source platform. Only the `ee/` directory is under a commercial license.
+Yes. Databases, queues, workflows, cron, sandboxes, auth, and the AI gateway are part of the open-source platform. Model calls through the gateway need your own LLM Gateway key in `LLM_GATEWAY_API_KEY`; on the managed cloud the gateway is part of the Pro plan. A price for model usage is not published yet. Only the `ee/` directory is under a commercial license.
 
 ### Can I run it on a single small server?
 

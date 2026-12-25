@@ -64,6 +64,8 @@ npx @meetploy/cli push --project <project-id>
 npx @meetploy/cli api deployment list --project <project-id> --json
 ```
 
+`git init -b main` is for a project that is not a git repository of its own yet; without it, `git add` fails or puts the files into a repository around the folder. The branch name matters: `main` goes live, and a push from any other branch gives only a preview.
+
 If a build fails, the agent reads the log with `api deployment logs <deployment-id>`, fixes the cause, and pushes again. No GitHub account is needed.
 
 ## 4. Change it later

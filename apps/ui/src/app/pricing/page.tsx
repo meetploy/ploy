@@ -8,6 +8,7 @@ import { FactTable } from "@/components/marketing/fact-table";
 import { FaqSection } from "@/components/seo/faq-section";
 import { JsonLd } from "@/components/seo/json-ld";
 import {
+	AI_USAGE_TERMS,
 	PLAN_LIMIT_COLUMNS,
 	PLAN_LIMITS,
 	PRICING_PLANS,
@@ -128,7 +129,8 @@ export default function PricingPage() {
 					<p className="mb-8 max-w-3xl leading-relaxed text-muted-foreground">
 						Plans differ mostly in limits. CPU time counts only the time your
 						code is running: waiting on a database query, a fetch, or a queue
-						send is free. Self-hosted installs have none of these limits.
+						send is free. Self-hosted installs have none of these limits.{" "}
+						{AI_USAGE_TERMS}
 					</p>
 					<FactTable
 						columns={PLAN_LIMIT_COLUMNS}

@@ -33,7 +33,7 @@ This guide covers the move itself: what maps one to one, what changes, and the s
 | Cron                | Included, down to per-second schedules                     | Cron Jobs                            |
 | Durable workflows   | Included, step retries and resume                          | Vercel Workflows                     |
 | Sandboxes           | Included                                                   | Vercel Sandbox                       |
-| AI gateway          | Included, OpenAI-compatible, AI SDK default provider       | AI Gateway                           |
+| AI gateway          | Part of Pro, OpenAI-compatible, AI SDK default provider    | AI Gateway                           |
 | Authentication      | Included (`auth:` in `ploy.yaml`)                          | Marketplace integrations             |
 | Skew protection     | On by default                                              | Available                            |
 | Hosted entry price  | Free; Pro $10/month per organization                       | Hobby free; Pro $20/month plus seats |
@@ -71,7 +71,7 @@ Vercel covers several of these too: Schedules (formerly Cron Jobs), Vercel Queue
 
 ### Predictable cost
 
-The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with unlimited repositories, custom domains, and higher concurrency. Self-hosting is free forever. There are no per-seat charges.
+The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with unlimited repositories, custom domains, and higher concurrency. Self-hosting is free forever. There are no per-seat charges. The AI gateway is part of the Pro plan. A price for model usage is not published yet.
 
 ## Where Vercel is the better fit
 

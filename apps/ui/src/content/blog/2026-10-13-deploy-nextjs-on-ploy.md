@@ -162,7 +162,7 @@ No. Use `process.env` as in any Next.js app. Values come from `.env` in developm
 
 ### What does it cost?
 
-The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with unlimited repositories, custom domains, and higher concurrency. Cancel before the trial ends and nothing is charged; the organization moves to the Free plan. Self-hosting is free with no usage limits.
+The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with unlimited repositories, custom domains, and higher concurrency. Cancel before the trial ends and nothing is charged; the organization moves to the Free plan. Self-hosting is free with no usage limits. The AI gateway is part of the Pro plan. A price for model usage is not published yet.
 
 ### Can I keep my existing Postgres?
 

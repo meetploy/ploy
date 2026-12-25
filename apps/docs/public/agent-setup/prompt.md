@@ -84,6 +84,8 @@ email: # send and receive email
 
 Other keys: `project` (default project ID for `ploy push`), `migrations` (SQL migrations directory, default `migrations/`), `assets`, `base`, `extends`, `deploy` (`ignored_branches`, `skip_markers`), `skew_protection`, `agentSDK`. Full reference: https://docs.meetploy.com/platform/configuration.md
 
+The AI gateway behind `ai: true` is part of the Pro plan. A price for model usage is not published yet.
+
 After changing `ploy.yaml`, run `ploy types` to regenerate `env.d.ts`, which declares the global `PloyEnv` interface.
 
 ### Worker code
@@ -133,7 +135,7 @@ export default {
 ### Deploying
 
 - GitHub: the user creates a project in the dashboard (https://meetploy.com/dashboard) and connects a repository. Every push to it deploys. Or from the CLI: `ploy api project create owner/repo --org <org-id>`.
-- Ploy Git (no GitHub account needed): `ploy api project create my-app --source ploy --org <org-id>`, then `ploy push --project <project-id>`. Add `project: <project-id>` to `ploy.yaml` to drop the flag.
+- Ploy Git (no GitHub account needed): `ploy api project create my-app --source ploy --org <org-id>`, then `git init -b main && git add -A && git commit -m "First version"` and `ploy push --project <project-id>`. `git init -b main` is for a project that is not a git repository of its own yet; without it, `git add` fails or puts the files into a repository around the folder. The branch name matters: `main` goes live, and a push from any other branch gives only a preview. Add `project: <project-id>` to `ploy.yaml` to drop the flag.
 - Redeploy any ref: `ploy api project deploy <project-id> <branch|tag|sha>`.
 
 ### Operating with the CLI

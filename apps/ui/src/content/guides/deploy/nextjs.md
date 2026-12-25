@@ -100,7 +100,7 @@ export default nextConfig;
 
 - The [database](/learn/build-a-web-app) is SQLite. Server Components and route handlers query it with `getPloyContext().env.DB`.
 - [Queue messages and schedules](/use-cases/nextjs-background-jobs) are handled in one file, `app/ploy.ts`.
-- Sign-in, file storage, durable workflows, and an AI gateway work the same way. The AI gateway needs the Pro plan.
+- Sign-in, file storage, durable workflows, and an AI gateway work the same way. The AI gateway is part of the Pro plan. A price for model usage is not published yet.
 
 ## What does not work
 
