@@ -78,6 +78,52 @@ for (const [name, factory] of [
 			);
 			expect(fetch).toHaveBeenCalledTimes(2);
 		});
+		it.each([0, 1, 100, Number.MAX_SAFE_INTEGER])(
+			"passes on the final request count %s",
+			async (requestCount) => {
+				const fetch = vi
+					.fn()
+					.mockResolvedValue(
+						Response.json({ revoked: true, requestCount, projectId: "other" }),
+					);
+				const client = factory({ fetch }, "http://ai/v1", "project-token");
+				const result = await client.revoke("grant");
+				expect(result).toEqual({ revoked: true, requestCount });
+				expect(Object.keys(result)).toEqual(["revoked", "requestCount"]);
+			},
+		);
+		it.each([
+			undefined,
+			null,
+			-1,
+			1.5,
+			"3",
+			true,
+			[1],
+			Number.MAX_SAFE_INTEGER + 1,
+		])(
+			"leaves out the unusable request count %j but keeps the revocation",
+			async (requestCount) => {
+				const fetch = vi
+					.fn()
+					.mockResolvedValue(Response.json({ revoked: true, requestCount }));
+				const client = factory({ fetch }, "http://ai/v1", "project-token");
+				const result = await client.revoke("grant");
+				expect(result.revoked).toBe(true);
+				expect(Object.keys(result)).toEqual(["revoked"]);
+			},
+		);
+		it("rejects a request count without a confirmed revocation", async () => {
+			for (const revoked of [undefined, false, "true"]) {
+				const fetch = vi
+					.fn()
+					.mockResolvedValue(Response.json({ revoked, requestCount: 1 }));
+				const client = factory({ fetch }, "http://ai/v1", "project-token");
+				await expect(client.revoke("grant")).rejects.toThrow(
+					"Invalid AI revocation response",
+				);
+			}
+		});
 		it("rejects malformed successful responses rather than returning broad or incomplete capabilities", async () => {
 			const fetch = vi
 				.fn()
