@@ -10,16 +10,41 @@ import type {
 	AgentExport,
 	AgentRunInput,
 	HandleMessageParams,
+	Messenger,
 	PloyEnv,
 } from "@/types.js";
-import type { TimerEvent, WorkflowContext } from "@meetploy/types";
+import type {
+	ExecutionContext,
+	TimerEvent,
+	WorkflowContext,
+} from "@meetploy/types";
 
 const TAG = "[@meetploy/agent-sdk]";
+
+/** Only a hint for the user, so a failure is logged and never reported. */
+async function showTypingIndicator(
+	messenger: Messenger,
+	chatId: string,
+): Promise<void> {
+	try {
+		await messenger.sendTypingIndicator(chatId);
+	} catch (err) {
+		// eslint-disable-next-line no-console
+		console.warn(TAG, "typing indicator failed", {
+			chatId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+}
 
 /**
  * Build the AgentContext that gets passed to the user's handle() function.
  */
-function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
+function buildAgentContext(
+	config: AgentConfig,
+	env: PloyEnv,
+	ctx: ExecutionContext,
+): AgentContext {
 	const state = createStateManager(env.PLOY_AGENT_STATE);
 	const commands = createCommands(config, state, env);
 
@@ -40,7 +65,9 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 		console.debug(TAG, "message queued", { userId, run: result.status });
 
 		if (result.status === "started") {
-			await messenger.sendTypingIndicator(chatId);
+			// The message is accepted. If this call failed or waited now, a webhook
+			// sender would deliver the message again and get a second answer.
+			ctx.waitUntil(showTypingIndicator(messenger, chatId));
 		}
 	};
 
@@ -77,7 +104,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 	});
 
 	return {
-		async fetch(req, env, _ctx) {
+		async fetch(req, env, ctx) {
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "fetch handler invoked", {
 				method: req.method,
@@ -85,7 +112,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 			});
 
 			// Build agent context from env + config
-			const agent = buildAgentContext(config, env);
+			const agent = buildAgentContext(config, env, ctx);
 
 			// Delegate to user's handler
 			return await config.handle(req, env, agent);

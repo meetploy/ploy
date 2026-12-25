@@ -44,6 +44,7 @@ import type {
 } from "@/types.js";
 import type {
 	Ai,
+	ExecutionContext,
 	FileStorageBinding,
 	FileStorageKey,
 	FileStorageObject,
@@ -1973,12 +1974,19 @@ interface TestPlatformOptions {
 		call: ModelCall,
 	) => Promise<Partial<ChatMessage> | undefined> | undefined;
 	latency?: () => Promise<void>;
+	sendTypingIndicator?: Messenger["sendTypingIndicator"];
 }
 
 const nextTurn = () =>
 	new Promise<void>((resolve) => {
 		setImmediate(resolve);
 	});
+
+async function waitTurns(count: number): Promise<void> {
+	for (let turn = 0; turn < count; turn++) {
+		await nextTurn();
+	}
+}
 
 const USER = "someone@agent.test";
 
@@ -1990,6 +1998,13 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 	const modelCalls: ModelCall[] = [];
 	const executions: TestExecution[] = [];
 	const running = new Set<Promise<void>>();
+	const background: Array<Promise<unknown>> = [];
+	const executionContext: ExecutionContext = {
+		waitUntil: (promise) => {
+			background.push(promise);
+		},
+		passThroughOnException: () => undefined,
+	};
 	const beforeStep = new Map<string, () => Promise<unknown>>();
 	const crashAfterStep = new Set<string>();
 	const hooks: {
@@ -2014,7 +2029,12 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 				chatId: body.chatId,
 				platform: "http",
 				text: body.text,
-				messenger: createMockMessenger(),
+				messenger: {
+					...createMockMessenger(),
+					...(options.sendTypingIndicator
+						? { sendTypingIndicator: options.sendTypingIndicator }
+						: {}),
+				},
 			});
 			return new Response("ok");
 		},
@@ -2083,9 +2103,7 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 					start({ input: copy, steps: {} });
 				}
 				if (outcome === "lost reply") {
-					for (let turn = 0; turn < (hooks.turnsUntilLostReply ?? 0); turn++) {
-						await nextTurn();
-					}
+					await waitTurns(hooks.turnsUntilLostReply ?? 0);
 					throw new Error("no reply from the workflow service");
 				}
 				return { executionId: randomUUID() };
@@ -2176,6 +2194,7 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 	const manager = createStateManager(state);
 	return {
 		answers,
+		background,
 		busy,
 		beforeStep,
 		crashAfterStep,
@@ -2194,7 +2213,7 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 					body: JSON.stringify({ text, chatId }),
 				}),
 				env,
-				{} as never,
+				executionContext,
 			);
 		},
 		fireTimer: async (description: string, scheduledTime: number) => {
@@ -2210,7 +2229,7 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 					},
 				},
 				env,
-				{} as never,
+				executionContext,
 			);
 		},
 		settle: async () => {
@@ -2594,9 +2613,7 @@ describe("messages sent at the same moment", () => {
 			};
 			await expect(platform.send("first")).rejects.toThrow("connection lost");
 			const second = platform.send("second");
-			for (let turn = 0; turn < 20; turn++) {
-				await nextTurn();
-			}
+			await waitTurns(20);
 			vi.setSystemTime(Date.now() + 60_000);
 			await second;
 			await expectEachAnsweredOnce(platform, ["second"]);
@@ -2825,6 +2842,68 @@ test("a run whose lock ran out leaves the next run and its chat alone", async ()
 	}
 });
 
+describe("the typing indicator", () => {
+	test.each([
+		{
+			indicator: "fails",
+			sendTypingIndicator: () => Promise.reject(new Error("no connection")),
+		},
+		{
+			indicator: "throws",
+			sendTypingIndicator: () => {
+				throw new Error("no connection");
+			},
+		},
+		{
+			indicator: "never answers",
+			sendTypingIndicator: () => new Promise<void>(() => undefined),
+		},
+	])(
+		"does not fail or hold up an accepted message when it $indicator",
+		async ({ sendTypingIndicator }) => {
+			const platform = createTestPlatform({ sendTypingIndicator });
+			const deliver = async () =>
+				await Promise.race([
+					platform.send("first").then(
+						() => true,
+						() => false,
+					),
+					waitTurns(200).then(() => false),
+				]);
+			// A webhook sender delivers again after an error or without an answer.
+			const isAccepted = await deliver();
+			if (!isAccepted) {
+				await deliver();
+			}
+			await platform.settle();
+			expect(platform.answered()).toEqual(["Answer to first"]);
+			expect(isAccepted).toBe(true);
+			expect(await platform.history()).toEqual(conversation("first"));
+			await expectIdle(platform);
+		},
+	);
+
+	test("is finished in the background", async () => {
+		const shown: string[] = [];
+		let finish = (): void => undefined;
+		const platform = createTestPlatform({
+			sendTypingIndicator: async (chatId) => {
+				await new Promise<void>((resolve) => {
+					finish = resolve;
+				});
+				shown.push(chatId);
+			},
+		});
+		await Promise.race([platform.send("first", "chat-7"), waitTurns(200)]);
+		expect(platform.background).toHaveLength(1);
+		expect(shown).toEqual([]);
+		finish();
+		await Promise.all(platform.background);
+		expect(shown).toEqual(["chat-7"]);
+		await platform.settle();
+	});
+});
+
 describe("records and runs of an earlier version", () => {
 	test("queued messages without an id are answered in order", async () => {
 		const platform = createTestPlatform();
@@ -2916,9 +2995,7 @@ describe("records and runs of an earlier version", () => {
 						},
 						steps: {},
 					});
-					for (let turn = 0; turn < 200; turn++) {
-						await nextTurn();
-					}
+					await waitTurns(200);
 				}
 				return undefined;
 			},
