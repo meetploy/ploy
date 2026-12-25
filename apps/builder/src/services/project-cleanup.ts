@@ -344,6 +344,19 @@ async function cleanUpProject(claim: Claim): Promise<string | null> {
 		);
 	}
 
+	// Counted requests of an existing project are billed to its organization,
+	// so they are billed before it goes away.
+	const unbilled = await db.query.requestCounterBatch.findFirst({
+		where: {
+			RAW: (batch) =>
+				sql`${batch.deploymentId} IN (SELECT ${tables.deployment.id} FROM ${tables.deployment} WHERE ${tables.deployment.projectId} = ${projectId})`,
+		},
+		columns: { id: true },
+	});
+	if (unbilled) {
+		return "the worker has to bill counted requests";
+	}
+
 	await db.transaction(async (tx) => {
 		// Registered issuers hold no evidence until something was allocated
 		// under them. Allocations and attempts do, and keep the project.

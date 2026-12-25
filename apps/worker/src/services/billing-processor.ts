@@ -1,10 +1,12 @@
 import { Decimal } from "decimal.js";
 
 import {
+	calculateCountedRequestsCost,
 	calculateDBCost,
 	calculateLiveLogCost,
 	calculateRequestLogCost,
 	calculateWorkflowInvocationCost,
+	NS_PER_MS,
 } from "@/config/pricing.js";
 
 import { db, inArray, sql, tables, type SQL } from "@meetploy/db";
@@ -23,6 +25,10 @@ type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 // The outer Redis job lock can expire; this lock follows transaction lifetime.
 async function lockBillingBatch(tx: DbTransaction): Promise<void> {
 	await tx.execute(sql`select pg_advisory_xact_lock(1819242087)`);
+}
+
+function creditsAfter(amount: Decimal): SQL {
+	return sql`((credits)::numeric - (${amount.toString()})::numeric)::text`;
 }
 
 /**
@@ -45,7 +51,7 @@ async function deductCredits(
 
 	await tx.execute(sql`
 		update organization
-		set credits = ((credits)::numeric - (${amount.toString()})::numeric)::text,
+		set credits = ${creditsAfter(amount)},
 			updated_at = now()
 		where id = ${organizationId}
 	`);
@@ -61,6 +67,23 @@ async function deductCredits(
 const CURRENT_PERIOD_SQL = sql.raw(
 	"date_trunc('month', now() at time zone 'utc')",
 );
+
+const CURRENT_HOUR_SQL = sql.raw(
+	"date_trunc('hour', now() at time zone 'utc')",
+);
+
+const COUNT_COLUMNS = [
+	"requests",
+	"cpu_time_ns",
+	"request_bytes",
+	"response_bytes",
+	"informational_responses",
+	"success_responses",
+	"redirect_responses",
+	"client_error_responses",
+	"server_error_responses",
+	"other_responses",
+];
 
 /** SQL for the organization's monthly CPU allowance; null means none. */
 function cpuAllowanceSql(): SQL {
@@ -78,6 +101,7 @@ async function recordCpuUsage(
 	tx: DbTransaction,
 	organizationId: string,
 	cpuMs: number,
+	limitedAt = sql`now()`,
 ): Promise<void> {
 	if (cpuMs <= 0) {
 		return;
@@ -91,7 +115,7 @@ async function recordCpuUsage(
 			usage_period_start = ${CURRENT_PERIOD_SQL},
 			usage_limited_at = case
 				when ${cpuAllowanceSql()} is not null and ${usageAgain} > ${cpuAllowanceSql()}
-					then coalesce(usage_limited_at, now())
+					then coalesce(usage_limited_at, ${limitedAt})
 				else null
 			end
 		where id = ${organizationId}
@@ -259,6 +283,112 @@ export async function processLogBillingBatch(
 			// A full batch on either side means there is very likely more waiting.
 			hasMore: requestLogs.length >= batchSize || liveLogs.length >= batchSize,
 		};
+	});
+}
+
+/**
+ * Bill counted requests (docs/request-counters.md) and move them to the hourly
+ * counters, in one transaction.
+ *
+ * On a quiet project this runs seconds after a request, so it leaves no time
+ * behind that is more exact than the hour: no log line, no updated_at.
+ */
+export async function processCounterBillingBatch(
+	batchSize: number,
+): Promise<{ hasMore: boolean }> {
+	return await db.transaction(async (tx) => {
+		await lockBillingBatch(tx);
+
+		const batches = await tx.query.requestCounterBatch.findMany({
+			columns: {
+				id: true,
+				deploymentId: true,
+				organizationId: true,
+				kind: true,
+				requests: true,
+				cpuTimeNs: true,
+			},
+			limit: batchSize,
+		});
+		if (batches.length === 0) {
+			return { hasMore: false };
+		}
+
+		// The lock keeps a deployment until its counts are in the hourly
+		// counters, which refer to it. One that is being deleted counts as gone:
+		// waiting for it would hold up all billing.
+		const deployments = await tx.execute<{
+			id: string;
+			organization_id: string;
+		}>(sql`
+			select deployment.id, project.organization_id
+			from deployment
+			join project on project.id = deployment.project_id
+			where ${inArray(sql`deployment.id`, [
+				...new Set(batches.map((batch) => batch.deploymentId)),
+			])}
+			for key share of deployment skip locked
+		`);
+		const organizationByDeployment = new Map(
+			deployments.rows.map((row) => [row.id, row.organization_id]),
+		);
+
+		const totals = new Map<string, { cost: Decimal; cpuTimeNs: bigint }>();
+		for (const batch of batches) {
+			const organizationId =
+				organizationByDeployment.get(batch.deploymentId) ??
+				batch.organizationId;
+			const total = totals.get(organizationId) ?? {
+				cost: new Decimal(0),
+				cpuTimeNs: 0n,
+			};
+			totals.set(organizationId, {
+				cost: total.cost.plus(
+					calculateCountedRequestsCost(
+						batch.kind,
+						batch.requests,
+						batch.cpuTimeNs,
+					),
+				),
+				cpuTimeNs: total.cpuTimeNs + batch.cpuTimeNs,
+			});
+		}
+
+		const billed = inArray(
+			tables.requestCounterBatch.id,
+			batches.map((batch) => batch.id),
+		);
+		await tx.execute(sql`
+			insert into request_counter_hourly (
+				deployment_id, period_start, kind, ${sql.raw(COUNT_COLUMNS.join(", "))}
+			)
+			select deployment_id, period_start, kind,
+				${sql.raw(COUNT_COLUMNS.map((column) => `sum(${column})::bigint`).join(", "))}
+			from request_counter_batch
+			where ${billed} and ${inArray(sql`deployment_id`, [
+				...organizationByDeployment.keys(),
+			])}
+			group by deployment_id, period_start, kind
+			on conflict (deployment_id, period_start, kind) do update set
+				${sql.raw(COUNT_COLUMNS.map((column) => `${column} = request_counter_hourly.${column} + excluded.${column}`).join(", "))}
+		`);
+		await tx.delete(tables.requestCounterBatch).where(billed);
+
+		for (const [organizationId, { cost, cpuTimeNs }] of totals) {
+			await tx.execute(sql`
+				update organization
+				set credits = ${creditsAfter(cost)}
+				where id = ${organizationId}
+			`);
+			await recordCpuUsage(
+				tx,
+				organizationId,
+				Number(cpuTimeNs) / NS_PER_MS,
+				CURRENT_HOUR_SQL,
+			);
+		}
+
+		return { hasMore: batches.length >= batchSize };
 	});
 }
 

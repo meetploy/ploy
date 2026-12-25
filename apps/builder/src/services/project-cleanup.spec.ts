@@ -472,6 +472,57 @@ describe("cleanup of deleted projects", () => {
 		]);
 	});
 
+	test("keeps a project until its counted requests are billed", async () => {
+		const billed = await createProject();
+		const unbilled = await createProject();
+		const deploymentId = randomUUID();
+		await db.insert(tables.deployment).values({
+			id: deploymentId,
+			projectId: unbilled,
+			commitSha: "fixture",
+			commitMessage: "fixture",
+			branch: "main",
+			sanitizedBranch: "main",
+			url: deploymentId,
+			status: DeploymentStatus.SUCCESS,
+		});
+		const hour = {
+			deploymentId,
+			periodStart: new Date("2026-01-01T10:00:00Z"),
+			kind: "request" as const,
+			requests: 1n,
+			cpuTimeNs: 0n,
+			requestBytes: 0n,
+			responseBytes: 0n,
+			informationalResponses: 0n,
+			successResponses: 1n,
+			redirectResponses: 0n,
+			clientErrorResponses: 0n,
+			serverErrorResponses: 0n,
+			otherResponses: 0n,
+		};
+		await db
+			.insert(tables.requestCounterBatch)
+			.values({ ...hour, organizationId });
+		await db.insert(tables.requestCounterHourly).values(hour);
+
+		await passUntilGone(billed);
+		await passUntil(async () =>
+			Boolean((await progress(unbilled))?.waitingSince),
+		);
+		expect(await exists(unbilled)).toBe(true);
+		expect(await progress(unbilled)).toMatchObject({
+			attempts: 0,
+			lastReason: "the worker has to bill counted requests",
+		});
+		expect(warn).not.toHaveBeenCalled();
+
+		await db.delete(tables.requestCounterBatch);
+		await makeDue(unbilled);
+		await passUntilGone(unbilled);
+		expect(await db.$count(tables.requestCounterHourly)).toBe(0);
+	});
+
 	test("waits for a canceled build that another builder has not stopped yet", async () => {
 		const id = await createProject();
 		const [deployment] = await db

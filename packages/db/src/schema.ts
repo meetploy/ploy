@@ -26,6 +26,7 @@ import {
 	timestamp,
 	unique,
 	uniqueIndex,
+	uuid,
 	foreignKey,
 } from "drizzle-orm/pg-core";
 
@@ -45,6 +46,7 @@ import type {
 	ErrorMechanism,
 	RequestAttribution,
 	DiagnosticEvent,
+	WorkerInvocationKind,
 	WorkerJobKind,
 	SandboxCreationAttempt,
 } from "@meetploy/shared";
@@ -1699,6 +1701,59 @@ export const requestLogCorrelation = snakeCase.table(
 		requestLogId: cText().notNull(),
 		createdAt: timestamp().notNull().defaultNow(),
 	},
+);
+
+// Counted requests (docs/request-counters.md). These tables must not tell when
+// a single request happened, so they hold full hours only: no created_at, no
+// billed_at and no shortid, which contains the time of its creation.
+const requestCounts = () => ({
+	requests: bigint({ mode: "bigint" }).notNull(),
+	cpuTimeNs: bigint({ mode: "bigint" }).notNull(),
+	requestBytes: bigint({ mode: "bigint" }).notNull(),
+	responseBytes: bigint({ mode: "bigint" }).notNull(),
+	informationalResponses: bigint({ mode: "bigint" }).notNull(),
+	successResponses: bigint({ mode: "bigint" }).notNull(),
+	redirectResponses: bigint({ mode: "bigint" }).notNull(),
+	clientErrorResponses: bigint({ mode: "bigint" }).notNull(),
+	serverErrorResponses: bigint({ mode: "bigint" }).notNull(),
+	otherResponses: bigint({ mode: "bigint" }).notNull(),
+});
+
+// What still has to be billed. A row is written once, never added to, and
+// deleted in the transaction that bills it.
+export const requestCounterBatch = snakeCase.table("request_counter_batch", {
+	id: uuid().primaryKey().defaultRandom(),
+	// No FKs: the row has to outlive its deployment until it is billed.
+	deploymentId: cText().notNull(),
+	// Who pays if the deployment is gone by then.
+	organizationId: cText().notNull(),
+	periodStart: timestamp().notNull(),
+	kind: text().$type<WorkerInvocationKind>().notNull(),
+	...requestCounts(),
+});
+
+// Redis batches that are stored in request_counter_batch but may still exist
+// in Redis, so that a repeated one is recognised.
+export const requestCounterDrain = snakeCase.table("request_counter_drain", {
+	id: text().primaryKey(),
+});
+
+// Billed counts, for charts only. Nothing is ever billed from here.
+export const requestCounterHourly = snakeCase.table(
+	"request_counter_hourly",
+	{
+		deploymentId: cText()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		periodStart: timestamp().notNull(),
+		kind: text().$type<WorkerInvocationKind>().notNull(),
+		...requestCounts(),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.deploymentId, table.periodStart, table.kind],
+		}),
+	],
 );
 
 export const requestDiagnostic = snakeCase.table(
