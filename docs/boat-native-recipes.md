@@ -92,9 +92,41 @@ ploy api project sandbox-recipe cleanup PROJECT_ID OPERATION_ID \
 
 Prepare persists approval only; advance creates the billable machine. Activation reads the actual current provider snapshot and selects only a completed platform-owned operation. It shares the `sandbox-policy:<projectId>` advisory lock with Docker selection and disable operations, is idempotent for an unchanged active policy, and increments policy revision on an explicit selection change or reactivation. Selection stores native provenance, a null OCI image, and the compatibility profile `isolated`. It does **not** enable task admission or assert verified isolation.
 
-Cleanup deletes only the recorded builder sandbox, follows its deletion operation, and retains the independent approved named snapshot. A builder whose create response has not yet been reconciled cannot be silently declared deleted. Cleanup of an unfinished recipe cancels further advances. There is no automatic deletion of project templates or another operation's machine.
+Cleanup deletes only the recorded builder sandbox, follows its deletion operation, and retains the independent approved named snapshot. A builder whose create response has not yet been reconciled cannot be silently declared deleted. Cleanup of an unfinished recipe cancels further advances. There is no automatic deletion of project templates or another operation's machine. Deleting the project cleans up its operations, see [Deleting a project](#deleting-a-project).
 
 Public operations live under `/projects/{projectId}/sandbox-recipes`, with `/{operationId}` status and `/{operationId}/{advance|activate|cleanup}` POST operations. Private equivalents are mounted at `/v1/recipes` and are unreachable through customer worker bindings. Request inputs never accept a snapshot ID, arbitrary capabilities, user-supplied provenance, or an assertion that hardening passed.
+
+## Deleting a project
+
+`sandbox_recipe_operation` refuses the deletion of its project (`ON DELETE RESTRICT`), because it is the only link between Ploy and the builder machine and named snapshot at the provider. So a deleted project is removed in this order:
+
+1. No operation can be prepared, advanced or cleaned up by request once the project or its organization is deleted.
+2. The sandbox service, the only component with provider access, settles the operations of deleted projects every minute. It skips an operation whose lease is still held. It repeats a create whose answer was lost under the same idempotency key, only before the 10-minute deadline, to learn the machine's id. It deletes the builder machine and follows the deletion until the provider confirms it.
+3. It deletes the operation. In the same transaction it writes a row to `sandbox_recipe_leftover` if anything may remain at the provider.
+4. The builder then deletes the project row.
+
+The named snapshot is **not** deleted. Its name can also be configured outside this database (`BOAT_TEMPLATE`, `BUILD_SANDBOX_TEMPLATE`, another installation on the same provider account), so Ploy cannot prove that nothing launches from it.
+
+`sandbox_recipe_leftover` has no foreign keys and outlives the project. It contains ids and names only, never recipe source or artifacts:
+
+| Column               | Meaning                                                                                                                                                                                                          |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `template_name`      | Named snapshot of the operation. `template_status` is `kept` when it exists, `unverified` when nobody could check, `none` when there is none.                                                                    |
+| `builder_sandbox_id` | Builder machine. `builder_status` is `none` when it is gone or never existed, `unverified` when its deletion was not confirmed. The id is null when the answer to its create request was lost past the deadline. |
+| `provider_org`       | Billing organization the resources were created under.                                                                                                                                                           |
+| `operation_id`       | The create request used the idempotency key `ploy-recipe-<operation_id>`, at or after `operation_created_at`.                                                                                                    |
+
+An operator can list what is left, remove it at the provider, and then delete the row:
+
+```sql
+SELECT * FROM sandbox_recipe_leftover
+WHERE template_status <> 'none' OR builder_status <> 'none'
+ORDER BY created_at;
+```
+
+An unverified builder had a 600-second TTL. The provider archives a machine when its TTL ends, which stops it but does not prove that its disk is gone.
+
+Deletion does not depend on the provider. Without the Boat provider the operations are released at once from their stored state, with the same record. If the sandbox service settles nothing for 24 hours (background sweeps disabled, provider permanently failing), the builder releases them the same way. Neither takes an operation away from a worker that holds its lease.
 
 ## Provenance is not isolation attestation
 

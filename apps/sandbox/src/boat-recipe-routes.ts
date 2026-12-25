@@ -4,7 +4,14 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 
-import { db, ProjectStatus, shortid, sql, tables } from "@meetploy/db";
+import {
+	db,
+	OrganizationStatus,
+	ProjectStatus,
+	shortid,
+	sql,
+	tables,
+} from "@meetploy/db";
 import { preserveResourceOwnerGrantProvenance } from "@meetploy/sandbox-core/resource-owner";
 import { isNativeBoatPolicyTtl } from "@meetploy/shared";
 
@@ -65,6 +72,7 @@ async function assertProject(organizationId: string, projectId: string) {
 			id: projectId,
 			organizationId,
 			status: { ne: ProjectStatus.DELETED },
+			organization: { status: { ne: OrganizationStatus.DELETED } },
 		},
 		columns: { id: true },
 	});
@@ -73,6 +81,17 @@ async function assertProject(organizationId: string, projectId: string) {
 			message: "Recipe project not found in organization",
 		});
 	}
+}
+
+/**
+ * Condition on the project of the operation being updated. Requests only step
+ * operations of live projects; the cleanup of deleted projects only steps the
+ * others, so neither can continue the other's operation.
+ */
+function projectCondition(deleted: boolean) {
+	return deleted
+		? sql`EXISTS (SELECT 1 FROM ${tables.project} WHERE ${tables.project.id} = ${table.projectId} AND ${tables.project.status} = ${ProjectStatus.DELETED})`
+		: sql`EXISTS (SELECT 1 FROM ${tables.project} JOIN ${tables.organization} ON ${tables.organization.id} = ${tables.project.organizationId} WHERE ${tables.project.id} = ${table.projectId} AND ${tables.project.status} <> ${ProjectStatus.DELETED} AND ${tables.organization.status} <> ${OrganizationStatus.DELETED})`;
 }
 
 function scope(value: unknown): { organizationId: string; projectId: string } {
@@ -145,6 +164,16 @@ export function createBoatRecipeRoutes(options: { api?: BoatApi } = {}) {
 			await tx.execute(
 				sql`SELECT pg_advisory_xact_lock(hashtextextended(${`boat-recipe:${owner.projectId}`}, 0))`,
 			);
+			// Holds off a concurrent deletion until this operation is visible to
+			// the cleanup that has to settle it.
+			const { rows: live } = await tx.execute(
+				sql`SELECT 1 FROM ${tables.project} JOIN ${tables.organization} ON ${tables.organization.id} = ${tables.project.organizationId} WHERE ${tables.project.id} = ${owner.projectId} AND ${tables.project.organizationId} = ${owner.organizationId} AND ${tables.project.status} <> ${ProjectStatus.DELETED} AND ${tables.organization.status} <> ${OrganizationStatus.DELETED} FOR SHARE`,
+			);
+			if (live.length === 0) {
+				throw new HTTPException(404, {
+					message: "Recipe project not found in organization",
+				});
+			}
 			const existing = await tx.query.sandboxRecipeOperation.findFirst({
 				where: {
 					organizationId: owner.organizationId,
@@ -337,17 +366,18 @@ export function createBoatRecipeRoutes(options: { api?: BoatApi } = {}) {
 	return routes;
 }
 
-async function mutateRecipeOperation(
+export async function mutateRecipeOperation(
 	row: Operation,
 	api: BoatApi,
 	cleanup: boolean,
+	projectDeleted = false,
 ): Promise<Operation> {
 	const leaseOwner = randomUUID();
 	const [leased] = await db
 		.update(table)
 		.set({ leaseOwner, leaseUntil: new Date(Date.now() + 60_000) })
 		.where(
-			sql`${table.id} = ${row.id} AND ${table.organizationId} = ${row.organizationId} AND ${table.projectId} = ${row.projectId} AND ${table.phase} = ${row.phase} AND (${table.leaseUntil} IS NULL OR ${table.leaseUntil} < now())`,
+			sql`${table.id} = ${row.id} AND ${table.organizationId} = ${row.organizationId} AND ${table.projectId} = ${row.projectId} AND ${table.phase} = ${row.phase} AND (${table.leaseUntil} IS NULL OR ${table.leaseUntil} < now()) AND ${projectCondition(projectDeleted)}`,
 		)
 		.returning();
 	if (!leased) {

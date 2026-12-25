@@ -16,8 +16,9 @@ import {
 	startSandboxIdleSweeper,
 } from "@meetploy/sandbox-core";
 
+import { settleDeletedProjectRecipes } from "./boat-recipe-retention.js";
 import { createBoatRecipeRoutes } from "./boat-recipe-routes.js";
-import { BoatRuntime } from "./boat-runtime.js";
+import { BoatRuntime, createBoatApi } from "./boat-runtime.js";
 import { trackInFlightRequests } from "./drain.js";
 import { createPrivateExecutionInitialRoutes } from "./execution-initial-lifecycle-routes.js";
 import { createPlatformExecutionRegistrationRoutes } from "./execution-registration.js";
@@ -195,6 +196,11 @@ const stopTasks =
 				every("AI token refresh", 5 * 60_000, refreshAiTokens),
 				every("abandoned builds", 60_000, sweepAbandonedBuilds),
 				every("retention sweep", 60 * 60_000, () => sweepRetention()),
+				every("deleted project recipes", 60_000, () =>
+					settleDeletedProjectRecipes(
+						runtime instanceof BoatRuntime ? createBoatApi() : null,
+					),
+				),
 				every("provider reconcile", 5 * 60_000, () => reconcileProviderState()),
 			]
 		: [];

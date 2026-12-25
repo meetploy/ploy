@@ -21,6 +21,7 @@ import {
 	eq,
 	ProjectStatus,
 	RepositoryProvider,
+	sql,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -39,6 +40,10 @@ const unavailable = {
 	content: { "application/json": { schema: errorSchema } },
 	description: "Ploy Git is not enabled.",
 };
+
+const FILE_DELETION_TIMEOUT_MS = 20_000;
+const PROJECTS_IN_USE =
+	"Delete or move the projects using this repository first";
 
 const ployRepositorySchema = repositorySchema.extend({
 	connected: z.boolean(),
@@ -70,6 +75,27 @@ async function loadPloyRepository(
 		throw new HTTPException(404, { message: "Repository not found" });
 	}
 	return repository;
+}
+
+/** Bounded, because the caller holds a transaction open meanwhile. */
+async function deleteRepositoryFiles(storageRepoId: string) {
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		await Promise.race([
+			getPloyGitBackend().deleteRepo(storageRepoId),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => {
+					reject(
+						new HTTPException(503, {
+							message: "The repository storage did not answer. Try again.",
+						}),
+					);
+				}, FILE_DELETION_TIMEOUT_MS);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 const listRoute = createRoute({
@@ -315,7 +341,8 @@ const deleteRepositoryRoute = createRoute({
 		404: notFound,
 		409: {
 			content: { "application/json": { schema: errorSchema } },
-			description: "An active project still uses the repository.",
+			description:
+				"A project still uses the repository, or a deleted one is still being cleaned up.",
 		},
 		503: unavailable,
 	},
@@ -328,17 +355,37 @@ storageRepositories.openapi(deleteRepositoryRoute, async (c) => {
 	await assertOrganizationManager(user.id, orgId);
 	const repository = await loadPloyRepository(orgId, repositoryId);
 	if (repository.projects.length > 0) {
-		throw new HTTPException(409, {
-			message: "Delete or move the projects using this repository first",
-		});
+		throw new HTTPException(409, { message: PROJECTS_IN_USE });
 	}
 
-	if (repository.storageRepoId) {
-		await getPloyGitBackend().deleteRepo(repository.storageRepoId);
-	}
-	await db
-		.delete(tables.repository)
-		.where(eq(tables.repository.id, repository.id));
+	await db.transaction(async (tx) => {
+		// Keeps a new project from being linked while the repository goes away.
+		await tx.execute(
+			sql`SELECT 1 FROM ${tables.repository} WHERE ${tables.repository.id} = ${repository.id} FOR UPDATE`,
+		);
+		const project = await tx.query.project.findFirst({
+			where: { repositoryId: { eq: repository.id } },
+			columns: { status: true },
+			orderBy: (row) => sql`${row.status} = ${ProjectStatus.DELETED}`,
+		});
+		if (project) {
+			throw new HTTPException(409, {
+				message:
+					project.status === ProjectStatus.DELETED
+						? "A deleted project of this repository is still being cleaned up. Try again in a few minutes."
+						: PROJECTS_IN_USE,
+			});
+		}
+		// The row goes first: whatever still refers to it refuses here, before
+		// any file is gone. A failed file deletion brings the row back, so the
+		// request can be repeated.
+		await tx
+			.delete(tables.repository)
+			.where(eq(tables.repository.id, repository.id));
+		if (repository.storageRepoId) {
+			await deleteRepositoryFiles(repository.storageRepoId);
+		}
+	});
 	logger.info("Deleted Ploy Git repository", {
 		repositoryId: repository.id,
 		organizationId: orgId,
