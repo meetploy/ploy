@@ -3,14 +3,17 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { pricingCta, SELF_HOST_DOCS_URL } from "./pricing-cta";
+import { DOCS_URL, pricingCta } from "./pricing-cta";
 
 const appDir = join(import.meta.dirname, "../app");
 const visitor = { signedIn: false };
 
 describe("pricingCta", () => {
 	it("sends visitors to sign-up for both cloud plans", () => {
-		expect(pricingCta("Free", visitor).href).toBe("/signup");
+		expect(pricingCta("Free", visitor)).toEqual({
+			label: "Get Started",
+			href: "/signup",
+		});
 		expect(pricingCta("Pro", visitor)).toEqual({
 			label: "Start 7-day trial",
 			href: "/signup",
@@ -30,9 +33,9 @@ describe("pricingCta", () => {
 
 	it("sends every viewer to the docs for self-hosting", () => {
 		for (const signedIn of [true, false]) {
-			expect(pricingCta("Self-Host", { signedIn })).toMatchObject({
-				href: SELF_HOST_DOCS_URL,
-				external: true,
+			expect(pricingCta("Self-Host", { signedIn })).toEqual({
+				label: "View Docs",
+				href: DOCS_URL,
 			});
 		}
 	});

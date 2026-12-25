@@ -254,7 +254,7 @@ export const comparisons: Comparison[] = [
 			platformServices({
 				databases: "Marketplace add-ons",
 				queues: "Vercel Queues (beta)",
-				cron: "Schedules (formerly Cron Jobs)",
+				cron: "Cron jobs",
 				workflows: "Vercel Workflow",
 				storage: "Vercel Blob, marketplace KV",
 				sandboxes: "Vercel Sandbox",
@@ -302,7 +302,7 @@ export const comparisons: Comparison[] = [
 			{
 				question: "Does Ploy have preview deployments like Vercel?",
 				answer:
-					"Yes. Every push to a non-production branch gets its own deployment URL, on both GitHub-connected projects and Ploy Git repositories. Preview deployments are not metered.",
+					"Yes. Every push to a non-production branch gets its own deployment URL, on both GitHub-connected projects and Ploy Git repositories. Preview deployments are unlimited on the free plan.",
 			},
 			{
 				question: "Can I self-host Ploy the way I cannot self-host Vercel?",
@@ -1020,7 +1020,7 @@ export const comparisons: Comparison[] = [
 			{
 				question: "Does Ploy offer managed Postgres?",
 				answer:
-					"No. Ploy's databases are SQLite, as many as you declare, with migrations applied from git. If you need Postgres, Render's managed Postgres is the better fit.",
+					"No. Ploy's databases are SQLite, one or more per project, with migrations applied from git. If you need Postgres, Render's managed Postgres is the better fit.",
 			},
 		],
 	},

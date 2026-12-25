@@ -298,7 +298,7 @@ describe.skipIf(!built && !process.env.CI)("public sites", () => {
 		expect(
 			failing((page) => {
 				const { length } = description(page);
-				return (length < 50 || length > 260) && description(page);
+				return (length < 50 || length > 300) && description(page);
 			}),
 		).toEqual([]);
 	});

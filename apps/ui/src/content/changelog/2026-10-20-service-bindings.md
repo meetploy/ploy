@@ -3,7 +3,7 @@ id: "3"
 slug: "service-bindings"
 date: "2026-10-20"
 title: "Service Bindings Between Deployments"
-summary: "A worker can now call another project in your organization through a service binding declared in ploy.yaml. The call stays inside the platform and never crosses the public internet, and it shows up in the target's request logs marked as internal."
+summary: "A worker can now call another project in your organization through a service binding declared in ploy.yaml. The call is routed inside the platform, with no DNS lookup, no TLS handshake and no trip over the public internet, and it shows up in the target's request logs marked as internal."
 image:
   src: "/opengraph.png"
   alt: "Ploy logo on a dark background"

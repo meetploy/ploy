@@ -67,7 +67,7 @@ ai: true
 
 That gives a Next.js app a SQLite database with migrations applied on deploy, a queue and a cron trigger handled in `app/ploy.ts`, managed email/password auth with `@meetploy/auth-react` components, and an AI gateway that the Vercel AI SDK picks up as its default provider with no keys to manage. Everything runs in the same deployment, with the same preview URL per branch, and the local emulator provides all of it during `ploy dev`.
 
-Vercel covers several of these too: Schedules (formerly Cron Jobs), Vercel Queues, Vercel Workflows, Vercel Sandbox, and AI Gateway are all real products. Databases and auth come from marketplace integrations, which means a second vendor, a second bill, and a second dashboard.
+Vercel covers several of these too: Cron Jobs, Vercel Queues, Vercel Workflows, Vercel Sandbox, and AI Gateway are all real products. Databases and auth come from marketplace integrations, which means a second vendor, a second bill, and a second dashboard.
 
 ### Predictable cost
 

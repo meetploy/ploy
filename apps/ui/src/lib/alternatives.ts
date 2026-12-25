@@ -51,7 +51,7 @@ export const platforms: Record<PlatformId, Platform> = {
 		openSource: "Yes, AGPLv3",
 		selfHost: "Yes, free",
 		pricing:
-			"7-day free trial with a card, then Pro $10/month per organization; Free plan with limits after cancelling; free to self-host",
+			"7-day free trial with a card, then Pro $10/month per organization; Free plan with limits after cancelling; free to self-host with no usage limits",
 		sourceUrl: "https://meetploy.com/pricing",
 		strengths:
 			"Git push deploys Next.js, Vite, and TanStack Start apps, static sites, and TypeScript workers, with SQLite databases, queues, cron, durable workflows, state, file storage, sandboxes, auth, and an AI gateway declared in one ploy.yaml. The whole platform is open source and runs on your own servers.",

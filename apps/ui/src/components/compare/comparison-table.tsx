@@ -77,9 +77,9 @@ export function ComparisonTable({
 								<p className="text-sm text-muted-foreground mb-2 uppercase">
 									Open source · Batteries included
 								</p>
-								<p className="text-2xl font-bold text-primary">$10/month</p>
+								<p className="text-2xl font-bold text-primary">From $0</p>
 								<p className="text-xs text-muted-foreground mt-1">
-									Pro, after 7 free days. Self-host free forever
+									Self-host free forever
 								</p>
 							</div>
 						</div>

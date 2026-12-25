@@ -87,6 +87,22 @@ export function PricingPlans() {
 							cta_text: cta.label,
 							is_authenticated: viewer.signedIn,
 						});
+						if (plan.name === "Self-Host") {
+							capture("outbound_link_clicked", {
+								destination: "docs",
+								link_url: cta.href,
+								link_text: cta.label,
+								location: "pricing",
+							});
+						}
+						if (plan.name === "Enterprise") {
+							capture("cta_clicked", {
+								cta_id: "book_a_call",
+								cta_text: cta.label,
+								location: "pricing",
+								destination: cta.href,
+							});
+						}
 					};
 
 					return (
@@ -139,18 +155,7 @@ export function PricingPlans() {
 							<Button
 								className={`w-full ${plan.popular ? "bg-foreground text-background hover:bg-foreground/90" : ""}`}
 								variant={plan.popular ? "default" : "outline"}
-								render={
-									cta.external ? (
-										<a
-											href={cta.href}
-											target="_blank"
-											rel="noopener noreferrer"
-											onClick={handleClick}
-										/>
-									) : (
-										<Link href={cta.href} onClick={handleClick} />
-									)
-								}
+								render={<Link href={cta.href} onClick={handleClick} />}
 							>
 								{cta.label}
 							</Button>

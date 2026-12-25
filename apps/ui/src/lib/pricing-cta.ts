@@ -1,9 +1,8 @@
-export const SELF_HOST_DOCS_URL = "https://docs.meetploy.com/self-host";
+export const DOCS_URL = "https://docs.meetploy.com";
 
 export interface PricingCta {
 	label: string;
 	href: string;
-	external?: boolean;
 }
 
 interface Viewer {
@@ -18,18 +17,14 @@ interface Viewer {
  */
 export function pricingCta(planName: string, viewer: Viewer): PricingCta {
 	if (planName === "Self-Host") {
-		return {
-			label: "Read the self-host guide",
-			href: SELF_HOST_DOCS_URL,
-			external: true,
-		};
+		return { label: "View Docs", href: DOCS_URL };
 	}
 	if (planName === "Enterprise") {
 		return { label: "Book a call", href: "/enterprise" };
 	}
 	if (!viewer.signedIn) {
 		return {
-			label: planName === "Pro" ? "Start 7-day trial" : "Sign up",
+			label: planName === "Pro" ? "Start 7-day trial" : "Get Started",
 			href: "/signup",
 		};
 	}

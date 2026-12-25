@@ -20,10 +20,7 @@ interface FooterLink {
 
 /** Blog tutorials worth a sitewide link; the rest are reachable from /blog. */
 const tutorialLinks: FooterLink[] = [
-	{
-		label: "Deploy Next.js, step by step",
-		href: "/blog/deploy-nextjs-on-ploy",
-	},
+	{ label: "Deploy Next.js", href: "/blog/deploy-nextjs-on-ploy" },
 	{
 		label: "Deploy React and Vite",
 		href: "/blog/deploy-react-vite-app-on-ploy",
