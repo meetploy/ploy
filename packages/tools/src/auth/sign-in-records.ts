@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
 	AUTH_SIGN_IN_RECORD_RETENTION_DAYS,
+	canonicalIp,
 	describeUserAgent,
 } from "@meetploy/shared";
 
@@ -28,8 +29,12 @@ export const SIGN_IN_RECORD_LIMITS = {
 	user: { success: 50, failed: 20 },
 	project: { success: 20_000, failed: 2000 },
 } as const;
-/** Writes under way in this process; more are dropped, e.g. on a hung store. */
-const MAX_IN_FLIGHT = 100;
+/**
+ * Records being written per project in this process; more are dropped. Keeps a
+ * hung database from piling up statements that its sign-ins wait behind, and
+ * from costing other projects their records.
+ */
+const MAX_IN_FLIGHT = 10;
 
 const DELETE_BATCH_SIZE = 1000;
 const MAX_DELETE_BATCHES = 50;
@@ -107,7 +112,7 @@ async function store(rt: AuthRuntime, input: SignInRecordInput): Promise<void> {
 	}
 	const id = randomUUID();
 	const client: RecordClient = {
-		address: rt.clientIp,
+		address: canonicalIp(rt.clientIp),
 		browser: describeUserAgent(rt.userAgent),
 	};
 	// Address and browser are sealed with the project's auth secret: whoever can
@@ -133,17 +138,18 @@ async function store(rt: AuthRuntime, input: SignInRecordInput): Promise<void> {
 	);
 }
 
-let inFlight = 0;
+const inFlight = new Map<string, number>();
 
 /**
  * Record a sign-in in the background when the project keeps sign-in records.
  * The sign-in never waits for the write and never fails with it.
  */
 export function recordSignIn(rt: AuthRuntime, input: SignInRecordInput): void {
-	if (!rt.settings.signInRecords || inFlight >= MAX_IN_FLIGHT) {
+	const writing = inFlight.get(rt.scope) ?? 0;
+	if (!rt.settings.signInRecords || writing >= MAX_IN_FLIGHT) {
 		return;
 	}
-	inFlight += 1;
+	inFlight.set(rt.scope, writing + 1);
 	void store(rt, input)
 		.catch((error: unknown) => {
 			rt.onWarning?.("Sign-in record not stored", {
@@ -151,7 +157,12 @@ export function recordSignIn(rt: AuthRuntime, input: SignInRecordInput): void {
 			});
 		})
 		.finally(() => {
-			inFlight -= 1;
+			const left = (inFlight.get(rt.scope) ?? 1) - 1;
+			if (left > 0) {
+				inFlight.set(rt.scope, left);
+			} else {
+				inFlight.delete(rt.scope);
+			}
 		});
 }
 
@@ -245,32 +256,35 @@ export async function deleteUserSignInRecords(
 	}
 }
 
+/** `empty`: there was nothing to delete. `partial`: some are left. */
+export type SignInRecordCleanup = "empty" | "deleted" | "partial";
+
 /**
  * Delete a project's records from before `keptFrom`, or all of them when it is
- * null. Works in small batches; resolves to false when some are left.
+ * null, in small batches. Writes nothing when there is nothing to delete.
  */
 export async function cleanupSignInRecords(
 	store: AuthStore,
 	projectId: string,
 	keptFrom: Date | null,
-): Promise<boolean> {
+): Promise<SignInRecordCleanup> {
 	if (!(await tableExists(store))) {
-		return true;
+		return "empty";
 	}
 	const where = `project_id = ?${keptFrom ? " AND created_at < ?" : ""}`;
 	const params = [projectId, ...(keptFrom ? [keptFrom.toISOString()] : [])];
 	for (let batch = 0; batch < MAX_DELETE_BATCHES; batch++) {
-		await store.execute(
-			`DELETE FROM ${SIGN_IN_RECORDS_TABLE} WHERE id IN (SELECT id FROM ${SIGN_IN_RECORDS_TABLE} WHERE ${where} LIMIT ${DELETE_BATCH_SIZE})`,
-			params,
-		);
 		const left = await store.query(
 			`SELECT 1 FROM ${SIGN_IN_RECORDS_TABLE} WHERE ${where} LIMIT 1`,
 			params,
 		);
 		if (left.length === 0) {
-			return true;
+			return batch === 0 ? "empty" : "deleted";
 		}
+		await store.execute(
+			`DELETE FROM ${SIGN_IN_RECORDS_TABLE} WHERE id IN (SELECT id FROM ${SIGN_IN_RECORDS_TABLE} WHERE ${where} LIMIT ${DELETE_BATCH_SIZE})`,
+			params,
+		);
 	}
-	return false;
+	return "partial";
 }

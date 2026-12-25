@@ -22,25 +22,23 @@ const BATCH_SIZE = 50;
  */
 export async function runSignInRecordCleanup(now = new Date()): Promise<void> {
 	const { authSignInRecordStore: stores } = tables;
-	const due = await db
-		.select()
-		.from(stores)
-		.where(lte(stores.nextCleanupAt, now))
-		.orderBy(stores.nextCleanupAt)
-		.limit(BATCH_SIZE);
-	for (const { projectId, databaseId, nextCleanupAt } of due) {
-		// Matches nothing once another replica or a settings change got there first.
-		const unchangedSince = (time: Date) =>
-			and(
-				eq(stores.projectId, projectId),
-				eq(stores.databaseId, databaseId),
-				eq(stores.nextCleanupAt, time),
-			);
+	const due = await db.query.authSignInRecordStore.findMany({
+		where: { nextCleanupAt: { lte: now } },
+		orderBy: { nextCleanupAt: "asc" },
+		limit: BATCH_SIZE,
+	});
+	for (const { projectId, databaseId } of due) {
+		const isStore = and(
+			eq(stores.projectId, projectId),
+			eq(stores.databaseId, databaseId),
+		);
 		const lease = new Date(now.getTime() + LEASE_MS);
+		// Matches nothing once a settings change moved the next cleanup.
+		const isLeased = and(isStore, eq(stores.nextCleanupAt, lease));
 		const claimed = await db
 			.update(stores)
 			.set({ nextCleanupAt: lease })
-			.where(unchangedSince(nextCleanupAt))
+			.where(and(isStore, lte(stores.nextCleanupAt, now)))
 			.returning({ projectId: stores.projectId });
 		if (claimed.length === 0) {
 			continue;
@@ -51,22 +49,25 @@ export async function runSignInRecordCleanup(now = new Date()): Promise<void> {
 				columns: { signInRecordsSince: true },
 			});
 			const since = binding?.signInRecordsSince ?? null;
-			const done = await cleanupSignInRecords(
+			const result = await cleanupSignInRecords(
 				databaseStore(databaseId),
 				projectId,
 				since ? signInRecordsKeptFrom(since, now) : null,
 			);
-			if (done && !since) {
-				await db.delete(stores).where(unchangedSince(lease));
+			// A stopped project is forgotten only once a later run finds nothing, so
+			// a record written while the others were deleted does not stay.
+			if (result === "empty" && !since) {
+				await db.delete(stores).where(isLeased);
 			} else {
 				await db
 					.update(stores)
 					.set({
-						nextCleanupAt: done
-							? new Date(now.getTime() + STORE_INTERVAL_MS)
-							: now,
+						nextCleanupAt:
+							result === "partial"
+								? now
+								: new Date(now.getTime() + STORE_INTERVAL_MS),
 					})
-					.where(unchangedSince(lease));
+					.where(isLeased);
 			}
 		} catch (error) {
 			logger.warn("Sign-in record cleanup failed, retrying later", {

@@ -286,6 +286,83 @@ describe("sign-in records", () => {
 		});
 	});
 
+	it("records two first sign-ins at once", async () => {
+		const { signup, signin, rt, recorded } = setup({ signInRecords: false });
+		await signup();
+		rt.settings.signInRecords = true;
+		const answers = await Promise.all([signin(), signin()]);
+		expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+		await recorded(2);
+	});
+
+	it("records a wrong and a right email code", async () => {
+		const mails: string[] = [];
+		const { signup, post, recorded, records } = setup(
+			{},
+			{
+				email: {
+					send: (message) => {
+						mails.push(message.text);
+						return Promise.resolve();
+					},
+				},
+			},
+		);
+		await signup();
+		await recorded(1);
+		mails.length = 0;
+		expect((await post("/email-code", { email: EMAIL })).status).toBe(200);
+		const code = await vi.waitFor(() => {
+			const found = /Your code: (\d{6})/.exec(mails.join())?.[1];
+			expect(found).toBeDefined();
+			return found!;
+		});
+		const wrong = code === "000000" ? "000001" : "000000";
+		await post("/email-code/verify", { email: EMAIL, code: wrong });
+		await recorded(2);
+		expect(
+			(await post("/email-code/verify", { email: EMAIL, code })).status,
+		).toBe(200);
+		await recorded(3);
+		const codes = (await records()).filter(
+			({ method }) => method === "email_code",
+		);
+		expect(codes.map(({ result }) => result).sort()).toEqual([
+			"failed",
+			"success",
+		]);
+	});
+
+	it("limits what a hung database piles up, for its own project only", async () => {
+		const hung = setup();
+		const other = setup();
+		await Promise.all([hung.signup(), other.signup()]);
+		await Promise.all([hung.recorded(1), other.recorded(1)]);
+		let waiting = 0;
+		let release: () => void = () => undefined;
+		const hang = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		hung.rt.store.execute = async (sql, params) => {
+			if (sql.includes(SIGN_IN_RECORDS_TABLE)) {
+				waiting += 1;
+				await hang;
+			}
+			await hung.store.execute(sql, params);
+		};
+		for (let i = 0; i < 12; i++) {
+			expect((await hung.signin()).status).toBe(200);
+		}
+		await settle();
+		expect(waiting).toBe(10);
+		await other.signin();
+		await other.recorded(2);
+		release();
+		await hung.recorded(11);
+		await hung.signin();
+		await hung.recorded(12);
+	}, 60_000);
+
 	it("deletes a user's records with the user", async () => {
 		const { signup, recorded, post, store } = setup();
 		await signup();
@@ -317,18 +394,21 @@ describe("sign-in records", () => {
 		}
 		insert.run("recent", rt.scope, record.userId, ago(89).toISOString());
 		const keptFrom = signInRecordsKeptFrom(BEGINNING, now);
-		expect(await cleanupSignInRecords(store, rt.scope, keptFrom)).toBe(true);
+		expect(await cleanupSignInRecords(store, rt.scope, keptFrom)).toBe(
+			"deleted",
+		);
+		expect(await cleanupSignInRecords(store, rt.scope, keptFrom)).toBe("empty");
 		expect((await records()).map(({ id }) => id)).toEqual([
 			record.id,
 			"recent",
 		]);
 		// Turned on again after a break: nothing from before counts as kept.
 		expect(signInRecordsKeptFrom(ago(2), now)).toEqual(ago(2));
-		expect(await cleanupSignInRecords(store, rt.scope, null)).toBe(true);
+		expect(await cleanupSignInRecords(store, rt.scope, null)).toBe("deleted");
 		expect(await records()).toEqual([]);
 	});
 
 	it("cleans up a database that never held a record", async () => {
-		expect(await cleanupSignInRecords(sqliteStore(), "p", null)).toBe(true);
+		expect(await cleanupSignInRecords(sqliteStore(), "p", null)).toBe("empty");
 	});
 });

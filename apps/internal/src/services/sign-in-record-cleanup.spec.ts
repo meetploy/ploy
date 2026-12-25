@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { and, db, eq, tables } from "@meetploy/db";
+import { db, eq, sql, tables } from "@meetploy/db";
 
 import { runSignInRecordCleanup } from "./sign-in-record-cleanup.js";
 
 import type * as ToolsAuth from "@meetploy/tools/auth";
+import type { SignInRecordCleanup } from "@meetploy/tools/auth";
 
 const { cleanup } = vi.hoisted(() => ({
 	cleanup:
 		vi.fn<
-			(store: unknown, projectId: string, from: Date | null) => Promise<boolean>
+			(
+				store: unknown,
+				projectId: string,
+				from: Date | null,
+			) => Promise<SignInRecordCleanup>
 		>(),
 }));
 
@@ -29,13 +34,10 @@ describe("sign-in record cleanup", () => {
 	let databaseId: string;
 
 	async function nextCleanup() {
-		const rows = await db
-			.select()
-			.from(stores)
-			.where(
-				and(eq(stores.projectId, projectId), eq(stores.databaseId, databaseId)),
-			);
-		return rows.at(0)?.nextCleanupAt;
+		const store = await db.query.authSignInRecordStore.findFirst({
+			where: { projectId, databaseId },
+		});
+		return store?.nextCleanupAt;
 	}
 	const ownCalls = () =>
 		cleanup.mock.calls.filter(([, project]) => project === projectId);
@@ -51,7 +53,7 @@ describe("sign-in record cleanup", () => {
 	}
 
 	beforeEach(async () => {
-		cleanup.mockReset().mockResolvedValue(true);
+		cleanup.mockReset().mockResolvedValue("empty");
 		const key = crypto.randomUUID();
 		const [organization] = await db
 			.insert(tables.organization)
@@ -99,19 +101,35 @@ describe("sign-in record cleanup", () => {
 		if (bound) {
 			await bindAuth(null);
 		}
+		cleanup.mockResolvedValueOnce("deleted");
 		await runSignInRecordCleanup(now);
 		expect(ownCalls()).toEqual([[expect.anything(), projectId, null]]);
+
+		// Looks again for a record that was still being written.
+		const later = new Date(now.getTime() + 6 * HOUR_MS);
+		expect(await nextCleanup()).toEqual(later);
+		await runSignInRecordCleanup(later);
+		expect(ownCalls()).toHaveLength(2);
 		expect(await nextCleanup()).toBeUndefined();
 	});
 
 	it("continues a large cleanup and retries a failed one", async () => {
-		cleanup.mockResolvedValue(false);
+		cleanup.mockResolvedValue("partial");
 		await runSignInRecordCleanup(now);
 		expect(await nextCleanup()).toEqual(now);
 
 		cleanup.mockRejectedValue(new Error("database asleep"));
 		await runSignInRecordCleanup(now);
 		expect(await nextCleanup()).toEqual(new Date(now.getTime() + HOUR_MS / 4));
+	});
+
+	it("finds a store whose time was set in the database", async () => {
+		await db
+			.update(stores)
+			.set({ nextCleanupAt: sql`timestamp '2026-01-01 00:00:00.123456'` })
+			.where(eq(stores.projectId, projectId));
+		await runSignInRecordCleanup(now);
+		expect(ownCalls()).toHaveLength(1);
 	});
 
 	it("claims a store once when replicas run together", async () => {
