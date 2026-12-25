@@ -360,6 +360,10 @@ CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 FROM broker-builder AS broker-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker --prod deploy --legacy /app/broker-dist
+# pnpm also installs optional peers (Next.js, drizzle-kit) and the packages of the
+# workspace root (workerd). The broker loads none of them, and a deploy waits for
+# the image to be pulled.
+RUN node infra/prune-optional-peers.mts /app/broker-dist
 
 # Broker Service runtime stage
 FROM runtime AS broker
