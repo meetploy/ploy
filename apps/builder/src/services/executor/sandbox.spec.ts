@@ -13,6 +13,7 @@ import { DEPLOYMENT_TIMEOUT_MINUTES } from "@/services/deployment-timeout.js";
 import { runningDeployments } from "@/services/lock-manager.js";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
+import { redisClient } from "@meetploy/cache";
 import { SandboxControlError } from "@meetploy/tools/sandbox-control";
 
 import {
@@ -854,5 +855,86 @@ describe("build failures in a cached environment", () => {
 		expect(
 			actions().filter((action) => action === "processes/start"),
 		).toHaveLength(1);
+	});
+});
+
+// Regression (25 Dec 2026): Boat needed over 120s to resume two branches' cached
+// machines. Every automatic retry resumed the same machine again, so eight
+// builds in a row failed with "Sandbox launch failed".
+describe("a cached environment that does not start in time", () => {
+	const startTimeout = () =>
+		new SandboxControlError(500, "start_timeout", "Sandbox launch failed");
+	/** Rejects the n-th launch with `errors[n]`, later ones succeed. */
+	function launchFails(...errors: Error[]) {
+		const implementation = request.getMockImplementation()!;
+		request.mockImplementation((...args) => {
+			const error = args[1] === "launch" ? errors.shift() : undefined;
+			return error ? Promise.reject(error) : implementation(...args);
+		});
+	}
+
+	test.each([
+		["the sandbox service reports the timeout", startTimeout()],
+		[
+			"the launch call itself times out",
+			new DOMException("The operation was aborted", "TimeoutError"),
+		],
+	])("is replaced by a fresh one when %s", async (_case, error) => {
+		cachedBranch(61 * 60_000);
+		launchFails(error);
+		await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+		expect(actions().slice(0, 5)).toEqual([
+			"stop",
+			"launch",
+			"destroy",
+			"launch",
+			"files/write",
+		]);
+		expect(redisClient.del).toHaveBeenCalledWith(
+			expect.stringMatching(/^build-profile:/),
+		);
+		expect(addLogEntry).toHaveBeenCalledWith(
+			"deployment",
+			"warning",
+			"This branch's cached build environment did not start in time; creating a fresh build environment...",
+		);
+	});
+
+	test("gives up when the fresh one does not start either", async () => {
+		cachedBranch(61 * 60_000);
+		launchFails(startTimeout(), startTimeout());
+		await expect(build()).rejects.toMatchObject({ code: "start_timeout" });
+		expect(actions().filter((action) => action === "launch")).toHaveLength(2);
+		expect(actions().filter((action) => action === "destroy")).toHaveLength(1);
+	});
+
+	test("keeps the cache when the start failed for another reason", async () => {
+		cachedBranch(61 * 60_000);
+		launchFails(new SandboxControlError(500, undefined, "failed"));
+		await expect(build()).rejects.toMatchObject({ status: 500 });
+		expect(actions()).not.toContain("destroy");
+		expect(redisClient.del).not.toHaveBeenCalled();
+	});
+
+	test("does not delete the machine after losing the branch", async () => {
+		cachedBranch(61 * 60_000);
+		launchFails(startTimeout());
+		renew.mockResolvedValueOnce(true).mockResolvedValue(false);
+		await expect(build()).rejects.toThrow("ownership lost");
+		expect(actions()).toEqual(["stop", "launch"]);
+	});
+
+	test("reports the start failure when the machine can't be deleted", async () => {
+		cachedBranch(61 * 60_000);
+		launchFails(startTimeout());
+		const implementation = request.getMockImplementation()!;
+		request.mockImplementation((...args) =>
+			args[1] === "destroy"
+				? Promise.reject(new Error("delete failed"))
+				: implementation(...args),
+		);
+		await expect(build()).rejects.toMatchObject({ code: "start_timeout" });
+		expect(actions().filter((action) => action === "launch")).toHaveLength(1);
+		expect(redisClient.del).not.toHaveBeenCalled();
 	});
 });

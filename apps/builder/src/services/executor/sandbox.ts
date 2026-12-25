@@ -183,6 +183,16 @@ export function isTransientSandboxError(
 	return hasConnectionErrorCode(error);
 }
 
+/**
+ * A branch's cached machine did not start in time: reported by the sandbox
+ * service, or the launch call ran into its own deadline.
+ */
+function isStartTimeout(error: unknown): boolean {
+	return error instanceof SandboxControlError
+		? error.code === "start_timeout"
+		: error instanceof Error && error.name === "TimeoutError";
+}
+
 /** Retries idempotent control steps through short provider outages. */
 async function retryTransient<T>(
 	step: () => Promise<T>,
@@ -566,12 +576,41 @@ export async function executeBuild(
 			);
 		}
 		/**
+		 * Deletes a cached machine that did not start in time, so this build and
+		 * later ones don't wait for the same machine again.
+		 */
+		const replaceCached = async (startError: unknown): Promise<void> => {
+			await ownsBranch();
+			logger.warn("Cached build sandbox did not start in time; replacing it", {
+				deploymentId,
+				error:
+					startError instanceof Error ? startError.message : String(startError),
+			});
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.WARNING,
+				"This branch's cached build environment did not start in time; creating a fresh build environment...",
+			);
+			try {
+				await control("destroy");
+			} catch (error) {
+				logger.error("Could not replace the cached build sandbox", {
+					deploymentId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+				throw startError;
+			}
+			await redisClient.del(cacheKey);
+		};
+		/**
 		 * Starts the branch's build environment, from its cache unless `fresh`
-		 * gives the reason to start a new one. Returns whether the cache was used.
+		 * gives the reason to start a new one. A cached environment that does not
+		 * start in time is replaced by a fresh one. Returns whether the cache was
+		 * used.
 		 */
 		const prepare = async (fresh?: string): Promise<boolean> => {
 			const preparing = Date.now();
-			const cached =
+			let cached =
 				!fresh &&
 				!deployment.clearCache &&
 				(await redisClient.get(cacheKey)) === fingerprint;
@@ -605,11 +644,23 @@ export async function executeBuild(
 						"Resuming this branch's cached build environment...",
 					);
 				}
-				const launching = Date.now();
-				await retryTransient(
-					() => call("launch", { launch: sandboxLaunch }, 240_000),
-					signal,
-				);
+				let launching = Date.now();
+				const launchSandbox = () =>
+					retryTransient(
+						() => call("launch", { launch: sandboxLaunch }, 240_000),
+						signal,
+					);
+				try {
+					await launchSandbox();
+				} catch (error) {
+					if (!cached || signal.aborted || !isStartTimeout(error)) {
+						throw error;
+					}
+					await replaceCached(error);
+					cached = false;
+					launching = Date.now();
+					await launchSandbox();
+				}
 				await redisClient.set(
 					launchedKey,
 					sizeTag ? `${launching}|${sizeTag}` : String(launching),

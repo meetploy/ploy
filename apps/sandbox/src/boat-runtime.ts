@@ -43,6 +43,8 @@ import {
 	type SandboxLogger,
 	remainingLeaseTtlSeconds,
 	PrivateProfileError,
+	SandboxProviderError,
+	SandboxStartTimeoutError,
 } from "@meetploy/sandbox-core";
 import { isPrivateIpAddress } from "@meetploy/shared";
 
@@ -440,10 +442,12 @@ export async function waitForBoatState(
 			return;
 		}
 		if (DEAD_STATES.has(state)) {
-			throw new Error(`Boat sandbox ${handle} entered state ${state}`);
+			throw new SandboxProviderError(
+				`Boat sandbox ${handle} entered state ${state}`,
+			);
 		}
 		if (Date.now() > deadline) {
-			throw new Error(
+			throw new SandboxStartTimeoutError(
 				`Timed out waiting for Boat sandbox ${handle} (state ${state})`,
 			);
 		}
@@ -1276,9 +1280,17 @@ export class BoatRuntime implements SandboxRuntime {
 				throw new BoatFileWriteError(await isRetryableDirectFailure(error));
 			}
 			const message = await describeBoatError(error);
-			const failure = new Error(`boat ${operation} failed: ${message}`, {
-				cause: error,
-			});
+			if (operation === "resume" && isTimeout(error)) {
+				throw new SandboxStartTimeoutError(
+					`boat resume failed: no answer within ${String(PROVISION_TIMEOUT_MS / 1000)}s`,
+					{ cause: error },
+				);
+			}
+			// Only a status and code are safe to log; a network or parse error can
+			// quote what Boat sent.
+			const failure = new (
+				error instanceof ResponseError ? SandboxProviderError : Error
+			)(`boat ${operation} failed: ${message}`, { cause: error });
 			if (
 				(operation === "create" || operation === "resume") &&
 				error instanceof ResponseError &&
@@ -1702,6 +1714,17 @@ function isBoatId(handle: string): boolean {
 function isNotFound(error: unknown): boolean {
 	return error instanceof ResponseError && error.response.status === 404;
 }
+/** The request was cut off by its deadline before Boat answered. */
+function isTimeout(error: unknown): boolean {
+	let current: unknown = error;
+	for (let depth = 0; current instanceof Error && depth < 5; depth++) {
+		if (current.name === "TimeoutError") {
+			return true;
+		}
+		current = current.cause;
+	}
+	return false;
+}
 /** A 403 because this API key's scope doesn't include the action. */
 async function isActionForbidden(error: unknown): Promise<boolean> {
 	if (!(error instanceof ResponseError) || error.response.status !== 403) {
@@ -1726,7 +1749,7 @@ function boatCreationRequestHash(request: {
 	});
 	return createHash("sha256").update(canonical).digest("hex");
 }
-class BoatFileWriteError extends Error {
+class BoatFileWriteError extends SandboxProviderError {
 	public readonly code = "BOAT_FILE_WRITE_FAILED";
 	public constructor(transient = false) {
 		super(
