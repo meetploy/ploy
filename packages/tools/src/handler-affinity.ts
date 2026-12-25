@@ -5,6 +5,7 @@ import Dispatcher1Wrapper from "undici/lib/dispatcher/dispatcher1-wrapper.js";
 
 import { logger } from "@meetploy/logger";
 
+import { callFailureCause, wasNeverSent } from "./call-failure.js";
 import { xxhash64 } from "./xxhash64.js";
 
 /**
@@ -192,19 +193,6 @@ export async function resolveHandlerInternalUrl(host: string): Promise<string> {
 	return url;
 }
 
-function failureCause(error: unknown): { code?: string; syscall?: string } {
-	const { code, name, syscall } = ((error instanceof Error && error.cause) ||
-		error) as { code?: unknown; name?: string; syscall?: string };
-	// The code of an abort or timeout is a number that says nothing in a log.
-	return { code: typeof code === "string" ? code : name, syscall };
-}
-
-/** No connection was made, so no handler can have started the work. */
-function wasNeverSent(error: unknown): boolean {
-	const { code, syscall } = failureCause(error);
-	return code === "UND_ERR_CONNECT_TIMEOUT" || syscall === "connect";
-}
-
 /**
  * `fetch` against the handler's internal socket with pod affinity for `host`.
  * There is no time limit but the caller's abort signal, so every caller has to
@@ -231,7 +219,7 @@ export async function handlerInternalFetch(
 			return await fetch(url, { ...init, dispatcher } as RequestInit);
 		} catch (error) {
 			lastError = error;
-			const { code } = failureCause(error);
+			const { code } = callFailureCause(error);
 			const elapsedMs = Date.now() - startedAt;
 			if (
 				init.signal?.aborted ||
