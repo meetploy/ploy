@@ -46,13 +46,13 @@ Recording starts with the next sign-in. It adds nothing about earlier ones.
 
 ## What is recorded
 
-| Field      | Content                                                                                                                           |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Time       | When the sign-in happened                                                                                                         |
-| IP address | The visitor's address. For sign-ins through `env.PLOY_AUTH`, the `ip` your code passes, or none                                   |
+| Field      | Content                                                                                                                            |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Time       | When the sign-in happened                                                                                                          |
+| IP address | The visitor's address. For sign-ins through `env.PLOY_AUTH`, the `ip` your code passes, or none                                    |
 | Browser    | Browser and system, such as `Chrome on macOS`, or the name an app sends, such as `MyApp/2.1`. None for calls from your server code |
-| Method     | Password, passkey, magic link, email code, social provider, or a session your server code created                                 |
-| Result     | **Signed in**; **Failed**: wrong password, code, or passkey; **Refused**: email not verified, or your `beforeSignIn` hook refused |
+| Method     | Password, passkey, magic link, email code, social provider, or a session your server code created                                  |
+| Result     | **Signed in**; **Failed**: wrong password, code, or passkey; **Refused**: email not verified, or your `beforeSignIn` hook refused  |
 
 Attempts with an email that has no account are not recorded. Neither are requests stopped by a [rate limit](/auth#built-in-protection).
 

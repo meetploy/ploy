@@ -592,9 +592,9 @@ describe("organization auth binding settings", () => {
 			true,
 		);
 
-		expect(
-			(await patch(adminId, { signInRecordsEnabled: false })).status,
-		).toBe(400);
+		expect((await patch(adminId, { signInRecordsEnabled: false })).status).toBe(
+			400,
+		);
 		expect(
 			await enabled(
 				await patch(adminId, {

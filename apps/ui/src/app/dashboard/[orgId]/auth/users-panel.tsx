@@ -221,35 +221,39 @@ export function UsersPanel({
 															Sign-ins
 														</Button>
 													)}
-													{!user.emailVerified && (<>
-														<Button
-															variant="outline"
-															size="sm"
-															disabled={busy || Boolean(emailUnavailableReason)}
-															title={
-																emailUnavailableReason ??
-																"Email the verification link again; the user can open it from any network"
-															}
-															onClick={() => {
-																resend.mutate(userPath(user.id));
-															}}
-														>
-															<Send className="mr-1.5 h-3.5 w-3.5" />
-															Resend verification
-														</Button>
-														<Button
-															variant="outline"
-															size="sm"
-															disabled={busy}
-															title="Mark the address verified without sending an email"
-															onClick={() => {
-																verify.mutate(userPath(user.id));
-															}}
-														>
-															<MailCheck className="mr-1.5 h-3.5 w-3.5" />
-															Mark verified
-														</Button>
-													</>)}
+													{!user.emailVerified && (
+														<>
+															<Button
+																variant="outline"
+																size="sm"
+																disabled={
+																	busy || Boolean(emailUnavailableReason)
+																}
+																title={
+																	emailUnavailableReason ??
+																	"Email the verification link again; the user can open it from any network"
+																}
+																onClick={() => {
+																	resend.mutate(userPath(user.id));
+																}}
+															>
+																<Send className="mr-1.5 h-3.5 w-3.5" />
+																Resend verification
+															</Button>
+															<Button
+																variant="outline"
+																size="sm"
+																disabled={busy}
+																title="Mark the address verified without sending an email"
+																onClick={() => {
+																	verify.mutate(userPath(user.id));
+																}}
+															>
+																<MailCheck className="mr-1.5 h-3.5 w-3.5" />
+																Mark verified
+															</Button>
+														</>
+													)}
 												</div>
 											</TableCell>
 										)}

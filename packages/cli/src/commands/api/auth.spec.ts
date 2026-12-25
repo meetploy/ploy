@@ -322,7 +322,9 @@ describe("auth command", () => {
 		expect(await update("--sign-in-records")).toEqual({
 			signInRecordsEnabled: true,
 		});
-		expect(output.join("\n")).toContain("Sign-in records:      kept for 90 days");
+		expect(output.join("\n")).toContain(
+			"Sign-in records:      kept for 90 days",
+		);
 		expect(await update("--no-sign-in-records", "--yes")).toEqual({
 			signInRecordsEnabled: false,
 			signInRecordsConfirmation: "DELETE",
