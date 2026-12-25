@@ -1,4 +1,5 @@
 import { createMDX } from "fumadocs-mdx/next";
+import { readFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 
@@ -24,6 +25,8 @@ const config = {
 	env: {
 		POSTHOG_KEY: process.env.POSTHOG_KEY ?? "",
 		POSTHOG_HOST: process.env.POSTHOG_HOST ?? "",
+		// Route handlers run on every request on Ploy, where this file is missing.
+		PLOY_SKILL: readFileSync(join(__dirname, "skills/ploy/SKILL.md"), "utf8"),
 	},
 
 	// Docs were segmented by product; keep the old flat `/features/*` slugs and

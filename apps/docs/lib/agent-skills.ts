@@ -1,28 +1,20 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 
-const SKILL_NAMES = ["ploy"];
-
-async function readSkill(name: string) {
-	const content = await readFile(
-		join(process.cwd(), "skills", name, "SKILL.md"),
-		"utf8",
-	);
-	const description = /^description: (.+)$/m.exec(content)?.[1];
-	if (!description) {
-		throw new Error(`Skill ${name} has no description`);
-	}
-	return { name, content, description };
-}
+// `next.config.mjs` puts the text of skills/ploy/SKILL.md in here at build time.
+const SKILLS = { ploy: process.env.PLOY_SKILL };
 
 /**
  * Files under /.well-known/agent-skills/, the address where agents and
- * `npx skills add https://docs.meetploy.com` look for a site's skills. They are read at
- * build time only.
+ * `npx skills add https://docs.meetploy.com` look for a site's skills.
  */
-export async function agentSkillFiles(): Promise<Map<string, string>> {
-	const skills = await Promise.all(SKILL_NAMES.map(readSkill));
+export function agentSkillFiles(): Map<string, string> {
+	const skills = Object.entries(SKILLS).map(([name, content = ""]) => {
+		const description = /^description: (.+)$/m.exec(content)?.[1];
+		if (!description) {
+			throw new Error(`Skill ${name} has no description`);
+		}
+		return { name, content, description };
+	});
 	const index = {
 		$schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
 		skills: skills.map(({ name, description, content }) => ({
