@@ -237,4 +237,4 @@ await changePassword({
 
 Under `ploy dev` nothing is sent. Every auth email lands in a local inbox instead: open the dev dashboard and choose **Auth → Emails** to read it and click its links. The terminal also prints each email's link.
 
-Sign-in links and sign-in codes are always on locally, next to passwords and passkeys, so local sign-in emails carry both the link and the code. Email verification is required by default for new local setups; turn off **Require email verification** in the dev dashboard's auth settings to opt out. Existing local settings are preserved.
+Sign-in links and sign-in codes are always on locally, next to passwords and passkeys, so local sign-in emails carry both the link and the code. Email verification is required by default for new local setups; set `require_email_verification: false` in `ploy.yaml` before the first run, or turn off **Require email verification** in the dev dashboard's auth settings, to opt out. See [how local settings start](/auth#local-development).

@@ -52,7 +52,7 @@ Hooks run in your deployment, with the same `env` bindings as `fetch`. Ploy call
 
 Turn on **Auth hooks** under **Auth → Settings → Sign-ups and sessions**. Only organization owners and admins can change it. While it is off, Ploy Auth never calls your worker for auth events. Each project's preview deployments call their own hooks.
 
-`ploy dev` always runs the hooks your local worker exports, so you can try them before turning them on.
+`ploy dev` always runs the hooks your local worker exports, so you can try them before turning them on. In a Next.js app, restart `ploy dev` after changing `ploy.ts`.
 
 ## Hooks
 
