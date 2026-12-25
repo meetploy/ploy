@@ -13,6 +13,8 @@ import { Client } from "pg";
  */
 export async function createThrowawayDatabase(): Promise<{
 	drop: () => Promise<void>;
+	/** Takes an advisory lock outside of the pool; returns its release. */
+	holdLock: (key: number) => Promise<() => Promise<void>>;
 }> {
 	const url = new URL(
 		process.env.DATABASE_URL ?? "postgres://postgres:pw@localhost:5433/ploy",
@@ -61,5 +63,11 @@ export async function createThrowawayDatabase(): Promise<{
 		await migrationDb.$client.end();
 	});
 	process.env.DATABASE_URL = url.toString();
-	return { drop };
+	const holdLock = async (key: number) => {
+		const client = new Client({ connectionString: url.toString() });
+		await client.connect();
+		await client.query("SELECT pg_advisory_lock($1)", [key]);
+		return async () => await client.end();
+	};
+	return { drop, holdLock };
 }

@@ -944,6 +944,24 @@ describe("stopping the worker", () => {
 		expect(await openBatches()).toMatchObject([{ requests: 1n }]);
 	});
 
+	test("does not wait for a Redis that does not answer", async () => {
+		const project = await createProject();
+		await count(project);
+		startRequestCounterProcessor();
+		await streamsRedisClient.client("PAUSE", 8000);
+		const duration = await stop();
+		expect(duration).toBeGreaterThan(4000);
+		expect(duration).toBeLessThan(LIMIT_MS);
+
+		// Every command waits for the end of the pause.
+		await drainRequestCounters();
+		await vi.waitFor(
+			async () => expect(await openBatches()).toMatchObject([{ requests: 1n }]),
+			{ timeout: 5000 },
+		);
+	});
+
+	// Last, because the processor waits after an error before it drains again.
 	test("does not wait for a drain that is held up in Postgres", async () => {
 		const project = await createProject();
 		await count(project);
@@ -957,21 +975,6 @@ describe("stopping the worker", () => {
 		// The next worker finds the closed batch.
 		await drainRequestCounters();
 		expect(await openBatches()).toMatchObject([{ requests: 1n }]);
-	});
-
-	test("does not wait for a Redis that does not answer", async () => {
-		const project = await createProject();
-		await count(project);
-		startRequestCounterProcessor();
-		await streamsRedisClient.client("PAUSE", 8000);
-		expect(await stop()).toBeLessThan(LIMIT_MS);
-
-		// Every command waits for the end of the pause.
-		await drainRequestCounters();
-		await vi.waitFor(
-			async () => expect(await openBatches()).toMatchObject([{ requests: 1n }]),
-			{ timeout: 5000 },
-		);
 	});
 });
 
