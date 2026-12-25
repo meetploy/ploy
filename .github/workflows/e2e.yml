@@ -1,36 +1,16 @@
 name: e2e
-
-# Runs in the merge queue. Until the repository variable MERGE_QUEUE is "true",
-# it also runs on every pull request. Start it by hand to test a branch early.
 on:
   workflow_dispatch:
   pull_request:
-  push:
-    branches:
-      - main
-  merge_group:
-    branches:
-      - main
 
-# A new push replaces the outdated run of the same pull request. Every other
-# run has a group of its own, so nothing cancels it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  scope:
-    if: github.event_name == 'push'
-    uses: ./.github/workflows/scope.yml
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-
   e2e-shards:
-    needs: scope
     runs-on: ubuntu-latest
-    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' && (github.event_name != 'pull_request' || (vars.MERGE_QUEUE != 'true' && github.actor != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+    if: ${{ github.actor != 'dependabot[bot]' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
     strategy:
       fail-fast: false
       matrix:
@@ -63,7 +43,17 @@ jobs:
       - name: Install Ploy's workerd build
         run: sudo sh infra/install-workerd.sh /usr/local/bin/workerd
 
-      - name: Set up the stack and build
+      # Forks and Dependabot get no setting of the cache at all.
+      - name: Connect to the build cache
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+        run: node .github/build-cache.mts start
+        env:
+          TURBO_API: ${{ vars.TURBO_API }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
+
+      - name: Setup and run e2e shard ${{ matrix.shard }}
         run: |
           set -eux
           # Sandbox egress e2e needs node:22-bookworm-slim; Docker Hub's anonymous
@@ -74,25 +64,15 @@ jobs:
           pnpm build:core
           docker build -f infra/sandbox/build.dockerfile --build-arg BUILD_TOOL_VERSIONS=.tool-versions -t ploy-build-runtime .
           pnpm install --frozen-lockfile
-        env:
-          WORKERD_BIN: /usr/local/bin/workerd
-          # Without these values, turbo uses no remote cache. The token stays out
-          # of forks, and out unless all values are set: turbo would otherwise
-          # talk to its default server or sign with an empty key.
-          TURBO_API: ${{ vars.TURBO_API }}
-          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
-          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-          TURBO_REMOTE_CACHE_TIMEOUT: 10
-          TURBO_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.TURBO_API && vars.TURBO_TEAM && secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY && secrets.TURBO_TOKEN || '' }}
-
-      - name: Run e2e shard ${{ matrix.shard }}
-        run: |
-          set -eux
           export DATABASE_URL=postgres://postgres:pw@localhost:5433/ploytest
           E2E_TEST=true pnpm vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism --shard=${{ matrix.shard }}/4 --reporter=blob --outputFile=e2e-results-${{ matrix.shard }}.blob || true
         env:
           LLM_GATEWAY_API_KEY: ${{ secrets.LLM_GATEWAY_API_KEY }}
           WORKERD_BIN: /usr/local/bin/workerd
+
+      - name: Report on the build cache
+        if: always()
+        run: node .github/build-cache.mts report
 
       - name: Upload shard results
         if: always()
@@ -106,7 +86,7 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     needs: e2e-shards
-    if: ${{ always() && (github.event_name == 'merge_group' || needs.e2e-shards.result != 'skipped') }}
+    if: always() && github.actor != 'dependabot[bot]' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Checkout
         uses: actions/checkout@v5

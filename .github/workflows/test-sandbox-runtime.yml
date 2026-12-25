@@ -1,13 +1,7 @@
 name: test-sandbox-runtime
 
 on:
-  # Not a required check, so a path filter is safe here.
   pull_request:
-    paths:
-      - ".dockerignore"
-      - ".github/workflows/test-sandbox-runtime.yml"
-      - "infra/sandbox/default.dockerfile"
-      - "infra/sandbox/install-empryo.sh"
   workflow_dispatch:
 
 permissions:

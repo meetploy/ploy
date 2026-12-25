@@ -2,14 +2,12 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 /**
- * Decides for release-images.yml whether a push to main needs new images, and
- * for scope.yml whether a change has to pass the Docker image tests.
+ * Decides for release-images.yml whether a push to main needs new images.
  *
  *     node .github/image-paths.mts decide
- *     node .github/image-paths.mts test
  *     node .github/image-paths.mts history [number of merges] [revision]
  *
- * `history` lists the merges that would have needed no new images.
+ * `history` lists the merges that would have needed none.
  */
 
 /**
@@ -49,24 +47,6 @@ export const SKIPPED_PATTERNS = [
 	"apps/docs/content/**/meta.json",
 ];
 
-/**
- * Files that can break an image without breaking the build: Docker files, what
- * they copy by name, dependencies, build settings and the tests themselves.
- */
-export const IMAGE_TEST_PATTERNS = [
-	".dockerignore",
-	".github/**/*",
-	".npmrc",
-	".tool-versions",
-	"**/package.json",
-	"infra/**/*",
-	"packages/db/init/*",
-	"pnpm-lock.yaml",
-	"pnpm-workspace.yaml",
-	"tsconfig.json",
-	"turbo.json",
-];
-
 export function patternToRegExp(pattern: string): RegExp {
 	if (!/^(?:\*\*\/|[\w.-]*(?:\*(?!\*)[\w.-]*)*(?:\/|$))+$/.test(pattern)) {
 		throw new Error(`Unsupported pattern: ${pattern}`);
@@ -79,7 +59,6 @@ export function patternToRegExp(pattern: string): RegExp {
 }
 
 const expressions = SKIPPED_PATTERNS.map(patternToRegExp);
-const imageTestExpressions = IMAGE_TEST_PATTERNS.map(patternToRegExp);
 
 export const isSkipped = (path: string): boolean =>
 	expressions.some((expression) => expression.test(path));
@@ -87,15 +66,6 @@ export const isSkipped = (path: string): boolean =>
 /** A push without any file, such as an empty commit, asks for a build. */
 export const needsImages = (paths: string[]): boolean =>
 	paths.length === 0 || paths.some((path) => !isSkipped(path));
-
-/** A change without any file is tested, as nothing is known about it. */
-export const needsImageTests = (paths: string[]): boolean =>
-	paths.length === 0 ||
-	paths.some(
-		(path) =>
-			!isSkipped(path) &&
-			imageTestExpressions.some((expression) => expression.test(path)),
-	);
 
 function git(...args: string[]): string[] {
 	return execFileSync("git", args, { encoding: "utf8", maxBuffer: 1e8 })
@@ -278,23 +248,6 @@ function decide(): [build: boolean, reason: string] {
 		: [true, reason];
 }
 
-/**
- * Whether what main does not have yet needs the image tests. In the merge queue
- * that includes the changes queued before this one.
- */
-function decideTest(): [run: boolean, reason: string] {
-	const paths = git(
-		"diff",
-		"-z",
-		"--no-renames",
-		"--name-only",
-		"origin/main...HEAD",
-	);
-	return needsImageTests(paths)
-		? [true, "Docker files or dependencies changed"]
-		: [false, "no Docker file and no dependency changed"];
-}
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	const [command, count = "100", revision = "origin/main"] =
 		process.argv.slice(2);
@@ -307,15 +260,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		}
 		console.error(`${build ? "Build" : "Skip"}: ${reason}`);
 		console.log(`build=${build}`);
-	} else if (command === "test") {
-		let [run, reason] = [true, ""];
-		try {
-			[run, reason] = decideTest();
-		} catch (error) {
-			reason = `the decision failed: ${String(error)}`;
-		}
-		console.error(`${run ? "Test" : "Skip"}: ${reason}`);
-		console.log(`run=${run}`);
 	} else if (command === "history") {
 		const format = ["--first-parent", `--max-count=${count}`];
 		const merges = git("log", "-z", ...format, "--format=%h %s", revision);
@@ -333,7 +277,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		);
 	} else {
 		throw new Error(
-			"Usage: image-paths.mts decide | test | history [count] [revision]",
+			"Usage: image-paths.mts decide | history [count] [revision]",
 		);
 	}
 }

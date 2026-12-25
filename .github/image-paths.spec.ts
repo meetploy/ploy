@@ -12,10 +12,8 @@ import { delimiter, dirname, join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-	IMAGE_TEST_PATTERNS,
 	SKIPPED_PATTERNS,
 	isSkipped,
-	needsImageTests,
 	needsImages,
 	patternToRegExp,
 	trackedFiles,
@@ -87,7 +85,7 @@ describe("paths that need no images", () => {
 	});
 
 	it("has no pattern without a file, so none is left over or misspelled", () => {
-		const unused = [...SKIPPED_PATTERNS, ...IMAGE_TEST_PATTERNS].filter(
+		const unused = SKIPPED_PATTERNS.filter(
 			(pattern) => !tracked.some((path) => patternToRegExp(pattern).test(path)),
 		);
 		expect(unused).toEqual([]);
@@ -128,46 +126,6 @@ describe("paths that need no images", () => {
 			}
 		}
 		expect(uses).toEqual([]);
-	});
-});
-
-describe("paths that need the image tests", () => {
-	it.each<[name: string, tests: boolean, paths: string[]]>([
-		["code of an app", false, ["apps/api/src/index.ts"]],
-		["code and docs", false, ["packages/db/src/schema.ts", "infra/a.md"]],
-		["a migration", false, ["packages/db/migrations/1_a/migration.sql"]],
-		["a Dockerfile", true, ["infra/split.dockerfile"]],
-		["a script an image runs", true, ["infra/handler-entrypoint.sh"]],
-		["the Docker ignore list", true, [".dockerignore"]],
-		["the lock file", true, ["pnpm-lock.yaml"]],
-		["the root package file", true, ["package.json"]],
-		["a nested package file", true, ["ee/apps/admin/package.json"]],
-		["the tool versions", true, [".tool-versions"]],
-		["the database init script", true, ["packages/db/init/init.sql"]],
-		["an image test", true, [".github/test-split-docker.sh"]],
-		["the workflow of an image test", true, [".github/workflows/scope.yml"]],
-		["code and a dependency", true, ["apps/ui/a.ts", "apps/ui/package.json"]],
-		["a file named like a package file", false, ["apps/ui/my-package.json"]],
-		["no file at all", true, []],
-	])("%s: tests %s", (_name, tests, paths) => {
-		expect(needsImageTests(paths)).toBe(tests);
-	});
-
-	it("tests every file a Dockerfile copies by name", () => {
-		const sources = tracked.filter((path) =>
-			/^infra\/.*dockerfile$/.test(path),
-		);
-		const copied = sources.flatMap((source) =>
-			[
-				...readFileSync(source, "utf8").matchAll(
-					/^(?:COPY|ADD) (?!.*--from)(.+) \S+$/gm,
-				),
-			].flatMap(([, files]) =>
-				files!.split(" ").filter((file) => tracked.includes(file)),
-			),
-		);
-		expect(copied).toContain("infra/start.sh");
-		expect(copied.filter((path) => !needsImageTests([path]))).toEqual([]);
 	});
 });
 
@@ -336,47 +294,6 @@ if (jobs) {
 	});
 
 	afterEach(() => rmSync(root, { recursive: true, force: true }));
-
-	/** The decision about the image tests for the checked out commit. */
-	const test = () => {
-		const { status, stdout } = spawnSync(
-			process.execPath,
-			[
-				"--experimental-strip-types",
-				join(import.meta.dirname, "image-paths.mts"),
-				"test",
-			],
-			{ cwd: root, encoding: "utf8" },
-		);
-		expect(status).toBe(0);
-		return stdout;
-	};
-
-	it("tests the images of what main does not have yet", () => {
-		expect(test()).toBe("run=true\n"); // origin/main is not known
-		git("update-ref", "refs/remotes/origin/main", "HEAD");
-		expect(test()).toBe("run=true\n"); // nothing changed
-		git("checkout", "--quiet", "-b", "queue");
-		commit("apps/api/src/a.ts", "2");
-		expect(test()).toBe("run=false\n");
-		commit("infra/split.dockerfile", "1");
-		expect(test()).toBe("run=true\n");
-		// The next change in the merge queue still counts the one before it.
-		commit("apps/api/src/a.ts", "3");
-		expect(test()).toBe("run=true\n");
-		git("update-ref", "refs/remotes/origin/main", "HEAD^");
-		expect(test()).toBe("run=false\n");
-	});
-
-	it("does not test what only main has", () => {
-		git("branch", "change");
-		commit("infra/split.dockerfile", "1");
-		git("update-ref", "refs/remotes/origin/main", "HEAD");
-		git("checkout", "--quiet", "change");
-		commit("apps/api/src/a.ts", "2");
-		git("merge", "--quiet", "--no-edit", "main");
-		expect(test()).toBe("run=false\n");
-	});
 
 	it("builds code and skips documentation and tests", () => {
 		commit("docs/a.md", "1");
