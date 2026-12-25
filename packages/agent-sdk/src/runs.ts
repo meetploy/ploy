@@ -1,4 +1,5 @@
 import { createId } from "@/id.js";
+import { tryRepeatedly } from "@/run-failure.js";
 import {
 	clearActiveRunLock,
 	createActiveRunLock,
@@ -139,9 +140,12 @@ async function claimRun(
 
 	const claimed = await loadWorkspace(state, userId);
 	if (!claimed || !isActiveRun(claimed, runId)) {
-		await updateWorkspace(state, userId, {
-			$unset: { [`runs.${runId}`]: "" },
-		});
+		// A claim left behind would block the queue once it is the oldest one.
+		await tryRepeatedly("withdraw a claim", () =>
+			updateWorkspace(state, userId, {
+				$unset: { [`runs.${runId}`]: "" },
+			}),
+		);
 		return null;
 	}
 	await updateWorkspace(state, userId, { $set: lock });
@@ -472,11 +476,15 @@ export async function beginRun(
 /**
  * Clean up after a failed run. The next message is started only if this run
  * took its own from the queue; otherwise the same message would fail forever.
+ *
+ * `mayBeReleased` is for a repeated call: the first one may have released the
+ * run without starting the next message. Only set it if the run took its own.
  */
 export async function abandonRun(
 	env: PloyEnv,
 	input: AgentRunInput,
 	execution: string | undefined,
+	mayBeReleased = false,
 ): Promise<void> {
 	const { userId } = input;
 	const state = createStateManager(env.PLOY_AGENT_STATE);
@@ -489,6 +497,8 @@ export async function abandonRun(
 		if (input.runId === undefined) {
 			await releaseRun(state, userId, "run_");
 			await startNextRun(env, userId);
+		} else if (mayBeReleased) {
+			await startNextRun(env, userId, claimedId);
 		}
 		return;
 	}

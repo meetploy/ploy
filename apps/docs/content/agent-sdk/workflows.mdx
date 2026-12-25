@@ -53,6 +53,17 @@ Every step in the workflow is persisted by Ploy's workflow engine:
 
 If a step fails, it's automatically retried. Completed steps are skipped on re-execution.
 
+## When a Run Fails
+
+If a step still fails after its retries, the run is closed as failed:
+
+1. `onRunError` is called once
+2. The next queued message starts
+
+The failed message is not tried again. It stays in the conversation history, so the next AI call sees it, but it gets no answer of its own. Use `onRunError` to tell the user, for example that they should send it again. Without that hook, the failure only shows in the logs and in the workflow execution.
+
+There are two exceptions to one answer and one report per run. If the process stops while a hook runs, the SDK cannot know how far the hook got and calls it again, so an answer you send in `onRunComplete` can go out twice. And if a run fails before it took its message from the queue, the message stays queued and is answered after the user's next message.
+
 ## Message Queuing
 
 Every message, including one from a timer, is first added to the queue in the workspace:

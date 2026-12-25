@@ -1,7 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createAgent } from "@/create-agent.js";
 import {
@@ -36,6 +37,7 @@ import type {
 	AgentRunInput,
 	ChatMessage,
 	FeatureFlags,
+	HookContext,
 	Messenger,
 	PloyEnv,
 	ToolDefinition,
@@ -1902,7 +1904,15 @@ type StateOperation = "get" | "set" | "delete" | "update" | "list";
 
 function createSqliteState(
 	latency: () => Promise<void>,
-	afterOperation: (operation: StateOperation, key: string) => void,
+	afterOperation: (
+		operation: StateOperation,
+		key: string,
+	) => Promise<void> | void,
+	beforeOperation: (
+		operation: StateOperation,
+		key: string,
+		update?: StateUpdateDoc,
+	) => void,
 ): StateBinding {
 	const db = new DatabaseSync(":memory:");
 	db.exec("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
@@ -1910,10 +1920,12 @@ function createSqliteState(
 		operation: StateOperation,
 		key: string,
 		run: () => T,
+		update?: StateUpdateDoc,
 	): Promise<T> => {
 		await latency();
+		beforeOperation(operation, key, update);
 		const result = run();
-		afterOperation(operation, key);
+		await afterOperation(operation, key);
 		await latency();
 		return result;
 	};
@@ -1937,13 +1949,18 @@ function createSqliteState(
 				db.prepare("DELETE FROM kv WHERE key = ?").run(key);
 			}),
 		update: (key: string, update: StateUpdateDoc) =>
-			operate("update", key, () => {
-				const { sql, params } = buildUpdateSql(update);
-				db.prepare(`UPDATE kv SET value = ${sql} WHERE key = ?`).run(
-					...params,
-					key,
-				);
-			}),
+			operate(
+				"update",
+				key,
+				() => {
+					const { sql, params } = buildUpdateSql(update);
+					db.prepare(`UPDATE kv SET value = ${sql} WHERE key = ?`).run(
+						...params,
+						key,
+					);
+				},
+				update,
+			),
 		list: (options?: { prefix?: string }) =>
 			operate("list", options?.prefix ?? "", () => ({
 				keys: db
@@ -1964,6 +1981,29 @@ interface ModelCall {
 interface TestExecution {
 	input: AgentRunInput;
 	steps: Record<string, unknown>;
+	/** Recorded for good by the first failure; later tries cannot undo it. */
+	failure?: string;
+	/** How often Ploy got a failure as the reply. */
+	failedCalls?: number;
+}
+
+/** How often Ploy sends the same call again after a temporary error. */
+const MAX_DISPATCHES = 4;
+
+/** The error Ploy's bindings throw when a service does not answer. */
+function temporaryError(): Error {
+	return Object.assign(
+		new Error("AI service is temporarily unavailable: no answer"),
+		{ name: "PloyServiceUnavailableError", status: 503 },
+	);
+}
+
+function isTemporaryError(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		error.name === "PloyServiceUnavailableError" &&
+		(error as { status?: unknown }).status === 503
+	);
 }
 
 interface TestPlatformOptions {
@@ -2014,17 +2054,39 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 	const beforeStep = new Map<string, () => Promise<unknown>>();
 	const crashAfterStep = new Set<string>();
 	const hooks: {
+		beforeStateOperation?: (
+			operation: StateOperation,
+			key: string,
+			update?: StateUpdateDoc,
+		) => void;
 		afterStateOperation?: (operation: StateOperation, key: string) => void;
+		/** Whether the process dies after this operation, before its reply. */
+		crashAfterStateOperation?: () => boolean;
+		/** The failed run's reply gets lost, so Ploy sends the call again. */
+		loseFailureReply?: boolean;
 		trigger?: (input: AgentRunInput) => "run" | "drop" | "crash" | "lost reply";
 		/** How long the trigger waits before it reports the lost reply. */
 		turnsUntilLostReply?: number;
 	} = {};
 	const busy = { now: 0, most: 0 };
-	let crash = (): void => undefined;
+	/** Ends the call of the workflow that is running here. */
+	const crash = new AsyncLocalStorage<() => void>();
 
-	const state = createSqliteState(latency, (operation, key) => {
-		hooks.afterStateOperation?.(operation, key);
-	});
+	const crashNow = async (): Promise<never> => {
+		crash.getStore()?.();
+		return await new Promise<never>(() => undefined);
+	};
+
+	const state = createSqliteState(
+		latency,
+		(operation, key) => {
+			hooks.afterStateOperation?.(operation, key);
+			return hooks.crashAfterStateOperation?.() ? crashNow() : undefined;
+		},
+		(operation, key, update) => {
+			hooks.beforeStateOperation?.(operation, key, update);
+		},
+	);
 
 	const config: AgentConfig = {
 		systemPrompt: "Base prompt.",
@@ -2102,8 +2164,7 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 				const copy = JSON.parse(JSON.stringify(input)) as AgentRunInput;
 				const outcome = hooks.trigger?.(copy) ?? "run";
 				if (outcome === "crash") {
-					crash();
-					return await new Promise(() => undefined);
+					return await crashNow();
 				}
 				if (outcome === "run" || outcome === "lost reply") {
 					start({ input: copy, steps: {} });
@@ -2118,7 +2179,13 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 	};
 
 	async function execute(execution: TestExecution): Promise<void> {
+		let dispatches = 0;
+		let completedSteps = "{}";
 		for (let invocation = 0; invocation < 200; invocation++) {
+			if (dispatches === 0) {
+				completedSteps = JSON.stringify(execution.steps);
+			}
+			dispatches++;
 			let onCrash = (): void => undefined;
 			const crashed = new Promise<"crashed">((resolve) => {
 				onCrash = () => {
@@ -2133,9 +2200,10 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 			const runtime = createWorkflowRuntime({
 				formatError: String,
 				post: async (path, body) => {
-					const { stepName, output } = JSON.parse(body) as {
+					const { stepName, output, error } = JSON.parse(body) as {
 						stepName: string;
 						output?: unknown;
+						error?: string;
 					};
 					if (path === "step/start") {
 						if (stepName in execution.steps) {
@@ -2144,7 +2212,6 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 								output: execution.steps[stepName],
 							});
 						}
-						crash = onCrash;
 						const interrupt = beforeStep.get(stepName);
 						beforeStep.delete(stepName);
 						await interrupt?.();
@@ -2157,31 +2224,52 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 						}
 						execution.steps[stepName] = output ?? null;
 					}
+					if (path === "fail") {
+						execution.failure ??= error ?? "";
+					}
 					return answer({});
 				},
 			});
 			const result = await Promise.race([
 				crashed,
-				runtime
-					.executeWorkflow(
-						"execution",
-						workflow.handler as never,
-						execution.input,
-						env,
-						1,
-						workflow.onError as never,
-						suspendable
-							? {
-									suspendable: true,
-									completedSteps: JSON.parse(
-										JSON.stringify(execution.steps),
-									) as Record<string, unknown>,
-								}
-							: null,
+				crash
+					.run(onCrash, () =>
+						runtime.executeWorkflow(
+							"execution",
+							workflow.handler as never,
+							execution.input,
+							env,
+							1,
+							workflow.onError as never,
+							suspendable
+								? {
+										suspendable: true,
+										completedSteps: JSON.parse(completedSteps) as Record<
+											string,
+											unknown
+										>,
+									}
+								: null,
+						),
 					)
-					.catch(() => "failed" as const),
+					.catch((error: unknown) =>
+						isTemporaryError(error) || hooks.loseFailureReply
+							? ("repeat" as const)
+							: ("failed" as const),
+					),
 			]);
-			if (result === "crashed" || runtime.isSuspended(result)) {
+			if (result === "crashed") {
+				continue;
+			}
+			if (result === "repeat" || result === "failed") {
+				execution.failedCalls = (execution.failedCalls ?? 0) + 1;
+			}
+			if (result === "repeat" && dispatches < MAX_DISPATCHES) {
+				continue;
+			}
+			// A failed execution is not continued, even if a later try got further.
+			if (runtime.isSuspended(result) && execution.failure === undefined) {
+				dispatches = 0;
 				continue;
 			}
 			return;
@@ -2204,6 +2292,8 @@ function createTestPlatform(options: TestPlatformOptions = {}) {
 		busy,
 		beforeStep,
 		crashAfterStep,
+		/** The process dies here. */
+		crashNow,
 		env,
 		errors,
 		executions,
@@ -2846,6 +2936,448 @@ test("a run whose lock ran out leaves the next run and its chat alone", async ()
 	} finally {
 		vi.useRealTimers();
 	}
+});
+
+describe.each([
+	{ runtime: "stopping after every step", suspendable: true },
+	{ runtime: "running straight through", suspendable: false },
+])("a run that fails for good, $runtime", ({ suspendable }) => {
+	beforeEach(() => {
+		// The waits between the tries.
+		vi.stubGlobal("setTimeout", (callback: () => void) =>
+			setImmediate(callback),
+		);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	/** Sends the answer to the first message, then fails. */
+	function failAfterAnswer(answers: string[], fail: () => Promise<void>) {
+		return async (_ctx: HookContext, response: string) => {
+			answers.push(response);
+			await nextTurn();
+			if (response === "Answer to first") {
+				await fail();
+			}
+		};
+	}
+
+	const throwTemporaryError = () => Promise.reject(temporaryError());
+
+	function failModelFor(question: string): TestPlatformOptions["model"] {
+		return (call) =>
+			call.question === question ? Promise.reject(temporaryError()) : undefined;
+	}
+
+	async function expectSecondStillAnswered(
+		platform: TestPlatform,
+		answered: () => string[] = platform.answered,
+	): Promise<void> {
+		const before = answered().length;
+		await platform.send("second");
+		await platform.settle();
+		expect(answered().slice(before)).toEqual(["Answer to second"]);
+		await expectIdle(platform);
+	}
+
+	test("sends the answer once when onRunComplete fails after sending it", async () => {
+		const answers: string[] = [];
+		const platform = createTestPlatform({
+			suspendable,
+			config: {
+				hooks: { onRunComplete: failAfterAnswer(answers, throwTemporaryError) },
+			},
+		});
+		await platform.send("first");
+		await platform.settle();
+		expect(answers).toEqual(["Answer to first"]);
+		expect(platform.errors).toEqual([temporaryError().message]);
+		expect(platform.executions[0]?.failure).toContain(temporaryError().message);
+		expect(platform.executions[0]?.failedCalls).toBe(1);
+		await expectSecondStillAnswered(platform, () => answers);
+	});
+
+	test("does not send the answer after it reported the failure", async () => {
+		let calls = 0;
+		const platform = createTestPlatform({
+			suspendable,
+			config: {
+				hooks: {
+					onRunComplete: () =>
+						++calls === 1
+							? Promise.reject(temporaryError())
+							: Promise.resolve(),
+				},
+			},
+		});
+		await platform.send("first");
+		await platform.settle();
+		expect(calls).toBe(1);
+		expect(platform.errors).toEqual([temporaryError().message]);
+		expect(await platform.history()).toEqual(conversation("first"));
+		await expectIdle(platform);
+	});
+
+	test("reports a message once when the model never answers", async () => {
+		const platform = createTestPlatform({
+			suspendable,
+			model: failModelFor("first"),
+		});
+		await platform.send("first");
+		await platform.settle();
+		expect(platform.answered()).toEqual([]);
+		expect(platform.errors).toEqual([temporaryError().message]);
+		// The tries of the step itself, and no others.
+		expect(platform.modelCalls).toHaveLength(2);
+		expect(platform.executions[0]?.failure).toContain(temporaryError().message);
+		expect(platform.executions[0]?.failedCalls).toBe(1);
+		expect(await platform.history()).toEqual(["first"]);
+		await expectSecondStillAnswered(platform);
+	});
+
+	test("reports a message once when the model answers only after the tries", async () => {
+		let calls = 0;
+		const platform = createTestPlatform({
+			suspendable,
+			model: () =>
+				++calls <= 2 ? Promise.reject(temporaryError()) : undefined,
+		});
+		await platform.send("first");
+		await platform.settle();
+		expect(platform.answered()).toEqual([]);
+		expect(platform.modelCalls).toHaveLength(2);
+		expect(platform.errors).toEqual([temporaryError().message]);
+		await expectSecondStillAnswered(platform);
+	});
+
+	test("gives one answer when the second try succeeds", async () => {
+		let calls = 0;
+		const platform = createTestPlatform({
+			suspendable,
+			model: () =>
+				++calls === 1 ? Promise.reject(temporaryError()) : undefined,
+		});
+		await platform.send("first");
+		await expectEachAnsweredOnce(platform, ["first"]);
+		expect(platform.errors).toEqual([]);
+	});
+
+	test.each([1, 2])(
+		"answers a message that arrives during try %i of the model call",
+		async (attempt) => {
+			let calls = 0;
+			const platform = createTestPlatform({
+				suspendable,
+				model: async (call) => {
+					if (call.question !== "first") {
+						return undefined;
+					}
+					if (++calls === attempt) {
+						await platform.send("second");
+					}
+					throw temporaryError();
+				},
+			});
+			await platform.send("first");
+			await platform.settle();
+			expect(platform.answered()).toEqual(["Answer to second"]);
+			expect(platform.errors).toEqual([temporaryError().message]);
+			expect(platform.busy.most).toBe(1);
+			await expectIdle(platform);
+		},
+	);
+
+	test("answers a message that arrives while the failure is reported", async () => {
+		const errors: string[] = [];
+		const platform = createTestPlatform({
+			suspendable,
+			model: failModelFor("first"),
+			config: {
+				hooks: {
+					onRunError: async (_ctx, error) => {
+						errors.push(error.message);
+						await platform.send("second");
+						throw temporaryError();
+					},
+				},
+			},
+		});
+		await platform.send("first");
+		await platform.settle();
+		expect(errors).toHaveLength(1);
+		expect(platform.answered()).toEqual(["Answer to second"]);
+		await expectIdle(platform);
+	});
+
+	test("does nothing again when Ploy repeats the call all the same", async () => {
+		const answers: string[] = [];
+		const platform = createTestPlatform({
+			suspendable,
+			config: {
+				hooks: {
+					onRunComplete: failAfterAnswer(answers, () =>
+						Promise.reject(new Error("not temporary")),
+					),
+				},
+			},
+		});
+		platform.hooks.loseFailureReply = true;
+		await platform.send("first");
+		await platform.settle();
+		expect(answers).toEqual(["Answer to first"]);
+		expect(platform.errors).toEqual(["not temporary"]);
+		await expectSecondStillAnswered(platform, () => answers);
+	});
+
+	// The hook cannot tell whether an earlier call got through, so the SDK
+	// prefers a second answer to none.
+	test("can send the answer twice when the process dies before it is noted", async () => {
+		const platform = createTestPlatform({ suspendable });
+		platform.crashAfterStep.add("run_complete_1");
+		await platform.send("first");
+		await platform.settle();
+		expect(platform.answered()).toEqual(["Answer to first", "Answer to first"]);
+		expect(platform.errors).toEqual([]);
+		expect(await platform.history()).toEqual(conversation("first"));
+		await expectSecondStillAnswered(platform);
+	});
+
+	test("can report a failure twice when the process dies while reporting it", async () => {
+		const answers: string[] = [];
+		const errors: string[] = [];
+		const platform = createTestPlatform({
+			suspendable,
+			config: {
+				hooks: {
+					onRunComplete: failAfterAnswer(answers, throwTemporaryError),
+					onRunError: async (_ctx, error) => {
+						errors.push(error.message);
+						if (errors.length === 1) {
+							await platform.crashNow();
+						}
+					},
+				},
+			},
+		});
+		await platform.send("first");
+		await platform.settle();
+		expect(answers).toEqual(["Answer to first"]);
+		expect(errors).toEqual([
+			temporaryError().message,
+			temporaryError().message,
+		]);
+		await expectSecondStillAnswered(platform, () => answers);
+	});
+
+	test.each([
+		{ interruption: "the process dies", isCrash: true },
+		{ interruption: "the state does not answer once", isCrash: false },
+	])(
+		"closing the run loses nothing when $interruption at any point",
+		async ({ interruption, isCrash }) => {
+			for (let operation = 1; ; operation++) {
+				const answers: string[] = [];
+				const errors: string[] = [];
+				let operations = 0;
+				let isClosing = false;
+				let isInterrupted = false;
+				const platform = createTestPlatform({
+					suspendable,
+					config: {
+						hooks: {
+							onRunComplete: failAfterAnswer(answers, async () => {
+								await platform.send("second");
+								isClosing = true;
+								throw temporaryError();
+							}),
+							onRunError: async (_ctx, error) => {
+								errors.push(error.message);
+								await nextTurn();
+							},
+						},
+					},
+				});
+				const interrupt = (): boolean => {
+					if (
+						isClosing &&
+						!isInterrupted &&
+						platform.executions.length === 1 &&
+						++operations === operation
+					) {
+						isInterrupted = true;
+						return true;
+					}
+					return false;
+				};
+				if (isCrash) {
+					platform.hooks.crashAfterStateOperation = interrupt;
+				} else {
+					platform.hooks.beforeStateOperation = () => {
+						if (interrupt()) {
+							throw temporaryError();
+						}
+					};
+				}
+				await platform.send("first");
+				await platform.settle();
+				if (!isInterrupted) {
+					expect(operation).toBeGreaterThan(5);
+					return;
+				}
+				const label = `${interruption}, state operation ${String(operation)}`;
+				expect(answers, label).toEqual(["Answer to first", "Answer to second"]);
+				expect(errors.length, label).toBeGreaterThan(0);
+				// Between the report and its note, a crash repeats the report.
+				expect(errors.length, label).toBeLessThanOrEqual(isCrash ? 2 : 1);
+				await expectIdle(platform);
+			}
+		},
+	);
+
+	test("starts the next message when the last step fails at any point", async () => {
+		for (let operation = 1; ; operation++) {
+			let operations = 0;
+			let failures = 0;
+			let isEnding = false;
+			const platform = createTestPlatform({ suspendable });
+			platform.beforeStep.set("check_queue", async () => {
+				await platform.send("second");
+				isEnding = true;
+			});
+			platform.hooks.beforeStateOperation = () => {
+				// Both tries of the step fail, the second one right away.
+				if (
+					isEnding &&
+					platform.executions.length === 1 &&
+					failures < 2 &&
+					(failures === 1 || ++operations === operation)
+				) {
+					failures++;
+					throw temporaryError();
+				}
+			};
+			await platform.send("first");
+			await platform.settle();
+			if (failures === 0) {
+				expect(operation).toBeGreaterThan(5);
+				return;
+			}
+			const label = `state operation ${String(operation)}`;
+			expect(platform.answered(), label).toEqual([
+				"Answer to first",
+				"Answer to second",
+			]);
+			expect(platform.errors, label).toEqual([]);
+			await expectIdle(platform);
+		}
+	});
+
+	test("a claim that cannot be withdrawn at once does not block the queue", async () => {
+		const platform = createTestPlatform({ suspendable });
+		let failures = 0;
+		platform.hooks.beforeStateOperation = (_operation, _key, update) => {
+			const isWithdrawal =
+				update?.$set === undefined &&
+				Object.keys(update?.$unset ?? {}).some((key) =>
+					key.startsWith("runs."),
+				);
+			if (isWithdrawal && failures === 0) {
+				failures++;
+				throw temporaryError();
+			}
+		};
+		await platform.send("first");
+		await platform.settle();
+		await Promise.allSettled([platform.send("second"), platform.send("third")]);
+		await platform.settle();
+		await platform.send("fourth");
+		expect(failures).toBe(1);
+		await expectEachAnsweredOnce(platform, [
+			"first",
+			"second",
+			"third",
+			"fourth",
+		]);
+	});
+
+	test("answers as usual when it cannot check for an earlier failure", async () => {
+		const platform = createTestPlatform({ suspendable });
+		platform.hooks.beforeStateOperation = (_operation, key) => {
+			if (key.startsWith("agent:failed:")) {
+				throw temporaryError();
+			}
+		};
+		await platform.send("first");
+		await expectEachAnsweredOnce(platform, ["first"]);
+		expect(platform.errors).toEqual([]);
+	});
+
+	test("reports a failure once when the state does not answer either", async () => {
+		const errors: string[] = [];
+		let isDown = false;
+		const platform = createTestPlatform({
+			suspendable,
+			model: (call) => {
+				if (call.question === "first") {
+					isDown = true;
+					return Promise.reject(temporaryError());
+				}
+				return undefined;
+			},
+			config: {
+				hooks: {
+					onRunError: (_ctx, error) => {
+						errors.push(error.message);
+						return Promise.resolve();
+					},
+				},
+			},
+		});
+		platform.hooks.beforeStateOperation = () => {
+			if (isDown) {
+				throw temporaryError();
+			}
+		};
+		await platform.send("first");
+		await platform.settle();
+		expect(errors).toHaveLength(1);
+
+		// The run could not be closed, so its lock has to run out first.
+		isDown = false;
+		await platform.send("second");
+		await platform.settle();
+		expect(platform.answered()).toEqual([]);
+		vi.spyOn(Date, "now").mockReturnValue(Date.now() + ACTIVE_RUN_LEASE_MS + 1);
+		await platform.send("third");
+		await platform.settle();
+		vi.restoreAllMocks();
+		expect(platform.answered()).toEqual([
+			"Answer to second",
+			"Answer to third",
+		]);
+		expect(errors).toHaveLength(1);
+	});
+
+	test("closes the run when the state answers again after a moment", async () => {
+		let failures = 0;
+		const platform = createTestPlatform({
+			suspendable,
+			model: failModelFor("first"),
+		});
+		platform.hooks.beforeStateOperation = () => {
+			if (platform.modelCalls.length === 2 && failures < 2) {
+				failures++;
+				throw temporaryError();
+			}
+		};
+		await platform.send("first");
+		await platform.settle();
+		expect(failures).toBe(2);
+		expect(platform.errors).toEqual([temporaryError().message]);
+		await expectSecondStillAnswered(platform);
+	});
 });
 
 describe("the typing indicator", () => {

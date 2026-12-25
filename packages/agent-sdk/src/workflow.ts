@@ -1,5 +1,12 @@
 import { createId } from "@/id.js";
 import {
+	loadFailure,
+	RunFailedEarlier,
+	saveFailure,
+	toFinalError,
+	tryRepeatedly,
+} from "@/run-failure.js";
+import {
 	abandonRun,
 	beginRun,
 	releaseRun,
@@ -14,6 +21,7 @@ import {
 	loadWorkspace,
 } from "@/workspace.js";
 
+import type { RunFailure } from "@/run-failure.js";
 import type { StartedRun } from "@/runs.js";
 import type { InternalToolContext } from "@/tools.js";
 import type {
@@ -666,14 +674,101 @@ export async function callAiWithStreaming(params: {
 	return (await response.json()) as AiResponse;
 }
 
-/** The execution id of each run, for cleaning up after it failed. */
-const executionIds = new WeakMap<object, string>();
+interface Execution {
+	id: string;
+	/** Whether the run took its message from the queue. */
+	hasMessage: boolean;
+	/** Whether only the end is left, so that no message can fail any more. */
+	isDone: boolean;
+}
+
+/** What is known about each run, for closing it after it failed. */
+const executions = new WeakMap<object, Execution>();
 
 /** Release a failed run and start the next queued message. Safe to repeat. */
 export async function cleanUpFailedRun(
 	ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 ): Promise<void> {
-	await abandonRun(ctx.env, ctx.input, executionIds.get(ctx));
+	await abandonRun(ctx.env, ctx.input, executions.get(ctx)?.id);
+}
+
+/**
+ * Close a failed run: note the failure, tell `onRunError`, then release the run
+ * and start the next message. A repeated call continues where the last one
+ * stopped. Never throws, so the run ends with its own error.
+ */
+async function closeFailedRun(
+	config: AgentConfig,
+	ctx: WorkflowContext<PloyEnv, AgentRunInput>,
+	error: Error,
+): Promise<void> {
+	const { env, input } = ctx;
+	const execution = executions.get(ctx);
+	const earlier = error instanceof RunFailedEarlier ? error.failure : null;
+	const failure: RunFailure = earlier ?? {
+		error: error.message,
+		isReported: !config.hooks?.onRunError || (execution?.isDone ?? false),
+		hasMessage: execution?.hasMessage ?? false,
+	};
+	const note = async () => {
+		if (execution) {
+			await saveFailure(env, execution.id, failure);
+		}
+	};
+
+	if (!earlier) {
+		await note();
+	}
+	if (!failure.isReported) {
+		await reportError(config, ctx, earlier ? new Error(earlier.error) : error);
+		failure.isReported = true;
+		await note();
+	}
+	// The last step and a repeated release may stop in between: the run is
+	// released, but the next message is not started.
+	let isRepeated = earlier !== null || execution?.isDone === true;
+	await tryRepeatedly("release a failed run", async () => {
+		const mayBeReleased = isRepeated && failure.hasMessage;
+		isRepeated = true;
+		await abandonRun(env, input, execution?.id, mayBeReleased);
+	});
+}
+
+async function reportError(
+	config: AgentConfig,
+	{ env, input }: WorkflowContext<PloyEnv, AgentRunInput>,
+	error: Error,
+): Promise<void> {
+	const onRunError = config.hooks?.onRunError;
+	if (!onRunError) {
+		return;
+	}
+	const { userId, chatId } = input;
+	const hookCtx: HookContext = {
+		userId,
+		chatId,
+		env,
+		state: createStateManager(env.PLOY_AGENT_STATE),
+		execute: async () => {
+			throw new Error(
+				"[@meetploy/agent-sdk] ctx.execute is not available in onRunError — tool execution from error hooks is not supported.",
+			);
+		},
+	};
+	try {
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "calling onRunError hook", { userId });
+		await onRunError(hookCtx, error);
+	} catch (hookErr) {
+		// eslint-disable-next-line no-console
+		console.error(
+			TAG,
+			"onRunError hook threw",
+			hookErr instanceof Error
+				? { error: hookErr.message }
+				: { error: String(hookErr) },
+		);
+	}
 }
 
 /**
@@ -712,49 +807,8 @@ export function createAgentWorkflow(config: AgentConfig) {
 				userId: ctx.input.userId,
 				error: error.message,
 			});
-			if (config.hooks?.onRunError) {
-				const { env } = ctx;
-				const { userId, chatId } = ctx.input;
-				const hookState = createStateManager(env.PLOY_AGENT_STATE);
-				const hookCtx: HookContext = {
-					userId,
-					chatId,
-					env,
-					state: hookState,
-					execute: async () => {
-						throw new Error(
-							"[@meetploy/agent-sdk] ctx.execute is not available in onRunError — tool execution from error hooks is not supported.",
-						);
-					},
-				};
-				try {
-					// eslint-disable-next-line no-console
-					console.debug(TAG, "calling onRunError hook", { userId });
-					await config.hooks.onRunError(hookCtx, error);
-				} catch (hookErr) {
-					// eslint-disable-next-line no-console
-					console.error(
-						TAG,
-						"onRunError hook threw",
-						hookErr instanceof Error
-							? { error: hookErr.message }
-							: { error: String(hookErr) },
-					);
-				}
-			}
-			try {
-				await cleanUpFailedRun(ctx);
-			} catch (cleanUpErr) {
-				// eslint-disable-next-line no-console
-				console.error(
-					TAG,
-					"failed to release the run after a workflow error",
-					cleanUpErr instanceof Error
-						? { userId: ctx.input.userId, error: cleanUpErr.message }
-						: { userId: ctx.input.userId, error: String(cleanUpErr) },
-				);
-			}
-			throw error;
+			await closeFailedRun(config, ctx, error);
+			throw toFinalError(error);
 		}
 	};
 }
@@ -772,7 +826,12 @@ async function runAgentWorkflow(
 
 	// Tells a repeated step of this execution from a second execution.
 	const execution = await step.run("create_execution_id", createId);
-	executionIds.set(ctx, execution);
+	const known: Execution = { id: execution, hasMessage: false, isDone: false };
+	executions.set(ctx, known);
+	const failure = await loadFailure(env, execution);
+	if (failure) {
+		throw new RunFailedEarlier(failure);
+	}
 
 	const loaded = await step.run<StartedRun | Workspace | null>(
 		"load_workspace",
@@ -792,8 +851,10 @@ async function runAgentWorkflow(
 			: loaded;
 
 	if (run) {
+		known.hasMessage = true;
 		await answerMessage(config, ctx, run);
 	}
+	known.isDone = true;
 
 	await step.run(
 		"check_queue",
