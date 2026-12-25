@@ -54,6 +54,7 @@ export async function processTimerEntry(
 		// Set again since the claim, so it fires at its new time.
 		return;
 	}
+	const startedAt = performance.now();
 	// More than one while it is unknown whether a renewal was saved.
 	let claims = [claimedAt];
 	// Another broker, or a handler that sets its timer again, changes the claim.
@@ -64,7 +65,10 @@ export async function processTimerEntry(
 			inArray(tables.timerEntry.claimedAt, claims),
 		);
 	const renewClaim = async () => {
-		const renewedAt = new Date();
+		// By the clock of the claim, the database's: this one may be off.
+		const renewedAt = new Date(
+			claimedAt.getTime() + performance.now() - startedAt,
+		);
 		const update = db
 			.update(tables.timerEntry)
 			.set({ claimedAt: renewedAt })

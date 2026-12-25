@@ -372,10 +372,24 @@ describe("timer entry claim", () => {
 
 		const isTakenOver = async () => (await claimDueTimerEntries()).includes(ID);
 
+		/** Whether another broker takes the entry over `seconds` from now. */
+		async function isTakenOverIn(seconds: number): Promise<boolean> {
+			await ageClaim(seconds);
+			const takenOver = await isTakenOver();
+			if (!takenOver) {
+				await ageClaim(-seconds);
+			}
+			return takenOver;
+		}
+
 		/** Fires a due entry that was claimed `secondsAgo`. */
-		async function fire(secondsAgo: number, intervalMs: number | null = null) {
-			const work = mockLongWork(20_000);
-			longWork.response = work.response;
+		async function fire(
+			secondsAgo: number,
+			{
+				intervalMs = null,
+				clockOffMs,
+			}: { intervalMs?: number | null; clockOffMs?: number } = {},
+		) {
 			await seedEntry(ID);
 			await db
 				.update(tables.timerEntry)
@@ -383,41 +397,48 @@ describe("timer entry claim", () => {
 				.where(eq(tables.timerEntry.id, ID));
 			await claimDueTimerEntries();
 			await ageClaim(secondsAgo);
-			const firing = timerPolling.processTimerEntry({
-				...(await read()),
-				timer: null,
-			});
+			const entry = { ...(await read()), timer: null };
+			const work = mockLongWork(20_000, clockOffMs);
+			longWork.response = work.response;
+			const firing = timerPolling.processTimerEntry(entry);
 			await vi.waitFor(() => expect(deliveries).toHaveLength(1));
 			return { ...work, firing };
 		}
 
+		// A renewal comes 20 seconds after the claim.
 		test("does not fire it again after 60 seconds", async () => {
-			const { answer, firing, passRenewal } = await fire(59);
+			const { answer, firing, passRenewal } = await fire(20);
 			await passRenewal();
-			await wait(1_200);
 
-			expect(await isTakenOver()).toBe(false);
+			expect(await isTakenOverIn(41)).toBe(false);
 
 			answer({ success: true });
 			await firing;
 			expect((await read()).status).toBe(TimerEntryStatus.FIRED);
 		});
 
-		test("takes it over 60 seconds after the last renewal if its broker died", async () => {
-			const { passRenewal, stopBroker } = await fire(59);
-			await passRenewal();
-			stopBroker();
+		test.each([
+			["the database's", 0],
+			["two minutes behind", -120_000],
+			["two minutes ahead", 120_000],
+		])(
+			"takes it over 60 seconds after the last renewal if its broker died, whose clock was %s",
+			async (_name, clockOffMs) => {
+				const { passRenewal, stopBroker } = await fire(20, { clockOffMs });
+				await passRenewal();
+				stopBroker();
 
-			await ageClaim(58);
-			expect(await isTakenOver()).toBe(false);
-			await ageClaim(3);
-			expect(await isTakenOver()).toBe(true);
-		});
+				expect(await isTakenOverIn(58)).toBe(false);
+				expect(await isTakenOverIn(61)).toBe(true);
+			},
+		);
 
 		test.each([true, false])(
 			"does not write its result after another broker took over (success: %s)",
 			async (success) => {
-				const { answer, firing, passRenewal } = await fire(61, 60_000);
+				const { answer, firing, passRenewal } = await fire(61, {
+					intervalMs: 60_000,
+				});
 				expect(await isTakenOver()).toBe(true);
 				const takenOver = await read();
 
@@ -430,7 +451,7 @@ describe("timer entry claim", () => {
 		);
 
 		test("still knows its claim when the reply to a renewal is lost", async () => {
-			const { answer, firing, passRenewal } = await fire(59);
+			const { answer, firing, passRenewal } = await fire(20);
 			const update = db.update.bind(db);
 			vi.spyOn(db, "update").mockImplementationOnce(((
 				table: typeof tables.timerEntry,
@@ -443,7 +464,7 @@ describe("timer entry claim", () => {
 				}),
 			})) as never);
 			await passRenewal();
-			expect(await isTakenOver()).toBe(false);
+			expect(await isTakenOverIn(41)).toBe(false);
 
 			answer({ success: true });
 			await firing;
@@ -466,14 +487,16 @@ describe("timer entry claim", () => {
 		});
 
 		test("does not hold back the next fire by its renewals", async () => {
-			const { answer, firing, passRenewal } = await fire(59, 1_000);
+			const { answer, firing, passRenewal } = await fire(20, {
+				intervalMs: 1_000,
+			});
 			await passRenewal();
 			answer({ success: true });
 			await firing;
 			await wait(1_200);
 
 			expect(vi.getTimerCount()).toBe(0);
-			expect(await isTakenOver()).toBe(true);
+			expect(await isTakenOverIn(41)).toBe(true);
 		});
 	});
 
