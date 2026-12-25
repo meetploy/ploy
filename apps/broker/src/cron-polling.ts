@@ -278,7 +278,13 @@ export async function claimCronRuns(
 		// A tick that is not admitted stays unclaimed, so it fires on a later poll
 		// if the run in flight finishes inside the lookback window; otherwise it is
 		// skipped.
-		const admitted = due.filter(({ binding }) => {
+		// The trigger that ran longest ago goes first: one that hangs whenever it
+		// runs must not take the only slot of its project again and again.
+		const byLastRun = [...due].sort(
+			(a, b) =>
+				(a.binding.lastTriggeredTick ?? 0) - (b.binding.lastTriggeredTick ?? 0),
+		);
+		const admitted = byLastRun.filter(({ binding }) => {
 			const cap = jobConcurrency("cron", binding.project?.organization?.plan);
 			if (
 				heldElsewhere.has(binding.id) ||

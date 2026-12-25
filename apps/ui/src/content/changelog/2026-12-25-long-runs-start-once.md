@@ -21,7 +21,7 @@ Work that ran for several minutes could be started a second time while the first
 | Queue delivery | 30 minutes                      | Uses one of the project's delivery slots                            | Retried, or dead-lettered after the last attempt             |
 | Timer          | 30 minutes                      | Does not fire again                                                 | Fires again                                                  |
 
-- The Free plan has one cron slot, so a cron run that hangs holds back every other cron trigger of its project. That is why its limit is shorter: after 15 minutes the slot is free again. Set a timeout on the requests your handler makes.
+- The Free plan has one cron slot, so a cron run that hangs holds back every other cron trigger of its project. That is why its limit is shorter: after 15 minutes the slot is free, and the trigger that has waited longest goes next. A scheduled time that has to wait for more than a minute is skipped. Set a timeout on the requests your handler makes.
 - Ploy does not stop your code when the limit is reached, so the next run can start while it is still running.
 
 ## When a run is cut off

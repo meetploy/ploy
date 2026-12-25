@@ -335,16 +335,23 @@ describe("the limit of a cron run", () => {
 		);
 	}
 
-	/** Claims a tick of the trigger, as the poll does when it is due. */
+	/** Claims a tick of the triggers, as the poll does when they are due. */
+	async function claimAll(names: string[], tickSecond: number) {
+		const rows = await findActiveCronBindings();
+		const due = names.flatMap((name) =>
+			rows
+				.filter((row) => row.projectId === ID && row.bindingName === name)
+				.map((binding) => ({
+					binding,
+					tick: new Date(tickSecond * 1000),
+					tickSecond,
+				})),
+		);
+		return await claimCronRuns(due, false);
+	}
+
 	async function claim(name: string, tickSecond = 1) {
-		const due = (await findActiveCronBindings())
-			.filter((row) => row.projectId === ID && row.bindingName === name)
-			.map((binding) => ({
-				binding,
-				tick: new Date(tickSecond * 1000),
-				tickSecond,
-			}));
-		const [run] = await claimCronRuns(due, false);
+		const [run] = await claimAll([name], tickSecond);
 		return run as typeof run | undefined;
 	}
 
@@ -437,5 +444,19 @@ describe("the limit of a cron run", () => {
 		);
 		expect(await claim("HANGS", 1)).toBeUndefined();
 		expect(await claim("HANGS", 2)).toBeDefined();
+	});
+
+	test("lets the trigger that waited longest go first", async () => {
+		answerAfterMs = 0;
+		await setPlan(OrganizationPlan.FREE);
+		await addTriggers("HANGS", "OTHER");
+		await start(await claim("HANGS", 1));
+
+		const order = [];
+		for (const tickSecond of [2, 3, 4]) {
+			const [run] = await claimAll(["HANGS", "OTHER"], tickSecond);
+			order.push(run.binding.bindingName);
+		}
+		expect(order).toEqual(["OTHER", "HANGS", "OTHER"]);
 	});
 });

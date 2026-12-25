@@ -100,15 +100,15 @@ The schedule does not start a run while the previous run of the same trigger is 
 | Pro        | 60 minutes  |
 | Enterprise | 60 minutes  |
 
-After that, Ploy records the run as failed and frees its place, so waiting triggers can start. If your plan changes during a run, the new limit counts from the next run. On a self-hosted instance, the limit follows the plan of the organization, which is Free unless you assign another one.
+After that, Ploy records the run as failed and frees its place. The trigger that has waited longest since its last run goes first. If your plan changes during a run, the new limit counts from the next run. On a self-hosted instance, the limit follows the plan of the organization, which is Free unless you assign another one.
 
-Until the limit, a run that hangs holds back its own trigger and counts towards the number your project can run at once. A Free project runs one cron trigger at a time, so a run that hangs holds back all its other cron triggers for up to 15 minutes. To avoid this, set a timeout on the requests your handler makes.
+Until the limit, a run that hangs holds back its own trigger and counts towards the number your project can run at once. A Free project runs one cron trigger at a time, so a run that hangs holds back all its other cron triggers for up to 15 minutes. A scheduled time that has to wait for longer than a minute is skipped, so a daily job that comes due in that time runs the next day. To avoid this, set a timeout on the requests your handler makes.
 
 ## When a Run Is Cut Off
 
 A run is cut off when it reaches the time limit, when its connection to Ploy breaks, or when a Ploy release interrupts it. **Ploy records it as failed and never starts it again. The trigger waits for its next scheduled time.**
 
-For a job that runs once a day, this means that its work is not done until the next day. So write the handler to catch up: save how far the last successful run got, and start there instead of handling only the current day. If the work can't wait, trigger the cron by hand.
+For a job that runs once a day, this means that its work is not done until the next day. The same holds for a time that was skipped. So write the handler to catch up: save how far the last successful run got, and start there instead of handling only the current day. If the work can't wait, trigger the cron by hand.
 
 Ploy does not stop the code of a run that is cut off, so it can still be running when the next run starts. Two runs of the same trigger can overlap in these cases, so make your handler safe for that:
 
