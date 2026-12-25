@@ -126,7 +126,7 @@ export interface ChangelogEntry extends ChangelogFrontmatter {
 function ScrollableTable(props: React.ComponentProps<"table">) {
 	return (
 		<div className="mb-6 overflow-x-auto rounded-lg border border-border">
-			<table {...props} className="my-0 w-full text-left text-sm" />
+			<table {...props} className="my-0! w-full text-left text-sm" />
 		</div>
 	);
 }

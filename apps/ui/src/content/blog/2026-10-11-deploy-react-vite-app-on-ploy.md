@@ -159,4 +159,5 @@ The managed cloud asks for a card at sign-up and starts with 7 days of Pro free,
 
 - **[Deploy a Vite app free](https://meetploy.com/signup)**
 - Read the [Vite docs](https://docs.meetploy.com/vite) and the [`ploy vite` command reference](https://docs.meetploy.com/cli/vite)
+- Compare hosts: [React hosting with an API and a database](/deploy/react)
 - Next: [Deploy TanStack Start on Ploy](/blog/deploy-tanstack-start-on-ploy)

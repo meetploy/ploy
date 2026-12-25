@@ -180,4 +180,5 @@ Yes. `env.AI` and the raw variables are available in workers and in the `app/plo
 
 - **[Build an AI app on Ploy free](https://meetploy.com/signup)**
 - Read the [AI integration docs](https://docs.meetploy.com/features/ai)
+- A durable agent to copy: [How to deploy an AI agent](/use-cases/ai-agents)
 - Next: [Build a Telegram bot on Ploy](/blog/telegram-bot-on-ploy)

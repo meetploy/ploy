@@ -204,4 +204,5 @@ Yes. Ploy is open source and free to self-host, and the same worker runs unchang
 
 - **[Build a backend on Ploy free](https://meetploy.com/signup)**
 - Read the [Ploy Start docs](https://docs.meetploy.com/start): [routes](https://docs.meetploy.com/start/routes), [database](https://docs.meetploy.com/start/database), [queues](https://docs.meetploy.com/start/queues), [workflows](https://docs.meetploy.com/start/workflows)
+- A full API to copy: [Backend hosting for TypeScript](/use-cases/backend-hosting)
 - Next: [Background jobs with queues and durable workflows](/blog/background-jobs-queues-workflows)

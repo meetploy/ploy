@@ -172,4 +172,5 @@ Yes. Bindings are optional. Connect to any external database from your routes as
 
 - **[Deploy a Next.js app free](https://meetploy.com/signup)**
 - Read the [Next.js docs](https://docs.meetploy.com/nextjs) for the full integration
+- Compare hosts: [Next.js hosting with a database, queues, and cron](/deploy/nextjs)
 - Next: [Launch an app with a database included](/blog/launch-app-with-database-included)

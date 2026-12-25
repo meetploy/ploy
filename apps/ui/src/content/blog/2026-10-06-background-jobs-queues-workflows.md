@@ -165,7 +165,7 @@ The `scheduled` handler gets the same `env` as `fetch`, so a cron can query the 
 - **Workflow** when the order matters and partial completion is dangerous: charge then ship, provision then notify, anything with a human-visible side effect per step.
 - **Cron** when the trigger is time, not an event. Cron plus queue is the standard combination for batch jobs.
 
-All three are included on every plan. Each invocation has a CPU-time budget that depends on the plan: on Free, 5 s per queue message, 10 s per cron run, and 15 s per workflow execution across all its steps; Pro and Enterprise raise these, and self-hosted instances set their own. Time spent waiting on `fetch()` or the database does not count.
+All three are included on every plan. Each invocation has a CPU-time budget that depends on the plan: on Free, 5 s per queue message, 10 s per cron run, and 15 s per workflow step; Pro and Enterprise raise these, and self-hosted instances set their own. Time spent waiting on `fetch()` or the database does not count.
 
 ## Frequently Asked Questions
 
@@ -183,10 +183,11 @@ A queue retries the whole message. A workflow retries a single step while keepin
 
 ### Can a cron run longer than one request?
 
-Cron has its own CPU budget (10 s on Free, 60 s on Pro, 120 s on Enterprise). For long batches, have the cron enqueue items and let the queue handler do the work.
+Cron has its own CPU budget (10 s on Free, 5 minutes on Pro, 15 minutes on Enterprise). For long batches, have the cron enqueue items and let the queue handler do the work.
 
 ## Get started
 
 - **[Run background jobs on Ploy free](https://meetploy.com/signup)**
 - Read the docs for [queues](https://docs.meetploy.com/features/queues), [workflows](https://docs.meetploy.com/features/workflows), and [cron](https://docs.meetploy.com/features/cron)
+- In a Next.js app: [Next.js background jobs](/use-cases/nextjs-background-jobs)
 - Next: [Ploy Start: build a serverless backend](/blog/ploy-start-serverless-backend)
