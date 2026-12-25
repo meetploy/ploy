@@ -138,6 +138,21 @@ export async function triggerCronBinding(
 		})
 		.returning();
 
+	return await deliverCronRun(binding, execution, {
+		deploymentHost,
+		scheduledTime,
+	});
+}
+
+/** Sends a run that is already recorded as running, and records its outcome. */
+export async function deliverCronRun(
+	binding: typeof tables.projectCronBinding.$inferSelect,
+	execution: typeof tables.cronExecution.$inferSelect,
+	{
+		deploymentHost,
+		scheduledTime,
+	}: { deploymentHost: string; scheduledTime: Date },
+): Promise<typeof tables.cronExecution.$inferSelect> {
 	const startedAt = Date.now();
 
 	try {

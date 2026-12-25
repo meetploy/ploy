@@ -20,6 +20,7 @@ type ExecuteWorkflow = (
 	defaultRetries: number | undefined,
 	onError: ((error: Error, context: unknown) => unknown) | undefined,
 	resume?: { suspendable: boolean; completedSteps?: Record<string, unknown> },
+	dispatch?: string | null,
 ) => Promise<unknown>;
 
 const SUSPENDED = Symbol.for("ploy.workflow.suspended");
@@ -126,6 +127,70 @@ async function drive(
 }
 
 function registerWorkflowRuntimeSuspensionCases() {
+	describe("workflow dispatch identity", () => {
+		it.each([
+			["1700000000000", "1700000000000"],
+			[null, undefined],
+		])("sends dispatch %j back with every call", async (dispatch, sent) => {
+			const broker = createBroker();
+			const headers: Record<string, string>[] = [];
+			await loadRuntime()(
+				"exec",
+				async ({ step }) => await step.run("a", async () => 1),
+				{},
+				{},
+				{
+					fetch(
+						url: string,
+						init: { body: string; headers: Record<string, string> },
+					) {
+						headers.push(init.headers);
+						return broker.service.fetch(url, init);
+					},
+				},
+				"workflow/",
+				0,
+				undefined,
+				undefined,
+				dispatch,
+			);
+			expect(broker.calls).toEqual(["step/start", "step/complete", "complete"]);
+			expect(headers.map((h) => h["X-Ploy-Workflow-Dispatch"])).toEqual([
+				sent,
+				sent,
+				sent,
+			]);
+		});
+
+		it("ends quietly when the broker refuses it as replaced", async () => {
+			const onError = vi.fn();
+			const result = await loadRuntime()(
+				"exec",
+				async ({ step }) => await step.run("a", async () => 1),
+				{},
+				{},
+				{
+					fetch: async () =>
+						Response.json(
+							{ success: false, error: "Replaced by a later dispatch" },
+							{ status: 409 },
+						),
+				},
+				"workflow/",
+				0,
+				onError,
+				{ suspendable: true },
+				"1700000000000",
+			);
+
+			expect(result).toMatchObject({
+				[SUSPENDED]: true,
+				resumeAt: expect.any(Number),
+			});
+			expect(onError).not.toHaveBeenCalled();
+		});
+	});
+
 	describe("workflow runtime suspension", () => {
 		it("runs one new step per invocation", async () => {
 			const ran: string[] = [];
