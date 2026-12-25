@@ -35,7 +35,7 @@ export interface AiGateway {
 export interface Ai {
 	aiGatewayLogId: string | null;
 	delegate: (input: AiDelegationOptions) => Promise<AiDelegationResult>;
-	revoke: (grantId: string) => Promise<{ revoked: true }>;
+	revoke: (grantId: string) => Promise<AiRevocationResult>;
 	gateway: (gatewayId: string) => AiGateway;
 	run: ((
 		model: string,
@@ -68,4 +68,13 @@ export interface AiDelegationResult {
 	token: string;
 	grantId: string;
 	expiresAt: number;
+}
+
+export interface AiRevocationResult {
+	revoked: true;
+	/**
+	 * Requests the grant admitted. Final: no request is admitted after the
+	 * revocation. Absent when the platform did not report a usable count.
+	 */
+	requestCount?: number;
 }

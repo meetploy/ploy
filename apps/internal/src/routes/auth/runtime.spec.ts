@@ -816,3 +816,82 @@ describe("deployment auth sign-up email restrictions", () => {
 		isAbusiveIp.mockResolvedValue(false);
 	});
 });
+
+describe("deployment auth calls from the app's binding", () => {
+	const origin = "https://shop.example.com";
+	const run = Math.random().toString(36).slice(2);
+	let project = 0;
+
+	beforeEach(() => {
+		project++;
+		sqlite.db = new DatabaseSync(":memory:");
+		sendEmail.mockReset();
+		sendEmail.mockResolvedValue({ id: "m1", providerMessageId: "p1" });
+		findDeployment.mockReset();
+		findDeployment.mockResolvedValue({
+			id: "dep_1",
+			branch: "main",
+			project: {
+				organizationId: "org_1",
+				name: "Shop",
+				repository: { defaultBranch: "main" },
+				organization: {
+					id: "org_1",
+					emailAccess: { status: EmailAccessStatus.APPROVED },
+					emailDomains: [{ domain: "shop.ploy.email" }],
+				},
+			},
+		});
+		findBinding.mockReset();
+		findBinding.mockResolvedValue(
+			binding({ databaseId: `db_${run}_${project}`, emailCodeEnabled: true }),
+		);
+	});
+
+	const post = (
+		path: string,
+		body: Record<string, unknown>,
+		headers: Record<string, string> = { "X-Ploy-Public-Origin": origin },
+	) =>
+		app.request(`/runtime/proj_${run}_${project}/dep_1/auth${path}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", ...headers },
+			body: JSON.stringify(body),
+		});
+
+	it("counts each visitor apart and links to the app's origin", async () => {
+		const password = ["runtime", "binding", "2026"].join("-");
+		const signup = (n: number, clientIp: string) =>
+			post("/signup", { email: `v${n}@example.com`, password, clientIp });
+		for (let i = 0; i < 3; i++) {
+			expect((await signup(i, "198.51.100.1")).status).toBe(200);
+		}
+		expect((await signup(3, "198.51.100.1")).status).toBe(429);
+		expect((await signup(4, "198.51.100.2")).status).toBe(200);
+		expect(sendEmail).toHaveBeenCalledTimes(4);
+		expect(sendEmail).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				text: expect.stringContaining(
+					`${origin}/_ploy/auth/email/verify?token=`,
+				) as unknown,
+			}),
+		);
+	});
+
+	it("keeps the ingress address of a public request that names another", async () => {
+		const request = (n: number) =>
+			post(
+				"/email-code",
+				{ email: `v${n}@example.com`, clientIp: `198.51.100.${n + 1}` },
+				{
+					"X-Ploy-Public-Origin": origin,
+					"X-Ploy-Auth-Transport": "browser",
+					"X-Ploy-Client-Ip": "192.0.2.1",
+				},
+			);
+		for (let i = 0; i < 3; i++) {
+			expect((await request(i)).status).toBe(200);
+		}
+		expect((await request(3)).status).toBe(429);
+	});
+});

@@ -133,6 +133,7 @@ export {
 	type NextjsCacheOperation,
 	type NextjsCacheOutcome,
 	observeDbStatements,
+	recordDbResponseMemoryError,
 	recordDbStatement,
 	type DbStatementCounts,
 	PLATFORM_OPERATION_KINDS,

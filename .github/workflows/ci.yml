@@ -7,6 +7,13 @@ on:
   merge_group:
     branches:
       - main
+
+# A new push replaces the outdated run of the same pull request. A run on main
+# has a group of its own, so nothing cancels it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
     uses: ./.github/workflows/run.yml

@@ -7,6 +7,7 @@ import {
 	createClient,
 } from "@libsql/client";
 
+import { recordDbResponseMemoryError } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	DB_RETRY_DELAY_MAX_MS,
@@ -289,7 +290,26 @@ function errorCodes(error: unknown): string[] {
 // (UND_ERR_CONNECT_TIMEOUT, ECONNREFUSED, ENOTFOUND, ...) several `cause`
 // levels deep. Surface the most specific one.
 export function extractErrorCode(error: unknown): string | undefined {
-	return errorCodes(error).at(-1);
+	return isResponseMemoryError(error)
+		? RESPONSE_MEMORY_ERROR_CODE
+		: errorCodes(error).at(-1);
+}
+
+/** Stands in logs for an error that libSQL itself calls `SQLITE_UNKNOWN`. */
+const RESPONSE_MEMORY_ERROR_CODE = "DB_RESPONSE_MEMORY";
+
+/**
+ * Whether the server refused the answer for lack of memory. It says so in the
+ * body of an HTTP 200, like any error of a statement. The message has to start
+ * with it, since other errors quote the SQL.
+ */
+function isResponseMemoryError(error: unknown): boolean {
+	return errorChain(error).some(
+		(entry) =>
+			entry.name === "ResponseError" &&
+			(entry as { code?: unknown }).code === "SQLITE_UNKNOWN" &&
+			/^Resource exhausted\b.*\bmem_hrana_response\b/.test(entry.message),
+	);
 }
 
 function extractHttpStatus(error: unknown): number | undefined {
@@ -371,6 +391,8 @@ interface QueryOptions {
 	deadline: DbDeadline;
 	/** The query, or the first one of a batch. */
 	sql?: string;
+	/** Not a batch, whose statements share a transaction. */
+	singleStatement?: boolean;
 }
 
 type RunAttempt<T> = (timeoutMs: number, cancel?: AbortSignal) => Promise<T>;
@@ -454,7 +476,9 @@ async function retryDelay(): Promise<void> {
 
 /**
  * Runs a read, sending it a second time when the first attempt fails in
- * transit or stays silent for the budget's attempt limit.
+ * transit or stays silent for the budget's attempt limit. A single statement is
+ * also sent again when the server refuses its answer for lack of memory. No
+ * read is sent more than twice.
  *
  * A silent first attempt keeps running next to the second and the first answer
  * wins: a query that is merely slow still gets the whole budget, instead of
@@ -468,16 +492,46 @@ export async function runLibsqlRead<T>(
 ): Promise<T> {
 	const { deadline } = options;
 	const { readAttempts, readAttemptMs } = planDbAttempts(deadline.budgetMs);
+	const isRefused = (settled: Settled<T>) =>
+		!settled.ok && isResponseMemoryError(settled.error);
 	const isAnswer = (settled: Settled<T>) =>
 		settled.ok ||
 		settled.error instanceof LibsqlNotSentError ||
-		!isRetryableLibsqlError(settled.error, true);
+		!(
+			isRetryableLibsqlError(settled.error, true) ||
+			(options.singleStatement && isRefused(settled))
+		);
+	let requests = 0;
+	let refused = false;
+	const finish = (settled: Settled<T>): T => {
+		if (refused) {
+			recordDbResponseMemoryError(
+				requests === 1
+					? "not_retried"
+					: isAnswer(settled) && !isRefused(settled)
+						? "retried_answered"
+						: "retried_failed",
+			);
+		}
+		return unwrap(settled);
+	};
 	const endFirst = await openStatement(options);
 	const cancel = new AbortController();
 	const stopSecond = new AbortController();
 	try {
-		const attempt = async (end: EndStatement) =>
-			await settleAttempt(deadline, end, run, cancel.signal);
+		const attempt = async (end: EndStatement) => {
+			const settled = await settleAttempt(
+				deadline,
+				end,
+				async (timeoutMs, signal) => {
+					requests++;
+					return await run(timeoutMs, signal);
+				},
+				cancel.signal,
+			);
+			refused ||= isRefused(settled);
+			return settled;
+		};
 		const first = attempt((outcome) => {
 			// Before its answer releases what waits, the second copy included.
 			if (outcome !== "failed") {
@@ -486,37 +540,38 @@ export async function runLibsqlRead<T>(
 			endFirst(outcome);
 		});
 		if (readAttempts === 1) {
-			return unwrap(await first);
+			return finish(await first);
 		}
+
+		const sendAgain = async (failed: Settled<T>): Promise<Settled<T>> => {
+			if (remainingMs(deadline) <= DB_RETRY_DELAY_MAX_MS) {
+				return failed;
+			}
+			await retryDelay();
+			if (deadline.callerLeft()) {
+				return failed;
+			}
+			const end = await openStatement(options).catch(() => undefined);
+			if (!end) {
+				return failed;
+			}
+			logRetry(options, true, failed.ok ? undefined : failed.error);
+			const again = await attempt(end);
+			// The first one was sent, so the read as a whole was.
+			return !again.ok && isNotSentError(again.error) ? failed : again;
+		};
 
 		const early = await Promise.race([
 			first,
 			sleep(readAttemptMs, undefined, { signal: cancel.signal }),
 		]);
-		if (early && isAnswer(early)) {
-			return unwrap(early);
-		}
 		if (early) {
-			if (remainingMs(deadline) <= DB_RETRY_DELAY_MAX_MS) {
-				return unwrap(early);
-			}
-			await retryDelay();
-			if (deadline.callerLeft()) {
-				return unwrap(early);
-			}
-			const endAgain = await openStatement(options).catch(() => undefined);
-			if (!endAgain) {
-				return unwrap(early);
-			}
-			logRetry(options, true, early.ok ? undefined : early.error);
-			const again = await attempt(endAgain);
-			// The first one was sent, so the read as a whole was.
-			return unwrap(!again.ok && isNotSentError(again.error) ? early : again);
+			return finish(isAnswer(early) ? early : await sendAgain(early));
 		}
 
 		const answerBy = deadline.answerBy - SECOND_COPY_MIN_MS;
 		if (deadline.callerLeft() || performance.now() >= answerBy) {
-			return unwrap(await first);
+			return finish(await first);
 		}
 		const sendSecond = async () => {
 			const end = await statementLimit
@@ -528,7 +583,10 @@ export async function runLibsqlRead<T>(
 				)
 				.catch(() => undefined);
 			if (!end) {
-				return await first;
+				const settled = await first;
+				return isRefused(settled) && !isAnswer(settled)
+					? await sendAgain(settled)
+					: settled;
 			}
 			logRetry(options, true, new LibsqlTimeoutError(readAttemptMs));
 			const settled = await attempt(end);
@@ -540,10 +598,10 @@ export async function runLibsqlRead<T>(
 		const second = sendSecond();
 		const winner = await Promise.race([first, second]);
 		if (isAnswer(winner)) {
-			return unwrap(winner);
+			return finish(winner);
 		}
 		const [firstResult, secondResult] = await Promise.all([first, second]);
-		return unwrap(isAnswer(firstResult) ? firstResult : secondResult);
+		return finish(isAnswer(firstResult) ? firstResult : secondResult);
 	} finally {
 		cancel.abort();
 	}
@@ -613,6 +671,9 @@ export async function runLibsqlWrite<T>(
 			return settled.value;
 		}
 		const { error } = settled;
+		if (isResponseMemoryError(error)) {
+			recordDbResponseMemoryError("not_retried");
+		}
 		if (
 			attempt < MAX_WRITE_ATTEMPTS &&
 			isRetryableLibsqlError(error, false) &&
@@ -642,7 +703,10 @@ type OnFailedUsage = (usage: StatementUsage[]) => void;
 // pooled by the global fetch dispatcher, not by the client.
 async function runQuery<T>(
 	placement: LibsqlPlacement,
-	readOnly: boolean,
+	{
+		readOnly,
+		singleStatement,
+	}: { readOnly: boolean; singleStatement: boolean },
 	deadline: DbDeadline,
 	sql: string | undefined,
 	run: (client: Client) => Promise<T>,
@@ -667,7 +731,12 @@ async function runQuery<T>(
 			client.close();
 		}
 	};
-	const options = { databaseId: placement.databaseId, deadline, sql };
+	const options = {
+		databaseId: placement.databaseId,
+		deadline,
+		sql,
+		singleStatement,
+	};
 	return readOnly
 		? await runLibsqlRead(options, attempt)
 		: await runLibsqlWrite(options, attempt);
@@ -723,7 +792,7 @@ export async function executeStatement(
 	const start = performance.now();
 	const { value: rs, usage } = await runQuery(
 		placement,
-		isReadOnlyStatement(query),
+		{ readOnly: isReadOnlyStatement(query), singleStatement: true },
 		deadline,
 		query,
 		(client) =>
@@ -757,7 +826,7 @@ export async function executeBatch(
 	const start = performance.now();
 	const { value: results, usage } = await runQuery(
 		placement,
-		readOnly,
+		{ readOnly, singleStatement: false },
 		deadline,
 		statements[0]?.query,
 		(client) =>
@@ -822,7 +891,7 @@ export async function executeMigration(
 	const guarded = guardedMigrationStatements(statements);
 	await runQuery(
 		placement,
-		false,
+		{ readOnly: false, singleStatement: false },
 		deadline,
 		statements[0],
 		async (client) => await client.migrate(guarded),

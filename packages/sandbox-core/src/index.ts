@@ -12,6 +12,7 @@ export * from "./private-profile.js";
 export * from "./execution-lease.js";
 export * from "./private-profile-service.js";
 export * from "./launch-error.js";
+export { isCreationAbandonable } from "./creation-attempt.js";
 export * from "./execution-authority.js";
 export * from "./execution-proof-contract.js";
 export * from "./execution-proof-auth.js";
