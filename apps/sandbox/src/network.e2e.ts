@@ -69,8 +69,11 @@ describe.runIf(dockerReady)("sandbox network isolation", () => {
 			undefined,
 			{ image: TEST_IMAGE },
 		);
-		expect(result.stdout).toContain("REACHED");
-		expect(result.success).toBe(true);
+		expect(result).toMatchObject({
+			exitCode: 0,
+			stdout: expect.stringContaining("REACHED"),
+			stderr: "",
+		});
 	}, 60000);
 
 	test("cannot reach cloud metadata (link-local)", async () => {
