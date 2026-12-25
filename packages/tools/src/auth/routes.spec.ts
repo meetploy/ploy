@@ -216,7 +216,7 @@ describe("password auth", () => {
 		expect(res.status).toBe(400);
 	});
 
-	it("rate limits sign-in attempts per email", async () => {
+	it("rate limits sign-in attempts per email without storing who tried", async () => {
 		const keys: string[] = [];
 		const limiter = createMemoryRateLimiter();
 		const { app } = setup(
@@ -245,6 +245,8 @@ describe("password auth", () => {
 		expect(await res.json()).toMatchObject({ code: "rate_limited" });
 		expect(keys.some((key) => key.includes(":signinPerEmail:"))).toBe(true);
 		expect(keys.join()).not.toContain("target@example.com");
+		expect(keys.some((key) => key.includes(":credentialPerIp:"))).toBe(true);
+		expect(keys.join()).not.toContain("203.0.113.4");
 	});
 });
 
@@ -317,7 +319,7 @@ describe("sign-in attempt reporting", () => {
 		]);
 	});
 
-	it("answers a spread attack exactly as without reporting", async () => {
+	it("answers an attack exactly as without reporting", async () => {
 		async function replay(onSignInAttempt?: AuthRuntime["onSignInAttempt"]) {
 			const { app, runtime } = setup({}, { onSignInAttempt });
 			await app.request(
@@ -325,31 +327,38 @@ describe("sign-in attempt reporting", () => {
 				json({ email: "user-0@example.com", password: PASSWORD }),
 			);
 			const answers: unknown[] = [];
-			for (let i = 0; i < 200; i++) {
-				runtime.clientIp = `198.51.100.${String(i)}`;
+			const guess = async (email: string, clientIp: string) => {
+				runtime.clientIp = clientIp;
 				const res = await app.request(
 					"/signin",
-					json({
-						email: `user-${String(i % 100)}@example.com`,
-						password: "guessed-password",
-					}),
+					json({ email, password: "guessed-password" }),
 				);
 				answers.push([res.status, [...res.headers], await res.text()]);
+			};
+			// One guess per address, then one email until its limit refuses.
+			for (let i = 0; i < 8; i++) {
+				await guess(`user-${String(i % 4)}@example.com`, `198.51.100.${i}`);
+			}
+			for (let i = 0; i < 9; i++) {
+				await guess("user-0@example.com", "203.0.113.9");
 			}
 			return answers;
 		}
 		const plain = await replay();
-		expect(plain).toHaveLength(200);
+		expect(plain).toHaveLength(17);
+		expect(plain.at(-1)).toContain(429);
 		const attempts: SignInAttempt[] = [];
 		expect(await replay((attempt) => attempts.push(attempt))).toEqual(plain);
-		expect(attempts).toHaveLength(200);
-		expect(new Set(attempts.map(({ clientIp }) => clientIp)).size).toBe(200);
+		expect(attempts).toHaveLength(17);
+		expect(new Set(attempts.map(({ result }) => result))).toEqual(
+			new Set(["wrong_password", "unknown_email", "refused"]),
+		);
 		expect(
 			await replay(() => {
 				throw new Error("counter broke");
 			}),
 		).toEqual(plain);
-	}, 120_000);
+	}, 90_000);
 });
 
 describe("config", () => {

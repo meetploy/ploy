@@ -92,8 +92,8 @@ export function SignInCountsClient() {
 					"Wrong password",
 					"Unknown email",
 					"Refused",
-					"Addresses",
-					"Emails failed",
+					"Failed addresses",
+					"Failed emails",
 				]}
 				empty={
 					data.projects.length === 0
@@ -115,7 +115,7 @@ export function SignInCountsClient() {
 						<NumberCell value={project.wrongPassword} />
 						<NumberCell value={project.unknownEmail} />
 						<NumberCell value={project.refused} />
-						<NumberCell value={project.addresses} />
+						<NumberCell value={project.failedAddresses} />
 						<NumberCell value={project.failedEmails} />
 					</TableRow>
 				))}

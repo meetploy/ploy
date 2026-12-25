@@ -430,14 +430,18 @@ async function rateLimit(
 	// Per-IP rules key on the client's bucket (IPv6 by /64). Without a known
 	// client address they use one shared "unknown" bucket (as auth emails do)
 	// instead of being skipped.
-	const key = name.endsWith("PerIp")
-		? (clientIpRateLimitKey(subject) ?? "unknown")
-		: name === "signinPerEmail" && subject
-			? createHmac("sha256", rt.secret).update(subject).digest("hex")
-			: subject;
-	if (!key) {
+	const perIp = name.endsWith("PerIp");
+	const bucket = perIp ? clientIpRateLimitKey(subject) : subject;
+	if (!bucket && !perIp) {
 		return;
 	}
+	// Addresses and emails only as keyed hashes, so the limiter's store cannot
+	// tell who signed in.
+	const key = !bucket
+		? "unknown"
+		: perIp || name === "signinPerEmail"
+			? createHmac("sha256", rt.secret).update(bucket).digest("hex")
+			: bucket;
 	const rule = AUTH_RATE_LIMITS[name];
 	const result = await rt.rateLimiter.hit(
 		`ploy-auth:${rt.scope}:${name}:${key}`,

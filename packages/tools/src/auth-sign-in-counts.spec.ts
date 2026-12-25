@@ -72,9 +72,16 @@ describe("sign-in counts", () => {
 		}
 	});
 
-	it("counts each result, distinct addresses and emails per project", async () => {
+	it("counts each result and the distinct addresses and emails that failed", async () => {
 		const projectId = newProject();
-		countSignInAttempt(projectId, attempt({ result: "success" }));
+		countSignInAttempt(
+			projectId,
+			attempt({
+				result: "success",
+				clientIp: "203.0.113.6",
+				email: `eve-${run}@example.com`,
+			}),
+		);
 		countSignInAttempt(projectId, attempt());
 		countSignInAttempt(projectId, attempt({ clientIp: "203.0.113.5" }));
 		countSignInAttempt(
@@ -94,7 +101,7 @@ describe("sign-in counts", () => {
 			wrongPassword: 2,
 			unknownEmail: 1,
 			refused: 1,
-			addresses: 2,
+			failedAddresses: 2,
 			failedEmails: 2,
 		});
 	});
@@ -172,7 +179,7 @@ describe("sign-in counts", () => {
 		const result = await counts((all) => attempts(all, projectId) === 200);
 		const project = result.projects.find((e) => e.projectId === projectId);
 		expect(project?.wrongPassword).toBe(200);
-		expect(Math.abs((project?.addresses ?? 0) - 200)).toBeLessThan(10);
+		expect(Math.abs((project?.failedAddresses ?? 0) - 200)).toBeLessThan(10);
 		await vi.waitFor(() => {
 			expect(warn).toHaveBeenCalled();
 		});

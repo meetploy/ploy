@@ -220,7 +220,9 @@ const signInCountsResponseSchema = z.object({
 				refused: z
 					.number()
 					.describe("Rate limited, email not verified, or refused by a hook."),
-				addresses: z.number().describe("Distinct addresses, approximate."),
+				failedAddresses: z
+					.number()
+					.describe("Distinct addresses with a failed sign-in, approximate."),
 				failedEmails: z
 					.number()
 					.describe("Distinct emails with a failed sign-in, approximate."),

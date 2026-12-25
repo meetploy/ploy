@@ -162,9 +162,6 @@ export interface RateLimiter {
 	) => Promise<RateLimitResult>;
 }
 
-/**
- * Everything the auth routes need to serve one request for one project.
- */
 export type SignInResult =
 	| "success"
 	| "wrong_password"
@@ -182,6 +179,10 @@ export interface SignInAttempt {
 	/** Whether the platform's edge saw `clientIp` itself. */
 	seenByEdge: boolean;
 }
+
+/**
+ * Everything the auth routes need to serve one request for one project.
+ */
 export interface AuthRuntime {
 	/** Namespace for rate-limit keys, e.g. the project id. */
 	scope: string;

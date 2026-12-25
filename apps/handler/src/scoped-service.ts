@@ -273,6 +273,7 @@ function withoutEdgeAuthHeaders(request: Request): Request {
 	}
 	return new Request(request, { headers });
 }
+
 export function scopeServiceRequest(
 	request: Request,
 	props: ScopedServiceProps,

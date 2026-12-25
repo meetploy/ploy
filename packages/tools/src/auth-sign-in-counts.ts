@@ -23,7 +23,10 @@ const READ_ADDRESSES_PER_HOUR = 1000;
 const MAX_IN_FLIGHT = 500;
 
 const SPIKE_WINDOW_MINUTES = 10;
-/** Failed sign-ins of one project within the window that may be an attack. */
+/**
+ * Failed sign-ins of one project within a window that may be an attack. Windows
+ * start at fixed times, so failures split over two of them warn later.
+ */
 export const SIGN_IN_SPIKE_FAILURES = 50;
 /** A spike is over, and the next one warns again, after this long without one. */
 const SPIKE_QUIET_SECONDS = 60 * 60;
@@ -93,8 +96,12 @@ async function store(projectId: string, attempt: SignInAttempt): Promise<void> {
 		attempt.result,
 		1,
 	);
-	if (address) {
-		pipeline.pfadd(key(projectKey(hour, projectId, "addresses")), address);
+	// Successful sign-ins leave no trace of the address or email.
+	if (failed && address) {
+		pipeline.pfadd(
+			key(projectKey(hour, projectId, "failed-addresses")),
+			address,
+		);
 	}
 	if (failed && email) {
 		pipeline.pfadd(key(projectKey(hour, projectId, "failed-emails")), email);
@@ -134,7 +141,7 @@ async function warnOncePerSpike(
 		return;
 	}
 	const [addresses, emails] = await Promise.all([
-		redisClient.pfcount(projectKey(hour, projectId, "addresses")),
+		redisClient.pfcount(projectKey(hour, projectId, "failed-addresses")),
 		redisClient.pfcount(projectKey(hour, projectId, "failed-emails")),
 	]);
 	logger.warn("Many failed sign-ins on a Ploy Auth project", {
@@ -142,7 +149,7 @@ async function warnOncePerSpike(
 		windowMinutes: SPIKE_WINDOW_MINUTES,
 		failures,
 		successes,
-		addressesThisHour: addresses,
+		failedAddressesThisHour: addresses,
 		failedEmailsThisHour: emails,
 	});
 }
@@ -177,8 +184,8 @@ export interface ProjectSignInCounts {
 	wrongPassword: number;
 	unknownEmail: number;
 	refused: number;
-	/** Distinct visitor addresses, about 1% accurate. */
-	addresses: number;
+	/** Distinct addresses with a failed sign-in, about 1% accurate. */
+	failedAddresses: number;
 	/** Distinct emails with a failed sign-in, about 1% accurate. */
 	failedEmails: number;
 }
@@ -267,12 +274,12 @@ async function readProject(
 	const keys = (name: string) =>
 		hours.map((hour) => projectKey(hour, projectId, name));
 	const pipeline = redisClient.pipeline();
-	pipeline.pfcount(...keys("addresses"));
+	pipeline.pfcount(...keys("failed-addresses"));
 	pipeline.pfcount(...keys("failed-emails"));
 	for (const key of keys("results")) {
 		pipeline.hmget(key, ...RESULTS);
 	}
-	const [addresses, failedEmails, ...results] = await run(pipeline);
+	const [failedAddresses, failedEmails, ...results] = await run(pipeline);
 	const total = (result: SignInResult) =>
 		(results as (string | null)[][]).reduce(
 			(sum, counts) => sum + Number(counts[RESULTS.indexOf(result)] ?? 0),
@@ -284,7 +291,7 @@ async function readProject(
 		wrongPassword: total("wrong_password"),
 		unknownEmail: total("unknown_email"),
 		refused: total("refused"),
-		addresses: Number(addresses),
+		failedAddresses: Number(failedAddresses),
 		failedEmails: Number(failedEmails),
 	};
 }
