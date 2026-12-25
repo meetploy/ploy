@@ -227,13 +227,13 @@ test("a queue message that outlasts Node's own limit is delivered once", async (
 	expect(message?.status).toBe(MessageStatus.ACKNOWLEDGED);
 });
 
-test("a queue delivery ends before it would count as abandoned", async () => {
+test("a queue delivery that never answers is retried after its own limit", async () => {
 	answerAfterMs = "never";
 	shortenOwnLimits();
 
 	const message = await deliverMessage();
 
-	expect(setLimits).toEqual([14 * MINUTE_MS]);
+	expect(setLimits).toEqual([30 * MINUTE_MS]);
 	expect(requests).toBe(1);
 	expect(message?.status).toBe(MessageStatus.PENDING);
 	expect(message?.lastError).toContain("timeout");

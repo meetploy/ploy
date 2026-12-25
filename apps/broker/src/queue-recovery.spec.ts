@@ -10,26 +10,33 @@ import {
 	vi,
 } from "vitest";
 
-import { db, eq, MessageStatus, tables } from "@meetploy/db";
+import { db, eq, MessageStatus, sql, tables } from "@meetploy/db";
 import { QUEUE_MAX_RETRY_DELAY_MS } from "@meetploy/shared";
 
+import { mockLongWork } from "./long-work.test-helpers.js";
 import { recordQueueOutcome } from "./operation-outcomes.js";
 import {
 	ABANDONED_DELIVERY_ERROR,
 	failedDeliveryValues,
 	pollQueueMessages,
+	processQueueMessage,
 	recoverAbandonedQueueMessages,
 } from "./queue-polling.js";
 
 type Module = Record<string, unknown>;
 
-const mocks = vi.hoisted(() => ({ record: vi.fn(), failure: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+	record: vi.fn(),
+	failure: vi.fn(),
+	fetch: vi.fn(),
+}));
 vi.mock("@meetploy/instrumentation", async (importOriginal) => ({
 	...(await importOriginal<Module>()),
 	recordPlatformOperation: mocks.record,
 }));
 vi.mock("@meetploy/tools", async (importOriginal) => ({
 	...(await importOriginal<Module>()),
+	handlerInternalFetch: mocks.fetch,
 	recordProjectFailure: mocks.failure,
 }));
 
@@ -342,5 +349,101 @@ describe("abandoned queue deliveries", () => {
 			expect(row?.attempt).toBe(1);
 			expect(row?.status).toBe(MessageStatus.DEAD_LETTER);
 		});
+	});
+});
+
+describe("a delivery that takes long", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	/** Starts a delivery that was claimed `minutesAgo`. */
+	async function deliver(minutesAgo: number) {
+		const work = mockLongWork(MINUTE);
+		mocks.fetch.mockReturnValue(work.response);
+		const claimedAt = new Date(Date.now() - minutesAgo * MINUTE);
+		const [claimed] = await db
+			.insert(tables.queueMessage)
+			.values({
+				id: messageId,
+				queueId: QUEUE_ID,
+				deploymentHost: "queue-recovery.example.test",
+				payload: {},
+				status: MessageStatus.PROCESSING,
+				attempt: 1,
+				updatedAt: claimedAt,
+				visibleAt: new Date(claimedAt.getTime() + MINUTE / 2),
+			})
+			.returning();
+		const delivery = processQueueMessage({
+			...claimed,
+			queueName: "queue-recovery",
+			maxAttempts: 3,
+			visibilityTimeoutSeconds: 30,
+		});
+		await vi.waitFor(() => expect(mocks.fetch).toHaveBeenCalled());
+		return { ...work, delivery };
+	}
+
+	/** Whether a broker takes the message over `minutes` from now. */
+	async function isTakenOverIn(minutes: number): Promise<boolean> {
+		// The sweep has to run at NOW, so the message moves there and back.
+		const moveBy = async (ms: number) =>
+			await db.execute(sql`
+				update queue_message
+				set visible_at = visible_at + make_interval(secs => ${ms / 1000}),
+					updated_at = updated_at + make_interval(secs => ${ms / 1000})
+				where id = ${messageId}
+			`);
+		const offset = Date.now() + minutes * MINUTE - NOW;
+		await moveBy(-offset);
+		const recovered = await recover();
+		await moveBy(offset);
+		return recovered === 1;
+	}
+
+	test("is not started again after 15 minutes", async () => {
+		const { answer, delivery, passRenewal } = await deliver(16);
+		await passRenewal();
+
+		expect(await isTakenOverIn(1)).toBe(false);
+
+		answer({ success: true });
+		await delivery;
+		expect((await message())?.status).toBe(MessageStatus.ACKNOWLEDGED);
+	});
+
+	test("is taken over 15 minutes after its claim if its broker dies", async () => {
+		const { passRenewal, stopBroker } = await deliver(2);
+		await passRenewal();
+		stopBroker();
+
+		expect(await isTakenOverIn(12.9)).toBe(false);
+		expect(await isTakenOverIn(13.1)).toBe(true);
+	});
+
+	test("is taken over 2.5 minutes after the last renewal if its broker dies later", async () => {
+		const { passRenewal, stopBroker } = await deliver(20);
+		await passRenewal();
+		stopBroker();
+
+		expect(await isTakenOverIn(2.4)).toBe(false);
+		expect(await isTakenOverIn(2.6)).toBe(true);
+	});
+
+	test("renews neither a later attempt nor a finished one", async () => {
+		const { answer, delivery, passRenewal } = await deliver(16);
+		await db
+			.update(tables.queueMessage)
+			.set({ attempt: 2 })
+			.where(eq(tables.queueMessage.id, messageId));
+		const later = await message();
+
+		await passRenewal();
+		answer({ success: true });
+		await delivery;
+
+		expect(await message()).toEqual(later);
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });
