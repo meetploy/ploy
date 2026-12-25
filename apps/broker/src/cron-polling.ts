@@ -25,6 +25,7 @@ import {
 import { deliverCronRun, startPollingLoop } from "@meetploy/tools";
 
 import { jobConcurrency } from "./admission.js";
+import { withRenewedClaim } from "./claim-renewal.js";
 import { InFlightWork, type StopPolling } from "./in-flight.js";
 import { PROCESS_STARTED_AT, type PollingOptions } from "./other-brokers.js";
 import { measureBrokerPoll } from "./poll-metrics.js";
@@ -67,12 +68,16 @@ const runs = new InFlightWork();
 
 /**
  * How long a run that another broker started holds its binding here, counted
- * from the later of its start and this process's start. It covers the time two
- * brokers run side by side, up to the end of the old one's shutdown. It is
- * bounded because a broker that died leaves its runs recorded as running, and
- * those must not hold back the schedule until they are swept.
+ * from the last time that broker renewed it, or from this process's start if
+ * that is later: a broker of an earlier version renews nothing. It is bounded
+ * because a broker that died leaves its runs recorded as running, and those must
+ * not hold back the schedule until they are swept.
  */
 const OTHER_BROKER_RUN_HOLD_MS = 2 * 60 * 1000;
+const CRON_CLAIM_RENEWAL_MS = 20 * 1000;
+
+const isHeldByOtherBroker = (binding: typeof tables.projectCronBinding) =>
+	sql`${binding.updatedAt} > NOW() - MAKE_INTERVAL(secs => ${OTHER_BROKER_RUN_HOLD_MS / 1000})`;
 
 /**
  * The bindings whose latest claimed tick is still recorded as running although
@@ -84,17 +89,10 @@ export async function findOtherBrokersRuns(
 	processStartedAt = PROCESS_STARTED_AT,
 	tx: Pick<typeof db, "query"> = db,
 ): Promise<{ id: string; projectId: string }[]> {
-	const holdStart = now - OTHER_BROKER_RUN_HOLD_MS;
 	const running = await tx.query.cronExecution.findMany({
 		where: {
 			status: CronExecutionStatus.RUNNING,
-			triggeredAt: {
-				gt: new Date(
-					processStartedAt > holdStart
-						? now - ABANDONED_CRON_RUN_MS
-						: holdStart,
-				),
-			},
+			triggeredAt: { gt: new Date(now - ABANDONED_CRON_RUN_MS) },
 		},
 		columns: { projectCronBindingId: true, scheduledTime: true },
 	});
@@ -111,7 +109,12 @@ export async function findOtherBrokersRuns(
 		return [];
 	}
 	const bindings = await tx.query.projectCronBinding.findMany({
-		where: { id: { in: [...bindingIds] } },
+		where: {
+			id: { in: [...bindingIds] },
+			...(processStartedAt > now - OTHER_BROKER_RUN_HOLD_MS
+				? {}
+				: { RAW: isHeldByOtherBroker }),
+		},
 		columns: { id: true, projectId: true, lastTriggeredTick: true },
 	});
 	return bindings.filter(
@@ -316,6 +319,34 @@ export async function claimCronRuns(
 	});
 }
 
+/** Delivers a claimed run and renews its claim, `updated_at`, until it ends. */
+export async function deliverClaimedRun({
+	binding,
+	tick,
+	tickSecond,
+	execution,
+}: Awaited<ReturnType<typeof claimCronRuns>>[number]) {
+	const { project, ...row } = binding;
+	return await withRenewedClaim(
+		CRON_CLAIM_RENEWAL_MS,
+		async () =>
+			await db
+				.update(tables.projectCronBinding)
+				.set({ updatedAt: sql`NOW()` })
+				.where(
+					and(
+						eq(tables.projectCronBinding.id, binding.id),
+						eq(tables.projectCronBinding.lastTriggeredTick, tickSecond),
+					),
+				),
+		() =>
+			deliverCronRun(row, execution, {
+				deploymentHost: project?.deploymentUrl ?? "",
+				scheduledTime: tick,
+			}),
+	);
+}
+
 async function pollCronBindings(otherBrokers: boolean): Promise<void> {
 	const now = new Date();
 
@@ -376,15 +407,10 @@ async function pollCronBindings(otherBrokers: boolean): Promise<void> {
 	// claim: no broker fires it again.
 	const claimed = await claimCronRuns(due, otherBrokers);
 
-	for (const { binding, tick, execution } of claimed) {
-		const { project, ...row } = binding;
+	for (const run of claimed) {
+		const { binding } = run;
 		runs.track(
-			trackCronRun(binding, () =>
-				deliverCronRun(row, execution, {
-					deploymentHost: project?.deploymentUrl ?? "",
-					scheduledTime: tick,
-				}),
-			).catch((err) => {
+			trackCronRun(binding, () => deliverClaimedRun(run)).catch((err) => {
 				logger.error("Unexpected cron trigger error", {
 					bindingId: binding.id,
 					err: err instanceof Error ? err : new Error(String(err)),
