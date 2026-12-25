@@ -298,17 +298,19 @@ describe("nextjs-auth under ploy dev", () => {
 
 	test("ploy dev -c with extends", async () => {
 		const dir = await createProject("extends", {
-			"ploy.yaml": "kind: nextjs\nauth: { binding: AUTH_DB }\n",
-			"ploy.closed.yaml": [
-				'extends: "./ploy.yaml" # everything else',
-				"auth:",
+			// Without auth, so reading this file instead would show.
+			"ploy.yaml": "kind: nextjs\n",
+			"ploy.auth.yaml": [
+				"kind: nextjs",
+				"auth: # one place for every variant",
+				"  binding: AUTH_DB",
 				"  allow_signups: false",
 				"  require_email_verification: false",
 				"",
 			].join("\n"),
-			"ploy.other.yaml": "kind: nextjs\n",
+			"ploy.preview.yaml": 'extends: "./ploy.auth.yaml" # everything\n',
 		});
-		const project = await ployDev(dir, "-c", "ploy.closed.yaml");
+		const project = await ployDev(dir, "-c", "ploy.preview.yaml");
 		expect(await readConfig(project)).toMatchObject({
 			allowSignups: false,
 			emailVerificationRequired: false,

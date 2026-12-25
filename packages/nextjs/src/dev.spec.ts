@@ -1,13 +1,18 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getPloyContext } from "./context.js";
 import { initPloyForDev } from "./dev.js";
 
-import type { EmailBinding, StateBinding } from "@meetploy/types";
+import type {
+	CacheBinding,
+	EmailBinding,
+	StateBinding,
+	WorkflowBinding,
+} from "@meetploy/types";
 
 describe("initPloyForDev state bindings", () => {
 	const ployContextKey = "__PLOY_DEV_CONTEXT__";
@@ -310,6 +315,132 @@ describe("initPloyForDev state bindings", () => {
 			name: "EmailError",
 			code: "recipient_suppressed",
 			status: 400,
+		});
+	});
+
+	describe("reading ploy.yaml", () => {
+		async function initWith(
+			files: Record<string, string>,
+			configFile?: string,
+		): Promise<Record<string, unknown>> {
+			for (const [file, content] of Object.entries(files)) {
+				await mkdir(dirname(join(scratchDir, file)), { recursive: true });
+				await writeFile(join(scratchDir, file), content);
+			}
+			if (configFile) {
+				vi.stubEnv("PLOY_CONFIG", join(scratchDir, configFile));
+			}
+			await initPloyForDev();
+			return getPloyContext().env;
+		}
+
+		afterEach(() => {
+			vi.unstubAllEnvs();
+		});
+
+		it.each([
+			["a block", "auth:\n  binding: AUTH_DB\n"],
+			["one line", "auth: { binding: AUTH_DB }\n"],
+			["one line in quotes", `"auth": { "binding": "AUTH_DB" }`],
+			["a comment behind the key", "auth: # users\n  binding: AUTH_DB\n"],
+			["a wider indent", "auth:\n        binding: AUTH_DB\n"],
+			["Windows line ends", "kind: nextjs\r\nauth:\r\n  binding: AUTH_DB\r\n"],
+		])("finds auth written as %s", async (_name, yaml) => {
+			expect(await initWith({ "ploy.yaml": yaml })).toHaveProperty("PLOY_AUTH");
+		});
+
+		it.each([
+			["no auth", "kind: nextjs\n"],
+			["a comment", "kind: nextjs\n# auth: { binding: AUTH_DB }\n"],
+			["text", "kind: nextjs\nbuild: |\n  auth:\n    binding: AUTH_DB\n"],
+			["null", "kind: nextjs\nauth: null\n"],
+		])("adds no PLOY_AUTH for %s", async (_name, yaml) => {
+			expect(await initWith({ "ploy.yaml": yaml })).not.toHaveProperty(
+				"PLOY_AUTH",
+			);
+		});
+
+		it("finds the email binding on one line", async () => {
+			const env = await initWith({
+				"ploy.yaml": "email: { binding: 'EMAIL', from: hello@acme.ploy.email }",
+			});
+			expect(env).toHaveProperty("EMAIL");
+		});
+
+		it("creates the handler route for received email on one line", async () => {
+			await mkdir(join(scratchDir, "app"));
+			await initWith({
+				"ploy.yaml": 'email: { receive: ["support@acme.ploy.email"] }',
+			});
+			await expect(
+				access(join(scratchDir, "app/ploy-handler/[[...path]]/route.js")),
+			).resolves.toBeUndefined();
+		});
+
+		it("reads every binding the way the CLI does", async () => {
+			const requests: string[] = [];
+			globalThis.fetch = (async (url: string, init?: RequestInit) => {
+				requests.push(`${url} ${String(init?.body)}`);
+				return await Promise.resolve(
+					Response.json({ success: true, value: null, results: [] }),
+				);
+			}) as typeof fetch;
+			const env = await initWith({
+				"ploy.yaml": [
+					"kind: nextjs",
+					"state: { STATE: 'my-state' } # per user",
+					"cache:",
+					'    CACHE: "my-cache" # an hour',
+					"workflow:",
+					"    ORDERS:",
+					"        timeout: 60",
+					"        name: orders",
+				].join("\n"),
+			});
+			await (env.STATE as StateBinding).get("key");
+			expect(requests.at(-1)).toContain('"my-state"');
+			await (env.CACHE as CacheBinding).get("key");
+			expect(requests.at(-1)).toContain('"my-cache"');
+			await (env.ORDERS as WorkflowBinding).trigger({}).catch(() => null);
+			expect(requests.at(-1)).toContain('"orders"');
+		});
+
+		it("follows extends", async () => {
+			const env = await initWith({
+				"ploy.yaml": "extends: ./config/base.yaml\nstate: { MINE: mine }\n",
+				"config/base.yaml":
+					"auth: { binding: AUTH_DB }\nstate: { BASE: base }\n",
+			});
+			expect(env).toMatchObject({
+				PLOY_AUTH: expect.any(Object) as object,
+				BASE: expect.any(Object) as object,
+				MINE: expect.any(Object) as object,
+			});
+		});
+
+		it("reads the file that ploy dev -c names", async () => {
+			const env = await initWith(
+				{
+					"ploy.yaml": "kind: nextjs\n",
+					"ploy.preview.yaml":
+						"extends: ./ploy.yaml\nauth: { binding: AUTH_DB }\n",
+				},
+				"ploy.preview.yaml",
+			);
+			expect(env).toHaveProperty("PLOY_AUTH");
+		});
+
+		it("says why a ploy.yaml cannot be read", async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const env = await initWith({ "ploy.yaml": "extends: ./missing.yaml\n" });
+			expect(env).not.toHaveProperty("PLOY_AUTH");
+			expect(warn).toHaveBeenCalledWith(
+				expect.stringContaining("ploy.yaml"),
+				expect.objectContaining({
+					message: expect.stringContaining("missing.yaml") as string,
+				}),
+			);
+			warn.mockRestore();
 		});
 	});
 
