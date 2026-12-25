@@ -1,7 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { Console } from "node:console";
+import { createRequire } from "node:module";
+import { posix } from "node:path";
+import { Writable } from "node:stream";
 import { runInContext, runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 
+import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -34,6 +39,7 @@ import {
 } from "./serve.js";
 
 import type { BuildManifest } from "./load.js";
+import type { ScopedServiceProps } from "./scoped-service.js";
 
 const nextRequestContextSymbol = Symbol.for("@next/request-context");
 
@@ -3512,5 +3518,350 @@ describe("Next.js ISR cache wiring", () => {
 				expect(modules["__ploy_wrapper.js"]?.js).not.toContain("__ployNext");
 			},
 		);
+	});
+});
+
+describe("sandbox launch TTL of a loaded worker", () => {
+	const TASK_TTL_SECONDS = 3600;
+	// Starts a long task only where the platform reports that it enforces the
+	// task's time limit.
+	const WORKER = `
+		function start(env) {
+			if (env.SANDBOX.capabilities.launchTtlSeconds !== true) return false;
+			return env.SANDBOX.get("task", { ttlSeconds: ${String(TASK_TTL_SECONDS)} })
+				.startProcess("agent")
+				.then(() => true);
+		}
+		export default {
+			async fetch(request, env) {
+				if (new URL(request.url).pathname === "/plain") return new Response("plain");
+				if (new URL(request.url).pathname === "/unchecked") {
+					await env.SANDBOX.get("task", { ttlSeconds: ${String(TASK_TTL_SECONDS)} }).exec("true");
+					return new Response("ran");
+				}
+				return (await start(env))
+					? new Response("started")
+					: new Response("refused", { status: 503 });
+			},
+			async scheduled(_event, env) {
+				if (!(await start(env))) throw new Error("refused");
+			},
+		};`;
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	/** The sandbox service, which can go away and come back. */
+	function sandboxService() {
+		const calls: { path: string; launch?: unknown }[] = [];
+		const service = {
+			state: "away" as "away" | "hanging" | "docker" | "enforcing",
+			calls,
+			questions: () =>
+				calls.filter(({ path }) => path.endsWith("/capabilities")).length,
+			fetch: async (request: Request | string) => {
+				const { pathname } = new URL(
+					typeof request === "string" ? request : request.url,
+				);
+				const body =
+					typeof request !== "string" && request.method === "POST"
+						? ((await request.json()) as { launch?: unknown })
+						: undefined;
+				calls.push({ path: pathname, launch: body?.launch });
+				if (service.state === "away") {
+					throw new Error("Network connection lost.");
+				}
+				if (service.state === "hanging") {
+					const { signal } = request as Request;
+					return await new Promise<Response>((_resolve, reject) => {
+						signal.addEventListener("abort", () =>
+							reject(signal.reason as Error),
+						);
+					});
+				}
+				const enforces = service.state === "enforcing";
+				if (pathname === "/v1/sandboxes/capabilities") {
+					return Response.json({ launchTtlSeconds: enforces });
+				}
+				return body?.launch && !enforces
+					? new Response(
+							"launch.ttlSeconds is not supported by this sandbox provider",
+							{ status: 400 },
+						)
+					: Response.json({ id: "process", status: "running" });
+			},
+		};
+		return service;
+	}
+
+	/**
+	 * Loads the worker through the handler and runs the modules it generated,
+	 * bound to the handler's own scoped sandbox service. Returns one loaded
+	 * copy, so what the copy keeps lasts from call to call.
+	 */
+	async function loadCopy(sandbox: ReturnType<typeof sandboxService>) {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		let load: () => Promise<unknown> = async () => undefined;
+		const env = {
+			loader: {
+				get: (_id: string | null, factory: () => Promise<unknown>) => {
+					load = factory;
+					return {
+						getEntrypoint: () => ({
+							fetch: async () => new Response(null, { status: 204 }),
+						}),
+					};
+				},
+			},
+			internal: {
+				fetch: async () =>
+					Response.json({
+						projectId: "project",
+						deploymentId: "deployment",
+						projectKind: "dynamic",
+						organizationId: "org",
+						sandboxBindings: [{ bindingName: "SANDBOX" }],
+					}),
+			},
+			s3: {
+				fetch: async (url: string | Request) =>
+					String(url).endsWith("/sites/project/deployment/index.js")
+						? new Response(WORKER)
+						: new Response("<Error><Code>NoSuchKey</Code></Error>", {
+								status: 404,
+							}),
+			},
+			sandbox,
+			memoryCache: { read: vi.fn() },
+			S3_BUCKET: "ploy",
+			S3_ENDPOINT: "http://s3.local",
+			S3_REGION: "us-east-1",
+			S3_ACCESS_KEY_ID: "key",
+			S3_SECRET_ACCESS_KEY: "secret",
+		} as never;
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const loaded = await serveModule.PloyPreflightService.fetch(
+			new Request("http://handler-preflight/preflight", {
+				method: "POST",
+				body: JSON.stringify({
+					projectId: "project",
+					deploymentId: "deployment",
+				}),
+			}),
+			env,
+			{
+				exports: {
+					PloyScopedService: ({ props }: { props: ScopedServiceProps }) => ({
+						fetch: async (url: string, init?: RequestInit) =>
+							await serveModule.PloyScopedService.fetch(
+								new Request(url, init),
+								env,
+								{ props } as never,
+							),
+					}),
+				},
+			} as never,
+		);
+		expect(loaded.status).toBe(200);
+		const config = (await load()) as {
+			mainModule: string;
+			modules: Record<string, { js: string }>;
+			env: Record<string, unknown>;
+		};
+		const bundle = await build({
+			entryPoints: [config.mainModule],
+			bundle: true,
+			write: false,
+			format: "cjs",
+			platform: "node",
+			logLevel: "silent",
+			plugins: [
+				{
+					name: "loaded-modules",
+					setup: (plugin) => {
+						plugin.onResolve({ filter: /.*/ }, ({ path, importer }) =>
+							path.startsWith("node:")
+								? { path, external: true }
+								: {
+										path: posix.join(posix.dirname(importer), path),
+										namespace: "loaded",
+									},
+						);
+						plugin.onLoad({ filter: /.*/, namespace: "loaded" }, (args) => ({
+							contents: config.modules[args.path].js,
+							loader: "js",
+						}));
+					},
+				},
+			],
+		});
+		vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+		const module = { exports: {} as { default?: unknown } };
+		runInNewContext(bundle.outputFiles[0].text, {
+			module,
+			exports: module.exports,
+			require: createRequire(import.meta.url),
+			AbortSignal: {
+				timeout: (ms: number) => {
+					const controller = new AbortController();
+					setTimeout(() => controller.abort(), ms);
+					return controller.signal;
+				},
+			},
+			Date,
+			Headers,
+			Request,
+			Response,
+			TextEncoder,
+			URL,
+			console: new Console(
+				new Writable({ write: (_chunk, _encoding, done) => done() }),
+			),
+			crypto,
+			setTimeout,
+			clearTimeout,
+		});
+		const worker = module.exports.default as {
+			fetch: (
+				request: Request,
+				env: unknown,
+				ctx: unknown,
+			) => Promise<Response>;
+		};
+		const ctx = { waitUntil: (_promise: Promise<unknown>) => undefined };
+		const call = async (request: Request) => {
+			const response = await worker.fetch(request, config.env, ctx);
+			return { status: response.status, text: await response.text() };
+		};
+		/** Lets time pass until the call is over; returns how much it took. */
+		const elapsedMs = async (pending: Promise<unknown>) => {
+			const startedAt = Date.now();
+			let endedAt: number | undefined;
+			void pending.then(() => {
+				endedAt = Date.now();
+			});
+			while (endedAt === undefined) {
+				// Signing a scope token takes real turns of the event loop.
+				await new Promise((resolve) => setImmediate(resolve));
+				await vi.advanceTimersByTimeAsync(10);
+			}
+			return endedAt - startedAt;
+		};
+		return {
+			get: async (path: string) =>
+				await call(new Request(`https://app.example.com${path}`)),
+			cron: async () => await call(cronTriggerRequest()),
+			passSeconds: async (seconds: number) =>
+				await vi.advanceTimersByTimeAsync(seconds * 1000),
+			elapsedMs,
+		};
+	}
+
+	const STARTED = {
+		path: "/v1/sandboxes/task/processes/start",
+		launch: { ttlSeconds: TASK_TTL_SECONDS },
+	};
+	const starts = (sandbox: ReturnType<typeof sandboxService>) =>
+		sandbox.calls.filter(({ path }) => path === STARTED.path);
+
+	it("a worker first used while the sandbox service is away advertises the TTL after it is back, without a reload (request)", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/task")).toEqual({ status: 503, text: "refused" });
+		expect(starts(sandbox)).toEqual([]);
+
+		sandbox.state = "enforcing";
+		await copy.passSeconds(5);
+		expect(await copy.get("/task")).toEqual({ status: 200, text: "started" });
+		expect(starts(sandbox)).toEqual([STARTED]);
+	});
+
+	it("a worker first used while the sandbox service is away advertises the TTL after it is back, without a reload (cron run)", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		expect(await copy.cron()).toMatchObject({ status: 500 });
+
+		sandbox.state = "enforcing";
+		await copy.passSeconds(60);
+		expect(await copy.cron()).toMatchObject({ status: 200 });
+		expect(starts(sandbox)).toEqual([STARTED]);
+	});
+
+	it("however often the question fails, a start refused meanwhile works on the next try once the service is back", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		for (let pass = 0; pass < 20; pass++) {
+			expect(await copy.get("/task")).toMatchObject({ status: 503 });
+			await copy.passSeconds(5);
+		}
+		expect(sandbox.questions()).toBe(20);
+		expect(starts(sandbox)).toEqual([]);
+
+		sandbox.state = "enforcing";
+		expect(await copy.get("/task")).toMatchObject({ status: 200 });
+		await copy.passSeconds(3600);
+		expect(await copy.get("/task")).toMatchObject({ status: 200 });
+		// A yes is not asked again.
+		expect(sandbox.questions()).toBe(21);
+	});
+
+	it("every cron pass asks again until there is a yes, also right after a failed question", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/task")).toMatchObject({ status: 503 });
+		expect(await copy.cron()).toMatchObject({ status: 500 });
+		expect(sandbox.questions()).toBe(2);
+
+		sandbox.state = "enforcing";
+		expect(await copy.cron()).toMatchObject({ status: 200 });
+		expect(await copy.get("/task")).toMatchObject({ status: 200 });
+		expect(sandbox.questions()).toBe(3);
+	});
+
+	it("a request that does not use the sandbox is answered while the service is away", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/plain")).toEqual({ status: 200, text: "plain" });
+		expect(sandbox.questions()).toBe(1);
+	});
+
+	it("while the service hangs, pages wait 2 s once and then at most about 500 ms, cron runs 2 s, and a refused start works once it is back", async () => {
+		const sandbox = sandboxService();
+		sandbox.state = "hanging";
+		const copy = await loadCopy(sandbox);
+		const expectAbout = async (pending: Promise<unknown>, ms: number) => {
+			const elapsed = await copy.elapsedMs(pending);
+			expect(elapsed).toBeGreaterThanOrEqual(ms);
+			expect(elapsed).toBeLessThanOrEqual(ms + 150);
+		};
+		await expectAbout(copy.get("/plain"), 2000);
+		await copy.passSeconds(5);
+		await expectAbout(copy.get("/plain"), 500);
+		// The open question is over before the cron run asks its own.
+		await copy.passSeconds(2);
+		await expectAbout(copy.cron(), 2000);
+		expect(sandbox.questions()).toBe(3);
+		expect(await copy.get("/task")).toMatchObject({ status: 503 });
+
+		sandbox.state = "enforcing";
+		await copy.passSeconds(5);
+		expect(await copy.get("/task")).toMatchObject({ status: 200 });
+		expect(starts(sandbox)).toEqual([STARTED]);
+	});
+
+	it("a TTL the provider cannot enforce is refused, not dropped", async () => {
+		const sandbox = sandboxService();
+		sandbox.state = "docker";
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/task")).toMatchObject({ status: 503 });
+		await expect(copy.get("/unchecked")).rejects.toThrow(
+			"Sandbox exec failed (status 400): launch.ttlSeconds is not supported",
+		);
+		expect(sandbox.calls.at(-1)).toEqual({
+			path: "/v1/sandboxes/task/exec",
+			launch: { ttlSeconds: TASK_TTL_SECONDS },
+		});
 	});
 });
