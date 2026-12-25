@@ -4,7 +4,9 @@ import {
 	CreateTenantCommand,
 	CreateTenantResourceAssociationCommand,
 	DeleteEmailIdentityCommand,
+	DeleteSuppressedDestinationCommand,
 	GetEmailIdentityCommand,
+	GetSuppressedDestinationCommand,
 	PutEmailIdentityMailFromAttributesCommand,
 	SendEmailCommand,
 	SESv2Client,
@@ -80,6 +82,9 @@ function checkState(status: string | undefined): DomainCheckState {
 	}
 	return "pending";
 }
+
+/** Bounds a suppression list call, retries included; callers wait for it. */
+const SUPPRESSION_TIMEOUT_MS = 8_000;
 
 export function createSesProvider(): EmailProvider {
 	const config = { region: sesRegion(), credentials: sesCredentials() };
@@ -273,6 +278,33 @@ export function createSesProvider(): EmailProvider {
 		async deleteDomainIdentity(domain) {
 			await ignoring(["NotFoundException"], () =>
 				client.send(new DeleteEmailIdentityCommand({ EmailIdentity: domain })),
+			);
+		},
+
+		// Without a TenantName both calls use the account-level list, which is
+		// the one Ploy's tenants send through.
+		async getSuppression(email) {
+			const result = await ignoring(["NotFoundException"], () =>
+				client.send(
+					new GetSuppressedDestinationCommand({ EmailAddress: email }),
+					{ abortSignal: AbortSignal.timeout(SUPPRESSION_TIMEOUT_MS) },
+				),
+			);
+			const entry = result?.SuppressedDestination;
+			return entry
+				? {
+						reason: entry.Reason === "COMPLAINT" ? "complaint" : "bounce",
+						messageId: entry.Attributes?.MessageId ?? null,
+					}
+				: null;
+		},
+
+		async removeSuppression(email) {
+			await ignoring(["NotFoundException"], () =>
+				client.send(
+					new DeleteSuppressedDestinationCommand({ EmailAddress: email }),
+					{ abortSignal: AbortSignal.timeout(SUPPRESSION_TIMEOUT_MS) },
+				),
 			);
 		},
 	};

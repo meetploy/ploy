@@ -351,6 +351,81 @@ describe("email command", () => {
 		);
 	});
 
+	it("lists blocked addresses of a project and when each can be lifted", async () => {
+		const address = {
+			reason: "bounce",
+			detail: "550 5.1.1 user unknown",
+			createdAt: "2026-01-01T00:00:00.000Z",
+		};
+		const blocked = {
+			total: 5,
+			addresses: [
+				{
+					...address,
+					email: "first@example.net",
+					lift: { status: "available", availableAt: null },
+				},
+				{
+					...address,
+					email: "again@example.net",
+					lift: { status: "waiting", availableAt: "2026-01-08T00:00:00.000Z" },
+				},
+				{
+					...address,
+					email: "spam@example.net",
+					reason: "complaint",
+					lift: { status: "support", availableAt: null },
+				},
+			],
+		};
+		mockClient.GET.mockResolvedValueOnce(ok({ reputation: {}, blocked }));
+
+		await runEmail(["blocked", "list", "--org", "org1", "--project", "prj1"]);
+
+		expect(mockClient.GET).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/deliverability",
+			{
+				params: {
+					path: { orgId: "org1" },
+					query: { projectId: "prj1", blockedLimit: 100, blockedOffset: 0 },
+				},
+			},
+		);
+		const text = output.join("\n");
+		expect(text).toContain("first@example.net  bounced");
+		expect(text).toContain("550 5.1.1 user unknown");
+		expect(text).toContain("Can be lifted: now");
+		expect(text).toContain("Can be lifted: from 2026-01-08T00:00:00.000Z");
+		expect(text).toContain("Can be lifted: only by Ploy support");
+		expect(text).toContain("2 more. Continue with --offset 3.");
+	});
+
+	it("lifts a block and shows why one is refused", async () => {
+		mockClient.POST.mockResolvedValueOnce(
+			ok({ lift: { email: "first@example.net" } }),
+		);
+		const args = ["blocked", "lift", "First@example.net", "--org", "org1"];
+		await runEmail(args);
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/blocked/lift",
+			{
+				params: { path: { orgId: "org1" } },
+				body: { email: "First@example.net" },
+			},
+		);
+		expect(output.join("\n")).toContain(
+			"Lifted the block of first@example.net",
+		);
+
+		mockClient.POST.mockResolvedValueOnce({
+			data: undefined,
+			error: { message: "The block can be lifted from 2026-01-08 00:00 UTC." },
+			response: { status: 409 },
+		});
+		await expect(runEmail(args)).rejects.toThrow("process.exit(1)");
+		expect(errors.join("\n")).toContain("from 2026-01-08 00:00 UTC");
+	});
+
 	it("reports API errors with a hint", async () => {
 		mockClient.GET.mockResolvedValueOnce({
 			data: undefined,

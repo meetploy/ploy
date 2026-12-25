@@ -4667,11 +4667,53 @@ export const emailSuppression = snakeCase.table(
 		email: text().notNull(),
 		reason: emailSuppressionReasonEnum().notNull(),
 		detail: text(),
+		// The provider refused the message from its own list and never tried the
+		// mailbox, so the block does not count as another bounce.
+		providerRefused: boolean().notNull().default(false),
 	},
 	(table) => [
 		unique("email_suppression_email_org_unique")
 			.on(table.email, table.organizationId)
 			.nullsNotDistinct(),
+	],
+);
+
+// Audit of every lifted `email_suppression` row, and the memory of how often an
+// address bounced once that row is gone. References are cleared, never
+// cascaded: the count must survive a deleted organization, project or user.
+export const emailSuppressionLift = snakeCase.table(
+	"email_suppression_lift",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		email: text().notNull(),
+		// Who lifted a bounce, or whose complaint or manual block it was. Null
+		// for a platform-wide block lifted by a Ploy admin.
+		organizationId: cText().references(() => organization.id, {
+			onDelete: "set null",
+		}),
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		userId: cText().references(() => user.id, { onDelete: "set null" }),
+		// Lifted by a Ploy admin through the admin routes.
+		admin: boolean().notNull(),
+		// Authenticated with an API token instead of a browser session.
+		viaToken: boolean().notNull(),
+		reason: emailSuppressionReasonEnum().notNull(),
+		detail: text(),
+		blockedAt: timestamp().notNull(),
+		// Permanent bounces of the address so far, across all organizations; 0
+		// for a complaint or manual block.
+		bounces: integer().notNull(),
+	},
+	(table) => [
+		index("email_suppression_lift_email_created_idx").on(
+			table.email,
+			table.createdAt,
+		),
+		index("email_suppression_lift_org_created_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
 	],
 );
 
