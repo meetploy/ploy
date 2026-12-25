@@ -18,7 +18,11 @@ import {
 	WORKFLOW_ACKNOWLEDGEMENT_PENDING,
 	WORKFLOW_DISPATCH_HEADER,
 } from "@meetploy/shared";
-import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
+import {
+	handlerInternalFetch,
+	startPollingLoop,
+	wasNeverSent,
+} from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { jobConcurrencySql, usageHeldSql } from "./admission.js";
@@ -50,12 +54,9 @@ const WORKFLOW_STALL_TIMEOUT_S =
 const WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S =
 	Number(process.env.WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S) || 5 * 60; // 5 minutes
 
-// Timeout for the broker → handler workflow execution fetch (ms).
-// This should be slightly above DEFAULT_WORKFLOW_TIMEOUT_S so the handler has
-// time to complete, but prevents the fetch from hanging indefinitely if the
-// handler process is stuck.
-const HANDLER_FETCH_TIMEOUT_MS =
-	(Number(process.env.DEFAULT_WORKFLOW_TIMEOUT_S) || 10 * 60) * 1000 + 30_000;
+// How much longer than the workflow's own timeout the broker waits for the
+// handler. By then the workflow has failed, so the call is not repeated.
+const HANDLER_CALL_GRACE_S = 30;
 
 /**
  * How long after its start a broker that takes over from another one leaves
@@ -271,6 +272,15 @@ async function runWorkflowInvocation(
 			completedSteps: await loadCompletedSteps(execution.id),
 		});
 
+		const workflow = await db.query.workflow.findFirst({
+			where: { id: execution.workflowId },
+			columns: { timeoutS: true },
+		});
+		const callLimitMs =
+			((workflow?.timeoutS ?? DEFAULT_WORKFLOW_TIMEOUT_S) +
+				HANDLER_CALL_GRACE_S) *
+			1000;
+
 		for (let attempt = 0; attempt < FETCH_MAX_RETRIES; attempt++) {
 			if (isShuttingDown) {
 				// A step may still be running after a gateway error; it must not start
@@ -283,6 +293,7 @@ async function runWorkflowInvocation(
 				return false;
 			}
 
+			const signal = AbortSignal.timeout(callLimitMs);
 			try {
 				response = await handlerInternalFetch(
 					execution.deploymentHost,
@@ -294,14 +305,25 @@ async function runWorkflowInvocation(
 							[WORKFLOW_DISPATCH_HEADER]: String(dispatchedAt.getTime()),
 						},
 						body,
-						signal: AbortSignal.timeout(HANDLER_FETCH_TIMEOUT_MS),
+						signal,
 					},
 					() => (mayStillRun = true),
 				);
 			} catch (error) {
-				mayStillRun = true;
 				recordPlatformOperation("workflow_attempt", "failure");
-				// Network-level failure (DNS, connection refused, etc.)
+				if (!wasNeverSent(error)) {
+					mayStillRun = true;
+					if (signal.aborted) {
+						throw error;
+					}
+					// The handler may still run it and save its steps, so the execution
+					// keeps running. The timeouts or the recovery end it otherwise.
+					logger.warn("Workflow handler call was cut off", {
+						executionId: execution.id,
+						error: formatErrorForStorage(error),
+					});
+					return false;
+				}
 				if (attempt < FETCH_MAX_RETRIES - 1) {
 					const backoffMs = FETCH_INITIAL_BACKOFF_MS * 2 ** attempt;
 					logger.warn("Workflow handler fetch failed, retrying", {
@@ -477,6 +499,14 @@ async function returnToPending(
 	);
 }
 
+/** No call of this dispatch can still be open, whichever broker made it. */
+const isPastCallLimit = (execution: typeof tables.workflowExecution) => sql`
+	${execution.dispatchedAt} < NOW() - MAKE_INTERVAL(secs => ${HANDLER_CALL_GRACE_S} + COALESCE(
+		(SELECT ${tables.workflow.timeoutS} FROM ${tables.workflow} WHERE ${tables.workflow.id} = ${execution.workflowId}),
+		${DEFAULT_WORKFLOW_TIMEOUT_S}
+	))
+`;
+
 export async function recoverStalledWorkflows(): Promise<void> {
 	const stallThreshold = new Date(Date.now() - WORKFLOW_STALL_TIMEOUT_S * 1000);
 
@@ -530,9 +560,9 @@ export async function recoverOrphanedRunningExecutions(
 	const orphanedThreshold = new Date(
 		now - WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S * 1000,
 	);
-	const noCallOpenThreshold = new Date(now - HANDLER_FETCH_TIMEOUT_MS);
+	const stallThreshold = new Date(now - WORKFLOW_STALL_TIMEOUT_S * 1000);
 	for (const [executionId, dispatchedAt] of unsavedEnds) {
-		if (dispatchedAt < noCallOpenThreshold) {
+		if (dispatchedAt < stallThreshold) {
 			unsavedEnds.delete(executionId);
 		}
 	}
@@ -554,7 +584,7 @@ export async function recoverOrphanedRunningExecutions(
 							{
 								OR: [
 									{ dispatchedAt: { lt: new Date(takenOverAt) } },
-									{ dispatchedAt: { lt: noCallOpenThreshold } },
+									{ RAW: isPastCallLimit },
 									...[...unsavedEnds].map(([id, dispatchedAt]) => ({
 										id,
 										dispatchedAt: { eq: dispatchedAt },

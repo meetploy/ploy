@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@meetploy/db", () => ({
 	db: {
 		update: mocks.update,
-		query: { workflowStepExecution: { findMany: async () => [] } },
+		query: {
+			workflow: { findFirst: async () => undefined },
+			workflowStepExecution: { findMany: async () => [] },
+		},
 	},
 	tables: {
 		workflowExecution: { id: "id", status: "status" },

@@ -779,10 +779,10 @@ describe("recovery beside another broker", () => {
 			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
 		});
 
-		test("waits when an earlier call was cut off", async () => {
-			await dispatch(6, CUT_OFF, SUSPENDED);
+		test("waits when the call was cut off, and does not repeat it", async () => {
+			await dispatch(6, CUT_OFF);
 
-			expect(services.calls).toHaveLength(2);
+			expect(services.calls).toHaveLength(1);
 			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
 		});
 
@@ -796,6 +796,37 @@ describe("recovery beside another broker", () => {
 			expect(await recover()).toBe(WorkflowExecutionStatus.RUNNING);
 		});
 	});
+
+	test.each([
+		[11, WorkflowExecutionStatus.RUNNING],
+		[60, WorkflowExecutionStatus.RUNNING],
+		[61, WorkflowExecutionStatus.PENDING],
+	])(
+		"with a workflow timeout of an hour, after %i minutes it is %s",
+		async (minutes, status) => {
+			await db
+				.update(tables.workflow)
+				.set({ timeoutS: 3600 })
+				.where(eq(tables.workflow.id, scope.workflowId));
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					status: WorkflowExecutionStatus.RUNNING,
+					dispatchedAt: new Date(Date.now() - minutes * MINUTE),
+				})
+				.where(eq(tables.workflowExecution.id, ID));
+
+			await recoverOrphanedRunningExecutions(
+				{ otherBrokers: true },
+				Date.now() - 120 * MINUTE,
+			);
+
+			const row = await db.query.workflowExecution.findFirst({
+				where: { id: ID },
+			});
+			expect(row?.status).toBe(status);
+		},
+	);
 });
 
 test("a completed step is not undone by an earlier invocation", async () => {
