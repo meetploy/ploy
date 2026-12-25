@@ -11,6 +11,8 @@
 | `test-sandbox-runtime` | if the default sandbox image changed  | no                                      | no                                       |
 | `autofix`              | when someone adds the label `autofix` | no                                      | no                                       |
 
+A push to the `hotfix` branch always runs `test-split` and `test-unified`.
+
 `scope.yml` finds out whether a pushed commit was tested before, and `.github/image-paths.mts` lists the files that need the image tests. If either cannot tell, the tests run.
 
 To test a branch before it enters the queue, start the workflow by hand:
