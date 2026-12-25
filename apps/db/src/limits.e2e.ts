@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { freePorts } from "./testing/free-ports.js";
+
 /**
  * Exercises the real DB service over HTTP so we know the statement limits are
  * actually enforced on the path workers use, and exactly where they stop
@@ -12,10 +14,9 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
  * the shipped defaults.
  */
 
-const TIGHT_PORT = 41411;
-const DEFAULT_PORT = 41412;
-const TIGHT_URL = `http://localhost:${TIGHT_PORT}`;
-const DEFAULT_URL = `http://localhost:${DEFAULT_PORT}`;
+const [TIGHT_PORT, DEFAULT_PORT] = await freePorts(2);
+const TIGHT_URL = `http://localhost:${String(TIGHT_PORT)}`;
+const DEFAULT_URL = `http://localhost:${String(DEFAULT_PORT)}`;
 
 const TIGHT_LIMITS = {
 	DB_MAX_SQL_LENGTH_BYTES: "200",
@@ -50,25 +51,10 @@ const processes: ChildProcess[] = [];
 const storageDirs: string[] = [];
 const serviceOutput: string[] = [];
 
-async function isListening(port: number): Promise<boolean> {
-	try {
-		await fetch(`http://localhost:${String(port)}/`);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 async function startService(
 	port: number,
 	limits: Record<string, string>,
 ): Promise<void> {
-	if (await isListening(port)) {
-		throw new Error(
-			`Port ${String(port)} is already in use — a stale DB service would make these limits meaningless`,
-		);
-	}
-
 	const storageDir = await mkdtemp(join(tmpdir(), "ploy-db-limits-"));
 	storageDirs.push(storageDir);
 
