@@ -234,6 +234,147 @@ describe("password auth", () => {
 	});
 });
 
+/** Run `action` once, right before the first statement matching `pattern`. */
+function interruptBefore(
+	store: AuthStore,
+	pattern: RegExp,
+	action: () => Promise<void>,
+) {
+	const execute = store.execute;
+	const state = { fired: false };
+	store.execute = async (sql, params) => {
+		if (!state.fired && pattern.test(sql)) {
+			state.fired = true;
+			await action();
+		}
+		await execute(sql, params);
+	};
+	return state;
+}
+
+describe("password sign-in overtaken by a password reset or change", () => {
+	const EMAIL = "ada@example.com";
+	const OLD = "password123";
+	const NEW = "brand-new-password";
+	const SESSION_INSERT = /INSERT INTO ploy_sessions/;
+	const HASH_UPGRADE =
+		/UPDATE ploy_users SET password_hash = \?, updated_at = \?/;
+
+	async function account(legacyHash = false) {
+		const context = withInbox();
+		const { app, store, inbox } = context;
+		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		if (legacyHash) {
+			const salt = "00112233445566778899aabbccddeeff";
+			store.db
+				.prepare("UPDATE ploy_users SET password_hash = ?")
+				.run(
+					`${salt}:${pbkdf2Sync(OLD, salt, 100000, 64, "sha512").toString("hex")}`,
+				);
+		}
+		await app.request("/password/forgot", json({ email: EMAIL }));
+		const token = linkIn(inbox.at(-1)).searchParams.get("token");
+		return {
+			...context,
+			cookie: `${SESSION_COOKIE}=${cookieValue(signup, SESSION_COOKIE)}`,
+			signin: (password: string, transport?: "token") =>
+				app.request("/signin", json({ email: EMAIL, password, transport })),
+			reset: async () => {
+				const res = await app.request(
+					"/password/reset",
+					json({ token, password: NEW }),
+				);
+				expect(res.status).toBe(200);
+			},
+			liveSessions: () =>
+				store.db
+					.prepare("SELECT id FROM ploy_sessions WHERE revoked = 0")
+					.all(),
+		};
+	}
+
+	async function answer(response: Response) {
+		return {
+			status: response.status,
+			headers: [...response.headers],
+			body: await response.text(),
+		};
+	}
+
+	for (const [name, transport] of [
+		["browser", undefined],
+		["native", "token"],
+	] as const) {
+		it(`gives a ${name} sign-in no session when a reset lands before the insert`, async () => {
+			const { store, signin, reset, liveSessions } = await account();
+			const wrong = await answer(await signin("wrong-password", transport));
+			const interrupted = interruptBefore(store, SESSION_INSERT, reset);
+			const late = await answer(await signin(OLD, transport));
+			expect(interrupted.fired).toBe(true);
+			expect(late).toEqual(wrong);
+			expect(late.status).toBe(401);
+			expect(liveSessions()).toEqual([]);
+			expect((await signin(NEW, transport)).status).toBe(200);
+		});
+
+		it(`gives a ${name} sign-in no session when a change lands before the insert`, async () => {
+			const { app, store, cookie, signin, liveSessions } = await account();
+			interruptBefore(store, SESSION_INSERT, async () => {
+				const res = await app.request(
+					"/password/change",
+					json({ currentPassword: OLD, newPassword: NEW }, { Cookie: cookie }),
+				);
+				expect(res.status).toBe(200);
+			});
+			expect((await signin(OLD, transport)).status).toBe(401);
+			// Only the session that changed the password stays.
+			expect(liveSessions()).toHaveLength(1);
+		});
+
+		it(`keeps the reset password when a ${name} sign-in upgrades an old hash`, async () => {
+			const { store, signin, reset, liveSessions } = await account(true);
+			const wrong = await answer(await signin("wrong-password", transport));
+			const interrupted = interruptBefore(store, HASH_UPGRADE, reset);
+			const late = await answer(await signin(OLD, transport));
+			expect(interrupted.fired).toBe(true);
+			expect(late).toEqual(wrong);
+			expect(liveSessions()).toEqual([]);
+			expect((await signin(OLD, transport)).status).toBe(401);
+			expect((await signin(NEW, transport)).status).toBe(200);
+		});
+	}
+
+	it("signs both in when two sign-ins upgrade the same old hash", async () => {
+		const { store, signin, liveSessions } = await account(true);
+		const before = liveSessions().length;
+		let first: Response | undefined;
+		interruptBefore(store, HASH_UPGRADE, async () => {
+			first = await signin(OLD);
+		});
+		expect((await signin(OLD)).status).toBe(200);
+		expect(first?.status).toBe(200);
+		expect(liveSessions()).toHaveLength(before + 2);
+	});
+
+	it("does not continue a pending verification with a replaced password", async () => {
+		const { app, store } = withInbox({ requireEmailVerification: true });
+		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		const pending = signup.headers.getSetCookie()[0].split(";")[0];
+		store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+		const interrupted = interruptBefore(store, SESSION_INSERT, () => {
+			store.db.prepare("UPDATE ploy_users SET password_hash = 'other'").run();
+			return Promise.resolve();
+		});
+		const res = await app.request(
+			"/email/verify/continue",
+			json({}, { Cookie: pending }),
+		);
+		expect(interrupted.fired).toBe(true);
+		expect(res.status).toBe(401);
+		expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
+	});
+});
+
 describe("config", () => {
 	it("lists enabled methods without exposing secrets", async () => {
 		const { app } = setup({
@@ -550,19 +691,13 @@ describe("required email verification", () => {
 				}
 				await execute(sql, params);
 			};
-			const headers = await refusedSignIn(context);
+			const late = await context.app.request("/signin", signInBody);
+			expect(late.status).toBe(401);
+			expect(await late.json()).toMatchObject({ code: "invalid_credentials" });
+			expect(late.headers.getSetCookie()).toEqual([]);
 			expect(
 				store.db.prepare("SELECT password_hash FROM ploy_users").get(),
 			).toEqual({ password_hash: "changed" });
-			await context.app.request(context.link);
-
-			const waiting = await context.app.request("/email/verify/continue", {
-				method: "POST",
-				headers,
-			});
-			expect(waiting.status).toBe(401);
-			const opened = await context.app.request(context.link, { headers });
-			expect(cookieValue(opened, SESSION_COOKIE)).toBeUndefined();
 		});
 	});
 
