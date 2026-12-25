@@ -14,7 +14,7 @@ Ploy turns a Git repository into running deployments. Pick a source, add a `ploy
 1. **Push** to a connected GitHub repository or to a [Ploy Git](/platform/ploy-git) repository.
 2. Ploy **reads `ploy.yaml`** at the pushed commit to find the project `kind`, build command, output directory, and bindings.
 3. The **build** runs with your dashboard [environment variables](/platform/env-vars) available, and the result is uploaded.
-4. The deployment goes **live**: pushes to the production branch replace production, and every other branch gets a preview deployment with its own URL.
+4. The deployment goes **live**: pushes to the production branch replace production, and every other branch gets a preview deployment with its own URL. In new projects, preview URLs are [private](/platform/deployment-protection).
 5. **Roll back** by redeploying any earlier deployment from the dashboard.
 
 Pushes can be skipped per branch pattern or commit-message marker with the [`deploy`](/platform/configuration#deploy) section of `ploy.yaml`, or from **Project Settings → Preferences → Deploy Rules**.

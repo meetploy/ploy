@@ -1,6 +1,6 @@
 ---
 title: Deployment Protection
-description: Make a project's deployments private, so only members of your organization can open them after signing in with Ploy.
+description: New projects start with private previews. Choose which deployment URLs are public and which only open for members of your organization after signing in with Ploy.
 icon: Lock
 ---
 
@@ -12,23 +12,61 @@ Deployment protection makes a project's deployment URLs private. A visitor has
 to sign in with a Ploy account that belongs to the project's organization
 before the deployment serves anything; everyone else gets nothing back.
 
+New projects start with **Private previews**: the live site is open to everyone,
+and the URLs of branches and commits ask for a sign-in. If you just opened your
+first preview and landed on a sign-in page, this is why.
+
+## Why previews are private
+
+A preview runs code that may not have been reviewed yet, and it runs with the
+project's production environment variables and secrets, databases, files and
+sign-in data. There is one set per project, and previews do not get their own. A
+public preview gives all of that code to anyone who has the link.
+
+This also applies to a project without previews. Every version you deploy keeps
+its own commit URL, also after a newer version has replaced it.
+
 ## Choosing what is private
 
 Set it under **Project → Settings → Preferences → Deployment Protection**.
 Only organization owners and admins can change it.
 
-| Setting              | Production URL and domains | Branch and commit URLs |
-| -------------------- | -------------------------- | ---------------------- |
-| **Public** (default) | public                     | public                 |
-| **Private previews** | public                     | sign-in required       |
-| **Private**          | sign-in required           | sign-in required       |
+| Setting                        | Production URL and domains | Branch and commit URLs |
+| ------------------------------ | -------------------------- | ---------------------- |
+| **Public**                     | public                     | public                 |
+| **Private previews** (default) | public                     | sign-in required       |
+| **Private**                    | sign-in required           | sign-in required       |
 
 "Production URL and domains" covers the project's production URL
 (`<project>.<platform domain>`), its custom domains and any organization DNS
 record routed to it. Branch URLs (`<project>---<branch>`) and commit URLs
 (`<project>--<sha>`) are previews.
 
+The commit URLs of older production versions and the branch URL of your
+production branch count as previews too.
+
 A change applies within about 30 seconds.
+
+## Existing projects
+
+Projects from before private previews became the default keep the setting they
+had, which is **Public** unless someone changed it. Owners and admins of such a
+project see a notice on its dashboard with a **Make previews private** button.
+
+## What to check before you make previews private
+
+- **Shared links.** People outside the organization can no longer open preview
+  links. Invite them to the organization, with the viewer role if they only need
+  to look, or add a custom domain for that branch under **Project → Settings →
+  Domains**. Custom domains stay public.
+- **Programs.** Automatic tests, webhooks, uptime checks and other programs that
+  call a preview address get `401`. There is no access token for them. Point them
+  at the live site or at a custom domain, or keep the project public.
+- **`PLOY_URL`.** Without a custom domain, `PLOY_URL` on the live site is its
+  branch URL while previews are public, and its production URL once they are
+  private. Values that were built into your code, for example through a
+  `NEXT_PUBLIC_` variable, change with the next production deployment, so deploy
+  production once after the switch.
 
 ## Who can sign in
 

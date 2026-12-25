@@ -14,7 +14,7 @@ Ploy is an open serverless cloud. Connect a GitHub repository, or push to a [Plo
 
 1. **Choose a source** — connect GitHub, or create a [Ploy Git](/platform/ploy-git) repository and push to it.
 2. **Describe the project** — a [`ploy.yaml`](/platform/configuration) in your repository sets the build command and declares the bindings your code needs: databases, queues, workflows, cron triggers, AI, auth, and more.
-3. **Push** — every push builds and deploys. The production branch goes live; every other branch gets its own preview URL.
+3. **Push** — every push builds and deploys. The production branch goes live; every other branch gets its own preview URL, which only [members of your organization](/platform/deployment-protection) can open until you make previews public.
 4. **Run** — your code runs as a worker with the declared bindings on `env`. Run the same thing locally with [`ploy dev`](/cli/dev).
 5. **Operate** — follow build logs and deployment status in the dashboard, set [environment variables](/platform/env-vars), and roll back to any previous deployment in one step.
 

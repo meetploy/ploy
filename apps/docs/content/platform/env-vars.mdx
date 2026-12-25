@@ -85,19 +85,30 @@ When adding variables in the dashboard, you can choose between:
 - **Secret**: The value is encrypted and never displayed after creation. Use for API keys, tokens, and passwords.
 - **Plaintext**: The value is stored and displayed in plain text. Use for non-sensitive configuration.
 
+### Previews use the same values
+
+A project has one set of variables. Deployments of every branch are built and run with it, so a preview has your production secrets. That is one reason why the branch and commit URLs of new projects are [private](/platform/deployment-protection).
+
 ## Variables Ploy Sets For You
 
 Ploy injects a few variables of its own into every deployment:
 
 | Variable             | Description                                                             |
 | -------------------- | ----------------------------------------------------------------------- |
-| `PLOY_URL`           | The project's primary URL                                               |
+| `PLOY_URL`           | The recommended URL of this deployment (see below)                      |
 | `PLOY_SHA_URL`       | The immutable URL for this commit                                       |
 | `PLOY_BRANCH_URL`    | The URL for this branch                                                 |
 | `PLOY_LIVE_URL`      | The URL of the current production deployment                            |
 | `PLOY_BRANCH`        | The branch this deployment was built from                               |
 | `PLOY_COMMIT`        | The commit this deployment was built from                               |
 | `PLOY_DEPLOYMENT_ID` | This deployment's id (see [skew protection](/platform/skew-protection)) |
+
+`PLOY_URL` is the custom domain of the branch if it has one. Otherwise it is:
+
+- on the production branch, the production URL. In a project with [public previews](/platform/deployment-protection) it is the branch URL instead
+- on any other branch, the branch URL
+
+With [private previews](/platform/deployment-protection), `PLOY_SHA_URL` and `PLOY_BRANCH_URL` ask for a sign-in. Use `PLOY_LIVE_URL` or `PLOY_URL` for links, callbacks and requests that have to work for everyone.
 
 ## Full Example
 
