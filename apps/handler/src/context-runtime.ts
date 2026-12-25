@@ -83,7 +83,7 @@ export function withDiagnosticContext(service, request) {
 	const correlation = new Headers(request?.headers);
 	return { fetch(input, init) {
 		const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-		for (const name of ["X-Request-Id", "X-Ploy-Attempt-Id", "X-Trace-Id", "traceparent", "tracestate"]) {
+		for (const name of ["X-Request-Id", "X-Ploy-Attempt-Id", "X-Trace-Id", "traceparent", "tracestate", "X-Ploy-Request-Logs"]) {
 			const value = correlation.get(name);
 			if (value) headers.set(name, value);
 			else headers.delete(name);

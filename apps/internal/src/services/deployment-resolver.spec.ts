@@ -34,6 +34,7 @@ vi.mock("@meetploy/db", () => ({
 }));
 
 vi.mock("@meetploy/logger", () => ({
+	decideRequestLogs: vi.fn(),
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 

@@ -1,6 +1,10 @@
 import { withDiagnosticCause } from "@meetploy/instrumentation";
-import { logger, getRequestLogContext } from "@meetploy/logger";
-import { DB_BUDGETS_MS, dbRequestBudget } from "@meetploy/shared";
+import { getRequestLogContext, logger, requestLogMode } from "@meetploy/logger";
+import {
+	DB_BUDGETS_MS,
+	dbRequestBudget,
+	REQUEST_LOGS_HEADER,
+} from "@meetploy/shared";
 
 /**
  * Service for interacting with databases via the DB service.
@@ -38,6 +42,9 @@ async function requestDatabase(
 				...budget.headers,
 				...(requestId ? { "X-Request-Id": requestId } : {}),
 				...(attemptId ? { "X-Ploy-Attempt-Id": attemptId } : {}),
+				...(requestLogMode() === "full"
+					? {}
+					: { [REQUEST_LOGS_HEADER]: "off" }),
 			},
 			body: JSON.stringify(body),
 		});

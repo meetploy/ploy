@@ -8,6 +8,7 @@ import { createTracingMiddleware } from "./middleware.js";
 import type { Span, Tracer } from "@opentelemetry/api";
 
 vi.mock("@meetploy/logger", () => ({
+	requestLogMode: () => "full",
 	logger: { error: vi.fn() },
 }));
 

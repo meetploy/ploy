@@ -1,4 +1,8 @@
-import { fullHour, type RequestLogsSetting } from "@meetploy/shared";
+import {
+	fullHour,
+	REQUEST_LOGS_HEADER,
+	type RequestLogsSetting,
+} from "@meetploy/shared";
 
 import type { ResolvedDeployment } from "./api.js";
 
@@ -18,6 +22,34 @@ export function resolvedRequestLogs(
 	// An internal API without the setting belongs to a release in which no
 	// project could turn its request logs off.
 	return deployment.requestLogsOutdated ? "unknown" : "full";
+}
+
+const CORRELATION_HEADERS = [
+	"x-request-id",
+	"x-trace-id",
+	"traceparent",
+	"tracestate",
+	"x-ploy-attempt-id",
+];
+
+/**
+ * Headers for a call to one of our own services on behalf of a request. Unless
+ * the setting is "full", they carry no id that leads back to the request, and
+ * tell the service to keep it out of its own logs, diagnostics and traces.
+ */
+export function serviceCallerHeaders(
+	init: ConstructorParameters<typeof Headers>[0],
+	requestLogs: RequestLogsState,
+): Headers {
+	const headers = new Headers(init);
+	headers.delete(REQUEST_LOGS_HEADER);
+	if (requestLogs !== "full") {
+		for (const name of CORRELATION_HEADERS) {
+			headers.delete(name);
+		}
+		headers.set(REQUEST_LOGS_HEADER, "off");
+	}
+	return headers;
 }
 
 const MAX_HOSTS_PER_PROJECT = 100;

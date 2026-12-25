@@ -5,9 +5,10 @@ import {
 	context,
 	propagation,
 } from "@opentelemetry/api";
+import { suppressTracing } from "@opentelemetry/core";
 import { createMiddleware } from "hono/factory";
 
-import { logger } from "@meetploy/logger";
+import { logger, requestLogMode } from "@meetploy/logger";
 
 import { getRouteTemplate } from "./http-route.js";
 
@@ -22,6 +23,11 @@ export function createTracingMiddleware(options: TracingMiddlewareOptions) {
 	return createMiddleware(async (c, next) => {
 		if (options.ignoredPaths?.includes(c.req.path)) {
 			await next();
+			return;
+		}
+		// The spans of a request carry its time, urls and cache keys.
+		if (requestLogMode() !== "full") {
+			await context.with(suppressTracing(context.active()), next);
 			return;
 		}
 

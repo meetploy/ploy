@@ -108,6 +108,7 @@ import {
 	anonymousOutboundRequest,
 	rememberProjectHost,
 	resolvedRequestLogs,
+	serviceCallerHeaders,
 	type RequestLogsState,
 } from "./request-logs.js";
 import {
@@ -1585,7 +1586,12 @@ function loadDeploymentWorker(
 			nextjsCache,
 		});
 		const scopedService = (props: ScopedServiceProps) =>
-			ctx.exports.PloyScopedService({ props });
+			ctx.exports.PloyScopedService({
+				props:
+					deployment.requestLogs === "off"
+						? { ...props, requestLogs: "off" }
+						: props,
+			});
 
 		return {
 			compatibilityDate: "2025-09-15",
@@ -2056,6 +2062,8 @@ interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
 	/** Nothing was found because the internal API failed. */
 	failed?: boolean;
+	/** The setting of a project that serves nothing on this host. */
+	requestLogs?: "off";
 }
 
 interface DeploymentFallbackEntry {
@@ -3346,6 +3354,19 @@ const handler = {
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
 		> = {};
+		let requestLogs: RequestLogsState = "full";
+		// Diagnostics wait until it is known whether the request may be recorded.
+		let undecided: DiagnosticEvent[] | undefined = [];
+		const send = (diagnostic: DiagnosticEvent) => {
+			if (requestLogs === "full") {
+				ctx.waitUntil?.(sendDiagnostic(env, diagnostic));
+			}
+		};
+		const decideRequestLogs = (state: RequestLogsState) => {
+			requestLogs = state;
+			undecided?.forEach(send);
+			undecided = undefined;
+		};
 		const emit = (
 			kind: DiagnosticEvent["kind"],
 			code: DiagnosticEvent["code"],
@@ -3353,7 +3374,7 @@ const handler = {
 			dependency?: DiagnosticEvent["service"],
 		) => {
 			const eventId = crypto.randomUUID();
-			const task = sendDiagnostic(env, {
+			const diagnostic: DiagnosticEvent = {
 				version: 1,
 				eventId,
 				dependency,
@@ -3370,16 +3391,23 @@ const handler = {
 				timestamp: new Date().toISOString(),
 				durationMs: performance.now() - attemptStarted,
 				streamState: "unknown",
-			});
-			ctx.waitUntil?.(task);
+			};
+			if (undecided) {
+				undecided.push(diagnostic);
+			} else {
+				send(diagnostic);
+			}
 			return eventId;
 		};
-		let requestLogs: RequestLogsState = "full";
+		let hostRequestLogs: "off" | undefined;
 		let resolveFailure: string | undefined;
 		const resolverService: Fetcher = {
 			fetch: async (input, init) => {
 				try {
 					const response = await env.internal.fetch(input, init);
+					hostRequestLogs = response.headers.has(REQUEST_LOGS_HEADER)
+						? "off"
+						: undefined;
 					if (response.status >= 500) {
 						resolveFailure = emit(
 							"dependency_failure",
@@ -3426,7 +3454,11 @@ const handler = {
 					: urlHost;
 
 			if (isFilesOriginHost(env, host)) {
-				return await handleFilesOriginRequest(event, env);
+				const file = await handleFilesOriginRequest(event, env);
+				decideRequestLogs(
+					file.headers.has(REQUEST_LOGS_HEADER) ? "off" : "full",
+				);
+				return file;
 			}
 
 			if (host.startsWith("localhost")) {
@@ -3531,24 +3563,27 @@ const handler = {
 							value: {
 								deployment: resolved,
 								failed: isNegative && resolveFailure !== undefined,
+								requestLogs: isNegative ? hostRequestLogs : undefined,
 							},
 							expiration: Date.now() + ttl,
 						};
 					},
 				);
 				deployment = cached.deployment;
-				requestLogs = deployment
-					? resolvedRequestLogs(deployment)
-					: cached.failed
-						? "unknown"
-						: "full";
+				decideRequestLogs(
+					deployment
+						? resolvedRequestLogs(deployment)
+						: cached.failed
+							? "unknown"
+							: (cached.requestLogs ?? "full"),
+				);
 				// Only ordinary host resolutions seed the bounded stale-if-error fallback
 				// map. Exact browser pins and trusted delivery scopes must fail closed.
 				if (canUseHostFallback) {
 					setDeploymentFallback(host, deployment, staleIfErrorMs);
 				}
 			} catch (error) {
-				requestLogs = "unknown";
+				decideRequestLogs("unknown");
 				const fallback = canUseHostFallback
 					? getDeploymentFallback(host)
 					: { hit: false as const, deployment: null };
@@ -3604,6 +3639,13 @@ const handler = {
 				});
 			}
 
+			const internal: Fetcher = {
+				fetch: async (input, init) =>
+					await env.internal.fetch(input, {
+						...init,
+						headers: serviceCallerHeaders(init?.headers, requestLogs),
+					}),
+			};
 			const signedFile = await handleAppSignedFileRequest(
 				event,
 				env,
@@ -3623,7 +3665,7 @@ const handler = {
 				let access: DeploymentAccessResult;
 				try {
 					access = await enforceDeploymentAccess(event, {
-						internal: env.internal,
+						internal,
 						memoryCache: env.memoryCache,
 						projectId: deployment.projectId,
 						host,
@@ -3773,7 +3815,7 @@ const handler = {
 					const authPath = url.pathname.replace(/^\/_ploy\/auth/, "/auth");
 					let response: Response;
 					try {
-						response = await env.internal.fetch(
+						response = await internal.fetch(
 							`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 							{
 								method: event.method,

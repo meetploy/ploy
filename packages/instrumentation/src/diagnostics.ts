@@ -2,14 +2,21 @@ import { randomUUID } from "node:crypto";
 
 import { createMiddleware } from "hono/factory";
 
-import { logger, withRequestLogContext } from "@meetploy/logger";
+import {
+	decideRequestLogs,
+	logger,
+	requestLogMode,
+	withRequestLogContext,
+} from "@meetploy/logger";
 import {
 	diagnosticCodes,
 	isRequestId,
 	parseDiagnosticEvent,
 	REQUEST_ID_HEADER,
+	REQUEST_LOGS_HEADER,
 } from "@meetploy/shared";
 
+import type { RequestLogMode } from "@meetploy/logger";
 import type { DiagnosticService, DiagnosticEvent } from "@meetploy/shared";
 import type { Context } from "hono";
 
@@ -56,17 +63,57 @@ export function setDiagnosticOrganization(
 	diagnosticScopes.set(context, organizationId);
 }
 
-export function createDiagnosticMiddleware(service: DiagnosticService) {
+export interface DiagnosticMiddlewareOptions {
+	/**
+	 * Path prefixes of the routes that look up the project of a request. Their
+	 * lines wait until the route says whether the request may be named.
+	 */
+	undecidedPaths?: readonly string[];
+}
+
+/** How a service may log a request, going by its path and its header. */
+export function initialRequestLogs(
+	path: string,
+	header: string | string[] | undefined,
+	undecidedPaths: readonly string[] = [],
+): RequestLogMode {
+	if (header !== undefined) {
+		return "off";
+	}
+	return undecidedPaths.some((prefix) => path.startsWith(prefix))
+		? "undecided"
+		: "full";
+}
+
+export function createDiagnosticMiddleware(
+	service: DiagnosticService,
+	options: DiagnosticMiddlewareOptions = {},
+) {
 	return createMiddleware(async (c, next) => {
 		const started = performance.now();
 		const candidateId = c.req.header(REQUEST_ID_HEADER);
-		await withRequestLogContext(
+		const requestLogs = await withRequestLogContext(
 			{
 				requestId: isRequestId(candidateId) ? candidateId : undefined,
 				attemptId: c.req.header("X-Ploy-Attempt-Id"),
+				requestLogs: initialRequestLogs(
+					c.req.path,
+					c.req.header(REQUEST_LOGS_HEADER),
+					options.undecidedPaths,
+				),
 			},
-			next,
+			async () => {
+				await next();
+				if (requestLogMode() === "undecided") {
+					// Below 500 the lookup worked and found no project to protect.
+					decideRequestLogs(c.res.status < 500 ? "full" : "off");
+				}
+				return requestLogMode();
+			},
 		);
+		if (requestLogs !== "full") {
+			return;
+		}
 		if (process.env.PLOY_DIAGNOSTICS_ENABLED !== "true") {
 			return;
 		}

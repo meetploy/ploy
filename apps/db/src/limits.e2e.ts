@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { REQUEST_LOGS_HEADER } from "@meetploy/shared";
+
 import { freePorts } from "./testing/free-ports.js";
 
 /**
@@ -210,6 +212,32 @@ describe("db service statement limits", () => {
 			attribution: "confirmed",
 			error_code: "input_rejected",
 		});
+	});
+
+	test("names nothing of a request that must not be recorded", async () => {
+		const before = serviceOutput.length;
+		const failing = async (headers: Record<string, string>) => {
+			const response = await fetch(TIGHT_URL, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", ...headers },
+				body: JSON.stringify({
+					databaseId: DATABASE_ID,
+					method: "prepare",
+					query: "SELECT secret_column FROM secret_table",
+				}),
+			});
+			expect(response.status).toBe(500);
+			expect(await response.text()).toContain("secret_table");
+		};
+		const written = () => serviceOutput.slice(before).join("");
+
+		await failing({ [REQUEST_LOGS_HEADER]: "off" });
+		await expect.poll(written).toContain("DB request failed");
+		expect(written()).not.toContain("secret_");
+		expect(written()).not.toContain(DATABASE_ID);
+
+		await failing({});
+		await expect.poll(written).toContain("secret_table");
 	});
 
 	describe("with tight limits (200 bytes, 5 params, 3 statements)", () => {

@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { withRequestLogContext } from "@meetploy/logger";
+import { REQUEST_LOGS_HEADER } from "@meetploy/shared";
+
 import { stateRoutes } from "./state.js";
 
-vi.mock("@meetploy/logger", () => ({
+import type * as loggerModule from "@meetploy/logger";
+
+vi.mock("@meetploy/logger", async (importOriginal) => ({
+	...(await importOriginal<typeof loggerModule>()),
 	logger: {
 		debug: vi.fn(),
 		error: vi.fn(),
@@ -25,6 +31,7 @@ type DbResponder = (call: DbCall) => {
 };
 
 let calls: DbCall[] = [];
+let sentHeaders: Headers[] = [];
 let responder: DbResponder;
 
 function installFetchMock(): void {
@@ -33,6 +40,7 @@ function installFetchMock(): void {
 		vi.fn(async (_url: string, init: RequestInit) => {
 			const call = JSON.parse(init.body as string) as DbCall;
 			calls.push(call);
+			sentHeaders.push(new Headers(init.headers));
 			const { status = 200, body = {} } = responder(call);
 			if (status >= 400) {
 				return new Response(
@@ -76,7 +84,24 @@ const BASE = {
 
 beforeEach(() => {
 	calls = [];
+	sentHeaders = [];
 	installFetchMock();
+});
+
+it("tells the DB service which requests it must not record", async () => {
+	responder = () => okPrepare([]);
+	const get = async () => await post("/get", { ...BASE, key: "k" });
+	await get();
+	expect(
+		sentHeaders.map((headers) => headers.get(REQUEST_LOGS_HEADER)),
+	).toEqual(sentHeaders.map(() => null));
+
+	sentHeaders = [];
+	await withRequestLogContext({ requestLogs: "off" }, get);
+	expect(sentHeaders.length).toBeGreaterThan(0);
+	expect(
+		sentHeaders.map((headers) => headers.get(REQUEST_LOGS_HEADER)),
+	).toEqual(sentHeaders.map(() => "off"));
 });
 
 describe("state set", () => {

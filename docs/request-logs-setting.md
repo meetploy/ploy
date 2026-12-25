@@ -51,6 +51,8 @@ If the setting cannot be read, it counts as `off`. The handler then answers the 
 
 This also applies to projects with `full`: if the setting cannot be read for longer than 35 seconds, for example because Postgres is down, their requests are counted and billed but not logged until it can be read again.
 
+A host that serves nothing can belong to such a project as well: a branch without a deployment, an expired pin, a deleted project, or a file on the files origin. The lookup says so in its 404, or with the storage; a storage counts as `off` if one of the projects that use it is.
+
 Every response of such a project carries `X-Ploy-Request-Logs: off`, so that a proxy in front of the handler can leave the request out of its own logs and metrics.
 
 ### Calls between projects
@@ -74,9 +76,22 @@ A line an app logs is stored as before, because the app decides what is in it. W
 - Error issues have no path and no trace id. First and last seen are the full hour.
 - **Error alerts wait for the full hour.** The lines of an hour are scanned once it is over, and again until 15 minutes later for lines that were stored late. An alert is therefore sent up to about 65 minutes after the error. Rules that ignore a path never match. Alerts about failed deploys are not affected.
 
+### Our own services
+
+Every call the handler makes for such a request to the internal API, the broker, the DB service or the sandbox service carries `X-Ploy-Request-Logs: off`, and no request, trace or attempt id. A service that calls the DB service passes the header on. With it, and also while the setting cannot be read:
+
+- **Diagnostics.** Neither the handler nor a service sends an event. Events of the handler wait until the setting is known.
+- **Traces.** No span is recorded for the request or anything it leads to. Lookups of the resolver are never traced, for any project, because a span starts before the project is known.
+- **Lines of a service** keep their message, the type, code and stack of an error, and `method`, `route`, `status`, `durationMs` and `errorCode`. The message of an error is dropped, because it can quote a query or a host, except for a few that only name an outage. Lines below `warn` are not written. Lines of a lookup wait until the project is known.
+
+A new service must use `createDiagnosticMiddleware` before anything that logs, `requestLogs` in `initializeInstrumentation`, and `logger` from `@meetploy/logger` instead of `console`. Never do this in a service that can be called from outside, such as the API: a caller could then hide from its logs and traces with the header.
+
+If the resolver itself fails, no diagnostic event is sent for the affected requests, whatever the setting of their project is. Its `Unhandled error` line and the platform metrics remain.
+
 ## Not covered yet
 
-- Diagnostic events, lines the handler prints, and the request log and traces of the internal API.
+- Lines the handler prints.
+- Failures are not counted per category yet.
 - Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
 - Queue messages, workflow, cron and timer runs, and incoming email.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.

@@ -60,6 +60,9 @@ export default {
 				requestLogs: "off",
 			} });
 		}
+		if (url.searchParams.has("cache")) {
+			return reply({ cached: await env.CACHE.get("key") });
+		}
 		if (url.searchParams.has("throw")) throw new Error("the app failed");
 		if (url.searchParams.has("public")) {
 			// The worst an app can do: pass on everything it received.
@@ -94,6 +97,10 @@ function resolved(project: Project): ResolvedDeployment {
 		organizationId,
 		requestLogs: value,
 		requestLogsOutdated: outdated,
+		cacheBindings: [
+			{ bindingName: "CACHE", cacheId: "cache-1", cacheName: "cache" },
+		],
+		authBinding: { bindingName: "AUTH", databaseId: "database-1" },
 		serviceBindings: [
 			{
 				bindingName: "TARGET",
@@ -119,6 +126,9 @@ let handlerPort: number;
 const servers: Server[] = [];
 /** What the internal API was sent, except for lookups of a host. */
 let received: Received[] = [];
+/** What the services behind the bindings were sent. */
+let services: { path: string; headers: IncomingHttpHeaders }[] = [];
+let diagnostics: { kind: string; projectId?: string }[] = [];
 /** What arrived at the public edge from the handler's own address. */
 let outbound: IncomingHttpHeaders[] = [];
 let resolverDown = false;
@@ -154,6 +164,9 @@ const internalApi = createServer((call, response) => {
 			response.end(JSON.stringify(body));
 		};
 		if (url.pathname === "/deployment-resolver/resolve") {
+			if (url.searchParams.get("url") === "removed.example.test") {
+				response.setHeader("X-Ploy-Request-Logs", "off");
+			}
 			const project = projectOfHost(url.searchParams.get("url"));
 			send(
 				resolverDown ? 503 : project ? 200 : 404,
@@ -164,6 +177,11 @@ const internalApi = createServer((call, response) => {
 		if (url.pathname.startsWith("/deployment-resolver/runtime/")) {
 			const project = projectOfHost(url.searchParams.get("host"));
 			send(project ? 200 : 404, project ? resolved(project) : {});
+			return;
+		}
+		if (url.pathname.startsWith("/runtime/")) {
+			services.push({ path: url.pathname, headers: call.headers });
+			send(503, {});
 			return;
 		}
 		if (call.method !== "POST" || !raw) {
@@ -192,6 +210,19 @@ const internalApi = createServer((call, response) => {
 		}
 		send(200, { success: true });
 	})();
+});
+
+const broker = createServer((call, response) => {
+	services.push({ path: call.url ?? "", headers: call.headers });
+	response.writeHead(200, { "Content-Type": "application/json" });
+	response.end(JSON.stringify({ success: true, value: "value" }));
+});
+
+const collector = createServer((call, response) => {
+	void read(call).then((raw) => {
+		diagnostics.push(JSON.parse(raw) as (typeof diagnostics)[number]);
+		response.end();
+	});
 });
 
 const storage = createServer((call, response) => {
@@ -225,7 +256,7 @@ interface Answer {
 }
 
 async function visit(
-	project: Project | "nobody",
+	project: Project | "nobody" | "removed",
 	path = `${CALLER.path}?${CALLER.query}`,
 ): Promise<Answer> {
 	const call = request({
@@ -272,6 +303,8 @@ beforeAll(async () => {
 	const internalPort = await listen(internalApi);
 	const storagePort = await listen(storage);
 	const edgePort = await listen(edge);
+	const brokerPort = await listen(broker);
+	const collectorPort = await listen(collector);
 	const probe = createServer();
 	handlerPort = await listen(probe);
 	await new Promise((done) => probe.close(done));
@@ -311,9 +344,9 @@ beforeAll(async () => {
 		internet: `127.0.0.1:${edgePort}`,
 		db: unused,
 		primary: unused,
-		broker: unused,
+		broker: `127.0.0.1:${brokerPort}`,
 		sandbox: unused,
-		diagnostics: unused,
+		diagnostics: `127.0.0.1:${collectorPort}`,
 	};
 	runtime = spawn(
 		// CI sets the build that the handler image ships.
@@ -344,6 +377,7 @@ beforeAll(async () => {
 				S3_ACCESS_KEY_ID: "fixture",
 				S3_SECRET_ACCESS_KEY: "fixture",
 				PLOY_CLIENT_IP_HEADER: "X-Ploy-Client-IP",
+				PLOY_DIAGNOSTICS_ENABLED: "true",
 				DEPLOYMENT_CACHE_TTL_MS: "1000",
 				DEPLOYMENT_CACHE_NEGATIVE_TTL_MS: "0",
 			},
@@ -393,6 +427,8 @@ beforeEach(async () => {
 	await nextSetting();
 	received = [];
 	outbound = [];
+	services = [];
+	diagnostics = [];
 });
 
 /** Fails if anything sent about "off" requests leads back to one of them. */
@@ -558,6 +594,96 @@ describe("a project with request logs off", () => {
 		expect(at("/requests/ingest")).toHaveLength(1);
 		expect(at("/requests/ingest")[0].body.deploymentId).toBe(
 			deploymentId("full"),
+		);
+	});
+});
+
+describe("our own services", () => {
+	const CORRELATION = [
+		"x-request-id",
+		"x-trace-id",
+		"traceparent",
+		"x-ploy-attempt-id",
+	];
+	const paths = ["/?cache", "/_ploy/auth/session"];
+
+	it("learn from a request with off that they must not record it", async () => {
+		for (const path of paths) {
+			await visit("off", path);
+		}
+		await recorded(paths.length);
+		expect(services).toHaveLength(paths.length);
+		for (const { path, headers } of services) {
+			expect(headers["x-ploy-request-logs"], path).toBe("off");
+			for (const name of CORRELATION) {
+				expect(headers, path).not.toHaveProperty(name);
+			}
+		}
+	});
+
+	it("learn it too while the setting cannot be read", async () => {
+		settings.off = { value: "full", outdated: true };
+		await nextSetting();
+		await visit("off", paths[0]);
+		await recorded(1);
+		expect(services[0].headers["x-ploy-request-logs"]).toBe("off");
+		expect(services[0].headers).not.toHaveProperty("x-request-id");
+		expect(services[0].headers).not.toHaveProperty("x-ploy-attempt-id");
+	});
+
+	it("still get the ids of a request with full", async () => {
+		for (const path of paths) {
+			await visit("caller", path);
+		}
+		await recorded(paths.length);
+		expect(services).toHaveLength(paths.length);
+		for (const { path, headers } of services) {
+			expect(headers, path).not.toHaveProperty("x-ploy-request-logs");
+			expect(headers["x-request-id"], path).toSatisfy(isRequestId);
+			expect(headers, path).toHaveProperty("x-ploy-attempt-id");
+		}
+	});
+});
+
+describe("diagnostic events", () => {
+	const paths = ["/", "/?throw", "/_ploy/auth/session"];
+
+	it("are sent for full and never for off", async () => {
+		for (const path of paths) {
+			await visit("off", path);
+		}
+		await recorded(paths.length);
+		expect(diagnostics).toEqual([]);
+
+		for (const path of paths) {
+			await visit("caller", path);
+		}
+		await recorded(2 * paths.length);
+		expect(new Set(diagnostics.map((event) => event.kind))).toEqual(
+			new Set([
+				"scope",
+				"application_exception",
+				"dependency_failure",
+				"platform_failure",
+			]),
+		);
+	});
+
+	it("are not sent while the setting cannot be read", async () => {
+		resolverDown = true;
+		await visit("caller", "/?never-read-before");
+		await new Promise((done) => setTimeout(done, 500));
+		expect(diagnostics).toEqual([]);
+	});
+});
+
+describe("a host of a project with off that serves nothing", () => {
+	it("is kept out of the records at the edge", async () => {
+		const answer = await visit("removed");
+		expect(answer.status).toBe(404);
+		expect(answer.headers["x-ploy-request-logs"]).toBe("off");
+		expect((await visit("nobody")).headers).not.toHaveProperty(
+			"x-ploy-request-logs",
 		);
 	});
 });

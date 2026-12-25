@@ -1,7 +1,11 @@
 import { Hono } from "hono";
 
-import { logger } from "@meetploy/logger";
-import { DB_BUDGETS_MS, dbRequestBudget } from "@meetploy/shared";
+import { logger, requestLogMode } from "@meetploy/logger";
+import {
+	DB_BUDGETS_MS,
+	dbRequestBudget,
+	REQUEST_LOGS_HEADER,
+} from "@meetploy/shared";
 
 interface StateGetRequest {
 	stateId: string;
@@ -136,7 +140,13 @@ async function fetchStateDb(
 	try {
 		response = await fetch(`${DB_URL}/`, {
 			method: "POST",
-			headers: { "Content-Type": "application/json", ...budget.headers },
+			headers: {
+				"Content-Type": "application/json",
+				...budget.headers,
+				...(requestLogMode() === "full"
+					? {}
+					: { [REQUEST_LOGS_HEADER]: "off" }),
+			},
 			body: JSON.stringify(body),
 			signal: budget.signal,
 		});

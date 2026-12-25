@@ -244,14 +244,14 @@ async function postInternal(
 	env: Env,
 	path: string,
 	body: object,
-	requestId?: string,
+	headers: Record<string, string> = {},
 ): Promise<Response> {
 	const response = await env.internal.fetch(`http://internal${path}`, {
 		method: "POST",
 		signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
 		headers: {
 			"Content-Type": "application/json",
-			...(requestId === undefined ? {} : { "X-Request-Id": requestId }),
+			...headers,
 		},
 		body: JSON.stringify(body),
 	});
@@ -472,7 +472,11 @@ async function processEvents(
 			(attemptHeader !== undefined &&
 				scopeMarker === undefined &&
 				invokedAttemptId === undefined);
-		if (isUserWorkerEvent && event.exceptions?.length) {
+		if (
+			isUserWorkerEvent &&
+			event.exceptions?.length &&
+			getHeader(requestHeaders, REQUEST_LOGS_HEADER) === undefined
+		) {
 			await sendDiagnostic(env, {
 				version: 1,
 				eventId: crypto.randomUUID(),
@@ -637,23 +641,28 @@ async function processEvents(
 								traceId,
 								event: eventWithExceptions,
 							},
-							requestId,
+							{ [REQUEST_ID_HEADER]: requestId },
 						)
-					: postInternal(env, "/logs/ingest", {
-							...source,
-							url: new URL("/", requestUrl).href,
-							event: {
-								logs: logsWithIds.map((log) =>
-									anonymousLog(
-										isUserWorkerEvent
-											? log
-											: // What failed, without the details: an error can name
-												// the requested file.
-												{ ...log, message: log.message.slice(0, 1) },
+					: postInternal(
+							env,
+							"/logs/ingest",
+							{
+								...source,
+								url: new URL("/", requestUrl).href,
+								event: {
+									logs: logsWithIds.map((log) =>
+										anonymousLog(
+											isUserWorkerEvent
+												? log
+												: // What failed, without the details: an error can name
+													// the requested file.
+													{ ...log, message: log.message.slice(0, 1) },
+										),
 									),
-								),
+								},
 							},
-						}));
+							{ [REQUEST_LOGS_HEADER]: "off" },
+						));
 			} catch (error) {
 				const formattedError = formatError(error);
 				// eslint-disable-next-line no-console
@@ -693,11 +702,16 @@ async function processEvents(
 					responseSize: event.event.response?.bodySize,
 				};
 				if (!keepsRequestLogs) {
-					await postInternal(env, "/requests/count", {
-						...measured,
-						hour: fullHour(event.eventTimestamp ?? Date.now()).toISOString(),
-						kind: invocation,
-					});
+					await postInternal(
+						env,
+						"/requests/count",
+						{
+							...measured,
+							hour: fullHour(event.eventTimestamp ?? Date.now()).toISOString(),
+							kind: invocation,
+						},
+						{ [REQUEST_LOGS_HEADER]: "off" },
+					);
 					continue;
 				}
 
@@ -744,7 +758,7 @@ async function processEvents(
 						userAgent,
 						handlerPod: env.HANDLER_POD || undefined,
 					},
-					requestId,
+					{ [REQUEST_ID_HEADER]: requestId },
 				);
 			} catch (error) {
 				const formattedError = formatError(error);

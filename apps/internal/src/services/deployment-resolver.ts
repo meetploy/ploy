@@ -12,7 +12,7 @@ import {
 	RequestLogs,
 	tables,
 } from "@meetploy/db";
-import { logger } from "@meetploy/logger";
+import { decideRequestLogs, logger } from "@meetploy/logger";
 import {
 	constructPloyUrls,
 	domainAndParents,
@@ -213,7 +213,7 @@ interface BuildingTarget extends RequestLogsSource {
  * request, and a host that stopped resolving kept serving the last good target
  * for the stale-if-error window.
  */
-interface InactiveTarget {
+interface InactiveTarget extends RequestLogsSource {
 	inactive: true;
 	message?: string;
 }
@@ -334,6 +334,35 @@ function requestLogsResult(
 		requestLogs: source.requestLogs ?? RequestLogs.FULL,
 		...(isOutdated(source) ? { requestLogsOutdated: true } : {}),
 	};
+}
+
+function requestLogsSource(
+	target: ResolvedTargetOrRedirect,
+): RequestLogsSource {
+	return "project" in target
+		? { ...target.project, loadedAt: target.loadedAt }
+		: target;
+}
+
+/**
+ * Whether the project keeps request logs, which also decides whether our own
+ * lines about the request may name it.
+ */
+function decideKeepsRequestLogs(source: RequestLogsSource): boolean {
+	const { requestLogs, requestLogsOutdated } = requestLogsResult(source);
+	const keeps = requestLogs === RequestLogs.FULL && !requestLogsOutdated;
+	decideRequestLogs(keeps ? "full" : "off");
+	return keeps;
+}
+
+/** Thrown for a host of a known project that has nothing to serve on it. */
+class NothingServedError extends HTTPException {
+	public constructor(
+		message: string,
+		public readonly requestLogs: RequestLogs,
+	) {
+		super(404, { message });
+	}
 }
 
 const deploymentResolverCache = new MemorySWRCache<ResolvedBindings>();
@@ -804,6 +833,7 @@ export async function resolveRuntimeDeployment(
 			message: "Runtime deployment not found",
 		});
 	}
+	decideKeepsRequestLogs(project);
 	const resolvedSource = sourceHost
 		? await getCachedDeploymentTarget(sourceHost.toLowerCase())
 		: undefined;
@@ -932,9 +962,10 @@ async function resolveViaOrganizationDomain(
 		deploymentId ??= project.latestDeploymentId;
 
 		if (!deploymentId) {
-			throw new HTTPException(404, {
-				message: "No deployment found for this domain",
-			});
+			throw new NothingServedError(
+				"No deployment found for this domain",
+				project.requestLogs,
+			);
 		}
 
 		return {
@@ -1136,9 +1167,10 @@ async function resolveDeploymentTargetUncached(
 
 		const deploymentId = await resolveDefaultBranchDeploymentId(project);
 		if (!deploymentId) {
-			throw new HTTPException(404, {
-				message: "No deployment found for this custom domain",
-			});
+			throw new NothingServedError(
+				"No deployment found for this custom domain",
+				project.requestLogs,
+			);
 		}
 
 		return {
@@ -1197,9 +1229,7 @@ async function resolveDeploymentTargetUncached(
 			if (latest && isBuildingStatus(latest.status)) {
 				return buildBuildingTarget(latest, project);
 			}
-			throw new HTTPException(404, {
-				message: "Deployment not found",
-			});
+			throw new NothingServedError("Deployment not found", project.requestLogs);
 		}
 
 		const branchCustomDomain = await getDefaultBranchCustomDomain(project);
@@ -1244,9 +1274,7 @@ async function resolveDeploymentTargetUncached(
 			return buildBuildingTarget(deployment, project);
 		}
 		if (deployment.status !== DeploymentStatus.SUCCESS) {
-			throw new HTTPException(404, {
-				message: "Deployment not found",
-			});
+			throw new NothingServedError("Deployment not found", project.requestLogs);
 		}
 
 		const shaCustomDomain = await getDefaultBranchCustomDomain(project);
@@ -1275,9 +1303,10 @@ async function resolveDeploymentTargetUncached(
 
 		const deploymentId = await resolveDefaultBranchDeploymentId(project);
 		if (!deploymentId) {
-			throw new HTTPException(404, {
-				message: "No deployment found for this project",
-			});
+			throw new NothingServedError(
+				"No deployment found for this project",
+				project.requestLogs,
+			);
 		}
 
 		const prodCustomDomain = await getDefaultBranchCustomDomain(project);
@@ -1309,7 +1338,13 @@ async function resolveActiveDeploymentTarget(
 		target = await resolveDeploymentTargetUncached(url);
 	} catch (error) {
 		if (error instanceof HTTPException && error.status === 404) {
-			return { inactive: true, message: error.message };
+			return {
+				inactive: true,
+				message: error.message,
+				...(error instanceof NothingServedError
+					? { requestLogs: error.requestLogs, loadedAt }
+					: {}),
+			};
 		}
 		throw error;
 	}
@@ -1324,10 +1359,14 @@ async function resolveActiveDeploymentTarget(
 		columns: { id: true },
 	});
 
-	return activeProject ? { ...target, loadedAt } : { inactive: true };
+	const { requestLogs } = requestLogsSource(target);
+	return activeProject
+		? { ...target, loadedAt }
+		: { inactive: true, requestLogs, loadedAt };
 }
 
 function throwInactiveTarget(target: InactiveTarget): never {
+	decideKeepsRequestLogs(target);
 	throw new HTTPException(404, {
 		message: target.message ?? "Project not found",
 	});
@@ -1468,11 +1507,10 @@ function requestLogsScope(
 	organizationId: string,
 	source: RequestLogsSource,
 ): RequestLogsScope {
-	const { requestLogs, requestLogsOutdated } = requestLogsResult(source);
 	return {
 		deploymentId,
 		organizationId,
-		keepsRequestLogs: requestLogs === RequestLogs.FULL && !requestLogsOutdated,
+		keepsRequestLogs: decideKeepsRequestLogs(source),
 	};
 }
 
@@ -1489,15 +1527,21 @@ export async function resolveHostRequestLogs(
 	host: string,
 ): Promise<(RequestLogsScope & { projectId: string }) | undefined> {
 	const target = await getCachedDeploymentTarget(host.toLowerCase());
-	if (isInactiveTarget(target) || isRedirectTarget(target)) {
+	if (isInactiveTarget(target)) {
+		decideKeepsRequestLogs(target);
+		return undefined;
+	}
+	const source = requestLogsSource(target);
+	if (isRedirectTarget(target)) {
+		decideKeepsRequestLogs(source);
 		return undefined;
 	}
 	const project = isBuildingTarget(target)
-		? { ...target, id: target.projectId }
-		: { ...target.project, loadedAt: target.loadedAt };
+		? { id: target.projectId, organizationId: target.organizationId }
+		: target.project;
 	return {
 		projectId: project.id,
-		...requestLogsScope(target.deploymentId, project.organizationId, project),
+		...requestLogsScope(target.deploymentId, project.organizationId, source),
 	};
 }
 
@@ -1557,6 +1601,7 @@ export async function resolveDeployment(
 		if (isInactiveTarget(resolved)) {
 			throwInactiveTarget(resolved);
 		}
+		decideKeepsRequestLogs(requestLogsSource(resolved));
 		if (isRedirectTarget(resolved)) {
 			return buildRedirectResult(resolved);
 		}
@@ -1580,6 +1625,7 @@ export async function resolveDeployment(
 	if (isInactiveTarget(resolved)) {
 		throwInactiveTarget(resolved);
 	}
+	decideKeepsRequestLogs(requestLogsSource(resolved));
 	// A redirect resolves no deployment, so neither the skew pin nor the
 	// binding cache applies.
 	if (isRedirectTarget(resolved)) {
@@ -1628,7 +1674,7 @@ function withProjectSettings(
 ): ResolvedResult {
 	const result = {
 		...bindings,
-		...requestLogsResult({ ...target.project, loadedAt: target.loadedAt }),
+		...requestLogsResult(requestLogsSource(target)),
 	};
 	if (
 		!requiresDeploymentAccess(

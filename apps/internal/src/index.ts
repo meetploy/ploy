@@ -29,6 +29,7 @@ import { emailRoutes } from "./routes/email/index.js";
 import { logsRoutes } from "./routes/logs/ingest.js";
 import { requestsRoutes } from "./routes/requests/ingest.js";
 import { webAnalyticsRoutes } from "./routes/web-analytics/events.js";
+import { undecidedPaths } from "./undecided-paths.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -53,7 +54,7 @@ const honoRequestLogger = createHonoRequestLogger({
 	service: "internal",
 });
 
-app.use("*", createDiagnosticMiddleware("internal"));
+app.use("*", createDiagnosticMiddleware("internal", { undecidedPaths }));
 const tracingMiddleware = createTracingMiddleware({
 	serviceName: "ploy-internal",
 	ignoredPaths: ["/livez", "/readyz"],

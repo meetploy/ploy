@@ -1,25 +1,22 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-
 import { isSpanContextValid, trace, TraceFlags } from "@opentelemetry/api";
 import pino, { type Logger } from "pino";
 
+import {
+	anonymousFields,
+	getRequestLogContext,
+	requestLogMode,
+	waitForRequestLogs,
+} from "./request-context.js";
+
 export * from "./throttle.js";
-const requestLogContext = new AsyncLocalStorage<{
-	requestId?: string;
-	attemptId?: string;
-}>();
-export function getRequestLogContext(): {
-	requestId?: string;
-	attemptId?: string;
-} {
-	return { ...requestLogContext.getStore() };
-}
-export function withRequestLogContext<T>(
-	context: { requestId?: string; attemptId?: string },
-	callback: () => T,
-): T {
-	return requestLogContext.run(context, callback);
-}
+export {
+	decideRequestLogs,
+	getRequestLogContext,
+	requestLogMode,
+	withRequestLogContext,
+	type RequestLogContext,
+	type RequestLogMode,
+} from "./request-context.js";
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal";
 
@@ -47,6 +44,8 @@ const PinoLevelToSeverityLookup: Record<string, string> = {
 
 class LLMGatewayLogger {
 	private logger: Logger;
+	/** Without the bindings of a child logger, which can name a project. */
+	private unbound: Logger;
 
 	public constructor(options: LoggerOptions = {}) {
 		const {
@@ -84,6 +83,7 @@ class LLMGatewayLogger {
 				},
 			}),
 		});
+		this.unbound = this.logger;
 	}
 
 	private getDefaultLevel(): LogLevel {
@@ -116,12 +116,12 @@ class LLMGatewayLogger {
 	private getTraceContext(): object {
 		const span = trace.getActiveSpan();
 		if (!span) {
-			return requestLogContext.getStore() ?? {};
+			return getRequestLogContext();
 		}
 
 		const spanContext = span.spanContext();
 		if (!isSpanContextValid(spanContext)) {
-			return requestLogContext.getStore() ?? {};
+			return getRequestLogContext();
 		}
 
 		const projectId = process.env.GOOGLE_CLOUD_PROJECT;
@@ -131,7 +131,7 @@ class LLMGatewayLogger {
 		// Only include Google Cloud Logging fields in production
 		if (isProduction) {
 			return {
-				...requestLogContext.getStore(),
+				...getRequestLogContext(),
 				// Google Cloud Logging trace correlation
 				"logging.googleapis.com/trace": projectId
 					? `projects/${projectId}/traces/${traceId}`
@@ -147,7 +147,7 @@ class LLMGatewayLogger {
 			};
 		}
 
-		return requestLogContext.getStore() ?? {};
+		return getRequestLogContext();
 	}
 
 	private serializeErrors(obj: object): object {
@@ -167,62 +167,69 @@ class LLMGatewayLogger {
 		return serialized;
 	}
 
+	/**
+	 * A line about a request that must not be named keeps its message and what
+	 * failed. Below `warn` such a line would only say that there was a request.
+	 */
+	private write(
+		level: LogLevel,
+		message: string,
+		extra: Error | object | undefined,
+		requestLogs = requestLogMode(),
+	): void {
+		if (requestLogs === "undecided") {
+			waitForRequestLogs((decided) => {
+				this.write(level, message, extra, decided);
+			});
+			return;
+		}
+		if (requestLogs === "off") {
+			if (level === "warn" || level === "error" || level === "fatal") {
+				this.unbound[level](anonymousFields(extra), message);
+			}
+			return;
+		}
+		const fields =
+			extra instanceof Error
+				? { err: extra }
+				: extra
+					? this.serializeErrors(extra)
+					: {};
+		this.logger[level]({ ...this.getTraceContext(), ...fields }, message);
+	}
+
 	// Core logging methods
 	public trace(message: string, extra?: object): void {
-		const traceContext = this.getTraceContext();
-		const serialized = extra ? this.serializeErrors(extra) : {};
-		this.logger.trace({ ...traceContext, ...serialized }, message);
+		this.write("trace", message, extra);
 	}
 
 	public debug(message: string, extra?: object): void {
-		const traceContext = this.getTraceContext();
-		const serialized = extra ? this.serializeErrors(extra) : {};
-		this.logger.debug({ ...traceContext, ...serialized }, message);
+		this.write("debug", message, extra);
 	}
 
 	public info(message: string, extra?: object): void {
-		const traceContext = this.getTraceContext();
-		const serialized = extra ? this.serializeErrors(extra) : {};
-		this.logger.info({ ...traceContext, ...serialized }, message);
+		this.write("info", message, extra);
 	}
 
 	public warn(message: string, extra?: object): void {
-		const traceContext = this.getTraceContext();
-		const serialized = extra ? this.serializeErrors(extra) : {};
-		this.logger.warn({ ...traceContext, ...serialized }, message);
+		this.write("warn", message, extra);
 	}
 
 	public error(message: string, error?: Error | object): void {
-		const traceContext = this.getTraceContext();
-		if (error instanceof Error) {
-			this.logger.error({ ...traceContext, err: error }, message);
-		} else if (error) {
-			const serialized = this.serializeErrors(error);
-			this.logger.error({ ...traceContext, ...serialized }, message);
-		} else {
-			this.logger.error({ ...traceContext }, message);
-		}
+		this.write("error", message, error);
 	}
 
 	public fatal(message: string, error?: Error | object): void {
-		const traceContext = this.getTraceContext();
-		if (error instanceof Error) {
-			this.logger.fatal({ ...traceContext, err: error }, message);
-		} else if (error) {
-			const serialized = this.serializeErrors(error);
-			this.logger.fatal({ ...traceContext, ...serialized }, message);
-		} else {
-			this.logger.fatal({ ...traceContext }, message);
-		}
+		this.write("fatal", message, error);
 	}
 
 	// Create child logger with additional context
 	public child(bindings: object): LLMGatewayLogger {
-		const childPino = this.logger.child(bindings);
 		const childLogger = Object.create(
 			LLMGatewayLogger.prototype,
 		) as LLMGatewayLogger;
-		(childLogger as unknown as { logger: Logger }).logger = childPino;
+		childLogger.logger = this.logger.child(bindings);
+		childLogger.unbound = this.unbound;
 		return childLogger;
 	}
 }
