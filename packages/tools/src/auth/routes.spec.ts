@@ -253,6 +253,10 @@ describe("password auth", () => {
 describe("sign-in attempt reporting", () => {
 	const PASSWORD = "password123";
 
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
 	function observed(
 		settings: Partial<AuthSettings> = {},
 		overrides: Partial<AuthRuntime> = {},
@@ -320,6 +324,8 @@ describe("sign-in attempt reporting", () => {
 	});
 
 	it("answers an attack exactly as without reporting", async () => {
+		// Retry-After counts down, so a slow run must not change it.
+		vi.useFakeTimers({ toFake: ["Date"] });
 		async function replay(onSignInAttempt?: AuthRuntime["onSignInAttempt"]) {
 			const { app, runtime } = setup({}, { onSignInAttempt });
 			await app.request(
