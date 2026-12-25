@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { db, TimerEntryStatus, tables } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
@@ -15,7 +15,7 @@ const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
 /**
  * How long a claimed timer entry stays invisible to other polls. The broker
  * renews its claim while the handler runs, so this is how long an entry whose
- * broker died mid-fire waits. It holds when one renewal fails.
+ * broker died mid-fire waits.
  */
 const TIMER_CLAIM_LEASE_SECONDS = 60;
 const TIMER_CLAIM_RENEWAL_MS = 20 * 1000;
@@ -54,21 +54,24 @@ export async function processTimerEntry(
 		// Set again since the claim, so it fires at its new time.
 		return;
 	}
-	let currentClaim = claimedAt;
+	// More than one while it is unknown whether a renewal was saved.
+	let claims = [claimedAt];
 	// Another broker, or a handler that sets its timer again, changes the claim.
 	const isStillOurs = () =>
 		and(
 			eq(tables.timerEntry.id, entry.id),
 			eq(tables.timerEntry.timerId, entry.timerId),
-			eq(tables.timerEntry.claimedAt, currentClaim),
+			inArray(tables.timerEntry.claimedAt, claims),
 		);
 	const renewClaim = async () => {
-		const [renewed] = await db
+		const renewedAt = new Date();
+		const update = db
 			.update(tables.timerEntry)
-			.set({ claimedAt: sql`date_trunc('milliseconds', now())` })
-			.where(isStillOurs())
-			.returning({ claimedAt: tables.timerEntry.claimedAt });
-		currentClaim = renewed?.claimedAt ?? currentClaim;
+			.set({ claimedAt: renewedAt })
+			.where(isStillOurs());
+		claims.push(renewedAt);
+		await update;
+		claims = [renewedAt];
 	};
 
 	try {

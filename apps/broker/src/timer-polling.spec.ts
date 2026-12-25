@@ -429,6 +429,28 @@ describe("timer entry claim", () => {
 			},
 		);
 
+		test("still knows its claim when the reply to a renewal is lost", async () => {
+			const { answer, firing, passRenewal } = await fire(59);
+			const update = db.update.bind(db);
+			vi.spyOn(db, "update").mockImplementationOnce(((
+				table: typeof tables.timerEntry,
+			) => ({
+				set: (values: object) => ({
+					where: async (condition: SQL) => {
+						await update(table).set(values).where(condition);
+						throw new Error("connection lost");
+					},
+				}),
+			})) as never);
+			await passRenewal();
+			expect(await isTakenOver()).toBe(false);
+
+			answer({ success: true });
+			await firing;
+
+			expect((await read()).status).toBe(TimerEntryStatus.FIRED);
+		});
+
 		test("keeps the new time that its handler has set", async () => {
 			const { answer, firing } = await fire(0);
 			await db

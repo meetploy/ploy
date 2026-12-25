@@ -20,14 +20,15 @@ test("a failed renewal stops neither the work nor later renewals", async () => {
 	const work = deferred<string>();
 	const renew = vi.fn(() => Promise.resolve<unknown>(undefined));
 	renew.mockRejectedValueOnce(new Error("database down"));
-	const result = withRenewedClaim(1_000, renew, () => work.promise);
+	const result = withRenewedClaim(20_000, renew, () => work.promise);
 
-	await vi.advanceTimersByTimeAsync(2_000);
+	// Tried again after two seconds, not after another 20.
+	await vi.advanceTimersByTimeAsync(22_000);
 	expect(renew).toHaveBeenCalledTimes(2);
 
 	work.resolve("done");
 	expect(await result).toBe("done");
-	await vi.advanceTimersByTimeAsync(2_000);
+	await vi.advanceTimersByTimeAsync(40_000);
 	expect(renew).toHaveBeenCalledTimes(2);
 });
 
@@ -46,5 +47,5 @@ test("a slow renewal ends before the next one starts and the work returns", asyn
 
 	slow.resolve(undefined);
 	await result;
-	expect(renew).toHaveBeenCalledTimes(2);
+	expect(renew).toHaveBeenCalledTimes(1);
 });

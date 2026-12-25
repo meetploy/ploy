@@ -16,7 +16,7 @@ export function mockLongWork(renewalMs: number) {
 		/** A renewal is not awaited by the work, so this gives it time to end. */
 		async passRenewal() {
 			await vi.advanceTimersByTimeAsync(renewalMs);
-			await wait(300);
+			await wait(1_000);
 		},
 		/** The end of a broker, as far as its claims are concerned. */
 		stopBroker: () => vi.clearAllTimers(),
