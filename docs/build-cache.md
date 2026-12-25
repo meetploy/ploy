@@ -9,7 +9,7 @@ CI shares finished builds through a private Turborepo cache. These settings of t
 | `TURBO_TOKEN`                      | secret   | Access to the server, for reads and writes       |
 | `TURBO_REMOTE_CACHE_SIGNATURE_KEY` | secret   | Signs the entries, at least 32 random characters |
 
-The server needs the same token and the same signature key. Without the key it does not return the signatures, and no entry can be used.
+The server needs the same token, but not the signature key. The builds in CI sign the entries and check them. The server only stores each signature with its entry and sends it back. It does so if its own `TURBO_REMOTE_CACHE_SIGNATURE_KEY` has any value, so it holds a placeholder there. If it is empty, the server drops the signatures and no entry can be used.
 
 ## Who uses it
 
@@ -21,9 +21,11 @@ The server needs the same token and the same signature key. Without the key it d
 
 Turborepo waits for a dead cache again before every build step. `.github/build-cache.mts` therefore stands between the two. The first request that fails or takes too long turns the cache off for the rest of the job, and the job builds from source. It never fails a job.
 
-- The page of the run then shows the warning "Build cache not used" with the reason, also for a missing setting and for entries whose signature did not match.
-- Every job lists how many entries it loaded, missed and saved.
+A save that the server answers with 412, 429 or 5xx is the exception, because it happens when several jobs save the same entry at once. That entry is not saved, and the job goes on with the cache. Once the failed saves of a job took 5 seconds together, the job saves nothing more and only reads. A server that fails every save therefore costs a job at most 10 seconds.
 
-A warning on a green run is easy to miss. Let a monitor request `/v8/artifacts/0000000000000000?slug=<team>` with the token every few minutes and alert on any answer but 404. That covers the address, the token and the storage.
+- The page of the run then shows the warning "Build cache not used" with the reason, also for a missing setting and for entries whose signature did not match.
+- Every job lists how many entries it loaded, missed, saved and could not save.
+
+A warning on a green run is easy to miss, so the server has a monitor. It requests an entry that does not exist, with the token, and alerts on any answer but 404. That covers the address, the token and reads from the storage. It does not cover saves: if they all fail, the jobs list "0 saved" and a number of entries that were not saved.
 
 To turn the cache off, delete the variable `TURBO_API`.

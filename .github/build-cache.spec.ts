@@ -47,6 +47,18 @@ const setUp = async (listener: RequestListener) => {
 	return { seen, call, summary };
 };
 
+/** Has every entry, but fails to save one. */
+const failingSaves =
+	(status: number, ms = 0): RequestListener =>
+	(req, res) => {
+		if (req.method !== "PUT") {
+			res.writeHead(200, { "x-artifact-tag": "signed" }).end("entry");
+			return;
+		}
+		req.resume();
+		setTimeout(() => res.writeHead(status).end(), ms).unref();
+	};
+
 describe("the guard of the build cache", () => {
 	it("passes entries on with the real token", async () => {
 		const entries = new Map<string, [body: Buffer, tag: string]>();
@@ -73,7 +85,7 @@ describe("the guard of the build cache", () => {
 		const get = await call("a");
 		expect(get.headers.get("x-artifact-tag")).toBe("signed");
 		expect(Buffer.from(await get.arrayBuffer()).equals(body)).toBe(true);
-		const counts = { misses: 1, saved: 1 };
+		const counts = { misses: 1, saved: 1, notSaved: 0 };
 		expect(await summary()).toEqual({ ...counts, hits: 1, rejected: 0 });
 		expect(seen[0]).toBe("GET /v8/artifacts/a?slug=ploy Bearer real");
 		// Turborepo saves an entry again if it did not accept the loaded one.
@@ -124,11 +136,70 @@ describe("the guard of the build cache", () => {
 		expect((await call("a")).status).toBe(404);
 	});
 
-	it("turns off a cache that takes an entry too slowly", async () => {
-		const { call, summary } = await setUp(() => undefined);
+	it.each([412, 429, 503])(
+		"goes on after status %i for a save",
+		async (status) => {
+			const { call, summary } = await setUp(failingSaves(status));
+			const put = await call("a", { method: "PUT", body: "entry" });
+			expect(put.status).toBe(202);
+			const get = await call("b");
+			expect([get.status, await get.text()]).toEqual([200, "entry"]);
+			const counts = { misses: 0, saved: 0, rejected: 0 };
+			expect(await summary()).toEqual({ ...counts, hits: 1, notSaved: 1 });
+			await call("b", { method: "PUT", body: "entry" });
+			expect(await summary()).toMatchObject({ hits: 0, rejected: 1 });
+		},
+	);
+
+	it.each([412, 429, 503])(
+		"turns off after status %i for a read",
+		async (status) => {
+			const { call, summary } = await setUp((_, res) =>
+				res.writeHead(status).end(),
+			);
+			expect((await call("a")).status).toBe(404);
+			expect((await summary()).problem).toContain(`status ${status}`);
+		},
+	);
+
+	it.each<[name: string, listener: RequestListener, problem: string]>([
+		["refuses the token", failingSaves(401), "status 401"],
+		["hangs", failingSaves(503, 60_000), "saving an entry took more than"],
+	])("turns off if a save %s", async (_name, listener, problem) => {
+		const { seen, call, summary } = await setUp(listener);
 		const put = await call("a", { method: "PUT", body: "entry" });
 		expect(put.status).toBe(202);
-		expect((await summary()).problem).toContain("saving an entry");
+		expect((await call("b")).status).toBe(404);
+		expect(seen.length).toBe(1);
+		expect((await summary()).problem).toContain(problem);
+	});
+
+	it("stops saving once failed saves took too long together", async () => {
+		const { seen, call, summary } = await setUp(failingSaves(503, 250));
+		const save = async (path: string) =>
+			(await call(path, { method: "PUT", body: "entry" })).status;
+		const started = Date.now();
+		for (let entry = 0; entry < 20; entry++) {
+			expect(await save(`a${entry}`)).toBe(202);
+		}
+		expect(Date.now() - started).toBeLessThan(1_500);
+		expect(seen.length).toBe(3);
+		expect((await call("b")).status).toBe(200);
+		expect(await summary()).toEqual({
+			...{ hits: 1, misses: 0, saved: 0, rejected: 0 },
+			notSaved: 20,
+		});
+	});
+
+	it("stops the running saves together with the failed ones", async () => {
+		const { call, summary } = await setUp((req, res) => {
+			const wait = req.url!.includes("slow") ? 60_000 : 250;
+			failingSaves(503, wait)(req, res);
+		});
+		const save = (path: string) => call(path, { method: "PUT", body: "entry" });
+		await Promise.all(["slow", "a", "b", "c"].map(save));
+		const { notSaved, problem } = await summary();
+		expect([notSaved, problem]).toEqual([4, undefined]);
 	});
 });
 
@@ -182,6 +253,22 @@ describe("the settings of the build cache", () => {
 		});
 		expect([status, written]).toEqual([0, ""]);
 		expect(stdout).toContain("::warning");
+	});
+
+	it("reports entries that were not saved without a warning", async () => {
+		const { written } = run("start", {
+			...complete,
+			TURBO_API: await listen(createServer(failingSaves(412))),
+		});
+		const api = /^TURBO_API=(\S+)$/m.exec(written)![1]!;
+		await fetch(`${api}/v8/artifacts/a?slug=ploy`, {
+			method: "PUT",
+			body: "entry",
+		});
+		const { status, stdout } = run("report", { TURBO_API: api });
+		expect(status).toBe(0);
+		expect(stdout).toContain("0 saved, 1 not saved");
+		expect(stdout).not.toContain("::warning");
 	});
 
 	it("keeps the token from the builds and reports a dead server", async () => {

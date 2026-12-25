@@ -14,6 +14,9 @@ import { fileURLToPath } from "node:url";
  * Turborepo waits for a dead cache again before every build step. So `start`
  * puts a guard between the two: the first request that fails or takes too long
  * turns the cache off for the rest of the job. `report` says what happened.
+ *
+ * Only a save that the server answers with 412, 429 or 5xx does not count as
+ * such a failure. It happens when several jobs save the same entry at once.
  */
 
 interface Upstream {
@@ -21,7 +24,7 @@ interface Upstream {
 	token: string;
 	/** Until the first byte of an entry arrives. */
 	firstByteMs?: number;
-	/** For a whole entry, in either direction. */
+	/** For a whole entry, in either direction, and for all failed saves. */
 	totalMs?: number;
 }
 
@@ -29,6 +32,8 @@ export interface Summary {
 	hits: number;
 	misses: number;
 	saved: number;
+	/** The server failed to save them, or saving had stopped by then. */
+	notSaved: number;
 	/** Loaded, but built and saved again: the signature did not match. */
 	rejected: number;
 	/** Why the cache was turned off, if it was. */
@@ -41,9 +46,17 @@ export function createGuard({
 	firstByteMs = 2_000,
 	totalMs = 5_000,
 }: Upstream): http.Server {
-	const summary: Summary = { hits: 0, misses: 0, saved: 0, rejected: 0 };
+	const summary: Summary = {
+		hits: 0,
+		misses: 0,
+		saved: 0,
+		notSaved: 0,
+		rejected: 0,
+	};
 	const loaded = new Set<string | undefined>();
 	const running = new Set<() => void>();
+	const runningSaves = new Set<() => void>();
+	let failedSavesMs = 0;
 	const { request } = api.startsWith("https:") ? https : http;
 
 	const turnOff = (problem: string) => {
@@ -70,6 +83,7 @@ export function createGuard({
 
 	const forward = (req: IncomingMessage, res: ServerResponse) => {
 		const write = req.method === "PUT";
+		const started = performance.now();
 		const headers = { ...req.headers, authorization: `Bearer ${token}` };
 		delete headers.host;
 		const call = request(`${api.replace(/\/+$/, "")}${req.url}`, {
@@ -81,12 +95,17 @@ export function createGuard({
 			clearTimeout(firstByte);
 			clearTimeout(total);
 			running.delete(stop);
+			runningSaves.delete(notSaved);
 		};
 		const stop = () => {
 			finish();
 			req.unpipe(call);
 			call.destroy();
 			answerWithoutCache(req, res);
+		};
+		const notSaved = () => {
+			summary.notSaved++;
+			stop();
 		};
 		const late = (ms: number) => () =>
 			turnOff(
@@ -97,6 +116,9 @@ export function createGuard({
 			: setTimeout(late(firstByteMs), firstByteMs);
 		const total = setTimeout(late(totalMs), totalMs);
 		running.add(stop);
+		if (write) {
+			runningSaves.add(notSaved);
+		}
 
 		const fail = (error: Error) => {
 			if (running.has(stop)) {
@@ -109,6 +131,16 @@ export function createGuard({
 			reply.on("error", fail);
 			const status = reply.statusCode ?? 0;
 			const found = status === 200;
+			if (write && (status === 412 || status === 429 || status >= 500)) {
+				notSaved();
+				failedSavesMs += performance.now() - started;
+				if (failedSavesMs >= totalMs) {
+					for (const giveUp of [...runningSaves]) {
+						giveUp();
+					}
+				}
+				return;
+			}
 			if (write ? status < 200 || status > 299 : !found && status !== 404) {
 				turnOff(`the server answered with status ${status}`);
 				return;
@@ -123,9 +155,6 @@ export function createGuard({
 				finish();
 				if (!write && found) {
 					loaded.add(req.url);
-				} else if (write && loaded.delete(req.url)) {
-					summary.hits--;
-					summary.rejected++;
 				}
 				summary[write ? "saved" : found ? "hits" : "misses"]++;
 			});
@@ -136,6 +165,10 @@ export function createGuard({
 	return http.createServer((req, res) => {
 		const { pathname } = new URL(req.url ?? "/", "http://guard");
 		res.on("error", () => undefined);
+		if (req.method === "PUT" && loaded.delete(req.url)) {
+			summary.hits--;
+			summary.rejected++;
+		}
 		if (pathname === "/summary") {
 			answer(res, 200, summary);
 		} else if (pathname === "/v8/artifacts/status") {
@@ -144,6 +177,9 @@ export function createGuard({
 			req.resume();
 			answer(res, 200, {});
 		} else if (summary.problem) {
+			answerWithoutCache(req, res);
+		} else if (req.method === "PUT" && failedSavesMs >= totalMs) {
+			summary.notSaved++;
 			answerWithoutCache(req, res);
 		} else {
 			forward(req, res);
@@ -232,8 +268,8 @@ async function report(): Promise<void> {
 			signal: AbortSignal.timeout(2_000),
 		});
 		const summary = (await response.json()) as Summary;
-		const { hits, misses, saved, rejected, problem } = summary;
-		const text = `Build cache: ${hits} loaded, ${misses} not found, ${rejected} rejected, ${saved} saved`;
+		const { hits, misses, saved, notSaved, rejected, problem } = summary;
+		const text = `Build cache: ${hits} loaded, ${misses} not found, ${rejected} rejected, ${saved} saved, ${notSaved} not saved`;
 		console.log(text);
 		if (file) {
 			appendFileSync(file, `${text}\n`);
