@@ -1,7 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 
 import {
 	afterAll,
@@ -65,6 +67,7 @@ const scope = {
 const network = `ploy-ready-net-${suffix}-ready`;
 const sandboxName = `ploy-ready-sandbox-${suffix}`;
 const volumeName = `ploy-ready-volume-${suffix}`;
+const slowVolumeName = `ploy-ready-slow-${suffix}`;
 
 const LATE_SCRIPT = `
 process.on("SIGTERM", () => process.exit(1));
@@ -83,6 +86,12 @@ setInterval(() => {}, 1000);
 
 function docker(...args: string[]): string {
 	return execFileSync("docker", args, { encoding: "utf8" }).trim();
+}
+
+/** The same without blocking the calls under test. Returns the output. */
+async function dockerInBackground(...args: string[]): Promise<string> {
+	const { stdout } = await promisify(execFile)("docker", args);
+	return stdout.trim();
 }
 
 const running: Promise<unknown>[] = [];
@@ -122,6 +131,13 @@ describe.runIf(await dockerAvailable())("egress proxy readiness", () => {
 	let late = "";
 	let silent = "";
 
+	/** What another caller runs to create the same proxy. */
+	const proxyRun = (...extra: string[]) => [
+		...["run", "-d", "--name", proxyName, ...extra],
+		...["-e", "PORT=8080", "-v", `${script.path}:/egress-proxy.cjs:ro`],
+		...[proxyImage, "node", "/egress-proxy.cjs"],
+	];
+
 	const direct = (readyTimeoutMs: number) => ({
 		name: proxyName,
 		image: proxyImage,
@@ -158,6 +174,7 @@ describe.runIf(await dockerAvailable())("egress proxy readiness", () => {
 		}
 		script.path = late;
 		docker("rm", "-f", "-v", proxyName);
+		docker("volume", "rm", "-f", slowVolumeName);
 		expect(proxyId()).toBe("");
 	}, 90000);
 
@@ -203,6 +220,79 @@ describe.runIf(await dockerAvailable())("egress proxy readiness", () => {
 		expect(answers).toEqual([ANSWERED, ANSWERED]);
 	});
 
+	// Docker reserves the name first and knows the container only later. New
+	// volumes over /usr make that gap long: Docker fills them from the image.
+	test("a proxy that another caller is still creating is waited for", async () => {
+		const creation = track(
+			dockerInBackground(
+				...proxyRun(
+					...["-v", `${slowVolumeName}:/usr`, "-v", "/usr/lib"],
+					...["-v", "/usr/local", "-v", "/usr/share"],
+				),
+			),
+		);
+		await vi.waitFor(
+			() => {
+				const found = docker("volume", "ls", "-qf", `name=${slowVolumeName}`);
+				expect(found).toBe(slowVolumeName);
+			},
+			{ timeout: 15000, interval: 10 },
+		);
+		expect(proxyId()).toBe("");
+
+		const { proxyUrl } = await ensureSandboxNetwork(scope);
+		expect(await requestFromSandbox(proxyUrl)).toEqual(ANSWERED);
+		expect(proxyId()).toBe(await creation);
+	});
+
+	test("a new proxy that is removed during the wait is replaced", async () => {
+		const launch = track(ensureSandboxNetwork(scope));
+		await vi.waitFor(() => expect(proxyId()).not.toBe(""), {
+			timeout: 15000,
+		});
+		const removed = proxyId();
+		await sleep(LISTEN_DELAY_MS / 4);
+		docker("rm", "-f", removed);
+
+		const { proxyUrl } = await launch;
+		expect(await requestFromSandbox(proxyUrl)).toEqual(ANSWERED);
+		expect(proxyId()).not.toBe(removed);
+	});
+
+	test("an existing proxy that is removed during the wait is replaced", async () => {
+		const removed = docker(...proxyRun());
+		const launch = track(ensureSandboxNetwork(scope));
+		await sleep(LISTEN_DELAY_MS / 4);
+		docker("rm", "-f", removed);
+
+		const { proxyUrl } = await launch;
+		expect(await requestFromSandbox(proxyUrl)).toEqual(ANSWERED);
+		expect(proxyId()).not.toBe(removed);
+	});
+
+	test("a proxy that is removed again and again is given up in time", async () => {
+		script.path = silent;
+		const launch = track(
+			runEgressProxy(direct(4000)).then(
+				() => "ready",
+				(reason: unknown) => (reason as Error).message,
+			),
+		);
+		const ids = new Set<string>();
+		let result: string | undefined;
+		while (result === undefined) {
+			const id = proxyId();
+			if (id) {
+				ids.add(id);
+				docker("rm", "-f", id);
+			}
+			result = await Promise.race([launch, sleep(100, undefined)]);
+		}
+		expect(result).toMatch(/is not ready after \d{4} ms: /);
+		expect(ids.size).toBeGreaterThan(1);
+		expect(proxyId()).toBe("");
+	});
+
 	test("a proxy that is ready already is kept and costs no wait", async () => {
 		const { proxyUrl } = await ensureSandboxNetwork(scope);
 		expect(await requestFromSandbox(proxyUrl)).toEqual(ANSWERED);
@@ -234,11 +324,7 @@ describe.runIf(await dockerAvailable())("egress proxy readiness", () => {
 	});
 
 	test("a proxy without a way to the internet is not ready", async () => {
-		docker(
-			...["run", "-d", "--name", proxyName, "--network", network],
-			...["-e", "PORT=8080", "-v", `${late}:/egress-proxy.cjs:ro`],
-			...[proxyImage, "node", "/egress-proxy.cjs"],
-		);
+		docker(...proxyRun("--network", network));
 		await expect(
 			runEgressProxy(direct(LISTEN_DELAY_MS + 1500)),
 		).rejects.toThrow(/is not ready after \d{4} ms: no default route/);
