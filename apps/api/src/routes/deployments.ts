@@ -502,6 +502,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			urls: buildDeploymentUrls(deployment, baseDeploymentUrl, {
 				production: productionUrl !== null,
 				domains: customDomains,
+				protection: deployment.project.deploymentProtection,
 			}),
 		},
 	});

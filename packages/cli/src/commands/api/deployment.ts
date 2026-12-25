@@ -136,6 +136,22 @@ export function printDeploymentUrls(
 	for (const domain of deployment.urls.domains) {
 		print("Domain", domain);
 	}
+	const access = describeAccess(deployment.urls.protection);
+	if (access) {
+		print("Access", access);
+	}
+}
+
+/** Undefined for public deployments and from servers that do not report it. */
+function describeAccess(protection: string | undefined): string | undefined {
+	switch (protection) {
+		case "previews":
+			return "Commit and branch URLs are private. They need a Ploy sign-in as a member of this organization.";
+		case "all":
+			return "Every URL is private and needs a Ploy sign-in as a member of this organization.";
+		default:
+			return undefined;
+	}
 }
 
 export async function retryDeployment(

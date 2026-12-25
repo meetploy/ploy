@@ -14,6 +14,7 @@ export interface PloyGitTarget {
 	repositoryId: string;
 	repositoryName: string;
 	defaultBranch: string;
+	hasPrivatePreviews: boolean;
 }
 
 /** `--project`, then `PLOY_PROJECT_ID`, then `project:` in ploy.yaml. */
@@ -81,6 +82,9 @@ export async function resolvePloyGitTarget(
 		repositoryId,
 		repositoryName: repository.data.repository.name,
 		defaultBranch: repository.data.repository.defaultBranch,
+		hasPrivatePreviews: ["previews", "all"].includes(
+			project.data.project.deploymentProtection,
+		),
 	};
 }
 

@@ -1,7 +1,10 @@
 import { Octokit } from "@octokit/rest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createOrUpdateConsolidatedPrComment } from "./github-pr-comment.js";
+import {
+	createOrUpdateConsolidatedPrComment,
+	formatConsolidatedPrCommentBody,
+} from "./github-pr-comment.js";
 
 const mocks = vi.hoisted(() => ({
 	findFirst: vi.fn(),
@@ -37,6 +40,7 @@ const projects = [
 		branchPreviewUrl: "app---preview.example.com",
 		shaPreviewUrl: "app--abcdef0.example.com",
 		deploymentId: "deployment",
+		isPrivate: false,
 	},
 ];
 const report = (entries = projects) =>
@@ -118,5 +122,27 @@ describe("PR comment reporting", () => {
 		mocks.returning.mockResolvedValue([]);
 		await expect(report()).resolves.toBe(false);
 		expect(updateComment).not.toHaveBeenCalled();
+	});
+});
+
+describe("the note on private previews", () => {
+	const app = projects[0];
+	const web = { ...app, projectName: "web" };
+
+	it("explains the sign-in only when a preview asks for one", () => {
+		expect(formatConsolidatedPrCommentBody([app])).not.toContain("private");
+		expect(formatConsolidatedPrCommentBody([app, web])).not.toContain(
+			"private",
+		);
+	});
+
+	it("covers every preview or names the private ones", () => {
+		const open = "they open after signing in to Ploy as a member";
+		expect(
+			formatConsolidatedPrCommentBody([{ ...app, isPrivate: true }]),
+		).toContain(`\n\n🔒 These previews are private: ${open}`);
+		expect(
+			formatConsolidatedPrCommentBody([app, { ...web, isPrivate: true }]),
+		).toContain(`\n\n🔒 Previews of web are private: ${open}`);
 	});
 });

@@ -72,6 +72,11 @@ export async function push(
 				? "Pushed. A production deployment is starting."
 				: "Pushed. A preview deployment is starting.",
 		);
+		if (remoteBranch !== target.defaultBranch && target.hasPrivatePreviews) {
+			console.log(
+				"The preview is private: it opens after signing in to Ploy as a member of the project's organization.",
+			);
+		}
 		console.log(
 			`Follow it with: ploy api deployment list --project ${projectId}`,
 		);

@@ -1,6 +1,7 @@
 import { DashboardContent } from "@/components/dashboard/dashboard-content";
 import { fetchServerData } from "@/lib/server-api";
 
+import type { PreviewNotice } from "@/lib/preview-notice";
 import type { Project, Repository } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -12,17 +13,15 @@ interface DashboardPageProps {
 export default async function Dashboard({ params }: DashboardPageProps) {
 	const { orgId, projectId } = await params;
 
-	const projectData = await fetchServerData<{ project: Project }>(
-		"GET",
-		"/projects/{id}",
-		{
-			params: {
-				path: {
-					id: projectId,
-				},
-			},
-		},
-	);
+	const projectPath = { params: { path: { id: projectId } } };
+	const [projectData, previewNoticeData] = await Promise.all([
+		fetchServerData<{ project: Project }>("GET", "/projects/{id}", projectPath),
+		fetchServerData<{ notice: PreviewNotice | null }>(
+			"GET",
+			"/projects/{id}/preview-notice",
+			projectPath,
+		),
+	]);
 
 	const project = projectData?.project ?? null;
 	const repositoryId = project?.repositoryId;
@@ -94,6 +93,7 @@ export default async function Dashboard({ params }: DashboardPageProps) {
 			repository={repositoryData?.repository ?? null}
 			hasInstallation={installationData?.hasInstallation ?? null}
 			deployments={deploymentsData?.deployments ?? null}
+			previewNotice={previewNoticeData?.notice ?? null}
 		/>
 	);
 }

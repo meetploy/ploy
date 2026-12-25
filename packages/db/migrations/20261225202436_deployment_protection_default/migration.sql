@@ -1,0 +1,1 @@
+ALTER TABLE "project" ALTER COLUMN "deployment_protection" SET DEFAULT 'previews'::"deployment_protection";

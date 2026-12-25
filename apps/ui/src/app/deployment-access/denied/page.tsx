@@ -7,6 +7,7 @@ import { Suspense } from "react";
 
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
+import { displayHost } from "@/lib/deployment-access";
 
 import {
 	Button,
@@ -16,17 +17,6 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@meetploy/storybook";
-
-function displayHost(origin: string | null): string | null {
-	if (!origin) {
-		return null;
-	}
-	try {
-		return new URL(origin).host;
-	} catch {
-		return null;
-	}
-}
 
 function DeploymentAccessDenied() {
 	const searchParams = useSearchParams();

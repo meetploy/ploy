@@ -95,6 +95,7 @@ describe("project command", () => {
 						name: "web",
 						kind: "dynamic",
 						deploymentUrl: "web.ploy.app",
+						deploymentProtection: "previews",
 					},
 				},
 				error: undefined,
@@ -124,6 +125,9 @@ describe("project command", () => {
 			});
 			expect(consoleOutput.join("\n")).toContain("Project created");
 			expect(consoleOutput.join("\n")).toContain("proj1");
+			expect(consoleOutput.join("\n")).toContain(
+				"  Previews:     Private. Branch and commit URLs need a Ploy sign-in",
+			);
 		});
 
 		it("supports project overrides and JSON output", async () => {

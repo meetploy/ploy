@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@hono/zod-openapi";
 
 import { db } from "@meetploy/db";
 
@@ -12,6 +12,10 @@ export const deploymentUrlsSchema = z.object({
 	branch: z.string(),
 	production: z.string().nullable(),
 	domains: z.array(z.string()),
+	protection: z.enum(["none", "previews", "all"]).openapi({
+		description:
+			"Which URLs need a Ploy sign-in: none, `sha` and `branch` (previews), or all of them.",
+	}),
 });
 
 export type ProjectUrls = z.infer<typeof projectUrlsSchema>;
@@ -40,7 +44,11 @@ export function buildProjectUrls(
 export function buildDeploymentUrls(
 	deployment: { url: string; sanitizedBranch: string },
 	baseDeploymentUrl: string,
-	options: { production: boolean; domains: string[] },
+	options: {
+		production: boolean;
+		domains: string[];
+		protection: DeploymentUrls["protection"];
+	},
 ): DeploymentUrls {
 	return {
 		sha: toDeploymentUrl(deployment.url),
@@ -49,6 +57,7 @@ export function buildDeploymentUrls(
 		),
 		production: options.production ? toDeploymentUrl(baseDeploymentUrl) : null,
 		domains: options.domains.map(toPublicUrl),
+		protection: options.protection,
 	};
 }
 

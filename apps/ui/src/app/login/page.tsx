@@ -23,6 +23,7 @@ import { useUser } from "@/hooks/useUser";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth, useAuthClient } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+import { getPrivateDeployment } from "@/lib/deployment-access";
 
 import { getSafeCallbackUrl, toAbsoluteCallbackUrl } from "@meetploy/shared";
 import { Button, Input } from "@meetploy/storybook";
@@ -42,6 +43,7 @@ export default function Login() {
 	const searchParams = useSearchParams();
 	const requestedCallbackUrl = searchParams.get("callbackUrl");
 	const callbackUrl = getSafeCallbackUrl(requestedCallbackUrl);
+	const privateDeployment = getPrivateDeployment(callbackUrl);
 	const router = useRouter();
 	const queryClient = useQueryClient();
 
@@ -158,10 +160,12 @@ export default function Login() {
 			<div className="mx-auto flex w-full flex-col justify-center space-y-6 sm:w-[350px]">
 				<div className="flex flex-col space-y-2 text-center">
 					<h1 className="text-2xl font-semibold tracking-tight">
-						Welcome back
+						{privateDeployment ? "This deployment is private" : "Welcome back"}
 					</h1>
-					<p className="text-sm text-muted-foreground">
-						Sign in to your account
+					<p className="text-sm text-muted-foreground break-words">
+						{privateDeployment
+							? `Sign in to Ploy to open ${privateDeployment.host ?? "it"}. Your account must be a member of the organization that owns it.`
+							: "Sign in to your account"}
 					</p>
 				</div>
 

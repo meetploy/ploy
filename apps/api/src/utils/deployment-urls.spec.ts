@@ -27,13 +27,18 @@ describe("deployment urls", () => {
 			buildDeploymentUrls(
 				{ url: "obsidian-875--abc1234", sanitizedBranch: "main" },
 				"obsidian-875",
-				{ production: true, domains: ["example.com"] },
+				{
+					production: true,
+					domains: ["example.com"],
+					protection: "previews",
+				},
 			),
 		).toEqual({
 			sha: "https://obsidian-875--abc1234.meetploy.app",
 			branch: "https://obsidian-875---main.meetploy.app",
 			production: "https://obsidian-875.meetploy.app",
 			domains: ["https://example.com"],
+			protection: "previews",
 		});
 	});
 
@@ -45,13 +50,14 @@ describe("deployment urls", () => {
 			buildDeploymentUrls(
 				{ url: "web--abc1234", sanitizedBranch: "feature" },
 				"web",
-				{ production: false, domains: [] },
+				{ production: false, domains: [], protection: "none" },
 			),
 		).toEqual({
 			sha: "http://web--abc1234.ploy.localtest.me",
 			branch: "http://web---feature.ploy.localtest.me",
 			production: null,
 			domains: [],
+			protection: "none",
 		});
 	});
 });
