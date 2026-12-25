@@ -4,10 +4,16 @@ import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ReadableStream } from "node:stream/web";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createGuard, readSettings, type Summary } from "./build-cache.mts";
+import {
+	createGuard,
+	MAX_ENTRY_BYTES,
+	readSettings,
+	type Summary,
+} from "./build-cache.mts";
 
 const servers: Server[] = [];
 const listen = async (server: Server) => {
@@ -19,6 +25,7 @@ const listen = async (server: Server) => {
 };
 
 afterEach(() => {
+	vi.useRealTimers();
 	for (const server of servers.splice(0)) {
 		server.closeAllConnections();
 		server.close();
@@ -26,7 +33,10 @@ afterEach(() => {
 });
 
 /** A guard in front of a cache server, and what reached that server. */
-const setUp = async (listener: RequestListener) => {
+const setUp = async (
+	listener: RequestListener,
+	limits: object = { firstByteMs: 300, loadMs: 600, saveMs: 600 },
+) => {
 	const seen: string[] = [];
 	const api = await listen(
 		createServer((req, res) => {
@@ -34,9 +44,7 @@ const setUp = async (listener: RequestListener) => {
 			listener(req, res);
 		}),
 	);
-	const guard = await listen(
-		createGuard({ api, token: "real", firstByteMs: 300, totalMs: 600 }),
-	);
+	const guard = await listen(createGuard({ api, token: "real", ...limits }));
 	const call = (path: string, init?: RequestInit) =>
 		fetch(`${guard}/v8/artifacts/${path}?slug=ploy`, {
 			headers: { authorization: "Bearer guard" },
@@ -85,7 +93,7 @@ describe("the guard of the build cache", () => {
 		const get = await call("a");
 		expect(get.headers.get("x-artifact-tag")).toBe("signed");
 		expect(Buffer.from(await get.arrayBuffer()).equals(body)).toBe(true);
-		const counts = { misses: 1, saved: 1, notSaved: 0 };
+		const counts = { misses: 1, saved: 1, notSaved: 0, tooLarge: 0 };
 		expect(await summary()).toEqual({ ...counts, hits: 1, rejected: 0 });
 		expect(seen[0]).toBe("GET /v8/artifacts/a?slug=ploy Bearer real");
 		// Turborepo saves an entry again if it did not accept the loaded one.
@@ -144,7 +152,7 @@ describe("the guard of the build cache", () => {
 			expect(put.status).toBe(202);
 			const get = await call("b");
 			expect([get.status, await get.text()]).toEqual([200, "entry"]);
-			const counts = { misses: 0, saved: 0, rejected: 0 };
+			const counts = { misses: 0, saved: 0, rejected: 0, tooLarge: 0 };
 			expect(await summary()).toEqual({ ...counts, hits: 1, notSaved: 1 });
 			await call("b", { method: "PUT", body: "entry" });
 			expect(await summary()).toMatchObject({ hits: 0, rejected: 1 });
@@ -186,7 +194,7 @@ describe("the guard of the build cache", () => {
 		expect(seen.length).toBe(3);
 		expect((await call("b")).status).toBe(200);
 		expect(await summary()).toEqual({
-			...{ hits: 1, misses: 0, saved: 0, rejected: 0 },
+			...{ hits: 1, misses: 0, saved: 0, rejected: 0, tooLarge: 0 },
 			notSaved: 20,
 		});
 	});
@@ -200,6 +208,94 @@ describe("the guard of the build cache", () => {
 		await Promise.all(["slow", "a", "b", "c"].map(save));
 		const { notSaved, problem } = await summary();
 		expect([notSaved, problem]).toEqual([4, undefined]);
+	});
+});
+
+describe("the limits of the build cache", () => {
+	/** Starts one load, and says how it ended after the given time. */
+	const load = async (ms: number, headersAtOnce: boolean) => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const arrived = Promise.withResolvers<() => void>();
+		const { call, summary } = await setUp((_, res) => {
+			res.writeHead(200, { "x-artifact-tag": "signed" });
+			if (headersAtOnce) {
+				res.write("en");
+			}
+			arrived.resolve(() => res.end("try"));
+		}, {});
+		const response = call("a");
+		const finish = await arrived.promise;
+		if (headersAtOnce) {
+			await response;
+		}
+		vi.advanceTimersByTime(ms);
+		finish();
+		await (await response).text().catch(() => undefined);
+		return (await summary()).problem;
+	};
+
+	it("waits 10 seconds for the first byte", async () => {
+		expect(await load(9_900, false)).toBeUndefined();
+		expect(await load(10_100, false)).toContain("more than 10 seconds");
+	});
+
+	it("waits 20 seconds for a whole entry", async () => {
+		expect(await load(19_900, true)).toBeUndefined();
+		expect(await load(20_100, true)).toContain("more than 20 seconds");
+	});
+});
+
+describe("large entries", () => {
+	/** Keeps only what arrived completely, like the real server. */
+	const setUpStore = async () => {
+		const entries = new Map<string, number>();
+		const received = { bytes: 0 };
+		const guard = await setUp((req, res) => {
+			let size = 0;
+			req.on("data", (part: Buffer) => {
+				size += part.length;
+				received.bytes += part.length;
+			});
+			req.on("error", () => undefined);
+			req.on("end", () => {
+				entries.set(req.url!, size);
+				res.writeHead(202).end("{}");
+			});
+		});
+		return { ...guard, entries, received };
+	};
+	const inParts = (bytes: number) => {
+		const part = Buffer.alloc(100_000);
+		const parts = async function* () {
+			for (let sent = 0; sent < bytes; sent += part.length) {
+				yield part.subarray(0, bytes - sent);
+				await new Promise((resolve) => setImmediate(resolve));
+			}
+		};
+		return { body: ReadableStream.from(parts()), duplex: "half" };
+	};
+
+	it.each<[name: string, init: (bytes: number) => object]>([
+		["with a content-length", (bytes) => ({ body: Buffer.alloc(bytes) })],
+		["without a content-length", inParts],
+	])("are not saved %s", async (name, init) => {
+		const { seen, call, summary, entries, received } = await setUpStore();
+		const save = async (path: string, bytes: number) =>
+			(await call(path, { method: "PUT", ...init(bytes) })).status;
+		expect(await save("large", MAX_ENTRY_BYTES + 1)).toBe(202);
+		expect(await save("fits", MAX_ENTRY_BYTES)).toBe(202);
+		expect([...entries]).toEqual([
+			["/v8/artifacts/fits?slug=ploy", MAX_ENTRY_BYTES],
+		]);
+		const known = name.startsWith("with a ");
+		expect(seen.length).toBe(known ? 1 : 2);
+		expect(received.bytes).toBeLessThanOrEqual(
+			MAX_ENTRY_BYTES * (known ? 1 : 2),
+		);
+		expect(await summary()).toEqual({
+			...{ hits: 0, misses: 0, saved: 1, notSaved: 0, rejected: 0 },
+			tooLarge: 1,
+		});
 	});
 });
 
@@ -255,7 +351,7 @@ describe("the settings of the build cache", () => {
 		expect(stdout).toContain("::warning");
 	});
 
-	it("reports entries that were not saved without a warning", async () => {
+	it("reports entries that are not on the server without a warning", async () => {
 		const { written } = run("start", {
 			...complete,
 			TURBO_API: await listen(createServer(failingSaves(412))),
@@ -265,9 +361,13 @@ describe("the settings of the build cache", () => {
 			method: "PUT",
 			body: "entry",
 		});
+		await fetch(`${api}/v8/artifacts/b?slug=ploy`, {
+			method: "PUT",
+			body: Buffer.alloc(MAX_ENTRY_BYTES + 1),
+		});
 		const { status, stdout } = run("report", { TURBO_API: api });
 		expect(status).toBe(0);
-		expect(stdout).toContain("0 saved, 1 not saved");
+		expect(stdout).toContain("0 saved, 1 not saved, 1 left out over 5 MB");
 		expect(stdout).not.toContain("::warning");
 	});
 

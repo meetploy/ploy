@@ -19,13 +19,18 @@ import { fileURLToPath } from "node:url";
  * such a failure. It happens when several jobs save the same entry at once.
  */
 
+/** Larger entries are not saved: to load them costs more than to build again. */
+export const MAX_ENTRY_BYTES = 5_000_000;
+
 interface Upstream {
 	api: string;
 	token: string;
-	/** Until the first byte of an entry arrives. */
+	/** Until the first byte of an entry arrives. A server may start for it. */
 	firstByteMs?: number;
-	/** For a whole entry, in either direction, and for all failed saves. */
-	totalMs?: number;
+	/** To load a whole entry. */
+	loadMs?: number;
+	/** To save an entry, and for all failed saves of the job together. */
+	saveMs?: number;
 }
 
 export interface Summary {
@@ -34,6 +39,8 @@ export interface Summary {
 	saved: number;
 	/** The server failed to save them, or saving had stopped by then. */
 	notSaved: number;
+	/** Not saved because of their size. */
+	tooLarge: number;
 	/** Loaded, but built and saved again: the signature did not match. */
 	rejected: number;
 	/** Why the cache was turned off, if it was. */
@@ -43,14 +50,16 @@ export interface Summary {
 export function createGuard({
 	api,
 	token,
-	firstByteMs = 2_000,
-	totalMs = 5_000,
+	firstByteMs = 10_000,
+	loadMs = 20_000,
+	saveMs = 5_000,
 }: Upstream): http.Server {
 	const summary: Summary = {
 		hits: 0,
 		misses: 0,
 		saved: 0,
 		notSaved: 0,
+		tooLarge: 0,
 		rejected: 0,
 	};
 	const loaded = new Set<string | undefined>();
@@ -114,6 +123,7 @@ export function createGuard({
 		const firstByte = write
 			? undefined
 			: setTimeout(late(firstByteMs), firstByteMs);
+		const totalMs = write ? saveMs : loadMs;
 		const total = setTimeout(late(totalMs), totalMs);
 		running.add(stop);
 		if (write) {
@@ -134,7 +144,7 @@ export function createGuard({
 			if (write && (status === 412 || status === 429 || status >= 500)) {
 				notSaved();
 				failedSavesMs += performance.now() - started;
-				if (failedSavesMs >= totalMs) {
+				if (failedSavesMs >= saveMs) {
 					for (const giveUp of [...runningSaves]) {
 						giveUp();
 					}
@@ -159,6 +169,17 @@ export function createGuard({
 				summary[write ? "saved" : found ? "hits" : "misses"]++;
 			});
 		});
+		if (write && !req.headers["content-length"]) {
+			let bytes = 0;
+			req.on("data", (part: Buffer) => {
+				bytes += part.length;
+				// The server drops an upload that breaks off before its end.
+				if (bytes > MAX_ENTRY_BYTES && running.has(stop)) {
+					summary.tooLarge++;
+					stop();
+				}
+			});
+		}
 		req.pipe(call);
 	};
 
@@ -178,7 +199,13 @@ export function createGuard({
 			answer(res, 200, {});
 		} else if (summary.problem) {
 			answerWithoutCache(req, res);
-		} else if (req.method === "PUT" && failedSavesMs >= totalMs) {
+		} else if (
+			req.method === "PUT" &&
+			Number(req.headers["content-length"]) > MAX_ENTRY_BYTES
+		) {
+			summary.tooLarge++;
+			answerWithoutCache(req, res);
+		} else if (req.method === "PUT" && failedSavesMs >= saveMs) {
 			summary.notSaved++;
 			answerWithoutCache(req, res);
 		} else {
@@ -268,8 +295,9 @@ async function report(): Promise<void> {
 			signal: AbortSignal.timeout(2_000),
 		});
 		const summary = (await response.json()) as Summary;
-		const { hits, misses, saved, notSaved, rejected, problem } = summary;
-		const text = `Build cache: ${hits} loaded, ${misses} not found, ${rejected} rejected, ${saved} saved, ${notSaved} not saved`;
+		const { hits, misses, rejected, saved, notSaved, tooLarge, problem } =
+			summary;
+		const text = `Build cache: ${hits} loaded, ${misses} not found, ${rejected} rejected, ${saved} saved, ${notSaved} not saved, ${tooLarge} left out over ${MAX_ENTRY_BYTES / 1e6} MB`;
 		console.log(text);
 		if (file) {
 			appendFileSync(file, `${text}\n`);
