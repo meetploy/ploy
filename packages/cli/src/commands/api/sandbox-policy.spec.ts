@@ -138,20 +138,18 @@ function policyCliTests() {
 		},
 	);
 	test("set-ttl help and errors name the default and the bound", async () => {
-		const help = createSandboxPolicyCommand()
+		const setTtl = createSandboxPolicyCommand()
 			.commands.find((command) => command.name() === "set-ttl")!
-			.helpInformation()
-			.replace(/\s+/g, " ");
-		expect(help).toContain("(default 600, at most 10800)");
+			.exitOverride()
+			.configureOutput({ writeErr: () => {} });
+		expect(setTtl.helpInformation().replace(/\s+/g, " ")).toContain(
+			"(default 600, at most 10800)",
+		);
 		await expect(
-			run([
-				"set-ttl",
-				"project",
-				"--ttl-seconds",
-				"10801",
-				"--confirm",
-				"project",
-			]),
+			setTtl.parseAsync(
+				["project", "--ttl-seconds", "10801", "--confirm", "project"],
+				{ from: "user" },
+			),
 		).rejects.toThrow("from 1 to 10800");
 	});
 	test.each(["0", "10801", "86400", "1.5", "-1", "10m", ""])(

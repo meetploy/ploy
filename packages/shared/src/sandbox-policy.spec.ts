@@ -2,8 +2,10 @@ import { describe, expect, test } from "vitest";
 
 import {
 	isNativeBoatPolicyTtl,
+	isPrivateProfilePolicyTtl,
 	NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS,
 	NATIVE_BOAT_POLICY_MAX_TTL_SECONDS,
+	PRIVATE_PROFILE_MAX_TTL_SECONDS,
 } from "./sandbox-policy.js";
 
 describe("approved native Boat TTL bounds", () => {
@@ -20,4 +22,16 @@ describe("approved native Boat TTL bounds", () => {
 			expect(isNativeBoatPolicyTtl(value)).toBe(false);
 		},
 	);
+});
+
+describe("private profile policy TTL bounds", () => {
+	test("the ceiling stays one hour", () => {
+		expect(PRIVATE_PROFILE_MAX_TTL_SECONDS).toBe(3600);
+	});
+	test.each([1, 600, 3600])("accepts %d", (value) => {
+		expect(isPrivateProfilePolicyTtl(value)).toBe(true);
+	});
+	test.each([0, 1.5, 3601, 10800, "600", null])("refuses %j", (value) => {
+		expect(isPrivateProfilePolicyTtl(value)).toBe(false);
+	});
 });
