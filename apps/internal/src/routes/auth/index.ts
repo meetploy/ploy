@@ -40,7 +40,7 @@ import {
 
 import type { Context } from "hono";
 
-function databaseStore(databaseId: string): AuthStore {
+export function databaseStore(databaseId: string): AuthStore {
 	return {
 		query: (sql, params) => dbService.query(databaseId, sql, params),
 		execute: (sql, params) => dbService.execute(databaseId, sql, params),
@@ -227,6 +227,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
 			accessTokenTtl: binding.accessTokenExpiry,
 			requireEmailVerification: binding.requireEmailVerification,
+			signInRecords: Boolean(binding.signInRecordsSince),
 			providers,
 			emailTemplates: binding.emailTemplates,
 		},
@@ -240,6 +241,11 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		cookieDomain,
 		validatedCookieDomain: trustedCookieDomain,
 		clientIp: c.req.header("X-Ploy-Client-Ip") ?? null,
+		// Calls from the project's server code carry that server's user agent.
+		userAgent:
+			c.req.header("X-Ploy-Auth-Transport") === "browser"
+				? (c.req.header("User-Agent") ?? null)
+				: null,
 		secureCookies: origin
 			? origin.startsWith("https:")
 			: process.env.NODE_ENV === "production",
