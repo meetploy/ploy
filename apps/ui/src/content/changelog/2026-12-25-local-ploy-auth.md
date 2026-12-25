@@ -40,6 +40,7 @@ auth:
 | New                                          | The values from `ploy.yaml`. Sign-up is open if you leave them out |
 | Existing, auth settings never changed        | The values from `ploy.yaml`, once                                  |
 | Existing, auth settings changed in dashboard | Your settings stay                                                 |
+| From before November 2026                    | Its settings stay. Change them in the dev dashboard                |
 
 After the first run, the dev dashboard decides, as in production. Local accounts are kept in every case.
 
