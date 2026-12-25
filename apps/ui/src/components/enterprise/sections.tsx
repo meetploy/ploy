@@ -258,7 +258,8 @@ const documents = [
 	},
 	{
 		title: "DPA, MSA & SLA",
-		description: "Signed with your Enterprise contract. Ask us for a draft.",
+		description:
+			"Ask us for a DPA. MSA and SLA come with your Enterprise contract.",
 		href: "#contact",
 	},
 ];
