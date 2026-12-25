@@ -110,7 +110,17 @@ Call `POST /ai/delegate/revoke` with an owner project AI Bearer token:
 { "grantId": "platform-generated-grant-id" }
 ```
 
-A matching grant returns `200 { "revoked": true }`; repeating revocation is safe. An unknown or foreign grant returns `404`. Project-only credentials may revoke that project's grants; a deployment-scoped owner may revoke only grants for that same project and deployment.
+A matching grant returns `200`:
+
+```json
+{ "revoked": true, "requestCount": 12 }
+```
+
+`requestCount` is how many requests the grant admitted, a whole number of 0 or more. It is **final**: the revocation itself returns it, and no request is admitted afterwards. Requests still in flight are included, and so are requests that failed or were cancelled; requests that were refused are not. Repeating revocation is safe and returns the same number.
+
+`env.AI.revoke(grantId)` returns the same `{ revoked, requestCount }`. The field is optional there: treat a missing `requestCount` as unknown, not as 0.
+
+A deployment-scoped owner may revoke a live grant only if the same deployment issued it. Once the grant has **expired**, any deployment of the same project may revoke it, so a trusted service can still learn the final count of a grant that ended without a revocation, also after a new deployment. Project-only credentials may revoke all of that project's grants. An unknown grant, a grant of another project and a live grant of another deployment return `404`, and so does a grant whose deployment was deleted, because it is deleted with it.
 
 Revocation is durable in PostgreSQL and checked on **every new request**, across gateway replicas and process restarts. There is no local allow-cache or stateless revocation substitute. Missing, expired, mismatched or revoked grants fail closed (`403`); atomic quota/rate admission failures return `429`, including a revoke/expiry race after the initial check. Store outages fail closed (`5xx`). Accepted in-flight inference is not terminated by later revocation.
 

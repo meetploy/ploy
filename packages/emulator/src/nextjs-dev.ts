@@ -31,9 +31,11 @@ import type {
 	DBResult,
 	FileStorageBinding,
 	PloyAuth,
+	PloyAuthPasswordSignInResult,
 	PloyAuthProvider,
 	PloyAuthSession,
 	PloyAuthSignInResult,
+	PloyAuthSignUpResult,
 	PloyProviderToken,
 	PloyUser,
 	PloyUserSignInMethods,
@@ -582,7 +584,71 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
  * Proxies token verification to the emulator's mock server.
  */
 function createDevPloyAuth(apiUrl: string): PloyAuth {
+	// Emails link to the emulator's own auth pages, which work without a
+	// rewrite in the app.
+	const origin = new URL(apiUrl).origin;
 	return {
+		async signup(email, password, metadata, options) {
+			const account = { email, password, metadata };
+			// Like in production, the call without options sends no email.
+			if (!options) {
+				return await devAuthPost<PloyAuthSignUpResult>(
+					apiUrl,
+					"/signup",
+					account,
+				);
+			}
+			const { ip, redirect, transport } = options;
+			return await devAuthPost<PloyAuthSignUpResult>(
+				apiUrl,
+				"/signup",
+				{ ...account, redirect, transport, clientIp: ip },
+				origin,
+			);
+		},
+		async signin(email, password, options) {
+			return await devAuthPost<PloyAuthPasswordSignInResult>(
+				apiUrl,
+				"/signin",
+				{
+					email,
+					password,
+					transport: options?.transport,
+					clientIp: options?.ip,
+				},
+			);
+		},
+		async requestEmailCode(email, options) {
+			const { ip, metadata, redirect } = options ?? {};
+			await devAuthPost(
+				apiUrl,
+				"/email-code",
+				{ email, metadata, redirect, clientIp: ip },
+				origin,
+			);
+		},
+		async verifyEmailCode(email, code, options) {
+			return await devAuthPost<{ user: PloyUser; session: PloyAuthSession }>(
+				apiUrl,
+				"/email-code/verify",
+				{ email, code, transport: "token", clientIp: options?.ip },
+			);
+		},
+		async requestPasswordReset(email, options) {
+			await devAuthPost(
+				apiUrl,
+				"/password/forgot",
+				{ email, redirect: options?.redirect, clientIp: options?.ip },
+				origin,
+			);
+		},
+		async resetPassword(token, password, options) {
+			await devAuthPost(apiUrl, "/password/reset", {
+				token,
+				password,
+				clientIp: options?.ip,
+			});
+		},
 		async getUser(token: string): Promise<PloyUser | null> {
 			try {
 				const response = await fetch(`${apiUrl}/auth/me`, {
@@ -682,15 +748,23 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 	};
 }
 
-/** POST to the emulator's auth routes, throwing its error like the binding. */
+/**
+ * POST to the emulator's auth routes, throwing its error like the binding. A
+ * call that sends an email names the origin its links point to.
+ */
 async function devAuthPost<T = unknown>(
 	apiUrl: string,
 	path: string,
 	body: Record<string, unknown>,
+	publicOrigin?: string,
 ): Promise<T> {
 	const response = await fetch(`${apiUrl}/auth${path}`, {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: {
+			"Content-Type": "application/json",
+			"X-Ploy-Auth-Transport": "binding",
+			...(publicOrigin ? { "X-Ploy-Public-Origin": publicOrigin } : {}),
+		},
 		body: JSON.stringify(body),
 	});
 	const data = (await response.json().catch(() => ({}))) as T & {

@@ -73,7 +73,7 @@ export default {
 			const { idToken, nonce, authorizationCode, name } = await request.json();
 			const { user, newUser, session } = await env.PLOY_AUTH.signInWithIdToken(
 				{ provider: "apple", idToken, nonce, authorizationCode, name },
-				{ ip: request.headers.get("X-Forwarded-For")?.split(",")[0] },
+				{ ip: request.headers.get("X-Real-IP") },
 			);
 			return Response.json({ user, newUser, session });
 		}
@@ -183,6 +183,15 @@ const { user, session } = await env.PLOY_AUTH.issueSession(userId, { ip });
 `issueSession` runs the `beforeSignIn` [hook](/auth/hooks) with method `server`. Browsers cannot call it.
 
 Apps can also sign in with a password or an [email code](/auth/emails#sign-in-codes) and get a token pair. To do that, add `"transport": "token"` to `POST /_ploy/auth/signin` or `POST /_ploy/auth/email-code/verify`. The response then carries a `session` next to `user`, and Ploy sets no cookie. Requests from web pages, which send an `Origin` header, keep using the cookie.
+
+From your server, call the binding with the visitor's address instead. See [Sign up and sign in from your server](/auth#sign-up-and-sign-in-from-your-server):
+
+```ts
+const { user, session } = await env.PLOY_AUTH.signin(email, password, {
+	ip,
+	transport: "token",
+});
+```
 
 ## Link an account
 

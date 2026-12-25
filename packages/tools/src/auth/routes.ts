@@ -1398,10 +1398,11 @@ async function sendSignInEmail(
  */
 async function requestSignInEmail(
 	c: AuthContext,
-	rt: AuthRuntime,
+	requestRt: AuthRuntime,
 	kind: "magic_link" | "email_code",
 ): Promise<Response> {
 	const body = await readJson(c);
+	const rt = withClientIp(c, requestRt, body);
 	const email = readEmail(body);
 	await assertHumanChallenge(c, rt, body);
 	const metadata = readMetadata(body, false);
@@ -2504,11 +2505,16 @@ export function createAuthRoutes(
 
 	app.post(
 		"/signup",
-		handle(async (c, rt) => {
-			requirePassword(rt);
-			requireSignups(rt);
-			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+		handle(async (c, requestRt) => {
+			requirePassword(requestRt);
+			requireSignups(requestRt);
 			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			// Public sign-ups always use the cookie, whatever they ask for.
+			const transport = isBrowserRequest(c)
+				? "cookie"
+				: requestedTransport(c, body);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const email = readEmail(body);
 			await assertHumanChallenge(c, rt, body);
 			await assertSignupAllowed(rt, email);
@@ -2537,14 +2543,22 @@ export function createAuthRoutes(
 			);
 			await sendVerificationEmail(rt, user, optionalString(body, "redirect"));
 			if (requiresVerification(rt, user)) {
-				rememberPendingVerification(c, rt, user);
+				if (transport === "cookie") {
+					rememberPendingVerification(c, rt, user);
+				}
 				return c.json({
 					user: toPublicUser(user),
 					emailVerificationRequired: true,
 				});
 			}
-			await signIn(c, rt, user, { ...source, newUser: true });
-			return c.json({ user: toPublicUser(user) });
+			const session = await signIn(
+				c,
+				rt,
+				user,
+				{ ...source, newUser: true },
+				transport,
+			);
+			return c.json(sessionResponse(c, toPublicUser(user), session));
 		}),
 	);
 
@@ -2709,10 +2723,11 @@ export function createAuthRoutes(
 
 	app.post(
 		"/password/forgot",
-		handle(async (c, rt) => {
-			requirePassword(rt);
-			requireEmailSender(rt);
+		handle(async (c, requestRt) => {
+			requirePassword(requestRt);
+			requireEmailSender(requestRt);
 			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
 			const email = readEmail(body);
 			await rateLimitEmailRequest(rt, email);
 			const user = await findUserByEmail(rt, email);
@@ -2726,10 +2741,11 @@ export function createAuthRoutes(
 
 	app.post(
 		"/password/reset",
-		handle(async (c, rt) => {
-			requirePassword(rt);
-			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+		handle(async (c, requestRt) => {
+			requirePassword(requestRt);
 			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const token = requireString(body, "token", "Token");
 			const password = requireString(body, "password", "Password");
 			const invalid = new AuthHttpError(
