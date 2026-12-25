@@ -73,6 +73,8 @@ export interface AuthUpdateOptions {
 	magicLink?: boolean;
 	emailCode?: boolean;
 	requireEmailVerification?: boolean;
+	signInRecords?: boolean;
+	yes?: boolean;
 	sessionExpiry?: number;
 	sessionUpdateAge?: number;
 	sessionMaxLifetime?: number | null;
@@ -213,6 +215,15 @@ export function createAuthCommand(): Command {
 			"--no-require-email-verification",
 			"Let unverified password users sign in",
 		)
+		.option(
+			"--sign-in-records",
+			"Keep each user's sign-ins (time, IP address, browser, method, result) for 90 days; say so in your app's privacy policy first",
+		)
+		.option(
+			"--no-sign-in-records",
+			"Stop keeping sign-ins and delete the kept ones; needs --yes",
+		)
+		.option("--yes", "Confirm deleting the sign-in records")
 		.option(
 			"--session-expiry <seconds>",
 			"Session lifetime in seconds (300 to 7776000)",
@@ -434,6 +445,9 @@ function printBinding(binding: AuthBinding): void {
 	console.log(
 		`  Email verification:   ${binding.requireEmailVerification ? "required" : "not required"}`,
 	);
+	console.log(
+		`  Sign-in records:      ${binding.signInRecordsEnabled ? "kept for 90 days" : "off"}`,
+	);
 	console.log(`  Session expiry:       ${String(binding.sessionExpiry)}s`);
 	console.log(
 		`  Session refresh:      ${binding.sessionUpdateAge > 0 ? `every ${String(binding.sessionUpdateAge)}s` : "off"}`,
@@ -630,6 +644,11 @@ export async function buildAuthBindingUpdate(
 	orgId: string,
 	options: AuthUpdateOptions,
 ): Promise<UpdateAuthBindingBody> {
+	if (options.signInRecords === false && !options.yes) {
+		throw new Error(
+			"Turning off sign-in records deletes them. Re-run with --yes to confirm.",
+		);
+	}
 	const body: UpdateAuthBindingBody = {
 		allowSignups: options.allowSignups,
 		requireName: options.requireName,
@@ -643,6 +662,9 @@ export async function buildAuthBindingUpdate(
 		magicLinkEnabled: options.magicLink,
 		emailCodeEnabled: options.emailCode,
 		requireEmailVerification: options.requireEmailVerification,
+		signInRecordsEnabled: options.signInRecords,
+		signInRecordsConfirmation:
+			options.signInRecords === false && options.yes ? "DELETE" : undefined,
 		sessionExpiry: options.sessionExpiry,
 		sessionUpdateAge: options.sessionUpdateAge,
 		sessionMaxLifetime: options.sessionMaxLifetime,
