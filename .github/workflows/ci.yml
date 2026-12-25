@@ -7,34 +7,68 @@ on:
   merge_group:
     branches:
       - main
+
+# A new push replaces the outdated run of the same pull request. Every other
+# run has a group of its own, so nothing cancels it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  lint:
+  scope:
+    if: github.event_name == 'push' && vars.MERGE_QUEUE == 'true'
+    uses: ./.github/workflows/scope.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+
+  # Generated files, lint and the smoke test of the stack share one build.
+  build:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
-      cmd: pnpm build && pnpm lint
+      # The handler boots on Ploy's workerd build, the binary the images ship.
+      cmd: >-
+        sudo sh infra/install-workerd.sh /usr/local/bin/workerd
+        && export WORKERD_BIN=/usr/local/bin/workerd
+        && pnpm build
+        && git diff --exit-code
+        && TURBO_CONCURRENCY=2 pnpm lint
+        && pnpm run setup
+        && bash .github/start.sh
 
   migrations:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
       cmd: pnpm migrations:check
 
-  generate:
-    uses: ./.github/workflows/run.yml
-    secrets: inherit
-    with:
-      cmd: pnpm build && git diff --exit-code
-
-  build:
-    uses: ./.github/workflows/run.yml
-    secrets: inherit
-    with:
-      # The handler boots on Ploy's workerd build, the binary the images ship.
-      cmd: sudo sh infra/install-workerd.sh /usr/local/bin/workerd && export WORKERD_BIN=/usr/local/bin/workerd && pnpm build && pnpm run setup && bash .github/start.sh
-
   test:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
       cmd: pnpm build && pnpm run setup && pnpm test:unit
+
+  # `build` does this work now. The ruleset of main still requires the two old
+  # names, and a skipped job satisfies a required check without using a runner.
+  # Remove both once the ruleset no longer lists them.
+  lint:
+    name: lint / run
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+
+  generate:
+    name: generate / run
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1

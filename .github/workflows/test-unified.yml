@@ -1,28 +1,41 @@
 name: test-unified
 
+# Runs in the merge queue if Docker files or dependencies changed (the list is in
+# .github/image-paths.mts). Until the repository variable MERGE_QUEUE is "true",
+# it also runs on such pull requests. Start it by hand to test a branch early.
+# The conditions sit on the jobs: a workflow that a path filter leaves out never
+# reports its required check, and that would block every merge.
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
       - hotfix
   pull_request: {}
+  merge_group:
+    branches:
+      - main
 
+# A new push replaces the outdated run of the same pull request. Every other
+# run has a group of its own, so nothing cancels it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  merged-pr:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/merged-pr.yml
+  scope:
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'true') }}
+    uses: ./.github/workflows/scope.yml
+    with:
+      images: true
     permissions:
+      actions: read
       contents: read
       pull-requests: read
 
   test-unified:
-    needs: merged-pr
-    # A failed lookup leaves the number empty, so the image is still tested.
-    if: ${{ !cancelled() && needs.merged-pr.outputs.number == '' }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' && (github.event_name != 'pull_request' || vars.MERGE_QUEUE != 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

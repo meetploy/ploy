@@ -1,6 +1,10 @@
-name: ci
+name: autofix
 
-on: pull_request
+# Runs when a pull request gets the label `autofix`. To run it again, remove the
+# label and add it once more.
+on:
+  pull_request:
+    types: [labeled]
 
 jobs:
   autofix:
@@ -8,7 +12,7 @@ jobs:
     env:
       TURBO_CONCURRENCY: 2
 
-    if: ${{ github.actor == 'steebchen' || github.actor == 'smakosh' }}
+    if: ${{ github.event.label.name == 'autofix' && (github.actor == 'steebchen' || github.actor == 'smakosh') }}
 
     steps:
       - name: Autofix

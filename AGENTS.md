@@ -314,7 +314,7 @@ This ensures consistent linting and formatting across all packages.
 - Run `pnpm build` to ensure production builds work
 - Run `pnpm format` after code changes
 - Run `cd apps/ui && pnpm generate` after API route changes to update OpenAPI TypeScript types. CI runs `pnpm build && git diff --exit-code`, so a stale generated client fails the build with a dirty-tree error rather than a useful message
-- Both `ci.yml` (lint, migration conflict check, generated-output check, build + stack smoke test, unit tests) and `e2e.yml` (4 shards) run automatically on every pull request — there is no on-demand comment trigger; e2e only skips for forks and dependabot
+- `ci.yml` (build + generated-output check + lint + stack smoke test in one job, unit tests, migration conflict check) runs on every pull request and in the merge queue. `e2e.yml` (4 shards) and the Docker image tests run in the merge queue; until the repository variable `MERGE_QUEUE` is `true` they run on pull requests too. Start `e2e.yml` by hand to test a branch early. Read `docs/ci.md` before changing a workflow: a required check that never reports blocks every merge
 
 ### Clean Up After Yourself
 
