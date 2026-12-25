@@ -11,6 +11,15 @@ import type {
 	ProviderSendResult,
 } from "@/providers/types.js";
 
+/** Providers without a suppression list of their own. */
+const noSuppressionList: Pick<
+	EmailProvider,
+	"getSuppression" | "removeSuppression"
+> = {
+	getSuppression: async () => null,
+	removeSuppression: async () => {},
+};
+
 /**
  * Providers without domain verification: any domain is accepted as soon as it
  * is added, and no DNS records are required.
@@ -65,6 +74,7 @@ export function createLogProvider(): EmailProvider {
 			return { messageId: logged().messageId };
 		},
 		...unverifiedDomains(),
+		...noSuppressionList,
 		async send(email: OutgoingEmail) {
 			logger.info("Email not sent (EMAIL_PROVIDER=log)", {
 				from: email.from,
@@ -103,6 +113,7 @@ export function createSmtpProvider(): EmailProvider {
 		name: "smtp",
 		// No native DSN support: never fabricate an ordinary SMTP auto-reply.
 		...unverifiedDomains(),
+		...noSuppressionList,
 		async send(email: OutgoingEmail) {
 			const info = await transport.sendMail({
 				from: email.from,
