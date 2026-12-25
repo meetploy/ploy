@@ -43,7 +43,22 @@ if (nodeCommand) {
 }
 console.log(`${app}: final image default command exists (${entry})`);
 
-if (app === "sandbox") {
+const services = {
+	sandbox: {
+		answer: "Sandbox Service OK",
+		env: [
+			"SANDBOX_PROVIDER=docker",
+			"SANDBOX_NETWORK_ISOLATION=false",
+			"SANDBOX_SWEEP_INTERVAL_S=0",
+			"PLOY_DIAGNOSTICS_ENABLED=false",
+		],
+	},
+	// Its unused packages are removed from the image after the install.
+	broker: { answer: "Broker Service OK", env: [] },
+};
+const service = Object.hasOwn(services, app) ? services[app] : undefined;
+
+if (service) {
 	// No production credentials, Docker socket, or provider calls. The normal
 	// startup still loads every runtime import and mounts the private APIs.
 	const container = docker([
@@ -53,14 +68,7 @@ if (app === "sandbox") {
 		"none",
 		"--env",
 		"DATABASE_URL=postgres://smoke:smoke@127.0.0.1:5432/smoke",
-		"--env",
-		"SANDBOX_PROVIDER=docker",
-		"--env",
-		"SANDBOX_NETWORK_ISOLATION=false",
-		"--env",
-		"SANDBOX_SWEEP_INTERVAL_S=0",
-		"--env",
-		"PLOY_DIAGNOSTICS_ENABLED=false",
+		...service.env.flatMap((variable) => ["--env", variable]),
 		image,
 	]).stdout.trim();
 	try {
@@ -68,7 +76,7 @@ if (app === "sandbox") {
 		for (let attempt = 0; attempt < 30; attempt++) {
 			const state = JSON.parse(docker(["inspect", container]).stdout)[0].State;
 			if (!state.Running) {
-				throw new Error(`Sandbox default command exited (${state.ExitCode})`);
+				throw new Error(`${app}: default command exited (${state.ExitCode})`);
 			}
 			const probe = docker(
 				[
@@ -76,7 +84,8 @@ if (app === "sandbox") {
 					container,
 					"node",
 					"-e",
-					"fetch('http://127.0.0.1:'+(process.env.PORT||4006)+'/',{signal:AbortSignal.timeout(1000)}).then(async r=>{if(!r.ok||await r.text()!=='Sandbox Service OK')process.exit(1)}).catch(()=>process.exit(1))",
+					"fetch('http://127.0.0.1:'+process.env.PORT+'/',{signal:AbortSignal.timeout(1000)}).then(async r=>{if(!r.ok||await r.text()!==process.argv[1])process.exit(1)}).catch(()=>process.exit(1))",
+					service.answer,
 				],
 				true,
 			);
@@ -87,10 +96,10 @@ if (app === "sandbox") {
 			await setTimeout(1000);
 		}
 		if (!ready) {
-			throw new Error("Sandbox default command did not become ready");
+			throw new Error(`${app}: default command did not become ready`);
 		}
 		console.log(
-			"sandbox: production ENTRYPOINT/CMD loaded runtime imports and served readiness",
+			`${app}: production ENTRYPOINT/CMD loaded runtime imports and served readiness`,
 		);
 	} catch (error) {
 		console.error(docker(["logs", container], true).stdout);
