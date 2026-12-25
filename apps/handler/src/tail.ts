@@ -642,7 +642,17 @@ async function processEvents(
 					: postInternal(env, "/logs/ingest", {
 							...source,
 							url: new URL("/", requestUrl).href,
-							event: { logs: logsWithIds.map(anonymousLog) },
+							event: {
+								logs: logsWithIds.map((log) =>
+									anonymousLog(
+										isUserWorkerEvent
+											? log
+											: // What failed, without the details: an error can name
+												// the requested file.
+												{ ...log, message: log.message.slice(0, 1) },
+									),
+								),
+							},
 						}));
 			} catch (error) {
 				const formattedError = formatError(error);

@@ -1092,6 +1092,34 @@ describe("request logs off", () => {
 		expectNoCaller(calls);
 	});
 
+	it("stores what failed in the handler without the error", async () => {
+		const failed = (requestLogs: string): TraceEvent => {
+			const of = event(requestLogs);
+			of.logs?.push({
+				level: "error",
+				timestamp: Date.now(),
+				message: [
+					"[handler] fetchAssetFromS3 error:",
+					{ name: "AccessDenied", message: "/assets/secret.js", requestId },
+				],
+			});
+			return of;
+		};
+		const [full] = await sent(failed("full"));
+		expect(full.path).toBe("/logs/ingest");
+		expect(full.all).toContain("/assets/secret.js");
+
+		const off = await sent(failed("off"));
+		expect(off.map((call) => call.path)).toEqual([
+			"/logs/ingest",
+			"/requests/count",
+		]);
+		expect(off[0].body.event).toMatchObject({
+			logs: [{ message: ["[handler] fetchAssetFromS3 error:"] }],
+		});
+		expectNoCaller(off);
+	});
+
 	it("counts exactly the numbers that full would store", async () => {
 		const [full] = await sent(event("full"));
 		const [off] = await sent(event("off"));

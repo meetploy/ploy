@@ -24,3 +24,14 @@ const HOUR_MS = 3_600_000;
 export function fullHour(time: Date | number): Date {
 	return new Date(Math.floor(Number(time) / HOUR_MS) * HOUR_MS);
 }
+
+/**
+ * Where a read of a project's console lines since a time has to start: with
+ * request logs off, the lines only know their hour.
+ */
+export function consoleLinesSince(
+	since: Date,
+	requestLogs: RequestLogsSetting,
+): Date {
+	return requestLogs === "off" ? fullHour(since) : since;
+}

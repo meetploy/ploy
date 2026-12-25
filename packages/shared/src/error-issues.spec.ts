@@ -507,6 +507,17 @@ describe("groupErrorEvents", () => {
 		expect(issues).toEqual([]);
 	});
 
+	it("names no path for errors stored without one", () => {
+		const { issues, pathCount } = groupErrorEvents(
+			["1", "2"].map((id) => ({
+				...event(id, uncaught("TypeError", "boom", `    at a (${SITE}:1:1)`)),
+				requestUrl: "",
+			})),
+		);
+		expect(pathCount).toBe(0);
+		expect(issues).toMatchObject([{ count: 2, paths: [], pathCount: 0 }]);
+	});
+
 	it("keeps an uncaught error and the same error logged apart", () => {
 		const stack = `    at chargeCard (${SITE}:1018:9)`;
 		const { issues } = groupErrorEvents([

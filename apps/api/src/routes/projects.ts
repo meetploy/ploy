@@ -62,6 +62,7 @@ import {
 import { logger } from "@meetploy/logger";
 import {
 	canManageOrganization,
+	consoleLinesSince,
 	getMaxBranchLength,
 	isReservedDeploymentSubdomain,
 	normalizeLogMessage,
@@ -2315,7 +2316,12 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		conditions.push(inArray(tables.liveLog.deploymentId, deploymentIds));
 	}
 	if (timeThreshold) {
-		conditions.push(gte(tables.liveLog.timestamp, timeThreshold));
+		conditions.push(
+			gte(
+				tables.liveLog.timestamp,
+				consoleLinesSince(timeThreshold, project.requestLogs),
+			),
+		);
 	}
 	if (filterLevel) {
 		conditions.push(eq(tables.liveLog.level, filterLevel as LiveLogLevel));
@@ -2329,9 +2335,9 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		.from(tables.liveLog)
 		.where(and(...conditions))
 		.orderBy(
-			timeRange
-				? asc(tables.liveLog.timestamp)
-				: desc(tables.liveLog.timestamp),
+			...[tables.liveLog.timestamp, tables.liveLog.sequence].map((column) =>
+				timeRange ? asc(column) : desc(column),
+			),
 		)
 		.limit(limit);
 

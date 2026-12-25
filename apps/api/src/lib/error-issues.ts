@@ -144,7 +144,7 @@ export async function readErrorIssues(options: {
 			RAW: (table) =>
 				sql`not (${table.metadata} ->> 'source' = 'dispatcher' and ${table.message} ->> 'message' like '[handler] %')`,
 		},
-		orderBy: { timestamp: "desc" },
+		orderBy: { timestamp: "desc", sequence: "desc" },
 		limit: MAX_ERROR_EVENTS,
 	});
 

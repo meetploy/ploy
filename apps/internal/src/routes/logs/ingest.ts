@@ -163,6 +163,22 @@ function mergeLogMetadata(
 	return Object.keys(combinedMetadata).length > 0 ? combinedMetadata : null;
 }
 
+/** Leaves out which run of a workflow logged the line. */
+function withoutWorkflowRun(
+	metadata: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+	return (
+		metadata &&
+		Object.fromEntries(
+			Object.entries(metadata).map(([key, value]) =>
+				(key === "workflow" || key === "workflowStep") && isObjectRecord(value)
+					? [key, { ...value, workflowExecutionId: undefined }]
+					: [key, value],
+			),
+		)
+	);
+}
+
 logsRoutes.openapi(ingestRoute, async (c) => {
 	const { url, traceId, workflow, event, ...source } = c.req.valid("json") as {
 		url: string;
@@ -238,11 +254,14 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					requestUrl: keepsRequestLogs ? url : "",
 					level: levelMap[log.level] ?? LiveLogLevel.LOG,
 					message: formatToUnifiedLog(log.message),
-					metadata: combinedMetadata,
+					metadata: keepsRequestLogs
+						? combinedMetadata
+						: withoutWorkflowRun(combinedMetadata),
 					timestamp: keepsRequestLogs
 						? timestamp
 						: fullHour(new Date(timestamp)).toISOString(),
 					traceId: anonymous ? undefined : traceId,
+					anonymous: keepsRequestLogs ? undefined : true,
 				};
 				await publishLiveLogEntry(entry);
 			}

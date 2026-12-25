@@ -222,6 +222,8 @@ export interface QueuedLiveLogEntry {
 	timestamp: string;
 	traceId?: string;
 	price?: string | null;
+	/** Request logs of the project are off, so it must not lead to a request. */
+	anonymous?: boolean;
 }
 
 export interface StreamLiveLogEntry extends QueuedLiveLogEntry {

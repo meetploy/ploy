@@ -48,10 +48,8 @@ export async function recordWorkflowFailures(
 			error,
 			requestUrl: `/_ploy/workflow/${encodeURIComponent(execution.workflowName)}`,
 			traceId: execution.traceId ?? execution.id,
-			metadata: {
-				workflowId: execution.workflowId,
-				workflowExecutionId: execution.id,
-			},
+			metadata: { workflowId: execution.workflowId },
+			runMetadata: { workflowExecutionId: execution.id },
 		});
 	}
 }
@@ -157,6 +155,7 @@ async function recordDeadLetter(
 		error,
 		requestUrl: `/_ploy/queue/${encodeURIComponent(name)}`,
 		traceId: message.id,
-		metadata: { queueId: message.queueId, queueMessageId: message.id },
+		metadata: { queueId: message.queueId },
+		runMetadata: { queueMessageId: message.id },
 	});
 }

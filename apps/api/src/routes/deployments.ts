@@ -36,6 +36,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import {
+	consoleLinesSince,
 	formatUnifiedLogMessage,
 	getMaxBranchLength,
 	sanitizeBranchForUrl,
@@ -932,14 +933,19 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 
-	await getAuthorizedDeployment(deploymentId, user!.id);
+	const { project } = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
 	// Build where conditions
 	const conditions = [eq(tables.liveLog.deploymentId, deploymentId)];
 	if (timeThreshold) {
-		conditions.push(gte(tables.liveLog.timestamp, timeThreshold));
+		conditions.push(
+			gte(
+				tables.liveLog.timestamp,
+				consoleLinesSince(timeThreshold, project.requestLogs),
+			),
+		);
 	}
 
 	// Fetch logs
@@ -947,7 +953,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 		.select()
 		.from(tables.liveLog)
 		.where(and(...conditions))
-		.orderBy(asc(tables.liveLog.timestamp))
+		.orderBy(asc(tables.liveLog.timestamp), asc(tables.liveLog.sequence))
 		.limit(limit);
 
 	// Get total count

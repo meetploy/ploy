@@ -62,10 +62,23 @@ Every response of such a project carries `X-Ploy-Request-Logs: off`, so that a p
 
 The handler and its tail worker talk through lines in the handler's own log. Events of customer code reach the tail through an entrypoint of their own (`UserWorkerTail`), so an app that logs such a line cannot be taken for the handler.
 
+### Console lines, errors and alerts
+
+A line an app logs is stored as before, because the app decides what is in it. What Ploy adds is cut: a random id, no URL, trace id, browser or workflow run, and the full hour in every column, also in those for storing and billing. Of a line the handler itself logs, only the first part is kept ("fetchAssetFromS3 error"), because the error can name the requested file.
+
+- `live_log.sequence` numbers these lines per deployment, so that they keep their order within the hour. It is empty for lines of projects with `full`. `live_log_sequence` holds the last number.
+- `processed_at` stays empty, because the hourly aggregation finds new lines by its exact time. Errors are added to the hourly counts when they are stored instead.
+- Billing charges the same per line. It writes the full hour, and neither changes `updated_at` of the organization nor logs a line.
+- A time range covers every line of an hour it touches: "the last 5 minutes" shows the lines of the whole hour. Filtering by a trace id finds nothing, so the pages of a cron run or a workflow run show no lines.
+- Failures Ploy logs itself (cron runs, workflows, queues, email, auth hooks) follow the same rule and do not say which run failed.
+- Error issues have no path and no trace id. First and last seen are the full hour.
+- **Error alerts wait for the full hour.** The lines of an hour are scanned once it is over, and again until 15 minutes later for lines that were stored late. An alert is therefore sent up to about 65 minutes after the error. Rules that ignore a path never match. Alerts about failed deploys are not affected.
+
 ## Not covered yet
 
 - Diagnostic events, lines the handler prints, and the request log and traces of the internal API.
-- Sign-in limits and addresses in Ploy Auth, usage tables, error reports and alerts.
+- Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
+- Queue messages, workflow, cron and timer runs, and incoming email.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
 - Database backups keep deleted data for as long as the backups are kept.

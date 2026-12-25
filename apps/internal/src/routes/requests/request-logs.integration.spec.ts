@@ -349,6 +349,39 @@ describe("a console line of a project with request logs off", () => {
 	});
 });
 
+describe("a line of a workflow step", () => {
+	const run = `run-${randomUUID()}`;
+	const line = (of: Target) => {
+		const body = consoleLog(of);
+		return {
+			...body,
+			workflow: { workflowName: "sync", workflowExecutionId: run },
+			event: {
+				...body.event,
+				logs: body.event.logs.map((log) => ({
+					...log,
+					metadata: {
+						workflowStep: { stepName: "fetch", workflowExecutionId: run },
+					},
+				})),
+			},
+		};
+	};
+
+	it.each([
+		["does not name the run with request logs off", () => off, 0],
+		["names the run with request logs full", () => full, 2],
+	])("%s", async (_, target, mentions) => {
+		expect((await post("/logs/ingest", line(target()))).status).toBe(200);
+		const [stored] = await entries(LIVE_LOG_STREAM);
+		expect(stored).toContain('"workflowName":"sync"');
+		expect(stored).toContain('"stepName":"fetch"');
+		expect(stored.split(run)).toHaveLength(mentions + 1);
+		// Tells the worker how to store it.
+		expect(stored.includes('"anonymous":true')).toBe(mentions === 0);
+	});
+});
+
 describe("a project with request logs full", () => {
 	it("is recorded as before", async () => {
 		await post("/requests/ingest", requestLog(full));

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
 	db,
 	DeploymentStatus,
@@ -21,6 +23,7 @@ import { logger } from "@meetploy/logger";
 import {
 	errorAlertSource,
 	errorAlertStackText,
+	fullHour,
 	groupErrorEvents,
 	matchErrorAlertIgnoreRule,
 	MAX_LOG_FIELD_CHARS,
@@ -185,6 +188,45 @@ export async function failedDeployEvents(
 	}));
 }
 
+type ErrorLogQuery = NonNullable<
+	Parameters<typeof db.query.liveLog.findMany>[0]
+>;
+
+async function readErrorLogs(
+	where: NonNullable<ErrorLogQuery["where"]>,
+	orderBy: ErrorLogQuery["orderBy"],
+	limit: number,
+) {
+	const rows = await db.query.liveLog.findMany({
+		columns: {
+			id: true,
+			timestamp: true,
+			deploymentId: true,
+			requestUrl: true,
+			traceId: true,
+			metadata: true,
+			sequence: true,
+		},
+		extras: {
+			text: (table) =>
+				sql<string>`left(concat_ws(' ', ${table.message} ->> 'message', ${table.message} ->> 'payload'), ${MAX_PARSED_CHARS})`,
+		},
+		where: {
+			...where,
+			level: LiveLogLevel.ERROR,
+			RAW: (table) =>
+				sql`not (${table.metadata} ->> 'source' = 'dispatcher' and ${table.message} ->> 'message' like '[handler] %')`,
+		},
+		orderBy,
+		limit,
+	});
+	return rows.map(({ text, ...row }) => ({
+		...row,
+		message: { message: text },
+		timestamp: row.timestamp.toISOString(),
+	}));
+}
+
 async function detectNewIssues(
 	settings: Settings,
 	project: AlertProject,
@@ -204,39 +246,119 @@ async function detectNewIssues(
 	const deploymentIds = await scannedDeploymentIds(project, from);
 
 	const rows = deploymentIds.length
-		? await db.query.liveLog.findMany({
-				columns: {
-					id: true,
-					timestamp: true,
-					deploymentId: true,
-					requestUrl: true,
-					traceId: true,
-					metadata: true,
-				},
-				extras: {
-					text: (table) =>
-						sql<string>`left(concat_ws(' ', ${table.message} ->> 'message', ${table.message} ->> 'payload'), ${MAX_PARSED_CHARS})`,
-				},
-				where: {
+		? await readErrorLogs(
+				{
 					deploymentId: { in: deploymentIds },
 					timestamp: { gte: from, lte: now },
-					level: LiveLogLevel.ERROR,
-					RAW: (table) =>
-						sql`not (${table.metadata} ->> 'source' = 'dispatcher' and ${table.message} ->> 'message' like '[handler] %')`,
+					...(baseline ? {} : { sequence: { isNull: true } }),
 				},
-				orderBy: { timestamp: baseline ? "desc" : "asc" },
+				baseline
+					? { timestamp: "desc", sequence: "desc" }
+					: { timestamp: "asc" },
 				limit,
-			})
+			)
 		: [];
 
-	const { issues } = groupErrorEvents([
-		...rows.map(({ text, ...row }) => ({
-			...row,
-			message: { message: text },
-			timestamp: row.timestamp.toISOString(),
-		})),
-		...(await failedDeployEvents(project, from, now)),
-	]);
+	await recordIssues(
+		settings,
+		project,
+		channels,
+		[...rows, ...(await failedDeployEvents(project, from, now))],
+		{ baseline, anonymousAt: rows.some(isAnonymous) ? now : null },
+	);
+
+	const last = rows.at(-1);
+	const cursor =
+		!baseline && rows.length === limit && last
+			? new Date(last.timestamp)
+			: new Date(now.getTime() - ERROR_ALERT_SCAN_OVERLAP_MS);
+	await db
+		.update(tables.projectErrorAlertSettings)
+		.set(
+			baseline
+				? { baselinedAt: now, scanCursor: cursor }
+				: { scanCursor: cursor },
+		)
+		.where(eq(tables.projectErrorAlertSettings.id, settings.id));
+
+	if (!baseline) {
+		await detectHourlyIssues(settings, project, channels, now);
+	}
+}
+
+function isAnonymous(row: { sequence: number | null }): boolean {
+	return row.sequence !== null;
+}
+
+/**
+ * Logs stored while request logs of the project were off only know their hour.
+ * They are scanned once it is over, so that the time of an alert does not tell
+ * when the request was.
+ */
+async function detectHourlyIssues(
+	settings: Settings,
+	project: AlertProject,
+	channels: Channel[],
+	now: Date,
+): Promise<void> {
+	const hourEnd = fullHour(now);
+	const hour = fullHour(hourEnd.getTime() - 1);
+	const scan =
+		settings.hourScan?.hour === hour.toISOString() ? settings.hourScan : null;
+	if (scan?.done) {
+		return;
+	}
+	const deployments = await db.query.liveLogSequence.findMany({
+		where: { deploymentId: { in: await scannedDeploymentIds(project, hour) } },
+		columns: { deploymentId: true },
+	});
+	if (!deployments.length) {
+		return;
+	}
+
+	const sequences = { ...scan?.sequences };
+	const rows = await readErrorLogs(
+		{
+			timestamp: { eq: hour },
+			OR: deployments.map(({ deploymentId }) => ({
+				deploymentId,
+				sequence: { gt: sequences[deploymentId] ?? 0 },
+			})),
+		},
+		{ deploymentId: "asc", sequence: "asc" },
+		ERROR_ALERT_SCAN_LIMIT,
+	);
+	await recordIssues(settings, project, channels, [...rows].reverse(), {
+		baseline: false,
+		anonymousAt: now,
+	});
+
+	for (const row of rows) {
+		sequences[row.deploymentId] = row.sequence ?? 0;
+	}
+	await db
+		.update(tables.projectErrorAlertSettings)
+		.set({
+			hourScan: {
+				hour: hour.toISOString(),
+				sequences,
+				done:
+					rows.length < ERROR_ALERT_SCAN_LIMIT &&
+					now.getTime() - hourEnd.getTime() >= ERROR_ALERT_SCAN_OVERLAP_MS,
+			},
+		})
+		.where(eq(tables.projectErrorAlertSettings.id, settings.id));
+}
+
+/** Stores the issues the events belong to and queues alerts for new ones. */
+async function recordIssues(
+	settings: Settings,
+	project: AlertProject,
+	channels: Channel[],
+	events: ErrorEventInput[],
+	{ baseline, anonymousAt }: { baseline: boolean; anonymousAt: Date | null },
+): Promise<void> {
+	const { issues } = groupErrorEvents(events);
 
 	const created: string[] = [];
 	const issueTable = tables.projectErrorIssue;
@@ -247,6 +369,10 @@ async function detectNewIssues(
 				? null
 				: matchErrorAlertIgnoreRule({ ...issue, path }, settings.ignoreRules);
 			return {
+				// The default id contains the time.
+				...(anonymousAt
+					? { id: randomUUID(), createdAt: fullHour(anonymousAt) }
+					: {}),
 				projectId: project.id,
 				fingerprint: issue.fingerprint,
 				type: issue.type?.slice(0, 200) ?? null,
@@ -301,20 +427,6 @@ async function detectNewIssues(
 			)
 			.onConflictDoNothing();
 	}
-
-	const last = rows.at(-1);
-	const cursor =
-		!baseline && rows.length === limit && last
-			? last.timestamp
-			: new Date(now.getTime() - ERROR_ALERT_SCAN_OVERLAP_MS);
-	await db
-		.update(tables.projectErrorAlertSettings)
-		.set(
-			baseline
-				? { baselinedAt: now, scanCursor: cursor }
-				: { scanCursor: cursor },
-		)
-		.where(eq(tables.projectErrorAlertSettings.id, settings.id));
 }
 
 async function deliverChannelAlerts(
