@@ -71,4 +71,4 @@ Sub-processors may process personal data outside the EEA, Switzerland, or the UK
 
 ## 6. Contact
 
-For questions about this list or data processing terms, email [contact@meetploy.com](mailto:contact@meetploy.com).
+We sign a data processing agreement on request, and this page lists our sub-processors. To ask for an agreement, or if you have questions about this list or data processing terms, email [contact@meetploy.com](mailto:contact@meetploy.com).
