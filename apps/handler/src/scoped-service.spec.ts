@@ -601,29 +601,33 @@ describe("sandbox bindings", () => {
 			sandboxBindings: [{ bindingName: "Sandbox" }],
 		});
 		expect(wrapper).toContain(
-			'userEnv.Sandbox = initializeSandbox("Sandbox", withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", {"organizationId":"org","projectId":"project","deploymentId":"deployment"});',
+			'userEnv.Sandbox = initializeSandbox("Sandbox", withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", { ...{"organizationId":"org","projectId":"project","deploymentId":"deployment"}, capabilities: __ploySandboxCapabilities });',
 		);
 		expect(wrapper).not.toMatch(/Bearer|eyJ/);
 	});
 
-	it("advertises the launch TTL only when the sandbox service enforces it", () => {
-		const enforced = generateWrapperCode({
+	it("asks for the capabilities through the scoped service, not at load", async () => {
+		const wrapper = generateWrapperCode({
 			...config,
-			sandboxBindings: [{ bindingName: "Sandbox" }],
-			sandboxLaunchTtl: true,
+			sandboxBindings: [{ bindingName: "Sandbox" }, { bindingName: "Other" }],
 		});
-		expect(enforced).toContain(
-			'"http://sandbox/", {"organizationId":"org","projectId":"project","deploymentId":"deployment","capabilities":{"launchTtlSeconds":true}});',
+		expect(
+			wrapper.match(/await sandboxCapabilities\(.*\)/g),
+			"one question for all sandbox bindings",
+		).toEqual([
+			'await sandboxCapabilities(withDiagnosticContext(platformEnv.__ploySandbox, request), request.headers.get("X-Ploy-Cron-Trigger") === "true")',
+		]);
+		expect(wrapper).not.toContain("launchTtlSeconds");
+		expect(generateWrapperCode(config)).not.toContain("sandboxCapabilities");
+
+		const t = targets();
+		const response = await fetchScopedService(
+			new Request("http://sandbox/v1/sandboxes/capabilities"),
+			t,
+			sandboxScopes.sandbox,
 		);
-		for (const sandboxLaunchTtl of [false, undefined]) {
-			expect(
-				generateWrapperCode({
-					...config,
-					sandboxBindings: [{ bindingName: "Sandbox" }],
-					sandboxLaunchTtl,
-				}),
-			).not.toContain("launchTtlSeconds");
-		}
+		expect(response.status).toBe(200);
+		expect(t.calls[0]?.service).toBe("sandbox");
 	});
 
 	it("signs the pinned scope into every call and replaces a caller's token", async () => {

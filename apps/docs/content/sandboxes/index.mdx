@@ -56,9 +56,18 @@ values are capped, and a project sandbox recipe refuses values above its
 approved TTL. It does not change a sandbox that is already running.
 
 The lifetime is only enforced by sandbox providers that support it (the hosted
-Boat provider). Check `env.SANDBOX.capabilities.launchTtlSeconds`: it is `true`
-only there. On other providers, such as self-hosted Docker, it is absent and
-`ttlSeconds` is not applied.
+Boat provider). On other providers, such as self-hosted Docker, every call
+through a client created with `ttlSeconds` (except `inspect` and `destroy`)
+fails with status 400, so your limit is never dropped silently.
+Calls without `ttlSeconds` work on every provider. Local development with
+`ploy dev` accepts the option but does not enforce it.
+
+To check first, read `env.SANDBOX.capabilities.launchTtlSeconds`. It is `true`
+once Ploy knows that the provider enforces the lifetime, and absent otherwise.
+It can also be absent for a short time while the sandbox service is
+unavailable, so don't store a missing value: read it again on the next request
+or cron run. Ploy asks again on the first request at least 5 seconds after a
+failed answer, and on every cron run.
 
 ## Basic Example
 

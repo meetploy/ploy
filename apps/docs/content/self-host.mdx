@@ -327,6 +327,10 @@ run on a pluggable backend, selected with `SANDBOX_PROVIDER`:
 - `docker` is the default and the runtime Ploy ships. Each sandbox is a
   Docker container on the sandbox host, with per-project network isolation.
   This requires the sandbox service to have access to a Docker daemon.
+  Docker cannot enforce a sandbox lifetime, so calls through
+  `env.<binding>.get(id, { ttlSeconds })` fail with status 400. Earlier versions
+  ignored `ttlSeconds` here; remove it from your workers when you upgrade, or
+  use `boat`.
 - `boat` runs sandboxes on the hosted [Boat](https://docs.boat.dev) provider
   instead. No local Docker daemon or network-isolation setup is needed — Boat
   manages the machines. Set `BOAT_API_KEY` (from the Boat dashboard; a paid

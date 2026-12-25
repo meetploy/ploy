@@ -108,7 +108,7 @@ import {
 	timeWorkerLoad,
 	timingSampleRate,
 } from "./request-timing.js";
-import { sandboxLaunchTtlSupported } from "./sandbox-capabilities.js";
+import { SANDBOX_CAPABILITIES_RUNTIME_CODE } from "./sandbox-capabilities-runtime-code.js";
 import {
 	parseTenantCpuShareLimit,
 	TENANT_HEADER,
@@ -1463,6 +1463,9 @@ function loadDeploymentWorker(
 				modules["__ploy_runtime/sandbox-runtime.js"] = {
 					js: SANDBOX_RUNTIME_CODE,
 				};
+				modules["__ploy_runtime/sandbox-capabilities.js"] = {
+					js: SANDBOX_CAPABILITIES_RUNTIME_CODE,
+				};
 			}
 			if (hasServiceBindings) {
 				modules["__ploy_runtime/service-runtime.js"] = {
@@ -1497,15 +1500,8 @@ function loadDeploymentWorker(
 			}
 		}
 
-		// Sandbox bindings advertise and send a launch TTL only when the sandbox
-		// service reports a provider that enforces it.
-		const sandboxLaunchTtl = hasSandboxBindings
-			? await sandboxLaunchTtlSupported(env.sandbox)
-			: false;
-
 		// Always create wrapper (even without bindings) so worker-console is applied to all workers
 		const wrapperCode = generateWrapperCode({
-			sandboxLaunchTtl,
 			workerKey,
 			projectId,
 			deploymentId,
@@ -2401,11 +2397,6 @@ export interface WrapperConfig {
 	workflowBindings: WorkflowBinding[];
 	timerBindings: TimerBinding[];
 	sandboxBindings: SandboxBinding[];
-	/**
-	 * The sandbox service's provider enforces a per-launch TTL (its
-	 * `/capabilities`): bindings advertise `launchTtlSeconds` and send it.
-	 */
-	sandboxLaunchTtl?: boolean;
 	serviceBindings: ServiceBinding[];
 	/** Declared service bindings without a target; their calls answer 503. */
 	unavailableServiceBindings?: string[];
@@ -2624,21 +2615,21 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	if (config.sandboxBindings.length > 0) {
 		imports.push(
 			'import { initializeSandbox } from "./__ploy_runtime/sandbox-runtime.js";',
+			'import { sandboxCapabilities } from "./__ploy_runtime/sandbox-capabilities.js";',
 		);
 		const scopeLiteral = JSON.stringify({
 			organizationId: config.organizationId,
 			projectId: config.projectId,
 			deploymentId: config.deploymentId,
-			// Read by the binding, never sent: only scope ids go to the service.
-			...(config.sandboxLaunchTtl === true
-				? { capabilities: { launchTtlSeconds: true } }
-				: {}),
 		});
+		envInjections.push(
+			'const __ploySandboxCapabilities = await sandboxCapabilities(withDiagnosticContext(platformEnv.__ploySandbox, request), request.headers.get("X-Ploy-Cron-Trigger") === "true");',
+		);
 		for (const b of config.sandboxBindings) {
 			envInjections.push(
 				`userEnv.${b.bindingName} = initializeSandbox(${JSON.stringify(
 					b.bindingName,
-				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", ${scopeLiteral});`,
+				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", { ...${scopeLiteral}, capabilities: __ploySandboxCapabilities });`,
 			);
 		}
 	}

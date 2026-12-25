@@ -7,8 +7,8 @@
  */
 export const SANDBOX_RUNTIME_CODE = `
 const __ploySandboxInspectionCapabilities = Object.freeze({ readOnlyInspection: true });
-// Only where the platform reports that the sandbox provider enforces a launch
-// TTL (scope.capabilities.launchTtlSeconds, from the service's /capabilities).
+// Only once the platform knows that the sandbox provider enforces a launch TTL
+// (scope.capabilities.launchTtlSeconds, from the service's /capabilities).
 const __ploySandboxLaunchTtlCapabilities = Object.freeze({ readOnlyInspection: true, launchTtlSeconds: true });
 
 function __ploySandboxLaunch(options) {
@@ -127,17 +127,17 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 	const serviceUrl = hasServiceBinding ? serviceUrlOrScope : serviceOrUrl;
 	const scopeBase = hasServiceBinding ? scopeOrToken : serviceUrlOrScope;
 	const token = hasServiceBinding ? maybeToken : scopeOrToken;
-	const capabilities =
+	// Read on every access: the platform may learn it after this binding was made.
+	const capabilities = () =>
 		scopeBase && scopeBase.capabilities && scopeBase.capabilities.launchTtlSeconds === true
 			? __ploySandboxLaunchTtlCapabilities
 			: __ploySandboxInspectionCapabilities;
 	return {
-		get capabilities() { return capabilities; },
+		get capabilities() { return capabilities(); },
 		get(id, options) {
-			const requested = __ploySandboxLaunch(options);
-			// A provider that cannot enforce the TTL is not sent one: it is not
-			// advertised (capabilities.launchTtlSeconds), and the service refuses it.
-			const launch = capabilities.launchTtlSeconds === true ? requested : undefined;
+			// Sent whatever the capabilities say: the service enforces the TTL or
+			// refuses the call, so a caller's limit is never dropped silently.
+			const launch = __ploySandboxLaunch(options);
 			const scope = {
 				organizationId: scopeBase.organizationId,
 				projectId: scopeBase.projectId,
@@ -147,7 +147,7 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 			};
 			return {
 				id: id,
-				get capabilities() { return capabilities; },
+				get capabilities() { return capabilities(); },
 				async inspect(options) {
 					const r = await __ploySandboxCall(service, serviceUrl, id, "inspect", {
 						processId: options?.processId,
