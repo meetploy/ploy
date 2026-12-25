@@ -166,7 +166,7 @@ function startInstance<Binding>(name: string, initializer: string) {
 		performance: runtimePerformance,
 		setTimeout: (callback: () => void, delayMs: number) => {
 			if (heldTimers + timers.size >= MAX_TIMERS) {
-				throw new TimerRefusedError();
+				throw new TimerRefusedError("too many timers");
 			}
 			const timer = setTimeout(() => {
 				try {
@@ -667,20 +667,26 @@ describe("cache calls", () => {
 		expect(activeTimers.size).toBe(0);
 	});
 
-	it("have time for the second send when the worker computed meanwhile", async () => {
-		answer = (response, body) => {
-			if (received.length === 1) {
-				setTimeout(() => response.destroy(), 100);
-			} else {
-				after(500, VALUE)(response, body);
-			}
-		};
-		const call = startCache().get("a");
-		await vi.waitFor(() => expect(received).toHaveLength(1), { interval: 5 });
-		block(1500);
+	it.each([MAX_TIMERS, 2])(
+		"have time for the second send when the worker computed meanwhile (%i timers left)",
+		async (timersLeft) => {
+			heldTimers = MAX_TIMERS - timersLeft;
+			answer = (response, body) => {
+				if (received.length === 1) {
+					setTimeout(() => response.destroy(), 200);
+				} else {
+					after(500, VALUE)(response, body);
+				}
+			};
+			const call = startCache().get("a");
+			await vi.waitFor(() => expect(received).toHaveLength(1), { interval: 5 });
+			// By then the measuring timer has fired and was set again.
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			block(1500);
 
-		expect(await call).toBe("stored");
-	});
+			expect(await call).toBe("stored");
+		},
+	);
 
 	it("start no pause when connections fail, and are then sent only once", async () => {
 		const flaky = vi.fn(service.fetch);
@@ -857,6 +863,73 @@ describe("cache calls", () => {
 			expect(activeTimers.size).toBe(0);
 		},
 		15_000,
+	);
+
+	it.each(KINDS)(
+		"are all answered when no timer is left to measure with (as a $kind)",
+		async ({ as }) => {
+			heldTimers = MAX_TIMERS - 8;
+			// The answers are there before the first timer of any call fires.
+			const { cache, runAsDelivery } = startWorker({
+				fetch: async () => Response.json({ success: true, value: "stored" }),
+			});
+
+			const results = await as(runAsDelivery)(() =>
+				Promise.all(Array.from({ length: 8 }, () => outcome(cache.get("a")))),
+			);
+
+			expect(results).toEqual(
+				Array.from({ length: 8 }, () => ({ value: "stored" })),
+			);
+			expect(activeTimers.size).toBe(0);
+		},
+	);
+
+	it.each([
+		{ ...KINDS[0], lostAfterMs: 700, limitMs: 1000 },
+		{ ...KINDS[1], lostAfterMs: 7000, limitMs: 10_000 },
+	])(
+		"share one time limit between both sends when no timer is left to measure with (as a $kind)",
+		async ({ as, lostAfterMs, limitMs }) => {
+			answer = (response) => {
+				if (received.length === 1) {
+					setTimeout(() => response.destroy(), lostAfterMs);
+				}
+			};
+			heldTimers = MAX_TIMERS - 1;
+			const { cache, runAsDelivery } = startWorker();
+
+			const { result, ms } = await timed(() =>
+				as(runAsDelivery)(() => outcome(cache.get("a"))),
+			);
+
+			expect(result).toEqual(unavailable);
+			expect(received).toHaveLength(2);
+			expect(ms).toBeGreaterThan(limitMs * 0.9);
+			expect(ms).toBeLessThan(limitMs * 1.3);
+			expect(activeTimers.size).toBe(0);
+		},
+		25_000,
+	);
+
+	it.each(KINDS)(
+		"are not sent without a time limit, and say why (as a $kind)",
+		async ({ as }) => {
+			heldTimers = MAX_TIMERS;
+			const { cache, runAsDelivery } = startWorker();
+
+			const result = await as(runAsDelivery)(() => outcome(cache.get("a")));
+
+			expect(result).toEqual(unavailable);
+			expect(result).toHaveProperty(
+				"error.cause",
+				expect.any(TimerRefusedError),
+			);
+			expect(received).toEqual([]);
+
+			heldTimers = 0;
+			expect(await as(runAsDelivery)(() => cache.get("a"))).toBe("stored");
+		},
 	);
 
 	it("pass on an error answer without a pause", async () => {
