@@ -832,7 +832,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			},
 			{
 				title: "Read the user on the server",
-				body: "Server-side helpers verify the session and return the user, who is a row in your own database that you can join against.",
+				body: "Server-side helpers verify the session and return the user, who is a row in a database attached to your project that you can join against.",
 			},
 		],
 		limits: {
