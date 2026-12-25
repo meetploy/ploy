@@ -202,6 +202,31 @@ function sdkTests() {
 			url.replace(`https://sandbox.test/v1/sandboxes/${id}/`, ""),
 			(JSON.parse(String(init.body)) as { launch?: unknown }).launch,
 		]);
+	const ttl = { ttlSeconds: 120 };
+	/** What everyAction sends, in order. */
+	const EVERY_LAUNCH = [
+		["exec", ttl],
+		["exec-stream", ttl],
+		["files/write", ttl],
+		["files/read", ttl],
+		["files/delete", ttl],
+		["files/mkdir", ttl],
+		["files/list", ttl],
+		["git-checkout", ttl],
+		["env", ttl],
+		["processes/start", ttl],
+		["processes/list", ttl],
+		["processes/get", ttl],
+		["processes/logs", ttl],
+		["processes/logs-stream", ttl],
+		["processes/kill", ttl],
+		["sessions", ttl],
+		["files/read", ttl],
+		["processes/kill", ttl],
+		// Inspection and destroy never launch.
+		["inspect", undefined],
+		["destroy", undefined],
+	];
 	test("with an enforcing provider, get(id, { ttlSeconds }) sends the TTL with every action that can launch or resume", async () => {
 		const fetch = actionFetch();
 		const namespace = initialize("Sandbox", { fetch }, "https://sandbox.test", {
@@ -212,30 +237,7 @@ function sdkTests() {
 		expect(namespace.capabilities?.launchTtlSeconds).toBe(true);
 		expect(namespace.get("task").capabilities?.launchTtlSeconds).toBe(true);
 		await everyAction(namespace, "task");
-		const ttl = { ttlSeconds: 120 };
-		expect(launches(fetch, "task")).toEqual([
-			["exec", ttl],
-			["exec-stream", ttl],
-			["files/write", ttl],
-			["files/read", ttl],
-			["files/delete", ttl],
-			["files/mkdir", ttl],
-			["files/list", ttl],
-			["git-checkout", ttl],
-			["env", ttl],
-			["processes/start", ttl],
-			["processes/list", ttl],
-			["processes/get", ttl],
-			["processes/logs", ttl],
-			["processes/logs-stream", ttl],
-			["processes/kill", ttl],
-			["sessions", ttl],
-			["files/read", ttl],
-			["processes/kill", ttl],
-			// Inspection and destroy never launch.
-			["inspect", undefined],
-			["destroy", undefined],
-		]);
+		expect(launches(fetch, "task")).toEqual(EVERY_LAUNCH);
 		// Scope ids only: the capability flag is never sent.
 		expect(
 			JSON.parse(String(fetch.mock.calls[0][1].body)).scope,
@@ -245,7 +247,7 @@ function sdkTests() {
 			JSON.parse(String(fetch.mock.calls.at(-1)![1].body)),
 		).not.toHaveProperty("launch");
 	});
-	test("without an enforcing provider the TTL is neither advertised nor sent", async () => {
+	test("without a known enforcing provider the TTL is still sent with every action that can launch, and not advertised", async () => {
 		const fetch = actionFetch();
 		const namespace = initialize("Sandbox", { fetch }, "https://sandbox.test", {
 			organizationId: "org",
@@ -256,9 +258,26 @@ function sdkTests() {
 			readOnlyInspection: true,
 		});
 		await everyAction(namespace, "task");
+		expect(launches(fetch, "task")).toEqual(EVERY_LAUNCH);
+		await namespace.get("plain").exec("true");
 		expect(
-			launches(fetch, "task").every(([, launch]) => launch === undefined),
-		).toBe(true);
+			JSON.parse(String(fetch.mock.calls.at(-1)![1].body)),
+		).not.toHaveProperty("launch");
+	});
+	test("a binding and its clients report the TTL as soon as the platform knows it is enforced", () => {
+		const capabilities = { launchTtlSeconds: false };
+		const namespace = initialize(
+			"Sandbox",
+			{ fetch: vi.fn() },
+			"https://sandbox.test",
+			{ organizationId: "org", projectId: "project", capabilities },
+		);
+		const client = namespace.get("task");
+		expect(client.capabilities).toEqual({ readOnlyInspection: true });
+		capabilities.launchTtlSeconds = true;
+		expect(namespace.capabilities?.launchTtlSeconds).toBe(true);
+		expect(client.capabilities?.launchTtlSeconds).toBe(true);
+		expect(Object.isFrozen(client.capabilities)).toBe(true);
 	});
 	test.each([0, -1, 1.5, Number.NaN, "60"])(
 		"get(id, { ttlSeconds: %s }) is refused before any request",

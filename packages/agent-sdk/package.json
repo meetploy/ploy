@@ -29,5 +29,8 @@
 	"dependencies": {
 		"@meetploy/cli": "workspace:*",
 		"@meetploy/types": "workspace:*"
+	},
+	"devDependencies": {
+		"@meetploy/shared": "workspace:*"
 	}
 }

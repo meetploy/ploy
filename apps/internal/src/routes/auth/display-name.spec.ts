@@ -308,12 +308,29 @@ describe("auth display name", () => {
 		"Acme\nBcc: x",
 		"{{link}}",
 		"https://acme.example/x",
+		"=?utf-8?q?Acme?=",
+		"Acme \\ Shop",
+		"Ａｃｍｅ．ｃｏｍ",
+		"acme。com",
+		"０３０／１２３４５６７",
 	])("falls back to the project name for stored %j", async (displayName) => {
 		const sent = await sendAll({ displayName });
 		expect(await pageNames()).toEqual(expectedPageNames(PROJECT));
 		expect(sent.map((email) => email.subject)).toEqual(subjects(PROJECT));
 		expect(sent.map((email) => email.text)).toEqual(texts(PROJECT));
+		expect(sent.map((email) => email.from)).toEqual(Array(5).fill(FROM));
 	});
+
+	it.each(["Hotel:Nord", "Profile:One", "Season 2025/2026", "Ａｃｍｅ"])(
+		"shows stored %j as typed on pages and in subjects, not in the sender",
+		async (displayName) => {
+			const sent = await sendAll({ displayName });
+			expect(await pageNames()).toEqual(expectedPageNames(displayName));
+			expect(sent.map((email) => email.subject)).toEqual(subjects(displayName));
+			expect(sent.map((email) => email.text)).toEqual(texts(displayName));
+			expect(sent.map((email) => email.from)).toEqual(Array(5).fill(FROM));
+		},
+	);
 
 	it("changes the passkey prompt's name, never its relying party", async () => {
 		const options = async (displayName: string | null) => {

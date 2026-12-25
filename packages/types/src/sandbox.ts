@@ -160,9 +160,11 @@ export interface SandboxProcessOptions extends SandboxExecOptions {
 export interface SandboxInspectionCapabilities {
 	readonly readOnlyInspection: true;
 	/**
-	 * Present only when the sandbox provider enforces a per-launch TTL (Boat).
-	 * Then `get(id, { ttlSeconds })` sends the TTL with every action that can
-	 * launch or resume the sandbox. Without it the option is not applied.
+	 * True only when the platform knows that the sandbox provider enforces a
+	 * per-launch TTL (Boat). Absent when the provider cannot, or while the
+	 * sandbox service has not answered yet; a later invocation asks again.
+	 * `get(id, { ttlSeconds })` sends the TTL either way, and a provider that
+	 * cannot enforce it refuses the call.
 	 */
 	readonly launchTtlSeconds?: true;
 }
@@ -172,8 +174,9 @@ export interface SandboxGetOptions {
 	 * Absolute lifetime of the sandbox VM in seconds if a call through this
 	 * client launches or resumes it (any call except `inspect` and `destroy`).
 	 * Can only shorten the default: project recipe policies refuse values above
-	 * their approved TTL. Ignored when the sandbox is already running, and not
-	 * applied unless `capabilities.launchTtlSeconds` is true.
+	 * their approved TTL. Does not change a sandbox that is already running.
+	 * A provider that cannot enforce a TTL refuses every such call with status
+	 * 400; only local development ignores the option there.
 	 */
 	ttlSeconds?: number;
 }

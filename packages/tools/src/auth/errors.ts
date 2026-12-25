@@ -12,6 +12,10 @@ export class AuthHttpError extends Error {
 	}
 }
 
+export function invalidCredentialsError(): AuthHttpError {
+	return new AuthHttpError(401, "Invalid credentials", "invalid_credentials");
+}
+
 /** The account started over while a request was still using it. */
 export function accountChangedError(): AuthHttpError {
 	return new AuthHttpError(

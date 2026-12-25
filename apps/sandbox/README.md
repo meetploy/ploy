@@ -55,6 +55,13 @@ Docker network whose only egress is the filtering proxy (`egress-proxy.cjs`),
 which denies private/loopback/link-local/metadata addresses and allowlists the
 AI endpoint. Point `apps/api` at this service via `SANDBOX_URL`.
 
+A sandbox starts only once the proxy accepts connections and has a default
+route. The check runs inside the proxy container, so it opens no port. If the
+proxy is not ready after 15 seconds, the launch fails with an error that holds
+the last lines of the proxy's log, and the proxy container is removed so that
+the next launch creates a new one. A proxy that was running before is kept if
+the check itself could not run, because other sandboxes may be using it.
+
 Set `SANDBOX_AUTH_TOKEN` to a long random secret (the same value on `apps/api`):
 the control plane rejects any request that doesn't present it as
 `Authorization: Bearer <token>`, so the port can be reachable from the API

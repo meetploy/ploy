@@ -89,6 +89,8 @@ export interface RuntimeLaunchSpec
 	previousHandle?: string | null;
 	/** Reconcile an unknown provider create before adopting any old handle. */
 	creationPending?: boolean;
+	/** The pending create was sent without a name; repeat it exactly like that. */
+	creationUnnamed?: boolean;
 	/** Persist a key/body/context binding before the actual provider create request. */
 	reserveCreation?: (
 		requestHash: string,
@@ -191,6 +193,12 @@ export interface SandboxRuntime {
 	stop: (handle: string) => Promise<void>;
 	/** Request permanent destruction; some backends return at acceptance. Custody requires a completed destroyTracked receipt. */
 	destroy: (handle: string | null, volumeName: string) => Promise<void>;
+	/**
+	 * Delete whatever an unanswered create for this record has produced since
+	 * `since`. Implemented by providers that name machines on creation, so that
+	 * one appearing even later is found by the orphan sweep.
+	 */
+	abandonCreation?: (recordId: string, since: Date) => Promise<void>;
 	/** Custody cleanup: persist accepted background erase before polling; pending is not storage removal. */
 	destroyTracked?: (
 		handle: string,

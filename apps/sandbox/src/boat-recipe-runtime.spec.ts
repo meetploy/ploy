@@ -94,6 +94,7 @@ describe("Boat recipe launch safety", () => {
 					noEnv: true,
 				}),
 			}),
+			expect.any(Function),
 		);
 		await expect(runtime.launch(spec)).rejects.toThrow("snapshot-global");
 		expect(api.getNamedSnapshot).toHaveBeenLastCalledWith({

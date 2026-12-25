@@ -251,22 +251,32 @@ describe("organization auth users", () => {
 				.update(tables.projectAuthBinding)
 				.set({ displayName })
 				.where(eq(tables.projectAuthBinding.id, authBindingId));
-		await setDisplayName("Acme & Co");
 		try {
-			const response = await request(
-				ownerId,
-				"/users/u22/verification-email",
-				"POST",
-			);
-			expect(response.status).toBe(200);
-			expect(sendEmail).toHaveBeenCalledWith(
-				expect.objectContaining({
-					from: `Shop <noreply@users-${key}.ploy.email>`,
-					subject: "Verify your email for Acme & Co",
-					text: expect.stringContaining("your Acme & Co account") as unknown,
-					html: expect.stringContaining("Acme &amp; Co</p>") as unknown,
-				}),
-			);
+			for (const [displayName, name] of [
+				["Acme & Co", "Acme & Co"],
+				["Hotel:Nord", "Hotel:Nord"],
+				["=?utf-8?q?Acme?=", "Shop"],
+				["acme。com", "Shop"],
+			] as const) {
+				await setDisplayName(displayName);
+				sendEmail.mockClear();
+				const response = await request(
+					ownerId,
+					"/users/u22/verification-email",
+					"POST",
+				);
+				expect(response.status).toBe(200);
+				expect(sendEmail).toHaveBeenCalledWith(
+					expect.objectContaining({
+						from: `Shop <noreply@users-${key}.ploy.email>`,
+						subject: `Verify your email for ${name}`,
+						text: expect.stringContaining(`your ${name} account`) as unknown,
+						html: expect.stringContaining(
+							`${name.replace("&", "&amp;")}</p>`,
+						) as unknown,
+					}),
+				);
+			}
 		} finally {
 			await setDisplayName(null);
 		}

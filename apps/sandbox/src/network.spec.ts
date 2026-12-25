@@ -12,8 +12,8 @@ vi.mock("@meetploy/sandbox-core", () => ({
 	createInternalNetwork: networks,
 	connectNetwork: vi.fn(),
 	getContainerIpOnNetwork: vi.fn().mockResolvedValue("172.20.0.2"),
+	resumeEgressProxy: vi.fn(),
 	runEgressProxy: proxy,
-	startContainer: vi.fn(),
 }));
 vi.mock("@meetploy/logger", () => ({ logger: { info: vi.fn() } }));
 afterAll(() => vi.unstubAllEnvs());

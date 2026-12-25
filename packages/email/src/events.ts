@@ -1,6 +1,11 @@
 import { queueOwnerFailure, queueSenderFailure } from "@/delivery-failures.js";
 import { enforceReputation } from "@/reputation.js";
 import { autoBlockBouncingSignupDomains } from "@/signup-domain-autoblock.js";
+import {
+	forgetLateSuppression,
+	liftedSinceSent,
+	lockAddresses,
+} from "@/suppression-lifts.js";
 
 import {
 	and,
@@ -14,6 +19,7 @@ import {
 	inArray,
 	or,
 	ne,
+	sql,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -27,6 +33,7 @@ export interface SesEvent {
 	};
 	bounce?: {
 		bounceType: string;
+		bounceSubType?: string;
 		bouncedRecipients?: { emailAddress: string; diagnosticCode?: string }[];
 	};
 	complaint?: {
@@ -36,6 +43,12 @@ export interface SesEvent {
 	delivery?: { recipients?: string[] };
 	reject?: { reason?: string };
 }
+
+/**
+ * Subtype of the "permanent bounce" SES reports for an address on its own
+ * account-level list. It dropped the message without trying the mailbox.
+ */
+const REFUSED_BY_PROVIDER = "OnAccountSuppressionList";
 
 /**
  * Recipients an event is about. Rejects and rendering failures concern the
@@ -63,26 +76,74 @@ const STATUS_BY_EVENT: Record<string, EmailMessageStatus> = {
 	RenderingFailure: EmailMessageStatus.FAILED,
 };
 
-async function suppress(
-	emails: string[],
-	organizationId: string | null,
-	reason: EmailSuppressionReason,
-	detail: string | null,
-): Promise<void> {
+/** What each recipient's own server said, by address. */
+function bounceTexts(event: SesEvent): Map<string, string | null> {
+	return new Map(
+		(event.bounce?.bouncedRecipients ?? []).map((recipient) => [
+			recipient.emailAddress.trim().toLowerCase(),
+			recipient.diagnosticCode ?? null,
+		]),
+	);
+}
+
+/**
+ * Blocks the recipients. One whose block was lifted after the message was sent
+ * is left alone: the event is late and says nothing about the address now.
+ */
+async function suppress(input: {
+	recipients: string[];
+	messageIds: string[];
+	providerMessageId: string;
+	/** Null blocks the address for every organization. */
+	organizationId: string | null;
+	reason: EmailSuppressionReason;
+	detail: (email: string) => string | null;
+	providerRefused?: boolean;
+}): Promise<void> {
+	const { organizationId, reason } = input;
+	const emails = [...new Set(input.recipients)];
 	if (emails.length === 0) {
 		return;
 	}
-	await db
-		.insert(tables.emailSuppression)
-		.values(
-			emails.map((email) => ({
-				email: email.toLowerCase(),
-				organizationId,
-				reason,
-				detail: detail?.slice(0, 1000) ?? null,
-			})),
-		)
-		.onConflictDoNothing();
+	const suppression = tables.emailSuppression;
+	const late = await db.transaction(async (tx) => {
+		await lockAddresses(tx, emails);
+		const lifted = await liftedSinceSent(
+			tx,
+			input.messageIds,
+			reason,
+			organizationId,
+		);
+		const blocked = emails.filter((email) => !lifted.has(email));
+		if (blocked.length > 0) {
+			await tx
+				.insert(suppression)
+				.values(
+					blocked.map((email) => ({
+						email,
+						organizationId,
+						reason,
+						detail: input.detail(email)?.slice(0, 1000) ?? null,
+						providerRefused: input.providerRefused ?? false,
+					})),
+				)
+				// An earlier block keeps its time and text, unless the mailbox
+				// was not even tried for it and now bounced for real.
+				.onConflictDoUpdate({
+					target: [suppression.email, suppression.organizationId],
+					set: {
+						createdAt: sql`excluded.created_at`,
+						detail: sql`excluded.detail`,
+						providerRefused: false,
+					},
+					setWhere: sql`${suppression.providerRefused} and not excluded.provider_refused`,
+				});
+		}
+		return [...lifted];
+	});
+	for (const email of late) {
+		await forgetLateSuppression(email, input.providerMessageId);
+	}
 }
 
 /** Applies one SES delivery event: message status, suppression and reputation. */
@@ -119,6 +180,7 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 			organizationId: tables.emailMessage.organizationId,
 			inboundId: tables.emailMessage.inboundId,
 			purpose: tables.emailMessage.purpose,
+			toAddress: tables.emailMessage.toAddress,
 		})
 		.from(tables.emailMessage)
 		.where(
@@ -143,48 +205,52 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 		return;
 	}
 
+	const texts = bounceTexts(event);
+	const idsByError = new Map<string | null, string[]>();
+	for (const message of messages) {
+		const error = event.reject?.reason ?? texts.get(message.toAddress) ?? null;
+		idsByError.set(error, [...(idsByError.get(error) ?? []), message.id]);
+	}
 	// Guard in SQL, not against a stale snapshot: concurrent/reordered delivery
 	// must never override a permanent failure or complaint.
-	await db
-		.update(tables.emailMessage)
-		.set({
-			status,
-			providerMessageId: event.mail.messageId,
-			error:
-				event.reject?.reason ??
-				event.bounce?.bouncedRecipients?.[0]?.diagnosticCode ??
-				null,
-		})
-		.where(
-			and(
-				inArray(
-					tables.emailMessage.id,
-					messages.map((message) => message.id),
+	for (const [error, ids] of idsByError) {
+		await db
+			.update(tables.emailMessage)
+			.set({ status, providerMessageId: event.mail.messageId, error })
+			.where(
+				and(
+					inArray(tables.emailMessage.id, ids),
+					status === EmailMessageStatus.DELIVERED
+						? eq(tables.emailMessage.status, EmailMessageStatus.SENT)
+						: status !== EmailMessageStatus.COMPLAINED
+							? ne(tables.emailMessage.status, EmailMessageStatus.COMPLAINED)
+							: undefined,
 				),
-				status === EmailMessageStatus.DELIVERED
-					? eq(tables.emailMessage.status, EmailMessageStatus.SENT)
-					: status !== EmailMessageStatus.COMPLAINED
-						? ne(tables.emailMessage.status, EmailMessageStatus.COMPLAINED)
-						: undefined,
-			),
-		);
+			);
+	}
 
 	const { organizationId } = messages[0];
+	const suppression = {
+		recipients,
+		messageIds: messages.map((message) => message.id),
+		providerMessageId: event.mail.messageId,
+	};
 	if (event.eventType === "Bounce") {
-		await suppress(
-			recipients,
-			null,
-			EmailSuppressionReason.BOUNCE,
-			event.bounce?.bouncedRecipients?.[0]?.diagnosticCode ?? null,
-		);
+		await suppress({
+			...suppression,
+			organizationId: null,
+			reason: EmailSuppressionReason.BOUNCE,
+			detail: (email) => texts.get(email) ?? null,
+			providerRefused: event.bounce?.bounceSubType === REFUSED_BY_PROVIDER,
+		});
 	}
 	if (event.eventType === "Complaint") {
-		await suppress(
-			recipients,
+		await suppress({
+			...suppression,
 			organizationId,
-			EmailSuppressionReason.COMPLAINT,
-			event.complaint?.complaintFeedbackType ?? null,
-		);
+			reason: EmailSuppressionReason.COMPLAINT,
+			detail: () => event.complaint?.complaintFeedbackType ?? null,
+		});
 	}
 	if (event.eventType === "Bounce" || event.eventType === "Complaint") {
 		await enforceReputation(organizationId);

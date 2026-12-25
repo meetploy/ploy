@@ -3,6 +3,12 @@ import { Command, InvalidArgumentError, Option } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
+import {
+	isNativeBoatPolicyTtl,
+	NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS,
+	NATIVE_BOAT_POLICY_MAX_TTL_SECONDS,
+} from "@meetploy/shared";
+
 import { createResourceOwnerCommand } from "./resource-owner.js";
 
 interface PolicyOptions {
@@ -22,9 +28,9 @@ function requireConfirmation(projectId: string, confirmation: string) {
 
 function parseTtlSeconds(value: string): number {
 	const seconds = Number(value);
-	if (!/^\d+$/.test(value) || seconds < 1 || seconds > 3600) {
+	if (!/^\d+$/.test(value) || !isNativeBoatPolicyTtl(seconds)) {
 		throw new InvalidArgumentError(
-			"--ttl-seconds must be an integer from 1 to 3600",
+			`--ttl-seconds must be an integer from 1 to ${NATIVE_BOAT_POLICY_MAX_TTL_SECONDS}`,
 		);
 	}
 	return seconds;
@@ -104,7 +110,7 @@ export function createSandboxPolicyCommand(): Command {
 		)
 		.requiredOption(
 			"--ttl-seconds <seconds>",
-			"Approved machine lifetime in seconds (default 600, at most 3600)",
+			`Approved machine lifetime in seconds (default ${NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS}, at most ${NATIVE_BOAT_POLICY_MAX_TTL_SECONDS})`,
 			parseTtlSeconds,
 		)
 		.requiredOption(

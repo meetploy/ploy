@@ -1,3 +1,4 @@
+import { blockLift, bounceCount, liftedBounces } from "@/block-lift.js";
 import {
 	notifyEmailAccessSuspended,
 	notifyEmailBounceWarning,
@@ -9,6 +10,7 @@ import {
 	desc,
 	EmailAccessStatus,
 	EmailMessageStatus,
+	EmailSuppressionReason,
 	eq,
 	gte,
 	inArray,
@@ -21,7 +23,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-import type { EmailSuppressionReason } from "@meetploy/db";
+import type { BlockLift } from "@/block-lift.js";
 
 /** Rates above these pause an organization until someone reviews it. */
 export const MAX_BOUNCE_RATE = 0.05;
@@ -297,61 +299,137 @@ async function warnAboutBounceRate(
 }
 
 export interface BlockedAddress {
+	/** The `email_suppression` row. */
+	id: string;
 	email: string;
 	reason: EmailSuppressionReason;
 	detail: string | null;
 	createdAt: Date;
+	/** Permanent bounces so far, across organizations; 0 for other reasons. */
+	bounces: number;
+	/** Project of the organization's latest email that bounced on the address. */
+	projectId: string | null;
+	/** Whether and from when the organization can lift the block itself. */
+	lift: BlockLift;
 }
 
 /**
  * Addresses Ploy refuses to send this organization's email to: its own
  * complaints and manual blocks, plus permanent bounces of mail it sent.
  * Bounces are blocked platform-wide, but an organization only sees the ones
- * its own email caused.
+ * its own email caused since the address was last lifted, so a block another
+ * sender caused afterwards stays invisible.
+ *
+ * With `projectId`, only addresses that project's email bounced on or was
+ * reported by. With `email`, only that address.
  */
 export async function listBlockedAddresses(
 	organizationId: string,
-	{ limit = 100, offset = 0 }: { limit?: number; offset?: number } = {},
+	{
+		limit = 100,
+		offset = 0,
+		projectId,
+		email,
+		database = db,
+	}: {
+		limit?: number;
+		offset?: number;
+		projectId?: string;
+		email?: string;
+		database?: Pick<typeof db, "select">;
+	} = {},
 ): Promise<{ total: number; addresses: BlockedAddress[] }> {
-	const ownRecipients = db
-		.select({ email: tables.emailMessage.toAddress })
-		.from(tables.emailMessage)
+	const suppression = tables.emailSuppression;
+	const message = tables.emailMessage;
+	const bouncedMessage = sql`${message.status} = ${EmailMessageStatus.BOUNCED}`;
+	const own = database
+		.select({
+			email: message.toAddress,
+			lastAt: (projectId
+				? sql`max(${message.createdAt}) filter (where ${message.projectId} = ${projectId})`
+				: sql`max(${message.createdAt})`
+			).as("last_at"),
+			bouncedAt:
+				sql`max(${message.createdAt}) filter (where ${bouncedMessage})`.as(
+					"bounced_at",
+				),
+			projectId: sql<
+				string | null
+			>`(array_agg(${message.projectId} order by ${message.createdAt} desc) filter (where ${bouncedMessage}))[1]`.as(
+				"last_project_id",
+			),
+		})
+		.from(message)
 		.where(
 			and(
-				eq(tables.emailMessage.organizationId, organizationId),
-				inArray(tables.emailMessage.status, [
+				eq(message.organizationId, organizationId),
+				inArray(message.status, [
 					EmailMessageStatus.BOUNCED,
 					EmailMessageStatus.COMPLAINED,
 				]),
+				email ? eq(message.toAddress, email) : undefined,
 			),
-		);
-	const visible = or(
-		eq(tables.emailSuppression.organizationId, organizationId),
-		and(
-			isNull(tables.emailSuppression.organizationId),
-			inArray(tables.emailSuppression.email, ownRecipients),
+		)
+		.groupBy(message.toAddress)
+		.as("own");
+	const lifted = liftedBounces(suppression.email);
+	// The organization's own complaint or manual block of the same address:
+	// lifting the bounce alone would not make the address reachable for it.
+	const held = sql<boolean>`exists (select 1 from ${suppression} "held" where "held"."email" = ${suppression.email} and "held"."organization_id" = ${organizationId} and "held"."reason" <> ${EmailSuppressionReason.BOUNCE})`;
+	const since = sql`coalesce(${lifted.liftedAt}, '-infinity'::timestamp)`;
+	const visible = and(
+		email ? eq(suppression.email, email) : undefined,
+		or(
+			and(
+				eq(suppression.organizationId, organizationId),
+				projectId ? sql`${own.lastAt} is not null` : undefined,
+			),
+			and(isNull(suppression.organizationId), sql`${own.lastAt} > ${since}`),
 		),
 	);
 	const [rows, [count]] = await Promise.all([
-		db
+		database
 			.select({
-				email: tables.emailSuppression.email,
-				reason: tables.emailSuppression.reason,
-				detail: tables.emailSuppression.detail,
-				createdAt: tables.emailSuppression.createdAt,
+				id: suppression.id,
+				email: suppression.email,
+				reason: suppression.reason,
+				detail: suppression.detail,
+				createdAt: suppression.createdAt,
+				providerRefused: suppression.providerRefused,
+				priorBounces: lifted.bounces,
+				projectId: own.projectId,
+				ownBounce: sql<boolean>`coalesce(${own.bouncedAt} > ${since}, false)`,
+				held,
 			})
-			.from(tables.emailSuppression)
+			.from(suppression)
+			.leftJoin(own, eq(own.email, suppression.email))
 			.where(visible)
-			.orderBy(
-				desc(tables.emailSuppression.createdAt),
-				desc(tables.emailSuppression.id),
-			)
+			.orderBy(desc(suppression.createdAt), desc(suppression.id))
 			.limit(limit)
 			.offset(offset),
-		db
+		database
 			.select({ total: sql<number>`count(*)::int` })
-			.from(tables.emailSuppression)
+			.from(suppression)
+			.leftJoin(own, eq(own.email, suppression.email))
 			.where(visible),
 	]);
-	return { total: count?.total ?? 0, addresses: rows };
+	return {
+		total: count?.total ?? 0,
+		addresses: rows.map((row) => {
+			const bounces = bounceCount(row);
+			return {
+				id: row.id,
+				email: row.email,
+				reason: row.reason,
+				detail: row.detail,
+				createdAt: row.createdAt,
+				bounces,
+				projectId: row.projectId,
+				lift:
+					row.ownBounce && !row.held
+						? blockLift({ ...row, bounces })
+						: { status: "support", availableAt: null },
+			};
+		}),
+	};
 }

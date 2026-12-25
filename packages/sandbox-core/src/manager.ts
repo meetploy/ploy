@@ -2,14 +2,21 @@ import { randomUUID } from "node:crypto";
 
 import { BUILD_SANDBOX_PREFIX } from "@meetploy/shared";
 
-import { reserveSandboxCreation } from "./creation-attempt.js";
+import {
+	isCreationAbandonable,
+	reserveSandboxCreation,
+} from "./creation-attempt.js";
 import { DockerRuntime } from "./docker-runtime.js";
 import { shellQuote } from "./docker.js";
 import { ExecutionAuthorityError } from "./execution-authority.js";
 import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { DEFAULT_IMAGE } from "./image.js";
 import { inspectSandbox } from "./inspection.js";
-import { SandboxLaunchError } from "./launch-error.js";
+import {
+	SandboxCreationPendingError,
+	SandboxCreationRefusedError,
+	SandboxLaunchError,
+} from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 import {
 	enqueueSandboxOutput,
@@ -392,11 +399,51 @@ export class SandboxManager {
 		}
 	}
 
+	/**
+	 * Gives up on a build machine whose creation was never answered and can no
+	 * longer be repeated; otherwise it would block its branch for good. Only
+	 * builds: such a machine never held anything worth keeping.
+	 */
+	private async settleExpiredCreation(
+		scope: SandboxScope,
+		record: SandboxRecord | null,
+	): Promise<SandboxRecord | null> {
+		const attempt = record?.creationAttempt;
+		if (
+			!record ||
+			!attempt ||
+			record.status === "destroyed" ||
+			!scope.externalId.startsWith(BUILD_SANDBOX_PREFIX) ||
+			attempt.provider !== this.runtime.name ||
+			!isCreationAbandonable(attempt)
+		) {
+			return record;
+		}
+		if (attempt.named) {
+			if (!this.runtime.abandonCreation) {
+				return record;
+			}
+			await this.runtime.abandonCreation(
+				record.id,
+				new Date(attempt.createdAt),
+			);
+		}
+		this.logger.warn("Abandoned an unanswered build sandbox creation", {
+			sandboxId: record.id,
+			projectId: scope.projectId,
+			ageMs: Date.now() - attempt.createdAt,
+		});
+		return await this.store.update(record.id, { creationAttempt: null });
+	}
+
 	private async doEnsureRunning(
 		scope: SandboxScope,
 		launch?: SandboxLaunchOptions,
 	): Promise<SandboxRecord> {
-		const existing = await this.store.find(scope);
+		const existing = await this.settleExpiredCreation(
+			scope,
+			await this.store.find(scope),
+		);
 		// Retrying a previously persisted provisioning record is recovery too.
 		const kind =
 			existing && existing.status !== "destroyed"
@@ -530,7 +577,9 @@ export class SandboxManager {
 					);
 					if (record.creationAttempt !== attempt) {
 						record = await this.store.update(record.id, {
-							creationAttempt: attempt,
+							creationAttempt: this.runtime.abandonCreation
+								? { ...attempt, named: true }
+								: attempt,
 							status: "provisioning",
 						});
 					}
@@ -560,6 +609,8 @@ export class SandboxManager {
 						capabilityProfile: launch?.capabilityProfile,
 						previousHandle: existing?.containerId ?? null,
 						creationPending: pendingCreation,
+						creationUnnamed:
+							pendingCreation && !existing?.creationAttempt?.named,
 						reserveCreation,
 						onAllocated: persistReceipt,
 						template: launch?.template,
@@ -572,6 +623,12 @@ export class SandboxManager {
 			} catch (cause) {
 				if (cause instanceof SandboxLaunchError) {
 					throw cause;
+				}
+				// Refusing a repeated create says nothing about the first one.
+				if (cause instanceof SandboxCreationRefusedError && !pendingCreation) {
+					record = await this.store.update(record.id, {
+						creationAttempt: null,
+					});
 				}
 				throw new SandboxLaunchError(cause, {
 					sandboxId: record.id,
@@ -1708,7 +1765,7 @@ export class SandboxManager {
 			return true;
 		}
 		return await this.withLifecycleLock(scope, async () => {
-			const existing = await this.store.find(scope);
+			let existing = await this.store.find(scope);
 			if (!existing || existing.status === "destroyed") {
 				return false;
 			}
@@ -1720,13 +1777,13 @@ export class SandboxManager {
 			) {
 				return false;
 			}
+			existing =
+				(await this.settleExpiredCreation(scope, existing)) ?? existing;
 			if (
 				existing.creationAttempt &&
 				existing.creationAttempt.allocatedHandle === null
 			) {
-				throw new Error(
-					"Provider creation outcome is unknown; reconcile the same creation attempt before destruction",
-				);
+				throw new SandboxCreationPendingError();
 			}
 			await this.runtime.destroy(existing.containerId, existing.volumeName);
 			this.runtimeEnv.delete(existing.id);

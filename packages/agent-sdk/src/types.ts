@@ -355,6 +355,25 @@ export interface Workspace {
 	activeRunLeaseExpiresAt: number | null;
 	queue: QueuedMessage[];
 	scheduledTasks: Record<string, ScheduledTask>;
+	/**
+	 * Claims on this workspace by run id, oldest first. The oldest claim whose
+	 * lease is valid is the active run. Missing in records of earlier versions.
+	 */
+	runs?: Record<string, RunClaim>;
+}
+
+/**
+ * A run's claim on a workspace.
+ */
+export interface RunClaim {
+	startedAt: number;
+	leaseExpiresAt: number;
+	/** The run that started this one from the queue. */
+	startedBy?: string;
+	/** Workflow executions that tried to do this run. Only the first one does. */
+	executions?: string[];
+	/** Set once the run's message moved from the queue into the history. */
+	messageId?: string;
 }
 
 /**
@@ -390,6 +409,10 @@ export interface McpServerTool {
 export interface QueuedMessage {
 	text: string;
 	timestamp: number;
+	/** Missing in messages queued by earlier versions, like the fields below. */
+	id?: string;
+	chatId?: string;
+	platform?: string;
 }
 
 /**
@@ -400,6 +423,8 @@ export interface AgentRunInput {
 	chatId: string;
 	platform: string;
 	text: string;
+	/** The run that was claimed for this message. Missing in earlier versions. */
+	runId?: string;
 }
 
 /**
