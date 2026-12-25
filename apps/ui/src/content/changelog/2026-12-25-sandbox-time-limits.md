@@ -22,7 +22,7 @@ const sandbox = env.SANDBOX.get("job-42", { ttlSeconds: 1800 });
 await sandbox.exec("pnpm test"); // 400 on Docker, was ignored before
 ```
 
-Before you upgrade, remove `ttlSeconds` from your workers, or set `SANDBOX_PROVIDER=boat`.
+Before you upgrade, remove `ttlSeconds` from your workers, or [switch to Boat](https://docs.meetploy.com/self-host#sandbox-provider), which needs a paid Boat plan and an API key.
 
 | Call                          | On Docker, before     | On Docker, now         |
 | ----------------------------- | --------------------- | ---------------------- |
