@@ -78,30 +78,12 @@ function recipeFixture() {
 	return { recipe, state, provenance: boatRecipeProvenance(recipe, state) };
 }
 
-/**
- * The stored native policy, built directly rather than through the policy
- * API. Its approved TTL is read where the launch is derived from it; the
- * stored-policy validity ceiling (still 600 s here, raised to 3600 s by
- * meetploy/ploy#790) is a separate check, so while it stands a 3600 s policy is
- * modelled by an approved value that passes that check and is 3600 s for the
- * launch. Once the ceiling allows 3600 the plain row is used instead.
- */
+/** The stored native policy, built directly rather than through the policy API. */
 function policyRow(
 	approved: number,
-	simulateRaisedCeiling: boolean,
 ): typeof tables.sandboxProjectPolicy.$inferSelect {
 	const { provenance, state } = recipeFixture();
-	let reads = 0;
-	const executionLimits = simulateRaisedCeiling
-		? {
-				machineType: "small",
-				// The validity check reads ttlSeconds four times, then the launch once.
-				get ttlSeconds() {
-					reads += 1;
-					return reads <= 4 ? NATIVE_DEFAULT_TTL : approved;
-				},
-			}
-		: { machineType: "small", ttlSeconds: approved };
+	const executionLimits = { machineType: "small", ttlSeconds: approved };
 	return {
 		projectId: scope.projectId,
 		organizationId: scope.organizationId,
@@ -129,8 +111,6 @@ const database = {
 		},
 	},
 } as never;
-
-let ceilingAllows3600 = false;
 
 /** A sleeping native sandbox whose next wake goes through the project policy. */
 function harness(approved: number, lease?: { expiresAt: number }) {
@@ -204,7 +184,7 @@ function harness(approved: number, lease?: { expiresAt: number }) {
 				launch,
 				existing,
 				runtime.name,
-				policyRow(approved, approved > 600 && !ceilingAllows3600),
+				policyRow(approved),
 				database,
 			);
 			// private-profile-runtime.ts resolveLease: bounded by the lease.
@@ -308,7 +288,7 @@ const PATHS: WakePath[] = [
 	},
 ];
 
-const APPROVED = [600, 3600];
+const APPROVED = [600, 3600, 10800];
 type CallerTtl = "absent" | 300 | "approved" | "approved+1";
 const CALLER_TTLS: CallerTtl[] = ["absent", 300, "approved", "approved+1"];
 
@@ -334,21 +314,10 @@ const ROWS = PATHS.flatMap((p) =>
 	),
 );
 
-beforeEach(async () => {
+beforeEach(() => {
 	process.env.NODE_ENV = "production";
 	process.env.PLOY_AI_TOKEN_SECRET = SECRET;
 	process.env.SANDBOX_AUTH_TOKEN = STATIC;
-	ceilingAllows3600 = await resolveNativeProjectLaunch(
-		scope,
-		undefined,
-		null,
-		"boat",
-		policyRow(3600, false),
-		database,
-	).then(
-		() => true,
-		() => false,
-	);
 });
 afterEach(() => {
 	delete process.env.NODE_ENV;
@@ -374,11 +343,16 @@ describe("native sandbox launch/wake/resume TTL on every path", () => {
 		},
 	);
 
-	test("a 3600 s approved policy reaches the launch (explicit 3600 is honoured)", async () => {
-		const h = harness(3600);
-		await post(h, "launch", `Bearer ${STATIC}`, {
-			launch: { ttlSeconds: 3600 },
-		});
-		expect(h.launched).toEqual([3600]);
-	});
+	test.each([
+		[3600, 3600],
+		[10800, 9120],
+		[10800, 10800],
+	])(
+		"a %i s approved policy honours an explicit %i s",
+		async (approved, ttlSeconds) => {
+			const h = harness(approved);
+			await post(h, "launch", `Bearer ${STATIC}`, { launch: { ttlSeconds } });
+			expect(h.launched).toEqual([ttlSeconds]);
+		},
+	);
 });

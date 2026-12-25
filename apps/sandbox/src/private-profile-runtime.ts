@@ -22,7 +22,7 @@ import {
 	openPrivateProfile,
 	SandboxLaunchError,
 } from "@meetploy/sandbox-core";
-import { isNativeBoatPolicyTtl } from "@meetploy/shared";
+import { isPrivateProfilePolicyTtl } from "@meetploy/shared";
 
 import { PRIVATE_PROFILE_HELPER_SOURCE } from "./private-profile-install.js";
 import { PRIVATE_PROFILE_SOURCE_SHA256 } from "./private-profile-source.js";
@@ -121,7 +121,7 @@ export function createPrivateProfileExecution(
 			!policy ||
 			policy.disabledAt ||
 			policy.provider !== "boat" ||
-			!isNativeBoatPolicyTtl(ttl)
+			!isPrivateProfilePolicyTtl(ttl)
 		) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
