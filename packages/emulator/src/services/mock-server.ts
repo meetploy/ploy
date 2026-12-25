@@ -11,6 +11,7 @@ import {
 	getWorkflowStepTimeout,
 	getWorkflowTimeout,
 } from "@/config/ploy-config.js";
+import { seedAuthSettings } from "@/utils/auth-settings.js";
 import { getDataDir } from "@/utils/paths.js";
 
 import { createSandboxRoutes } from "@meetploy/sandbox-core";
@@ -293,6 +294,7 @@ export async function startMockServer(
 	}
 
 	if (effectiveConfig.auth) {
+		seedAuthSettings(dbManager.emulatorDb, effectiveConfig.auth);
 		// A Next.js app answers auth hooks on its /ploy-handler route.
 		const authProject = workspace?.find((p) => p.config.auth);
 		app.route(

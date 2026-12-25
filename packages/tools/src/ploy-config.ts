@@ -72,9 +72,9 @@ export interface PloyAuthConfig {
 	 * Must be uppercase with underscores.
 	 */
 	binding: string;
-	/** Seed new production auth bindings only; defaults false. Dashboard settings win on redeploy. */
+	/** Seeds a new auth binding only; the dashboard decides afterwards. Defaults to false, in `ploy dev` to true. */
 	allow_signups?: boolean;
-	/** Seed new production auth bindings only; defaults true. Dashboard settings win on redeploy. */
+	/** Seeds a new auth binding only; the dashboard decides afterwards. Defaults to true. */
 	require_email_verification?: boolean;
 }
 
