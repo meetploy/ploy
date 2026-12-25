@@ -5,14 +5,15 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import {
 	countRequest,
 	redisClient,
-	REQUEST_COUNTER_PENDING_KEY,
+	REQUEST_COUNTER_OPEN_KEY,
 } from "@meetploy/cache";
+import { db } from "@meetploy/db";
 
 import { startWorker, stopWorker } from "./worker.js";
 
 /**
  * The worker waits 10 seconds for its jobs and is killed after 15, so this
- * leaves the other processors 3 of them.
+ * leaves 3 of them.
  */
 const LIMIT_MS = 12_000;
 
@@ -53,29 +54,42 @@ afterAll(async () => {
 	await database.drop();
 });
 
-test("stops within its grace period while a job and the last drain hang", async () => {
+const count = async () => {
+	await countRequest({
+		deploymentId: randomUUID(),
+		organizationId: randomUUID(),
+		kind: "request",
+		startedAt: new Date(),
+		statusCode: 200,
+	});
+};
+
+test("drains while a job hangs, not after it, and stops within its grace period", async () => {
 	void startWorker();
+	await count();
+	const start = performance.now();
+	const stopped = stopWorker().then(() => performance.now() - start);
+	await vi.waitFor(
+		async () =>
+			expect(await db.query.requestCounterBatch.findMany()).toHaveLength(1),
+		{ timeout: 5000 },
+	);
+
+	// Requests still come in, and from now on Postgres holds up every drain.
+	await new Promise((done) =>
+		setTimeout(done, 8500 - (performance.now() - start)),
+	);
 	const release = await database.holdLock(1819242088);
 	try {
-		await countRequest({
-			deploymentId: randomUUID(),
-			organizationId: randomUUID(),
-			kind: "request",
-			startedAt: new Date(),
-			statusCode: 200,
-		});
-		const start = performance.now();
-		const stopped = stopWorker().then(() => performance.now() - start);
-		// What cannot be stored waits in Redis for the next worker.
-		await vi.waitFor(
-			async () =>
-				expect(await redisClient.scard(REQUEST_COUNTER_PENDING_KEY)).toBe(1),
-			{ timeout: 5000 },
-		);
+		await count();
 		const duration = await stopped;
 		expect(duration).toBeGreaterThan(9000);
 		expect(duration).toBeLessThan(LIMIT_MS);
 	} finally {
 		await release();
 	}
+	// The next worker stores what came in since.
+	const redis = redisClient.duplicate();
+	expect(await redis.exists(REQUEST_COUNTER_OPEN_KEY)).toBe(1);
+	redis.disconnect();
 }, 40_000);
