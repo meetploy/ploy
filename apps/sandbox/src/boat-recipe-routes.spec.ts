@@ -444,7 +444,7 @@ function nativeActivationBudgetTests() {
 	test.each([
 		undefined,
 		{ machineType: "large", ttlSeconds: 600 },
-		{ machineType: "small", ttlSeconds: 3601 },
+		{ machineType: "small", ttlSeconds: 10801 },
 		{ machineType: "small", ttlSeconds: 86400 },
 		{ machineType: "small", ttlSeconds: "1800" },
 	])(
@@ -469,7 +469,7 @@ function nativeActivationBudgetTests() {
 			});
 		},
 	);
-	test.each([300, 1800, 3600])(
+	test.each([300, 1800, 3600, 3601, 10800])(
 		"reactivating another recipe keeps the project's approved %is TTL",
 		async (ttlSeconds) => {
 			const { response, writes } = await activateBudgetFixture(

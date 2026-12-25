@@ -429,8 +429,21 @@ function approvedTtlTests() {
 			});
 		},
 	);
-	test("the upper bound 3600s is accepted", async () => {
-		state.row = nativePolicy();
+	test.each([3600, 3601, 9120, 10800])(
+		"an approved TTL of %is, up to the bound of 10800s, is stored and reported",
+		async (ttlSeconds) => {
+			state.row = nativePolicy();
+			const executionLimits = { machineType: "small", ttlSeconds };
+			expect((await setTtl({ ...ttlInput, ttlSeconds })).status).toBe(200);
+			expect(state.row.provenance?.executionLimits).toEqual(executionLimits);
+			expect((await (await request()).json()).policy).toMatchObject({
+				executionLimits,
+				revision: 8,
+			});
+		},
+	);
+	test("a project at the upper bound can be lowered again", async () => {
+		state.row = nativePolicy({ machineType: "small", ttlSeconds: 10800 });
 		expect((await setTtl({ ...ttlInput, ttlSeconds: 3600 })).status).toBe(200);
 		expect(state.row.provenance?.executionLimits).toEqual({
 			machineType: "small",
@@ -444,7 +457,7 @@ function approvedTtlTests() {
 		expect(state.row.revision).toBe(7);
 	});
 	test.each([
-		{ ...ttlInput, ttlSeconds: 3601 },
+		{ ...ttlInput, ttlSeconds: 10801 },
 		{ ...ttlInput, ttlSeconds: 86400 },
 		{ ...ttlInput, ttlSeconds: 0 },
 		{ ...ttlInput, ttlSeconds: 1.5 },
