@@ -67,7 +67,10 @@ once Ploy knows that the provider enforces the lifetime, and absent otherwise.
 It can also be absent for a short time while the sandbox service is
 unavailable, so don't store a missing value: read it again on the next request
 or cron run. Ploy asks again on the first request at least 5 seconds after a
-failed answer, and on every cron run.
+failed answer, and on every cron run. If the service does not answer at all,
+the first request of a newly loaded worker and cron runs wait for it up to 2
+seconds, and later requests up to about half a second. An answer that comes
+after that still counts for the next request.
 
 ## Basic Example
 

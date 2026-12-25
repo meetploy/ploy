@@ -1,9 +1,10 @@
 import { runInNewContext } from "node:vm";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
 	SANDBOX_CAPABILITIES_PAUSE_MS,
+	SANDBOX_CAPABILITIES_REPEAT_WAIT_MS,
 	SANDBOX_CAPABILITIES_RUNTIME_CODE,
 	SANDBOX_CAPABILITIES_TIMEOUT_MS,
 } from "./sandbox-capabilities-runtime-code.js";
@@ -14,14 +15,29 @@ const YES: Answer = async () => Response.json({ launchTtlSeconds: true });
 const REFUSED: Answer = async () => {
 	throw new Error("connect ECONNREFUSED");
 };
-const HANGS: Answer = async (signal) =>
-	await new Promise((_resolve, reject) => {
-		signal.addEventListener("abort", () => reject(signal.reason as Error));
-	});
+/** Answers after the delay, unless the question is given up before. */
+const after =
+	(ms: number, answer: Answer): Answer =>
+	async (signal) =>
+		await new Promise((resolve, reject) => {
+			signal.addEventListener("abort", () => reject(signal.reason as Error));
+			if (Number.isFinite(ms)) {
+				setTimeout(() => resolve(answer(signal)), ms);
+			}
+		});
+const HANGS = after(Infinity, YES);
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+});
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+const pass = async (ms: number) => await vi.advanceTimersByTimeAsync(ms);
 
 /** Evaluates the module once, as one loaded copy of a worker does. */
 function loadCopy(answer: Answer) {
-	const clock = { now: 1_000_000 };
 	const service = {
 		answer,
 		fetch: vi.fn(
@@ -29,36 +45,56 @@ function loadCopy(answer: Answer) {
 				await service.answer(init.signal),
 		),
 	};
-	const timeouts: { ms: number; expire: () => void }[] = [];
+	const timeLimits: number[] = [];
 	const sandboxCapabilities = runInNewContext(
 		`${SANDBOX_CAPABILITIES_RUNTIME_CODE.replaceAll(/^export /gm, "")}\nsandboxCapabilities;`,
 		{
-			Date: { now: () => clock.now },
+			Date,
+			setTimeout,
+			clearTimeout,
 			AbortSignal: {
 				timeout: (ms: number) => {
 					const controller = new AbortController();
-					timeouts.push({
-						ms,
-						expire: () => {
-							clock.now += ms;
-							controller.abort(new DOMException("timed out", "TimeoutError"));
-						},
-					});
+					timeLimits.push(ms);
+					setTimeout(() => {
+						controller.abort(new DOMException("timed out", "TimeoutError"));
+					}, ms);
 					return controller.signal;
 				},
 			},
 		},
 	) as (
 		service: unknown,
+		ctx: { waitUntil: (promise: Promise<unknown>) => void },
 		isCron: boolean,
 	) => Promise<{ readonly launchTtlSeconds: boolean }>;
+	const waitUntil = vi.fn((_promise: Promise<unknown>) => undefined);
+	const ask = async (isCron = false) =>
+		(await sandboxCapabilities(service, { waitUntil }, isCron))
+			.launchTtlSeconds;
 	return {
-		clock,
 		service,
-		timeouts,
-		capabilities: sandboxCapabilities,
-		ask: async (isCron = false) =>
-			(await sandboxCapabilities(service, isCron)).launchTtlSeconds,
+		timeLimits,
+		waitUntil,
+		capabilities: async (from: unknown = service) =>
+			await sandboxCapabilities(from, { waitUntil }, false),
+		ask,
+		/** Asks and lets time pass until there is an answer. */
+		timed: async (isCron = false) => {
+			const startedAt = Date.now();
+			let done: { enforced: boolean; ms: number } | undefined;
+			void ask(isCron).then((enforced) => {
+				done = { enforced, ms: Date.now() - startedAt };
+			});
+			// Let an answer that needs no time arrive before time passes.
+			for (let turn = 0; turn < 5 && !done; turn++) {
+				await pass(0);
+			}
+			while (!done) {
+				await pass(10);
+			}
+			return done;
+		},
 	};
 }
 
@@ -70,8 +106,9 @@ describe("sandbox capabilities of a loaded worker", () => {
 			"http://sandbox/v1/sandboxes/capabilities",
 			{ signal: expect.any(AbortSignal) as AbortSignal },
 		);
-		expect(copy.timeouts.map(({ ms }) => ms)).toEqual([2000]);
+		expect(copy.timeLimits).toEqual([2000]);
 		expect(SANDBOX_CAPABILITIES_TIMEOUT_MS).toBe(2000);
+		expect(SANDBOX_CAPABILITIES_REPEAT_WAIT_MS).toBe(500);
 		expect(SANDBOX_CAPABILITIES_PAUSE_MS).toBe(5000);
 	});
 
@@ -98,14 +135,10 @@ describe("sandbox capabilities of a loaded worker", () => {
 		"%s is not kept: the next question after 5 s gets the yes",
 		async (_name, answer) => {
 			const copy = loadCopy(answer);
-			const failed = copy.ask();
-			if (answer === HANGS) {
-				copy.timeouts[0].expire();
-			}
-			expect(await failed).toBe(false);
+			expect(await copy.timed()).toMatchObject({ enforced: false });
 
 			copy.service.answer = YES;
-			copy.clock.now += 5000;
+			await pass(5000);
 			expect(await copy.ask()).toBe(true);
 			expect(copy.service.fetch).toHaveBeenCalledTimes(2);
 		},
@@ -113,18 +146,101 @@ describe("sandbox capabilities of a loaded worker", () => {
 
 	it("within 5 s of a failed answer nobody asks again", async () => {
 		const copy = loadCopy(HANGS);
-		const failed = copy.ask();
 		// The pause runs from the answer, not from the question.
-		copy.timeouts[0].expire();
-		expect(await failed).toBe(false);
+		expect(await copy.timed()).toEqual({ enforced: false, ms: 2000 });
 
 		copy.service.answer = YES;
-		copy.clock.now += 4999;
+		await pass(4999);
 		expect(await Promise.all([copy.ask(), copy.ask()])).toEqual([false, false]);
 		expect(copy.service.fetch).toHaveBeenCalledTimes(1);
 
-		copy.clock.now += 1;
+		await pass(1);
 		expect(await copy.ask()).toBe(true);
+	});
+
+	it("while the service hangs, a request waits 2 s for the first question of a copy and 500 ms for every later one", async () => {
+		const copy = loadCopy(HANGS);
+		expect(await copy.timed()).toEqual({ enforced: false, ms: 2000 });
+		for (let question = 2; question <= 4; question++) {
+			await pass(6500);
+			expect(await copy.timed()).toEqual({ enforced: false, ms: 500 });
+			expect(copy.service.fetch).toHaveBeenCalledTimes(question);
+		}
+	});
+
+	it("while the service hangs, a cron run waits 2 s for every question", async () => {
+		const copy = loadCopy(HANGS);
+		expect(await copy.timed()).toEqual({ enforced: false, ms: 2000 });
+		expect(await copy.timed(true)).toEqual({ enforced: false, ms: 2000 });
+		expect(await copy.timed(true)).toEqual({ enforced: false, ms: 2000 });
+		expect(copy.service.fetch).toHaveBeenCalledTimes(3);
+	});
+
+	it("a yes that arrives after 800 ms counts for the next request", async () => {
+		const copy = loadCopy(REFUSED);
+		expect(await copy.ask()).toBe(false);
+		await pass(5000);
+
+		copy.service.answer = after(800, YES);
+		expect(await copy.timed()).toEqual({ enforced: false, ms: 500 });
+		// The question outlives the request that asked it.
+		expect(copy.waitUntil).toHaveBeenCalledTimes(2);
+		await pass(300);
+		expect(await copy.timed()).toEqual({ enforced: true, ms: 0 });
+		expect(copy.service.fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it("there is one question at a time, and later requests wait only for the rest of its 500 ms", async () => {
+		const copy = loadCopy(HANGS);
+		await copy.timed();
+		await pass(5000);
+
+		const first = copy.ask();
+		await pass(300);
+		expect(await copy.timed()).toEqual({ enforced: false, ms: 200 });
+		expect(await first).toBe(false);
+		// The question is still open, but no request waits for it any more.
+		expect(await copy.timed()).toEqual({ enforced: false, ms: 0 });
+		// A cron run waits for the same question until it is over.
+		expect(await copy.timed(true)).toEqual({ enforced: false, ms: 1500 });
+		expect(copy.service.fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it("a refused start works on the next try after a hanging service is back", async () => {
+		const copy = loadCopy(HANGS);
+		await copy.timed();
+		await pass(5000);
+		expect(await copy.timed()).toEqual({ enforced: false, ms: 500 });
+
+		copy.service.answer = YES;
+		await pass(1500 + 5000);
+		expect(await copy.ask()).toBe(true);
+	});
+
+	it("a question whose request was cut off does not block later ones", async () => {
+		// The runtime can end a request together with its I/O: such a question
+		// is never answered, not even by its time limit.
+		const copy = loadCopy(async () => await new Promise(() => undefined));
+		expect(await copy.timed()).toEqual({ enforced: false, ms: 2000 });
+
+		copy.service.answer = YES;
+		await pass(4999);
+		expect(await copy.ask()).toBe(false);
+		await pass(1);
+		expect(await copy.ask()).toBe(true);
+	});
+
+	it("never leaves a rejected promise behind", async () => {
+		const copy = loadCopy(REFUSED);
+		await copy.ask();
+		copy.service.answer = HANGS;
+		await pass(5000);
+		await copy.timed();
+		await pass(2000);
+		expect(copy.waitUntil).toHaveBeenCalledTimes(2);
+		for (const [promise] of copy.waitUntil.mock.calls) {
+			await expect(promise).resolves.toBeUndefined();
+		}
 	});
 
 	it("a cron pass asks again also within 5 s of a failed answer", async () => {
@@ -140,47 +256,38 @@ describe("sandbox capabilities of a loaded worker", () => {
 	});
 
 	it("requests that arrive together in a new copy all get the yes", async () => {
-		const copy = loadCopy(YES);
-		expect(await Promise.all([copy.ask(), copy.ask(), copy.ask(true)])).toEqual(
-			[true, true, true],
+		const copy = loadCopy(after(1900, YES));
+		const together = [copy.timed(), copy.timed(), copy.timed(true)];
+		await pass(1000);
+		expect(await copy.timed()).toEqual({ enforced: true, ms: 900 });
+		expect(await Promise.all(together)).toEqual(
+			together.map(() => ({ enforced: true, ms: 1900 })),
 		);
+		expect(copy.service.fetch).toHaveBeenCalledTimes(1);
 	});
 
 	it("a yes is kept and not asked again", async () => {
 		const copy = loadCopy(YES);
 		expect(await copy.ask()).toBe(true);
 		copy.service.answer = REFUSED;
-		copy.clock.now += 24 * 60 * 60 * 1000;
+		await pass(24 * 60 * 60 * 1000);
 		expect(await copy.ask()).toBe(true);
 		expect(await copy.ask(true)).toBe(true);
 		expect(copy.service.fetch).toHaveBeenCalledTimes(1);
 	});
 
-	it("a question that fails after another got the yes does not undo it", async () => {
-		const copy = loadCopy(HANGS);
-		const slow = copy.ask();
-		copy.service.answer = YES;
-		expect(await copy.ask()).toBe(true);
-		copy.timeouts[0].expire();
-		expect(await slow).toBe(true);
-		expect(await copy.ask()).toBe(true);
-		expect(copy.service.fetch).toHaveBeenCalledTimes(2);
-	});
-
 	it("capabilities handed out before the yes report it afterwards", async () => {
 		const copy = loadCopy(REFUSED);
-		const early = await copy.capabilities(copy.service, false);
+		const early = await copy.capabilities();
 		expect(early.launchTtlSeconds).toBe(false);
 		copy.service.answer = YES;
-		copy.clock.now += 5000;
+		await pass(5000);
 		await copy.ask();
 		expect(early.launchTtlSeconds).toBe(true);
 	});
 
 	it("a missing service is not known to enforce and does not throw", async () => {
 		const copy = loadCopy(YES);
-		expect((await copy.capabilities(undefined, false)).launchTtlSeconds).toBe(
-			false,
-		);
+		expect((await copy.capabilities(null)).launchTtlSeconds).toBe(false);
 	});
 });

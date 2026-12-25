@@ -2623,7 +2623,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			deploymentId: config.deploymentId,
 		});
 		envInjections.push(
-			'const __ploySandboxCapabilities = await sandboxCapabilities(withDiagnosticContext(platformEnv.__ploySandbox, request), request.headers.get("X-Ploy-Cron-Trigger") === "true");',
+			'const __ploySandboxCapabilities = await sandboxCapabilities(withDiagnosticContext(platformEnv.__ploySandbox, request), ctx, request.headers.get("X-Ploy-Cron-Trigger") === "true");',
 		);
 		for (const b of config.sandboxBindings) {
 			envInjections.push(

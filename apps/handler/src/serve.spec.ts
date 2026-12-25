@@ -3557,7 +3557,7 @@ describe("sandbox launch TTL of a loaded worker", () => {
 	function sandboxService() {
 		const calls: { path: string; launch?: unknown }[] = [];
 		const service = {
-			state: "away" as "away" | "docker" | "enforcing",
+			state: "away" as "away" | "hanging" | "docker" | "enforcing",
 			calls,
 			questions: () =>
 				calls.filter(({ path }) => path.endsWith("/capabilities")).length,
@@ -3572,6 +3572,14 @@ describe("sandbox launch TTL of a loaded worker", () => {
 				calls.push({ path: pathname, launch: body?.launch });
 				if (service.state === "away") {
 					throw new Error("Network connection lost.");
+				}
+				if (service.state === "hanging") {
+					const { signal } = request as Request;
+					return await new Promise<Response>((_resolve, reject) => {
+						signal.addEventListener("abort", () =>
+							reject(signal.reason as Error),
+						);
+					});
 				}
 				const enforces = service.state === "enforcing";
 				if (pathname === "/v1/sandboxes/capabilities") {
@@ -3689,12 +3697,19 @@ describe("sandbox launch TTL of a loaded worker", () => {
 				},
 			],
 		});
+		vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
 		const module = { exports: {} as { default?: unknown } };
 		runInNewContext(bundle.outputFiles[0].text, {
 			module,
 			exports: module.exports,
 			require: createRequire(import.meta.url),
-			AbortSignal,
+			AbortSignal: {
+				timeout: (ms: number) => {
+					const controller = new AbortController();
+					setTimeout(() => controller.abort(), ms);
+					return controller.signal;
+				},
+			},
 			Date,
 			Headers,
 			Request,
@@ -3705,6 +3720,8 @@ describe("sandbox launch TTL of a loaded worker", () => {
 				new Writable({ write: (_chunk, _encoding, done) => done() }),
 			),
 			crypto,
+			setTimeout,
+			clearTimeout,
 		});
 		const worker = module.exports.default as {
 			fetch: (
@@ -3713,16 +3730,32 @@ describe("sandbox launch TTL of a loaded worker", () => {
 				ctx: unknown,
 			) => Promise<Response>;
 		};
+		const ctx = { waitUntil: (_promise: Promise<unknown>) => undefined };
 		const call = async (request: Request) => {
-			const response = await worker.fetch(request, config.env, {});
+			const response = await worker.fetch(request, config.env, ctx);
 			return { status: response.status, text: await response.text() };
+		};
+		/** Lets time pass until the call is over; returns how much it took. */
+		const elapsedMs = async (pending: Promise<unknown>) => {
+			const startedAt = Date.now();
+			let endedAt: number | undefined;
+			void pending.then(() => {
+				endedAt = Date.now();
+			});
+			while (endedAt === undefined) {
+				// Signing a scope token takes real turns of the event loop.
+				await new Promise((resolve) => setImmediate(resolve));
+				await vi.advanceTimersByTimeAsync(10);
+			}
+			return endedAt - startedAt;
 		};
 		return {
 			get: async (path: string) =>
 				await call(new Request(`https://app.example.com${path}`)),
 			cron: async () => await call(cronTriggerRequest()),
-			passSeconds: (seconds: number) =>
-				vi.setSystemTime(Date.now() + seconds * 1000),
+			passSeconds: async (seconds: number) =>
+				await vi.advanceTimersByTimeAsync(seconds * 1000),
+			elapsedMs,
 		};
 	}
 
@@ -3740,7 +3773,7 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		expect(starts(sandbox)).toEqual([]);
 
 		sandbox.state = "enforcing";
-		copy.passSeconds(5);
+		await copy.passSeconds(5);
 		expect(await copy.get("/task")).toEqual({ status: 200, text: "started" });
 		expect(starts(sandbox)).toEqual([STARTED]);
 	});
@@ -3751,7 +3784,7 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		expect(await copy.cron()).toMatchObject({ status: 500 });
 
 		sandbox.state = "enforcing";
-		copy.passSeconds(60);
+		await copy.passSeconds(60);
 		expect(await copy.cron()).toMatchObject({ status: 200 });
 		expect(starts(sandbox)).toEqual([STARTED]);
 	});
@@ -3761,14 +3794,14 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		const copy = await loadCopy(sandbox);
 		for (let pass = 0; pass < 20; pass++) {
 			expect(await copy.get("/task")).toMatchObject({ status: 503 });
-			copy.passSeconds(5);
+			await copy.passSeconds(5);
 		}
 		expect(sandbox.questions()).toBe(20);
 		expect(starts(sandbox)).toEqual([]);
 
 		sandbox.state = "enforcing";
 		expect(await copy.get("/task")).toMatchObject({ status: 200 });
-		copy.passSeconds(3600);
+		await copy.passSeconds(3600);
 		expect(await copy.get("/task")).toMatchObject({ status: 200 });
 		// A yes is not asked again.
 		expect(sandbox.questions()).toBe(21);
@@ -3792,6 +3825,30 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		const copy = await loadCopy(sandbox);
 		expect(await copy.get("/plain")).toEqual({ status: 200, text: "plain" });
 		expect(sandbox.questions()).toBe(1);
+	});
+
+	it("while the service hangs, pages wait 2 s once and then at most about 500 ms, cron runs 2 s, and a refused start works once it is back", async () => {
+		const sandbox = sandboxService();
+		sandbox.state = "hanging";
+		const copy = await loadCopy(sandbox);
+		const expectAbout = async (pending: Promise<unknown>, ms: number) => {
+			const elapsed = await copy.elapsedMs(pending);
+			expect(elapsed).toBeGreaterThanOrEqual(ms);
+			expect(elapsed).toBeLessThanOrEqual(ms + 150);
+		};
+		await expectAbout(copy.get("/plain"), 2000);
+		await copy.passSeconds(5);
+		await expectAbout(copy.get("/plain"), 500);
+		// The open question is over before the cron run asks its own.
+		await copy.passSeconds(2);
+		await expectAbout(copy.cron(), 2000);
+		expect(sandbox.questions()).toBe(3);
+		expect(await copy.get("/task")).toMatchObject({ status: 503 });
+
+		sandbox.state = "enforcing";
+		await copy.passSeconds(5);
+		expect(await copy.get("/task")).toMatchObject({ status: 200 });
+		expect(starts(sandbox)).toEqual([STARTED]);
 	});
 
 	it("a TTL the provider cannot enforce is refused, not dropped", async () => {

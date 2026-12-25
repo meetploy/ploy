@@ -615,7 +615,7 @@ describe("sandbox bindings", () => {
 			wrapper.match(/await sandboxCapabilities\(.*\)/g),
 			"one question for all sandbox bindings",
 		).toEqual([
-			'await sandboxCapabilities(withDiagnosticContext(platformEnv.__ploySandbox, request), request.headers.get("X-Ploy-Cron-Trigger") === "true")',
+			'await sandboxCapabilities(withDiagnosticContext(platformEnv.__ploySandbox, request), ctx, request.headers.get("X-Ploy-Cron-Trigger") === "true")',
 		]);
 		expect(wrapper).not.toContain("launchTtlSeconds");
 		expect(generateWrapperCode(config)).not.toContain("sandboxCapabilities");
