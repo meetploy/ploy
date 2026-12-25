@@ -2,6 +2,7 @@
 id: "3"
 slug: "deploy-react-vite-app-on-ploy"
 date: "2026-10-11"
+updated: "2026-12-25"
 title: "Deploy a React (Vite) app on Ploy, with or without a backend"
 summary: "Deploy a Vite React app on Ploy in two ways: as a static site with three lines of ploy.yaml, or as a SPA plus a serverless worker with API routes and a SQLite database using @meetploy/vite."
 categories: ["Guides"]
@@ -152,7 +153,7 @@ A plain worker exports a `fetch` handler. If you want typed routes, Zod validati
 
 ### What does it cost?
 
-The hosted Free plan includes up to 3 repositories. Pro is $10 per month with unlimited repositories and custom domains. Self-hosting is free.
+The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with unlimited repositories and custom domains. Cancel before the trial ends and nothing is charged. Self-hosting is free.
 
 ## Get started
 

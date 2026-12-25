@@ -142,6 +142,6 @@ The [`examples/tanstack-start`](https://github.com/meetploy/ploy/tree/main/examp
 
 ## Get started
 
-- **[Deploy TanStack Start free](https://meetploy.com/signup)**
+- **[Deploy TanStack Start on Ploy, 7 days free](https://meetploy.com/signup)**
 - Read the [TanStack Start docs](https://docs.meetploy.com/tanstack-start)
 - Next: [Launch an app with a database included](/blog/launch-app-with-database-included)

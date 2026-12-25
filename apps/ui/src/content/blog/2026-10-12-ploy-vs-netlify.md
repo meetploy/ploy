@@ -2,7 +2,7 @@
 id: "7"
 slug: "ploy-vs-netlify"
 date: "2026-10-12"
-updated: "2026-11-18"
+updated: "2026-12-25"
 title: "Moving from Netlify to Ploy: a migration guide"
 summary: "How to move a static site or app from Netlify to Ploy: what replaces netlify.toml, Netlify Functions, scheduled functions, and forms, what you gain with built-in databases, queues, and cron, and where Netlify is still the better fit."
 categories: ["Guides", "Comparisons"]
@@ -36,7 +36,7 @@ This guide covers the move itself. For the feature-by-feature table, see the [Pl
 | Durable workflows   | Included, step retries and resume                          | Not a platform feature                      |
 | Authentication      | Included (`auth:` in `ploy.yaml`)                          | Via integrations                            |
 | AI gateway          | Included, OpenAI-compatible                                | Not a platform feature                      |
-| Entry price         | Free; Pro $10/month; self-host free                        | Free tier; paid plans per member            |
+| Entry price         | 7 days free, then Pro $10/month; self-host free            | Free tier; paid plans per member            |
 
 ## Where Ploy is the better fit
 

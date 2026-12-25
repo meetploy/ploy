@@ -51,7 +51,7 @@ export const platforms: Record<PlatformId, Platform> = {
 		openSource: "Yes, AGPLv3",
 		selfHost: "Yes, free",
 		pricing:
-			"Free plan; Pro $10/month per organization; free to self-host with no usage limits",
+			"7-day free trial with a card, then Pro $10/month per organization; Free plan with limits after cancelling; free to self-host",
 		sourceUrl: "https://meetploy.com/pricing",
 		strengths:
 			"Git push deploys Next.js, Vite, and TanStack Start apps, static sites, and TypeScript workers, with SQLite databases, queues, cron, durable workflows, state, file storage, sandboxes, auth, and an AI gateway declared in one ploy.yaml. The whole platform is open source and runs on your own servers.",
@@ -403,7 +403,7 @@ export const alternatives: AlternativesEntry[] = [
 				question:
 					"Is there a free alternative to Vercel for commercial projects?",
 				answer:
-					"Yes. Vercel's Hobby plan is restricted to personal or non-commercial use. Ploy's Free plan has no such restriction, and Ploy, Coolify, and Dokploy are free to self-host for any purpose their licences allow.",
+					"Yes. Vercel's Hobby plan is restricted to personal or non-commercial use. Ploy, Coolify, and Dokploy are free to self-host for any purpose their licences allow. Ploy's managed cloud starts with a 7-day Pro trial that needs a card; its Free plan, which an organization moves to after cancelling, has no non-commercial restriction.",
 			},
 			{
 				question: "Can I host Next.js without Vercel?",
@@ -499,7 +499,7 @@ export const alternatives: AlternativesEntry[] = [
 			{
 				question: "What is the best free alternative to Netlify?",
 				answer:
-					"For static sites, Cloudflare and Render both host them for free, and Ploy's Free plan covers up to 3 repositories with preview deployments. If you have a server, self-hosted Ploy and Coolify are free with no usage limits.",
+					"For static sites, Cloudflare and Render both host them for free. If you have a server, self-hosted Ploy and Coolify are free with no usage limits. Ploy's managed cloud starts with a 7-day trial of Pro and asks for a card at sign-up.",
 			},
 			{
 				question: "How do I move a site from Netlify?",
@@ -593,7 +593,7 @@ export const alternatives: AlternativesEntry[] = [
 			{
 				question: "Is there a free alternative to Heroku?",
 				answer:
-					"Yes. Render has free web services that spin down when idle, Railway has a Free plan with $1 of monthly credit, and Ploy has a Free plan for TypeScript apps with up to 3 repositories. Ploy, Coolify, and Dokploy are also free to self-host.",
+					"Yes. Render has free web services that spin down when idle, and Railway has a Free plan with $1 of monthly credit. Ploy, Coolify, and Dokploy are free to self-host. Ploy's managed cloud asks for a card at sign-up and is free for the first 7 days.",
 			},
 			{
 				question: "Can Ploy run my Heroku app?",
@@ -856,7 +856,7 @@ export const alternatives: AlternativesEntry[] = [
 			{
 				platform: "ploy",
 				bestFor:
-					"Web apps that want hosting, server-side code, a SQL database, auth, and file storage on one open-source platform, with server code available on the free plan.",
+					"Web apps that want hosting, server-side code, a SQL database, auth, and file storage on one open-source platform, with server code on every plan.",
 			},
 		],
 		howToChoose: [

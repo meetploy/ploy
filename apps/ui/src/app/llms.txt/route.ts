@@ -22,7 +22,7 @@ export async function GET() {
 
 	const plans = PRICING_PLANS.map(
 		(plan) =>
-			`- ${plan.name}: ${plan.price.monthly}${plan.price.monthly.startsWith("$") && plan.price.monthly !== "$0" ? "/month" : ""}. ${plan.description}.`,
+			`- ${plan.name}: ${plan.price}${plan.perMonth ? "/month" : ""}. ${plan.description}.`,
 	).join("\n");
 
 	const link = (label: string, path: string, note: string) =>

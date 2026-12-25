@@ -57,7 +57,7 @@ const defaultContent: HeroContent = {
 	badges: ["Open source", "Self-hostable", "Batteries included", "No lock-in"],
 	cta: {
 		primary: {
-			text: "Start for Free",
+			text: "Start 7-day trial",
 			href: "/signup",
 		},
 		secondary: {

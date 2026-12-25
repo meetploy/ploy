@@ -2,6 +2,7 @@
 id: "15"
 slug: "vercel-pricing-explained"
 date: "2026-11-18"
+updated: "2026-12-25"
 title: "Vercel pricing explained: Hobby, Pro, and usage costs"
 summary: "Vercel pricing in plain language: Hobby is $0 for non-commercial use, Pro is a $20 monthly platform fee plus $20 per extra seat plus metered usage, and Enterprise is custom. Includes the usage rates, three worked examples, and the common surprises."
 categories: ["Pricing"]
@@ -96,14 +97,14 @@ The pattern: for small teams the seat count, not the traffic, is most of the bil
 
 [Ploy](/) is an open-source serverless cloud for apps and AI agents, and its pricing is deliberately short:
 
-| Plan       | Price                               | What it is                                              |
-| ---------- | ----------------------------------- | ------------------------------------------------------- |
-| Self-host  | Free                                | The whole platform on your own servers, no usage limits |
-| Free       | $0                                  | Up to 3 repositories, 1 concurrent deployment           |
-| Pro        | $10/month per organization, $100/yr | Unlimited repositories, custom domains, higher limits   |
-| Enterprise | Custom                              | Dedicated infrastructure, SLAs                          |
+| Plan       | Price                       | What it is                                              |
+| ---------- | --------------------------- | ------------------------------------------------------- |
+| Self-host  | Free                        | The whole platform on your own servers, no usage limits |
+| Free       | $0                          | Where an organization lands after cancelling the trial  |
+| Pro        | 7 days free, then $10/month | Unlimited repositories, custom domains, higher limits   |
+| Enterprise | Custom                      | Dedicated infrastructure, SLAs                          |
 
-There is no per-seat charge and no meter on requests or bandwidth. Plans differ by limits, such as CPU time per request, and databases, queues, cron, and durable workflows are included on every plan. The full table is on the [pricing page](/pricing). Ploy runs TypeScript and JavaScript apps, not arbitrary containers, so it is not a like-for-like replacement for every Vercel workload; the [Ploy vs Vercel comparison](/compare/vercel) says where each one fits. If you are comparing options more widely, the [Vercel alternatives](/alternatives/vercel) page covers eight of them.
+Pro is priced per organization. A new account adds a card at sign-up, and nothing is charged if you cancel before the 7-day trial ends. There is no per-seat charge and no meter on requests or bandwidth. Plans differ by limits, such as CPU time per request, and databases, queues, cron, and durable workflows are included on every plan. The full table is on the [pricing page](/pricing). Ploy runs TypeScript and JavaScript apps, not arbitrary containers, so it is not a like-for-like replacement for every Vercel workload; the [Ploy vs Vercel comparison](/compare/vercel) says where each one fits. If you are comparing options more widely, the [Vercel alternatives](/alternatives/vercel) page covers eight of them.
 
 ## Frequently Asked Questions
 

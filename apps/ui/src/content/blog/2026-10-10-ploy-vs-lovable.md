@@ -2,7 +2,7 @@
 id: "8"
 slug: "ploy-vs-lovable"
 date: "2026-10-10"
-updated: "2026-11-18"
+updated: "2026-12-25"
 title: "Hosting a Lovable app on Ploy: from generated code to production"
 summary: "Lovable generates the app; Ploy is where you deploy and run it. How hosting Lovable-generated apps on Ploy gives them a real database, queues, cron, auth, and preview deployments, on hosted Ploy or your own servers."
 categories: ["Guides", "Comparisons"]
@@ -127,7 +127,7 @@ Any tool that produces a repository on GitHub works the same way. Ploy also host
 
 ### What does it cost to host a Lovable app on Ploy?
 
-The hosted Free plan covers up to 3 repositories. Pro is $10 per month with custom domains and unlimited repositories. Self-hosting is free.
+The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with custom domains and unlimited repositories. Cancel before the trial ends and nothing is charged. Self-hosting is free.
 
 ## Get started
 

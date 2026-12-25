@@ -2,6 +2,7 @@
 id: "2"
 slug: "deploy-nextjs-on-ploy"
 date: "2026-10-13"
+updated: "2026-12-25"
 title: "Deploy Next.js on Ploy: push-to-deploy with a database built in"
 summary: "How to deploy a Next.js app on Ploy: connect the repo, add a ploy.yaml, get a preview URL for every branch, and add SQLite databases, queues, and cron jobs with @meetploy/nextjs."
 categories: ["Guides"]
@@ -165,7 +166,7 @@ No. Use `process.env` as in any Next.js app. Values come from `.env` in developm
 
 ### What does it cost?
 
-The hosted Free plan includes up to 3 repositories and 1 concurrent deployment. Pro is $10 per month and adds unlimited repositories, custom domains, and higher concurrency. Self-hosting is free with no usage limits.
+The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with unlimited repositories, custom domains, and higher concurrency. Cancel before the trial ends and nothing is charged; the organization moves to the Free plan. Self-hosting is free with no usage limits.
 
 ### Can I keep my existing Postgres?
 

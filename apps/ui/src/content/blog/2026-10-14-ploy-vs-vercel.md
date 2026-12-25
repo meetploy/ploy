@@ -2,7 +2,7 @@
 id: "6"
 slug: "ploy-vs-vercel"
 date: "2026-10-14"
-updated: "2026-11-18"
+updated: "2026-12-25"
 title: "Moving from Vercel to Ploy: a migration guide"
 summary: "How to move a Next.js or Vite app from Vercel to Ploy: import the project and its environment variables, add a ploy.yaml, replace Vercel-specific products with built-in bindings, and repoint the domain. Includes where Vercel is still the better fit."
 categories: ["Guides", "Comparisons"]
@@ -67,11 +67,11 @@ ai: true
 
 That gives a Next.js app a SQLite database with migrations applied on deploy, a queue and a cron trigger handled in `app/ploy.ts`, managed email/password auth with `@meetploy/auth-react` components, and an AI gateway that the Vercel AI SDK picks up as its default provider with no keys to manage. Everything runs in the same deployment, with the same preview URL per branch, and the local emulator provides all of it during `ploy dev`.
 
-Vercel covers several of these too: Cron Jobs, Vercel Queues, Vercel Workflows, Vercel Sandbox, and AI Gateway are all real products. Databases and auth come from marketplace integrations, which means a second vendor, a second bill, and a second dashboard.
+Vercel covers several of these too: Schedules (formerly Cron Jobs), Vercel Queues, Vercel Workflows, Vercel Sandbox, and AI Gateway are all real products. Databases and auth come from marketplace integrations, which means a second vendor, a second bill, and a second dashboard.
 
 ### Predictable cost
 
-The hosted Free plan includes up to 3 repositories and 1 concurrent deployment. Pro is $10 per month (or $100 per year) with unlimited repositories, custom domains, and higher concurrency. Self-hosting is free forever. There are no per-seat charges.
+The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with unlimited repositories, custom domains, and higher concurrency. Self-hosting is free forever. There are no per-seat charges.
 
 ## Where Vercel is the better fit
 
@@ -113,7 +113,7 @@ Both platforms have an AI gateway. On Ploy, `ai: true` in `ploy.yaml` gives work
 
 ### Which is cheaper?
 
-It depends on usage. Ploy's hosted plans are flat ($0 and $10 per month per organization) and self-hosting is free. Vercel Pro is a $20 monthly platform fee plus $20 per additional seat plus metered usage. See [Vercel pricing explained](/blog/vercel-pricing-explained) and [Ploy pricing](/pricing) for the numbers.
+It depends on usage. Ploy Pro is a flat $10 per month per organization after a 7-day trial, and self-hosting is free. Vercel Pro is a $20 monthly platform fee plus $20 per additional seat plus metered usage. See [Vercel pricing explained](/blog/vercel-pricing-explained) and [Ploy pricing](/pricing) for the numbers.
 
 ## Get started
 

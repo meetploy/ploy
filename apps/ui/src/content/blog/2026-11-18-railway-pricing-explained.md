@@ -2,6 +2,7 @@
 id: "17"
 slug: "railway-pricing-explained"
 date: "2026-11-18"
+updated: "2026-12-25"
 title: "Railway pricing explained: plans, rates, and real costs"
 summary: "Railway pricing in plain language: a Free plan with $1 of monthly credit, Hobby at $5 and Pro at $20 of minimum usage, then per-second billing for CPU, memory, storage, and egress. Includes three worked examples and the Railway free tier limits."
 categories: ["Pricing"]
@@ -85,14 +86,14 @@ In each case usage exceeds the plan's included credit, so the bill equals the us
 
 [Ploy](/) is an open-source serverless cloud for apps and AI agents, and its pricing is deliberately short:
 
-| Plan       | Price                               | What it is                                              |
-| ---------- | ----------------------------------- | ------------------------------------------------------- |
-| Self-host  | Free                                | The whole platform on your own servers, no usage limits |
-| Free       | $0                                  | Up to 3 repositories, 1 concurrent deployment           |
-| Pro        | $10/month per organization, $100/yr | Unlimited repositories, custom domains, higher limits   |
-| Enterprise | Custom                              | Dedicated infrastructure, SLAs                          |
+| Plan       | Price                       | What it is                                              |
+| ---------- | --------------------------- | ------------------------------------------------------- |
+| Self-host  | Free                        | The whole platform on your own servers, no usage limits |
+| Free       | $0                          | Where an organization lands after cancelling the trial  |
+| Pro        | 7 days free, then $10/month | Unlimited repositories, custom domains, higher limits   |
+| Enterprise | Custom                      | Dedicated infrastructure, SLAs                          |
 
-There is no per-seat charge and no meter on requests or bandwidth. Plans differ by limits, such as CPU time per request, and databases, queues, cron, and durable workflows are included on every plan. The full table is on the [pricing page](/pricing). Ploy runs TypeScript and JavaScript apps, not arbitrary containers, so it is not a like-for-like replacement for every Railway workload; the [Ploy vs Railway comparison](/compare/railway) says where each one fits. For a wider list, see [Railway alternatives](/alternatives/railway).
+Pro is priced per organization. A new account adds a card at sign-up, and nothing is charged if you cancel before the 7-day trial ends. There is no per-seat charge and no meter on requests or bandwidth. Plans differ by limits, such as CPU time per request, and databases, queues, cron, and durable workflows are included on every plan. The full table is on the [pricing page](/pricing). Ploy runs TypeScript and JavaScript apps, not arbitrary containers, so it is not a like-for-like replacement for every Railway workload; the [Ploy vs Railway comparison](/compare/railway) says where each one fits. For a wider list, see [Railway alternatives](/alternatives/railway).
 
 ## Frequently Asked Questions
 

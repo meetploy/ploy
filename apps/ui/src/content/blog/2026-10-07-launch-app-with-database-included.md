@@ -2,7 +2,7 @@
 id: "9"
 slug: "launch-app-with-database-included"
 date: "2026-10-07"
-updated: "2026-11-18"
+updated: "2026-12-25"
 title: "Launch an app with a serverless SQLite database included"
 summary: "How to launch an app on Ploy with a serverless SQLite database: one line in ploy.yaml, plain .sql migrations applied on deploy, typed queries with Drizzle, and a local emulator that mirrors production."
 categories: ["Guides"]
@@ -160,7 +160,7 @@ A website with a database has three parts: pages the visitor sees, server-side c
 4. **Read and write from server code.** A route handler calls `env.DB.prepare("INSERT ...").bind(...).run()` to save a form submission and `env.DB.prepare("SELECT ...").all()` to list rows.
 5. **Push.** Ploy builds the site, runs the migration, and gives you a URL. Every other branch gets a preview URL of its own.
 
-There is no database server to rent, no connection string to copy, and nothing running while the site has no visitors. The [database feature page](/features/database) lists the limits, and [Ploy pricing](/pricing) covers what the Free plan includes.
+There is no database server to rent, no connection string to copy, and nothing running while the site has no visitors. The [database feature page](/features/database) lists the limits, and [Ploy pricing](/pricing) covers the 7-day trial and what each plan includes.
 
 ## Frequently Asked Questions
 

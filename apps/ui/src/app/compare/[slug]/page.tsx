@@ -130,7 +130,7 @@ export default async function ComparePage({ params }: ComparePageProps) {
 						badges: comparison.badges,
 						cta: {
 							primary: {
-								text: "Deploy for free",
+								text: "Start 7-day trial",
 								href: "/signup",
 							},
 							secondary: {

@@ -111,7 +111,7 @@ export default function AboutPage() {
 							],
 							[
 								"Pricing",
-								"Free to self-host; managed Free plan; Pro at $10 per month per organization",
+								"Free to self-host; managed cloud from $10 per month per organization after a 7-day free trial",
 							],
 							["Deploys from", "GitHub, or Ploy Git with any git client"],
 							["Company", SITE_LEGAL_NAME],

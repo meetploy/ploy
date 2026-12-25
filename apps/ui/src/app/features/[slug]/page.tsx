@@ -422,7 +422,7 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 								size="lg"
 								render={<Link prefetch={true} href="/signup" />}
 							>
-								Start for Free
+								Start 7-day trial
 								<ArrowRight className="ml-2 h-4 w-4" />
 							</Button>
 						</div>

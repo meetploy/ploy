@@ -2,6 +2,7 @@
 id: "13"
 slug: "self-host-ploy-vercel-alternative"
 date: "2026-10-03"
+updated: "2026-12-25"
 title: "Self-host Ploy: your own open-source Vercel alternative"
 summary: "How to self-host Ploy, the open-source Vercel alternative: one Docker command for a test instance, a split Docker Compose setup for production, GitHub App setup, and what you get for free, including databases, queues, workflows, cron, auth, and an AI gateway."
 categories: ["Guides"]
@@ -98,12 +99,12 @@ Put a reverse proxy in front: the dashboard on `ploy.yourdomain.com`, the API on
 
 ## What self-hosting gets you
 
-| On hosted Ploy                          | Self-hosted                                  |
-| --------------------------------------- | -------------------------------------------- |
-| Free plan: 3 repositories, 1 concurrent | No usage limits                              |
-| Pro: $10/month                          | $0, your infrastructure                      |
-| Data on Ploy's infrastructure           | Code, env vars, and databases stay with you  |
-| Ploy operates it                        | You operate it: updates, backups, monitoring |
+| On hosted Ploy                   | Self-hosted                                  |
+| -------------------------------- | -------------------------------------------- |
+| Limits by plan                   | No usage limits                              |
+| Pro: 7 days free, then $10/month | $0, your infrastructure                      |
+| Data on Ploy's infrastructure    | Code, env vars, and databases stay with you  |
+| Ploy operates it                 | You operate it: updates, backups, monitoring |
 
 The developer experience is identical: the same `ploy.yaml`, the same `@meetploy/*` packages, the same `ploy dev` emulator, and the same dashboard.
 

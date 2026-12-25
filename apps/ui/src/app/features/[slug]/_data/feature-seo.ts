@@ -265,7 +265,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			{
 				question: "Is static site hosting free on Ploy?",
 				answer:
-					"Yes. The Free plan hosts static sites from up to 3 repositories with unlimited preview deployments, and self-hosting Ploy is free with no limits. Custom domains are part of the Pro plan at $10 per month per organization.",
+					"Self-hosted, yes: there is no licence fee and no limit. On the managed cloud a new account adds a card and gets 7 days of Pro free, then Pro is $10 per month per organization with custom domains. Cancel before the trial ends and nothing is charged; the organization moves to the Free plan, which covers up to 3 repositories.",
 			},
 			{
 				question: "Which frameworks can I deploy as a static site?",

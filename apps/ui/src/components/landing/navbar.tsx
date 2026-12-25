@@ -241,7 +241,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 															className="group flex select-none items-baseline gap-3 border-b border-border px-5 py-4 no-underline outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted"
 															href={
 																config.docsUrl
-																	? `${config.docsUrl}/quick-start`
+																	? `${config.docsUrl}/cli/init`
 																	: "#"
 															}
 															target={config.docsUrl ? "_blank" : undefined}
@@ -262,8 +262,8 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 															<ArrowUpRight className="size-3 -translate-x-0.5 opacity-0 transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100" />
 														</span>
 														<span className="mt-1.5 block text-sm leading-snug text-muted-foreground">
-															Install the CLI, connect a repository, and push
-															your first agent to production.
+															Create a project from a template, run it on your
+															machine, and push it to production.
 														</span>
 													</span>
 												</NavigationMenuLink>
