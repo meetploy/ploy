@@ -11,9 +11,23 @@ import { getMarkdownOptions } from "@/lib/utils/markdown";
 
 import type { Legal } from "content-collections";
 import type { Metadata } from "next";
+import type { ComponentProps } from "react";
 
 interface LegalEntryPageProps {
 	params: Promise<{ slug: string }>;
+}
+
+function ScrollableTable(props: ComponentProps<"table">) {
+	return (
+		<div
+			role="region"
+			aria-label="Scrollable table"
+			tabIndex={0}
+			className="overflow-x-auto"
+		>
+			<table {...props} className="min-w-4xl" />
+		</div>
+	);
 }
 
 export default async function LegalEntryPage({ params }: LegalEntryPageProps) {
@@ -24,6 +38,8 @@ export default async function LegalEntryPage({ params }: LegalEntryPageProps) {
 	if (!entry) {
 		notFound();
 	}
+
+	const { overrides } = getMarkdownOptions();
 
 	return (
 		<>
@@ -44,7 +60,11 @@ export default async function LegalEntryPage({ params }: LegalEntryPageProps) {
 						<LegalSummary slug={slug} />
 
 						<article className="prose prose-lg max-w-none dark:prose-invert prose-headings:scroll-mt-24 prose-headings:tracking-tight prose-a:text-foreground prose-a:underline-offset-4 prose-li:marker:text-muted-foreground prose-table:text-sm">
-							<Markdown options={getMarkdownOptions()}>
+							<Markdown
+								options={{
+									overrides: { ...overrides, table: ScrollableTable },
+								}}
+							>
 								{entry.content}
 							</Markdown>
 						</article>
