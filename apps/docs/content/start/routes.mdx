@@ -160,9 +160,9 @@ Every handler receives a typed context object:
 
 ```typescript
 interface RouteContext<Env, State, Params, Query, Body> {
-	request: Request; // Raw Cloudflare Request
+	request: Request; // Raw Request
 	env: Env; // Environment bindings
-	ctx: ExecutionContext; // Cloudflare ExecutionContext
+	ctx: ExecutionContext; // waitUntil() and friends
 	state: State; // State from .state() calls
 	params: Params; // Validated path parameters
 	query: Query; // Validated query parameters
@@ -191,7 +191,7 @@ interface RouteContext<Env, State, Params, Query, Body> {
 
 ## Accessing Environment
 
-Access Cloudflare bindings via `ctx.env`:
+Access your Ploy bindings via `ctx.env`:
 
 ```typescript
 import { ploy, z } from "@meetploy/start";

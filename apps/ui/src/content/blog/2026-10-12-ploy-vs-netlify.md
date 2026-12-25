@@ -21,22 +21,22 @@ This guide covers the move itself. For the feature-by-feature table, see the [Pl
 
 ## The short version
 
-| Topic               | Ploy                                                       | Netlify                                     |
-| ------------------- | ---------------------------------------------------------- | ------------------------------------------- |
-| Source              | Open source (AGPLv3)                                       | Proprietary                                 |
-| Self-hosting        | Yes, free                                                  | No                                          |
-| Deploy from Git     | GitHub, or Ploy Git with no GitHub account                 | GitHub, GitLab, Bitbucket, Azure DevOps     |
-| Preview deployments | Every branch                                               | Deploy Previews per pull request and branch |
-| Static sites        | `kind: static`                                             | Core product                                |
-| Next.js             | `kind: dynamic` with `@meetploy/nextjs`                    | Netlify Next.js runtime                     |
-| Serverless compute  | Workers with `fetch`, queue, cron, and workflow handlers   | Netlify Functions and Edge Functions        |
-| Database            | SQLite per project, migrations applied on deploy, included | Netlify DB and third-party integrations     |
-| Queues              | Included                                                   | Background Functions (async, no queue API)  |
-| Cron                | Included, 5- or 6-field expressions                        | Scheduled Functions                         |
-| Durable workflows   | Included, step retries and resume                          | Not a platform feature                      |
-| Authentication      | Included (`auth:` in `ploy.yaml`)                          | Via integrations                            |
-| AI gateway          | Included, OpenAI-compatible                                | Not a platform feature                      |
-| Entry price         | 7 days free, then Pro $10/month; self-host free            | Free tier; paid plans per member            |
+| Topic               | Ploy                                                     | Netlify                                     |
+| ------------------- | -------------------------------------------------------- | ------------------------------------------- |
+| Source              | Open source (AGPLv3)                                     | Proprietary                                 |
+| Self-hosting        | Yes, free                                                | No                                          |
+| Deploy from Git     | GitHub, or Ploy Git with no GitHub account               | GitHub, GitLab, Bitbucket, Azure DevOps     |
+| Preview deployments | Every branch                                             | Deploy Previews per pull request and branch |
+| Static sites        | `kind: static`                                           | Core product                                |
+| Next.js             | `kind: dynamic` with `@meetploy/nextjs`                  | Netlify Next.js runtime                     |
+| Serverless compute  | Workers with `fetch`, queue, cron, and workflow handlers | Netlify Functions and Edge Functions        |
+| Database            | SQLite, migrations applied on deploy, included           | Netlify DB and third-party integrations     |
+| Queues              | Included                                                 | Background Functions (async, no queue API)  |
+| Cron                | Included, 5- or 6-field expressions                      | Scheduled Functions                         |
+| Durable workflows   | Included, step retries and resume                        | Not a platform feature                      |
+| Authentication      | Included (`auth:` in `ploy.yaml`)                        | Via integrations                            |
+| AI gateway          | Included, OpenAI-compatible                              | Not a platform feature                      |
+| Entry price         | 7 days free, then Pro $10/month; self-host free          | Free tier; paid plans per member            |
 
 ## Where Ploy is the better fit
 

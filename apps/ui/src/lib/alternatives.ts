@@ -111,7 +111,7 @@ export const platforms: Record<PlatformId, Platform> = {
 		openSource: "No",
 		selfHost: "No",
 		pricing:
-			"Free $0 with $1 of monthly credit after a 30-day, $5 trial; Hobby $5/month and Pro $20/month minimum usage, then per-second vCPU and memory billing",
+			"Free $0 with $5 of monthly credit after a 30-day trial; Hobby $5/month and Pro $20/month minimum usage, then per-second vCPU and memory billing",
 		sourceUrl: "https://railway.com/pricing",
 		strengths:
 			"Deploys any GitHub repository or Docker image in any language, with one-click Postgres, MySQL, Redis, and MongoDB, cron jobs, preview environments, and a visual project canvas.",
@@ -593,7 +593,7 @@ export const alternatives: AlternativesEntry[] = [
 			{
 				question: "Is there a free alternative to Heroku?",
 				answer:
-					"Yes. Render has free web services that spin down when idle, and Railway has a Free plan with $1 of monthly credit. Ploy, Coolify, and Dokploy are free to self-host. Ploy's managed cloud asks for a card at sign-up and is free for the first 7 days.",
+					"Yes. Render has free web services that spin down when idle, and Railway has a Free plan with $5 of monthly credit whose services sleep when idle. Ploy, Coolify, and Dokploy are free to self-host. Ploy's managed cloud asks for a card at sign-up and is free for the first 7 days.",
 			},
 			{
 				question: "Can Ploy run my Heroku app?",
@@ -629,7 +629,7 @@ export const alternatives: AlternativesEntry[] = [
 		whyLeave: [
 			{
 				title: "The free tier is small",
-				body: "After a 30-day trial with $5 of credit, the Free plan provides $1 of credit per month and caps each service at 1 vCPU and 0.5 GB of RAM.",
+				body: "After a 30-day trial, the Free plan provides $5 of credit per month, puts idle services to sleep, and caps each one at 1 vCPU and 0.5 GB of RAM.",
 			},
 			{
 				title: "Idle services still cost money",

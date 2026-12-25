@@ -29,8 +29,8 @@ When you run `ploy dev` or `ploy vite`, Ploy:
 2. **Reads and validates `ploy.yaml`** and resolves any Agent SDK bindings.
 3. **Builds the runtime configuration** from `ploy.yaml` — bindings, assets,
    and compatibility date/flags.
-4. **Isolates the Miniflare registry** under a fresh temp directory per project,
-   so multiple projects don't collide locally.
+4. **Isolates local state** under a fresh temp directory per project, so
+   multiple projects don't collide.
 5. **Spawns Vite** (your local `node_modules/.bin/vite`, falling back to
    `npx vite`) with the generated config and Ploy environment variables wired in.
 
@@ -58,7 +58,7 @@ pnpm add -D @meetploy/vite
 ```json title="package.json"
 {
 	"scripts": {
-		"dev": "ploy vite dev",
+		"dev": "ploy dev",
 		"build": "tsc --noEmit && ploy vite build",
 		"types": "ploy types -o env.d.ts"
 	}
@@ -182,15 +182,15 @@ There are two ways to drive the Vite integration:
   starts the Vite dev server plus the local Ploy dashboard. This is
   the usual command during development. See [ploy dev](/cli/dev).
 - **`ploy vite <build|dev>`** — runs the underlying Vite command directly with
-  the `ploy.yaml`-managed config. Use this in `package.json` scripts and CI. See
-  [ploy vite](/cli/vite).
+  the `ploy.yaml`-managed config. Use `ploy vite build` in the
+  `build` script and CI. `ploy vite dev` does not start the local emulator, so
+  bindings such as `db` need `ploy dev`. See [ploy vite](/cli/vite).
 
 ```bash
 # Auto-detected dev server + dashboard
 ploy dev
 
-# Explicit Vite dev / build with ploy.yaml config
-ploy vite dev
+# Build with ploy.yaml config
 ploy vite build
 ```
 

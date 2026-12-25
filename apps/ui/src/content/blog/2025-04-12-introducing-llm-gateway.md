@@ -20,8 +20,7 @@ We're excited to announce **Ploy**, a self-hostable Vercel alternative with full
 - **Auto PR Previews** - Unique preview URLs for every pull request
 - **Serverless Infrastructure** - Automatic scaling with no servers to manage
 - **First-Class Next.js Support** - Built specifically for Next.js with App Router and edge runtime
-- **Cloudflare Workers API** - Write serverless functions with familiar syntax
-- **Global Edge Network** - Fast deployments with low latency worldwide
+- **Standard Web APIs** - Write serverless functions with `Request`, `Response`, and `fetch`
 
 ## Self-Hosted or Cloud
 

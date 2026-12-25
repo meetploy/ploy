@@ -60,7 +60,7 @@ const platformServices = (competitor: {
 		{
 			title: "Databases",
 			description: "SQL storage attached to your project",
-			ploy: "SQLite per project, migrations from git",
+			ploy: "SQLite included, migrations from git",
 			competitor: competitor.databases,
 		},
 		{
@@ -573,7 +573,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Database",
 						description: "Where application data lives",
-						ploy: "SQLite per project, migrations from git",
+						ploy: "SQLite included, migrations from git",
 						competitor: "Supabase (Postgres)",
 					},
 					{
@@ -1018,7 +1018,7 @@ export const comparisons: Comparison[] = [
 			{
 				question: "Does Ploy offer managed Postgres?",
 				answer:
-					"No. Ploy's databases are SQLite, one or more per project, with migrations applied from git. If you need Postgres, Render's managed Postgres is the better fit.",
+					"No. Ploy's databases are SQLite, as many as you declare, with migrations applied from git. If you need Postgres, Render's managed Postgres is the better fit.",
 			},
 		],
 	},
@@ -1243,7 +1243,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Database",
 						description: "Where application data lives",
-						ploy: "SQLite per project, migrations from git",
+						ploy: "SQLite included, migrations from git",
 						competitor: "Postgres",
 					},
 					{
@@ -1321,7 +1321,7 @@ export const comparisons: Comparison[] = [
 		fit: {
 			ploy: [
 				"You want hosting and backend in one place, deployed from git.",
-				"SQLite covers your data model and you value a database per project with migrations in the repository.",
+				"SQLite covers your data model and you value migrations that live in the repository and run on deploy.",
 				"You need queues, cron, workflows, or sandboxes alongside auth and storage.",
 			],
 			competitor: [

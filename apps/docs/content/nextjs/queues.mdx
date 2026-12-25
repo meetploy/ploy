@@ -16,9 +16,7 @@ Add message queues to your Next.js application for background job processing.
 Add a queue binding in your `ploy.yaml`:
 
 ```yaml title="ploy.yaml"
-kind: dynamic
-build: pnpm build
-out: dist
+kind: nextjs
 queue:
   TASKS: tasks
 ```

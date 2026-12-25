@@ -28,7 +28,7 @@ This guide covers the move itself: what maps one to one, what changes, and the s
 | Deploy from GitHub  | Yes, plus Ploy Git for GitHub-free pushes                  | Yes                                  |
 | Preview deployments | Every branch                                               | Every branch                         |
 | Frameworks          | Next.js, Vite, TanStack Start, static sites, plain workers | Next.js and most frontend frameworks |
-| Database            | SQLite per project, included, migrations on deploy         | Marketplace integrations             |
+| Database            | SQLite, included, migrations on deploy                     | Marketplace integrations             |
 | Queues              | Included                                                   | Vercel Queues (beta)                 |
 | Cron                | Included, down to per-second schedules                     | Cron Jobs                            |
 | Durable workflows   | Included, step retries and resume                          | Vercel Workflows                     |

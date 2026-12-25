@@ -1,7 +1,7 @@
 ---
 title: Agent Setup
 seoTitle: Agent Setup for Claude Code, Codex and Cursor
-description: Paste one prompt into Claude Code, Codex, Cursor, or any other AI coding agent to install the Ploy AI skills and CLI and log in with ploy auth login.
+description: Paste one prompt into Claude Code, Codex, Cursor, or any other AI coding agent to install the Ploy skill and CLI and log in with ploy auth login.
 icon: Sparkles
 ---
 
@@ -21,7 +21,7 @@ The same prompt is one click away under **Onboard your agent to Ploy** on the da
 
 The [instructions](https://docs.meetploy.com/agent-setup/prompt.md) tell the agent to run every step itself:
 
-1. **Install the Ploy [AI skills](/ai-skills)** globally with `npx skills`, so every agent on the machine can scaffold workers, Next.js apps, databases, queues, workflows, and auth.
+1. **Install the Ploy [skill](/ai-skills)** globally with `npx skills add https://docs.meetploy.com`, so every agent on the machine knows how to create, extend, and deploy a Ploy project.
 2. **Install the [Ploy CLI](/cli)** and run `ploy auth login`. This is the only step that needs you: approve the login in the browser window it opens.
 3. **Add a one-line hint** to the agent's user-level instructions file (for example `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`) telling it to read the Ploy docs before writing Ploy code.
 4. **Learn the platform** from a summary of `ploy.yaml`, every binding, the worker handlers, frameworks, local development, deploying, and the `ploy api` commands for logs, deployments, and environment variables.

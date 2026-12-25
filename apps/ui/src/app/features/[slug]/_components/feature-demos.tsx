@@ -12,7 +12,6 @@ import {
 	GitBranch,
 	GitCommit,
 	Globe,
-	History,
 	Key,
 	Loader2,
 	Lock,
@@ -194,7 +193,7 @@ export default {
     }
 
     return Response.json({
-      message: "Hello from the edge!",
+      message: "Hello from Ploy!",
       timestamp: new Date().toISOString()
     });
   }
@@ -238,7 +237,7 @@ export default {
 				<CardHeader>
 					<CardTitle>Worker Code</CardTitle>
 					<CardDescription>
-						Example API worker running at the edge
+						Example API worker with a health check
 					</CardDescription>
 				</CardHeader>
 				<CardContent>
@@ -265,27 +264,26 @@ export default {
 
 export function StaticSitesDemo() {
 	const assets = [
-		{ name: "index.html", size: "4.2 KB", cached: true, hits: "45.2K" },
-		{ name: "main.js", size: "124 KB", cached: true, hits: "45.1K" },
-		{ name: "styles.css", size: "32 KB", cached: true, hits: "45.1K" },
-		{ name: "logo.svg", size: "2.1 KB", cached: true, hits: "44.8K" },
-		{ name: "fonts/inter.woff2", size: "98 KB", cached: true, hits: "44.5K" },
+		{ name: "index.html", size: "4.2 KB", type: "HTML" },
+		{ name: "main.js", size: "124 KB", type: "Script" },
+		{ name: "styles.css", size: "32 KB", type: "Styles" },
+		{ name: "logo.svg", size: "2.1 KB", type: "Image" },
+		{ name: "fonts/inter.woff2", size: "98 KB", type: "Font" },
 	];
 
-	const regions = [
-		{ name: "North America", latency: "12ms", status: "healthy" },
-		{ name: "Europe", latency: "18ms", status: "healthy" },
-		{ name: "Asia Pacific", latency: "45ms", status: "healthy" },
-		{ name: "South America", latency: "65ms", status: "healthy" },
+	const branches = [
+		{ name: "main", target: "Production" },
+		{ name: "feature/pricing", target: "Preview" },
+		{ name: "fix/menu", target: "Preview" },
 	];
 
 	return (
 		<div className="grid gap-6 md:grid-cols-2">
 			<Card>
 				<CardHeader>
-					<CardTitle>Cached Assets</CardTitle>
+					<CardTitle>Build Output</CardTitle>
 					<CardDescription>
-						All assets are cached at edge locations
+						Each deployment serves its own set of files
 					</CardDescription>
 				</CardHeader>
 				<CardContent>
@@ -294,7 +292,7 @@ export function StaticSitesDemo() {
 							<TableRow>
 								<TableHead>File</TableHead>
 								<TableHead>Size</TableHead>
-								<TableHead>Cache Hits</TableHead>
+								<TableHead>Type</TableHead>
 							</TableRow>
 						</TableHeader>
 						<TableBody>
@@ -307,7 +305,7 @@ export function StaticSitesDemo() {
 										{asset.size}
 									</TableCell>
 									<TableCell>
-										<Tag>{asset.hits}</Tag>
+										<Tag>{asset.type}</Tag>
 									</TableCell>
 								</TableRow>
 							))}
@@ -318,29 +316,29 @@ export function StaticSitesDemo() {
 
 			<Card>
 				<CardHeader>
-					<CardTitle>Edge Locations</CardTitle>
-					<CardDescription>Global distribution status</CardDescription>
+					<CardTitle>Branches</CardTitle>
+					<CardDescription>Every branch gets its own URL</CardDescription>
 				</CardHeader>
 				<CardContent>
 					<div className="space-y-4">
-						{regions.map((region) => (
+						{branches.map((branch) => (
 							<div
-								key={region.name}
+								key={branch.name}
 								className="flex items-center justify-between"
 							>
 								<div className="flex items-center gap-3">
 									<Globe className="h-4 w-4 text-muted-foreground" />
-									<span>{region.name}</span>
+									<span className="font-mono text-sm">{branch.name}</span>
 								</div>
 								<div className="flex items-center gap-3">
 									<span className="text-sm text-muted-foreground">
-										{region.latency}
+										{branch.target}
 									</span>
 									<Tag
 										variant="success"
 										icon={<CheckCircle2 className="h-3 w-3" />}
 									>
-										Healthy
+										Live
 									</Tag>
 								</div>
 							</div>
@@ -404,44 +402,12 @@ export function DatabaseDemo() {
 		},
 	];
 
-	const backups = [
-		{
-			id: "snap_a1b2c3",
-			type: "Scheduled",
-			size: "24.5 MB",
-			createdAt: "2024-01-15 10:00:00",
-			status: "completed",
-		},
-		{
-			id: "snap_d4e5f6",
-			type: "Scheduled",
-			size: "24.3 MB",
-			createdAt: "2024-01-15 06:00:00",
-			status: "completed",
-		},
-		{
-			id: "snap_g7h8i9",
-			type: "Manual",
-			size: "24.1 MB",
-			createdAt: "2024-01-14 15:32:00",
-			status: "completed",
-		},
-		{
-			id: "snap_j0k1l2",
-			type: "Scheduled",
-			size: "23.8 MB",
-			createdAt: "2024-01-14 10:00:00",
-			status: "completed",
-		},
-	];
-
 	return (
 		<Tabs defaultValue="insights">
 			<TabsList>
 				<TabsTrigger value="insights">Insights</TabsTrigger>
 				<TabsTrigger value="query">SQL Editor</TabsTrigger>
 				<TabsTrigger value="tables">Tables</TabsTrigger>
-				<TabsTrigger value="backups">Backups</TabsTrigger>
 			</TabsList>
 
 			<TabsContent value="insights" className="mt-4 space-y-4">
@@ -672,109 +638,6 @@ export function DatabaseDemo() {
 						</CardContent>
 					</Card>
 				</div>
-			</TabsContent>
-
-			<TabsContent value="backups" className="mt-4 space-y-4">
-				<div className="grid gap-4 md:grid-cols-3">
-					<Card>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">
-								Latest Backup
-							</CardTitle>
-							<CheckCircle2 className="h-4 w-4 text-green-500" />
-						</CardHeader>
-						<CardContent>
-							<div className="text-2xl font-bold">4 hours ago</div>
-							<p className="text-xs text-muted-foreground">
-								Next backup in 2 hours
-							</p>
-						</CardContent>
-					</Card>
-					<Card>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">Total Size</CardTitle>
-							<Database className="h-4 w-4 text-muted-foreground" />
-						</CardHeader>
-						<CardContent>
-							<div className="text-2xl font-bold">96.7 MB</div>
-							<p className="text-xs text-muted-foreground">4 snapshots</p>
-						</CardContent>
-					</Card>
-					<Card>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">
-								Retention Period
-							</CardTitle>
-							<History className="h-4 w-4 text-muted-foreground" />
-						</CardHeader>
-						<CardContent>
-							<div className="text-2xl font-bold">7 days</div>
-							<p className="text-xs text-muted-foreground">
-								Point-in-time recovery
-							</p>
-						</CardContent>
-					</Card>
-				</div>
-
-				<Card>
-					<CardHeader>
-						<div className="flex items-center justify-between">
-							<div>
-								<CardTitle>Snapshots</CardTitle>
-								<CardDescription>
-									Database backups for point-in-time recovery
-								</CardDescription>
-							</div>
-							<Button variant="outline" size="sm" disabled>
-								<History className="mr-2 h-4 w-4" />
-								Create Snapshot
-							</Button>
-						</div>
-					</CardHeader>
-					<CardContent>
-						<Table>
-							<TableHeader>
-								<TableRow>
-									<TableHead>ID</TableHead>
-									<TableHead>Type</TableHead>
-									<TableHead>Size</TableHead>
-									<TableHead>Created</TableHead>
-									<TableHead>Status</TableHead>
-									<TableHead />
-								</TableRow>
-							</TableHeader>
-							<TableBody>
-								{backups.map((backup) => (
-									<TableRow key={backup.id}>
-										<TableCell className="font-mono text-xs">
-											{backup.id}
-										</TableCell>
-										<TableCell>
-											<Tag>{backup.type}</Tag>
-										</TableCell>
-										<TableCell>{backup.size}</TableCell>
-										<TableCell className="text-sm text-muted-foreground">
-											{backup.createdAt}
-										</TableCell>
-										<TableCell>
-											<Tag
-												variant="success"
-												icon={<CheckCircle2 className="h-3 w-3" />}
-											>
-												Completed
-											</Tag>
-										</TableCell>
-										<TableCell>
-											<Button variant="ghost" size="sm" disabled>
-												Restore
-											</Button>
-										</TableCell>
-									</TableRow>
-								))}
-							</TableBody>
-						</Table>
-					</CardContent>
-				</Card>
 			</TabsContent>
 		</Tabs>
 	);

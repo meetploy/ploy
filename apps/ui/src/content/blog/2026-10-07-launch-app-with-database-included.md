@@ -29,7 +29,7 @@ db:
 
 The key is the binding name your code sees (`env.DB`), the value is the database identifier. Run `ploy types` and `env.d.ts` declares `DB: Database`.
 
-Each project gets its own isolated database that persists across deployments. It is not shared with other projects, and nothing in your app ever holds a connection string.
+The database belongs to your organization and persists across deployments. Projects that bind the same database name share its data, so give each app its own name, such as `DB: shop`, unless sharing is what you want. Nothing in your app ever holds a connection string.
 
 ## Migrations are `.sql` files in Git
 
@@ -166,7 +166,7 @@ There is no database server to rent, no connection string to copy, and nothing r
 
 ### Is serverless SQLite durable enough for production?
 
-Each project's database persists across deployments. Self-hosted instances choose the storage mode: local SQLite files by default, or Turso Cloud for managed replication and point-in-time restore.
+Databases persist across deployments. Self-hosted instances choose the storage mode: local SQLite files by default, or Turso Cloud for managed replication and point-in-time restore.
 
 ### Can I use Postgres instead?
 

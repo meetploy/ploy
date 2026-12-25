@@ -232,7 +232,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			"Host static sites and single-page apps on Ploy: deploy from git, get a preview URL per branch, add a custom domain, and put an API next to the frontend when you need one.",
 		answer: {
 			question: "How do I host a static site on Ploy?",
-			text: "Add a three-line ploy.yaml with kind: static, the build command, and the output directory, then push. Ploy builds the site, serves the output from an edge cache, and gives every branch its own preview URL. It works with Vite, React, Vue, Svelte, Astro, and any generator that emits a directory of files.",
+			text: "Add a three-line ploy.yaml with kind: static, the build command, and the output directory, then push. Ploy builds the site, serves the output, and gives every branch its own preview URL. It works with Vite, React, Vue, Svelte, Astro, and any generator that emits a directory of files.",
 		},
 		howItWorks: [
 			{
@@ -280,7 +280,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			{
 				question: "How are assets cached?",
 				answer:
-					"Assets are cached at the edge and invalidated automatically on every deployment, so a new release is visible as soon as it is live.",
+					"Files with a content hash in their name are cached for a year, images and fonts for an hour, and HTML, scripts, and styles are checked again on every request, so a new release is visible as soon as it is live.",
 			},
 		],
 		guides: [guide.vite, guide.fromNetlify],
@@ -292,9 +292,9 @@ export const featureSeo: Record<string, FeatureSeo> = {
 		alternatives: ["netlify", "vercel"],
 	},
 	database: {
-		seoTitle: "Serverless SQLite database hosting, per project",
+		seoTitle: "Serverless SQLite database hosting, included",
 		seoDescription:
-			"A serverless database for every Ploy project: hosted SQLite with migrations applied from git on deploy, a SQL editor, vector search, and nothing to provision.",
+			"A serverless database for your Ploy projects: hosted SQLite with migrations applied from git on deploy, a SQL editor, vector search, and nothing to provision.",
 		answer: {
 			question: "What is a serverless SQLite database?",
 			text: "It is a SQLite database the platform hosts and attaches to your app, so there is no server to size and no connection string to manage. On Ploy you declare it with one line of ploy.yaml, query it through a binding on env, and keep its schema in .sql migration files that are applied on every deploy.",
@@ -338,7 +338,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			{
 				question: "Is SQLite enough for a production app?",
 				answer:
-					"For most web apps, yes. Each project gets its own database that persists across deployments, reads and writes go through a binding rather than a network connection string, and every statement is checked against documented limits before it runs.",
+					"For most web apps, yes. The database belongs to your organization and persists across deployments, reads and writes go through a binding rather than a network connection string, and every statement is checked against documented limits before it runs.",
 			},
 			{
 				question: "Can I use an ORM such as Drizzle?",

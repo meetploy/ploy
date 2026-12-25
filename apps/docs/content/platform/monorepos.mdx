@@ -160,7 +160,7 @@ What this gives you:
 
 - **One shared `.ploy/` directory** at the repo root — all SQLite DBs, file storage, and emulator state live here. Resources with the same name across projects share the same files, exactly as in production.
 - **One shared dashboard** at `http://localhost:9787` exposing every project's bindings and the resources they touch.
-- **One workerd per project** on auto-allocated ports starting at `8787`. Override per-project with `dev: { port: 8800 }` in that project's `ploy.yaml`.
+- **One worker process per project** on auto-allocated ports starting at `8787`. Override per-project with `dev: { port: 8800 }` in that project's `ploy.yaml`.
 - **Single `Ctrl-C`** stops everything cleanly.
 
 To run a subset:

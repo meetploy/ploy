@@ -220,10 +220,10 @@ cron:
 		title: "Static Sites & Frontends",
 		tagline: "Ship the UI in front of your backend",
 		summary:
-			"Deploy static sites and single-page apps from any framework, served from a global edge cache on your own domain.",
+			"Deploy static sites and single-page apps from any framework, served on your own domain with a preview URL for every branch.",
 		description:
-			"Deploy static sites and single-page applications built with React, Vue, Svelte, Astro, or any static site generator. Assets are cached at the edge, invalidated on every deployment, and served on your own domain with automatic certificates.",
-		demoTitle: "Asset Distribution",
+			"Deploy static sites and single-page applications built with React, Vue, Svelte, Astro, or any static site generator. Every deployment serves its own files, so a release replaces all of them at once, on your own domain with automatic certificates.",
+		demoTitle: "What Gets Deployed",
 		icon: FileCode,
 		color: "text-blue-500",
 		hex: "#3b82f6",
@@ -232,9 +232,9 @@ cron:
 		highlights: [
 			{
 				icon: <Globe className="h-5 w-5 text-blue-500" />,
-				title: "Edge Cached",
+				title: "Whole Releases",
 				description:
-					"Assets are cached close to your users and invalidated automatically on each deployment.",
+					"Every deployment serves its own files, so a release or a rollback switches all of them at once.",
 			},
 			{
 				icon: <FileCode className="h-5 w-5 text-blue-500" />,

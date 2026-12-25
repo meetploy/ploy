@@ -44,7 +44,7 @@ pnpm add -D @meetploy/vite @meetploy/cli
 ```json
 {
   "scripts": {
-    "dev": "ploy vite dev",
+    "dev": "ploy dev",
     "build": "tsc --noEmit && ploy vite build",
     "types": "ploy types -o env.d.ts"
   }
@@ -123,7 +123,7 @@ The React side calls `fetch("/api/todos")` with no CORS and no second domain, be
 pnpm dev
 ```
 
-`ploy vite dev` starts the Vite dev server with the bindings from `ploy.yaml` wired in, and `ploy dev` additionally starts the local dashboard where you can browse the database. Secrets go in `.env` locally and in the project settings in production; the worker reads them from `env.vars`, and they never reach the browser bundle.
+`ploy dev` starts the Vite dev server with the bindings from `ploy.yaml` wired in, and a local dashboard where you can browse the database. Secrets go in `.env` locally and in the project settings in production; the worker reads them from `env.vars`, and they never reach the browser bundle.
 
 ## Static or worker: which one?
 

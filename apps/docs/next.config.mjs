@@ -31,6 +31,7 @@ const config = {
 	async redirects() {
 		const moved = {
 			"/configuration": "/platform/configuration",
+			"/quick-start": "/cli/init",
 			"/features": "/",
 			"/features/workers": "/workers",
 			"/features/cron": "/workers/cron",
@@ -53,11 +54,11 @@ const config = {
 		};
 		return Object.entries(moved).flatMap(([source, destination]) => [
 			{ source, destination, permanent: true },
-			{
-				source: `${source}.mdx`,
-				destination: `${destination === "/" ? "/index" : destination}.mdx`,
+			...[".md", ".mdx"].map((extension) => ({
+				source: `${source}${extension}`,
+				destination: `${destination === "/" ? "/index" : destination}${extension}`,
 				permanent: true,
-			},
+			})),
 		]);
 	},
 
@@ -66,6 +67,10 @@ const config = {
 			{
 				source: "/:path*.mdx",
 				destination: "/llms.mdx/:path*",
+			},
+			{
+				source: "/:path((?!agent-setup/|\\.well-known/).*).md",
+				destination: "/llms.mdx/:path",
 			},
 		];
 	},

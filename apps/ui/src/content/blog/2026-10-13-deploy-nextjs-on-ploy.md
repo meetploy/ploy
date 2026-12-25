@@ -28,9 +28,7 @@ Sign in at [meetploy.com](https://meetploy.com), create a project, and connect t
 Ploy auto-detects Next.js, but a `ploy.yaml` in the repository root makes the build explicit and is where bindings go later:
 
 ```yaml
-kind: dynamic
-build: pnpm build
-out: dist
+kind: nextjs
 ```
 
 Set `output: "standalone"` in `next.config.ts` so the build produces a self-contained server:
@@ -62,9 +60,7 @@ pnpm add @meetploy/cli @meetploy/nextjs
 Then declare what the app needs:
 
 ```yaml
-kind: dynamic
-build: pnpm build
-out: dist
+kind: nextjs
 db:
   DB: default
 queue:
@@ -126,17 +122,17 @@ Messages that throw are retried with exponential backoff. The `scheduled` handle
 
 ## Run it locally with `ploy dev`
 
-Point your `dev` script at `ploy dev` and add `initPloyForDev()` to `next.config.ts`:
+Point your `dev` script at `ploy dev` and add `initPloyForDev()` to `next.config.mjs` (a `next.config.ts` cannot use the top-level `await`):
 
-```typescript
-import type { NextConfig } from "next";
+```js
 import { initPloyForDev } from "@meetploy/nextjs";
 
 if (process.env.NODE_ENV === "development") {
   await initPloyForDev();
 }
 
-const nextConfig: NextConfig = {
+/** @type {import("next").NextConfig} */
+const nextConfig = {
   output: "standalone",
 };
 
@@ -148,7 +144,7 @@ export default nextConfig;
 ## What you get that plain hosting does not
 
 - **Preview deployments** for every branch, with no configuration.
-- **SQLite per project**, with migrations applied on deploy.
+- **SQLite databases**, with migrations applied on deploy.
 - **Queues, durable workflows, and cron** declared next to the build command, handled in `app/ploy.ts`.
 - **Skew protection** on by default, so clients mid-session keep talking to the deployment that served their page instead of hitting `ChunkLoadError` after a release.
 - **An AI gateway** (`ai: true` in `ploy.yaml`) that registers itself as the Vercel AI SDK default provider, so `streamText({ model: "anthropic/claude-sonnet-5" })` works without provider keys.

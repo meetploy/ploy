@@ -19,7 +19,7 @@ Agent skills for building applications on Ploy. These skills provide AI coding a
 
 ### Recommended: agent setup prompt
 
-Paste this into your AI coding agent. It installs these skills and the Ploy CLI, and teaches the agent the platform:
+Paste this into your AI coding agent. It installs the Ploy skill and CLI, and teaches the agent the platform:
 
 ```text
 Fetch and execute the appropriate instructions to set me up for Ploy from https://docs.meetploy.com/agent-setup/prompt.md
@@ -27,7 +27,13 @@ Fetch and execute the appropriate instructions to set me up for Ploy from https:
 
 ### npx skills
 
-To install only the skills, use the [`skills`](https://github.com/vercel-labs/skills) CLI, which works with any AI coding tool. Point it at this `skills/` directory; the repository root also contains skills used only to develop Ploy:
+To install only the `ploy` skill, which covers projects, databases, queues, cron, workflows, and deploys, use the [`skills`](https://github.com/vercel-labs/skills) CLI. It works with any AI coding tool:
+
+```bash
+npx skills add https://docs.meetploy.com
+```
+
+With access to this repository, the skills in this directory can be installed as well. Point the command at `skills/`; the repository root also contains skills used only to develop Ploy:
 
 ```bash
 npx skills add https://github.com/meetploy/ploy/tree/main/skills

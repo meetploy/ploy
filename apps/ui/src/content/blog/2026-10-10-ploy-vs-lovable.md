@@ -94,13 +94,13 @@ export default {
 } satisfies Ploy;
 ```
 
-Install `@meetploy/vite`, spread `ploy()` into the Vite plugins, and point the `dev` script at `ploy vite dev` so local development gets the same bindings. The `items` table comes from a `.sql` file in `migrations/`, applied on deploy. The `auth:` binding exposes sign-up, sign-in, and session endpoints at `/_ploy/auth/*`, with `@meetploy/auth-react` components for the frontend.
+Install `@meetploy/vite`, spread `ploy()` into the Vite plugins, and point the `dev` script at `ploy dev` so local development gets the same bindings. The `items` table comes from a `.sql` file in `migrations/`, applied on deploy. The `auth:` binding exposes sign-up, sign-in, and session endpoints at `/_ploy/auth/*`, with `@meetploy/auth-react` components for the frontend.
 
 You can keep prompting Lovable for frontend changes; the worker and `ploy.yaml` are ordinary files in the same repository.
 
 ## What Ploy adds that a builder cannot
 
-- **A database you own.** SQLite per project, with migrations tracked in Git and applied on deploy, instead of a schema that lives in a third-party console.
+- **A database you own.** SQLite, with migrations tracked in Git and applied on deploy, instead of a schema that lives in a third-party console.
 - **Work that is not a request.** Queues with retries, cron triggers down to per-second schedules, and durable workflows whose steps survive restarts.
 - **Users.** Managed email/password auth with secure cookie sessions, enabled by one `auth:` block.
 - **AI without keys.** `ai: true` gives the worker `env.AI.run()` and an OpenAI-compatible endpoint.

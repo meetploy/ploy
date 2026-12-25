@@ -55,7 +55,7 @@ This setup matches
 {
 	"scripts": {
 		"build": "tsc --noEmit && ploy vite build",
-		"dev": "ploy vite dev",
+		"dev": "ploy dev",
 		"types": "ploy types -o env.d.ts"
 	}
 }
@@ -160,12 +160,13 @@ assets:
 ## Local Development
 
 ```bash
-pnpm ploy vite dev
+pnpm ploy dev
 ```
 
-This starts Vite dev mode with the config synthesized from
-`ploy.yaml`. If your app also uses Ploy bindings like `db`, generate types with
-`ploy types` first so `env.d.ts` stays current.
+[`ploy dev`](/cli/dev) starts Vite with the config from `ploy.yaml` and the local
+emulator that bindings such as `db` and `queue` need. `ploy vite dev` starts only
+Vite, so use it for apps without bindings. Run `ploy types` first so `env.d.ts`
+stays current.
 
 ## Build
 
