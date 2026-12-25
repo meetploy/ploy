@@ -551,6 +551,26 @@ user.openapi(deleteUser, async (c) => {
 				.where(inArray(tables.organization.id, soloOrgIds));
 		}
 
+		// The user's repositories are deleted with the account and would take
+		// their projects along, including those of organizations that stay and
+		// those whose sandboxes and files still have to be cleaned up.
+		const ownRepositories = await tx
+			.select({ id: tables.repository.id })
+			.from(tables.repository)
+			.where(eq(tables.repository.userId, authUser.id))
+			.for("update");
+		if (ownRepositories.length > 0) {
+			await tx
+				.update(tables.project)
+				.set({ repositoryId: null })
+				.where(
+					inArray(
+						tables.project.repositoryId,
+						ownRepositories.map((repository) => repository.id),
+					),
+				);
+		}
+
 		await tx.delete(tables.user).where(eq(tables.user.id, authUser.id));
 	});
 

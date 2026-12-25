@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -6,6 +8,8 @@ import {
 	inArray,
 	OrganizationRole,
 	OrganizationStatus,
+	RepositoryProvider,
+	SandboxStatus,
 	tables,
 } from "@meetploy/db";
 
@@ -32,6 +36,7 @@ app.route("/user", user);
 describe("account deletion keeps an organization owner", () => {
 	const userIds: string[] = [];
 	const organizationIds: string[] = [];
+	const operationIds: string[] = [];
 	let ownerId: string;
 	let otherId: string;
 	let organizationId: string;
@@ -73,6 +78,9 @@ describe("account deletion keeps an organization owner", () => {
 	});
 
 	afterAll(async () => {
+		await db
+			.delete(tables.sandboxRecipeOperation)
+			.where(inArray(tables.sandboxRecipeOperation.id, operationIds));
 		await db
 			.delete(tables.organization)
 			.where(inArray(tables.organization.id, organizationIds));
@@ -118,5 +126,81 @@ describe("account deletion keeps an organization owner", () => {
 		expect(await organizationStatus(organizationId)).toBe(
 			OrganizationStatus.DELETED,
 		);
+	});
+
+	async function createProjectWithResources() {
+		const key = crypto.randomUUID();
+		const [repository] = await db
+			.insert(tables.repository)
+			.values({
+				provider: RepositoryProvider.GITHUB,
+				githubId: randomInt(1_000_000_000, 2_000_000_000),
+				name: "app",
+				fullName: `fixture/${key}`,
+				url: `https://git.invalid/${key}`,
+				cloneUrl: `https://git.invalid/${key}.git`,
+				userId: ownerId,
+			})
+			.returning();
+		await db.insert(tables.project).values({
+			id: key,
+			name: "Account deletion",
+			organizationId,
+			repositoryId: repository.id,
+			deploymentUrl: key,
+		});
+		await db.insert(tables.sandbox).values({
+			organizationId,
+			projectId: key,
+			externalId: "fixture",
+			volumeName: "fixture",
+			image: "fixture",
+			status: SandboxStatus.SLEEPING,
+		});
+		await db.insert(tables.sandboxRecipeOperation).values({
+			id: key,
+			organizationId,
+			projectId: key,
+			idempotencyKey: key,
+			recipeHash: "fixture",
+			sourceDigest: "fixture",
+			recipe: {},
+			state: {},
+			expiresAt: new Date(),
+		});
+		operationIds.push(key);
+		return { projectId: key, repositoryId: repository.id };
+	}
+
+	test.each([
+		["keeps a project of an organization that stays", true],
+		["leaves a project of a deleted organization to its cleanup", false],
+	])("%s, with its sandboxes and recipe operations", async (_, shared) => {
+		if (shared) {
+			await db.insert(tables.userOrganization).values({
+				userId: otherId,
+				organizationId,
+				role: OrganizationRole.OWNER,
+			});
+		}
+		const { projectId, repositoryId } = await createProjectWithResources();
+
+		expect((await deleteAccount()).status).toBe(200);
+
+		expect(await organizationStatus(organizationId)).toBe(
+			shared ? OrganizationStatus.ACTIVE : OrganizationStatus.DELETED,
+		);
+		expect(
+			await db.query.project.findFirst({ where: { id: projectId } }),
+		).toMatchObject({ repositoryId: null });
+		expect(
+			await db.query.sandbox.findFirst({ where: { projectId } }),
+		).toBeDefined();
+		expect(
+			await db.query.sandboxRecipeOperation.findFirst({ where: { projectId } }),
+		).toBeDefined();
+		expect(
+			await db.query.repository.findFirst({ where: { id: repositoryId } }),
+		).toBeUndefined();
 	});
 });
