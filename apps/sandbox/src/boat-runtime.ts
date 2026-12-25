@@ -29,6 +29,7 @@ import {
 	streamCommand,
 	type CommandResponse,
 	type CreateSandboxRequestTypeEnum,
+	type InitOverrideFunction,
 	type ResumeRequestTypeEnum,
 	type Sandbox,
 } from "@boatdev/sdk";
@@ -43,6 +44,9 @@ import {
 	type SandboxLogger,
 	remainingLeaseTtlSeconds,
 	PrivateProfileError,
+	SandboxCreationRefusedError,
+	SandboxProviderError,
+	SandboxStartTimeoutError,
 } from "@meetploy/sandbox-core";
 import { isPrivateIpAddress } from "@meetploy/shared";
 
@@ -87,6 +91,9 @@ const RESERVED_ENV =
 	/^(ASCII_.*|BOAT_ID|AGENT_ID|PRODUCT_MODE|ENVIRONMENT_ID|SERVICE_PREVIEW_TOKEN|BOAT_CLI_TOKEN)$/;
 const STOP_SETTLE_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 1000;
+const CREATION_POLL_INTERVAL_MS = 3000;
+/** Allowed difference between Boat's clock and ours. */
+const CLOCK_SKEW_MS = 60_000;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RUNNING_STATES: ReadonlySet<string> = new Set([
 	"ready",
@@ -440,10 +447,12 @@ export async function waitForBoatState(
 			return;
 		}
 		if (DEAD_STATES.has(state)) {
-			throw new Error(`Boat sandbox ${handle} entered state ${state}`);
+			throw new SandboxProviderError(
+				`Boat sandbox ${handle} entered state ${state}`,
+			);
 		}
 		if (Date.now() > deadline) {
-			throw new Error(
+			throw new SandboxStartTimeoutError(
 				`Timed out waiting for Boat sandbox ${handle} (state ${state})`,
 			);
 		}
@@ -667,7 +676,13 @@ export class BoatRuntime implements SandboxRuntime {
 				"Boat creation reservation returned an invalid idempotency key",
 			);
 		}
-		const created = await this.call("create", () => {
+		const creationName =
+			spec.controllerBootstrapOnly ||
+			spec.absoluteExpiresAt !== undefined ||
+			spec.creationUnnamed
+				? undefined
+				: sandboxName(spec.id);
+		const createOnce = () => {
 			if (spec.absoluteExpiresAt !== undefined) {
 				const ttl = request.createSandboxRequest.ttlSeconds;
 				if (
@@ -685,8 +700,29 @@ export class BoatRuntime implements SandboxRuntime {
 			}
 			const create = this.api.create;
 			assertAuthority?.();
-			return Reflect.apply(create, this.api, [{ ...request, idempotencyKey }]);
-		});
+			return Reflect.apply(create, this.api, [
+				{ ...request, idempotencyKey },
+				...(creationName ? [withSandboxName(creationName)] : []),
+			]);
+		};
+		// Repeating an unanswered create while Boat still works on it is refused
+		// until the machine exists.
+		const answerBy = Date.now() + PROVISION_TIMEOUT_MS;
+		let created: Awaited<ReturnType<BoatApi["create"]>> | undefined;
+		while (!created) {
+			try {
+				created = await this.call("create", createOnce);
+			} catch (error) {
+				if (
+					!spec.creationPending ||
+					Date.now() >= answerBy ||
+					!(await isCreationInProgress(error))
+				) {
+					throw error;
+				}
+				await delay(CREATION_POLL_INTERVAL_MS);
+			}
+		}
 		const sandboxId = created.sandbox.id;
 		// Custody receipt persistence is independent from permission to continue IO.
 		await spec.onAllocated?.(sandboxId);
@@ -716,7 +752,7 @@ export class BoatRuntime implements SandboxRuntime {
 		await this.api
 			.update({
 				sandboxId,
-				updateSandboxRequest: { name: `${SANDBOX_NAME_PREFIX}${spec.id}` },
+				updateSandboxRequest: { name: sandboxName(spec.id) },
 			})
 			.catch(async (error: unknown) => {
 				this.logger.warn("Could not name Boat sandbox", {
@@ -1168,6 +1204,30 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 	}
 
+	/** Delete the machines an unanswered create for this record produced. */
+	public async abandonCreation(recordId: string, since: Date): Promise<void> {
+		const name = sandboxName(recordId);
+		const oldest = since.getTime() - CLOCK_SKEW_MS;
+		let cursor: string | null | undefined;
+		do {
+			const page = await this.call("sandboxes", () =>
+				this.api.sandboxes({ org: this.org, limit: 100, sort: "desc", cursor }),
+			);
+			const recent = page.sandboxes.filter(
+				({ createdAt }) => !createdAt || createdAt.getTime() >= oldest,
+			);
+			for (const sandbox of recent) {
+				if (sandbox.name === name) {
+					await this.destroy(sandbox.id);
+				}
+			}
+			cursor =
+				recent.length === page.sandboxes.length
+					? page.pageInfo?.nextCursor
+					: null;
+		} while (cursor);
+	}
+
 	/** Boat sandboxes this control plane created, with their record ids. */
 	async listPloySandboxes(): Promise<
 		{ sandboxId: string; recordId: string; createdAt: Date }[]
@@ -1276,7 +1336,20 @@ export class BoatRuntime implements SandboxRuntime {
 				throw new BoatFileWriteError(await isRetryableDirectFailure(error));
 			}
 			const message = await describeBoatError(error);
-			const failure = new Error(`boat ${operation} failed: ${message}`, {
+			if (operation === "resume" && isTimeout(error)) {
+				throw new SandboxStartTimeoutError(
+					`boat resume failed: no answer within ${String(PROVISION_TIMEOUT_MS / 1000)}s`,
+					{ cause: error },
+				);
+			}
+			// Only a status and code are safe to log; a network or parse error can
+			// quote what Boat sent.
+			const Failure = !(error instanceof ResponseError)
+				? Error
+				: operation === "create" && isRefusal(error, message)
+					? SandboxCreationRefusedError
+					: SandboxProviderError;
+			const failure = new Failure(`boat ${operation} failed: ${message}`, {
 				cause: error,
 			});
 			if (
@@ -1702,6 +1775,44 @@ function isBoatId(handle: string): boolean {
 function isNotFound(error: unknown): boolean {
 	return error instanceof ResponseError && error.response.status === 404;
 }
+function sandboxName(recordId: string): string {
+	return `${SANDBOX_NAME_PREFIX}${recordId}`;
+}
+/**
+ * Boat accepts a name on create, but this SDK version drops it from the body.
+ * Set there, a machine is traceable even if the create is never answered.
+ */
+function withSandboxName(name: string): InitOverrideFunction {
+	return ({ init }) =>
+		Promise.resolve({ body: { ...(init.body as object), name } as never });
+}
+/** Boat's limits and "no machine ready" answers: nothing was created. */
+function isRefusal(error: ResponseError, message: string): boolean {
+	return (
+		error.response.status === 429 ||
+		(error.response.status === 503 &&
+			/limit_reached|no_ready_machine/.test(message))
+	);
+}
+async function isCreationInProgress(error: unknown): Promise<boolean> {
+	const cause = error instanceof Error ? error.cause : undefined;
+	return (
+		cause instanceof ResponseError &&
+		cause.response.status === 409 &&
+		(await captureBoatErrorFacts(cause)).code === "idempotency_in_progress"
+	);
+}
+/** The request was cut off by its deadline before Boat answered. */
+function isTimeout(error: unknown): boolean {
+	let current: unknown = error;
+	for (let depth = 0; current instanceof Error && depth < 5; depth++) {
+		if (current.name === "TimeoutError") {
+			return true;
+		}
+		current = current.cause;
+	}
+	return false;
+}
 /** A 403 because this API key's scope doesn't include the action. */
 async function isActionForbidden(error: unknown): Promise<boolean> {
 	if (!(error instanceof ResponseError) || error.response.status !== 403) {
@@ -1726,7 +1837,7 @@ function boatCreationRequestHash(request: {
 	});
 	return createHash("sha256").update(canonical).digest("hex");
 }
-class BoatFileWriteError extends Error {
+class BoatFileWriteError extends SandboxProviderError {
 	public readonly code = "BOAT_FILE_WRITE_FAILED";
 	public constructor(transient = false) {
 		super(
@@ -1779,6 +1890,8 @@ function captureBoatErrorFacts(error: ResponseError): Promise<BoatErrorFacts> {
 				"limit_reached",
 				"no_ready_machine",
 				"type_too_small",
+				"idempotency_in_progress",
+				"idempotency_key_reused",
 				"unknown_error",
 			]);
 			const code =

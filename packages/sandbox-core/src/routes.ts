@@ -4,7 +4,12 @@ import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
 
 import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { validateInspectionOptions } from "./inspection.js";
-import { SandboxLaunchError } from "./launch-error.js";
+import {
+	describeLaunchCause,
+	isStartTimeout,
+	SandboxCreationPendingError,
+	SandboxLaunchError,
+} from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 import { ProcessStartError } from "./process-start.js";
 
@@ -77,9 +82,17 @@ function serverError(
 	isBuild = false,
 ) {
 	const launchContext =
-		error instanceof SandboxLaunchError ? error.context : {};
+		error instanceof SandboxLaunchError
+			? { ...error.context, cause: describeLaunchCause(error) }
+			: {};
 	if (error instanceof SandboxLaunchOptionsError) {
 		return badRequest(error.message);
+	}
+	if (isBuild && error instanceof SandboxCreationPendingError) {
+		return Response.json(
+			{ error: error.message, code: "creation_pending" },
+			{ status: 409 },
+		);
 	}
 	if (error instanceof ProcessStartError) {
 		const status =
@@ -156,9 +169,13 @@ function serverError(
 		...launchContext,
 	});
 	return Response.json(
-		isProduction()
-			? { error: `Sandbox ${action} failed`, requestId }
-			: { error: message, requestId },
+		{
+			error: isProduction() ? `Sandbox ${action} failed` : message,
+			...(action === "launch" && isStartTimeout(error)
+				? { code: "start_timeout" }
+				: {}),
+			requestId,
+		},
 		{ status: 500 },
 	);
 }
@@ -1115,7 +1132,12 @@ export function createSandboxRoutes(
 			await manager.destroy(scope);
 			return Response.json({ ok: true });
 		} catch (error) {
-			return serverError("destroy", error, log);
+			return serverError(
+				"destroy",
+				error,
+				log,
+				scope.externalId.startsWith(BUILD_SANDBOX_PREFIX),
+			);
 		}
 	});
 

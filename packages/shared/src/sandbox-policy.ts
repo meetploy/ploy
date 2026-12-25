@@ -98,4 +98,6 @@ export interface SandboxCreationAttempt {
 	binding: SandboxCreationBinding;
 	policyKey: string | null;
 	allocatedHandle: string | null;
+	/** The provider machine carries the record's name from its creation on. */
+	named?: true;
 }

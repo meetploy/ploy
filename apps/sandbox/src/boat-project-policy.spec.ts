@@ -400,5 +400,6 @@ test("the Boat SDK receives bounded native fields despite larger global defaults
 				noEnv: true,
 			}),
 		}),
+		expect.any(Function),
 	);
 });
