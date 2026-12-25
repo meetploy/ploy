@@ -7,13 +7,12 @@ The sequence and all its limits are in `apps/broker/src/shutdown.ts`. Every wait
 | Setting                          | Value                                                                                                                                                                                 |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `BROKER_DRAIN_SECONDS`           | How long the broker keeps answering calls after the signal. Whole seconds from 0 to 30, default 0. A higher value counts as 30; an invalid one is logged as an error and counts as 0. |
-| Kill time of the process manager | Longer than the 45 second budget; use 60 seconds (`terminationGracePeriodSeconds`).                                                                                                   |
+| Kill time of the process manager | With `BROKER_DRAIN_SECONDS`, longer than the 45 second budget: use 60 seconds (`terminationGracePeriodSeconds`). Without it, at most 30 seconds.                                      |
 
 Set `BROKER_DRAIN_SECONDS` only where the next broker starts before the old one stops. It has to be set on both, as it also makes them respect each other's cron runs and workflows.
 
-- Merge https://github.com/meetploy/ploy/pull/806 before the setting is turned on. Without it, two timers that share an entry id can both fire twice while two brokers run.
 - The hosting order and the code belong together. If the broker is rolled back to a version without `BROKER_DRAIN_SECONDS`, roll the hosting order back as well, so that the old broker stops before the new one starts. An older version ignores the setting and does not respect the runs of another broker.
-- Set the kill time and `BROKER_DRAIN_SECONDS` together. Without the setting, a workflow step that is still running after 30 seconds is handed back and started again, so a longer kill time alone makes that possible.
+- A kill time above 30 seconds belongs together with `BROKER_DRAIN_SECONDS`. Never set it alone: without the setting, a workflow step that is still running after 30 seconds is handed back and started again, although its first run goes on. What the step does can then happen twice.
 
 ## Sequence
 
