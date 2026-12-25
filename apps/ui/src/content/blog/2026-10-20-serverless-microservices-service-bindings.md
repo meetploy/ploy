@@ -3,7 +3,7 @@ id: "14"
 slug: "serverless-microservices-service-bindings"
 date: "2026-10-20"
 title: "Serverless microservices without the public internet: service bindings on Ploy"
-summary: "Serverless microservices usually talk to each other over their public URLs. Service bindings on Ploy let one deployment call another in the same organization inside the platform, with no DNS lookup, no TLS handshake and no trip through the edge, while each service still deploys on its own."
+summary: "Serverless microservices usually talk to each other over their public URLs. Service bindings on Ploy let one deployment call another in the same organization inside the platform, while each service still deploys on its own."
 categories: ["Guides"]
 image:
   src: "/opengraph.png"

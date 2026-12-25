@@ -203,7 +203,7 @@ export default async function Footer({
 
 					<nav
 						aria-label="Footer"
-						className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:grid-cols-6"
+						className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:grid-cols-4"
 					>
 						{columns.map((column) => (
 							<div key={column.heading}>

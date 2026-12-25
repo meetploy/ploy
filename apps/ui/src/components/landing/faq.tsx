@@ -55,6 +55,7 @@ export function Faq({
 				<div className="mx-auto mt-8 max-w-3xl">
 					<Accordion
 						multiple={false}
+						hiddenUntilFound
 						className="w-full"
 						defaultValue={["item-0"]}
 						onValueChange={(value: unknown[]) => {

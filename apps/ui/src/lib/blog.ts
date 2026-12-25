@@ -18,7 +18,7 @@ export const BLOG_DEFAULT_AUTHOR: BlogAuthor = {
 function plainText(markdown: string) {
 	return markdown
 		.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-		.replace(/[*_`]/g, "")
+		.replace(/`([^`]*)`|[*_]/g, (_, code: string | undefined) => code ?? "")
 		.replace(/\s+/g, " ")
 		.trim();
 }
@@ -59,7 +59,7 @@ export function extractFaq(markdown: string): FaqItem[] {
 		if (inCode) {
 			continue;
 		}
-		if (/^##\s/.test(line)) {
+		if (/^(##\s|---\s*$)/.test(line)) {
 			break;
 		}
 		const heading = /^###\s+(.*)$/.exec(line);

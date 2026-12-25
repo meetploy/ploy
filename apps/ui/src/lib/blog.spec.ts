@@ -57,6 +57,27 @@ describe("extractFaq", () => {
 		]);
 	});
 
+	it("keeps names in code as written and stops at a divider", () => {
+		const markdown = [
+			"## FAQ",
+			"",
+			"### Do I handle `PLOY_AI_TOKEN`?",
+			"",
+			"No. _Ploy_ sets `PLOY_AI_TOKEN`, and `a * b * c` stays **as it is**.",
+			"",
+			"---",
+			"",
+			"- [Try Ploy](https://meetploy.com/signup)",
+		].join("\n");
+
+		expect(extractFaq(markdown)).toEqual([
+			{
+				question: "Do I handle PLOY_AI_TOKEN?",
+				answer: "No. Ploy sets PLOY_AI_TOKEN, and a * b * c stays as it is.",
+			},
+		]);
+	});
+
 	it("returns nothing when a post has no FAQ section", () => {
 		expect(extractFaq("## Setup\n\n### Step one\n\nDo it.")).toEqual([]);
 	});

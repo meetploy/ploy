@@ -35,17 +35,9 @@ const blogOptions = getMarkdownOptions();
 function GuideLink({ href = "", ...props }: ComponentProps<"a">) {
 	const className = "text-foreground underline underline-offset-4";
 	return href.startsWith("/") ? (
-		<Link href={href} className={className} {...props} />
+		<Link {...props} href={href} className={className} />
 	) : (
-		<a href={href} rel="noopener" className={className} {...props} />
-	);
-}
-
-function GuideTable(props: ComponentProps<"table">) {
-	return (
-		<div className="mb-6 overflow-x-auto rounded-lg border border-border">
-			<table className="w-full text-left text-sm" {...props} />
-		</div>
+		<a {...props} href={href} rel="noopener" className={className} />
 	);
 }
 
@@ -60,19 +52,6 @@ const guideOptions = {
 		},
 		h3: { props: { className: "mt-8 mb-2 scroll-mt-28 font-semibold" } },
 		p: { props: { className: "mb-4 leading-relaxed text-muted-foreground" } },
-		ul: {
-			props: {
-				className:
-					"mb-4 list-disc space-y-2 pl-5 leading-relaxed text-muted-foreground",
-			},
-		},
-		ol: {
-			props: {
-				className:
-					"mb-4 list-decimal space-y-2 pl-5 leading-relaxed text-muted-foreground",
-			},
-		},
-		li: { props: { className: "" } },
 		code: {
 			props: {
 				className:
@@ -80,19 +59,6 @@ const guideOptions = {
 			},
 		},
 		a: { component: GuideLink },
-		table: { component: GuideTable },
-		th: {
-			props: {
-				className:
-					"bg-muted/50 px-4 py-3 align-top font-semibold text-foreground",
-			},
-		},
-		td: {
-			props: {
-				className:
-					"border-t border-border/60 px-4 py-3 align-top text-muted-foreground",
-			},
-		},
 	},
 };
 

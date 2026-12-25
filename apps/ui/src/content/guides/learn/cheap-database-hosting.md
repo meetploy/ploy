@@ -5,7 +5,7 @@ order: 3
 title: "Cheap database hosting: what a small database costs in 2026"
 label: "Cheap database hosting"
 metaTitle: "Cheap database hosting compared: prices for 2026"
-description: "What does a small SQL database cost per month? Nine providers compared at the same size, with free plans, what pauses, and who should pick which one."
+description: "What does a small SQL database cost per month? Eight providers compared at the same size, with free plans, what pauses, and who should pick which one."
 answer: "The cheapest hosting for a small SQL database is a free plan: Neon, Turso, Supabase, and Cloudflare D1 all have one. The cheapest paid plans start at about $5 to $6 per month. If you also pay for hosting the app, compare the total, because the database is often the smaller part of the bill."
 updated: "2026-12-25"
 docs:
