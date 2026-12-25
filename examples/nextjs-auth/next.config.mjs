@@ -17,24 +17,10 @@ const monorepoRoot = join(__dirname, "../../");
 
 /** @type {import('next').NextConfig} */
 const config = {
-	output: 'standalone',
+	output: "standalone",
 	outputFileTracingRoot: monorepoRoot,
 	turbopack: {
 		root: monorepoRoot,
-	},
-	async rewrites() {
-		// In development, proxy /_ploy/auth/* to the mock server
-		// PLOY_MOCK_SERVER_URL is set by `pnpm ploy dev`
-		const mockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
-		if (process.env.NODE_ENV === 'development' && mockServerUrl) {
-			return [
-				{
-					source: '/_ploy/auth/:path*',
-					destination: `${mockServerUrl}/auth/:path*`,
-				},
-			];
-		}
-		return [];
 	},
 };
 

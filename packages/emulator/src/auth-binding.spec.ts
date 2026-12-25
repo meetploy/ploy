@@ -1,4 +1,5 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, request, type RequestListener } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -15,6 +16,8 @@ import {
 } from "./services/email-service.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
 import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
+
+import type { AddressInfo } from "node:net";
 
 /*
  * The local `PLOY_AUTH` bindings against the emulator's own Ploy Auth routes.
@@ -243,5 +246,208 @@ describe("the local /_ploy/auth proxy", () => {
 		expect(
 			forwarded.map((headers) => headers.get("X-Ploy-Auth-Transport")),
 		).toEqual(["browser", "browser"]);
+	});
+});
+
+/*
+ * A Next.js app under `ploy dev`: next.config calls initPloyForDev() in the
+ * process that serves the app, and the browser only knows the app's address.
+ */
+describe.each([
+	["@meetploy/nextjs", initNextjs],
+	["@meetploy/cli", initCli],
+])("a Next.js app with %s", (_name, init) => {
+	const stops: (() => Promise<void>)[] = [];
+
+	afterEach(async () => {
+		await Promise.all(stops.splice(0).map((stop) => stop()));
+	});
+
+	async function startApp(
+		listener: RequestListener = (_req, res) => {
+			res.writeHead(404).end("the app");
+		},
+	): Promise<string> {
+		const app = createServer(listener);
+		await new Promise<void>((resolve) => {
+			app.listen(0, resolve);
+		});
+		stops.push(
+			() =>
+				new Promise((resolve) => {
+					app.close(() => {
+						resolve();
+					});
+					app.closeAllConnections();
+				}),
+		);
+		return `http://localhost:${String((app.address() as AddressInfo).port)}`;
+	}
+
+	/** One browser: it sends its Origin and keeps cookies. */
+	function browser(appUrl: string) {
+		const jar = new Map<string, string>();
+		return async (target: string, body?: object) => {
+			const response = await fetch(new URL(target, appUrl), {
+				method: body ? "POST" : "GET",
+				redirect: "manual",
+				headers: {
+					Cookie: [...jar].map((pair) => pair.join("=")).join("; "),
+					...(body
+						? { Origin: appUrl, "Content-Type": "application/json" }
+						: {}),
+				},
+				body: body && JSON.stringify(body),
+			});
+			for (const cookie of response.headers.getSetCookie()) {
+				const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie) ?? [];
+				if (name && value) {
+					jar.set(name, value);
+				} else if (name) {
+					jar.delete(name);
+				}
+			}
+			return response;
+		};
+	}
+
+	/** Sends the path as it is; fetch would resolve the dots itself. */
+	async function rawStatus(appUrl: string, path: string): Promise<string> {
+		return await new Promise((resolve, reject) => {
+			const { hostname, port } = new URL(appUrl);
+			request({ hostname, port, path }, (response) => {
+				let text = "";
+				response.on("data", (chunk) => (text += String(chunk)));
+				response.on("end", () => {
+					resolve(`${String(response.statusCode)} ${text}`);
+				});
+			})
+				.on("error", reject)
+				.end();
+		});
+	}
+
+	it("signs up, in and out at the address the developer opened", async () => {
+		const appUrl = await startApp();
+		await init();
+		const visit = browser(appUrl);
+		const account = { email: "a@example.com", password };
+
+		const page = await visit("/_ploy/auth/sign-in?redirectTo=/account");
+		expect(page.status).toBe(200);
+		expect(page.headers.get("Content-Type")).toContain("text/html");
+		const signup = await visit("/_ploy/auth/signup", account);
+		expect(await signup.json()).toMatchObject({
+			emailVerificationRequired: true,
+		});
+
+		const link = /http:\/\/\S+/.exec(inbox()[0] ?? "")?.[0] ?? "";
+		expect(link).toContain(`${appUrl}/_ploy/auth/email/verify?token=`);
+		const verified = await visit(link);
+		expect(verified.status).toBe(302);
+		expect(new URL(verified.headers.get("Location") ?? "", appUrl).origin).toBe(
+			appUrl,
+		);
+		expect((await visit("/_ploy/auth/me")).status).toBe(200);
+
+		expect((await visit("/_ploy/auth/signout", {})).status).toBe(200);
+		expect((await visit("/_ploy/auth/me")).status).toBe(401);
+		expect((await visit("/_ploy/auth/signin", account)).status).toBe(200);
+		expect((await visit("/_ploy/auth/me")).status).toBe(200);
+	});
+
+	it("leaves every other path to the app", async () => {
+		const appUrl = await startApp();
+		await init();
+		for (const path of ["/", "/_ploy/other", "/_ploy/authors", "/db"]) {
+			expect(await rawStatus(appUrl, path)).toBe("404 the app");
+		}
+		// The emulator's own routes, such as its SQL endpoint, stay out of reach.
+		for (const path of [
+			"/_ploy/auth/../../health",
+			"/_ploy/auth/%2e%2e/health",
+			"/_ploy/auth/..\\health",
+		]) {
+			expect(await rawStatus(appUrl, path)).toBe("404 the app");
+		}
+	});
+
+	it("does not take a browser for the binding", async () => {
+		const appUrl = await startApp();
+		await init();
+		const response = await fetch(`${appUrl}/_ploy/auth/users/delete`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Ploy-Auth-Transport": "binding",
+			},
+			body: JSON.stringify({ userId: "x" }),
+		});
+		expect([401, 403, 404]).toContain(response.status);
+	});
+
+	it("points the binding's email links to the address of the request", async () => {
+		const appUrl = await startApp((_req, res) => {
+			const auth = getPloyContext().env.PLOY_AUTH as AuthFacade;
+			void auth.requestEmailCode?.("a@example.com").then(() => res.end());
+		});
+		await init();
+		await fetch(`${appUrl}/api/code`);
+		await vi.waitFor(() => expect(inbox()).toHaveLength(1));
+		expect(inbox()[0]).toContain(`${appUrl}/_ploy/auth/magic-link/verify?`);
+	});
+
+	it("says so when the emulator is not running", async () => {
+		const appUrl = await startApp();
+		vi.stubEnv("PLOY_MOCK_SERVER_URL", "http://localhost:1");
+		await init();
+		const response = await fetch(`${appUrl}/_ploy/auth/config`);
+		expect(response.status).toBe(502);
+		expect(await response.json()).toMatchObject({
+			code: "auth_unavailable",
+			message: expect.stringContaining("ploy dev") as string,
+		});
+	});
+
+	describe("auth hooks", () => {
+		async function startWithHooks(): Promise<string> {
+			const appUrl = await startApp();
+			await server.close();
+			server = await startMockServer(databases, config, {
+				port: 0,
+				cronWorkerUrl: `${appUrl}/ploy-handler`,
+			});
+			vi.stubEnv(
+				"PLOY_MOCK_SERVER_URL",
+				`http://localhost:${String(server.port)}`,
+			);
+			return appUrl;
+		}
+
+		it("signs up without any hooks or handler route", async () => {
+			const appUrl = await startWithHooks();
+			await init();
+			const response = await browser(appUrl)("/_ploy/auth/signup", {
+				email: "a@example.com",
+				password,
+			});
+			expect(response.status).toBe(200);
+		});
+
+		it("runs the hooks exported from ploy.js", async () => {
+			await writeFile(
+				join(projectDir, "ploy.js"),
+				`export default { auth: { beforeSignUp: ({ email }) =>
+					email === "no@example.com" ? { allow: false, message: "Not you" } : undefined } };`,
+			);
+			const appUrl = await startWithHooks();
+			await init();
+			const signUp = async (email: string) =>
+				await browser(appUrl)("/_ploy/auth/signup", { email, password });
+			const refused = await signUp("no@example.com");
+			expect(refused.status).toBe(403);
+			expect(await refused.json()).toMatchObject({ message: "Not you" });
+			expect((await signUp("yes@example.com")).status).toBe(200);
+		});
 	});
 });
