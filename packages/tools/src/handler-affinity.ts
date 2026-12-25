@@ -36,9 +36,12 @@ const POD_ATTEMPTS = 2;
  * longer, and only the caller knows its limit. The classes are imported by path
  * because undici's main entry replaces the connections of every other fetch in
  * the process.
+ *
+ * `pipelining: 0` opens a connection per call. On a kept one, a call can meet a
+ * pod that is just closing it, which looks like work that was cut off.
  */
 const dispatcher = new Dispatcher1Wrapper(
-	new Agent({ headersTimeout: 0, bodyTimeout: 0 }),
+	new Agent({ headersTimeout: 0, bodyTimeout: 0, pipelining: 0 }),
 );
 
 export interface HandlerAffinityConfig {

@@ -14,7 +14,11 @@ import {
 	tables,
 	TimerEntryStatus,
 } from "@meetploy/db";
-import { resetHandlerPodCache, triggerCronBinding } from "@meetploy/tools";
+import {
+	handlerInternalFetch,
+	resetHandlerPodCache,
+	triggerCronBinding,
+} from "@meetploy/tools";
 
 import { processQueueMessage } from "./queue-polling.js";
 import { processTimerEntry } from "./timer-polling.js";
@@ -207,6 +211,27 @@ test("a cron run moves on from a pod that is gone", async () => {
 
 	expect(requests).toBe(1);
 	expect(run.status).toBe(CronExecutionStatus.COMPLETED);
+});
+
+test("a call does not fail on a connection that the pod has just closed", async () => {
+	answerAfterMs = 0;
+	handler.on("connection", (socket) => {
+		// Like a pod that closes an idle connection as the next call arrives.
+		let calls = 0;
+		handler.on("request", (request) => {
+			if (request.socket === socket && ++calls > 1) {
+				socket.destroy();
+			}
+		});
+	});
+
+	const path = "/_ploy/timer/fire";
+	const init = { signal: AbortSignal.timeout(5_000) };
+	for (let call = 1; call <= 3; call++) {
+		const response = await handlerInternalFetch(HOST, path, init);
+		expect(await response.json()).toEqual({ success: true });
+	}
+	expect(requests).toBe(3);
 });
 
 test("a cron run that never answers fails after its own limit", async () => {
