@@ -1,9 +1,11 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, request, type RequestListener } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
+import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getPloyContext, initPloyForDev as initNextjs } from "@meetploy/nextjs";
@@ -225,6 +227,32 @@ describe.each(adapters)("local %s binding", (_name, binding, authUrl) => {
 });
 
 describe("the local /_ploy/auth proxy", () => {
+	it("serves a worker's sign-in and sign-up at its own address", async () => {
+		// Unlike workerd, Node wants to be told that a body may be a stream.
+		const wrapper = devWrapper(
+			{},
+			async (input, init) =>
+				await fetch(input, { ...init, duplex: "half" } as RequestInit),
+		);
+		const page = await wrapper.fetch(
+			new Request(`${APP_ORIGIN}/_ploy/auth/sign-in`),
+			{},
+			{},
+		);
+		expect(page.status).toBe(200);
+		const signup = await wrapper.fetch(
+			new Request(`${APP_ORIGIN}/_ploy/auth/signup`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+				body: JSON.stringify({ email: "a@example.com", password }),
+			}),
+			{},
+			{},
+		);
+		expect(signup.status).toBe(200);
+		expect(inbox()[0]).toContain(`${APP_ORIGIN}/_ploy/auth/email/verify?`);
+	});
+
 	it("marks every request it forwards as public", async () => {
 		const forwarded: Headers[] = [];
 		const wrapper = devWrapper({}, (_input, init) => {
@@ -460,5 +488,81 @@ describe.each([
 			expect(await refused.json()).toMatchObject({ message: "Not you" });
 			expect((await signUp("yes@example.com")).status).toBe(200);
 		});
+
+		it("does not skip hooks it cannot load", async () => {
+			await writeFile(
+				join(projectDir, "ploy.js"),
+				`import "./missing.js"; export const auth = { beforeSignUp: () => false };`,
+			);
+			const appUrl = await startWithHooks();
+			await init();
+			const response = await browser(appUrl)("/_ploy/auth/signup", {
+				email: "a@example.com",
+				password,
+			});
+			expect(response.status).toBe(503);
+		});
+
+		it.each([
+			"app/ploy-handler/[[...path]]/route.ts",
+			"src/app/(ploy)/ploy-handler/route.js",
+			"pages/ploy-handler.ts",
+		])("leaves them to the app's own %s", async (route) => {
+			await mkdir(dirname(join(projectDir, route)), { recursive: true });
+			await writeFile(join(projectDir, route), "");
+			const calls: string[] = [];
+			const appUrl = await startApp((req, res) => {
+				calls.push(
+					`${String(req.url)} ${String(req.headers["x-ploy-auth-hook"])}`,
+				);
+				res.end(JSON.stringify({ success: true, result: false }));
+			});
+			await server.close();
+			server = await startMockServer(databases, config, {
+				port: 0,
+				cronWorkerUrl: `${appUrl}/ploy-handler`,
+			});
+			vi.stubEnv(
+				"PLOY_MOCK_SERVER_URL",
+				`http://localhost:${String(server.port)}`,
+			);
+			await init();
+			const response = await browser(appUrl)("/_ploy/auth/signup", {
+				email: "a@example.com",
+				password,
+			});
+			expect(response.status).toBe(403);
+			expect(calls).toEqual(["/ploy-handler beforeSignUp"]);
+		});
 	});
+});
+
+it("leaves everything for local development out of a production bundle", async () => {
+	const bundle = async (nodeEnv: string) => {
+		const { metafile } = await build({
+			entryPoints: [
+				fileURLToPath(new URL("../../nextjs/src/index.ts", import.meta.url)),
+			],
+			bundle: true,
+			format: "esm",
+			platform: "node",
+			outdir: projectDir,
+			write: false,
+			metafile: true,
+			splitting: true,
+			define: { "process.env.NODE_ENV": JSON.stringify(nodeEnv) },
+		});
+		// Inputs that nothing imports any more keep no bytes in the output.
+		return Object.values(metafile.outputs)
+			.flatMap(({ inputs }) => Object.entries(inputs))
+			.filter(([, { bytesInOutput }]) => bytesInOutput > 0)
+			.map(([path]) => path);
+	};
+	const devOnly = /dev-auth|ploy-config-(?:file|extends)|\/yaml\//;
+	expect((await bundle("development")).some((path) => devOnly.test(path))).toBe(
+		true,
+	);
+	expect(
+		(await bundle("production")).filter((path) => devOnly.test(path)),
+	).toEqual([]);
 });

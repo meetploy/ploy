@@ -244,4 +244,19 @@ describe("auth-native emulator", () => {
 		expect(response.status).toBe(401);
 		expect(await response.json()).toMatchObject({ code: "invalid_audience" });
 	});
+
+	test("serves the hosted pages at the worker's own address", async () => {
+		const page = await fetch(`${EMULATOR_URL}/_ploy/auth/sign-in`);
+		expect(page.status).toBe(200);
+		expect(page.headers.get("Content-Type")).toContain("text/html");
+		const signup = await fetch(`${EMULATOR_URL}/_ploy/auth/signup`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Origin: EMULATOR_URL },
+			body: JSON.stringify({
+				email: "web@example.com",
+				password: "correct horse battery",
+			}),
+		});
+		expect(signup.status).toBe(200);
+	});
 });

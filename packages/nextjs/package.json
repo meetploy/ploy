@@ -25,6 +25,10 @@
 			"import": "./dist/config.js",
 			"require": "./dist/config.js"
 		},
+		"./dev-auth": {
+			"types": "./dist/dev-auth.d.ts",
+			"import": "./dist/dev-auth.js"
+		},
 		"./dev-cache": {
 			"types": "./dist/dev-cache.d.ts",
 			"import": "./dist/dev-cache.js"

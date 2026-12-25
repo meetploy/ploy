@@ -41,9 +41,12 @@ function hasHandlerExport(module: HandlerExports): boolean {
 /**
  * Import the first handlers file found in the working directory.
  *
- * Returns `null` when no candidate exists or none exports a handler.
+ * Returns `null` when no candidate exists or none exports a handler. A file that
+ * exists but cannot be imported is reported to `onError`.
  */
-export async function importPloyHandlers<T>(): Promise<{
+export async function importPloyHandlers<T>(
+	onError?: (path: string, error: unknown) => void,
+): Promise<{
 	handlers: T;
 	path: string;
 } | null> {
@@ -58,6 +61,10 @@ export async function importPloyHandlers<T>(): Promise<{
 			try {
 				// eslint-disable-next-line no-await-in-loop
 				await fs.access(fullPath);
+			} catch {
+				continue;
+			}
+			try {
 				// Use file:// URL for cross-platform compatibility. Built as a
 				// variable rather than inline so bundlers don't try to resolve
 				// the specifier statically.
@@ -69,8 +76,8 @@ export async function importPloyHandlers<T>(): Promise<{
 				if (hasHandlerExport(handlers)) {
 					return { handlers: handlers as T, path: handlerPath };
 				}
-			} catch {
-				// File doesn't exist or import failed, continue searching
+			} catch (error) {
+				onError?.(handlerPath, error);
 			}
 		}
 

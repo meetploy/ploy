@@ -12,7 +12,11 @@
 					"packages/tools",
 					"packages/shared",
 					"packages/types",
+					"packages/nextjs/src/dev-auth.ts",
 					"packages/nextjs/src/dev-cache.ts",
+					"packages/nextjs/src/handler-route.ts",
+					"packages/nextjs/src/handler.ts",
+					"packages/nextjs/src/handlers-source.ts",
 					"templates"
 				],
 				"releaseRules": [

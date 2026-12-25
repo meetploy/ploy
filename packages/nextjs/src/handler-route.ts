@@ -77,6 +77,31 @@ export async function ensurePloyHandlerRoute(): Promise<HandlerRouteResult> {
 	return { status: "skipped" };
 }
 
+/**
+ * Whether the app has a route for `/ploy-handler`, wherever it keeps it: the
+ * one written above, one in a route group, or one of the pages router.
+ */
+export async function hasPloyHandlerRoute(): Promise<boolean> {
+	const fs = await import("node:fs/promises");
+	const path = await import("node:path");
+
+	const routes: [dir: string, route: RegExp][] = [
+		["app", /(?:^|[\\/])ploy-handler[\\/](?:.+[\\/])?route\.[cm]?[jt]s$/],
+		["pages", /^ploy-handler(?:[\\/].+)?\.[cm]?[jt]sx?$/],
+	];
+	const found = await Promise.all(
+		routes.flatMap(([dir, route]) =>
+			[dir, `src/${dir}`].map(async (base) => {
+				const files = await fs
+					.readdir(path.resolve(process.cwd(), base), { recursive: true })
+					.catch(() => []);
+				return files.some((file) => route.test(file));
+			}),
+		),
+	);
+	return found.includes(true);
+}
+
 async function isDirectory(target: string): Promise<boolean> {
 	const fs = await import("node:fs/promises");
 	try {

@@ -731,10 +731,13 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
  * Create a mock PloyAuth binding for local development.
  * Proxies token verification to the emulator's mock server.
  */
-function createDevPloyAuth(apiUrl: string): PloyAuth {
-	// Emails link to the emulator's own auth pages, which work without a
-	// rewrite in the app.
-	const origin = new URL(apiUrl).origin;
+function createDevPloyAuth(
+	apiUrl: string,
+	requestOrigin: () => string | undefined,
+): PloyAuth {
+	// Emails link to the address the current request came in on, like in
+	// production, or to the emulator's own auth pages outside of a request.
+	const publicOrigin = () => requestOrigin() ?? new URL(apiUrl).origin;
 	return {
 		async signup(email, password, metadata, options) {
 			const account = { email, password, metadata };
@@ -751,7 +754,7 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 				apiUrl,
 				"/signup",
 				{ ...account, redirect, transport, clientIp: ip },
-				origin,
+				publicOrigin(),
 			);
 		},
 		async signin(email, password, options) {
@@ -772,7 +775,7 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 				apiUrl,
 				"/email-code",
 				{ email, metadata, redirect, clientIp: ip },
-				origin,
+				publicOrigin(),
 			);
 		},
 		async verifyEmailCode(email, code, options) {
@@ -787,7 +790,7 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 				apiUrl,
 				"/password/forgot",
 				{ email, redirect: options?.redirect, clientIp: options?.ip },
-				origin,
+				publicOrigin(),
 			);
 		},
 		async resetPassword(token, password, options) {
@@ -1275,14 +1278,16 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	let bindings: ParsedBindings = config?.bindings ?? {};
 	let parsedConfig: ParsedBindings = {};
 	try {
-		// Imported here, behind the check above, so that production bundles leave
-		// the parser out.
-		const { readLocalPloyConfigFile } = await import("./ploy-config-file.js");
-		const loaded = await readLocalPloyConfigFile(
-			process.cwd(),
-			config?.configPath,
-		);
-		parsedConfig = toBindings(loaded?.config ?? {});
+		// Repeats the check above around each import: bundlers drop the branch
+		// from a production build, but not everything behind an early return.
+		if (process.env.NODE_ENV === "development") {
+			const { readLocalPloyConfigFile } = await import("./ploy-config-file.js");
+			const loaded = await readLocalPloyConfigFile(
+				process.cwd(),
+				config?.configPath,
+			);
+			parsedConfig = toBindings(loaded?.config ?? {});
+		}
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.warn("[Ploy] Failed to parse ploy.yaml:", error);
@@ -1350,8 +1355,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	}
 
 	// Add PLOY_AUTH binding if auth is configured
-	if (bindings.auth) {
-		env.PLOY_AUTH = createDevPloyAuth(apiUrl);
+	if (process.env.NODE_ENV === "development" && bindings.auth) {
+		const { devRequestOrigin, serveDevAuth } = await import("./dev-auth.js");
+		// Without `ploy dev`, there is no emulator to serve the pages from.
+		if (config?.apiUrl ?? process.env.PLOY_MOCK_SERVER_URL) {
+			serveDevAuth(apiUrl);
+		}
+		env.PLOY_AUTH = createDevPloyAuth(apiUrl, devRequestOrigin);
 	}
 
 	if (bindings.email?.binding) {
