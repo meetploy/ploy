@@ -14,7 +14,12 @@ export type EmailErrorCode =
 	| "sender_not_allowed"
 	| "too_many_recipients"
 	| "invalid_route"
-	| "route_conflict";
+	| "route_conflict"
+	| "not_blocked"
+	| "lift_not_allowed"
+	| "lift_not_yet"
+	| "lift_limit_reached"
+	| "lift_failed";
 
 const STATUS: Record<EmailErrorCode, number> = {
 	access_not_approved: 403,
@@ -33,16 +38,28 @@ const STATUS: Record<EmailErrorCode, number> = {
 	too_many_recipients: 400,
 	invalid_route: 400,
 	route_conflict: 409,
+	not_blocked: 404,
+	lift_not_allowed: 403,
+	lift_not_yet: 409,
+	lift_limit_reached: 429,
+	lift_failed: 502,
 };
 
 export class EmailError extends Error {
 	public readonly code: EmailErrorCode;
 	public readonly status: number;
+	/** When the refused action becomes possible, if waiting helps. */
+	public readonly availableAt?: Date;
 
-	public constructor(code: EmailErrorCode, message: string) {
+	public constructor(
+		code: EmailErrorCode,
+		message: string,
+		availableAt?: Date,
+	) {
 		super(message);
 		this.name = "EmailError";
 		this.code = code;
 		this.status = STATUS[code];
+		this.availableAt = availableAt;
 	}
 }

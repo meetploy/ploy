@@ -682,6 +682,16 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.organization.id,
 		}),
 	},
+	emailSuppressionLift: {
+		project: r.one.project({
+			from: r.emailSuppressionLift.projectId,
+			to: r.project.id,
+		}),
+		user: r.one.user({
+			from: r.emailSuppressionLift.userId,
+			to: r.user.id,
+		}),
+	},
 	emailReplyRelay: {
 		project: r.one.project({
 			from: r.emailReplyRelay.projectId,
