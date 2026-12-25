@@ -17,6 +17,10 @@ import {
 	DEPLOYMENT_TIMEOUT_MINUTES,
 } from "@/services/deployment-timeout.js";
 import { runningDeployments } from "@/services/lock-manager.js";
+import {
+	validateBuiltPloyConfig,
+	type PloyConfig,
+} from "@/services/ploy-config.js";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { killActiveProcess } from "@/utils/exec-stream.js";
 
@@ -29,7 +33,6 @@ import {
 	BuildLogLevel,
 	type BuildMachineType,
 } from "@meetploy/shared/build-enums";
-import { validatePloyConfig, type PloyConfig } from "@meetploy/tools/build";
 import {
 	requestSandbox,
 	SandboxControlError,
@@ -914,7 +917,7 @@ export async function executeBuild(
 			JSON.parse(await readFile(manifestPath, "utf8")),
 		);
 		const ployConfig = result.ployConfig
-			? validatePloyConfig(result.ployConfig as PloyConfig)
+			? validateBuiltPloyConfig(result.ployConfig as PloyConfig)
 			: null;
 		built = true;
 		return {
