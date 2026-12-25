@@ -81,10 +81,10 @@ describe("redis stream retention", () => {
 		redisMocks.xdel.mockResolvedValue(1);
 	});
 
-	it("disconnects cache, stream, and AI usage clients during shutdown", async () => {
+	it("disconnects every client during shutdown", async () => {
 		const { closeRedisClient } = await importRedisModule();
 		closeRedisClient();
-		expect(redisMocks.disconnects).toHaveLength(3);
+		expect(redisMocks.disconnects).toHaveLength(4);
 		for (const disconnect of redisMocks.disconnects) {
 			expect(disconnect).toHaveBeenCalledOnce();
 		}

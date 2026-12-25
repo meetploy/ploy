@@ -758,7 +758,7 @@ describe("a full Redis", () => {
 
 	beforeEach(async () => {
 		settings = await Promise.all(
-			["maxmemory", "maxmemory-policy"].map(
+			["maxmemory", "maxmemory-policy", "maxmemory-eviction-tenacity"].map(
 				async (name): Promise<[string, string]> => [
 					name,
 					((await streamsRedisClient.config("GET", name)) as string[])[1],
@@ -772,6 +772,9 @@ describe("a full Redis", () => {
 			"SET",
 			"maxmemory-policy",
 			"volatile-lru",
+			// Otherwise it lets a command through when dropping keys takes too long.
+			"maxmemory-eviction-tenacity",
+			100,
 			"maxmemory",
 			Number(used) + ROOM,
 		);
@@ -787,8 +790,15 @@ describe("a full Redis", () => {
 		}
 	});
 
+	/** How many keys Redis dropped to make room. */
+	const dropped = async () =>
+		Number(
+			/^evicted_keys:(\d+)/m.exec(await streamsRedisClient.info("stats"))?.[1],
+		);
+
 	test("drops cached values, never the counters", async () => {
 		const project = await createProject();
+		const droppedBefore = await dropped();
 		let counted = 0;
 		for (let round = 0; round < 60; round++) {
 			await Promise.all([
@@ -809,11 +819,11 @@ describe("a full Redis", () => {
 				await drainRequestCounters();
 			}
 		}
-		const remaining = async (pattern: string) =>
-			(await streamsRedisClient.keys(pattern)).length;
-		expect(await remaining("fill:cache:*")).toBeLessThan(6000);
+		expect((await dropped()) - droppedBefore).toBeGreaterThan(1000);
 		// Nothing is kept per request.
-		expect(await remaining("request_counters:*")).toBeLessThan(4);
+		expect(
+			(await streamsRedisClient.keys("request_counters:*")).length,
+		).toBeLessThan(4);
 
 		await drainRequestCounters();
 		const batches = await openBatches();
@@ -825,14 +835,12 @@ describe("a full Redis", () => {
 	test("counts a request whole or not at all when nothing can be dropped", async () => {
 		const project = await createProject();
 		await count(project);
-		let written = 0;
-		await expect(
-			(async () => {
-				for (; written < 10_000; written++) {
-					await streamsRedisClient.set(`fill:kept:${written}`, KB);
-				}
-			})(),
-		).rejects.toThrow("OOM");
+		const [, limit] = (await streamsRedisClient.config(
+			"GET",
+			"maxmemory",
+		)) as string[];
+		// Far below what Redis needs, so nothing it drops is enough.
+		await streamsRedisClient.config("SET", "maxmemory", 1);
 
 		await expect(count(project)).rejects.toThrow("OOM");
 		// The counters cannot be closed either, and stay as they are.
@@ -841,7 +849,7 @@ describe("a full Redis", () => {
 			"1",
 		);
 
-		await streamsRedisClient.del(await streamsRedisClient.keys("fill:*"));
+		await streamsRedisClient.config("SET", "maxmemory", limit);
 		await count(project);
 		await drainRequestCounters();
 		expect(await openBatches()).toMatchObject([{ requests: 2n }]);
