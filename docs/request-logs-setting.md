@@ -160,12 +160,39 @@ A waiting row in `timer_entry` keeps only its due time (`scheduled_time`). While
 - **What it costs:** the times of a run in the dashboard and the API are full hours, and runs of the same hour have no order. The duration stays exact.
 - What the broker logs follows the rules for queue messages.
 
+### Email
+
+This covers email the app sends, the sign-in email of Ploy Auth, and email the app receives. Rows in `email_message`, `email_inbound`, `email_delivery_notification`, `email_compose_dispatch` and `email_reply_relay` get random ids and the full hour in every column. So does a block in `email_suppression` that a bounce or complaint about such an email causes. One time is exact while the work needs it: `next_attempt_at`, when a received email or a notice is tried next.
+
+- `updated_at` is set by the schema (`updatedNowSql()`), so no update can forget it. It also stays the full hour if the project was deleted while the row is kept.
+- `provider_message_id` is a hash (`sha256:…`), because the id of the provider contains the time in milliseconds. Its events are matched by the hash.
+
+| What happens                                               | Rounded at the latest                                                               |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Email sent, failed, delivered, bounced or reported as spam | stored that way from the start                                                      |
+| Received email delivered, rejected, dropped or failed      | at that moment                                                                      |
+| Received email waits for its next attempt                  | after 4 attempts, and up to 3 waits for a sending limit of at most about a day each |
+| Worker stopped during the delivery of a received email     | taken again after 5 minutes                                                         |
+| Notice about a failed delivery                             | when a worker starts to send it, or after a day if it cannot be sent                |
+
+What stays as it is:
+
+- **Sender, recipient and subject**, which are the email log of the project. Rows of sent email are never deleted; those of received email after 30 days.
+- **`message_id` of a received email**, which its sender chose and a reply has to quote, and the ids in `email_reply_relay` for the replies of a conversation. Such an id can contain the time.
+- **The provider, the recipient's server and the stored original** of a received email (14 days in the file storage) are outside Ploy and know the exact time.
+- Sending limits are counted in Redis for an hour per recipient (hashed) and for a day per project. Until then, the expiry of a counter tells when it was started.
+
+What it costs:
+
+- Lists show the full hour, and emails of the same hour have no order.
+- After somebody lifts the block of an address, a late bounce of an email sent before, but in the same hour, blocks it again. With `full`, Ploy can tell them apart.
+- The limits for bounces and complaints count from the full hour, so up to an hour of email right after an approval is not counted.
+
 `runProjectWork()` keeps the lines and spans of work that a background task finds quiet, and `storedTimeSql()` does the rounding.
 
 ## Not covered yet
 
 - Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
-- Incoming email.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
 - Database backups keep deleted data for as long as the backups are kept.

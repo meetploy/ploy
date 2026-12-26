@@ -12,7 +12,9 @@ import {
 	tables,
 	LiveLogLevel,
 } from "@meetploy/db";
+import { projectLogsOff } from "@meetploy/db/anonymous-rows";
 import {
+	endedInboundTimes,
 	getInboundEmail,
 	inboundObjectExpiresAt,
 	InboundEmailTooLargeError,
@@ -24,6 +26,7 @@ import {
 	relayReply,
 	composeInboundEmail,
 } from "@meetploy/email";
+import { runProjectWork } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { EMAIL_TRIGGER_HEADER } from "@meetploy/shared";
 import { handlerInternalFetch, insertAnonymousLiveLogs } from "@meetploy/tools";
@@ -90,7 +93,7 @@ async function finish(
 	}
 	const updated = await database
 		.update(tables.emailInbound)
-		.set({ nextAttemptAt: null, ...values })
+		.set({ ...values, ...endedInboundTimes(values.deliveredAt) })
 		.where(
 			and(
 				eq(tables.emailInbound.id, row.id),
@@ -438,19 +441,31 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
  */
 export async function processEmailInboundJob(): Promise<void> {
 	const rows = await claimDueMessages();
+	const projects = await db.query.project.findMany({
+		where: { id: { in: rows.flatMap((row) => row.projectId ?? []) } },
+		columns: { id: true, requestLogs: true },
+	});
+	const projectsById = new Map(projects.map((item) => [item.id, item]));
 	await Promise.all(
-		rows.map(async (row) => {
-			try {
-				await deliverInboundEmail(row);
-			} catch (error) {
-				logger.error("Inbound email delivery failed", {
-					inboundId: row.id,
-					err: error instanceof Error ? error : new Error(String(error)),
-				});
-			}
-		}),
+		rows.map((row) =>
+			runProjectWork(
+				row.projectId !== null &&
+					projectLogsOff(projectsById.get(row.projectId)),
+				async () => {
+					try {
+						await deliverInboundEmail(row);
+					} catch (error) {
+						logger.error("Inbound email delivery failed", {
+							inboundId: row.id,
+							err: error instanceof Error ? error : new Error(String(error)),
+						});
+					}
+				},
+			),
+		),
 	);
 }
+
 async function recordInboundFailure(
 	row: InboundRow,
 	error: string,

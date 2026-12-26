@@ -58,6 +58,38 @@ export function storedTimeSql(
 	return fullHourIfSql(requestLogsOffSql(projectId), time);
 }
 
+/**
+ * SQL predicate for a row whose project may be deleted while the row stays:
+ * its request logs are off now, or the row was created under a full hour.
+ */
+export function anonymousRowSql(row: {
+	projectId: AnyPgColumn;
+	createdAt: AnyPgColumn;
+}): SQL<boolean> {
+	return sql<boolean>`(
+		${row.createdAt} = date_trunc('hour', ${row.createdAt})
+		or ${requestLogsOffSql(row.projectId)}
+	)`;
+}
+
+/** `updated_at` of such a row, for an update that happens now. */
+export function updatedNowSql(row: {
+	projectId: AnyPgColumn;
+	createdAt: AnyPgColumn;
+	updatedAt: AnyPgColumn;
+}): SQL<Date> {
+	return fullHourIfSql(
+		anonymousRowSql(row),
+		timeSql(new Date(), row.updatedAt),
+	);
+}
+
+/** The latest moment a time can stand for: a full hour may be any time in it. */
+export function latestTimeSql(time: SQL | AnyPgColumn): SQL<Date> {
+	return sql<Date>`case when ${time} = date_trunc('hour', ${time})
+		then ${time} + interval '1 hour' else ${time} end`;
+}
+
 /** A time as it would be written to the column. */
 export function timeSql(time: Date, column: AnyPgColumn): SQL {
 	return sql`${sql.param(time, column)}::timestamp`;

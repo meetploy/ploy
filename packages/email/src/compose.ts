@@ -11,6 +11,7 @@ import {
 	validateEmailCompose,
 } from "@meetploy/shared";
 
+import { anonymousIdentity, emailLogsOff } from "./anonymous-email.js";
 import { resolveInboundRecipient } from "./inbound.js";
 import {
 	decodeHeaderWords,
@@ -485,7 +486,12 @@ export async function composeInboundEmail(
 		.digest("hex");
 	const [claim] = await db
 		.insert(tables.emailComposeDispatch)
-		.values({ projectId: row.projectId, inboundId: row.id, dedupeKey })
+		.values({
+			...anonymousIdentity(await emailLogsOff(row.projectId)),
+			projectId: row.projectId,
+			inboundId: row.id,
+			dedupeKey,
+		})
 		.onConflictDoNothing()
 		.returning({ id: tables.emailComposeDispatch.id });
 	if (!claim) {

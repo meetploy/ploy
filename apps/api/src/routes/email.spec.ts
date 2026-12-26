@@ -1021,4 +1021,27 @@ describe("email project filter", () => {
 			expect(response.status).toBe(404);
 		}
 	});
+
+	test.each(["inbound", "outbound"])(
+		"%s keeps its order among emails of the same time",
+		async (direction) => {
+			const table =
+				direction === "inbound" ? tables.emailInbound : tables.emailMessage;
+			await db
+				.update(table)
+				.set({ createdAt: new Date("2026-01-01T10:00:00Z") })
+				.where(eq(table.projectId, selectedProjectId));
+			const response = await call(
+				memberId,
+				"GET",
+				`/orgs/${organizationId}/email/${direction}?projectId=${selectedProjectId}`,
+			);
+			const { messages } = (await response.json()) as {
+				messages: { id: string }[];
+			};
+			const ids = messages.map(({ id }) => id);
+			expect(ids).toHaveLength(100);
+			expect(ids).toEqual([...ids].sort().reverse());
+		},
+	);
 });

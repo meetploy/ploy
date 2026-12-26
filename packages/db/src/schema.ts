@@ -36,6 +36,8 @@ import {
 	BuildMachineType,
 } from "@meetploy/shared/build-enums";
 
+import { updatedNowSql } from "./anonymous-rows.js";
+
 import type {
 	AuthEmailTemplates,
 	EmailAlertChannelConfig,
@@ -50,6 +52,7 @@ import type {
 	WorkerJobKind,
 	SandboxCreationAttempt,
 } from "@meetploy/shared";
+import type { SQL } from "drizzle-orm";
 
 export {
 	ProjectKind,
@@ -4541,7 +4544,7 @@ export const emailMessage = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate(() => new Date()),
+			.$onUpdate((): SQL => updatedNowSql(emailMessage)),
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -4672,7 +4675,7 @@ export const emailInbound = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate(() => new Date()),
+			.$onUpdate((): SQL => updatedNowSql(emailInbound)),
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -4733,7 +4736,7 @@ export const emailDeliveryNotification = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate(() => new Date()),
+			.$onUpdate((): SQL => updatedNowSql(emailDeliveryNotification)),
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -4774,7 +4777,7 @@ export const emailReplyRelay = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate(() => new Date()),
+			.$onUpdate((): SQL => updatedNowSql(emailReplyRelay)),
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),

@@ -1,4 +1,5 @@
 import { formatMailbox, parseMailbox } from "@/addresses.js";
+import { anonymousEmailRow, emailLogsOff } from "@/anonymous-email.js";
 import { EmailError } from "@/errors.js";
 import { isInboxAddress } from "@/inbox.js";
 import {
@@ -101,6 +102,7 @@ export async function createReplyRelay(input: {
 	const [relay] = await db
 		.insert(tables.emailReplyRelay)
 		.values({
+			...anonymousEmailRow(await emailLogsOff(input.projectId)),
 			organizationId: input.organizationId,
 			projectId: input.projectId,
 			address: `${local}${base.slice(at)}`,

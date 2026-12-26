@@ -1,3 +1,8 @@
+import {
+	anonymousIdentity,
+	endedInboundTimes,
+	hashedMessageId,
+} from "@/anonymous-email.js";
 import { queueOwnerFailure, queueSenderFailure } from "@/delivery-failures.js";
 import { enforceReputation } from "@/reputation.js";
 import { autoBlockBouncingSignupDomains } from "@/signup-domain-autoblock.js";
@@ -21,6 +26,7 @@ import {
 	ne,
 	sql,
 } from "@meetploy/db";
+import { anonymousRowSql } from "@meetploy/db/anonymous-rows";
 import { logger } from "@meetploy/logger";
 
 /** The parts of an SES event-publishing record Ploy reads. */
@@ -99,6 +105,8 @@ async function suppress(input: {
 	reason: EmailSuppressionReason;
 	detail: (email: string) => string | null;
 	providerRefused?: boolean;
+	/** The email must not tell its exact time, so neither may the block. */
+	anonymous: boolean;
 }): Promise<void> {
 	const { organizationId, reason } = input;
 	const emails = [...new Set(input.recipients)];
@@ -120,6 +128,7 @@ async function suppress(input: {
 				.insert(suppression)
 				.values(
 					blocked.map((email) => ({
+						...anonymousIdentity(input.anonymous),
 						email,
 						organizationId,
 						reason,
@@ -181,12 +190,16 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 			inboundId: tables.emailMessage.inboundId,
 			purpose: tables.emailMessage.purpose,
 			toAddress: tables.emailMessage.toAddress,
+			anonymous: anonymousRowSql(tables.emailMessage),
 		})
 		.from(tables.emailMessage)
 		.where(
 			and(
 				or(
-					eq(tables.emailMessage.providerMessageId, event.mail.messageId),
+					inArray(tables.emailMessage.providerMessageId, [
+						event.mail.messageId,
+						hashedMessageId(event.mail.messageId),
+					]),
 					pending,
 				),
 				recipients.length > 0
@@ -216,7 +229,13 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 	for (const [error, ids] of idsByError) {
 		await db
 			.update(tables.emailMessage)
-			.set({ status, providerMessageId: event.mail.messageId, error })
+			.set({
+				status,
+				providerMessageId: sql`case when ${anonymousRowSql(tables.emailMessage)}
+					then ${hashedMessageId(event.mail.messageId)}
+					else ${event.mail.messageId} end`,
+				error,
+			})
 			.where(
 				and(
 					inArray(tables.emailMessage.id, ids),
@@ -234,6 +253,7 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 		recipients,
 		messageIds: messages.map((message) => message.id),
 		providerMessageId: event.mail.messageId,
+		anonymous: messages.some((message) => message.anonymous),
 	};
 	if (event.eventType === "Bounce") {
 		await suppress({
@@ -276,8 +296,8 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 				const failed = await tx
 					.update(tables.emailInbound)
 					.set({
+						...endedInboundTimes(),
 						status: EmailInboundStatus.FAILED,
-						nextAttemptAt: null,
 						error: "The forwarded message could not be delivered.",
 					})
 					.where(
