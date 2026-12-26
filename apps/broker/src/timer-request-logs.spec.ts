@@ -237,7 +237,15 @@ describe("a timer of a project with request logs off", () => {
 	});
 
 	test("is cancelled when it is due after its project was deleted", async () => {
-		const id = await set(off, -1000);
+		// Set before the setting was turned off, and taken by a stopped broker.
+		const id = await set({ ...off, requestLogs: RequestLogs.FULL }, -1000);
+		await claimDueTimerEntries();
+		await pass(id, 2 * MINUTE);
+		expect(exactColumns(await entry(id))).toEqual([
+			"claimedAt",
+			"createdAt",
+			"scheduledTime",
+		]);
 		await db.update(tables.project).set({ status: ProjectStatus.DELETED });
 		const cancelled = await poll(id);
 		expect(cancelled.status).toBe(CANCELLED);
