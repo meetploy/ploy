@@ -134,12 +134,23 @@ async function isComplete(scope: CleanupScope): Promise<boolean> {
 	}
 	const { analyticsCursor, liveLog, requestLog } = tables;
 	const open = [
-		{ table: requestLog, cursor: analyticsCursor.lastRequestLogAt },
-		{ table: liveLog, cursor: analyticsCursor.lastLiveLogAt },
-	].flatMap(({ table, cursor }) => [
+		{
+			table: requestLog,
+			cursor: analyticsCursor.lastRequestLogAt,
+			isFromBefore: sql`true`,
+		},
+		{
+			table: liveLog,
+			cursor: analyticsCursor.lastLiveLogAt,
+			// Lines from after the change have a number. A project that writes all
+			// the time always has some that are not billed.
+			isFromBefore: sql`${liveLog.sequence} is null`,
+		},
+	].flatMap(({ table, cursor, isFromBefore }) => [
 		sql`exists (
 			select 1 from ${table}
 			where ${table.billedAt} is null
+				and ${isFromBefore}
 				and ${isOld(scope, table.timestamp)}
 				and ${ofProject(scope, table.deploymentId)}
 		)`,

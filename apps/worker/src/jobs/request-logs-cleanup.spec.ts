@@ -641,6 +641,30 @@ describe("the cleanup after request logs were turned off", () => {
 		await expectClean(await rowsOf(off));
 	});
 
+	it("does not wait for the bill of what came after the change", async () => {
+		// An app that writes all the time always has lines that are not billed.
+		await db.insert(liveLogSequence).values({
+			deploymentId: off.deploymentId,
+			last: 1,
+		});
+		await db.insert(liveLog).values({
+			id: randomUUID(),
+			timestamp: earlyHour,
+			createdAt: earlyHour,
+			deploymentId: off.deploymentId,
+			requestUrl: "",
+			message: ["new"],
+			sequence: 1,
+		});
+		await start();
+		await runUntilCompleted();
+		const rows = await rowsOf(off);
+		await expectClean(rows);
+		expect(
+			rows.liveLog.filter(({ billed_at }) => billed_at === null),
+		).toHaveLength(1);
+	});
+
 	it("never deletes or renames what is not billed", async () => {
 		await db.update(requestLog).set({ billedAt: null });
 		await db.update(liveLog).set({ billedAt: null });
