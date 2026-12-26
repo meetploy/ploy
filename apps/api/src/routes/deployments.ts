@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requestLogsSchema } from "@/lib/analytics-hourly.js";
 import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
@@ -32,6 +33,7 @@ import {
 	eq,
 	gte,
 	inArray,
+	RequestLogs,
 	sql,
 	tables,
 } from "@meetploy/db";
@@ -407,8 +409,9 @@ const getRequestLogsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						requestLogs: requestLogsSchema,
 						logs: z.array(requestLogSchema),
-						total: z.number(),
+						total: z.number().nullable(),
 						limit: z.number(),
 					}),
 				},
@@ -987,6 +990,11 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 
 	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
+	const { requestLogs } = deployment.project;
+	if (requestLogs === RequestLogs.OFF) {
+		return c.json({ requestLogs, logs: [], total: null, limit });
+	}
+
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
 	const page = await readRequestLogPage({
@@ -999,6 +1007,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 	});
 
 	return c.json({
+		requestLogs,
 		logs: page.logs.map((log) => ({
 			id: log.id,
 			requestId: log.requestId,

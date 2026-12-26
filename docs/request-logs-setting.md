@@ -286,6 +286,20 @@ Both store the time of each visit, so they cannot be on together with request lo
 - The setting and the analytics are changed under the same locks, so the two are never on together, whoever is first. A visit that is being stored at that moment is stored before the change, or not at all.
 - Both stores check the setting themselves, whatever the analytics' own settings say. Product events are refused before the rate limit, because its Redis key tells the minute.
 
+### What the API shows
+
+Answers about requests carry `requestLogs`. With `off`:
+
+- **Sums and charts** of requests, errors, bandwidth and CPU time add `request_counter_hourly` to the hourly analytics (`readAnalyticsHours`). A request is in only one of the two, so this is right for every project, also after the setting was changed or could not be read.
+- **What the counters do not know is `null`, never 0**: visitors, pageviews, response times, and the failure causes `cpuLimit`, `memoryLimit` and `timeout`. The counters only know that one of the two limits was reached (`causes.limit`). A client that left is no failure there.
+- **Status codes** are known by their class, such as `2xx`.
+- **Lists of single requests, paths and origins are empty**, and `total` is `null`. They stay lists, so that an older CLI does not fail. This includes what was stored before the change and is not deleted yet.
+- **Reports of web and product analytics** answer 409 with the reason. Their settings, keys and deletions still work.
+- **An organization** adds up all its projects. `projectsWithoutRequestLogs` names those that visitors, response times, paths and origins leave out. `requestLogs` is `off` only if it is off for all of them.
+- **MCP tools and the agent** get the same numbers and a sentence that says so. `ploy api logs --type request` prints it to stderr.
+
+A project that changed back to `full` shows the visitors and response times of the time since then only.
+
 ## Not covered yet
 
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.

@@ -53,7 +53,10 @@ function app(authenticated = true) {
 const prefix = "/projects/project-one/product-analytics/revenue";
 beforeEach(() => {
 	vi.resetAllMocks();
-	mocks.access.mockResolvedValue({ organizationId: "org-one" });
+	mocks.access.mockResolvedValue({
+		organizationId: "org-one",
+		requestLogs: "full",
+	});
 	mocks.manager.mockResolvedValue({});
 	mocks.read.mockResolvedValue([]);
 	mocks.remove.mockResolvedValue({ deleted: 1, deletedPeople: 0 });

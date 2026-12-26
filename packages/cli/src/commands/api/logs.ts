@@ -288,8 +288,17 @@ async function showRequestLogs(
 		);
 	}
 
+	if (data.requestLogs === "off") {
+		// Not on stdout, which stays valid JSON with --json.
+		console.error("Request logs are off for this project.");
+	}
+
 	if (options.json) {
 		console.log(JSON.stringify(data.logs, null, 2));
+		return;
+	}
+
+	if (data.requestLogs === "off") {
 		return;
 	}
 
@@ -304,7 +313,7 @@ async function showRequestLogs(
 		console.log(`${timestamp} ${formatMessage(log.message)}`);
 	}
 
-	printTruncationHint(data.logs.length, data.total);
+	printTruncationHint(data.logs.length, data.total ?? 0);
 }
 
 async function showBuildLogs(

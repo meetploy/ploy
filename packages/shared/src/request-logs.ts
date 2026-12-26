@@ -8,6 +8,10 @@ export type RequestLogsSetting = "full" | "off";
  */
 export const REQUEST_LOGS_HEADER = "X-Ploy-Request-Logs";
 
+/** Shown where a project with request logs off has nothing to show. */
+export const REQUEST_LOGS_OFF_MESSAGE =
+	"Request logs are off for this project, so nothing about single requests or visitors is stored.";
+
 /** `system_setting` row that lets projects turn their request logs off. */
 export const REQUEST_LOGS_SETTING_ID = "project_request_logs";
 

@@ -13,6 +13,10 @@
 			"types": "./dist/anonymous-rows.d.ts",
 			"import": "./dist/anonymous-rows.js"
 		},
+		"./counted-requests": {
+			"types": "./dist/counted-requests.d.ts",
+			"import": "./dist/counted-requests.js"
+		},
 		"./resource-owner-scope": {
 			"types": "./dist/resource-owner-scope.d.ts",
 			"import": "./dist/resource-owner-scope.js"

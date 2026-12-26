@@ -2,10 +2,14 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { analyticsTimeRangeSchema } from "@/lib/analytics-hourly.js";
+import {
+	analyticsTimeRangeSchema,
+	requestLogsSchema,
+} from "@/lib/analytics-hourly.js";
 import { errorIssueSchema, readErrorIssues } from "@/lib/error-issues.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
 import {
+	countedFailureHour,
 	failureTimeSeries,
 	readRecentFailures,
 	recentFailureSchema,
@@ -15,7 +19,8 @@ import {
 } from "@/lib/request-failures.js";
 import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
 
-import { db } from "@meetploy/db";
+import { db, RequestLogs } from "@meetploy/db";
+import { readCountedHours } from "@meetploy/db/counted-requests";
 import { resolveWorkerCpuLimitMs } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
@@ -93,6 +98,7 @@ const getErrorsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						requestLogs: requestLogsSchema,
 						summary: requestFailureSummarySchema,
 						timeseries: z.array(requestFailureTimeSeriesPointSchema),
 						plan: z.enum(["free", "pro", "enterprise"]),
@@ -116,12 +122,22 @@ projectErrorsRoutes.openapi(getErrorsRoute, async (c) => {
 	const access = await verifyProjectAccess(user.id, id);
 	const threshold = requireThreshold(timeRange);
 
-	const hours = await readFailureHours(id, threshold);
+	const [logged, counted] = await Promise.all([
+		readFailureHours(id, threshold),
+		readCountedHours(db, [id], threshold),
+	]);
+	const hours = [...logged, ...counted.map(countedFailureHour)];
+	const { requestLogs } = access;
 	const plan = access.organizationPlan ?? "free";
 
 	return c.json({
-		summary: summarizeFailureHours(hours),
-		timeseries: failureTimeSeries(generateHourlyBuckets(timeRange), hours),
+		requestLogs,
+		summary: summarizeFailureHours(hours, requestLogs),
+		timeseries: failureTimeSeries(
+			generateHourlyBuckets(timeRange),
+			hours,
+			requestLogs,
+		),
 		plan,
 		cpuLimitMs: resolveWorkerCpuLimitMs(plan, process.env) ?? null,
 	});
@@ -141,7 +157,10 @@ const getRecentErrorsRoute = createRoute({
 		200: {
 			content: {
 				"application/json": {
-					schema: z.object({ failures: z.array(recentFailureSchema) }),
+					schema: z.object({
+						requestLogs: requestLogsSchema,
+						failures: z.array(recentFailureSchema),
+					}),
 				},
 			},
 			description: "The most recent failed requests, newest first",
@@ -157,6 +176,10 @@ projectErrorsRoutes.openapi(getRecentErrorsRoute, async (c) => {
 	const access = await verifyProjectAccess(user.id, id);
 	const threshold = requireThreshold(timeRange);
 
+	const { requestLogs } = access;
+	if (requestLogs === RequestLogs.OFF) {
+		return c.json({ requestLogs, failures: [] });
+	}
 	const hours = await readFailureHours(id, threshold);
 	const failures = await readRecentFailures({
 		hours,
@@ -165,7 +188,7 @@ projectErrorsRoutes.openapi(getRecentErrorsRoute, async (c) => {
 		limit,
 	});
 
-	return c.json({ failures });
+	return c.json({ requestLogs, failures });
 });
 
 const getErrorIssuesRoute = createRoute({
@@ -180,9 +203,10 @@ const getErrorIssuesRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						requestLogs: requestLogsSchema,
 						issues: z.array(errorIssueSchema),
 						// Distinct request paths across all issues.
-						pathCount: z.number(),
+						pathCount: z.number().nullable(),
 						// The newest error logs filled the read limit, so older
 						// occurrences in the range are not counted.
 						truncated: z.boolean(),
@@ -204,16 +228,17 @@ projectErrorsRoutes.openapi(getErrorIssuesRoute, async (c) => {
 	const threshold = requireThreshold(timeRange);
 
 	const hours = await readFailureHours(id, threshold);
-	return c.json(
-		await readErrorIssues({
-			hours,
-			recentDeploymentIds: recentDeploymentIds(
-				hours,
-				access.latestDeploymentId,
-			),
-			since: threshold,
-		}),
-	);
+	const { requestLogs } = access;
+	const result = await readErrorIssues({
+		hours,
+		recentDeploymentIds: recentDeploymentIds(hours, access.latestDeploymentId),
+		since: threshold,
+	});
+	return c.json({
+		requestLogs,
+		...result,
+		pathCount: requestLogs === RequestLogs.OFF ? null : result.pathCount,
+	});
 });
 
 export default projectErrorsRoutes;

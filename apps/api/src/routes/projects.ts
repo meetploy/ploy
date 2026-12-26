@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requestLogsSchema } from "@/lib/analytics-hourly.js";
 import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
@@ -56,6 +57,7 @@ import {
 	OrganizationStatus,
 	ProjectStatus,
 	RepositoryProvider,
+	RequestLogs,
 	sql,
 	tables,
 } from "@meetploy/db";
@@ -85,7 +87,6 @@ import type {
 	BuildLogLevel,
 	LiveLogLevel,
 	DeploymentProtection,
-	RequestLogs,
 } from "@meetploy/db";
 import type { Context } from "hono";
 
@@ -2226,8 +2227,9 @@ const getProjectRequestLogsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						requestLogs: requestLogsSchema,
 						logs: z.array(requestLogSchema),
-						total: z.number(),
+						total: z.number().nullable(),
 						limit: z.number(),
 					}),
 				},
@@ -2407,6 +2409,11 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 		throw new HTTPException(404, { message: "Project not found" });
 	}
 
+	const { requestLogs } = project;
+	if (requestLogs === RequestLogs.OFF) {
+		return c.json({ requestLogs, logs: [], total: null, limit });
+	}
+
 	let targetDeploymentId = filterDeploymentId;
 	if (!targetDeploymentId && project.latestDeploymentId) {
 		targetDeploymentId = project.latestDeploymentId;
@@ -2420,7 +2427,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	const deploymentIds = projectDeployments.map((d) => d.id);
 
 	if (deploymentIds.length === 0) {
-		return c.json({ logs: [], total: 0, limit });
+		return c.json({ requestLogs, logs: [], total: 0, limit });
 	}
 
 	if (targetDeploymentId && !deploymentIds.includes(targetDeploymentId)) {
@@ -2439,6 +2446,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	});
 
 	return c.json({
+		requestLogs,
 		logs: page.logs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),

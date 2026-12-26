@@ -19,12 +19,15 @@ export function FailureCauseBreakdown({
 	isLoading,
 	cpuLimitNote,
 }: {
-	causes: Record<RequestFailureCause, number> | undefined;
+	causes: Record<RequestFailureCause, number | null> | undefined;
 	isLoading: boolean;
 	cpuLimitNote: ReactNode;
 }) {
 	const total = causes
-		? REQUEST_FAILURE_CAUSES.reduce((sum, cause) => sum + causes[cause], 0)
+		? REQUEST_FAILURE_CAUSES.reduce(
+				(sum, cause) => sum + (causes[cause] ?? 0),
+				0,
+			)
 		: 0;
 
 	return (
@@ -52,7 +55,9 @@ export function FailureCauseBreakdown({
 											{info.label}
 										</span>
 										<span className="tabular-nums">
-											{count.toLocaleString()}
+											{causes?.[cause] === null
+												? "Off"
+												: count.toLocaleString()}
 											<span className="text-muted-foreground ml-2 inline-block w-12 text-right">
 												{(share * 100).toFixed(1)}%
 											</span>

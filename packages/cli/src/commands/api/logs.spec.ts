@@ -315,6 +315,25 @@ describe("logs command", () => {
 			);
 		});
 
+		it("says that request logs are off instead of that there are none", async () => {
+			const answer = {
+				data: { requestLogs: "off", logs: [], total: null, limit: 100 },
+				error: undefined,
+				response: { status: 200 },
+			};
+			mockClient.GET.mockResolvedValue(answer);
+
+			await runLogs(["proj123", "--type", "request"]);
+			expect(consoleOutput).toEqual([]);
+			expect(consoleErrorOutput.join("\n")).toBe(
+				"Request logs are off for this project.",
+			);
+
+			await runLogs(["proj123", "--type", "request", "--json"]);
+			expect(consoleOutput).toEqual(["[]"]);
+			expect(consoleErrorOutput).toHaveLength(2);
+		});
+
 		it("normalizes --type requests to request", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: { logs: [], total: 0, limit: 100 },

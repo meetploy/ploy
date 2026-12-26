@@ -212,10 +212,10 @@ describe("console lines that only know their hour", () => {
 		expect(response.status).toBe(200);
 		const body = (await response.json()) as {
 			issues: { paths: unknown[]; firstSeen: string }[];
-			pathCount: number;
+			pathCount: number | null;
 		};
 		expect(body.issues.length).toBeGreaterThan(0);
-		expect(body.pathCount).toBe(0);
+		expect(body.pathCount).toBeNull();
 		for (const issue of body.issues) {
 			expect(issue.paths).toEqual([]);
 			expect(issue.firstSeen).toBe(HOUR.toISOString());

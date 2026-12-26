@@ -14,14 +14,17 @@ import {
 	MessageStatus,
 	OrganizationRole,
 	OrganizationStatus,
+	RequestLogs,
 	type BuildLogLevel,
 } from "@meetploy/db";
+import { readCountedHours } from "@meetploy/db/counted-requests";
 import { logger } from "@meetploy/logger";
 import {
 	consoleLinesSince,
 	fullHour,
 	getMaxBranchLength,
 	normalizeLogMessage,
+	REQUEST_LOGS_OFF_MESSAGE,
 	sanitizeBranchForUrl,
 } from "@meetploy/shared";
 import { getSourceProvider, SourceAuthError } from "@meetploy/source";
@@ -49,6 +52,7 @@ import type {
 	LiveLogLevel,
 	WorkflowExecutionStatus,
 } from "@meetploy/db";
+import type { CountedHour } from "@meetploy/db/counted-requests";
 
 export interface McpToolContext {
 	userId: string;
@@ -396,8 +400,11 @@ export function createMcpTools(context: McpToolContext) {
 			where: input.projectId
 				? { id: input.projectId, organizationId: input.organizationId }
 				: { organizationId: input.organizationId },
-			columns: { id: true, name: true },
+			columns: { id: true, name: true, requestLogs: true },
 		});
+		const requestLogsOff = projects.filter(
+			(project) => project.requestLogs === RequestLogs.OFF,
+		);
 
 		const projectIds = projects.map((p) => p.id);
 
@@ -476,6 +483,20 @@ export function createMcpTools(context: McpToolContext) {
 			logStats = lStats;
 		}
 
+		// Requests that were only counted. The counters know full hours.
+		const counted = await readCountedHours(
+			database,
+			projectIds,
+			fullHour(timeThreshold),
+		);
+		const sum = (count: (hour: CountedHour) => number) =>
+			counted.reduce((total, hour) => total + count(hour), 0);
+		const totalRequests =
+			Number(requestStats.total) + sum((hour) => hour.requests);
+		const requestErrors =
+			Number(requestStats.errorCount) +
+			sum((hour) => hour.statusClasses["4xx"] + hour.statusClasses["5xx"]);
+
 		return {
 			timeRange: input.timeRange,
 			projects: projects.map((p) => ({ id: p.id, name: p.name })),
@@ -486,12 +507,22 @@ export function createMcpTools(context: McpToolContext) {
 				pending: deploymentStats.pending,
 			},
 			requests: {
-				total: requestStats.total,
-				averageLatency: Math.round(requestStats.avgWallTime * 100) / 100,
+				total: totalRequests,
+				averageLatency:
+					requestLogsOff.length === projects.length
+						? null
+						: Math.round(requestStats.avgWallTime * 100) / 100,
 				errorRate:
-					requestStats.total > 0
-						? Math.round((requestStats.errorCount / requestStats.total) * 100)
+					totalRequests > 0
+						? Math.round((requestErrors / totalRequests) * 100)
 						: 0,
+				...(requestLogsOff.length > 0 && {
+					requestLogsOff: {
+						projects: requestLogsOff.map(({ id, name }) => ({ id, name })),
+						message:
+							"Request logs are off for these projects. Their requests are only counted per full hour, and averageLatency does not include them.",
+					},
+				}),
 			},
 			logs: {
 				total: logStats.total,
@@ -587,6 +618,16 @@ export function createMcpTools(context: McpToolContext) {
 
 		if (!project) {
 			throw new Error("Project not found or you do not have access");
+		}
+
+		if (project.requestLogs === RequestLogs.OFF) {
+			return {
+				projectId: input.projectId,
+				timeRange: input.timeRange,
+				logs: [],
+				total: null,
+				message: REQUEST_LOGS_OFF_MESSAGE,
+			};
 		}
 
 		// Get deployments for this project

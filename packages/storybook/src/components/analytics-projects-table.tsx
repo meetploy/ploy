@@ -27,7 +27,7 @@ export interface ProjectUsageRow {
 	/** Total CPU time across all requests, in milliseconds. */
 	cpuTime: number;
 	/** Total wall time across all requests, in milliseconds. */
-	wallTime: number;
+	wallTime: number | null;
 	/** Mean wall time per request, in milliseconds; null when nothing was timed. */
 	avgResponseTime: number | null;
 }
@@ -83,7 +83,7 @@ const COLUMNS: Column[] = [
 		key: "wallTime",
 		label: "Wall time",
 		numeric: true,
-		sortValue: (r) => r.wallTime,
+		sortValue: (r) => r.wallTime ?? -1,
 	},
 	{
 		key: "avgResponseTime",
