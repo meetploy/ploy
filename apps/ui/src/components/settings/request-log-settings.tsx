@@ -234,7 +234,8 @@ function RequestLogsAction({
 	onTurnOff,
 	onTurnOn,
 }: Parameters<typeof RequestLogSettingsView>[0]) {
-	const [analyticsConfirmed, setAnalyticsConfirmed] = useState(false);
+	// Which analytics were confirmed: a tick for "web" says nothing about "product".
+	const [confirmedFor, setConfirmedFor] = useState("");
 	if (!canManage) {
 		return (
 			<p className="text-muted-foreground text-sm">
@@ -275,16 +276,16 @@ function RequestLogsAction({
 			trigger="Turn request logs off"
 			pending={pending}
 			error={error}
-			blocked={analytics !== "" && !analyticsConfirmed}
+			blocked={analytics !== "" && analytics !== confirmedFor}
 			onConfirm={(done) => onTurnOff(analytics !== "", done)}
 		>
 			{analytics && (
 				<div className="flex items-start gap-2">
 					<Checkbox
 						id="turn-off-analytics"
-						checked={analyticsConfirmed}
+						checked={analytics === confirmedFor}
 						onCheckedChange={(checked) => {
-							setAnalyticsConfirmed(checked);
+							setConfirmedFor(checked ? analytics : "");
 						}}
 					/>
 					<Label htmlFor="turn-off-analytics" className="leading-normal">
