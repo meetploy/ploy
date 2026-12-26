@@ -1788,7 +1788,7 @@ interface StoredIdentityTokens {
 const PROVIDER_TOKEN_REFRESH_MARGIN_MS = 60 * 1000;
 /** How long one request may refresh a provider's tokens before another tries. */
 const PROVIDER_REFRESH_LEASE_MS = 15_000;
-/** An access token that lasts longer can do without its last hour. */
+/** An access token that lasts longer can do without its last two hours. */
 const MARKED_PROVIDER_TOKEN_SECONDS = 2 * 60 * 60;
 
 function tokenBinding(
@@ -1800,8 +1800,9 @@ function tokenBinding(
 
 /**
  * The end to store for a provider's access token. With request logs off it is
- * the hour before the exact one, so a token is refreshed early rather than
- * late. A token that lasts too short for that has a mark with the exact end.
+ * a full hour up to two hours before the exact one, so a token is refreshed
+ * early rather than late. One that lasts too short for that has a mark with the
+ * exact end.
  */
 async function storeProviderTokenEnd(
 	rt: AuthRuntime,
