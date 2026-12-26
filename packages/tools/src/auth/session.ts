@@ -70,12 +70,11 @@ function sessionCookieCacheMaxAge(settings: AuthSettings): number {
 	);
 }
 
-/** Sliding expiry: after a positive refresh interval, move expiry to the idle lifetime from now, never past the signing token's limit. Ploy intentionally uses 0 to disable renewal. Times are epoch milliseconds; `endOf` tells the end that is stored for one. */
+/** Sliding expiry: after a positive refresh interval, move expiry to the idle lifetime from now, never past the signing token's limit. Ploy intentionally uses 0 to disable renewal. Times are epoch milliseconds. */
 export function planSessionRefresh(
 	settings: AuthSettings,
 	session: { expiresAt: number; createdAt: number; tokenExpiresAt: number },
 	now: number = Date.now(),
-	endOf: (ms: number) => number = (ms) => ms,
 ): SessionRefreshPlan {
 	const expiresInMs = settings.sessionExpiry * 1000;
 	const updateAgeMs = sessionUpdateAge(settings) * 1000;
@@ -86,7 +85,7 @@ export function planSessionRefresh(
 	const extendable = updateAgeMs > 0 && session.expiresAt < limit;
 	const refreshAt = session.expiresAt - expiresInMs + updateAgeMs;
 	if (extendable && refreshAt <= now) {
-		const expiresAt = Math.min(endOf(now + expiresInMs), limit);
+		const expiresAt = Math.min(now + expiresInMs, limit);
 		if (expiresAt > session.expiresAt) {
 			return {
 				expiresAt,
@@ -196,7 +195,6 @@ export async function refreshSession(
 			tokenExpiresAt: payload.exp * 1000,
 		},
 		now,
-		(ms) => storedEnd(rt, ms),
 	);
 	if (plan.refreshed) {
 		await rt.store.execute(

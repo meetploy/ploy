@@ -452,6 +452,14 @@ describe("a replaced refresh token", () => {
 			const env = setup();
 			const first = await env.signInWithApple();
 			const second = await pair(await env.refresh(first.refreshToken));
+			// Even encrypted, the new pair with its exact times stays out of here.
+			expect(
+				env.db
+					.prepare(
+						"SELECT successor FROM ploy_refresh_tokens WHERE used_at IS NOT NULL",
+					)
+					.all(),
+			).toEqual([{ successor: null }]);
 			env.runtime.anonymous = anonymous;
 			passTime(9000);
 			expect(await pair(await env.refresh(first.refreshToken))).toEqual(second);
@@ -577,6 +585,7 @@ describe("sessions", () => {
 			expect((await env.me(value)).status).toBe(200);
 			passTime(7 * MINUTE);
 		}
+		expect(exactTimes(env)).toEqual([]);
 		vi.setSystemTime(START + 7198_000);
 		expect((await env.me(value)).status).toBe(200);
 		vi.setSystemTime(START + 7200_000);
@@ -587,7 +596,7 @@ describe("sessions", () => {
 		const settings = {
 			sessionExpiry: 3600,
 			sessionUpdateAge: 600,
-			sessionMaxLifetime: 9000,
+			sessionMaxLifetime: 7200,
 		};
 		const env = setup(settings);
 		let session = await env.signInWithApple();
@@ -601,8 +610,9 @@ describe("sessions", () => {
 				ended = Date.now() - START;
 			}
 		}
-		expect(ended).toBeGreaterThanOrEqual(9000_000);
-		expect(ended).toBeLessThanOrEqual(9000_000 + 2 * HOUR + 10 * MINUTE);
+		expect(exactTimes(env)).toEqual([]);
+		expect(ended).toBeGreaterThanOrEqual(7200_000);
+		expect(ended).toBeLessThanOrEqual(7200_000 + 2 * HOUR + 10 * MINUTE);
 	});
 
 	test("only a recent sign-in may link another account", async () => {
