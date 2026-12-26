@@ -3,7 +3,7 @@ import { createInterface } from "node:readline/promises";
 
 import { Argument, Command } from "commander";
 
-import { ApiClientError, getApiClient } from "@/lib/api-client.js";
+import { getApiClient } from "@/lib/api-client.js";
 
 import {
 	REQUEST_LOGS_CHANGE_SECONDS,
@@ -25,22 +25,23 @@ interface SetOptions extends JsonOption {
 	turnOffAnalytics?: boolean;
 }
 
-function fail(error: unknown, status: number, fallback: string): never {
-	throw new ApiClientError(
-		(error as { message?: string } | undefined)?.message ?? fallback,
-		status,
-	);
+function refuse(message: string): never {
+	console.error(`Error: ${message}`);
+	process.exit(1);
+}
+
+function messageOf(error: unknown, fallback: string): string {
+	return (error as { message?: string } | undefined)?.message ?? fallback;
 }
 
 async function readSetting(projectId: string): Promise<Setting> {
 	const client = await getApiClient();
-	const { data, error, response } = await client.GET(
+	const { data, error } = await client.GET(
 		"/projects/{id}/request-log-setting",
 		{ params: { path: { id: projectId } } },
 	);
 	return (
-		data ??
-		fail(error, response.status, "Could not read the request logs setting")
+		data ?? refuse(messageOf(error, "Could not read the request logs setting"))
 	);
 }
 
@@ -98,7 +99,7 @@ async function confirmOff(setting: Setting, options: SetOptions) {
 		analytics && !options.turnOffAnalytics && "--turn-off-analytics",
 	].filter(Boolean);
 	if (flags.length > 0 && !process.stdin.isTTY) {
-		throw new Error(`Nothing was changed. Confirm with ${flags.join(" ")}`);
+		refuse(`Nothing was changed. Confirm with ${flags.join(" ")}`);
 	}
 	if (
 		analytics &&
@@ -106,7 +107,7 @@ async function confirmOff(setting: Setting, options: SetOptions) {
 		(await ask(`Turn ${analytics} analytics off? Type yes to confirm: `)) !==
 			"yes"
 	) {
-		throw new Error("Not confirmed. Nothing was changed.");
+		refuse("Not confirmed. Nothing was changed.");
 	}
 	const confirmation =
 		options.deleteStoredRequestData ??
@@ -114,7 +115,7 @@ async function confirmOff(setting: Setting, options: SetOptions) {
 			"Delete the stored request data of this project for good? Type DELETE to confirm: ",
 		));
 	if (confirmation !== "DELETE") {
-		throw new Error("Not confirmed. Nothing was changed.");
+		refuse("Not confirmed. Nothing was changed.");
 	}
 	return {
 		requestLogs: "off" as const,
@@ -134,22 +135,20 @@ async function setRequestLogs(
 		return;
 	}
 	if (value === "off" && !current.available) {
-		throw new Error(
-			"Request logs cannot be turned off on this installation yet",
-		);
+		refuse("Request logs cannot be turned off on this installation yet");
 	}
 	const body =
 		value === "off"
 			? await confirmOff(current, options)
 			: { requestLogs: "full" as const };
 	const client = await getApiClient();
-	const { data, error, response } = await client.PATCH(
+	const { data, error } = await client.PATCH(
 		"/projects/{id}/request-log-setting",
 		{ params: { path: { id: projectId } }, body },
 	);
 	printSetting(
 		data ??
-			fail(error, response.status, "Could not change the request logs setting"),
+			refuse(messageOf(error, "Could not change the request logs setting")),
 		options.json,
 	);
 }

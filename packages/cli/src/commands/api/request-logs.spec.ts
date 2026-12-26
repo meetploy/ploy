@@ -12,7 +12,6 @@ vi.mock("node:readline/promises", () => ({
 }));
 vi.mock("@/lib/api-client.js", () => ({
 	getApiClient: vi.fn(() => Promise.resolve(client)),
-	ApiClientError: class ApiClientError extends Error {},
 }));
 
 const setting = {
@@ -55,6 +54,9 @@ beforeEach(() => {
 	});
 	vi.spyOn(console, "error").mockImplementation((line: string) => {
 		err.push(line);
+	});
+	vi.spyOn(process, "exit").mockImplementation((code) => {
+		throw new Error(`exit ${code}: ${err.at(-1)}`);
 	});
 	question.mockReset();
 	client.GET.mockReset().mockResolvedValue({ data: setting, response });
@@ -195,7 +197,7 @@ describe("request-logs set", () => {
 			response: { status: 409 },
 		});
 		await expect(run("set", "proj", "off")).rejects.toThrow(
-			"Web analytics is on",
+			"exit 1: Error: Web analytics is on",
 		);
 	});
 });

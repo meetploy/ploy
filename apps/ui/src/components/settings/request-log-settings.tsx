@@ -33,7 +33,7 @@ export type RequestLogSetting =
 const SETTING_NAMES = { full: "Full", off: "Off" } as const;
 
 const FULL_SUMMARY =
-	"Ploy stores every request with its URL, status and duration, and counts visitors.";
+	"Ploy stores every request with its exact time, URL, headers, status and duration.";
 
 export function RequestLogSettings({ projectId }: { projectId: string }) {
 	const api = useApi();
