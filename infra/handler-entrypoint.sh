@@ -64,7 +64,11 @@ fi
 # Bypass pnpm's shell launcher so tini delivers SIGTERM to the draining server.
 # The image sets WORKERD_BIN to Ploy's workerd build, which enforces per-request
 # CPU limits; the npm binary is the fallback for other images.
-exec "${WORKERD_BIN:-/app/node_modules/workerd/bin/workerd}" serve --experimental workerd.capnp \
+# handler-listen.pl becomes workerd, and lets it refuse internal calls while it
+# stops.
+exec perl "$(dirname "$0")/handler-listen.pl" \
+	"${HANDLER_INTERNAL_ADDR:-*:8081}" \
+	"${WORKERD_BIN:-/app/node_modules/workerd/bin/workerd}" serve --experimental workerd.capnp \
 	--external-addr "internal=$INTERNAL_ADDR" \
 	--external-addr "s3=$S3_ADDR" \
 	--external-addr "db=$DB_ADDR" \
