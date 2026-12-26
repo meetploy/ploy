@@ -61,6 +61,7 @@ async function logQueueUsage(
 	try {
 		const price = calculateQueuePrice(messageCount);
 		await db.insert(tables.queueUsageLog).values({
+			...rowIdentity(),
 			organizationId,
 			queueId,
 			messageCount,

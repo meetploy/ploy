@@ -7,8 +7,10 @@ import {
 	isWorkerProcessEnabled,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
-import { tables, withStatementTimeout } from "@meetploy/db";
+import { db, RequestLogs, tables, withStatementTimeout } from "@meetploy/db";
+import { runProjectWork } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import { fullHour } from "@meetploy/shared";
 import { createRetryGate } from "@meetploy/tools";
 
 import type { StreamDbUsageLogEntry } from "@meetploy/cache";
@@ -37,66 +39,96 @@ const pendingGate = createRetryGate({ maxMs: MAX_BACKOFF_MS });
 
 /**
  * Filters out entries that are too old (exceed ENTRY_MAX_AGE_MS)
- * and acknowledges them so they are removed from the stream.
+ * and acknowledges them so they are removed from the stream. One that tells
+ * only the full hour of its call is never dropped, as its age is not known.
  */
 async function dropStaleEntries(
 	entries: StreamDbUsageLogEntry[],
 ): Promise<StreamDbUsageLogEntry[]> {
 	const now = Date.now();
-	const fresh: StreamDbUsageLogEntry[] = [];
-	const staleStreamIds: string[] = [];
+	const isStale = (entry: StreamDbUsageLogEntry) =>
+		!entry.anonymous &&
+		Boolean(entry.createdAt) &&
+		now - new Date(entry.createdAt).getTime() > ENTRY_MAX_AGE_MS;
+	const stale = entries.filter(isStale);
 
-	for (const entry of entries) {
-		const createdAt = entry.createdAt
-			? new Date(entry.createdAt).getTime()
-			: now;
-		if (now - createdAt > ENTRY_MAX_AGE_MS) {
-			staleStreamIds.push(entry.streamId);
-		} else {
-			fresh.push(entry);
-		}
-	}
-
-	if (staleStreamIds.length > 0) {
+	if (stale.length > 0) {
 		logger.warn("Dropping stale DB usage log entries that exceeded max age", {
-			droppedCount: staleStreamIds.length,
+			droppedCount: stale.length,
 			maxAgeMs: ENTRY_MAX_AGE_MS,
 		});
-		await acknowledgeDbUsageLogEntries(staleStreamIds);
+		await acknowledgeDbUsageLogEntries(stale);
 	}
 
-	return fresh;
+	return entries.filter((entry) => !isStale(entry));
 }
 
-async function processEntries(
+/**
+ * Marks the calls of databases that a project with request logs off uses as
+ * well. Nobody could tell them from the calls of that project.
+ */
+async function markSharedDatabases(
 	entries: StreamDbUsageLogEntry[],
-): Promise<number> {
-	if (entries.length === 0) {
-		return 0;
+): Promise<StreamDbUsageLogEntry[]> {
+	const databaseIds = new Set(
+		entries
+			.filter((entry) => !entry.anonymous)
+			.map((entry) => entry.databaseId),
+	);
+	if (databaseIds.size === 0) {
+		return entries;
 	}
-
-	// Drop entries that have been sitting in the queue too long
-	const freshEntries = await dropStaleEntries(entries);
-	if (freshEntries.length === 0) {
-		return 0;
-	}
-
-	const processedAt = new Date();
-
-	const toInsert = freshEntries.map((entry) => ({
-		entry,
-		value: {
-			id: entry.id,
-			createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
-			organizationId: entry.organizationId,
-			databaseId: entry.databaseId,
-			rowsRead: entry.rowsRead,
-			rowsWritten: entry.rowsWritten,
-			price: entry.price,
-			metadata: entry.metadata,
-			processedAt,
+	const bindings = await db.query.projectDatabaseBinding.findMany({
+		where: {
+			databaseId: { in: [...databaseIds] },
+			project: { requestLogs: { ne: RequestLogs.FULL } },
 		},
-	}));
+		columns: { databaseId: true },
+	});
+	const shared = new Set(bindings.map((binding) => binding.databaseId));
+	return entries.map((entry) =>
+		shared.has(entry.databaseId) ? { ...entry, anonymous: true } : entry,
+	);
+}
+
+/** An entry is given up after many failures, maybe because this fails too. */
+async function mustBeAnonymous(
+	entry: Pick<StreamDbUsageLogEntry, "databaseId">,
+): Promise<boolean> {
+	try {
+		const binding = await db.query.projectDatabaseBinding.findFirst({
+			where: {
+				databaseId: entry.databaseId,
+				project: { requestLogs: { ne: RequestLogs.FULL } },
+			},
+			columns: { id: true },
+		});
+		return binding !== undefined;
+	} catch {
+		return true;
+	}
+}
+
+async function insertEntries(entries: StreamDbUsageLogEntry[]): Promise<void> {
+	const toInsert = entries.map((entry) => {
+		const time = (value: Date) => (entry.anonymous ? fullHour(value) : value);
+		return {
+			entry,
+			value: {
+				id: entry.id,
+				createdAt: time(
+					entry.createdAt ? new Date(entry.createdAt) : new Date(),
+				),
+				organizationId: entry.organizationId,
+				databaseId: entry.databaseId,
+				rowsRead: entry.rowsRead,
+				rowsWritten: entry.rowsWritten,
+				price: entry.price,
+				metadata: entry.metadata,
+				processedAt: time(new Date()),
+			},
+		};
+	});
 
 	try {
 		await withStatementTimeout(LOG_INSERT_TIMEOUT_MS, (tx) =>
@@ -110,7 +142,7 @@ async function processEntries(
 		// Fall back to one-by-one inserts so valid entries are not blocked.
 		logger.warn("Batch insert failed, falling back to individual inserts", {
 			err: batchError,
-			entryCount: freshEntries.length,
+			entryCount: entries.length,
 		});
 
 		for (const { entry, value } of toInsert) {
@@ -134,14 +166,34 @@ async function processEntries(
 					},
 				});
 				// Acknowledge the failed entry so it's removed from the stream
-				await acknowledgeDbUsageLogEntries([entry.streamId]);
+				await acknowledgeDbUsageLogEntries([entry]);
 			}
+		}
+	}
+}
+
+async function processEntries(
+	entries: StreamDbUsageLogEntry[],
+): Promise<number> {
+	if (entries.length === 0) {
+		return 0;
+	}
+
+	// Drop entries that have been sitting in the queue too long
+	const freshEntries = await markSharedDatabases(
+		await dropStaleEntries(entries),
+	);
+	for (const anonymous of [false, true]) {
+		const batch = freshEntries.filter(
+			(entry) => (entry.anonymous ?? false) === anonymous,
+		);
+		if (batch.length > 0) {
+			await runProjectWork(anonymous, () => insertEntries(batch));
 		}
 	}
 
 	// Acknowledge all successfully processed entries
-	const streamIds = freshEntries.map((e) => e.streamId);
-	await acknowledgeDbUsageLogEntries(streamIds);
+	await acknowledgeDbUsageLogEntries(freshEntries);
 
 	return freshEntries.length;
 }
@@ -201,6 +253,7 @@ async function processPendingMessages(): Promise<number> {
 		const entries = await claimPendingDbUsageLogEntries(
 			PENDING_IDLE_THRESHOLD_MS,
 			LOG_BATCH_SIZE,
+			mustBeAnonymous,
 		);
 
 		if (entries.length === 0) {

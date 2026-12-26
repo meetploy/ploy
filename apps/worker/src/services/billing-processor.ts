@@ -11,7 +11,11 @@ import {
 
 import { db, inArray, sql, tables, type SQL } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { fullHour, resolveMonthlyCpuAllowanceMs } from "@meetploy/shared";
+import {
+	fullHour,
+	isFullHour,
+	resolveMonthlyCpuAllowanceMs,
+} from "@meetploy/shared";
 
 import type {
 	DBUsageStats,
@@ -488,33 +492,56 @@ export async function processDBUsageBilling(
 				organizationId: { eq: organizationId },
 				billedAt: { isNull: true },
 			},
-			columns: { id: true, price: true, rowsRead: true, rowsWritten: true },
+			columns: {
+				id: true,
+				createdAt: true,
+				price: true,
+				rowsRead: true,
+				rowsWritten: true,
+			},
 			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
 
+		// Stored while request logs were off, see processLogBillingBatch.
+		let anonymousCost = new Decimal(0);
 		const logIds: string[] = [];
+		const anonymousIds: string[] = [];
 
 		for (const log of dbUsageLogs) {
 			// Use the pre-calculated price when the producer set one.
 			const cost = log.price
 				? new Decimal(log.price)
 				: calculateDBCost(log.rowsRead, log.rowsWritten);
-			totalCost = totalCost.plus(cost);
-			logIds.push(log.id);
+			if (isFullHour(log.createdAt)) {
+				anonymousCost = anonymousCost.plus(cost);
+				anonymousIds.push(log.id);
+			} else {
+				totalCost = totalCost.plus(cost);
+				logIds.push(log.id);
+			}
 		}
 
-		if (logIds.length > 0) {
-			await tx
-				.update(tables.dbUsageLog)
-				.set({ billedAt: now })
-				.where(inArray(tables.dbUsageLog.id, logIds));
+		for (const [ids, billedAt] of [
+			[logIds, now],
+			[anonymousIds, fullHour(now)],
+		] as const) {
+			if (ids.length > 0) {
+				await tx
+					.update(tables.dbUsageLog)
+					.set({ billedAt })
+					.where(inArray(tables.dbUsageLog.id, ids));
+			}
 		}
 
 		await deductCredits(tx, organizationId, totalCost);
+		if (anonymousIds.length > 0) {
+			await deductCreditsSilently(tx, organizationId, anonymousCost);
+		}
 
 		return {
 			dbUsageLogsProcessed: logIds.length,
+			hasProgress: dbUsageLogs.length > 0,
 			creditsDeducted: totalCost.toString(),
 			organizationUpdated: totalCost.greaterThan(0),
 		};

@@ -33,7 +33,9 @@ export interface InternalUsageStats {
 }
 
 export interface DBUsageStats {
+	/** Without calls of projects whose request logs are off. */
 	dbUsageLogsProcessed: number;
+	hasProgress: boolean;
 	creditsDeducted: string;
 	organizationUpdated: boolean;
 }

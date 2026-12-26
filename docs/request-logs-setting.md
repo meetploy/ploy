@@ -17,9 +17,9 @@ on conflict (id) do update set enabled = true, updated_at = now();
 
 Before it is set:
 
-1. Every running handler, internal API and worker must be of a release that has this setting, and the next release must be out.
+1. Every running Ploy service must be of a release that has this setting, and the next release must be out.
 2. Everything under [Not covered yet](#not-covered-yet) must be done.
-3. Redis must be version 7 or newer (`INFO server`, `redis_version`). An older one refuses the ids of `live_log_anonymous_stream`, and the console lines of these projects would be lost.
+3. Redis must be version 7 or newer (`INFO server`, `redis_version`). An older one refuses the ids of `live_log_anonymous_stream` and `db_usage_log_anonymous_stream`, and the console lines and database usage of these projects would be lost, the usage unbilled.
 4. The Redis that holds the counters must not drop keys without an expiry. `CONFIG GET maxmemory-policy` must answer `noeviction` or one of the `volatile-` policies.
 
 Setting it to `false` later only stops further projects. Those that are off stay off, and can always go back to `full`.
@@ -189,11 +189,32 @@ What it costs:
 - After somebody lifts the block of an address, a late bounce of an email sent before, but in the same hour, blocks it again. With `full`, Ploy can tell them apart.
 - The limits for bounces and complaints count from the full hour, so up to an hour of email right after an approval is not counted.
 
+### Usage of databases, queues and workflows
+
+A call still writes one usage row with its price, so bills do not change. The row gets a random id that appears nowhere else, and the full hour in every column.
+
+| Table                      | What differs                                                                                                  |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `queue_usage_log`          | id and full hour                                                                                              |
+| `workflow_usage_log`       | id and full hour                                                                                              |
+| `db_usage_log`             | the same, also in `processed_at`, `billed_at` and `insights_processed_at`                                     |
+| `query_insights_aggregate` | id, and `created_at`, which is the time of the first call of an hour. The rest is added up per hour as before |
+| `query_plan_sample`        | id and full hour. At most 5 plans per query and round of the job are kept, instead of per minute              |
+
+There are no usage tables for state, cache and file storage.
+
+- **A database that several projects use counts as off if one of them is off.** The worker finds that out through `project_database_binding` when it stores the usage. Until then, usually about a second, the call of a project with `full` waits in Redis with its exact time.
+- The database service queues the calls of projects that are off in a stream of its own, `db_usage_log_anonymous_stream`, whose ids are numbers instead of times. An entry that is given up after many attempts goes to `db_usage_log_anonymous_dead_letter`, without an exact time.
+- With `full`, usage that waited for more than 5 minutes is dropped unbilled. The age of an entry that only has its full hour is not known, so it is always billed.
+- SQL comments are removed from the statements of query insights, because libraries put routes and trace ids there. Values were replaced with `?` already.
+- Billing takes the credits without a log line and without touching `updated_at` of the organization.
+- A database provider outside Ploy (Turso) knows the exact time of a statement.
+
 `runProjectWork()` keeps the lines and spans of work that a background task finds quiet, and `storedTimeSql()` does the rounding.
 
 ## Not covered yet
 
-- Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
+- Sign-in limits and addresses in Ploy Auth, and the usage of AI. The console line of an AI request still has its exact time and the id of the request.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
 - Database backups keep deleted data for as long as the backups are kept.

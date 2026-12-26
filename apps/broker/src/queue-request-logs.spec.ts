@@ -322,3 +322,34 @@ describe("a queue message of a project with request logs full", () => {
 		expect(row.deadLetteredAt?.getTime()).toBeGreaterThanOrEqual(before);
 	});
 });
+
+test("the usage of a queue is the same, and has no exact time with request logs off", async () => {
+	const usageOf = async (project: SeededProject) => {
+		await db.delete(tables.queueUsageLog);
+		await send(project);
+		await callAs(app, project, "/queue/batch-send", {
+			queueId: queueId(project),
+			messages: [{ payload: 1 }, { payload: 2 }],
+		});
+		const rows = await db.query.queueUsageLog.findMany({
+			where: { queueId: queueId(project) },
+			orderBy: { messageCount: "asc" },
+		});
+		return {
+			exact: rows.map(exactColumns),
+			usage: rows.map(({ messageCount, price, metadata }) => ({
+				messageCount,
+				price,
+				metadata,
+			})),
+		};
+	};
+	const [ofOff, ofFull] = [await usageOf(off), await usageOf(full)];
+	expect(ofOff.exact).toEqual([[], []]);
+	expect(ofFull.exact).toEqual([
+		["createdAt", "id"],
+		["createdAt", "id"],
+	]);
+	expect(ofOff.usage).toEqual(ofFull.usage);
+	expect(ofOff.usage.map(({ messageCount }) => messageCount)).toEqual([1, 2]);
+});

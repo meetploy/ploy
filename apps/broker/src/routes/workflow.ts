@@ -184,6 +184,10 @@ async function logWorkflowUsage(
 	try {
 		const price = calculateWorkflowPrice(executionCount);
 		await db.insert(tables.workflowUsageLog).values({
+			// The default id is made of the exact time.
+			...(requestLogMode() === "full"
+				? {}
+				: { id: randomUUID(), createdAt: fullHour(Date.now()) }),
 			organizationId,
 			workflowId,
 			executionCount,

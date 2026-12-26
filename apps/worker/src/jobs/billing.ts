@@ -144,7 +144,7 @@ export async function processBillingJob(): Promise<void> {
 				BATCH_SIZE,
 			);
 
-			if (dbStats.dbUsageLogsProcessed === 0) {
+			if (!dbStats.hasProgress) {
 				break;
 			}
 

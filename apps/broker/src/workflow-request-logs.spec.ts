@@ -607,3 +607,23 @@ describe("a workflow run of a project with request logs full", () => {
 		expect(await execution(id)).toEqual(held);
 	});
 });
+
+test("the usage of a workflow is the same, and has no exact time with request logs off", async () => {
+	const usageOf = async (project: SeededProject) => {
+		await db.delete(tables.workflowUsageLog);
+		await trigger(project);
+		const [row] = await db.query.workflowUsageLog.findMany({
+			where: { workflowId: workflowId(project) },
+		});
+		const { executionCount, price, metadata } = row;
+		return {
+			exact: exactColumns(row),
+			usage: { executionCount, price, metadata },
+		};
+	};
+	const [ofOff, ofFull] = [await usageOf(off), await usageOf(full)];
+	expect(ofOff.exact).toEqual([]);
+	expect(ofFull.exact).toEqual(["createdAt", "id"]);
+	expect(ofOff.usage).toEqual(ofFull.usage);
+	expect(ofOff.usage.executionCount).toBe(1);
+});
