@@ -146,15 +146,12 @@ export function buildUpstreamHeaders(
 	return headers;
 }
 
-/** Names a request, or what led to it. */
-const CORRELATION_HEADERS = [
-	"x-request-id",
-	"x-trace-id",
-	"x-cloud-trace-context",
-	"traceparent",
-	"tracestate",
-	"baggage",
-];
+/**
+ * What still goes on with request logs off: headers that steer the AI call.
+ * Any other could name the caller, such as a session or a forwarded address.
+ */
+const STEERING_HEADER =
+	/^(?:content-type|accept|authorization|x-no-(?:fallback|cache)|anthropic-(?:version|beta)|openai-beta|ai-(?!o11y-).+)$/;
 
 function responseHeaders(incoming: Headers): Headers {
 	const headers = new Headers(incoming);
@@ -325,8 +322,10 @@ export async function proxyAIRequest(
 			? { values: {}, dropped: 0 }
 			: appAttribution(request.headers);
 	if (anonymous) {
-		for (const name of CORRELATION_HEADERS) {
-			headers.delete(name);
+		for (const name of [...headers.keys()]) {
+			if (!STEERING_HEADER.test(name)) {
+				headers.delete(name);
+			}
 		}
 	}
 	let body: string | undefined;

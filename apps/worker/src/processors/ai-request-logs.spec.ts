@@ -42,7 +42,17 @@ const database = await vi.hoisted(async () => {
 
 const STREAMS = [AI_USAGE_STREAM, ANONYMOUS_AI_USAGE_STREAM];
 /** Everything in these tests that belongs to a caller of the app. */
-const CALLER = /anna|338384dc|4bf92f35|grant|deployment-of|project-of/i;
+/** What an app sends on that passes the headers of its visitor through. */
+const BROWSER_HEADERS = {
+	"accept-language": "de-AT",
+	origin: "https://visited.example",
+	referer: "https://visited.example/page",
+	"sec-ch-ua-platform": "visitor-os",
+	"true-client-ip": "203.0.113.7",
+	"x-session-id": "visitor-session",
+};
+const CALLER =
+	/anna|visit|203\.0\.113|de-AT|338384dc|4bf92f35|grant|deployment-of|project-of/i;
 
 interface Target {
 	organizationId: string;
@@ -99,6 +109,8 @@ async function call(
 				traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
 				"x-llmgateway-user": "anna",
 				"x-title": "Page of Anna",
+				...BROWSER_HEADERS,
+				"x-no-fallback": "true",
 			},
 			body: JSON.stringify(body),
 		}),
@@ -250,6 +262,7 @@ describe("an AI request of a project with request logs off", () => {
 			await ask(off, bearer);
 			expect(sentHeaders()).not.toMatch(CALLER);
 			expect(sentHeaders()).toContain(off.organizationId);
+			expect(sentHeaders()).toContain("x-no-fallback");
 		}
 	});
 
@@ -428,6 +441,7 @@ describe("an AI request of a project with request logs full", () => {
 			expect(sentHeaders()).toContain(`x-llmgateway-ploy-${name}`);
 		}
 		expect(sentHeaders()).toContain("anna");
+		expect(sentHeaders()).toContain("visitor-session");
 		await processAIUsageQueue();
 		await processBillingJob();
 

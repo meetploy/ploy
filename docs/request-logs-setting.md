@@ -220,7 +220,7 @@ An AI request writes a row in `internal_usage_log`, which is billed, and a line 
 - Billing works as for databases.
 - Whether a request may be named is known once the gateway has read the project of its token. Until then its lines wait, in the internal API and in the public one.
 
-**LLM Gateway is outside Ploy.** It gets the prompt, and keeps the exact time of each request. For a project that is off, Ploy only tells it the organization, and removes the request and trace ids. What an app itself puts into a request, such as a `user` field or a header of its own, still arrives.
+**LLM Gateway is outside Ploy.** It gets the prompt, and keeps the exact time of each request. For a project that is off, Ploy only tells it the organization, and sends on no header but those that steer the AI call (`STEERING_HEADER` in `ai-gateway.ts`). What an app itself puts into the body, such as a `user` field, still arrives. **What it costs:** `x-session-id` and `x-session-affinity` have no effect, so requests of one session can reach different providers and find less in their prompt cache.
 
 `ai_delegation` has a row for each delegated token. The token itself is signed and holds its exact expiry, so the row does not need it:
 
