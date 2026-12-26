@@ -974,3 +974,93 @@ describe("service-binding calls", () => {
 		});
 	});
 });
+
+describe("values of sensitive parameters in addresses", () => {
+	const SECRET = "hunter2";
+	const query = `?page=2&email=${SECRET}%40b.test&projectkey=${SECRET}&next=${encodeURIComponent(`/cb?token=${SECRET}`)}`;
+	const redactedQuery = `?page=2&email=REDACTED&projectkey=REDACTED&next=${encodeURIComponent("/cb?token=REDACTED")}`;
+
+	const tail = async (event: TraceEvent) => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail([event], { internal: { fetch } });
+		return new Map(
+			fetch.mock.calls.map(([url, init]) => [
+				String(url),
+				String((init as RequestInit).body),
+			]),
+		);
+	};
+
+	it("leave the handler neither with the request log nor with the log lines", async () => {
+		const bodies = await tail({
+			scriptName: "main",
+			logs: [{ level: "log", message: ["hello"], timestamp: 1 }],
+			event: {
+				request: {
+					url: `https://user:${SECRET}@app.example.test//login${query}`,
+					method: "GET",
+					headers: {
+						Referer: `https://app.example.test/reset${query}#${SECRET}`,
+						"X-Original-Url": `/login${query}`,
+						"User-Agent": "Mozilla/5.0 (+https://bot.example.test/?about)",
+					},
+				},
+				response: { status: 200 },
+			},
+		});
+
+		expect([...bodies.keys()].sort()).toEqual([
+			"http://internal/logs/ingest",
+			"http://internal/requests/ingest",
+		]);
+		for (const body of bodies.values()) {
+			expect(body).not.toContain(SECRET);
+			expect(JSON.parse(body)).toMatchObject({
+				url: `https://app.example.test//login${redactedQuery}`,
+			});
+		}
+		expect(
+			JSON.parse(bodies.get("http://internal/requests/ingest") ?? ""),
+		).toMatchObject({
+			origin: `https://app.example.test/reset${redactedQuery}`,
+			headers: {
+				"User-Agent": "Mozilla/5.0 (+https://bot.example.test/?about)",
+			},
+		});
+	});
+
+	it("do not leave the handler with the logs of a user worker", async () => {
+		const bodies = await tail({
+			scriptName: "d-project-deployment",
+			logs: [
+				{
+					level: "error",
+					message: [
+						"[__worker__]",
+						"Unhandled rejection:",
+						`TypeError: Invalid URL: /login${query}`,
+					],
+					timestamp: 1,
+				},
+			],
+			exceptions: [
+				{
+					name: "TypeError",
+					message: `Invalid URL: /login${query}`,
+					stack: `    at fetch (/x?token=${SECRET}:1:2)`,
+					timestamp: 1,
+				},
+			],
+			event: {
+				request: {
+					url: `https://app.example.test/login${query}`,
+					method: "GET",
+					headers: { "X-Ploy-Attempt-Id": "attempt" },
+				},
+			},
+		});
+
+		expect([...bodies.keys()]).toEqual(["http://internal/logs/ingest"]);
+		expect([...bodies.values()].join()).not.toContain(SECRET);
+	});
+});

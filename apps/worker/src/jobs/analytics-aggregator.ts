@@ -6,6 +6,9 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { REDACTED, redactAddress } from "@meetploy/shared";
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const CURSOR_NAME = "analytics-hourly";
 
@@ -47,6 +50,37 @@ async function ensureCursor(): Promise<void> {
 		.onConflictDoNothing();
 }
 
+/** The request log rows ingested since the watermark. */
+const requestLogBatch = sql`
+	from request_log as rl
+	where rl.processed_at > coalesce(
+			(select last_request_log_at from analytics_cursor where name = ${CURSOR_NAME}),
+			'-infinity'::timestamp
+		)
+		and rl.processed_at <= (now() - make_interval(secs => ${WATERMARK_LAG_SECONDS}))::timestamp
+	order by rl.processed_at
+	limit ${BATCH_SIZE}
+`;
+
+/**
+ * The stored form of each address in the batch that can hold a sensitive
+ * value, as JSON. New rows are redacted before they are stored, older ones are
+ * not, and the breakdown outlives the rows it was counted from.
+ */
+async function redactedAddresses(tx: Transaction): Promise<string> {
+	const result = await tx.execute<{ address: string }>(sql`
+		with raw as (select rl.path, rl.origin ${requestLogBatch})
+		select path as address from raw where path ~ '[?#]'
+		union
+		select origin from raw where origin ~ '[?#@]'
+	`);
+	return JSON.stringify(
+		Object.fromEntries(
+			result.rows.map(({ address }) => [address, redactAddress(address)]),
+		),
+	);
+}
+
 /**
  * Fold every request log row ingested since the watermark into its hourly
  * bucket, and advance the watermark — all in one statement.
@@ -71,9 +105,14 @@ async function ensureCursor(): Promise<void> {
  * offset. Keeping it in SQL also makes the advance atomic with the upserts —
  * `raw` sees the pre-statement cursor value while `advance` writes the new one.
  */
-async function aggregateRequestLogs(): Promise<number> {
-	const result = await db.execute(sql`
-		with raw as (
+async function aggregateRequestLogs(tx: Transaction): Promise<number> {
+	const addresses = await redactedAddresses(tx);
+	const result = await tx.execute(sql`
+		with redacted as (
+			select key as address, value as redacted
+			from json_each_text(${addresses}::json)
+		),
+		raw as (
 			select
 				rl.deployment_id,
 				rl.processed_at,
@@ -89,14 +128,7 @@ async function aggregateRequestLogs(): Promise<number> {
 				rl.is_browser,
 				rl.visitor_hash,
 				rl.outcome
-			from request_log as rl
-			where rl.processed_at > coalesce(
-					(select last_request_log_at from analytics_cursor where name = ${CURSOR_NAME}),
-					'-infinity'::timestamp
-				)
-				and rl.processed_at <= (now() - make_interval(secs => ${WATERMARK_LAG_SECONDS}))::timestamp
-			order by rl.processed_at
-			limit ${BATCH_SIZE}
+			${requestLogBatch}
 		),
 		-- Computed from the unjoined set so that log rows whose deployment has
 		-- been removed still advance the watermark instead of wedging it.
@@ -219,11 +251,20 @@ async function aggregateRequestLogs(): Promise<number> {
 			select b.deployment_id, b.period_start, 'content_type' as dimension, b.response_content_type as key
 			from batch as b where b.response_content_type is not null
 			union all
-			select b.deployment_id, b.period_start, 'origin', coalesce(b.origin, 'direct')
+			select b.deployment_id, b.period_start, 'origin', case
+					when b.origin ~ '[?#@]' then coalesce(o.redacted, ${REDACTED})
+					else coalesce(b.origin, 'direct')
+				end
 			from batch as b
+			left join redacted as o on o.address = b.origin
 			union all
-			select b.deployment_id, b.period_start, 'path', b.path
-			from batch as b where b.path <> ''
+			select b.deployment_id, b.period_start, 'path', case
+					when b.path ~ '[?#]' then coalesce(p.redacted, regexp_replace(b.path, '[?#].*', '') || ${`?${REDACTED}`})
+					else b.path
+				end
+			from batch as b
+			left join redacted as p on p.address = b.path
+			where b.path <> ''
 			union all
 			select b.deployment_id, b.period_start, 'status_code', b.status_code::text
 			from batch as b where b.status_code is not null
@@ -331,13 +372,14 @@ async function aggregateLiveLogErrors(): Promise<number> {
  * Aggregate analytics incrementally from the ingest watermark forward.
  *
  * Runs as a locked worker job so only one instance aggregates at a time. Each
- * pass is a single atomic statement, so a failure re-does its batch rather than
- * skipping it.
+ * pass writes in a single atomic statement, so a failure re-does its batch
+ * rather than skipping it.
  */
 export async function processAnalyticsAggregationJob(): Promise<void> {
 	await ensureCursor();
 
-	const requestRows = await aggregateRequestLogs();
+	// `now()` is fixed within a transaction, so both statements see one batch.
+	const requestRows = await db.transaction(aggregateRequestLogs);
 	const liveLogRows = await aggregateLiveLogErrors();
 
 	if (requestRows === 0 && liveLogRows === 0) {

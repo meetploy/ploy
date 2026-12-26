@@ -8,6 +8,8 @@ import {
 	shouldLogRequest,
 	isRequestId,
 	MAX_LOG_FIELD_CHARS,
+	redactAddress,
+	redactUncaughtErrorLog,
 	REQUEST_ID_HEADER,
 	truncateLogString,
 	workerInvocationKind,
@@ -143,17 +145,31 @@ function resolveLogRequestUrl(
 	if (deploymentHost) {
 		try {
 			const parsedRequestUrl = new URL(requestUrl);
-			return `https://${deploymentHost}${parsedRequestUrl.pathname}`;
+			return redactAddress(
+				`https://${deploymentHost}${parsedRequestUrl.pathname}`,
+			);
 		} catch {
 			return `https://${deploymentHost}/_ploy/workflow/execute`;
 		}
 	}
 
 	if (shouldLogRequest(requestUrl)) {
-		return requestUrl;
+		return redactAddress(requestUrl);
 	}
 
 	return null;
+}
+
+/** Headers as they may leave the handler: `Referer` and others hold an address. */
+function redactAddressHeaders(
+	headers: Record<string, string>,
+): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(headers).map(([name, value]) => [
+			name,
+			/^\s*(?:https?:|\/)/i.test(value) ? redactAddress(value) : value,
+		]),
+	);
 }
 
 function findLogMarker(
@@ -473,19 +489,26 @@ export default {
 						if (platform) {
 							metadata.platform = platform;
 						}
-						return {
+						return redactUncaughtErrorLog({
 							...log,
 							id: id(),
 							createdAt: now,
 							message: extractedMetadata.message,
 							metadata,
-						};
+						});
 					});
 
 					const eventWithExceptions = {
 						logs: logsWithIds,
 						eventTimestamp: event.eventTimestamp,
-						event: event.event,
+						event: {
+							...event.event,
+							request: {
+								...event.event?.request,
+								url: requestUrl,
+								headers: redactAddressHeaders(requestHeaders),
+							},
+						},
 						outcome: event.outcome,
 						scriptName: event.scriptName,
 						wallTime: event.wallTime,
@@ -595,9 +618,7 @@ export default {
 								callerDeploymentId: serviceCall?.call.callerDeploymentId,
 								trigger: invocation === "request" ? undefined : invocation,
 								method: event.event.request.method,
-								headers: serviceCall
-									? requestHeaders
-									: event.event.request.headers,
+								headers: redactAddressHeaders(requestHeaders),
 								statusCode: event.event.response?.status,
 								// workerd only knows the edge's address; public ingress puts
 								// the client's in X-Real-IP.
@@ -614,7 +635,7 @@ export default {
 										? userWorkerUsage.outcome
 										: event.outcome,
 								eventTimestamp: event.eventTimestamp,
-								origin,
+								origin: origin && redactAddress(origin),
 								userAgent,
 								handlerPod: env.HANDLER_POD || undefined,
 							}),

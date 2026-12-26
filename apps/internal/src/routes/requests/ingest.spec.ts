@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { logger } from "@meetploy/logger";
+
 const publishRequestLogEntry = vi.fn();
 const resolveDeploymentId = vi.fn();
 const recordAnalyticsRequestLink = vi.fn();
@@ -124,5 +126,69 @@ describe("request log ingestion", () => {
 		const entry = await ingest({ headers: { accept: "*/*" } });
 
 		expect((entry as { headers: object }).headers).toEqual({});
+	});
+});
+
+// What a handler sends that does not redact anything yet.
+describe("request log ingestion from an older handler", () => {
+	const SECRET = "hunter2";
+	const address = `https://user:${SECRET}@example.ploy.dev//login?email=${SECRET}&page=2&projectkey=${SECRET}`;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		resolveDeploymentId.mockResolvedValue("deployment_123");
+		publishRequestLogEntry.mockResolvedValue(undefined);
+	});
+
+	it("stores no value of a sensitive parameter", async () => {
+		const entry = await ingest({
+			url: address,
+			origin: `${address}#${SECRET}`,
+			headers: { referer: address },
+			userAgent: "UA",
+		});
+
+		expect(JSON.stringify(entry)).not.toContain(SECRET);
+		const path = "//login?email=REDACTED&page=2&projectkey=REDACTED";
+		expect(entry).toMatchObject({
+			deploymentId: "deployment_123",
+			path,
+			url: `https://example.ploy.dev${path}`,
+			origin: `https://example.ploy.dev${path}`,
+		});
+		expect(resolveDeploymentId).toHaveBeenCalledWith("example.ploy.dev");
+	});
+
+	it("leaves everything else as it was", async () => {
+		const url = "https://example.ploy.dev/a.css?q=a%20b+c&sort=-x&bad=%zz";
+		expect(
+			await ingest({ url, origin: "https://other.example.test" }),
+		).toMatchObject({
+			url,
+			path: "/a.css?q=a%20b+c&sort=-x&bad=%zz",
+			origin: "https://other.example.test",
+			responseContentType: "text/css",
+		});
+	});
+
+	it("does not log a value when the request cannot be stored", async () => {
+		const log = vi.spyOn(logger, "error").mockReturnValue(undefined);
+		resolveDeploymentId.mockRejectedValue(new Error("db down"));
+		const { requestsRoutes } = await import("./ingest.js");
+		const response = await requestsRoutes.request("/ingest", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				id: "log_1",
+				createdAt: "2026-10-29T00:00:00.000Z",
+				url: address,
+				method: "GET",
+			}),
+		});
+
+		expect(response.status).toBe(500);
+		expect(log).toHaveBeenCalledOnce();
+		expect(JSON.stringify(log.mock.calls)).not.toContain(SECRET);
+		log.mockRestore();
 	});
 });
