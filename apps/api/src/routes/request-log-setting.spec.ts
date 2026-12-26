@@ -27,14 +27,18 @@ import {
 	REQUEST_LOGS_CHANGE_SECONDS,
 	REQUEST_LOGS_SETTING_ID,
 } from "@meetploy/shared";
+import { analyticsCorrelationCacheKey } from "@meetploy/tools/analytics-identity";
+import { lockProductAnalytics } from "@meetploy/tools/analytics-request-logs";
 import {
 	createAnalyticsKey,
 	ingestProductAnalytics,
 	saveAnalyticsConfig,
 } from "@meetploy/tools/product-analytics";
 import {
+	getWebAnalyticsSite,
 	ingestWebAnalyticsBeacon,
 	saveWebAnalyticsSite,
+	webAnalyticsSiteCacheKey,
 } from "@meetploy/tools/web-analytics";
 
 import { projects } from "./projects.js";
@@ -410,6 +414,37 @@ describe("the request logs setting", () => {
 			await expect(productEvent(key)).rejects.toMatchObject({ status: 403 });
 			expect(await db.query.webAnalyticsEvent.findMany()).toEqual([]);
 			expect(await db.query.productAnalyticsEvent.findMany()).toEqual([]);
+		});
+
+		it("are not served from a cache any more", async () => {
+			const keys = [
+				webAnalyticsSiteCacheKey(projectId),
+				analyticsCorrelationCacheKey(projectId),
+			];
+			await web(true);
+			await getWebAnalyticsSite(projectId);
+			await redisClient.set(keys[1], "cached", "EX", 60);
+			expect(await redisClient.exists(...keys)).toBe(2);
+			await change("owner", { ...OFF, turnOffAnalytics: true });
+			expect(await redisClient.exists(...keys)).toBe(0);
+			expect(await getWebAnalyticsSite(projectId)).toBeNull();
+		});
+
+		it("are turned off after the events that are being stored", async () => {
+			await saveAnalyticsConfig(projectId, productConfig);
+			const order: string[] = [];
+			let changed: Promise<unknown> = Promise.resolve();
+			await db.transaction(async (tx) => {
+				// As ingesting events does until they are stored.
+				await lockProductAnalytics(tx, projectId);
+				changed = change("owner", { ...OFF, turnOffAnalytics: true }).then(() =>
+					order.push("changed"),
+				);
+				await new Promise((resolve) => setTimeout(resolve, 200));
+				order.push("stored");
+			});
+			await changed;
+			expect(order).toEqual(["stored", "changed"]);
 		});
 
 		it("are never on together with request logs off, whoever is first", async () => {

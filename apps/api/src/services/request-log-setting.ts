@@ -101,8 +101,7 @@ export async function changeRequestLogSetting(change: {
 					ne(tables.project.status, ProjectStatus.DELETED),
 				),
 			)
-			// Lets rows that refer to the project be stored in the meantime.
-			.for("no key update");
+			.for("update");
 		if (!project) {
 			throw new HTTPException(404, { message: "Project not found" });
 		}
