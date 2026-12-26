@@ -1152,9 +1152,9 @@ export const repository = snakeCase.table(
 		cloneUrl: text().notNull(), // Git clone URL (without credentials)
 		sshUrl: text(), // SSH clone URL (GitHub only)
 		pushedAt: timestamp(), // Last push time
-		userId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// The user who connected or created the repository. Null for a Ploy Git
+		// repository whose creator deleted their account.
+		userId: cText().references(() => user.id, { onDelete: "cascade" }),
 		githubInstallationId: cText().references(() => githubInstallation.id, {
 			onDelete: "set null",
 		}),
