@@ -38,6 +38,8 @@ If it is not 0, fix forward.
 
 `PATCH /projects/{id}/request-log-setting` with `{ "requestLogs": "off", "deleteStoredRequestData": "DELETE" }`. Owners and admins only. The second field confirms that the stored request data is deleted for good; without it the change is refused. `full` needs no confirmation.
 
+In the dashboard, **Settings → Preferences** links to the page of the setting, and in the CLI it is `ploy api project request-logs get|set`. Both show the same list first: what is deleted, the exceptions, and what it costs (`REQUEST_LOGS_OFF_SECTIONS` in `@meetploy/shared`). Only then they ask for the confirmation. Without a terminal, the CLI needs it as `--delete-stored-request-data DELETE` and `--turn-off-analytics`. **Whoever changes what "off" does must change this list too.** The card in the preferences is hidden until an operator allows the setting.
+
 If web or product analytics are on, the change also needs `"turnOffAnalytics": true`; see [Web and product analytics](#web-and-product-analytics).
 
 `GET` on the same path returns the setting, whether it can be turned off, which analytics are on (`analyticsInUse`), and who changed it when. Every member may read it. The change and its record in `project_request_logs_change` are written together or not at all. Changes keep their exact time, because they are about the member who made them and not about a caller.

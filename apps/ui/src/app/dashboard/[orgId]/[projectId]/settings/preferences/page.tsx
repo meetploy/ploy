@@ -19,6 +19,7 @@ import { DeploymentUrlSettingsRsc } from "./_components/deployment-url-settings-
 import { MoveProjectSettingsRsc } from "./_components/move-project-rsc";
 import { ProjectKindSettingsRsc } from "./_components/project-kind-settings-rsc";
 import { ProjectNameSettingsRsc } from "./_components/project-name-settings-rsc";
+import { RequestLogsCardRsc } from "./_components/request-logs-card-rsc";
 
 export default async function PreferencesPage({
 	params,
@@ -33,6 +34,9 @@ export default async function PreferencesPage({
 				<div className="flex items-center justify-between">
 					<h2 className="text-3xl font-bold tracking-tight">Preferences</h2>
 				</div>
+				<Suspense fallback={null}>
+					<RequestLogsCardRsc orgId={orgId} projectId={projectId} />
+				</Suspense>
 				<OrganizationManagerOnly>
 					<div className="space-y-6">
 						<Card>

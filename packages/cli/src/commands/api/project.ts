@@ -13,6 +13,7 @@ import { printDeploymentUrls } from "./deployment.js";
 import { createErrorAlertsCommand } from "./error-alerts.js";
 import { createLogsCommand } from "./logs.js";
 import { fetchOrganizations } from "./org.js";
+import { createRequestLogsCommand } from "./request-logs.js";
 import { createSandboxPolicyCommand } from "./sandbox-policy.js";
 import { createSandboxRecipeCommand } from "./sandbox-recipe.js";
 import { createSandboxCommand } from "./sandbox.js";
@@ -221,6 +222,7 @@ export function createProjectCommand(): Command {
 
 	project.addCommand(createLogsCommand());
 	project.addCommand(createErrorAlertsCommand());
+	project.addCommand(createRequestLogsCommand());
 	project.addCommand(createSandboxPolicyCommand());
 	project.addCommand(createSandboxRecipeCommand());
 	project.addCommand(createSandboxCommand());
