@@ -1024,7 +1024,8 @@ describe("values of sensitive parameters in addresses", () => {
 		).toMatchObject({
 			origin: "https://app.example.test/reset",
 			headers: {
-				Referer: `https://app.example.test/reset${redactedQuery}`,
+				Referer: "https://app.example.test/reset",
+				"X-Original-Url": "/login",
 				"User-Agent": "Mozilla/5.0 (+https://bot.example.test/?about)",
 			},
 		});

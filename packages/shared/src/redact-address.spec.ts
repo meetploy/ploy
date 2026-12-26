@@ -74,6 +74,44 @@ describe("isSensitiveParameterName", () => {
 		"PHPSESSID",
 		"emailaddress",
 		"awscredentials",
+		// Repeated in a form, plurals and close relatives.
+		"confirm",
+		"confirmation",
+		"passwordconfirm",
+		"password_confirmation",
+		"confirmPassword",
+		"passphrase",
+		"passwort",
+		"pswd",
+		"pw",
+		"authentication",
+		"sid",
+		"connect.sid",
+		"sess",
+		"cred",
+		"creds",
+		"mail",
+		"e-mail",
+		"passwords",
+		"passphrases",
+		"tokens",
+		"accesstokens",
+		"accessTokens",
+		"secrets",
+		"keys",
+		"apikeys",
+		"APIKeys",
+		"codes",
+		"backup_codes",
+		"otps",
+		"pins",
+		"jwts",
+		"JWTs",
+		"sessions",
+		"signatures",
+		"credentials",
+		"emails",
+		"emailaddresses",
 	])("%s is sensitive", (name) => {
 		expect(isSensitiveParameterName(name)).toBe(true);
 	});
@@ -105,6 +143,23 @@ describe("isSensitiveParameterName", () => {
 		"design",
 		"signal",
 		"assigned",
+		"monkeys",
+		"turkeys",
+		"encodes",
+		"spins",
+		"hairpins",
+		"possessions",
+		"passes",
+		"sacred",
+		"assess",
+		"ssid",
+		"voicemail",
+		"inside",
+		"confirmed",
+		"address",
+		"status",
+		"news",
+		"s",
 		"utm_source",
 		"page",
 		"q",
@@ -116,6 +171,8 @@ describe("isSensitiveParameterName", () => {
 });
 
 const HOST = "https://app.example.test";
+/** The longest query that is looked into. */
+const LIMIT = 8192;
 
 describe("redactAddress", () => {
 	it.each([
@@ -126,6 +183,11 @@ describe("redactAddress", () => {
 		[
 			"/x?referralCode=R1&projectkey=k1&key=k2&token=t&api_key=k3",
 			"/x?referralCode=REDACTED&projectkey=REDACTED&key=REDACTED&token=REDACTED&api_key=REDACTED",
+		],
+		// Both fields of the hosted page for a new password.
+		[
+			"/reset-password?password=hunter2&confirm=hunter2",
+			"/reset-password?password=REDACTED&confirm=REDACTED",
 		],
 		// repeated, empty, without a value
 		["/x?token=a&page=1&token=b", "/x?token=REDACTED&page=1&token=REDACTED"],
@@ -239,15 +301,61 @@ describe("redactAddress", () => {
 		"https://user:pa/ss@app.example.test/",
 		"https://user:pa?ss@app.example.test/",
 		"https://user:pa#ss@app.example.test/",
+		"https://@/user:pass@app.example.test/",
 	])("hides an address whose login has no clear end: %s", (address) => {
 		expect(redactAddress(address)).toBe("REDACTED");
 		expect(redactOrigin(address)).toBe("REDACTED");
+	});
+
+	it.each([
+		["q=a%3Ftoken=", "q=a%3Ftoken=REDACTED"],
+		["token%3D=", "token%3DREDACTED"],
+		// Without the login, the name has a broken percent sign.
+		["%26//=%3Fhttps:u:p@h%%26a=1", "REDACTED"],
+	])("is done after one pass: %s", (query, expected) => {
+		expect(redactAddress(`/x?${query}`)).toBe(`/x?${expected}`);
+		expect(redactAddress(`/x?${expected}`)).toBe(`/x?${expected}`);
 	});
 
 	it("finds a name the URL parser would put together", () => {
 		expect(redactAddress(`${HOST}/x?to\nken=abc`)).toBe(
 			`${HOST}/x?token=REDACTED`,
 		);
+	});
+
+	it("looks into a query of 8 KB and hides a longer one", () => {
+		const long = "x".repeat(LIMIT - "q=&token=hunter22".length);
+		const atLimit = `q=${long}&token=hunter22`;
+		expect(atLimit).toHaveLength(LIMIT);
+		const redacted = `/x?q=${long}&token=REDACTED`;
+		expect(redactAddress(`/x?${atLimit}`)).toBe(redacted);
+		expect(redactAddress(redacted)).toBe(redacted);
+		expect(redactAddress(`https://u:p@a.test/x?q=x${atLimit.slice(2)}#f`)).toBe(
+			"https://a.test/x?REDACTED",
+		);
+		expect(redactAddress(`/x?${"q".repeat(LIMIT + 1)}`)).toBe("/x?REDACTED");
+		expect(redactAddress(`/x?${"q".repeat(LIMIT)}`)).toBe(
+			`/x?${"q".repeat(LIMIT)}`,
+		);
+	});
+
+	it.each([
+		"token=&",
+		"token=hunter2&",
+		"a=1&",
+		"q=/x?token=&",
+		"q=%2Fx%3Ftoken%3D1&",
+	])("changes nothing the second time around the limit: %s", (piece) => {
+		for (let length = LIMIT - 20; length <= LIMIT + 2; length++) {
+			for (const size of [length, Math.floor(length * 0.47)]) {
+				const query = piece.repeat(size / piece.length + 1).slice(0, size);
+				const once = redactAddress(`/x?${query}`);
+				expect(once.length).toBeLessThanOrEqual("/x?".length + LIMIT);
+				expect(redactAddress(once)).toBe(once);
+				const text = redactAddressesInText(`Invalid URL: /x?${query}`);
+				expect(redactAddressesInText(text)).toBe(text);
+			}
+		}
 	});
 
 	it("stays fast on very long queries", () => {
@@ -260,6 +368,7 @@ describe("redactAddress", () => {
 			`q=@${"%2F".repeat(size / 3)}`,
 			`${"aB".repeat(size / 2)}=1`,
 			`token=${"x".repeat(size)}`,
+			`${"s".repeat(LIMIT - 2)}=1`,
 			`q=${"https:".repeat(size / 6)}@`,
 			`q=${"a%3Fb%3D".repeat(size / 8)}token%3Dhunter2`,
 		];
@@ -337,6 +446,38 @@ describe("redactAddressesInText", () => {
 		expect(redactAddressesInText(text)).toBe(text);
 	});
 
+	it("finds a query that has a slash and no path before it", () => {
+		expect(redactAddressesInText("Invalid URL: login?token=ab/cd?x")).toBe(
+			"Invalid URL: login?token=REDACTED",
+		);
+	});
+
+	it("looks into 8 KB of queries and hides them all above that", () => {
+		const half = "x".repeat(LIMIT / 2 - "q=&token=hunter22".length);
+		const text = (more: string) =>
+			`at /a?q=${half}&token=hunter22 and /b?q=${half}${more}&token=hunter22`;
+		const atLimit = text("").replaceAll("hunter22", "REDACTED");
+		expect(redactAddressesInText(text(""))).toBe(atLimit);
+		expect(redactAddressesInText(atLimit)).toBe(atLimit);
+		const above = "at /a?REDACTED and /b?REDACTED";
+		expect(redactAddressesInText(text("x"))).toBe(above);
+		expect(redactAddressesInText(above)).toBe(above);
+	});
+
+	it("changes nothing the second time in a text with many addresses", () => {
+		for (const piece of [
+			"/x?token= ",
+			"/? ",
+			"https://u:p@a.test/ ",
+			"/x?a=1#b ",
+		]) {
+			for (const count of [10, 600, 1000, LIMIT, LIMIT + 1]) {
+				const once = redactAddressesInText(piece.repeat(count));
+				expect(redactAddressesInText(once)).toBe(once);
+			}
+		}
+	});
+
 	it("stays fast on a long text", () => {
 		const started = performance.now();
 		redactAddressesInText("a".repeat(200_000));
@@ -387,6 +528,8 @@ describe("redactOrigin", () => {
 			"https://app.example.test/a%20b",
 		],
 		["/verify-email?email=a%40b.test", "/verify-email"],
+		[`https://a.test/x?q=${"x".repeat(LIMIT)}`, "https://a.test/x"],
+		[`https://u:p@a.test/x?${"token=&".repeat(20_000)}`, "https://a.test/x"],
 	])("keeps no query of %s", (origin, expected) => {
 		expect(redactOrigin(origin)).toBe(expected);
 		expect(redactOrigin(expected)).toBe(expected);

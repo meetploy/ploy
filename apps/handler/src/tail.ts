@@ -161,14 +161,17 @@ function resolveLogRequestUrl(
 	return null;
 }
 
-/** Headers as they may leave the handler: `Referer` and others hold an address. */
+/**
+ * Headers as they may leave the handler. `Referer` and others hold an address;
+ * nothing reads its query.
+ */
 function redactAddressHeaders(
 	headers: Record<string, string>,
 ): Record<string, string> {
 	return Object.fromEntries(
 		Object.entries(headers).map(([name, value]) => [
 			name,
-			/^\s*(?:https?:|\/)/i.test(value) ? redactAddress(value) : value,
+			/^\s*(?:https?:|\/)/i.test(value) ? redactOrigin(value) : value,
 		]),
 	);
 }
