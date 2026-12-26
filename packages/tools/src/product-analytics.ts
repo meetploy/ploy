@@ -17,7 +17,7 @@ import {
 	analyticsWebLink,
 	analyticsRequestLink,
 } from "@meetploy/db";
-import { projectLogsOff, requestLogsOffSql } from "@meetploy/db/anonymous-rows";
+import { requestLogsOffSql } from "@meetploy/db/anonymous-rows";
 
 import {
 	analyticsCorrelationCacheKey,
@@ -237,7 +237,7 @@ export async function ingestProductAnalytics(
 		const project = await tx.query.project.findFirst({
 			where: { id: key.projectId, status: { ne: ProjectStatus.DELETED } },
 		});
-		if (!validKey || !config?.enabled || projectLogsOff(project)) {
+		if (!validKey || !config?.enabled || !project) {
 			throw collectionDisabled();
 		}
 		validateKeyOrigin(key.kind, origin, config.allowedOrigins);
@@ -553,7 +553,7 @@ export async function ingestVerifiedAuthAnalytics(
 			!config.authIdentityEnabled ||
 			config.pseudonymSecret !== expectedSecret ||
 			config.updatedAt.toISOString() !== expectedGeneration ||
-			projectLogsOff(project)
+			!project
 		) {
 			throw new HTTPException(403, {
 				message: "Verified analytics collection is disabled",
