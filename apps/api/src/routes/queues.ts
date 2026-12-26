@@ -375,7 +375,10 @@ queueRoutes.openapi(getQueueMessagesRoute, async (c) => {
 		where: whereClause,
 		limit,
 		offset,
-		orderBy: (queueMessage, { desc }) => [desc(queueMessage.createdAt)],
+		orderBy: (queueMessage, { desc }) => [
+			desc(queueMessage.createdAt),
+			desc(queueMessage.id),
+		],
 	});
 
 	// Get total count

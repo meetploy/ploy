@@ -16,9 +16,10 @@ import {
 	vi,
 } from "vitest";
 
-import { decideRequestLogs, logger } from "@meetploy/logger";
+import { decideRequestLogs, logger, requestLogMode } from "@meetploy/logger";
 import { REQUEST_LOGS_HEADER } from "@meetploy/shared";
 
+import { runBackgroundTask, runProjectWork } from "./background-task.js";
 import { createDiagnosticMiddleware } from "./diagnostics.js";
 import { createTracingMiddleware } from "./middleware.js";
 
@@ -120,5 +121,26 @@ describe("other requests", () => {
 		await visit("/lookup/full");
 		expect(spans()).toEqual([]);
 		expect(diagnostics).toHaveBeenCalledOnce();
+	});
+});
+
+describe("work a background task finds for a project", () => {
+	const poll = async (requestLogsOff: boolean) =>
+		await runBackgroundTask({ serviceName: "fixture", action: "poll" }, () =>
+			runProjectWork(requestLogsOff, async () => {
+				await Promise.resolve();
+				query();
+				return requestLogMode();
+			}),
+		);
+
+	it("leaves only the span of the task with request logs off", async () => {
+		expect(await poll(true)).toBe("off");
+		expect(spans()).toEqual(["poll"]);
+	});
+
+	it("is traced as before with request logs full", async () => {
+		expect(await poll(false)).toBe("full");
+		expect(spans()).toEqual(["redis get", "poll"]);
 	});
 });

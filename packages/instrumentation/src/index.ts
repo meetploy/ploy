@@ -169,6 +169,7 @@ export { createHonoRequestLogger } from "./logger.js";
 
 export {
 	runBackgroundTask,
+	runProjectWork,
 	type BackgroundTaskOptions,
 } from "./background-task.js";
 

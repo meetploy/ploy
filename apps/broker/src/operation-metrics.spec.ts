@@ -53,6 +53,12 @@ vi.mock("@meetploy/db", async () => {
 				id: text(),
 				status: text(),
 				attempt: integer(),
+				sourceProjectId: text(),
+				createdAt: timestamp(),
+				updatedAt: timestamp(),
+				visibleAt: timestamp(),
+				acknowledgedAt: timestamp(),
+				deadLetteredAt: timestamp(),
 			}),
 			workflowExecution: pgTable("workflow_execution", {
 				id: text(),
@@ -66,6 +72,7 @@ vi.mock("@meetploy/db", async () => {
 			workflowStepExecution: {},
 			workflow: {},
 		},
+		RequestLogs: { FULL: "full", OFF: "off" },
 		MessageStatus: {
 			PROCESSING: "processing",
 			PENDING: "pending",

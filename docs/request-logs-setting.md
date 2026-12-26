@@ -101,10 +101,27 @@ A new service must use `createDiagnosticMiddleware` before anything that logs, `
 
 If the resolver itself fails, no diagnostic event is sent for the affected requests, whatever the setting of their project is. Its `Unhandled error` line and the platform metrics remain.
 
+### Queue messages
+
+A row in `queue_message` or `queue_message_delivery` has a random id and the full hour in every column. Two times are exact while the work needs them:
+
+- `visible_at`, when a message is due, until it is delivered.
+- `visible_at` and `updated_at` during a delivery, to notice a broker that stopped.
+
+The update that ends a message (delivered, or given up) rounds them in the same statement, so there is no step in between where a broker could stop and leave them behind. If it stops during a delivery, another one takes the message after its visibility timeout, but at least 15 minutes, as before. A message then waits for its next attempt or is given up. An app can postpone an attempt by at most 12 hours, and a message is given up after `max_attempts`.
+
+- A message whose project was deleted is given up when it is due, and one whose queue is gone right away. Both are rounded.
+- Work of an organization that has reached its usage limit waits, and keeps its due time as long.
+- The setting is read when a message ends, so messages sent before it was turned off are rounded too. Only their id still contains the time; it is replaced when the stored data is deleted.
+- **What it costs:** `timestamp` of a message that an app receives is the full hour. In lists, messages of the same hour have no order.
+- The broker logs no line and no span for a delivery that worked. A line about a failure names neither the message, the queue nor the error.
+
+`runProjectWork()` does the last point for work a background task finds, and `storedTimeSql()` the rounding.
+
 ## Not covered yet
 
 - Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
-- Queue messages, workflow, cron and timer runs, and incoming email.
+- Workflow, cron and timer runs, and incoming email.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
 - Database backups keep deleted data for as long as the backups are kept.

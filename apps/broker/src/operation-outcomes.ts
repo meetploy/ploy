@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import {
 	db,
@@ -8,6 +8,8 @@ import {
 } from "@meetploy/db";
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { recordProjectFailure } from "@meetploy/tools";
+
+import { storedTimeSql } from "./anonymous-rows.js";
 
 /** The columns a failed execution is logged with. */
 export function workflowFailureColumns() {
@@ -89,6 +91,41 @@ export async function recordWorkflowOutcome(
 	}
 }
 
+/**
+ * The times of a message that is no longer being delivered. With request logs
+ * off they are full hours, except when the next attempt is due.
+ */
+function settledQueueTimes(
+	values: Partial<typeof tables.queueMessage.$inferInsert>,
+) {
+	const { queueMessage } = tables;
+	const stored = (
+		name:
+			| "createdAt"
+			| "updatedAt"
+			| "visibleAt"
+			| "acknowledgedAt"
+			| "deadLetteredAt",
+		time = values[name],
+	) =>
+		storedTimeSql(
+			queueMessage.sourceProjectId,
+			time
+				? sql`${sql.param(time, queueMessage[name])}::timestamp`
+				: queueMessage[name],
+		);
+	return {
+		createdAt: stored("createdAt"),
+		updatedAt: stored("updatedAt", new Date()),
+		visibleAt:
+			values.status === MessageStatus.PENDING
+				? values.visibleAt
+				: stored("visibleAt"),
+		acknowledgedAt: stored("acknowledgedAt"),
+		deadLetteredAt: stored("deadLetteredAt"),
+	};
+}
+
 /** Retry errors count as attempts, never as final queue failures. */
 export async function recordQueueOutcome(
 	id: string,
@@ -98,7 +135,7 @@ export async function recordQueueOutcome(
 ): Promise<void> {
 	const changed = await db
 		.update(tables.queueMessage)
-		.set(values)
+		.set({ ...values, ...settledQueueTimes(values) })
 		.where(
 			and(
 				eq(tables.queueMessage.id, id),
