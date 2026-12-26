@@ -31,6 +31,7 @@ vi.mock("@meetploy/logger", () => ({
 vi.mock("@meetploy/tools", () => ({
 	handlerInternalFetch: mocks.fetch,
 	recordProjectFailure: mocks.failure,
+	settledCronTimes: () => ({ completedAt: new Date() }),
 	startPollingLoop: vi.fn(),
 }));
 vi.mock("@meetploy/db", async () => {
