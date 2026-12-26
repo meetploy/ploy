@@ -141,7 +141,7 @@ export async function startServices(deploymentHost: string) {
 
 export type Services = Awaited<ReturnType<typeof startServices>>;
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
 	const server = createTcpServer().listen(0, "127.0.0.1");
 	await once(server, "listening");
 	const { port } = server.address() as AddressInfo;
