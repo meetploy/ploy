@@ -24,6 +24,17 @@ const database = await vi.hoisted(async () => {
 	return await createThrowawayDatabase();
 });
 
+const job = vi.hoisted(() => {
+	let started = () => {};
+	return {
+		running: new Promise<void>((resolve) => (started = resolve)),
+		run: async () => {
+			started();
+			await new Promise(() => undefined);
+		},
+	};
+});
+
 // The only job never ends, so the worker waits for it as long as it ever does.
 vi.mock("./jobs/registry.js", () => ({
 	JOBS: [
@@ -34,7 +45,7 @@ vi.mock("./jobs/registry.js", () => ({
 		},
 	],
 	EDGE_TLS_JOBS: [],
-	executeJob: async () => await new Promise(() => undefined),
+	executeJob: job.run,
 }));
 
 /** The worker closes its own connection when it stops. */
@@ -66,6 +77,8 @@ const count = async () => {
 
 test("drains while a job hangs, not after it, and stops within its grace period", async () => {
 	void startWorker();
+	// Told to stop before that, the worker has no job to wait for.
+	await job.running;
 	await count();
 	const start = performance.now();
 	const stopped = stopWorker().then(() => performance.now() - start);
