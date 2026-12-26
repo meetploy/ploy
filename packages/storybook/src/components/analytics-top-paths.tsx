@@ -26,6 +26,7 @@ export interface AnalyticsTopPathsProps {
 	keyLabel?: string;
 	/** Header of the count column. */
 	countLabel?: string;
+	emptyMessage?: string;
 	className?: string;
 }
 
@@ -36,6 +37,7 @@ export function AnalyticsTopPaths({
 	formatCount = (c) => c.toLocaleString(),
 	keyLabel = "Path",
 	countLabel = "Requests",
+	emptyMessage = "No data available",
 	className,
 }: AnalyticsTopPathsProps) {
 	const totalRequests = paths.reduce((sum, p) => sum + p.count, 0);
@@ -60,7 +62,7 @@ export function AnalyticsTopPaths({
 					<CardTitle className="text-sm font-medium">{title}</CardTitle>
 				</CardHeader>
 				<CardContent>
-					<p className="text-muted-foreground text-sm">No data available</p>
+					<p className="text-muted-foreground text-sm">{emptyMessage}</p>
 				</CardContent>
 			</Card>
 		);

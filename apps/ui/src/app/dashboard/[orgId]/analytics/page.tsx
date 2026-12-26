@@ -9,7 +9,7 @@ import {
 	type TopPathsResponse,
 } from "./analytics-client";
 
-import type { ProjectsBreakdownResponse } from "./project-breakdown";
+import type { ProjectsBreakdownResponse } from "@/lib/project-breakdown";
 
 interface Props {
 	params: Promise<{ orgId: string }>;

@@ -10,7 +10,6 @@ import {
 	YAxis,
 } from "recharts";
 
-import { REQUEST_FAILURE_CAUSES } from "@meetploy/shared";
 import {
 	Card,
 	CardContent,
@@ -19,7 +18,11 @@ import {
 	Skeleton,
 } from "@meetploy/storybook";
 
-import { FAILURE_CAUSES } from "./failure-causes";
+import {
+	FAILURE_CAUSES,
+	shownFailureCauses,
+	type FailureCauseCounts,
+} from "./failure-causes";
 
 import type { paths } from "@/lib/api/v1";
 
@@ -35,9 +38,12 @@ function formatHour(value: string, multiDay: boolean): string {
 
 export function FailuresChart({
 	data,
+	causes,
 	isLoading,
 }: {
 	data: FailurePoint[];
+	/** The counts of the whole period: which causes get a color. */
+	causes: FailureCauseCounts | undefined;
 	isLoading: boolean;
 }) {
 	const multiDay = data.length > 48;
@@ -96,7 +102,7 @@ export function FailuresChart({
 								}}
 								labelStyle={{ color: "var(--color-card-foreground)" }}
 							/>
-							{REQUEST_FAILURE_CAUSES.map((cause) => (
+							{shownFailureCauses(causes).map((cause) => (
 								<Bar
 									key={cause}
 									dataKey={cause}

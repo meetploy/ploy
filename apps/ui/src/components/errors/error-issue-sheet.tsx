@@ -203,30 +203,33 @@ function IssueDetail({
 
 				{issue.frames.length > 0 && <StackTrace frames={issue.frames} />}
 
-				<div className="space-y-2">
-					<h3 className="text-sm font-medium">
-						Paths
-						{issue.pathCount > issue.paths.length && (
-							<span className="text-muted-foreground font-normal">
-								{" "}
-								· top {issue.paths.length} of {issue.pathCount.toLocaleString()}
-							</span>
-						)}
-					</h3>
-					<ul className="divide-y rounded-md border text-xs">
-						{issue.paths.map((path) => (
-							<li
-								key={path.path}
-								className="flex items-center justify-between gap-4 px-3 py-2"
-							>
-								<span className="truncate font-mono">{path.path}</span>
-								<span className="text-muted-foreground tabular-nums">
-									{path.count.toLocaleString()}
+				{issue.paths.length > 0 && (
+					<div className="space-y-2">
+						<h3 className="text-sm font-medium">
+							Paths
+							{issue.pathCount > issue.paths.length && (
+								<span className="text-muted-foreground font-normal">
+									{" "}
+									· top {issue.paths.length} of{" "}
+									{issue.pathCount.toLocaleString()}
 								</span>
-							</li>
-						))}
-					</ul>
-				</div>
+							)}
+						</h3>
+						<ul className="divide-y rounded-md border text-xs">
+							{issue.paths.map((path) => (
+								<li
+									key={path.path}
+									className="flex items-center justify-between gap-4 px-3 py-2"
+								>
+									<span className="truncate font-mono">{path.path}</span>
+									<span className="text-muted-foreground tabular-nums">
+										{path.count.toLocaleString()}
+									</span>
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
 
 				<div className="space-y-2">
 					<h3 className="text-sm font-medium">Latest events</h3>

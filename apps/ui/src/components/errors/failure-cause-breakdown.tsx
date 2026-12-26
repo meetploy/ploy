@@ -1,6 +1,5 @@
 "use client";
 
-import { REQUEST_FAILURE_CAUSES } from "@meetploy/shared";
 import {
 	Card,
 	CardContent,
@@ -9,9 +8,12 @@ import {
 	Skeleton,
 } from "@meetploy/storybook";
 
-import { FAILURE_CAUSES } from "./failure-causes";
+import {
+	FAILURE_CAUSES,
+	shownFailureCauses,
+	type FailureCauseCounts,
+} from "./failure-causes";
 
-import type { RequestFailureCause } from "@meetploy/shared";
 import type { ReactNode } from "react";
 
 export function FailureCauseBreakdown({
@@ -19,16 +21,13 @@ export function FailureCauseBreakdown({
 	isLoading,
 	cpuLimitNote,
 }: {
-	causes: Record<RequestFailureCause, number | null> | undefined;
+	causes: FailureCauseCounts | undefined;
 	isLoading: boolean;
 	cpuLimitNote: ReactNode;
 }) {
-	const total = causes
-		? REQUEST_FAILURE_CAUSES.reduce(
-				(sum, cause) => sum + (causes[cause] ?? 0),
-				0,
-			)
-		: 0;
+	const shown = shownFailureCauses(causes);
+	const off = causes?.cpuLimit === null;
+	const total = shown.reduce((sum, cause) => sum + (causes?.[cause] ?? 0), 0);
 
 	return (
 		<Card className="py-4">
@@ -40,7 +39,7 @@ export function FailureCauseBreakdown({
 					<Skeleton className="h-[240px] w-full" />
 				) : (
 					<ul className="space-y-3">
-						{REQUEST_FAILURE_CAUSES.map((cause) => {
+						{shown.map((cause) => {
 							const count = causes?.[cause] ?? 0;
 							const share = total > 0 ? count / total : 0;
 							const info = FAILURE_CAUSES[cause];
@@ -55,9 +54,7 @@ export function FailureCauseBreakdown({
 											{info.label}
 										</span>
 										<span className="tabular-nums">
-											{causes?.[cause] === null
-												? "Off"
-												: count.toLocaleString()}
+											{count.toLocaleString()}
 											<span className="text-muted-foreground ml-2 inline-block w-12 text-right">
 												{(share * 100).toFixed(1)}%
 											</span>
@@ -74,7 +71,9 @@ export function FailureCauseBreakdown({
 									</div>
 									<p className="text-muted-foreground text-xs">
 										{info.description}
-										{cause === "cpuLimit" && <> · {cpuLimitNote}</>}
+										{(cause === "cpuLimit" || (off && cause === "limit")) && (
+											<> · {cpuLimitNote}</>
+										)}
 									</p>
 								</li>
 							);
