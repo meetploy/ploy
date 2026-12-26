@@ -211,6 +211,40 @@ Destroys the sandbox and permanently deletes its contents.
 await sandbox.destroy();
 ```
 
+## Check Whether a Sandbox Can Start
+
+`env.SANDBOX.canStart()` answers whether a sandbox could be started right now,
+for example for a health check of your app. It belongs to the binding, not to one
+sandbox: it needs no id and starts nothing.
+
+```typescript
+const check = await env.SANDBOX.canStart?.();
+
+if (check && !check.canStart) {
+	console.warn(`Sandboxes cannot start: ${check.reason}`);
+}
+```
+
+The answer is `{ canStart: true }`, or `{ canStart: false, reason }` with one of
+two reasons:
+
+- `unreachable`: the sandbox provider does not answer, or answers that it cannot
+  start sandboxes.
+- `start_limit`: the provider's hourly or daily limit on sandbox starts is used
+  up. A full limit per minute is not a no, because it clears by itself.
+
+With self-hosted Docker and in local development, the answer says whether Docker
+is reachable.
+
+An answer can be up to 60 seconds old. It is a snapshot, not a promise: a start
+can still fail after a yes, and Ploy never refuses a start because of a no. So
+don't ask before every start, just start the sandbox and handle the error.
+
+If there is no answer, the call rejects within 2 seconds. That is not a no. The
+error has the `code` `timeout` if the sandbox service did not answer in time, and
+`unsupported` if the service is older than this method. On an older Ploy the
+method itself can be missing, which is why the example uses `?.()`.
+
 ## Background Processes
 
 `exec()` and `execStream()` block until the command finishes, so they tie up your
