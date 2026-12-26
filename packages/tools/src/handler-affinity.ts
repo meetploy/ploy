@@ -195,6 +195,7 @@ export async function handlerInternalFetch(
 
 	for (let index = 0; index < urls.length; index++) {
 		const url = `${urls[index]}${path}`;
+		const startedAt = Date.now();
 		try {
 			return await fetch(url, init);
 		} catch (error) {
@@ -205,6 +206,8 @@ export async function handlerInternalFetch(
 			logger.warn("Handler pod unreachable, trying next candidate", {
 				host,
 				url,
+				code: (error as { cause?: { code?: string } }).cause?.code,
+				elapsedMs: Date.now() - startedAt,
 				next: urls[index + 1],
 				error: error instanceof Error ? error.message : String(error),
 			});
