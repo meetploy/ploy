@@ -1027,10 +1027,18 @@ describe("email project filter", () => {
 		async (direction) => {
 			const table =
 				direction === "inbound" ? tables.emailInbound : tables.emailMessage;
-			await db
+			const stored = await db
 				.update(table)
 				.set({ createdAt: new Date("2026-01-01T10:00:00Z") })
-				.where(eq(table.projectId, selectedProjectId));
+				.where(eq(table.projectId, selectedProjectId))
+				.returning({ id: table.id });
+			// Written again, so that the order in the table is not that of the ids.
+			for (const { id } of stored.filter((_, index) => index % 3 === 0)) {
+				await db
+					.update(table)
+					.set({ projectId: selectedProjectId })
+					.where(eq(table.id, id));
+			}
 			const response = await call(
 				memberId,
 				"GET",

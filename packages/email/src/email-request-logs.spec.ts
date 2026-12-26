@@ -407,6 +407,16 @@ describe("an email a project with request logs off receives", () => {
 		}
 	});
 
+	test("is rounded by a late failure if it came in before", async () => {
+		await setLogs(off, RequestLogs.FULL);
+		await forward(await receive(off));
+		await setLogs(off, RequestLogs.OFF);
+		await event(providerIds[0], "owner@example.org");
+		const [failed] = await inbounds();
+		expect(failed.status).toBe(EmailInboundStatus.FAILED);
+		expect(exactColumns(failed)).toEqual(["id"]);
+	});
+
 	test("can be answered through a relay without telling when", async () => {
 		await forward(await receive(off), true);
 		const [relay] = await db.query.emailReplyRelay.findMany();
@@ -532,6 +542,20 @@ describe("email of a project with request logs full", () => {
 		expect(
 			(await db.query.emailReplyRelay.findMany()).map(exactColumns),
 		).toEqual([["createdAt", "id", "updatedAt"]]);
+	});
+
+	test("keeps the times of a notice that failed", async () => {
+		await forward(await receive(full));
+		await event(providerIds[0], "owner@example.org");
+		const before = await notices();
+		vi.mocked(provider.sendBounce!).mockRejectedValue(new Error("reset"));
+		vi.mocked(provider.send).mockRejectedValue(new Error("reset"));
+		await processEmailDeliveryNotifications();
+		for (const notice of await notices()) {
+			const { createdAt } = before.find(({ id }) => id === notice.id)!;
+			expect(notice).toMatchObject({ status: "failed", createdAt });
+			expect(notice.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
+		}
 	});
 
 	test("still tells a late bounce from a new one exactly", async () => {
