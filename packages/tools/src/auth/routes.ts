@@ -592,8 +592,13 @@ function hookEvent<T extends object>(
 	rt: AuthRuntime,
 	fields: T,
 ): AuthHookEventBase & T {
-	const event = { id: randomUUID(), occurredAt: now(), ip: rt.clientIp };
-	return { ...(rt.anonymous ? anonymousHookEvent(event) : event), ...fields };
+	const event = {
+		id: randomUUID(),
+		occurredAt: now(),
+		ip: rt.clientIp,
+		...fields,
+	};
+	return rt.anonymous ? anonymousHookEvent(event) : event;
 }
 
 /** Send an after hook in the background; it never fails the request. */
@@ -2940,10 +2945,13 @@ export function createAuthRoutes(
 			}
 			// Every guess counts before the comparison, so concurrent guesses
 			// cannot get past the limit.
-			const attempt = await rt.rateLimiter.hit(
+			const attempt = await (rt.codeRateLimiter ?? rt.rateLimiter).hit(
 				`ploy-auth:${rt.scope}:emailCodeAttempt:${row.id}`,
 				EMAIL_CODE_MAX_ATTEMPTS,
-				EMAIL_CODE_TTL_SECONDS,
+				Math.max(
+					1,
+					Math.ceil((Date.parse(row.expires_at) - Date.now()) / 1000),
+				),
 			);
 			if (!attempt.allowed) {
 				await rt.store.execute(`DELETE FROM ${rt.tables.tokens} WHERE id = ?`, [

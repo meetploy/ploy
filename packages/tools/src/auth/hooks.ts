@@ -12,17 +12,34 @@ export const AUTH_METADATA_MAX_BYTES = 1024;
 /** Longest rejection message shown to the user. */
 const MAX_REJECTION_MESSAGE = 300;
 
+function hourOf(time: string): string {
+	return fullHour(Date.parse(time)).toISOString();
+}
+
 /**
  * An event as a project with request logs off gets it: no address, and the
- * hour in which it happened.
+ * hour in which it happened. The times of the user are cut too, because a
+ * sign-up or a change just set them.
  */
 export function anonymousHookEvent<T extends object>(event: T): T {
-	const cut: T & { ip?: unknown; occurredAt?: unknown } = { ...event };
+	const cut: T & { ip?: unknown; occurredAt?: unknown; user?: unknown } = {
+		...event,
+	};
 	if ("ip" in cut) {
 		cut.ip = null;
 	}
 	if (typeof cut.occurredAt === "string") {
-		cut.occurredAt = fullHour(Date.parse(cut.occurredAt)).toISOString();
+		cut.occurredAt = hourOf(cut.occurredAt);
+	}
+	if (cut.user && typeof cut.user === "object") {
+		const user: { createdAt?: unknown; updatedAt?: unknown } = { ...cut.user };
+		if (typeof user.createdAt === "string") {
+			user.createdAt = hourOf(user.createdAt);
+		}
+		if (typeof user.updatedAt === "string") {
+			user.updatedAt = hourOf(user.updatedAt);
+		}
+		cut.user = user;
 	}
 	return cut;
 }

@@ -4,9 +4,19 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import { app } from "@/index.js";
+import { dbService } from "@/services/db.js";
 
 import { redisClient } from "@meetploy/cache";
-import { db, eq, RepositoryProvider, RequestLogs, tables } from "@meetploy/db";
+import {
+	db,
+	EmailAccessStatus,
+	EmailDomainKind,
+	EmailDomainStatus,
+	eq,
+	RepositoryProvider,
+	RequestLogs,
+	tables,
+} from "@meetploy/db";
 import { exactColumns } from "@meetploy/db/testing/exact-columns";
 import { logger } from "@meetploy/logger";
 import { AUTH_HOOK_HEADER, REQUEST_LOGS_HEADER } from "@meetploy/shared";
@@ -73,6 +83,12 @@ const hookEvents = () =>
 		({ body }) =>
 			(JSON.parse(body) as { event: { ip: unknown; occurredAt: string } })
 				.event,
+	);
+
+/** Times in what is stored or sent that are not a full hour. */
+const exactTimes = (value: unknown) =>
+	(JSON.stringify(value).match(/\dT\d\d:\d\d:[\d.]+Z/g) ?? []).filter(
+		(time) => !time.endsWith(":00:00.000Z"),
 	);
 
 async function redisKeys(): Promise<string[]> {
@@ -254,6 +270,7 @@ test("the address of a caller is neither stored nor sent with request logs off",
 	for (const event of hookEvents()) {
 		expect(event.ip).toBeNull();
 		expect(event.occurredAt).toMatch(/T\d\d:00:00\.000Z$/);
+		expect(exactTimes(event)).toEqual([]);
 	}
 
 	const keys = await redisKeys();
@@ -325,6 +342,7 @@ test("an event that waits has one exact time, and none once it failed", async ()
 	);
 	for (const waiting of events) {
 		expect(exactColumns(waiting)).toEqual(["nextAttemptAt"]);
+		expect(exactTimes(waiting.event)).toEqual([]);
 		expect(JSON.stringify(waiting.event)).not.toContain(ip);
 	}
 
@@ -340,6 +358,7 @@ test("an event that waits has one exact time, and none once it failed", async ()
 test("an event stored before request logs were turned off is cut with its next attempt", async () => {
 	for (const named of await failedOnce(FULL)) {
 		expect(exactColumns(named)).toEqual(["createdAt", "nextAttemptAt"]);
+		expect(exactTimes(named.event).length).toBeGreaterThan(1);
 		expect(JSON.stringify(named.event)).toContain(ip);
 	}
 
@@ -357,6 +376,7 @@ test("an event stored before request logs were turned off is cut with its next a
 	expect(hookEvents()).toMatchObject([{ ip: null }, { ip: null }]);
 	for (const cut of await deliveries(FULL)) {
 		expect(exactColumns(cut)).toEqual(["nextAttemptAt"]);
+		expect(exactTimes(cut.event)).toEqual([]);
 		expect(JSON.stringify(cut.event)).not.toContain(ip);
 	}
 });
@@ -365,4 +385,46 @@ test("the handler that cannot read the setting is believed", async () => {
 	await signUp(FULL, { [REQUEST_LOGS_HEADER]: "off" });
 	expect(JSON.stringify(sent)).not.toContain(ip);
 	expect(await redisClient.keys(`*${ip}*`)).toEqual([]);
+});
+
+test("a code can be guessed as often as before, counted without its owner", async () => {
+	const inOrganization = { organizationId };
+	await db.insert(tables.emailAccess).values({
+		...inOrganization,
+		status: EmailAccessStatus.APPROVED,
+		useCase: "Auth emails",
+	});
+	await db.insert(tables.emailDomain).values({
+		...inOrganization,
+		domain: `${suffix}.ploy.email`,
+		kind: EmailDomainKind.PLATFORM,
+		status: EmailDomainStatus.VERIFIED,
+	});
+	await db
+		.update(tables.projectAuthBinding)
+		.set({ emailCodeEnabled: true })
+		.where(eq(tables.projectAuthBinding.projectId, OFF));
+	const id = randomUUID();
+	const expiresAt = Date.now() + 120_000;
+	await dbService.execute(
+		`${OFF}-db`,
+		"INSERT INTO ploy_tokens (id, purpose, email, token_hash, expires_at, created_at) VALUES (?, 'email_code', 'code@example.com', 'x', ?, ?)",
+		[id, new Date(expiresAt).toISOString(), new Date().toISOString()],
+	);
+	const guess = async () => {
+		const response = await auth(OFF, "email-code/verify", {
+			email: "code@example.com",
+			code: "123456",
+		});
+		return ((await response.json()) as { code: string }).code;
+	};
+	for (let attempt = 0; attempt < 5; attempt++) {
+		expect(await guess()).toBe("invalid_code");
+	}
+	const key = `ploy-auth:${OFF}:emailCodeAttempt:${id}`;
+	expect(await redisClient.get(key)).toBe("5");
+	// It says no more than the code itself, and ends with it.
+	const end = Date.now() + (await redisClient.pttl(key));
+	expect(Math.abs(end - expiresAt)).toBeLessThan(3000);
+	expect(await guess()).toBe("too_many_attempts");
 });

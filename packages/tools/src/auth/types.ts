@@ -197,6 +197,11 @@ export interface AuthRuntime {
 	anonymous?: boolean;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
+	/**
+	 * Counts the guesses of an emailed code, if not `rateLimiter`. Its keys name
+	 * the random id of the code and nobody, and end with the code.
+	 */
+	codeRateLimiter?: RateLimiter;
 	/** Displayed on hosted pages, in passkey prompts and in auth emails. */
 	rpName: string;
 	/** Sends auth emails. Null or missing when email is not configured. */

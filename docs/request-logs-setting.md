@@ -237,10 +237,11 @@ Usage of the AI in Ploy's own dashboard, such as the agent and the SQL assistant
 
 The address of a caller reaches the internal API in a header. With request logs off (`anonymous` in `AuthRuntime`) it stays in the memory of that process:
 
-- **Limits** per address, per email and per session are counted by `createMemoryRateLimiter()` instead of Redis. It holds 100,000 counters and then forgets the oldest. **What it costs:** each replica counts for itself, so a limit is weaker by the number of replicas, and a deploy starts over.
+- **Limits** per address, per email, per provider account and per session are counted by `createMemoryRateLimiter()` instead of Redis. It holds 100,000 counters for all these projects together and then forgets the oldest. **What it costs:** each replica counts for itself, so a limit is weaker by the number of replicas, and a deploy starts over. This includes the password attempts against one account and the emails sent to one address.
+- **Guesses of an emailed code** are still counted in Redis, so five stay five. The key has the random id of the code and goes away when the code expires.
 - **Abusive addresses** are not blocked, because AbuseIPDB would get the address and Redis would keep it for a day. The API refuses to turn `blockAbusiveIps` on. It is on by default, so a project usually has it on already; it is then ignored.
 - **Cloudflare Turnstile** gets the token without the address. The browser itself still loads the widget from Cloudflare, which is outside Ploy.
-- **Auth hooks** get `ip: null` and the full hour in `occurredAt`.
+- **Auth hooks** get `ip: null` and the full hour in `occurredAt`, `user.createdAt` and `user.updatedAt`.
 - **Analytics identity** (`/_ploy/auth/analytics/*`) is disabled.
 
 `auth_hook_delivery` keeps the event of an after hook until it is delivered. Its row has the full hour in every column but `next_attempt_at`, which is exact while the event waits:
@@ -251,9 +252,9 @@ The address of a caller reaches the internal API in a header. With request logs 
 | It fails for good            | With the 10th attempt, about two days later. The row is deleted after another week |
 | The process stops in between | The worker's next run takes it, at the earliest a minute after the attempt began   |
 | Hooks are turned off         | The row is deleted when it is due                                                  |
-| The project is deleted       | The row goes with it                                                               |
+| The project is deleted       | It fails for good as above, or its row is deleted with the project before that     |
 
-An event that was stored before the setting was turned off loses its address with its next attempt.
+An event that was stored before the setting was turned off loses its address and exact times with its next attempt.
 
 Two entries stay in Redis because they name no caller: which deployment uses Turnstile, and whether the mail servers of an email domain are disposable. Their expiry would tell when they were written, so they end at a full hour (`cacheSeconds()`).
 
