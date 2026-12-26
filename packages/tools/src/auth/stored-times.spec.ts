@@ -569,7 +569,9 @@ describe("sessions", () => {
 		expect(maxAge).toBeLessThanOrEqual(3600);
 		expect(exactTimes(env)).toEqual([]);
 		passTime(3598_000);
-		expect((await env.me(value)).status).toBe(200);
+		const response = await env.me(value);
+		expect(response.status).toBe(200);
+		expect(cookie(response).maxAge).toBeLessThanOrEqual(2);
 		passTime(2000);
 		expect((await env.me(value)).status).toBe(401);
 	});
