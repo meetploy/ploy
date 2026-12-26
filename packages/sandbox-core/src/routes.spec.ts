@@ -569,6 +569,7 @@ const WAKING_ROUTES: [string, string, Record<string, unknown>][] = [
  */
 const NON_WAKING_ROUTES = [
 	"capabilities",
+	"can-start",
 	"active",
 	"info",
 	"inspect",

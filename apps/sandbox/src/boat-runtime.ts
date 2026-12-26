@@ -30,6 +30,7 @@ import {
 	type CommandResponse,
 	type CreateSandboxRequestTypeEnum,
 	type InitOverrideFunction,
+	type LimitsResponse,
 	type ResumeRequestTypeEnum,
 	type Sandbox,
 } from "@boatdev/sdk";
@@ -62,6 +63,7 @@ import type {
 	RuntimeExecResult,
 	RuntimeExecStream,
 	RuntimeLaunchSpec,
+	RuntimeStartCheck,
 	SandboxRuntime,
 	SandboxRuntimeState,
 	RuntimeDeletionReceipt,
@@ -348,6 +350,20 @@ export async function describeBoatError(error: unknown): Promise<string> {
 	return `HTTP ${String(error.response.status)}${code ? ` ${code}` : ""}`;
 }
 
+/** Innermost error code or name; messages can quote what Boat sent. */
+function errorCode(error: unknown): string {
+	let code = "unknown error";
+	let current: unknown = error;
+	for (let depth = 0; current instanceof Error && depth < 5; depth++) {
+		code =
+			"code" in current && typeof current.code === "string"
+				? current.code
+				: current.name;
+		current = current.cause;
+	}
+	return code;
+}
+
 /**
  * Boat's explicit transient failure of a direct sandbox transfer
  * (HTTP 502 `sandbox_direct_failed` with `retryable: true`).
@@ -517,6 +533,59 @@ export class BoatRuntime implements SandboxRuntime {
 			});
 			return false;
 		}
+	}
+
+	/**
+	 * Boat's answer to `GET /limits` as a yes or no. No: no usable answer, an
+	 * error (a wrong or blocked key too), no starts left in the hour or the day,
+	 * or an account that Boat itself says cannot start. A full minute clears by
+	 * itself and is a yes. Fields that are missing or odd are no reason for a no.
+	 */
+	async checkStart(signal: AbortSignal): Promise<RuntimeStartCheck> {
+		const unreachable = (detail: string): RuntimeStartCheck => ({
+			canStart: false,
+			reason: "unreachable",
+			detail,
+		});
+		// Boat may leave out fields that its client declares as always present.
+		let limits: Partial<LimitsResponse> | null;
+		try {
+			limits = await this.api.limits({ org: this.org }, { signal });
+		} catch (error) {
+			return unreachable(
+				error instanceof ResponseError
+					? await describeBoatError(error)
+					: `no usable answer (${errorCode(error)})`,
+			);
+		}
+		if (!limits) {
+			return unreachable("empty answer");
+		}
+		const isUsedUp = (window: "minute" | "hour" | "day") => {
+			const remaining: unknown = limits.starts?.[window]?.remaining;
+			return typeof remaining === "number" && remaining <= 0;
+		};
+		for (const window of ["day", "hour"] as const) {
+			if (isUsedUp(window)) {
+				return {
+					canStart: false,
+					reason: "start_limit",
+					detail: `${window} start limit used up`,
+				};
+			}
+		}
+		if (limits.ok === false) {
+			return unreachable("provider reports an error");
+		}
+		if (limits.canStart === false && !isUsedUp("minute")) {
+			const reason: unknown = limits.startBlockedReason;
+			return unreachable(
+				typeof reason === "string" && /^\w{1,64}$/.test(reason)
+					? `provider blocks starts (${reason})`
+					: "provider blocks starts",
+			);
+		}
+		return { canStart: true };
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {

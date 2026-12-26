@@ -235,7 +235,12 @@ async function refreshGitHubToken(
 	return { token: data.access_token, status: "connected" };
 }
 
-export async function getGitHubToken(userId: string): Promise<string | null> {
+export async function getGitHubToken(
+	userId: string | null,
+): Promise<string | null> {
+	if (!userId) {
+		return null;
+	}
 	const { token } = await resolveGitHubToken(userId);
 	return token;
 }
@@ -247,8 +252,11 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
  * verified against GitHub before we call the connection healthy.
  */
 export async function getGitHubConnectionStatus(
-	userId: string,
+	userId: string | null,
 ): Promise<GitHubConnectionStatus> {
+	if (!userId) {
+		return "not_connected";
+	}
 	const { token, status } = await resolveGitHubToken(userId);
 
 	if (!token) {
