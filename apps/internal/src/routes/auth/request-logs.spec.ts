@@ -20,7 +20,7 @@ import {
 import { exactColumns } from "@meetploy/db/testing/exact-columns";
 import { logger } from "@meetploy/logger";
 import { AUTH_HOOK_HEADER, REQUEST_LOGS_HEADER } from "@meetploy/shared";
-import { processAuthHookDeliveries } from "@meetploy/tools";
+import { processAuthHookDeliveries, sendAuthAfterHook } from "@meetploy/tools";
 
 // Ploy Auth as it runs, against Postgres and Redis. Only the database of the
 // app and everything outside Ploy are replaced.
@@ -76,6 +76,8 @@ const addresses: string[] = [];
 let sent: { url: string; body: string }[] = [];
 /** Hooks of what already happened fail; those that decide still answer. */
 let afterHooksFail = false;
+/** Hooks of what already happened do not answer before this resolves. */
+let afterHooksWait: Promise<void> | undefined;
 
 const sentTo = (part: string) => sent.filter(({ url }) => url.includes(part));
 const hookEvents = () =>
@@ -114,8 +116,11 @@ beforeAll(async () => {
 		});
 		if (url.includes("auth-hook")) {
 			const name = new Headers(init?.headers).get(AUTH_HOOK_HEADER) ?? "";
-			return Promise.resolve(
-				name.startsWith("after") && afterHooksFail
+			const after = name.startsWith("after");
+			return (
+				after && afterHooksWait ? afterHooksWait : Promise.resolve()
+			).then(() =>
+				after && afterHooksFail
 					? Response.json({ success: false }, { status: 500 })
 					: Response.json({ success: true }),
 			);
@@ -185,6 +190,8 @@ beforeEach(() => {
 	addresses.push(`abuse_ip:${ip}`);
 	sent = [];
 	afterHooksFail = false;
+	afterHooksWait = undefined;
+	vi.restoreAllMocks();
 });
 
 afterAll(async () => {
@@ -201,7 +208,8 @@ async function auth(
 	projectId: string,
 	path: string,
 	body: object,
-	headers: Record<string, string> = {},
+	/** What the handler says, which can lag behind the setting. */
+	saysOff = projectId === OFF,
 ): Promise<Response> {
 	return await app.request(
 		`/runtime/${projectId}/${deploymentOf(projectId)}/auth/${path}`,
@@ -212,27 +220,32 @@ async function auth(
 				Origin: "https://app.example.com",
 				"X-Ploy-Public-Origin": "https://app.example.com",
 				"X-Ploy-Client-Ip": ip,
-				...(projectId === OFF ? { [REQUEST_LOGS_HEADER]: "off" } : {}),
-				...headers,
+				...(saysOff ? { [REQUEST_LOGS_HEADER]: "off" } : {}),
 			},
 			body: JSON.stringify({ turnstileToken: "token", ...body }),
 		},
 	);
 }
 
-async function signUp(
-	projectId: string,
-	headers?: Record<string, string>,
-): Promise<string> {
+async function signUp(projectId: string, saysOff?: boolean): Promise<string> {
 	const email = `${randomUUID()}@example.com`;
 	const response = await auth(
 		projectId,
 		"signup",
 		{ email, password: "password123" },
-		headers,
+		saysOff,
 	);
 	expect(response.status).toBe(200);
 	return email;
+}
+
+/** Reads the lines as they are written, with what a request does not name cut. */
+function warnings(): () => string {
+	const { unbound } = logger as unknown as {
+		unbound: Record<string, (...args: unknown[]) => void>;
+	};
+	const warn = vi.spyOn(unbound, "warn").mockImplementation(() => undefined);
+	return () => JSON.stringify(warn.mock.calls);
 }
 
 async function deliveries(projectId: string) {
@@ -329,15 +342,10 @@ test("a caller cannot be tied to analytics with request logs off", async () => {
 });
 
 test("an event that waits has one exact time, and none once it failed", async () => {
-	const { unbound } = logger as unknown as {
-		unbound: Record<string, (...args: unknown[]) => void>;
-	};
-	const warn = vi.spyOn(unbound, "warn").mockImplementation(() => undefined);
+	const lines = warnings();
 	const events = await failedOnce(OFF);
-	const lines = JSON.stringify(warn.mock.calls);
-	warn.mockRestore();
-	expect(lines).toContain("Auth hook failed");
-	expect(lines).not.toMatch(
+	expect(lines()).toContain("Auth hook failed");
+	expect(lines()).not.toMatch(
 		new RegExp([suffix, ip, ...events.map(({ id }) => id)].join("|")),
 	);
 	for (const waiting of events) {
@@ -353,6 +361,45 @@ test("an event that waits has one exact time, and none once it failed", async ()
 		expect(failed.failedAt).not.toBeNull();
 		expect(exactColumns(failed)).toEqual([]);
 	}
+});
+
+test("an event that the dashboard's API sends is cut from the start", async () => {
+	const lines = warnings();
+	const id = randomUUID();
+	let answer = () => {};
+	afterHooksFail = true;
+	afterHooksWait = new Promise((resolve) => {
+		answer = resolve;
+	});
+	const time = new Date().toISOString();
+	const delivery = sendAuthAfterHook(
+		{
+			projectId: OFF,
+			deploymentId: deploymentOf(OFF),
+			host: OFF,
+			anonymous: true,
+		},
+		"afterEmailVerified",
+		{ id, occurredAt: time, ip, user: { createdAt: time, updatedAt: time } },
+	);
+	const find = async () =>
+		await db.query.authHookDelivery.findFirst({ where: { id } });
+	// The process could stop here.
+	const waiting = await vi.waitFor(async () => {
+		const row = await find();
+		expect(row).toBeDefined();
+		return row!;
+	});
+	expect(exactColumns(waiting)).toEqual(["nextAttemptAt"]);
+	expect(exactTimes(waiting.event)).toEqual([]);
+	answer();
+	await delivery;
+	expect((await find())?.error).toContain("500");
+	expect(lines()).toContain("Auth hook failed");
+	expect(lines()).not.toMatch(new RegExp([suffix, id].join("|")));
+	await db
+		.delete(tables.authHookDelivery)
+		.where(eq(tables.authHookDelivery.id, id));
 });
 
 test("an event stored before request logs were turned off is cut with its next attempt", async () => {
@@ -381,8 +428,14 @@ test("an event stored before request logs were turned off is cut with its next a
 	}
 });
 
+test("a handler that has not noticed the change yet stores nothing either", async () => {
+	await signUp(OFF, false);
+	expect(JSON.stringify(sent)).not.toContain(ip);
+	expect(await redisClient.keys(`*${ip}*`)).toEqual([]);
+});
+
 test("the handler that cannot read the setting is believed", async () => {
-	await signUp(FULL, { [REQUEST_LOGS_HEADER]: "off" });
+	await signUp(FULL, true);
 	expect(JSON.stringify(sent)).not.toContain(ip);
 	expect(await redisClient.keys(`*${ip}*`)).toEqual([]);
 });
