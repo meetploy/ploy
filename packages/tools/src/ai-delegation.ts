@@ -9,7 +9,12 @@ import {
 } from "node:zlib";
 
 import { db, sql, tables } from "@meetploy/db";
-import { createDelegatedAIToken, isAIDelegationScope } from "@meetploy/shared";
+import { fullHourIfSql, requestLogsOffSql } from "@meetploy/db/anonymous-rows";
+import {
+	createDelegatedAIToken,
+	fullHour,
+	isAIDelegationScope,
+} from "@meetploy/shared";
 
 import type { AITokenPayload } from "@meetploy/shared";
 
@@ -120,10 +125,24 @@ export async function readAIObject(
 	}
 }
 
+/** What a grant of a project with request logs off says about its tenant. */
+const UNNAMED = "";
+
+/**
+ * When a grant expires, for its row: with request logs off, the end of the
+ * hour in which its token does. The token itself is signed and exact.
+ */
+function storedExpiry(expiresAt: number, anonymous: boolean): Date {
+	return anonymous
+		? new Date(fullHour(expiresAt).getTime() + 3_600_000)
+		: new Date(expiresAt);
+}
+
 export async function handleAIDelegation(
 	request: Request,
 	parent: AITokenPayload,
 	path: string,
+	anonymous = false,
 ): Promise<Response> {
 	if (request.method !== "POST") {
 		return failure(404, "AI endpoint not available");
@@ -159,7 +178,7 @@ export async function handleAIDelegation(
 			? Response.json({ revoked: true, requestCount: settled.requestCount })
 			: failure(404, "AI delegation not found");
 	}
-	const result = await issueAIDelegation(parent, input);
+	const result = await issueAIDelegation(parent, input, anonymous);
 	return result instanceof Response ? result : Response.json(result);
 }
 
@@ -175,30 +194,39 @@ export async function consumeAIDelegation(
 		where: {
 			id: scope.grantId,
 			projectId: payload.projectId,
-			tenantId: scope.tenantId,
-			taskId: scope.taskId,
+			OR: [
+				{ tenantId: scope.tenantId, taskId: scope.taskId },
+				{ tenantId: UNNAMED, taskId: UNNAMED },
+			],
 			revokedAt: { isNull: true },
 			expiresAt: { gt: new Date() },
 		},
 	});
+	const anonymous = grant?.tenantId === UNNAMED;
 	if (
 		!grant ||
 		grant.deploymentId !== (payload.deploymentId ?? null) ||
-		grant.expiresAt.getTime() !== payload.exp
+		grant.expiresAt.getTime() !== storedExpiry(payload.exp, anonymous).getTime()
 	) {
 		return failure(403, "AI delegation revoked or unavailable");
 	}
 	const windowMs = (scope.rate?.windowSeconds ?? 600) * 1000;
-	const reset = sql`(${table.rateWindowStart} IS NULL OR ${table.rateWindowStart} <= now() - ${windowMs} * interval '1 millisecond')`;
+	const expiry = sql`${new Date(payload.exp).toISOString()}::timestamptz`;
+	// With request logs off, the window starts at a time before the expiry
+	// instead of a time of the day, and the expiry is in the token only.
+	const clock = anonymous
+		? sql`(timestamptz 'epoch' - (${expiry} - now()))`
+		: sql`now()`;
+	const reset = sql`(${table.rateWindowStart} IS NULL OR ${table.rateWindowStart} <= ${clock} - ${windowMs} * interval '1 millisecond')`;
 	const accepted = await db
 		.update(table)
 		.set({
 			requestCount: sql`${table.requestCount} + 1`,
-			rateWindowStart: sql`CASE WHEN ${reset} THEN now() ELSE ${table.rateWindowStart} END`,
+			rateWindowStart: sql`CASE WHEN ${reset} THEN ${clock} ELSE ${table.rateWindowStart} END`,
 			rateWindowCount: sql`CASE WHEN ${reset} THEN 1 ELSE ${table.rateWindowCount} + 1 END`,
 		})
 		.where(
-			sql`${table.id} = ${scope.grantId} AND ${table.revokedAt} IS NULL AND ${table.expiresAt} > now() AND ${scope.maxRequests === undefined ? sql`true` : sql`${table.requestCount} < ${scope.maxRequests}`} AND ${scope.rate === undefined ? sql`true` : sql`(${reset} OR ${table.rateWindowCount} < ${scope.rate.requests})`}`,
+			sql`${table.id} = ${scope.grantId} AND ${table.revokedAt} IS NULL AND ${table.expiresAt} > now() AND ${expiry} > now() AND ${scope.maxRequests === undefined ? sql`true` : sql`${table.requestCount} < ${scope.maxRequests}`} AND ${scope.rate === undefined ? sql`true` : sql`(${reset} OR ${table.rateWindowCount} < ${scope.rate.requests})`}`,
 		)
 		.returning({ id: table.id });
 	if (!accepted.length) {
@@ -227,7 +255,12 @@ export async function revokeAIDelegation(
 	const table = tables.aiDelegation;
 	const [settled] = await db
 		.update(table)
-		.set({ revokedAt: sql`COALESCE(${table.revokedAt}, now())` })
+		.set({
+			revokedAt: sql`COALESCE(${table.revokedAt}, ${fullHourIfSql(
+				sql`(${table.tenantId} = ${UNNAMED} OR ${requestLogsOffSql(projectId)})`,
+				sql`now()`,
+			)})`,
+		})
 		.where(
 			sql`${table.id} = ${grantId} AND ${table.projectId} = ${projectId} AND ${deploymentId ? sql`(${table.deploymentId} = ${deploymentId} OR ${table.expiresAt} <= now())` : sql`true`}`,
 		)
@@ -238,6 +271,7 @@ export async function revokeAIDelegation(
 export async function issueAIDelegation(
 	parent: AITokenPayload,
 	input: Record<string, unknown>,
+	anonymous = false,
 ): Promise<{ token: string; grantId: string; expiresAt: number } | Response> {
 	const scope = {
 		grantId: randomUUID(),
@@ -267,9 +301,10 @@ export async function issueAIDelegation(
 		id: scope.grantId,
 		projectId: parent.projectId,
 		deploymentId: parent.deploymentId,
-		tenantId: scope.tenantId,
-		taskId: scope.taskId,
-		expiresAt: new Date(result.expiresAt),
+		tenantId: anonymous ? UNNAMED : scope.tenantId,
+		taskId: anonymous ? UNNAMED : scope.taskId,
+		expiresAt: storedExpiry(result.expiresAt, anonymous),
+		...(anonymous ? { createdAt: fullHour(Date.now()) } : {}),
 	});
 	return { ...result, grantId: scope.grantId };
 }

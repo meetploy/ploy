@@ -94,10 +94,10 @@ A line an app logs is stored as before, because the app decides what is in it. W
 Every call the handler makes for such a request to the internal API, the broker, the DB service or the sandbox service carries `X-Ploy-Request-Logs: off`, and no request, trace or attempt id. A service that calls the DB service passes the header on. With it, and also while the setting cannot be read:
 
 - **Diagnostics.** Neither the handler nor a service sends an event. Events of the handler wait until the setting is known.
-- **Traces.** No span is recorded for the request or anything it leads to. Lookups of the resolver are never traced, for any project, because a span starts before the project is known.
+- **Traces.** No span is recorded for the request or anything it leads to. Lookups of the resolver and AI requests are never traced, for any project, because a span starts before the project is known.
 - **Lines of a service** keep their message, the type, code and stack of an error, and `method`, `route`, `status`, `durationMs` and `errorCode`. The message of an error is dropped, because it can quote a query or a host, except for a few that only name an outage. Lines below `warn` are not written. Lines of a lookup wait until the project is known.
 
-A new service must use `createDiagnosticMiddleware` before anything that logs, `requestLogs` in `initializeInstrumentation`, and `logger` from `@meetploy/logger` instead of `console`. Never do this in a service that can be called from outside, such as the API: a caller could then hide from its logs and traces with the header.
+A new service must use `createDiagnosticMiddleware` before anything that logs, `requestLogs` in `initializeInstrumentation`, and `logger` from `@meetploy/logger` instead of `console`. Never do this in a service that can be called from outside, such as the API: a caller could then hide from its logs and traces with the header. The API uses `createUndecidedRequestMiddleware` for the paths of its AI gateway instead, which ignores the header.
 
 If the resolver itself fails, no diagnostic event is sent for the affected requests, whatever the setting of their project is. Its `Unhandled error` line and the platform metrics remain.
 
@@ -210,11 +210,32 @@ There are no usage tables for state, cache and file storage.
 - Billing takes the credits without a log line and without touching `updated_at` of the organization.
 - A database provider outside Ploy (Turso) knows the exact time of a statement.
 
+### AI
+
+An AI request writes a row in `internal_usage_log`, which is billed, and a line in the logs of the deployment. Both keep the model, the tokens, the price, the status, the duration and the AI route. With request logs off:
+
+- Each has a random id of its own and the full hour in every column. The row does not lead to the line.
+- Neither has the request id, the tenant, task and grant of a delegated token, or the labels an app sends as `x-llmgateway-*`, because an app can put a user there. **What it costs:** AI usage cannot be told apart by label or tenant.
+- They wait in a stream of their own, `ai_usage_anonymous_stream`, whose ids are numbers. If Redis refuses an entry, it is written to Postgres directly, as before.
+- Billing works as for databases.
+- Whether a request may be named is known once the gateway has read the project of its token. Until then its lines wait, in the internal API and in the public one.
+
+**LLM Gateway is outside Ploy.** It gets the prompt, and keeps the exact time of each request. For a project that is off, Ploy only tells it the organization, and removes the request and trace ids. What an app itself puts into a request, such as a `user` field or a header of its own, still arrives.
+
+`ai_delegation` has a row for each delegated token. The token itself is signed and holds its exact expiry, so the row does not need it:
+
+- `expires_at` is the end of the hour in which the token expires, `created_at` and `revoked_at` are full hours, and the names of tenant and task are empty.
+- `rate_window_start` says how long before the expiry of the token the current window started, as a time before 1970. Nobody can turn that into a time of the day without the token.
+- **What it costs:** another deployment of the project can settle an expired token only after the end of that hour. The deployment that issued it can do so at any time.
+- A token issued before the setting was turned off keeps its exact times until the stored data is deleted. Only its `revoked_at` is rounded.
+
+Usage of the AI in Ploy's own dashboard, such as the agent and the SQL assistant, is about the member who used it and stays as it is.
+
 `runProjectWork()` keeps the lines and spans of work that a background task finds quiet, and `storedTimeSql()` does the rounding.
 
 ## Not covered yet
 
-- Sign-in limits and addresses in Ploy Auth, and the usage of AI. The console line of an AI request still has its exact time and the id of the request.
+- Sign-in limits and addresses in Ploy Auth.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
 - Database backups keep deleted data for as long as the backups are kept.

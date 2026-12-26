@@ -46,6 +46,7 @@ const project = {
 	organizationId: "org",
 	status: "active",
 	ai: true,
+	requestLogs: "full",
 	organization: { status: "active", plan: "pro" },
 };
 const body = JSON.stringify({

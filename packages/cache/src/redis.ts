@@ -148,7 +148,7 @@ const DEFAULT_ACTIVE_STREAM_MAX_LENGTH = parsePositiveIntegerEnv(
 );
 
 /** Gives entries running numbers instead of times. Needs Redis 7. */
-const NUMBERED = "0-*";
+export const NUMBERED = "0-*";
 
 async function appendToStream(
 	stream: string,

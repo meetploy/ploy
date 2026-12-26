@@ -433,48 +433,77 @@ export async function processCounterBillingBatch(
 	});
 }
 
+/**
+ * Charges the usage of an organization and marks its rows as billed. A row
+ * under a full hour was stored while request logs were off, see
+ * processLogBillingBatch: it is billed without a trace of when.
+ */
+async function billUsage(
+	tx: DbTransaction,
+	organizationId: string,
+	table: typeof tables.internalUsageLog | typeof tables.dbUsageLog,
+	usage: { id: string; createdAt: Date; cost: Decimal }[],
+) {
+	const now = new Date();
+	const sumOf = (rows: typeof usage) =>
+		rows.reduce((sum, row) => sum.plus(row.cost), new Decimal(0));
+	const anonymous = usage.filter((row) => isFullHour(row.createdAt));
+	const named = usage.filter((row) => !isFullHour(row.createdAt));
+	for (const [rows, billedAt] of [
+		[named, now],
+		[anonymous, fullHour(now)],
+	] as const) {
+		if (rows.length > 0) {
+			await tx
+				.update(table)
+				.set({ billedAt })
+				.where(
+					inArray(
+						table.id,
+						rows.map((row) => row.id),
+					),
+				);
+		}
+	}
+
+	const totalCost = sumOf(named);
+	await deductCredits(tx, organizationId, totalCost);
+	if (anonymous.length > 0) {
+		await deductCreditsSilently(tx, organizationId, sumOf(anonymous));
+	}
+	return {
+		processed: named.length,
+		hasProgress: usage.length > 0,
+		creditsDeducted: totalCost.toString(),
+		organizationUpdated: totalCost.greaterThan(0),
+	};
+}
+
 export async function processInternalUsageBilling(
 	organizationId: string,
 	batchSize: number,
 ): Promise<InternalUsageStats> {
 	return await db.transaction(async (tx) => {
 		await lockBillingBatch(tx);
-		const now = new Date();
-		let totalCost = new Decimal(0);
-
 		const internalUsageLogs = await tx.query.internalUsageLog.findMany({
 			where: {
 				organizationId: { eq: organizationId },
 				billedAt: { isNull: true },
 			},
-			columns: { id: true, price: true },
+			columns: { id: true, createdAt: true, price: true },
 			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
-
-		const logIds: string[] = [];
-
-		for (const log of internalUsageLogs) {
-			if (log.price) {
-				totalCost = totalCost.plus(new Decimal(log.price));
-			}
-			logIds.push(log.id);
-		}
-
-		if (logIds.length > 0) {
-			await tx
-				.update(tables.internalUsageLog)
-				.set({ billedAt: now })
-				.where(inArray(tables.internalUsageLog.id, logIds));
-		}
-
-		await deductCredits(tx, organizationId, totalCost);
-
-		return {
-			internalUsageLogsProcessed: logIds.length,
-			creditsDeducted: totalCost.toString(),
-			organizationUpdated: totalCost.greaterThan(0),
-		};
+		const { processed, ...stats } = await billUsage(
+			tx,
+			organizationId,
+			tables.internalUsageLog,
+			internalUsageLogs.map((log) => ({
+				...log,
+				cost: new Decimal(log.price || 0),
+			})),
+		);
+		return { internalUsageLogsProcessed: processed, ...stats };
 	});
 }
 
@@ -484,9 +513,6 @@ export async function processDBUsageBilling(
 ): Promise<DBUsageStats> {
 	return await db.transaction(async (tx) => {
 		await lockBillingBatch(tx);
-		const now = new Date();
-		let totalCost = new Decimal(0);
-
 		const dbUsageLogs = await tx.query.dbUsageLog.findMany({
 			where: {
 				organizationId: { eq: organizationId },
@@ -502,48 +528,18 @@ export async function processDBUsageBilling(
 			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
-
-		// Stored while request logs were off, see processLogBillingBatch.
-		let anonymousCost = new Decimal(0);
-		const logIds: string[] = [];
-		const anonymousIds: string[] = [];
-
-		for (const log of dbUsageLogs) {
-			// Use the pre-calculated price when the producer set one.
-			const cost = log.price
-				? new Decimal(log.price)
-				: calculateDBCost(log.rowsRead, log.rowsWritten);
-			if (isFullHour(log.createdAt)) {
-				anonymousCost = anonymousCost.plus(cost);
-				anonymousIds.push(log.id);
-			} else {
-				totalCost = totalCost.plus(cost);
-				logIds.push(log.id);
-			}
-		}
-
-		for (const [ids, billedAt] of [
-			[logIds, now],
-			[anonymousIds, fullHour(now)],
-		] as const) {
-			if (ids.length > 0) {
-				await tx
-					.update(tables.dbUsageLog)
-					.set({ billedAt })
-					.where(inArray(tables.dbUsageLog.id, ids));
-			}
-		}
-
-		await deductCredits(tx, organizationId, totalCost);
-		if (anonymousIds.length > 0) {
-			await deductCreditsSilently(tx, organizationId, anonymousCost);
-		}
-
-		return {
-			dbUsageLogsProcessed: logIds.length,
-			hasProgress: dbUsageLogs.length > 0,
-			creditsDeducted: totalCost.toString(),
-			organizationUpdated: totalCost.greaterThan(0),
-		};
+		const { processed, ...stats } = await billUsage(
+			tx,
+			organizationId,
+			tables.dbUsageLog,
+			dbUsageLogs.map((log) => ({
+				...log,
+				// Use the pre-calculated price when the producer set one.
+				cost: log.price
+					? new Decimal(log.price)
+					: calculateDBCost(log.rowsRead, log.rowsWritten),
+			})),
+		);
+		return { dbUsageLogsProcessed: processed, ...stats };
 	});
 }

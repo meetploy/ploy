@@ -20,7 +20,11 @@ import { decideRequestLogs, logger, requestLogMode } from "@meetploy/logger";
 import { REQUEST_LOGS_HEADER } from "@meetploy/shared";
 
 import { runBackgroundTask, runProjectWork } from "./background-task.js";
-import { createDiagnosticMiddleware } from "./diagnostics.js";
+import {
+	createDiagnosticMiddleware,
+	createUndecidedRequestMiddleware,
+	initialRequestLogs,
+} from "./diagnostics.js";
 import { createTracingMiddleware } from "./middleware.js";
 
 // A service as they are all built, with real spans.
@@ -121,6 +125,67 @@ describe("other requests", () => {
 		await visit("/lookup/full");
 		expect(spans()).toEqual([]);
 		expect(diagnostics).toHaveBeenCalledOnce();
+	});
+});
+
+describe("a service that others can call", () => {
+	const options = { undecidedPaths: ["/ai/"], isPublic: true } as const;
+	const api = new Hono();
+	api.use("*", createUndecidedRequestMiddleware(options));
+	api.use("*", createTracingMiddleware({ serviceName: "fixture" }));
+	api.get("/ai/:setting", (c) => {
+		query();
+		logger.warn("AI route rejected", { projectId: "project-of-the-app" });
+		const setting = c.req.param("setting");
+		if (setting === "off" || setting === "full") {
+			decideRequestLogs(setting);
+		}
+		return c.text("", setting === "failed" ? 503 : 404);
+	});
+	api.get("/projects", (c) => {
+		query();
+		return c.text(requestLogMode());
+	});
+
+	const lines: unknown[][] = [];
+	beforeEach(() => {
+		const { unbound } = logger as unknown as {
+			unbound: { warn: (...args: unknown[]) => void };
+		};
+		vi.spyOn(unbound, "warn").mockImplementation((...args) => {
+			lines.push(args);
+		});
+		lines.length = 0;
+	});
+
+	it("does not let a caller hide with the header", async () => {
+		const response = await api.request("/projects", {
+			headers: { [REQUEST_LOGS_HEADER]: "off" },
+		});
+		expect(await response.text()).toBe("full");
+		expect(spans()).toEqual(["redis get", "GET /projects"]);
+		await api.request("/ai/full", {
+			headers: { [REQUEST_LOGS_HEADER]: "off" },
+		});
+		expect(JSON.stringify(lines)).toContain("project-of-the-app");
+		for (const [path, mode] of [
+			["/projects", "full"],
+			["/ai/v1/messages", "undecided"],
+		]) {
+			expect(initialRequestLogs(path, "off", options)).toBe(mode);
+		}
+	});
+
+	it.each([
+		["off", false],
+		["failed", false],
+		["full", true],
+		["unknown-token", true],
+	])("names a request to a lookup only if it may (%s)", async (path, named) => {
+		await api.request(`/ai/${path}`);
+		expect(spans()).toEqual([]);
+		expect(lines).toHaveLength(1);
+		expect(JSON.stringify(lines).includes("project-of-the-app")).toBe(named);
 	});
 });
 

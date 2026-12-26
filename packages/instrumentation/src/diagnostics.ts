@@ -69,20 +69,52 @@ export interface DiagnosticMiddlewareOptions {
 	 * lines wait until the route says whether the request may be named.
 	 */
 	undecidedPaths?: readonly string[];
+	/**
+	 * Others can call the service from outside, so the header does not count:
+	 * a caller could hide from its lines and traces with it.
+	 */
+	isPublic?: boolean;
 }
 
 /** How a service may log a request, going by its path and its header. */
 export function initialRequestLogs(
 	path: string,
 	header: string | string[] | undefined,
-	undecidedPaths: readonly string[] = [],
+	{ undecidedPaths = [], isPublic = false }: DiagnosticMiddlewareOptions = {},
 ): RequestLogMode {
-	if (header !== undefined) {
+	if (header !== undefined && !isPublic) {
 		return "off";
 	}
 	return undecidedPaths.some((prefix) => path.startsWith(prefix))
 		? "undecided"
 		: "full";
+}
+
+/** Below 500 the lookup worked and found no project to protect. */
+function decideByStatus(status: number): void {
+	if (requestLogMode() === "undecided") {
+		decideRequestLogs(status < 500 ? "full" : "off");
+	}
+}
+
+/**
+ * For a service that others can call: the lines of its `undecidedPaths` wait
+ * until the route knows the project. All other requests are left alone.
+ */
+export function createUndecidedRequestMiddleware(
+	options: DiagnosticMiddlewareOptions & { isPublic: true },
+) {
+	return createMiddleware(async (c, next) => {
+		const requestLogs = initialRequestLogs(c.req.path, undefined, options);
+		if (requestLogs === "full") {
+			await next();
+			return;
+		}
+		await withRequestLogContext({ requestLogs }, async () => {
+			await next();
+			decideByStatus(c.res.status);
+		});
+	});
 }
 
 export function createDiagnosticMiddleware(
@@ -99,15 +131,12 @@ export function createDiagnosticMiddleware(
 				requestLogs: initialRequestLogs(
 					c.req.path,
 					c.req.header(REQUEST_LOGS_HEADER),
-					options.undecidedPaths,
+					options,
 				),
 			},
 			async () => {
 				await next();
-				if (requestLogMode() === "undecided") {
-					// Below 500 the lookup worked and found no project to protect.
-					decideRequestLogs(c.res.status < 500 ? "full" : "off");
-				}
+				decideByStatus(c.res.status);
 				return requestLogMode();
 			},
 		);

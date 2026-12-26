@@ -23,7 +23,7 @@ export async function processAIUsageQueue(): Promise<void> {
 				const entries = await consumeAIUsage(pending);
 				for (const entry of entries) {
 					await persistAIUsage(entry.event);
-					await acknowledgeAIUsage(entry.streamId);
+					await acknowledgeAIUsage(entry);
 				}
 			}
 			gate.succeed("AI usage queue recovered");

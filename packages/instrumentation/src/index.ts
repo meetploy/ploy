@@ -29,8 +29,8 @@ export interface InstrumentationConfig {
 	serviceName: string;
 	projectId?: string;
 	/**
-	 * Leaves requests out that carry `X-Ploy-Request-Logs`. Only for a service
-	 * that nobody else can call: a caller could hide from its traces with it.
+	 * Leaves requests out that carry `X-Ploy-Request-Logs`, unless the service
+	 * is public, and those of its undecided paths.
 	 */
 	requestLogs?: DiagnosticMiddlewareOptions;
 }
@@ -75,7 +75,7 @@ export function initializeInstrumentation(
 						initialRequestLogs(
 							request.url ?? "/",
 							request.headers[REQUEST_LOGS_HEADER.toLowerCase()],
-							config.requestLogs.undecidedPaths,
+							config.requestLogs,
 						) !== "full",
 				},
 			}),
