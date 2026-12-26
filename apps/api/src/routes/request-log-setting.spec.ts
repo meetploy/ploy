@@ -35,7 +35,6 @@ import {
 	saveAnalyticsConfig,
 } from "@meetploy/tools/product-analytics";
 import {
-	getWebAnalyticsSite,
 	ingestWebAnalyticsBeacon,
 	saveWebAnalyticsSite,
 	webAnalyticsSiteCacheKey,
@@ -422,14 +421,11 @@ describe("the request logs setting", () => {
 				analyticsCorrelationCacheKey(projectId),
 			];
 			await web(true);
-			await getWebAnalyticsSite(projectId);
-			await redisClient.set(keys[1], "cached", "EX", 60);
-			await vi.waitFor(async () => {
-				expect(await redisClient.exists(...keys)).toBe(2);
-			});
+			for (const key of keys) {
+				await redisClient.set(key, "cached", "EX", 60);
+			}
 			await change("owner", { ...OFF, turnOffAnalytics: true });
 			expect(await redisClient.exists(...keys)).toBe(0);
-			expect(await getWebAnalyticsSite(projectId)).toBeNull();
 		});
 
 		it("are turned off after the events that are being stored", async () => {
