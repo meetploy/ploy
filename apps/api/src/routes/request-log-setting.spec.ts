@@ -445,6 +445,32 @@ describe("the request logs setting", () => {
 			expect(order).toEqual(["stored", "changed"]);
 		});
 
+		it("wait for a change of the setting that is not finished", async () => {
+			let results: Promise<PromiseSettledResult<unknown>[]> | undefined;
+			await db.transaction(async (tx) => {
+				await tx
+					.update(tables.project)
+					.set({ requestLogs: RequestLogs.OFF })
+					.where(eq(tables.project.id, projectId));
+				results = Promise.allSettled([
+					web(true),
+					saveAnalyticsConfig(projectId, productConfig),
+				]);
+				await new Promise((resolve) => setTimeout(resolve, 200));
+			});
+			expect(await results).toEqual([
+				{
+					status: "rejected",
+					reason: expect.objectContaining({ status: 409 }),
+				},
+				{
+					status: "rejected",
+					reason: expect.objectContaining({ status: 409 }),
+				},
+			]);
+			expect(await inUse()).toEqual([]);
+		});
+
 		it("are never on together with request logs off, whoever is first", async () => {
 			const site = await web(true);
 			await saveAnalyticsConfig(projectId, productConfig);
