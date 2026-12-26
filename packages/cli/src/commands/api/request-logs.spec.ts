@@ -4,7 +4,7 @@ import { REQUEST_LOGS_OFF_SECTIONS } from "@meetploy/shared";
 
 import { createRequestLogsCommand } from "./request-logs.js";
 
-const client = { GET: vi.fn(), PATCH: vi.fn() };
+const client = { GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn() };
 const question = vi.hoisted(() => vi.fn());
 
 vi.mock("node:readline/promises", () => ({
@@ -20,6 +20,7 @@ const setting = {
 	analyticsInUse: [] as string[],
 	appliesAt: null as string | null,
 	changes: [],
+	cleanup: null,
 };
 const changed = {
 	...setting,
@@ -34,6 +35,13 @@ const changed = {
 			user: { id: "u", name: "Test User" },
 		},
 	],
+	cleanup: {
+		status: "running",
+		startedAt: "2026-12-26T10:00:00.000Z",
+		completedAt: null,
+		rows: 12,
+		lastError: "The last attempt failed. It is tried again.",
+	},
 };
 const path = { params: { path: { id: "proj" } } };
 const response = { status: 200 };
@@ -76,8 +84,29 @@ describe("request-logs get", () => {
 		expect(out).toEqual([
 			"Request logs: off",
 			"Takes effect: by 2026-12-26T10:00:35.000Z",
+			"Deletion of stored request data: running, 12 entries",
+			"  The last attempt failed. It is tried again.",
 			"  2026-12-26T10:00:00.000Z  full → off  Test User",
 		]);
+	});
+});
+
+describe("request-logs restart-cleanup", () => {
+	it("starts the deletion over and shows its state", async () => {
+		client.POST.mockReset().mockResolvedValue({ data: changed, response });
+		await run("restart-cleanup", "proj", "--json");
+		expect(client.POST).toHaveBeenCalledWith(
+			"/projects/{id}/request-log-setting/restart-cleanup",
+			path,
+		);
+		expect(out).toEqual([JSON.stringify(changed)]);
+
+		client.POST.mockResolvedValue({
+			error: { message: "Request logs are on" },
+		});
+		await expect(run("restart-cleanup", "proj")).rejects.toThrow(
+			"Request logs are on",
+		);
 	});
 });
 

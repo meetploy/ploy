@@ -38,7 +38,7 @@ If it is not 0, fix forward.
 
 `PATCH /projects/{id}/request-log-setting` with `{ "requestLogs": "off", "deleteStoredRequestData": "DELETE" }`. Owners and admins only. The second field confirms that the stored request data is deleted for good; without it the change is refused. `full` needs no confirmation.
 
-In the dashboard, **Settings → Preferences** links to the page of the setting, and in the CLI it is `ploy api project request-logs get|set`. Both show the same list first: what is deleted, the exceptions, and what it costs (`REQUEST_LOGS_OFF_SECTIONS` in `@meetploy/shared`). Only then they ask for the confirmation. Without a terminal, the CLI needs it as `--delete-stored-request-data DELETE` and `--turn-off-analytics`. **Whoever changes what "off" does must change this list too.** The card in the preferences is hidden until an operator allows the setting.
+In the dashboard, **Settings → Preferences** links to the page of the setting, and in the CLI it is `ploy api project request-logs get|set|restart-cleanup`. Both show the same list first: what is deleted, the exceptions, and what it costs (`REQUEST_LOGS_OFF_SECTIONS` in `@meetploy/shared`). Only then they ask for the confirmation. Without a terminal, the CLI needs it as `--delete-stored-request-data DELETE` and `--turn-off-analytics`. **Whoever changes what "off" does must change this list too.** The card in the preferences is hidden until an operator allows the setting.
 
 If web or product analytics are on, the change also needs `"turnOffAnalytics": true`; see [Web and product analytics](#web-and-product-analytics).
 
@@ -324,18 +324,56 @@ The dashboard says "Off for this project" wherever something is not known, and s
 
 The other pages carry a note with what is missing there (`request-logs-off-notes.tsx`): logs, deployments, queues, workflows, crons, email, Ploy Auth and error alerts. On a page of an organization, the note names the projects. Web and product analytics show only the note, and the switch for abusive IP addresses is off and cannot be used, while the stored choice stays for the day the logs are turned on again.
 
+## Deleting what is stored
+
+Turning request logs off writes a row to `project_request_logs_cleanup` in the same transaction. The worker job `request-logs-cleanup` (`apps/worker/src/request-logs-cleanup/steps.ts`) works it off. It starts two minutes after the change (`REQUEST_LOGS_SETTLE_SECONDS`), when every service follows the new setting.
+
+| Step              | What it does                                                                                                                                                                  |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `billing`         | Waits until everything from before the change is stored, billed and added to the charts. It looks again every minute                                                          |
+| `dead-letters`    | Deletes requests and console lines of the project that could not be stored. They were never billed                                                                            |
+| `request-logs`    | Deletes `request_log` and `request_log_correlation`                                                                                                                           |
+| `called-projects` | Requests the project sent to others through a service binding: removes the caller, address, browser, origin, trace and visitor hash, as for a call after the change           |
+| `diagnostics`     | Deletes `request_diagnostic` and `request_diagnostic_event`                                                                                                                   |
+| `console-lines`   | `live_log` stays, with a random id, the full hour, and without URL, trace, browser, run and request ids                                                                       |
+| `hourly-sums`     | `project_analytics_hourly` stays, with a random id and the full hour as its times                                                                                             |
+| `visitors`        | Deletes `analytics_visitor`                                                                                                                                                   |
+| `paths`           | Deletes `analytics_breakdown`                                                                                                                                                 |
+| `analytics`       | Deletes the visits, events, people, aliases and links of web and product analytics. Their settings, the monthly number of events and the record of deletions by a member stay |
+| `issues`          | `project_error_issue` stays, with a random id, the full hour, and without path and trace                                                                                      |
+| `alerts`          | The times of `project_error_alert` and its channels become the full hour. Waits for an email that is being sent                                                               |
+
+- It works in batches of 2,000 rows, each its own transaction, with a pause in between and a new project every five seconds. The step is saved after each batch. Every step can be repeated, so it does not matter where a worker stops.
+- **Old console lines get negative numbers** in `live_log.sequence`, from the newest to the oldest (`live_log_sequence.first`). So they keep their order, stand before those that came after the change, and no error alert is sent for them again.
+- If request logs are turned on again before it is finished, it goes on, but leaves everything that came later (`before`). Web and product analytics can only be turned on once it is finished.
+- `cleanup` in the answer of the setting says how far it is. The dashboard and the CLI show it. Owners and admins can start it over while request logs are off, with `POST /projects/{id}/request-log-setting/restart-cleanup`, `ploy api project request-logs restart-cleanup` or **Delete again**. That is needed after a backup was restored.
+
+It cannot delete:
+
+- **Calls to a public address of another project.** Nothing in the row says who called. They go when the retention of that project ends.
+- **Origins in the charts of a called project whose request logs are gone already.** They go with the retention of that project's charts.
+- **Diagnostics that no project could be found for.** They are deleted after 24 hours.
+- **The output of our own services and database backups.** They run out by themselves.
+
+To see what is open:
+
+```sql
+select project_id, step, rows, run_after, last_error from project_request_logs_cleanup
+where completed_at is null order by started_at;
+```
+
 ## The search test
 
-`vitest/request-logs/search.e2e.ts` runs the real services, sends the same traffic to a project that is off and to one with `full`, and then searches every table, every Redis key and the output of every service. It takes the tables from the database, so a new one is included.
+`vitest/request-logs/search.e2e.ts` runs the real services, sends the same traffic to a project that is off and to one with `full`, and then searches every table, every Redis key and the output of every service. It takes the tables from the database, so a new one is included. At the end it turns the request logs of the second project off, waits for the deletion, and searches again.
 
 - **If it fails with "leaves no exact time of it" or "leaves nothing about its caller"**, something new stores the time or the caller of a request. Store the full hour instead (`fullHour()`, `storedTimeSql()`) and a random id. Add the place to `EXACT_TIMES_ALLOWED` only if the work needs the exact time, and then name it in this document and in `REQUEST_LOGS_OFF_SECTIONS`.
 - **If it fails with "costs the same"**, a project that is off pays more or less than one with `full`.
+- **If it fails with "is found in none of the places that are cleaned"**, a new place is stored with `full` and not cleaned. Add it to a step.
 - It looks at the end, so it does not see what is stored for a moment only. Email, passkeys, sign-in with a provider, the cache of Next.js, sandboxes and vector databases are not part of its traffic.
 
 Run it with `E2E_TEST=true WORKERD_BIN=<path> pnpm vitest run -c vitest/vitest.e2e.config.mts vitest/request-logs/search.e2e.ts`. `infra/install-workerd.sh` installs the runtime; without `WORKERD_BIN`, the request over the CPU limit is left out.
 
 ## Not covered yet
 
-- Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
-- Exact times that Ploy Auth stored before the change stay in the project's database.
+- What was stored before the change about [queue messages, workflow and cron runs, timers and email](#queue-messages), about [usage](#usage-of-databases-queues-and-workflows) and [AI](#ai), in [caches and state](#cache-and-state) and by [Ploy Auth](#ploy-auth) keeps its exact times and ids. `NOT_CLEANED` in the search test lists the tables.
 - Database backups keep deleted data for as long as the backups are kept.

@@ -32,6 +32,15 @@ export type RequestLogSetting =
 
 const SETTING_NAMES = { full: "Full", off: "Off" } as const;
 
+const CLEANUP_TEXTS = {
+	waiting:
+		"The deletion starts once the last requests are billed, usually within a few minutes.",
+	running: "The stored request data is being deleted.",
+	completed: "The stored request data is deleted.",
+} as const;
+
+const CLEANUP_REFETCH_MS = 10_000;
+
 const FULL_SUMMARY =
 	"Ploy stores every request with its exact time, URL, headers, status and duration.";
 
@@ -39,9 +48,21 @@ export function RequestLogSettings({ projectId }: { projectId: string }) {
 	const api = useApi();
 	const router = useRouter();
 	const { selectedOrganization } = useDashboardContext();
-	const setting = api.useQuery("get", "/projects/{id}/request-log-setting", {
-		params: { path: { id: projectId } },
-	});
+	const setting = api.useQuery(
+		"get",
+		"/projects/{id}/request-log-setting",
+		{ params: { path: { id: projectId } } },
+		{
+			refetchInterval: ({ state }) => {
+				const cleanup = state.data?.cleanup;
+				return cleanup && !cleanup.completedAt ? CLEANUP_REFETCH_MS : false;
+			},
+		},
+	);
+	const restart = api.useMutation(
+		"post",
+		"/projects/{id}/request-log-setting/restart-cleanup",
+	);
 	const change = api.useMutation("patch", "/projects/{id}/request-log-setting");
 
 	if (setting.isPending) {
@@ -99,6 +120,14 @@ export function RequestLogSettings({ projectId }: { projectId: string }) {
 				);
 			}}
 			onTurnOn={() => save({ requestLogs: "full" })}
+			restarting={restart.isPending}
+			restartError={restart.error?.message}
+			onRestart={() => {
+				restart.mutate(
+					{ params: { path: { id: projectId } } },
+					{ onSettled: () => void setting.refetch() },
+				);
+			}}
 		/>
 	);
 }
@@ -110,6 +139,9 @@ export function RequestLogSettingsView({
 	error,
 	onTurnOff,
 	onTurnOn,
+	restarting,
+	restartError,
+	onRestart,
 }: {
 	setting: RequestLogSetting;
 	canManage: boolean;
@@ -117,6 +149,9 @@ export function RequestLogSettingsView({
 	error?: string;
 	onTurnOff: (turnOffAnalytics: boolean, done: () => void) => void;
 	onTurnOn: () => void;
+	restarting: boolean;
+	restartError?: string;
+	onRestart: () => void;
 }) {
 	const off = setting.requestLogs === "off";
 	return (
@@ -143,6 +178,50 @@ export function RequestLogSettingsView({
 					)}
 				</CardContent>
 			</Card>
+
+			{setting.cleanup && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Deletion of stored request data</CardTitle>
+					</CardHeader>
+					<CardContent className="space-y-3 text-sm">
+						<p role="status">
+							{CLEANUP_TEXTS[setting.cleanup.status]}{" "}
+							<span className="text-muted-foreground">
+								{setting.cleanup.rows.toLocaleString()} entries, started{" "}
+								{new Date(setting.cleanup.startedAt).toLocaleString()}
+								{setting.cleanup.completedAt &&
+									`, finished ${new Date(setting.cleanup.completedAt).toLocaleString()}`}
+								.
+							</span>
+						</p>
+						{setting.cleanup.lastError && (
+							<p className="text-destructive">{setting.cleanup.lastError}</p>
+						)}
+						{off && canManage && setting.cleanup.completedAt && (
+							<div className="space-y-2">
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={restarting}
+									onClick={onRestart}
+								>
+									{restarting ? "Starting…" : "Delete again"}
+								</Button>
+								<p className="text-muted-foreground">
+									Only needed if data came back, for example with a restored
+									backup.
+								</p>
+							</div>
+						)}
+						{restartError && (
+							<p role="alert" className="text-destructive">
+								{restartError}
+							</p>
+						)}
+					</CardContent>
+				</Card>
+			)}
 
 			<Card>
 				<CardHeader>
@@ -233,7 +312,10 @@ function RequestLogsAction({
 	error,
 	onTurnOff,
 	onTurnOn,
-}: Parameters<typeof RequestLogSettingsView>[0]) {
+}: Pick<
+	Parameters<typeof RequestLogSettingsView>[0],
+	"setting" | "canManage" | "pending" | "error" | "onTurnOff" | "onTurnOn"
+>) {
 	// Which analytics were confirmed: a tick for "web" says nothing about "product".
 	const [confirmedFor, setConfirmedFor] = useState("");
 	if (!canManage) {

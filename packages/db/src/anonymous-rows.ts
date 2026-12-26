@@ -1,4 +1,4 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql, type Column, type SQL } from "drizzle-orm";
 
 import { RequestLogs } from "./schema.js";
 
@@ -59,7 +59,7 @@ export function storedTimeSql(
 }
 
 /** SQL predicate for a stored time that tells no more than the hour. */
-export function isFullHourSql(time: SQL | AnyPgColumn): SQL<boolean> {
+export function isFullHourSql(time: SQL | Column): SQL<boolean> {
 	return sql<boolean>`${time} = date_trunc('hour', ${time})`;
 }
 

@@ -26,6 +26,7 @@ import {
 import {
 	REQUEST_LOGS_CHANGE_SECONDS,
 	REQUEST_LOGS_SETTING_ID,
+	REQUEST_LOGS_SETTLE_SECONDS,
 } from "@meetploy/shared";
 import { analyticsCorrelationCacheKey } from "@meetploy/tools/analytics-identity";
 import { lockProductAnalytics } from "@meetploy/tools/analytics-request-logs";
@@ -92,6 +93,7 @@ interface Setting {
 		createdAt: string;
 		user: { id: string; name: string } | null;
 	}[];
+	cleanup: { status: string; rows: number; startedAt: string } | null;
 }
 
 async function read(member: Member): Promise<Response> {
@@ -106,6 +108,26 @@ async function change(member: Member, body: unknown): Promise<Response> {
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify(body),
 	});
+}
+
+async function restartCleanup(member: Member): Promise<Response> {
+	currentUser = members[member];
+	return await app.request(
+		`/projects/${projectId}/request-log-setting/restart-cleanup`,
+		{ method: "POST" },
+	);
+}
+
+const cleanup = async () =>
+	await db.query.projectRequestLogsCleanup.findFirst({
+		where: { projectId: { eq: projectId } },
+	});
+
+/** As the worker does. */
+async function finishCleanup(): Promise<void> {
+	await db
+		.update(tables.projectRequestLogsCleanup)
+		.set({ completedAt: new Date() });
 }
 
 async function stored() {
@@ -150,6 +172,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await db.delete(tables.projectRequestLogsChange);
+	await db.delete(tables.projectRequestLogsCleanup);
 	await db.delete(tables.systemSetting);
 	await db
 		.update(tables.project)
@@ -175,6 +198,7 @@ describe("the request logs setting", () => {
 			analyticsInUse: [],
 			appliesAt: null,
 			changes: [],
+			cleanup: null,
 		});
 	});
 
@@ -398,6 +422,7 @@ describe("the request logs setting", () => {
 				enabled: false,
 			});
 			await change("owner", FULL);
+			await finishCleanup();
 			await web(true);
 			await saveAnalyticsConfig(projectId, productConfig);
 			expect(await inUse()).toEqual(["web", "product"]);
@@ -481,6 +506,7 @@ describe("the request logs setting", () => {
 			const { key } = await createAnalyticsKey(projectId, "server", "key");
 			for (let round = 0; round < 10; round++) {
 				await change("owner", FULL);
+				await finishCleanup();
 				await web(true);
 				await saveAnalyticsConfig(projectId, productConfig);
 				const results = await Promise.allSettled([
@@ -503,6 +529,92 @@ describe("the request logs setting", () => {
 				expect(await inUse()).toEqual([]);
 				expect((await stored()).requestLogs).toBe("off");
 			}
+		});
+	});
+
+	describe("deletes what is stored", () => {
+		beforeEach(async () => {
+			await allowOff(true);
+		});
+
+		it("some minutes after request logs were turned off", async () => {
+			const before = (await (await read("owner")).json()) as Setting;
+			expect(before.cleanup).toBeNull();
+			const response = await change("owner", OFF);
+			expect(((await response.json()) as Setting).cleanup).toMatchObject({
+				status: "waiting",
+				rows: 0,
+			});
+			const { startedAt, runAfter } = (await cleanup())!;
+			expect(runAfter.getTime() - startedAt.getTime()).toBe(
+				REQUEST_LOGS_SETTLE_SECONDS * 1000,
+			);
+		});
+
+		it("not at all if the change is refused", async () => {
+			await allowOff(false);
+			expect((await change("owner", OFF)).status).toBe(409);
+			expect(await cleanup()).toBeUndefined();
+		});
+
+		it("but nothing that came after request logs were turned on again", async () => {
+			await change("owner", OFF);
+			await db
+				.update(tables.projectRequestLogsCleanup)
+				.set({ step: "console-lines", rows: 5 });
+			const turnedOn = Date.now();
+			await change("owner", FULL);
+			const open = (await cleanup())!;
+			expect(open).toMatchObject({ step: "console-lines", completedAt: null });
+			expect(open.before!.getTime()).toBeGreaterThanOrEqual(turnedOn);
+
+			await change("owner", OFF);
+			expect(await cleanup()).toMatchObject({
+				before: null,
+				step: null,
+				rows: 0,
+			});
+		});
+
+		it("again when an owner or admin asks for it", async () => {
+			await change("owner", OFF);
+			const completedAt = new Date();
+			await db
+				.update(tables.projectRequestLogsCleanup)
+				.set({ completedAt, rows: 5 });
+			for (const member of ["developer", "viewer", "stranger"] as const) {
+				expect((await restartCleanup(member)).status).toBeGreaterThanOrEqual(
+					403,
+				);
+			}
+			expect((await cleanup())?.completedAt).toEqual(completedAt);
+			for (const member of ["owner", "admin"] as const) {
+				await db
+					.update(tables.projectRequestLogsCleanup)
+					.set({ completedAt, rows: 5 });
+				const response = await restartCleanup(member);
+				expect(response.status).toBe(200);
+				expect(((await response.json()) as Setting).cleanup).toMatchObject({
+					status: "waiting",
+					rows: 0,
+				});
+			}
+			await change("owner", FULL);
+			expect((await restartCleanup("owner")).status).toBe(409);
+		});
+
+		it("before analytics can be turned on", async () => {
+			await change("owner", OFF);
+			await change("owner", FULL);
+			const web = async () =>
+				await saveWebAnalyticsSite(projectId, {
+					enabled: true,
+					autoInject: true,
+				});
+			await expect(web()).rejects.toThrow("is deleted");
+			await finishCleanup();
+			await web();
+			await db.delete(tables.webAnalyticsSite);
 		});
 	});
 

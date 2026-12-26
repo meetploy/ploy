@@ -39,6 +39,15 @@ export async function assertAnalyticsAllowed(
 			message: `${NAMES[kind]} stores the time of each visit, so it cannot be turned on while the request logs of this project are off`,
 		});
 	}
+	const cleanup = await tx.query.projectRequestLogsCleanup.findFirst({
+		where: { projectId: { eq: projectId }, completedAt: { isNull: true } },
+		columns: { projectId: true },
+	});
+	if (cleanup) {
+		throw new HTTPException(409, {
+			message: `${NAMES[kind]} can be turned on once the stored request data of this project is deleted, see its request logs setting`,
+		});
+	}
 }
 
 /** Which analytics of a project collect data at the moment. */

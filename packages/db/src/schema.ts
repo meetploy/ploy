@@ -1105,6 +1105,48 @@ export const projectRequestLogsChange = snakeCase.table(
 	],
 );
 
+/** Where the deletion goes on in a step that takes several runs. */
+export interface RequestLogsCleanupPosition {
+	deploymentId: string;
+	/** Rows of this deployment up to here are left, newest first. */
+	until: string | null;
+}
+
+/**
+ * Deletes what was stored about the requests of a project before its request
+ * logs were turned off. One row per project, started over with each change.
+ */
+export const projectRequestLogsCleanup = snakeCase.table(
+	"project_request_logs_cleanup",
+	{
+		projectId: cText()
+			.primaryKey()
+			.references(() => project.id, { onDelete: "cascade" }),
+		startedAt: timestamp().notNull(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		// Set when request logs are turned on again: what is stored from then on
+		// stays.
+		before: timestamp(),
+		// The step to go on with. Null before the first one.
+		step: text(),
+		position: jsonb().$type<RequestLogsCleanupPosition>(),
+		runAfter: timestamp().notNull(),
+		// Rows deleted or cleaned so far.
+		rows: bigint({ mode: "number" }).notNull().default(0),
+		// Null while it works.
+		lastError: text(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		index("project_request_logs_cleanup_open_idx")
+			.on(table.runAfter)
+			.where(sql`${table.completedAt} is null`),
+	],
+);
+
 export const passkey = snakeCase.table(
 	"passkey",
 	{
@@ -1674,6 +1716,9 @@ export const liveLogSequence = snakeCase.table("live_log_sequence", {
 	// No FK: log retention removes the rows of deleted deployments.
 	deploymentId: cText().primaryKey(),
 	last: bigint({ mode: "number" }).notNull(),
+	// The lowest one. Lines from before request logs were turned off get
+	// negative ones, from the newest to the oldest.
+	first: bigint({ mode: "number" }).notNull().default(0),
 });
 
 export const requestLog = snakeCase.table(

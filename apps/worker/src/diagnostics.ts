@@ -3,7 +3,13 @@ import { createServer } from "node:http";
 import { PubSub } from "@google-cloud/pubsub";
 
 import { redisClient } from "@meetploy/cache";
-import { db, sql, tables, withStatementTimeout } from "@meetploy/db";
+import {
+	db,
+	RequestLogs,
+	sql,
+	tables,
+	withStatementTimeout,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { classifyRequest, parseDiagnosticEvent } from "@meetploy/shared";
 
@@ -79,7 +85,12 @@ export async function persistDiagnostic(event: DiagnosticEvent): Promise<void> {
 				columns: { id: true, projectId: true },
 				with: {
 					project: {
-						columns: { id: true, organizationId: true, status: true },
+						columns: {
+							id: true,
+							organizationId: true,
+							status: true,
+							requestLogs: true,
+						},
 						with: { organization: { columns: { id: true, status: true } } },
 					},
 				},
@@ -91,6 +102,20 @@ export async function persistDiagnostic(event: DiagnosticEvent): Promise<void> {
 				deployment.project.status !== "deleted" &&
 				deployment.project.organization?.status !== "deleted"
 			) {
+				// Sent before the change, delivered after it.
+				if (deployment.project.requestLogs === RequestLogs.OFF) {
+					await tx
+						.delete(tables.requestDiagnosticEvent)
+						.where(
+							sql`${tables.requestDiagnosticEvent.requestId} = ${event.requestId}`,
+						);
+					await tx
+						.delete(tables.requestDiagnostic)
+						.where(
+							sql`${tables.requestDiagnostic.requestId} = ${event.requestId}`,
+						);
+					return;
+				}
 				verifiedScope = {
 					organizationId: scope.organizationId,
 					projectId: scope.projectId,

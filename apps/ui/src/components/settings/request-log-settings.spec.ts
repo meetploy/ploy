@@ -22,6 +22,7 @@ const full: RequestLogSetting = {
 	analyticsInUse: [],
 	appliesAt: null,
 	changes: [],
+	cleanup: null,
 };
 
 function render(setting: Partial<RequestLogSetting>, canManage = true) {
@@ -32,6 +33,8 @@ function render(setting: Partial<RequestLogSetting>, canManage = true) {
 			pending: false,
 			onTurnOff: vi.fn(),
 			onTurnOn: vi.fn(),
+			restarting: false,
+			onRestart: vi.fn(),
 		}),
 	).replaceAll("&#x27;", "'");
 }
@@ -83,5 +86,35 @@ describe("the request logs setting", () => {
 		expect(html).toContain("Test User changed Full to Off");
 		expect(html).toContain("A deleted user changed Off to Full");
 		expect(html).toContain("takes effect by");
+	});
+
+	it("shows how far the deletion is, and starts it again only once it is done", () => {
+		const cleanup = {
+			status: "running" as const,
+			startedAt: "2026-12-26T10:00:00.000Z",
+			completedAt: null,
+			rows: 1234,
+			lastError: "The last attempt failed. It is tried again.",
+		};
+		expect(render({})).not.toContain("Deletion of stored request data");
+		const running = render({ requestLogs: "off", cleanup });
+		expect(running).toContain("is being deleted");
+		expect(running).toContain("1,234 entries");
+		expect(running).toContain(cleanup.lastError);
+		expect(running).not.toContain("Delete again");
+
+		const completed = {
+			...cleanup,
+			status: "completed" as const,
+			completedAt: cleanup.startedAt,
+			lastError: null,
+		};
+		expect(render({ requestLogs: "off", cleanup: completed })).toContain(
+			"Delete again",
+		);
+		expect(
+			render({ requestLogs: "off", cleanup: completed }, false),
+		).not.toContain("Delete again");
+		expect(render({ cleanup: completed })).not.toContain("Delete again");
 	});
 });

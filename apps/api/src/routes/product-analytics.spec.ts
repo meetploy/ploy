@@ -47,6 +47,7 @@ const mocks = vi.hoisted(() => {
 			productAnalyticsConfig: { findFirst: readConfig },
 			project: { findFirst: txProject },
 			productAnalyticsBudget: { findFirst: budget },
+			projectRequestLogsCleanup: { findFirst: vi.fn() },
 			productAnalyticsDeletedEvent: { findMany: async () => [] },
 		},
 		select: vi.fn(() => ({

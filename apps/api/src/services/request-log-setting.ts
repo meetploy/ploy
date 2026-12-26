@@ -5,6 +5,7 @@ import {
 	and,
 	db,
 	eq,
+	isNull,
 	ne,
 	ProjectStatus,
 	RequestLogs,
@@ -13,6 +14,7 @@ import {
 import {
 	REQUEST_LOGS_CHANGE_SECONDS,
 	REQUEST_LOGS_SETTING_ID,
+	REQUEST_LOGS_SETTLE_SECONDS,
 } from "@meetploy/shared";
 import { analyticsCorrelationCacheKey } from "@meetploy/tools/analytics-identity";
 import {
@@ -37,8 +39,77 @@ export async function canTurnRequestLogsOff(): Promise<boolean> {
 	return setting?.enabled ?? false;
 }
 
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Starts the deletion of what is stored about the requests of a project. */
+async function startCleanup(
+	tx: Pick<Transaction, "insert">,
+	projectId: string,
+): Promise<void> {
+	const startedAt = new Date();
+	const values = {
+		startedAt,
+		before: null,
+		step: null,
+		position: null,
+		runAfter: new Date(
+			startedAt.getTime() + REQUEST_LOGS_SETTLE_SECONDS * 1000,
+		),
+		rows: 0,
+		lastError: null,
+		completedAt: null,
+	};
+	await tx
+		.insert(tables.projectRequestLogsCleanup)
+		.values({ projectId, ...values })
+		.onConflictDoUpdate({
+			target: tables.projectRequestLogsCleanup.projectId,
+			set: values,
+		});
+}
+
+/** Starts the deletion over, for example after a restored backup. */
+export async function restartRequestLogsCleanup(
+	projectId: string,
+): Promise<void> {
+	await db.transaction(async (tx) => {
+		const [project] = await tx
+			.select({ requestLogs: tables.project.requestLogs })
+			.from(tables.project)
+			.where(
+				and(
+					eq(tables.project.id, projectId),
+					ne(tables.project.status, ProjectStatus.DELETED),
+				),
+			)
+			.for("update");
+		if (!project) {
+			throw new HTTPException(404, { message: "Project not found" });
+		}
+		if (project.requestLogs !== RequestLogs.OFF) {
+			throw new HTTPException(409, {
+				message:
+					"The request logs of this project are on, so there is nothing to delete",
+			});
+		}
+		await startCleanup(tx, projectId);
+	});
+}
+
+function cleanupStatus(
+	cleanup: typeof tables.projectRequestLogsCleanup.$inferSelect,
+) {
+	const { completedAt, lastError, rows, startedAt, step } = cleanup;
+	const status = completedAt
+		? ("completed" as const)
+		: step === null || step === "billing"
+			? ("waiting" as const)
+			: ("running" as const);
+	return { status, startedAt, completedAt, rows, lastError };
+}
+
 export async function readRequestLogSetting(projectId: string) {
-	const [project, changes, available, analytics] = await Promise.all([
+	const [project, changes, available, analytics, cleanup] = await Promise.all([
 		db.query.project.findFirst({
 			where: {
 				id: { eq: projectId },
@@ -55,6 +126,9 @@ export async function readRequestLogSetting(projectId: string) {
 		}),
 		canTurnRequestLogsOff(),
 		analyticsInUse(projectId),
+		db.query.projectRequestLogsCleanup.findFirst({
+			where: { projectId: { eq: projectId } },
+		}),
 	]);
 	if (!project) {
 		throw new HTTPException(404, { message: "Project not found" });
@@ -68,12 +142,14 @@ export async function readRequestLogSetting(projectId: string) {
 		analyticsInUse: analytics,
 		appliesAt: appliesAt > Date.now() ? new Date(appliesAt) : null,
 		changes,
+		cleanup: cleanup ? cleanupStatus(cleanup) : null,
 	};
 }
 
 /**
  * Changes the setting and records who changed it, both or neither. Turning
- * request logs off also turns off web and product analytics, if confirmed.
+ * request logs off also turns off web and product analytics, if confirmed, and
+ * starts the deletion of what is stored.
  */
 export async function changeRequestLogSetting(change: {
 	projectId: string;
@@ -127,6 +203,20 @@ export async function changeRequestLogSetting(change: {
 			oldValue: project.requestLogs,
 			newValue: requestLogs,
 		});
+		if (off) {
+			await startCleanup(tx, projectId);
+		} else {
+			// What is stored from now on stays.
+			await tx
+				.update(tables.projectRequestLogsCleanup)
+				.set({ before: new Date() })
+				.where(
+					and(
+						eq(tables.projectRequestLogsCleanup.projectId, projectId),
+						isNull(tables.projectRequestLogsCleanup.completedAt),
+					),
+				);
+		}
 		return analytics.length > 0;
 	});
 	if (turnedOff) {

@@ -16,7 +16,19 @@ export const REQUEST_LOGS_OFF_SECTIONS: readonly RequestLogsOffSection[] = [
 		items: [
 			{
 				label: "Request data of this project",
-				text: "What is stored about its requests so far is deleted for good. Turning request logs on again does not bring it back.",
+				text: "What is stored about its requests so far is deleted for good, after it is billed. Turning request logs on again does not bring it back.",
+			},
+			{
+				label: "Web and product analytics",
+				text: "Their visits, events, people and links are deleted for good too. Their settings stay.",
+			},
+			{
+				label: "Console lines, errors and charts",
+				text: "They stay, with the full hour and without the URL and IDs of their requests.",
+			},
+			{
+				label: "Projects that yours has called",
+				text: "Calls through a service binding stay in their logs without your project's name. Calls over a public address are deleted there when they are too old to be kept.",
 			},
 			{
 				label: "Database backups",

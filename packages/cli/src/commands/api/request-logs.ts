@@ -54,6 +54,15 @@ function printSetting(setting: Setting, json?: boolean) {
 	if (setting.appliesAt) {
 		console.log(`Takes effect: by ${setting.appliesAt}`);
 	}
+	if (setting.cleanup) {
+		const { status, rows, completedAt, lastError } = setting.cleanup;
+		console.log(
+			`Deletion of stored request data: ${status}${completedAt ? ` at ${completedAt}` : ""}, ${rows} entries`,
+		);
+		if (lastError) {
+			console.log(`  ${lastError}`);
+		}
+	}
 	for (const change of setting.changes) {
 		console.log(
 			`  ${change.createdAt}  ${change.oldValue} → ${change.newValue}  ${change.user?.name ?? "(deleted user)"}`,
@@ -181,5 +190,22 @@ export function createRequestLogsCommand(): Command {
 		)
 		.option("--json", "Output as JSON")
 		.action(setRequestLogs);
+	command
+		.command("restart-cleanup <projectId>")
+		.description(
+			"Delete the stored request data once more, for example after a restored backup. Request logs must be off",
+		)
+		.option("--json", "Output as JSON")
+		.action(async (projectId: string, options: JsonOption) => {
+			const client = await getApiClient();
+			const { data, error } = await client.POST(
+				"/projects/{id}/request-log-setting/restart-cleanup",
+				{ params: { path: { id: projectId } } },
+			);
+			printSetting(
+				data ?? refuse(messageOf(error, "Could not start the deletion")),
+				options.json,
+			);
+		});
 	return command;
 }

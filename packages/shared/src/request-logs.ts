@@ -22,6 +22,13 @@ export const REQUEST_LOGS_SETTING_ID = "project_request_logs";
  */
 export const REQUEST_LOGS_CHANGE_SECONDS = 35;
 
+/**
+ * When the deletion of what is stored may begin after a change. Leaves time
+ * for the last lookups with the old setting and for the error alerts of the
+ * last minute.
+ */
+export const REQUEST_LOGS_SETTLE_SECONDS = 120;
+
 const HOUR_MS = 3_600_000;
 
 /** The full hour a time falls into. */

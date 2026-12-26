@@ -214,7 +214,7 @@ describe("log retention", () => {
 		const rows = await db.query.liveLogSequence.findMany({
 			where: { deploymentId: { in: [kept, "rettest-gone"] } },
 		});
-		expect(rows).toEqual([{ deploymentId: kept, last: 7 }]);
+		expect(rows).toEqual([{ deploymentId: kept, last: 7, first: 0 }]);
 		await db
 			.delete(tables.liveLogSequence)
 			.where(inArray(tables.liveLogSequence.deploymentId, [kept]));

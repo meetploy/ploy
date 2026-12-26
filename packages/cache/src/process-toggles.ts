@@ -119,6 +119,13 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "request-logs-cleanup",
+		label: "Request logs cleanup",
+		description:
+			"Deletes the stored request data of projects that turned their request logs off.",
+		kind: "job",
+	},
+	{
 		id: "edge-tls-issuance",
 		label: "Edge certificate issuance",
 		description:

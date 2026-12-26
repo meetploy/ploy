@@ -1559,6 +1559,66 @@ export async function moveRequestLogToDeadLetterQueue(
 	}
 }
 
+/**
+ * When the oldest request or console line was added that still waits to be
+ * stored, or null if none waits.
+ */
+export async function oldestWaitingLogTime(): Promise<Date | null> {
+	const oldest = await Promise.all(
+		[REQUEST_LOG_STREAM, LIVE_LOG_STREAM].map((stream) =>
+			streamsRedisClient.xrange(stream, "-", "+", "COUNT", 1),
+		),
+	);
+	const times = oldest.flatMap((entries) =>
+		entries.map(([id]) => Number(id.split("-")[0])),
+	);
+	return times.length > 0 ? new Date(Math.min(...times)) : null;
+}
+
+const DEAD_LETTER_PAGE_SIZE = 500;
+
+/**
+ * Deletes the requests and console lines of these deployments that could not
+ * be stored. Returns how many there were.
+ */
+export async function deleteDeadLetterLogs(
+	deploymentIds: ReadonlySet<string>,
+): Promise<number> {
+	let deleted = 0;
+	for (const stream of [
+		REQUEST_LOG_DEAD_LETTER_STREAM,
+		LIVE_LOG_DEAD_LETTER_STREAM,
+	]) {
+		let start = "-";
+		for (;;) {
+			const entries = await streamsRedisClient.xrange(
+				stream,
+				start,
+				"+",
+				"COUNT",
+				DEAD_LETTER_PAGE_SIZE,
+			);
+			const ids = entries
+				.filter(([, fields]) => {
+					const data = fields[fields.indexOf("data") + 1];
+					const { deploymentId } = JSON.parse(data) as {
+						deploymentId?: string;
+					};
+					return deploymentId !== undefined && deploymentIds.has(deploymentId);
+				})
+				.map(([id]) => id);
+			if (ids.length > 0) {
+				deleted += await streamsRedisClient.xdel(stream, ...ids);
+			}
+			if (entries.length < DEAD_LETTER_PAGE_SIZE) {
+				break;
+			}
+			start = `(${entries[entries.length - 1][0]}`;
+		}
+	}
+	return deleted;
+}
+
 // ============================================================================
 // DB USAGE LOG STREAM FUNCTIONS
 // ============================================================================

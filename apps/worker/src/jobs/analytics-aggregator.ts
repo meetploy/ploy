@@ -7,7 +7,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-const CURSOR_NAME = "analytics-hourly";
+export const CURSOR_NAME = "analytics-hourly";
 
 /**
  * Upper bound on how many freshly ingested rows a single run folds in. The

@@ -23,6 +23,7 @@ import { processEmailInboundJob } from "./email-inbound.js";
 import { processErrorAlertsJob } from "./error-alerts.js";
 import { processInsightsAggregationJob } from "./insights-aggregator.js";
 import { processLogRetentionJob } from "./log-retention.js";
+import { processRequestLogsCleanupJob } from "./request-logs-cleanup.js";
 
 import type { WorkerJob } from "./types.js";
 
@@ -111,6 +112,12 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:log-retention:lock",
 		intervalMs: 60 * 60 * 1000, // hourly
 		execute: processLogRetentionJob,
+	},
+	{
+		name: "request-logs-cleanup",
+		lockKey: "worker:request-logs-cleanup:lock",
+		intervalMs: 5000,
+		execute: processRequestLogsCleanupJob,
 	},
 	{
 		name: "dns-sync",

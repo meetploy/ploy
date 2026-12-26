@@ -21,6 +21,7 @@ import {
 	type SQL,
 	tables,
 } from "../../packages/db/src/index.js";
+import { REQUEST_LOGS_SETTLE_SECONDS } from "../../packages/shared/src/index.js";
 import { authSchemaSql } from "../../packages/tools/src/auth/schema.js";
 import {
 	setupTestDatabase,
@@ -418,6 +419,64 @@ const WITH_EXACT_TIMES = [
 	"output handler",
 ];
 
+/** What stays after request logs of the project were turned off, and why. */
+const NOT_CLEANED: { place: RegExp; text?: RegExp; why: string }[] = [
+	...EXACT_TIMES_ALLOWED.filter(({ place }) =>
+		/analytics_cursor|diagnostics:metrics|project_cron_binding|output/.test(
+			place.source,
+		),
+	),
+	{
+		place: /^public\.a_new_table$/,
+		why: "made by this test",
+	},
+	{
+		place: /^public\.project(_request_logs_cleanup)?$/,
+		why: "when a member changed the setting",
+	},
+	{
+		place: /^public\.organization$/,
+		why: "when the organization last paid, for all of its projects",
+	},
+	{
+		place: /^public\.(request_log|project_analytics_hourly|live_log)$/,
+		text: /"deployment_id": "deployment-neighbor-/,
+		why: "the called project has full request logs",
+	},
+	{
+		place: /^public\.request_log_correlation$/,
+		why: "of the request to the called project",
+	},
+	{
+		place: /^redis \w+_stream$/,
+		text: / last id /,
+		why: "when anything was last added, by any project",
+	},
+	{
+		place: /^organization-search-off-/,
+		why: "of the traffic before",
+	},
+	// Not cleaned yet, see docs/request-logs-setting.md.
+	{
+		place:
+			/^public\.(cron_execution|queue_message|timer_entry|workflow_execution|workflow_step_execution)$/,
+		why: "waiting work",
+	},
+	{
+		place:
+			/^public\.(db_usage_log|internal_usage_log|query_insights_aggregate|query_plan_sample|queue_usage_log|workflow_usage_log)$/,
+		why: "usage",
+	},
+	{
+		place: /^organization-search-full-(auth ploy_\w+|state kv)$/,
+		why: "sign-in data and state",
+	},
+	{
+		place: /^redis (ploy-auth:|cache-usage:|organization-search-full:cache:)/,
+		why: "sign-in data and caches",
+	},
+];
+
 const describeFinding = ({ place, text, ...found }: Finding) =>
 	`${place}: ${JSON.stringify(found)} in ${text.slice(0, 600)}`;
 
@@ -554,5 +613,51 @@ describe("the same traffic with full request logs", () => {
 
 	it("costs the same", async () => {
 		expect(await priceOf("full")).toBeCloseTo(await priceOf("off"), 9);
+	});
+
+	describe("after request logs were turned off", () => {
+		beforeAll(async () => {
+			const { projectId } = configs.full;
+			await db
+				.update(tables.project)
+				.set({ requestLogs: RequestLogs.OFF })
+				.where(eq(tables.project.id, projectId));
+			// As if the change was made a while ago.
+			const startedAt = new Date(
+				Date.now() - REQUEST_LOGS_SETTLE_SECONDS * 1000,
+			);
+			await db
+				.insert(tables.projectRequestLogsCleanup)
+				.values({ projectId, startedAt, runAfter: startedAt });
+			await vi.waitFor(
+				async () => {
+					const cleanup = await db.query.projectRequestLogsCleanup.findFirst({
+						where: { projectId: { eq: projectId } },
+					});
+					expect(cleanup).toMatchObject({
+						lastError: null,
+						completedAt: expect.any(Date) as Date,
+					});
+				},
+				{ timeout: 150_000, interval: 1000 },
+			);
+			findings = (
+				await search.find([...Object.values(caller), "secret-", ...ids])
+			).filter(
+				(finding) =>
+					!NOT_CLEANED.some(
+						({ place, text }) =>
+							place.test(finding.place) && (text?.test(finding.text) ?? true),
+					),
+			);
+		}, 200_000);
+
+		it("is found in none of the places that are cleaned", () => {
+			expect(findings.map(describeFinding)).toEqual([]);
+		});
+
+		it("still costs the same", async () => {
+			expect(await priceOf("full")).toBeCloseTo(await priceOf("off"), 9);
+		});
 	});
 });

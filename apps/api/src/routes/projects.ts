@@ -33,6 +33,7 @@ import {
 import {
 	changeRequestLogSetting,
 	readRequestLogSetting,
+	restartRequestLogsCleanup,
 } from "@/services/request-log-setting.js";
 import { createPloyRepository } from "@/services/storage-repository.js";
 import {
@@ -872,6 +873,23 @@ const requestLogSettingSchema = z.object({
 			}),
 		)
 		.openapi({ description: "The last changes, newest first" }),
+	cleanup: z
+		.object({
+			status: z.enum(["waiting", "running", "completed"]),
+			startedAt: z.date(),
+			completedAt: z.date().nullable(),
+			rows: z.number().int().openapi({
+				description: "Stored entries deleted or stripped so far",
+			}),
+			lastError: z.string().nullable().openapi({
+				description: "Set while the last attempt failed. It is tried again.",
+			}),
+		})
+		.nullable()
+		.openapi({
+			description:
+				"The deletion of what was stored about requests before the request logs were turned off; null if they never were",
+		}),
 });
 
 const requestLogSettingResponses = {
@@ -984,6 +1002,43 @@ projects.openapi(updateRequestLogSetting, async (c) => {
 		requestLogs: requestLogs as RequestLogs,
 		turnOffAnalytics: turnOffAnalytics ?? false,
 	});
+	return c.json(await readRequestLogSetting(id), 200);
+});
+
+const restartCleanupOfRequestLogs = createRoute({
+	method: "post",
+	path: "/{id}/request-log-setting/restart-cleanup",
+	description:
+		"Start the deletion of the stored request data over, while request logs are off. Turning them off has started it already, so this is only needed if data came back, for example with a restored backup. Owners and admins only.",
+	request: { params: z.object({ id: z.string() }) },
+	responses: {
+		...requestLogSettingResponses,
+		403: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Only organization owners and admins may do this.",
+		},
+		409: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Request logs are on.",
+		},
+	},
+});
+
+projects.use(
+	"/:id/request-log-setting/restart-cleanup",
+	requireProjectOrgRoleForMutations("id", ["POST"]),
+);
+projects.openapi(restartCleanupOfRequestLogs, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+	const { id } = c.req.valid("param");
+	await restartRequestLogsCleanup(id);
 	return c.json(await readRequestLogSetting(id), 200);
 });
 

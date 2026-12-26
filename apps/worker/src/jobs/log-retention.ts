@@ -125,7 +125,7 @@ function logTableName(table: LogTable): string {
 }
 
 /** Delete the log rows the `ids` subquery selects, by primary key. */
-async function deleteLogRows(
+export async function deleteLogRows(
 	tx: RetentionTx,
 	table: LogTable,
 	ids: SQLWrapper,
