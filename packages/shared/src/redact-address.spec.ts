@@ -4,6 +4,7 @@ import {
 	isSensitiveParameterName,
 	redactAddress,
 	redactAddressesInText,
+	redactOrigin,
 	redactUncaughtErrorLog,
 } from "./redact-address.js";
 
@@ -234,10 +235,13 @@ describe("redactAddress", () => {
 		expect(redactAddress(`/x?next=${value}&q=1`)).toBe("/x?next=REDACTED&q=1");
 	});
 
-	it("hides an address whose login has no clear end", () => {
-		expect(redactAddress("https://user:pa/ss@app.example.test/")).toBe(
-			"REDACTED",
-		);
+	it.each([
+		"https://user:pa/ss@app.example.test/",
+		"https://user:pa?ss@app.example.test/",
+		"https://user:pa#ss@app.example.test/",
+	])("hides an address whose login has no clear end: %s", (address) => {
+		expect(redactAddress(address)).toBe("REDACTED");
+		expect(redactOrigin(address)).toBe("REDACTED");
 	});
 
 	it("finds a name the URL parser would put together", () => {
@@ -370,5 +374,21 @@ describe("redactUncaughtErrorLog", () => {
 	it("leaves what the app logs itself", () => {
 		const log = { message: [text], metadata: { source: "worker" } };
 		expect(redactUncaughtErrorLog(log)).toBe(log);
+	});
+});
+
+describe("redactOrigin", () => {
+	it.each([
+		["https://app.example.test", "https://app.example.test"],
+		["https://app.example.test/", "https://app.example.test/"],
+		["null", "null"],
+		[
+			"https://user:pw@app.example.test/a%20b?q=1&code=abc#x",
+			"https://app.example.test/a%20b",
+		],
+		["/verify-email?email=a%40b.test", "/verify-email"],
+	])("keeps no query of %s", (origin, expected) => {
+		expect(redactOrigin(origin)).toBe(expected);
+		expect(redactOrigin(expected)).toBe(expected);
 	});
 });

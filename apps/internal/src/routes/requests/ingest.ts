@@ -10,6 +10,7 @@ import { db } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	redactAddress,
+	redactOrigin,
 	WORKER_JOB_KINDS,
 	type WorkerJobKind,
 } from "@meetploy/shared";
@@ -117,7 +118,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 
 	// The handler redacts both already, except one from before it did.
 	const url = redactAddress(payload.url);
-	const origin = payload.origin && redactAddress(payload.origin);
+	const origin = payload.origin && redactOrigin(payload.origin);
 
 	try {
 		// Resolve deployment from URL

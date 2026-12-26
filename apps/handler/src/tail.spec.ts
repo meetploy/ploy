@@ -1022,11 +1022,50 @@ describe("values of sensitive parameters in addresses", () => {
 		expect(
 			JSON.parse(bodies.get("http://internal/requests/ingest") ?? ""),
 		).toMatchObject({
-			origin: `https://app.example.test/reset${redactedQuery}`,
+			origin: "https://app.example.test/reset",
 			headers: {
+				Referer: `https://app.example.test/reset${redactedQuery}`,
 				"User-Agent": "Mozilla/5.0 (+https://bot.example.test/?about)",
 			},
 		});
+	});
+
+	it.each([
+		["/callback", "code=hunter2&state=s1", "code=REDACTED&state=s1"],
+		[
+			"/api/auth/callback/github",
+			"state=s1&code=hunter2",
+			"state=s1&code=REDACTED",
+		],
+		[
+			"/verify-email",
+			"email=hunter2%40b.test&code=hunter2&token=hunter2",
+			"email=REDACTED&code=REDACTED&token=REDACTED",
+		],
+	])("are hidden on %s", async (path, sent, stored) => {
+		const bodies = await tail({
+			scriptName: "main",
+			logs: [{ level: "log", message: ["hello"], timestamp: 1 }],
+			event: {
+				request: {
+					url: `https://app.example.test${path}?${sent}`,
+					method: "GET",
+					headers: { Referer: `https://app.example.test${path}?${sent}` },
+				},
+				response: { status: 200 },
+			},
+		});
+
+		expect(bodies.size).toBe(2);
+		for (const body of bodies.values()) {
+			expect(body).not.toContain(SECRET);
+			expect(JSON.parse(body)).toMatchObject({
+				url: `https://app.example.test${path}?${stored}`,
+			});
+		}
+		expect(
+			JSON.parse(bodies.get("http://internal/requests/ingest") ?? ""),
+		).toMatchObject({ origin: `https://app.example.test${path}` });
 	});
 
 	it("do not leave the handler with the logs of a user worker", async () => {

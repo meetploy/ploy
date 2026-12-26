@@ -154,9 +154,28 @@ describe("request log ingestion from an older handler", () => {
 			deploymentId: "deployment_123",
 			path,
 			url: `https://example.ploy.dev${path}`,
-			origin: `https://example.ploy.dev${path}`,
+			origin: "https://example.ploy.dev//login",
 		});
 		expect(resolveDeploymentId).toHaveBeenCalledWith("example.ploy.dev");
+	});
+
+	it.each([
+		["/callback?code=hunter2&state=s1", "/callback?code=REDACTED&state=s1"],
+		[
+			"/verify-email?email=hunter2&code=hunter2",
+			"/verify-email?email=REDACTED&code=REDACTED",
+		],
+	])("hides email and code in %s", async (sent, stored) => {
+		expect(
+			await ingest({
+				url: `https://example.ploy.dev${sent}`,
+				origin: `https://example.ploy.dev${sent}`,
+			}),
+		).toMatchObject({
+			path: stored,
+			url: `https://example.ploy.dev${stored}`,
+			origin: `https://example.ploy.dev${stored.split("?")[0]}`,
+		});
 	});
 
 	it("leaves everything else as it was", async () => {

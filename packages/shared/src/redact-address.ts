@@ -317,10 +317,11 @@ function redact(address: string): string {
 	const visible = userInfo
 		? userInfo[1] + head.slice(userInfo[0].length)
 		: head;
-	// `https://user:pa/ss@host/`: no telling where the password ends.
+	// `https://user:pa/ss@host/`, `https://user:pa?ss@host/`: no telling where
+	// the password ends.
 	if (
 		/^[\0- ]*https?:/i.test(visible) &&
-		visible.includes("@") &&
+		address.includes("@") &&
 		!URL.canParse(visible)
 	) {
 		return REDACTED;
@@ -352,7 +353,15 @@ export function redactAddress(address: string): string {
 	}
 }
 
-/** The same for the addresses inside a text, such as `Invalid URL: /x?token=1`. */
+/**
+ * Where a request came from (`Origin`, or a whole `Referer`), as it may be
+ * stored: a redacted address without its query.
+ */
+export function redactOrigin(origin: string): string {
+	return redactAddress(origin).split("?", 1)[0];
+}
+
+/** `redactAddress` for the addresses inside a text, such as `Invalid URL: /x?token=1`. */
 export function redactAddressesInText(text: string): string {
 	return text.replace(/[^\s"'`<>]+/g, (run) => {
 		const start = Math.max(0, run.search(/https?:|\//i));

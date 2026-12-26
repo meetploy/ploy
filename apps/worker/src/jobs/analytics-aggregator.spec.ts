@@ -434,6 +434,8 @@ describe("analytics aggregator", () => {
 			"/login?page=2&projectkey=REDACTED",
 			"/list?page=2&sort=a%20b",
 			"/plain",
+			"/callback?code=hunter2&state=s1",
+			"/verify-email?email=hunter2&code=hunter2",
 		];
 		for (const [index, path] of paths.entries()) {
 			await insertRequestLog({
@@ -446,7 +448,12 @@ describe("analytics aggregator", () => {
 						? "https://user:hunter2@a.example.test/?token=hunter2#hunter2"
 						: index === 1
 							? "https://b.example.test"
-							: undefined,
+							: index === 2
+								? "https://a.example.test/?utm_source=x"
+								: // The same text in both columns.
+									index === 6
+									? path
+									: undefined,
 			});
 		}
 
@@ -469,10 +476,13 @@ describe("analytics aggregator", () => {
 			"/login?page=2&projectkey=REDACTED": 2,
 			"/list?page=2&sort=a%20b": 1,
 			"/plain": 1,
+			"/callback?code=REDACTED&state=s1": 1,
+			"/verify-email?email=REDACTED&code=REDACTED": 1,
 		});
 		expect(counts("origin")).toEqual({
-			"https://a.example.test/?token=REDACTED": 1,
+			"https://a.example.test/": 2,
 			"https://b.example.test": 1,
+			"/callback": 1,
 			direct: 4,
 		});
 

@@ -6,7 +6,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { REDACTED, redactAddress } from "@meetploy/shared";
+import { REDACTED, redactAddress, redactOrigin } from "@meetploy/shared";
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -63,22 +63,39 @@ const requestLogBatch = sql`
 `;
 
 /**
- * The stored form of each address in the batch that can hold a sensitive
- * value, as JSON. New rows are redacted before they are stored, older ones are
- * not, and the breakdown outlives the rows it was counted from.
+ * The stored form of each path and origin in the batch that can hold a
+ * sensitive value, as one JSON object each: joining a single list filtered by
+ * dimension makes Postgres expect one row and loop over the whole batch. New
+ * rows are redacted before they are stored, older ones are not, and the
+ * breakdown outlives the rows it was counted from.
  */
-async function redactedAddresses(tx: Transaction): Promise<string> {
-	const result = await tx.execute<{ address: string }>(sql`
+async function redactedAddresses(
+	tx: Transaction,
+): Promise<{ paths: string; origins: string }> {
+	const result = await tx.execute<{
+		dimension: "path" | "origin";
+		address: string;
+	}>(sql`
 		with raw as (select rl.path, rl.origin ${requestLogBatch})
-		select path as address from raw where path ~ '[?#]'
+		select 'path' as dimension, path as address from raw where path ~ '[?#]'
 		union
-		select origin from raw where origin ~ '[?#@]'
+		select 'origin', origin from raw where origin ~ '[?#@]'
 	`);
-	return JSON.stringify(
-		Object.fromEntries(
-			result.rows.map(({ address }) => [address, redactAddress(address)]),
-		),
-	);
+	const redacted = (
+		dimension: "path" | "origin",
+		redact: (address: string) => string,
+	) =>
+		JSON.stringify(
+			Object.fromEntries(
+				result.rows
+					.filter((row) => row.dimension === dimension)
+					.map(({ address }) => [address, redact(address)]),
+			),
+		);
+	return {
+		paths: redacted("path", redactAddress),
+		origins: redacted("origin", redactOrigin),
+	};
 }
 
 /**
@@ -106,11 +123,13 @@ async function redactedAddresses(tx: Transaction): Promise<string> {
  * `raw` sees the pre-statement cursor value while `advance` writes the new one.
  */
 async function aggregateRequestLogs(tx: Transaction): Promise<number> {
-	const addresses = await redactedAddresses(tx);
+	const { paths, origins } = await redactedAddresses(tx);
 	const result = await tx.execute(sql`
-		with redacted as (
-			select key as address, value as redacted
-			from json_each_text(${addresses}::json)
+		with redacted_paths as (
+			select key as address, value as redacted from json_each_text(${paths}::json)
+		),
+		redacted_origins as (
+			select key as address, value as redacted from json_each_text(${origins}::json)
 		),
 		raw as (
 			select
@@ -256,14 +275,14 @@ async function aggregateRequestLogs(tx: Transaction): Promise<number> {
 					else coalesce(b.origin, 'direct')
 				end
 			from batch as b
-			left join redacted as o on o.address = b.origin
+			left join redacted_origins as o on o.address = b.origin
 			union all
 			select b.deployment_id, b.period_start, 'path', case
 					when b.path ~ '[?#]' then coalesce(p.redacted, regexp_replace(b.path, '[?#].*', '') || ${`?${REDACTED}`})
 					else b.path
 				end
 			from batch as b
-			left join redacted as p on p.address = b.path
+			left join redacted_paths as p on p.address = b.path
 			where b.path <> ''
 			union all
 			select b.deployment_id, b.period_start, 'status_code', b.status_code::text

@@ -9,6 +9,7 @@ import {
 	isRequestId,
 	MAX_LOG_FIELD_CHARS,
 	redactAddress,
+	redactOrigin,
 	redactUncaughtErrorLog,
 	REQUEST_ID_HEADER,
 	truncateLogString,
@@ -635,7 +636,7 @@ export default {
 										? userWorkerUsage.outcome
 										: event.outcome,
 								eventTimestamp: event.eventTimestamp,
-								origin: origin && redactAddress(origin),
+								origin: origin && redactOrigin(origin),
 								userAgent,
 								handlerPod: env.HANDLER_POD || undefined,
 							}),
