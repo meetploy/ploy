@@ -6,13 +6,12 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
-
 import {
 	fullHourIfSql,
 	requestLogsOffSql,
 	storedTimeSql,
 	timeSql,
-} from "./anonymous-rows.js";
+} from "@meetploy/db/anonymous-rows";
 
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 

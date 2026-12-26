@@ -7,6 +7,7 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
+import { requestLogsOff, storedTimeSql } from "@meetploy/db/anonymous-rows";
 import {
 	runBackgroundTask,
 	runProjectWork,
@@ -23,7 +24,6 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { jobConcurrencySql, usageHeldSql } from "./admission.js";
-import { requestLogsOff, storedTimeSql } from "./anonymous-rows.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 import { InFlightWork } from "./in-flight.js";
 import {

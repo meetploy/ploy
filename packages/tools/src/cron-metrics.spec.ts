@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	returning: vi.fn(),
 }));
 vi.mock("@meetploy/instrumentation", () => ({
+	runProjectWork: async (_off: boolean, fn: () => unknown) => await fn(),
 	recordPlatformOperation: mocks.record,
 }));
 vi.mock("@meetploy/logger", () => ({

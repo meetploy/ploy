@@ -6,6 +6,11 @@ import {
 	MessageStatus,
 	tables,
 } from "@meetploy/db";
+import {
+	requestLogsOff,
+	requestLogsOffSql,
+	storedTimeSql,
+} from "@meetploy/db/anonymous-rows";
 import { runBackgroundTask, runProjectWork } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
@@ -17,11 +22,6 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { jobConcurrencySql, usageHeldSql } from "./admission.js";
-import {
-	requestLogsOff,
-	requestLogsOffSql,
-	storedTimeSql,
-} from "./anonymous-rows.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 import { InFlightWork, type StopPolling } from "./in-flight.js";
 import { recordQueueOutcome } from "./operation-outcomes.js";

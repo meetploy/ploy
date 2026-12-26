@@ -10,6 +10,7 @@ import {
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
+import { projectLogsOff, storedTimeSql } from "@meetploy/db/anonymous-rows";
 import {
 	runBackgroundTask,
 	recordPlatformOperation,
@@ -21,7 +22,12 @@ import {
 	usageLimitsEnforced,
 	type CronField,
 } from "@meetploy/shared";
-import { deliverCronRun, startPollingLoop } from "@meetploy/tools";
+import {
+	cronRunIdentity,
+	deliverCronRun,
+	settledCronTimes,
+	startPollingLoop,
+} from "@meetploy/tools";
 
 import { jobConcurrency } from "./admission.js";
 import { InFlightWork, type StopPolling } from "./in-flight.js";
@@ -187,7 +193,8 @@ export async function claimDueTicks(
 
 	const claimed = await tx.execute(sql`
 		update project_cron_binding as pcb
-		set last_triggered_tick = v.tick, updated_at = now()
+		set last_triggered_tick = v.tick,
+			updated_at = ${storedTimeSql(sql`pcb.project_id`, sql`now()::timestamp`)}
 		from (values ${values}) as v(id, tick)
 		where pcb.id = v.id
 			and (pcb.last_triggered_tick is null or pcb.last_triggered_tick < v.tick)
@@ -218,7 +225,7 @@ export async function findActiveCronBindings() {
 		},
 		with: {
 			project: {
-				columns: { deploymentUrl: true },
+				columns: { deploymentUrl: true, requestLogs: true },
 				with: { organization: { columns: { plan: true } } },
 			},
 		},
@@ -297,6 +304,7 @@ export async function claimCronRuns(
 			.insert(tables.cronExecution)
 			.values(
 				[...claimed.values()].map(({ binding, tick }) => ({
+					...cronRunIdentity(projectLogsOff(binding.project)),
 					projectCronBindingId: binding.id,
 					bindingName: binding.bindingName,
 					cronExpression: binding.cronExpression,
@@ -314,7 +322,7 @@ export async function claimCronRuns(
 	});
 }
 
-async function pollCronBindings(otherBrokers: boolean): Promise<void> {
+export async function pollCronBindings(otherBrokers: boolean): Promise<void> {
 	const now = new Date();
 
 	const bindings = await findActiveCronBindings();
@@ -381,6 +389,7 @@ async function pollCronBindings(otherBrokers: boolean): Promise<void> {
 				deliverCronRun(row, execution, {
 					deploymentHost: project?.deploymentUrl ?? "",
 					scheduledTime: tick,
+					requestLogsOff: projectLogsOff(project),
 				}),
 			).catch((err) => {
 				logger.error("Unexpected cron trigger error", {
@@ -438,7 +447,14 @@ export async function failAbandonedCronRuns(now = new Date()): Promise<number> {
 		.update(tables.cronExecution)
 		.set({
 			status: CronExecutionStatus.FAILED,
-			completedAt: now,
+			// A run whose binding is gone cannot be opened by anybody any more.
+			...settledCronTimes(
+				sql`coalesce((
+					select binding.project_id from project_cron_binding binding
+					where binding.id = ${tables.cronExecution.projectCronBindingId}
+				), '')`,
+				now,
+			),
 			errorMessage: "Abandoned: the run never reported an outcome",
 		})
 		.where(

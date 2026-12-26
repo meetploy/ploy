@@ -138,12 +138,34 @@ The statement that ends a run (`settleExecutions()`) rounds all of it, in its st
 - **What it costs:** the start and end of a run are full hours, so the API answers `null` for its duration; steps keep theirs. In lists, runs of the same hour have no order. A cancelled run starts no further step, while with `full` it goes on in the background.
 - What the broker logs follows the rules for queue messages.
 
+### Cron runs and timers
+
+A row in `cron_execution` has a random id. `scheduled_time` and `triggered_at` are exact while the run is going on, because the app is told its scheduled time, a second broker must not start the same one, and a run that never reports back must be noticed. The update that ends a run rounds them.
+
+A waiting row in `timer_entry` keeps only its due time (`scheduled_time`). While it is being delivered, `claimed_at` says until when no other broker takes it. The update that ends a timer rounds both.
+
+| What happens                                          | Rounded at the latest                                                                              |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Cron run completed or failed                          | at that moment                                                                                     |
+| Broker stopped during a cron run, or its cron is gone | after 60 to 65 minutes, by `failAbandonedCronRuns()` of the next broker                            |
+| Timer fired, or it has no host                        | at that moment                                                                                     |
+| Timer deleted by the app                              | the row is deleted                                                                                 |
+| Timer repeats, or its delivery failed                 | it waits again, with the time of the next round or attempt (5 seconds later, as often as it fails) |
+| Broker stopped during the delivery of a timer         | taken again after 60 seconds                                                                       |
+| Project or organization of a timer deleted            | when it is due, or within 5 minutes by `cancelTimersOfDeletedProjects()`, however far away that is |
+
+- `project_cron_binding.last_triggered_tick` keeps the exact second of the last scheduled run, so that none runs twice. It follows from the schedule of the cron and says nothing about a caller. Runs started by hand do not change it.
+- The id of a timer is chosen by the app and stays as it is.
+- Runs and timers from before the setting was turned off are rounded when they end. The id of such a cron run still contains the time until the stored data is deleted.
+- **What it costs:** the times of a run in the dashboard and the API are full hours, and runs of the same hour have no order. The duration stays exact.
+- What the broker logs follows the rules for queue messages.
+
 `runProjectWork()` keeps the lines and spans of work that a background task finds quiet, and `storedTimeSql()` does the rounding.
 
 ## Not covered yet
 
 - Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
-- Cron and timer runs, and incoming email.
+- Incoming email.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
 - Database backups keep deleted data for as long as the backups are kept.

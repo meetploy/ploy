@@ -759,6 +759,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.timerEntry.timerId,
 			to: r.timer.id,
 		}),
+		sourceProject: r.one.project({
+			from: r.timerEntry.sourceProjectId,
+			to: r.project.id,
+		}),
 	},
 	projectCronBinding: {
 		project: r.one.project({

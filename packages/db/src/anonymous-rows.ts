@@ -1,25 +1,36 @@
 import { sql, type SQL } from "drizzle-orm";
 
-import { RequestLogs } from "@meetploy/db";
+import { RequestLogs } from "./schema.js";
 
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+
+type ProjectId = string | SQL | AnyPgColumn;
 
 /**
  * SQL predicate that is true if a row of this project must not tell the time
  * of a request: its request logs are off, or the project is gone and nobody
  * can say. A row without a project belongs to nobody and stays as it is.
  *
- * Built per call, like `activeScopeSql`.
+ * Built per call, so that no query part is shared between statements.
  */
-export function requestLogsOffSql(projectId: SQL | AnyPgColumn): SQL<boolean> {
+export function requestLogsOffSql(projectId: ProjectId): SQL<boolean> {
+	const id =
+		typeof projectId === "string" ? sql`${projectId}::text` : projectId;
 	return sql<boolean>`(
-		${projectId} is not null
+		${id} is not null
 		and not exists (
 			select 1 from project full_project
-			where full_project.id = ${projectId}
+			where full_project.id = ${id}
 				and full_project.request_logs = ${RequestLogs.FULL}
 		)
 	)`;
+}
+
+/** The same for a project that was read, or was not found. */
+export function projectLogsOff(
+	project: { requestLogs: RequestLogs } | null | undefined,
+): boolean {
+	return project?.requestLogs !== RequestLogs.FULL;
 }
 
 /** The same for a row that was read with its project. */
@@ -27,10 +38,7 @@ export function requestLogsOff(row: {
 	sourceProjectId: string | null;
 	sourceProject: { requestLogs: RequestLogs } | null;
 }): boolean {
-	return (
-		row.sourceProjectId !== null &&
-		row.sourceProject?.requestLogs !== RequestLogs.FULL
-	);
+	return row.sourceProjectId !== null && projectLogsOff(row.sourceProject);
 }
 
 /** `time`, or its full hour if the row must not tell the exact one. */
@@ -44,7 +52,7 @@ export function fullHourIfSql(
 
 /** `time`, or its full hour in a row of a project with request logs off. */
 export function storedTimeSql(
-	projectId: SQL | AnyPgColumn,
+	projectId: ProjectId,
 	time: SQL | AnyPgColumn,
 ): SQL<Date> {
 	return fullHourIfSql(requestLogsOffSql(projectId), time);

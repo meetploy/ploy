@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
 	and,
 	CronExecutionStatus,
@@ -7,8 +9,17 @@ import {
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
-import { recordPlatformOperation } from "@meetploy/instrumentation";
+import {
+	projectLogsOff,
+	storedTimeSql,
+	timeSql,
+} from "@meetploy/db/anonymous-rows";
+import {
+	recordPlatformOperation,
+	runProjectWork,
+} from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import { fullHour } from "@meetploy/shared";
 
 import { handlerInternalFetch } from "./handler-affinity.js";
 import { recordProjectFailure } from "./project-failure-log.js";
@@ -95,6 +106,34 @@ async function recordCronFailure(
 	});
 }
 
+/**
+ * What a new run says about time. With request logs off, `scheduledTime` and
+ * `triggeredAt` are exact only until it ends, see `settledCronTimes`. The
+ * default id would be made of the exact time.
+ */
+export function cronRunIdentity(requestLogsOff: boolean) {
+	return requestLogsOff
+		? { id: randomUUID(), createdAt: fullHour(Date.now()) }
+		: undefined;
+}
+
+/** The times of a run that has ended, for the update that ends it. */
+export function settledCronTimes(
+	projectId: Parameters<typeof storedTimeSql>[0],
+	completedAt = new Date(),
+) {
+	const { cronExecution } = tables;
+	return {
+		createdAt: storedTimeSql(projectId, cronExecution.createdAt),
+		scheduledTime: storedTimeSql(projectId, cronExecution.scheduledTime),
+		triggeredAt: storedTimeSql(projectId, cronExecution.triggeredAt),
+		completedAt: storedTimeSql(
+			projectId,
+			timeSql(completedAt, cronExecution.completedAt),
+		),
+	};
+}
+
 export interface TriggerCronOptions {
 	scheduledTime?: Date;
 }
@@ -124,10 +163,12 @@ export async function triggerCronBinding(
 	// renamed.
 	const deploymentHost = project.deploymentUrl;
 	const scheduledTime = options.scheduledTime ?? new Date();
+	const requestLogsOff = projectLogsOff(project);
 
 	const [execution] = await db
 		.insert(tables.cronExecution)
 		.values({
+			...cronRunIdentity(requestLogsOff),
 			projectCronBindingId: binding.id,
 			bindingName: binding.bindingName,
 			cronExpression: binding.cronExpression,
@@ -141,17 +182,31 @@ export async function triggerCronBinding(
 	return await deliverCronRun(binding, execution, {
 		deploymentHost,
 		scheduledTime,
+		requestLogsOff,
 	});
+}
+
+interface CronDelivery {
+	deploymentHost: string;
+	scheduledTime: Date;
 }
 
 /** Sends a run that is already recorded as running, and records its outcome. */
 export async function deliverCronRun(
 	binding: typeof tables.projectCronBinding.$inferSelect,
 	execution: typeof tables.cronExecution.$inferSelect,
-	{
-		deploymentHost,
-		scheduledTime,
-	}: { deploymentHost: string; scheduledTime: Date },
+	{ requestLogsOff, ...delivery }: CronDelivery & { requestLogsOff: boolean },
+): Promise<typeof tables.cronExecution.$inferSelect> {
+	return await runProjectWork(
+		requestLogsOff,
+		async () => await sendCronRun(binding, execution, delivery),
+	);
+}
+
+async function sendCronRun(
+	binding: typeof tables.projectCronBinding.$inferSelect,
+	execution: typeof tables.cronExecution.$inferSelect,
+	{ deploymentHost, scheduledTime }: CronDelivery,
 ): Promise<typeof tables.cronExecution.$inferSelect> {
 	const startedAt = Date.now();
 
@@ -185,7 +240,7 @@ export async function deliverCronRun(
 				.update(tables.cronExecution)
 				.set({
 					status: CronExecutionStatus.COMPLETED,
-					completedAt: new Date(),
+					...settledCronTimes(binding.projectId),
 					durationMs,
 				})
 				.where(
@@ -219,7 +274,7 @@ export async function deliverCronRun(
 			.update(tables.cronExecution)
 			.set({
 				status: CronExecutionStatus.FAILED,
-				completedAt: new Date(),
+				...settledCronTimes(binding.projectId),
 				durationMs,
 				errorMessage: errorText.slice(0, 4000),
 			})
@@ -260,7 +315,7 @@ export async function deliverCronRun(
 			.update(tables.cronExecution)
 			.set({
 				status: CronExecutionStatus.FAILED,
-				completedAt: new Date(),
+				...settledCronTimes(binding.projectId),
 				durationMs,
 				errorMessage: errorMessage.slice(0, 4000),
 			})

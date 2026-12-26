@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { activatedAtForNewOrganization } from "@/lib/billing.js";
 import { lockOrganizations } from "@/lib/organization-owners.js";
-import { runDurationMs } from "@/lib/run-times.js";
+import { runDurationMs, runsSince } from "@/lib/run-times.js";
 import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
@@ -1682,7 +1682,7 @@ organization.openapi(getOrganizationCronExecutions, async (c) => {
 	const whereClause: {
 		projectCronBindingId: string;
 		status?: { eq: CronExecutionStatus };
-		triggeredAt?: { gte: Date };
+		triggeredAt?: ReturnType<typeof runsSince>;
 	} = {
 		projectCronBindingId: bindingId,
 	};
@@ -1692,7 +1692,7 @@ organization.openapi(getOrganizationCronExecutions, async (c) => {
 	}
 
 	if (sinceDate) {
-		whereClause.triggeredAt = { gte: sinceDate };
+		whereClause.triggeredAt = runsSince(sinceDate);
 	}
 
 	// Fetch one extra row to determine `hasMore` without a separate COUNT(*)
@@ -1701,7 +1701,7 @@ organization.openapi(getOrganizationCronExecutions, async (c) => {
 		where: whereClause,
 		limit: limit + 1,
 		offset,
-		orderBy: (e, { desc }) => [desc(e.triggeredAt)],
+		orderBy: (e, { desc }) => [desc(e.triggeredAt), desc(e.id)],
 	});
 
 	const hasMore = rows.length > limit;

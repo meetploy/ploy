@@ -6,10 +6,10 @@ import {
 	tables,
 	WorkflowExecutionStatus,
 } from "@meetploy/db";
+import { storedTimeSql, timeSql } from "@meetploy/db/anonymous-rows";
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { recordProjectFailure } from "@meetploy/tools";
 
-import { storedTimeSql, timeSql } from "./anonymous-rows.js";
 import { settleExecutions } from "./workflow-rows.js";
 
 /**
