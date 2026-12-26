@@ -103,6 +103,7 @@ export type {
 	SandboxGitCheckoutOptions,
 	SandboxProcessInfo,
 	SandboxProcessOptions,
+	SandboxStartCheck,
 } from "./sandbox.js";
 
 // Service binding types
