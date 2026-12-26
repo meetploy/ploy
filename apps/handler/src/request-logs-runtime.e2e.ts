@@ -632,7 +632,10 @@ describe("a project with request logs off", () => {
 		};
 		for (const [path, failure] of Object.entries(failures)) {
 			received = [];
-			await visit("off", path);
+			// A client may see an answer that broke off as ended or as aborted.
+			await visit("off", path).catch((error: unknown) => {
+				expect([path, String(error)]).toEqual(["/?stream", "Error: aborted"]);
+			});
 			await recorded(1);
 			const [{ body }] = at("/requests/count");
 			expect([path, body.failure]).toEqual([path, failure]);
