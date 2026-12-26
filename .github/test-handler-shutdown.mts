@@ -71,6 +71,10 @@ async function handler(name: string, env: string[] = []) {
 		name,
 		"-p",
 		"127.0.0.1::8080",
+		"-p",
+		"127.0.0.1::8081",
+		"-p",
+		"127.0.0.1::8082",
 		"-v",
 		`${join(directory, "workerd.capnp")}:/app/workerd.capnp:ro`,
 		"-e",
@@ -231,6 +235,53 @@ async function checkDrain(throughProxy: boolean) {
 	);
 }
 
+/** Asked inside the container: a published port accepts for it. */
+async function acceptsInternalCalls(name: string): Promise<boolean> {
+	return await docker(
+		"exec",
+		name,
+		"bash",
+		"-c",
+		"exec 3<>/dev/tcp/127.0.0.1/8081",
+	).then(
+		() => true,
+		() => false,
+	);
+}
+
+async function checkInternalPort() {
+	const name = `${network}-internal`;
+	await handler(name);
+	let finished = false;
+	const running = get(`${await address(name, 8081)}/delay`)
+		.then(async (response) => await response.text())
+		.catch(String)
+		.finally(() => (finished = true));
+	// A build preflight that runs as well must not keep the internal port open.
+	const preflight = get(`${await address(name, 8082)}/delay`)
+		.then(async (response) => await response.text())
+		.catch(String);
+	await until(async () => heldResponses.size === 2, "two running calls");
+	assert.equal(await acceptsInternalCalls(name), true);
+
+	await docker("kill", "--signal", "TERM", name);
+	await until(
+		async () => !(await acceptsInternalCalls(name)),
+		"refused internal calls",
+	);
+	assert.equal(
+		await docker("inspect", "--format", "{{.State.Running}}", name),
+		"true",
+	);
+	assert.equal(finished, false, "the running internal call must go on");
+
+	releaseRequests();
+	assert.equal(await running, "DELAYED\n");
+	assert.equal(await preflight, "DELAYED\n");
+	assert.equal(await docker("wait", name), "0");
+	console.log("PASS: a stopping handler refuses new internal calls");
+}
+
 try {
 	await new Promise<void>((resolve, reject) => {
 		gate.once("error", reject);
@@ -286,7 +337,12 @@ const config :Workerd.Config = (
     bindings = [(name = "GATE", service = "internal")],
     modules = [(name = "worker", esModule = ${JSON.stringify(worker)})]
   )), ${services}],
-  sockets = [(name = "http", address = "*:8080", http = (), service = "main")]
+  sockets = [
+    (name = "http", address = "*:8080", http = (), service = "main"),
+    (name = "internal", address = "*:8081", http = (), service = "main"),
+    (name = "preflight", address = "*:8082", http = (), service = "main"),
+    (name = "stop", address = "127.0.0.1:0", http = (), service = "main")
+  ]
 );`,
 	);
 	await docker(
@@ -299,6 +355,7 @@ const config :Workerd.Config = (
 	);
 	await checkDrain(false);
 	await checkDrain(true);
+	await checkInternalPort();
 
 	const fallback = `${network}-fallback`;
 	await handler(fallback, ["-e", "SANDBOX_URL=http://unresolved.invalid:4006"]);
