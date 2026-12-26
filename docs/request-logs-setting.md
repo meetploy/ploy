@@ -258,20 +258,21 @@ An event that was stored before the setting was turned off loses its address and
 
 Two entries stay in Redis because they name no caller: which deployment uses Turnstile, and whether the mail servers of an email domain are disposable. Their expiry would tell when they were written, so they end at a full hour (`cacheSeconds()`).
 
-The tables of Ploy Auth are in the project's own database. With request logs off, every time in them is a full hour, from the first write on (`stored-times.ts`): when something happened is cut to the start of the hour, when something ends to the end of it. What has to be exact for a moment never gets there. It is a **mark** in Redis (`AuthMarks`), which goes away by itself, also if the process that set it stops:
+The tables of Ploy Auth are in the project's own database. With request logs off, every time in them is a full hour, from the first write on (`stored-times.ts`): when something happened is cut to the start of the hour. When something ends follows from that hour and its duration alone (`storedEnd()`): a code that lasts 10 minutes would otherwise tell whether it was asked for late in the hour. What has to be exact for a moment never gets there. It is a **mark** in Redis (`AuthMarks`), which goes away by itself, also if the process that set it stops:
 
-| What                                             | How its exact end is known                                                       | At the latest gone after |
-| ------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------ |
-| Sign-in link                                     | The link itself says so, signed                                                  | Never stored             |
-| Emailed code                                     | Mark with the random id of the code                                              | 10 minutes               |
-| Replaced refresh token, which may be retried     | Mark that also holds the new pair, encrypted                                     | 10 seconds               |
-| Recent sign-in, to link another account          | Browser: the signed session. Native app: mark                                    | 10 minutes               |
-| Access token of a provider                       | Mark, if it lasts up to two hours. A longer one is refreshed up to an hour early | When the token expires   |
-| Which request refreshes the tokens of a provider | Mark instead of a row in `ploy_tokens`                                           | 15 seconds               |
+| What                                             | How its exact end is known                                                         | At the latest gone after |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------- | ------------------------ |
+| Sign-in link                                     | The link itself says so, signed                                                    | Never stored             |
+| Emailed code                                     | Mark with the random id of the code                                                | 10 minutes               |
+| Replaced refresh token, which may be retried     | Mark that also holds the new pair, encrypted                                       | 10 seconds               |
+| Recent sign-in, to link another account          | Browser: the signed session. Native app: mark                                      | 10 minutes               |
+| Access token of a provider                       | Mark, if it lasts up to two hours. A longer one is refreshed up to two hours early | When the token expires   |
+| Which request refreshes the tokens of a provider | Mark instead of a row in `ploy_tokens`                                             | 15 seconds               |
 
-- **What it costs:** an idle session can last up to an hour longer. The longest lifetime stays exact in a browser; in a native app it can be up to two hours longer. `createdAt` and `updatedAt` of a user are full hours, and lists have no order within the hour.
+- **What it costs:** an idle session can last up to an hour longer, or up to two if its idle time is not a number of full hours. The longest lifetime stays exact in a browser; in a native app it can be up to two hours longer. `createdAt` and `updatedAt` of a user are full hours, and lists have no order within the hour.
 - **Without Redis,** emailed codes and the renewal of native sessions answer 503 for such a project, and nothing is used up. Other sign-ins go on.
 - Apple reports when somebody withdraws their consent. If they signed in again within the same hour, a late report still ends that session, because Ploy cannot tell which was first.
+- Whether a session was extended can still tell in which part of an hour it was used, if the update interval or the longest lifetime is not a number of full hours.
 - What was written while the other setting applied is understood both ways, so nobody is signed out by a change.
 
 ## Not covered yet

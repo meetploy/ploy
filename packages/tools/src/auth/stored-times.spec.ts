@@ -388,6 +388,52 @@ test("the same shows exact times with request logs on", async () => {
 	]);
 });
 
+test("two times of a row together do not tell the minute either", async () => {
+	const timesAt = async (minute: number) => {
+		const env = setup(
+			{
+				sessionExpiry: 5400,
+				sessionUpdateAge: 60,
+				sessionMaxLifetime: 10_800,
+			},
+			{ providerTokenSeconds: 3000 },
+		);
+		const at = (hour: number) => {
+			vi.setSystemTime(Date.UTC(2026, 0, 1, hour, minute));
+		};
+		at(10);
+		const { value } = cookie(
+			await env.post("/signup", {
+				email: "grace@example.com",
+				password: "correct horse",
+			}),
+		);
+		const native = await env.signInWithApple({ authorizationCode: "code" });
+		await env.post("/magic-link", { email: "grace@example.com" });
+		env.runtime.settings.emailCodeEnabled = true;
+		await env.post("/email-code", { email: "grace@example.com" });
+		at(11);
+		const { refreshToken } = await pair(await env.refresh(native.refreshToken));
+		at(12);
+		expect((await env.me(value)).status).toBe(200);
+		await pair(await env.refresh(refreshToken));
+		return Object.values(PLOY_AUTH_TABLES).flatMap((table) =>
+			env.db
+				.prepare(`SELECT * FROM ${table} ORDER BY rowid`)
+				.all()
+				.map((row) => [
+					table,
+					...Object.entries(row).filter(([column]) => column.endsWith("_at")),
+				]),
+		);
+	};
+	const early = await timesAt(1);
+	expect(early.length).toBeGreaterThanOrEqual(10);
+	for (const minute of [16, 29, 31, 46, 59]) {
+		expect(await timesAt(minute)).toEqual(early);
+	}
+});
+
 describe("links and codes end when they say, not with the hour", () => {
 	test.each([
 		["is still off", true],

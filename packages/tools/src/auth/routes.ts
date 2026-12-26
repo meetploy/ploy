@@ -102,6 +102,7 @@ import {
 } from "./session.js";
 import {
 	authMarks,
+	HOUR_MS,
 	isCutTime,
 	markKey,
 	storedEnd,
@@ -564,12 +565,11 @@ async function startSession(
 		rt.cookieDomain,
 		lifetime,
 	);
-	const exactEnd = signed.expiresAt.getTime();
+	const idleMs = rt.settings.sessionExpiry * 1000;
+	const signedInAt = signed.expiresAt.getTime() - idleMs;
+	const storedUntil = storedEnd(rt, signedInAt, idleMs);
 	// As long as it is stored for, but never past the end of the signed token.
-	const expiresAt = Math.min(
-		storedEnd(rt, exactEnd),
-		exactEnd + (lifetime - rt.settings.sessionExpiry) * 1000,
-	);
+	const expiresAt = Math.min(storedUntil, signedInAt + lifetime * 1000);
 	await insertForUser(
 		rt,
 		user,
@@ -578,7 +578,7 @@ async function startSession(
 			id: sessionId,
 			user_id: user.id,
 			token_hash: hashToken(token),
-			expires_at: new Date(storedEnd(rt, expiresAt)).toISOString(),
+			expires_at: new Date(storedUntil).toISOString(),
 			created_at: storedNow(rt),
 		},
 		checkedHash,
@@ -1387,7 +1387,7 @@ async function sendSignInEmail(
 				target.email,
 				target.userId,
 				target.metadata ? JSON.stringify(target.metadata) : null,
-				new Date(storedEnd(rt, Date.now() + ttlSeconds * 1000)).toISOString(),
+				new Date(storedEnd(rt, Date.now(), ttlSeconds * 1000)).toISOString(),
 				storedNow(rt),
 			],
 		);
@@ -1821,7 +1821,11 @@ async function storeProviderTokenEnd(
 			)
 			.catch(() => undefined);
 	}
-	return fullHour(end).toISOString();
+	// Early enough for any start in this hour, for the same reason as storedEnd().
+	return new Date(
+		fullHour(Date.now()).getTime() +
+			Math.max(0, Math.floor(seconds / 3600)) * HOUR_MS,
+	).toISOString();
 }
 
 async function providerTokenEnd(
@@ -2137,7 +2141,9 @@ async function consumeOnce(
 			id,
 			purpose,
 			tokenHash,
-			new Date(storedEnd(rt, expiresAt * 1000)).toISOString(),
+			new Date(
+				storedEnd(rt, Date.now(), expiresAt * 1000 - Date.now()),
+			).toISOString(),
 			storedNow(rt),
 		],
 	);

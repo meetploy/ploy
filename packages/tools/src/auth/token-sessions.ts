@@ -72,12 +72,9 @@ function nextSessionExpiry(
 	createdAt: number,
 	now: number,
 ): number {
-	return storedEnd(
-		rt,
-		Math.min(
-			now + rt.settings.sessionExpiry * 1000,
-			createdAt + sessionLifetime(rt.settings) * 1000,
-		),
+	return Math.min(
+		storedEnd(rt, now, rt.settings.sessionExpiry * 1000),
+		storedEnd(rt, createdAt, sessionLifetime(rt.settings) * 1000),
 	);
 }
 
@@ -396,7 +393,9 @@ export async function rotateRefreshToken(
 	const expiresAt = nextSessionExpiry(
 		rt,
 		// Counted from the end of the hour, so no session ends too early.
-		isCutTime(row.session_created_at) ? createdAt + HOUR_MS : createdAt,
+		isCutTime(row.session_created_at) && !rt.anonymous
+			? createdAt + HOUR_MS
+			: createdAt,
 		now,
 	);
 	const { tokens } = await mintTokens(rt, user, row.session_id, expiresAt, now);

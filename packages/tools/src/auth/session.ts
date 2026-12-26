@@ -184,22 +184,29 @@ export async function refreshSession(
 		const expiresAt = Date.parse(session.expires_at);
 		return { expiresAt, refreshed: false, nextRefreshAt: expiresAt };
 	}
+	// The token was signed at sign-in.
+	const createdAt = isCutTime(session.created_at)
+		? payload.iat * 1000
+		: Date.parse(session.created_at);
 	const plan = planSessionRefresh(
 		rt.settings,
 		{
 			expiresAt: Math.min(Date.parse(session.expires_at), payload.exp * 1000),
-			// The token was signed at sign-in.
-			createdAt: isCutTime(session.created_at)
-				? payload.iat * 1000
-				: Date.parse(session.created_at),
+			createdAt,
 			tokenExpiresAt: payload.exp * 1000,
 		},
 		now,
 	);
 	if (plan.refreshed) {
+		const storedUntil = rt.anonymous
+			? Math.min(
+					storedEnd(rt, now, rt.settings.sessionExpiry * 1000),
+					storedEnd(rt, createdAt, sessionLifetime(rt.settings) * 1000),
+				)
+			: plan.expiresAt;
 		await rt.store.execute(
 			`UPDATE ${rt.tables.sessions} SET expires_at = ? WHERE id = ? AND revoked = 0`,
-			[new Date(storedEnd(rt, plan.expiresAt)).toISOString(), session.id],
+			[new Date(storedUntil).toISOString(), session.id],
 		);
 	}
 	if (!fromCookie(c, rt, token)) {

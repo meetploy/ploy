@@ -9,12 +9,21 @@ export function storedNow(rt: Pick<AuthRuntime, "anonymous">): string {
 	return (rt.anonymous ? fullHour(Date.now()) : new Date()).toISOString();
 }
 
-/** The end to store for something that ends at `ms`: the end of that hour with request logs off. */
+/**
+ * The end to store for something that lasts `durationMs` from `startMs`. With
+ * request logs off it is the first full hour that is late enough for any start
+ * in the same hour. An end that was only rounded up would tell whether a short
+ * duration began late in its hour.
+ */
 export function storedEnd(
 	rt: Pick<AuthRuntime, "anonymous">,
-	ms: number,
+	startMs: number,
+	durationMs: number,
 ): number {
-	return rt.anonymous ? fullHour(ms + HOUR_MS - 1).getTime() : ms;
+	return rt.anonymous
+		? fullHour(startMs).getTime() +
+				(Math.ceil(durationMs / HOUR_MS) + 1) * HOUR_MS
+		: startMs + durationMs;
 }
 
 /** Whether a stored time was cut to the hour, so that its exact one is a mark. */
