@@ -151,6 +151,14 @@ export interface SandboxClient {
  */
 export interface SandboxBinding {
 	readonly capabilities?: SandboxInspectionCapabilities;
+	/**
+	 * Whether the sandbox provider could start a sandbox now. Launches nothing,
+	 * and no other call depends on the answer. Absent on a Ploy that does not
+	 * know the question. Rejects if there is no answer: with `code`
+	 * "unsupported" when the sandbox service is older, and "timeout" when it did
+	 * not answer within 1750 ms.
+	 */
+	canStart?: () => Promise<SandboxStartCheck>;
 	get: (id: string, options?: SandboxGetOptions) => SandboxClient;
 }
 export interface SandboxProcessOptions extends SandboxExecOptions {
@@ -180,6 +188,18 @@ export interface SandboxGetOptions {
 	 */
 	ttlSeconds?: number;
 }
+/** Answer of `canStart()`, at most 60 seconds old. */
+export type SandboxStartCheck =
+	| { canStart: true }
+	| {
+			canStart: false;
+			/**
+			 * "unreachable": the provider did not answer, or answered that it cannot
+			 * serve this Ploy. "start_limit": its hourly or daily limit on sandbox
+			 * starts is used up.
+			 */
+			reason: "unreachable" | "start_limit";
+	  };
 export interface SandboxInspectOptions {
 	processId?: string;
 	/** Absolute path inside this sandbox, never a command. */

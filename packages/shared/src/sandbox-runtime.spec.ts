@@ -11,7 +11,7 @@ interface Service {
 }
 const initialize = runInNewContext(
 	`${SANDBOX_RUNTIME_CODE.replace("export function initializeSandbox", "function initializeSandbox")}\ninitializeSandbox;`,
-	{ Response },
+	{ Response, AbortSignal },
 ) as (
 	binding: string,
 	service: Service,
@@ -158,6 +158,76 @@ function sdkTests() {
 		await expect(client.inspect()).rejects.toThrow("503");
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
+	test("canStart asks once, for the project and not for a sandbox", async () => {
+		const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+			Response.json({ canStart: false, reason: "start_limit" }),
+		);
+		const namespace = initialize("Sandbox", { fetch }, "https://sandbox.test", {
+			organizationId: "org",
+			projectId: "project",
+		});
+		expect(await namespace.canStart!()).toEqual({
+			canStart: false,
+			reason: "start_limit",
+		});
+		expect(fetch).toHaveBeenCalledOnce();
+		const [url, init] = fetch.mock.calls[0];
+		expect(url).toBe("https://sandbox.test/v1/sandboxes/can-start");
+		expect(init.method).toBe("POST");
+		expect(JSON.parse(String(init.body))).toEqual({
+			scope: {
+				organizationId: "org",
+				projectId: "project",
+				bindingName: "Sandbox",
+				externalId: "",
+			},
+		});
+	});
+	test.each([401, 500, 503])(
+		"canStart rejects without a code on status %s",
+		async (status) => {
+			const namespace = initialize(
+				"Sandbox",
+				{ fetch: async () => new Response("refused", { status }) },
+				"https://sandbox.test",
+				{ organizationId: "org", projectId: "project" },
+			);
+			const error: unknown = await namespace.canStart!().catch(
+				(reason: unknown) => reason,
+			);
+			expect(error).toHaveProperty(
+				"message",
+				`Sandbox can-start failed (status ${String(status)}): refused`,
+			);
+			expect(error).not.toHaveProperty("code");
+		},
+	);
+	test.each(["headers", "body"])(
+		"canStart gives up in under 2 s when the service hangs before its %s",
+		async (part) => {
+			const fetch = async (_url: string, init: RequestInit) => {
+				const hangs = new Promise<never>((_resolve, reject) => {
+					init.signal!.addEventListener("abort", () =>
+						reject(init.signal!.reason as Error),
+					);
+				});
+				return part === "headers"
+					? await hangs
+					: ({ ok: true, json: () => hangs } as unknown as Response);
+			};
+			const namespace = initialize(
+				"Sandbox",
+				{ fetch },
+				"https://sandbox.test",
+				{ organizationId: "org", projectId: "project" },
+			);
+			const startedAt = performance.now();
+			await expect(namespace.canStart!()).rejects.toMatchObject({
+				code: "timeout",
+			});
+			expect(performance.now() - startedAt).toBeLessThan(1950);
+		},
+	);
 	/** Calls every client method once; returns [route, launch] per request. */
 	async function everyAction(namespace: SandboxNamespace, id: string) {
 		const client = namespace.get(id, { ttlSeconds: 120 });
