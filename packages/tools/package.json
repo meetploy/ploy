@@ -90,6 +90,7 @@
 		"disposable-email-domains-js": "1.20.0",
 		"hono": "4.13.16",
 		"tldts": "7.4.9",
+		"undici": "8.12.4",
 		"yaml": "2.9.1",
 		"zod": "4.6.7"
 	},

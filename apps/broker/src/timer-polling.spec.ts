@@ -19,9 +19,13 @@ import {
 	type SQL,
 } from "@meetploy/db";
 
+import { mockLongWork, wait } from "./long-work.test-helpers.js";
 import * as timerPolling from "./timer-polling.js";
 
 const deliveries = vi.hoisted(() => [] as { host: string; id: string }[]);
+const longWork = vi.hoisted(() => ({
+	response: undefined as Promise<Response> | undefined,
+}));
 vi.mock("@meetploy/tools", async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	handlerInternalFetch: (
@@ -30,7 +34,9 @@ vi.mock("@meetploy/tools", async (importOriginal) => ({
 		init: { headers: Record<string, string> },
 	) => {
 		deliveries.push({ host, id: init.headers["X-Ploy-Timer-Id"] });
-		return Promise.resolve(Response.json({ success: true }));
+		return (
+			longWork.response ?? Promise.resolve(Response.json({ success: true }))
+		);
 	},
 }));
 
@@ -340,6 +346,157 @@ describe("timer entry claim", () => {
 
 			expect(batches.map((batch) => batch.length)).toEqual([50, 50]);
 			expect(new Set(batches.flat()).size).toBe(100);
+		});
+	});
+
+	describe("while the timer's handler takes long", () => {
+		const ID = "long-work";
+
+		afterEach(() => {
+			vi.useRealTimers();
+			longWork.response = undefined;
+		});
+
+		const read = async () =>
+			(await db.query.timerEntry.findFirst({
+				where: { id: ID, timerId: TIMER_ID },
+			}))!;
+
+		async function ageClaim(seconds: number) {
+			await db.execute(sql`
+				update timer_entry
+				set claimed_at = claimed_at - make_interval(secs => ${seconds})
+				where id = ${ID} and timer_id = ${TIMER_ID}
+			`);
+		}
+
+		const isTakenOver = async () => (await claimDueTimerEntries()).includes(ID);
+
+		/** Whether another broker takes the entry over `seconds` from now. */
+		async function isTakenOverIn(seconds: number): Promise<boolean> {
+			await ageClaim(seconds);
+			const takenOver = await isTakenOver();
+			if (!takenOver) {
+				await ageClaim(-seconds);
+			}
+			return takenOver;
+		}
+
+		/** Fires a due entry that was claimed `secondsAgo`. */
+		async function fire(
+			secondsAgo: number,
+			{
+				intervalMs = null,
+				clockOffMs,
+			}: { intervalMs?: number | null; clockOffMs?: number } = {},
+		) {
+			await seedEntry(ID);
+			await db
+				.update(tables.timerEntry)
+				.set({ intervalMs })
+				.where(eq(tables.timerEntry.id, ID));
+			await claimDueTimerEntries();
+			await ageClaim(secondsAgo);
+			const entry = { ...(await read()), timer: null };
+			const work = mockLongWork(20_000, clockOffMs);
+			longWork.response = work.response;
+			const firing = timerPolling.processTimerEntry(entry);
+			await vi.waitFor(() => expect(deliveries).toHaveLength(1));
+			return { ...work, firing };
+		}
+
+		// A renewal comes 20 seconds after the claim.
+		test("does not fire it again after 60 seconds", async () => {
+			const { answer, firing, passRenewal } = await fire(20);
+			await passRenewal();
+
+			expect(await isTakenOverIn(41)).toBe(false);
+
+			answer({ success: true });
+			await firing;
+			expect((await read()).status).toBe(TimerEntryStatus.FIRED);
+		});
+
+		test.each([
+			["the database's", 0],
+			["two minutes behind", -120_000],
+			["two minutes ahead", 120_000],
+		])(
+			"takes it over 60 seconds after the last renewal if its broker died, whose clock was %s",
+			async (_name, clockOffMs) => {
+				const { passRenewal, stopBroker } = await fire(20, { clockOffMs });
+				await passRenewal();
+				stopBroker();
+
+				expect(await isTakenOverIn(58)).toBe(false);
+				expect(await isTakenOverIn(61)).toBe(true);
+			},
+		);
+
+		test.each([true, false])(
+			"does not write its result after another broker took over (success: %s)",
+			async (success) => {
+				const { answer, firing, passRenewal } = await fire(61, {
+					intervalMs: 60_000,
+				});
+				expect(await isTakenOver()).toBe(true);
+				const takenOver = await read();
+
+				await passRenewal();
+				answer({ success });
+				await firing;
+
+				expect(await read()).toEqual(takenOver);
+			},
+		);
+
+		test("still knows its claim when the reply to a renewal is lost", async () => {
+			const { answer, firing, passRenewal } = await fire(20);
+			const update = db.update.bind(db);
+			vi.spyOn(db, "update").mockImplementationOnce(((
+				table: typeof tables.timerEntry,
+			) => ({
+				set: (values: object) => ({
+					where: async (condition: SQL) => {
+						await update(table).set(values).where(condition);
+						throw new Error("connection lost");
+					},
+				}),
+			})) as never);
+			await passRenewal();
+			expect(await isTakenOverIn(41)).toBe(false);
+
+			answer({ success: true });
+			await firing;
+
+			expect((await read()).status).toBe(TimerEntryStatus.FIRED);
+		});
+
+		test("keeps the new time that its handler has set", async () => {
+			const { answer, firing } = await fire(0);
+			await db
+				.delete(tables.timerEntry)
+				.where(eq(tables.timerEntry.timerId, TIMER_ID));
+			await seedEntry(ID, { secondsFromNow: 3600 });
+			const set = await read();
+
+			answer({ success: true });
+			await firing;
+
+			expect(await read()).toEqual(set);
+		});
+
+		test("does not hold back the next fire by its renewals", async () => {
+			const { answer, firing, passRenewal } = await fire(20, {
+				intervalMs: 1_000,
+			});
+			await passRenewal();
+			answer({ success: true });
+			await firing;
+			await wait(1_200);
+
+			expect(vi.getTimerCount()).toBe(0);
+			expect(await isTakenOverIn(41)).toBe(true);
 		});
 	});
 
