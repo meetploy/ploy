@@ -38,7 +38,8 @@ export const repositorySchema = z.object({
 	cloneUrl: z.string(),
 	sshUrl: z.string().nullable(),
 	pushedAt: z.string().nullable(),
-	userId: z.string(),
+	/** Null when the creator of a Ploy Git repository deleted their account. */
+	userId: z.string().nullable(),
 	organizationId: z.string().nullable(),
 	storageRepoId: z.string().nullable(),
 	storageUpstream: storageUpstreamSchema.nullable(),
