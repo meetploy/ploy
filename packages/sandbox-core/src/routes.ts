@@ -486,6 +486,16 @@ export function createSandboxRoutes(
 		return resolved;
 	}
 
+	// Whether the provider could start a sandbox now. An older service answers 404
+	// here, which the worker binding reports as "unsupported".
+	routes.post("/can-start", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		if (!(await resolveScope(c, body.scope))) {
+			return unauthorized(c);
+		}
+		return Response.json(await manager.canStart());
+	});
+
 	// Given candidate sandbox ids, return the subset with a command in flight.
 	// Used by the management API to show a true active/idle state.
 	routes.post("/active", async (c: Context) => {
