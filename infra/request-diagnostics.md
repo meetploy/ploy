@@ -6,7 +6,7 @@ This is an operational runbook, not customer request or billing data. The histor
 
 Caddy creates a fresh `X-Request-Id` before cache handling and early responses. The handler creates an attempt ID, records request-time deployment ownership, and overwrites attribution response headers after application execution. Private resource facades capture correlation before the public request loses private headers. IDs convey no access rights.
 
-Static dispatcher tail events have a native null script name; dynamically loaded applications have a native `d-<project>-<deployment>` identity. Console messages and exception names never establish platform causality. Native application exceptions establish an application exception observation, not its root cause.
+Static dispatcher tail events have a native null script name; dynamically loaded applications have a native `d-<project>-<deployment>` identity. The events of loaded applications reach the tail worker through an entrypoint of their own, `UserWorkerTail`, so nothing in their console messages is read as a message of the dispatcher. Console messages and exception names never establish platform causality. Native application exceptions establish an application exception observation, not its root cause.
 
 Only dispatcher/tail workers receive the private diagnostics binding. A private worker collector allowlists events and emits structured Node logs. Customer workerd stdout is deliberately excluded from diagnostic ingestion because its JSON lacks trustworthy emitting-script identity. Kubernetes NetworkPolicy restricts the collector to handler pods and managed Prometheus. The collector must not be exposed through an ingress, public service, or customer outbound binding.
 

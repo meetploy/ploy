@@ -16,6 +16,7 @@ import {
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 import {
 	AI_TOKEN_ENTRYPOINT,
+	SCOPED_SERVICE_ENTRYPOINT,
 	SERVICE_CALL_MARKER,
 	SERVICE_ENTRYPOINT,
 	type ServiceCallMarker,
@@ -23,13 +24,16 @@ import {
 import {
 	invocationTenant,
 	parseTenantCpuShareLimit,
+	TENANT_HEADER,
 	TenantCpuTracker,
 	THROTTLED_TENANTS_PATH,
 } from "./tenant-cpu.js";
 import {
+	SCOPED_CALL_CHANNEL,
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
 	WorkerUsageCorrelator,
+	workerUsageKey,
 } from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
@@ -226,7 +230,28 @@ export function serviceCallHeaders(
 	return result;
 }
 
-function recordUserWorkerUsage(event: TraceEvent): void {
+/** The project that caused an event, from what only the handler can set. */
+function usageProjectId(
+	event: TraceEvent,
+	fromUserWorker: boolean,
+): string | undefined {
+	const headers = event.event?.request?.headers ?? {};
+	if (fromUserWorker) {
+		return getHeader(headers, TENANT_HEADER);
+	}
+	if (event.entrypoint === SCOPED_SERVICE_ENTRYPOINT) {
+		const call = event.diagnosticsChannelEvents?.find(
+			(entry) => entry.channel === SCOPED_CALL_CHANNEL,
+		)?.message as { projectId?: string } | undefined;
+		return call?.projectId;
+	}
+	return getHeader(headers, "X-Ploy-Asset-Project");
+}
+
+function recordUserWorkerUsage(
+	event: TraceEvent,
+	fromUserWorker: boolean,
+): void {
 	// A service-binding call carries whatever headers the calling worker set,
 	// including its own attempt ID, so it must not report usage for it.
 	if (event.entrypoint === SERVICE_ENTRYPOINT) {
@@ -236,21 +261,25 @@ function recordUserWorkerUsage(event: TraceEvent): void {
 		event.event?.request?.headers ?? {},
 		"X-Ploy-Attempt-Id",
 	);
-	if (!attemptId) {
+	const projectId = usageProjectId(event, fromUserWorker);
+	if (!attemptId || !projectId) {
 		return;
 	}
 	const tenant = invocationTenant(event);
 	if (tenant) {
 		tenantCpu.record(tenant, event.cpuTime ?? 0);
 	}
-	workerUsage.record(attemptId, {
+	workerUsage.record(workerUsageKey(projectId, attemptId), {
 		cpuTime: event.cpuTime ?? 0,
 		wallTime: event.wallTime ?? 0,
 		outcome: event.outcome,
 	});
 }
 
-function extractInternalLogMetadata(message: unknown[]): {
+function extractInternalLogMetadata(
+	message: unknown[],
+	workflowExecutionId: string | undefined,
+): {
 	message: unknown[];
 	workflowStep: WorkflowStepLogContext | null;
 } {
@@ -268,10 +297,17 @@ function extractInternalLogMetadata(message: unknown[]): {
 			lastEntry !== null &&
 			"__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker)
 		) {
-			const internalMetadata = (lastEntry as InternalLogMetadataMarker)
-				.__ployInternalLogMeta;
-			workflowStep = internalMetadata?.workflowStep ?? null;
-			result = result.slice(0, -1);
+			const step = (lastEntry as InternalLogMetadataMarker)
+				.__ployInternalLogMeta?.workflowStep;
+			// A worker can log this as well, so it only counts for the run that
+			// the handler dispatched.
+			if (
+				workflowExecutionId !== undefined &&
+				step?.workflowExecutionId === workflowExecutionId
+			) {
+				workflowStep = step;
+				result = result.slice(0, -1);
+			}
 		}
 	}
 
@@ -300,7 +336,7 @@ export function cpuLimitExceededLog(event: TraceEvent): TailLog {
 	};
 }
 
-export default {
+const tailWorker = {
 	// The dispatcher polls the projects refused for using more than their
 	// share of the thread.
 	fetch(request: Request, env: Env): Response {
@@ -313,33 +349,45 @@ export default {
 		});
 	},
 
-	async tail(events: TraceEvent[], env: Env) {
+	async tail(
+		events: TraceEvent[],
+		env: Env,
+		_ctx?: unknown,
+		fromUserWorker = false,
+	) {
 		// Record user worker usage first, so a dispatcher event never waits on a
 		// user worker event that is queued behind it in the same batch.
 		for (const event of events) {
-			recordUserWorkerUsage(event);
+			recordUserWorkerUsage(event, fromUserWorker);
 		}
 		for (const event of events) {
 			// Extract request URL if available
 			const rawRequestUrl = event.event?.request?.url;
-			// A worker refreshing its AI token is platform bookkeeping, not a request.
-			if (!rawRequestUrl || event.entrypoint === AI_TOKEN_ENTRYPOINT) {
+			// A worker refreshing its AI token or calling a platform service is
+			// platform bookkeeping, not a request. The worker also writes the
+			// headers of such a call.
+			if (
+				!rawRequestUrl ||
+				event.entrypoint === AI_TOKEN_ENTRYPOINT ||
+				event.entrypoint === SCOPED_SERVICE_ENTRYPOINT
+			) {
 				continue;
 			}
 
 			const isDispatcherCandidate =
-				event.scriptName === "main" ||
-				event.scriptName === null ||
-				event.scriptName === undefined;
+				!fromUserWorker &&
+				(event.scriptName === "main" ||
+					event.scriptName === null ||
+					event.scriptName === undefined);
 			// A service-binding call is served by the dispatcher, but the request it
 			// reports is the one the calling worker built.
 			const serviceCall =
 				isDispatcherCandidate && event.entrypoint === SERVICE_ENTRYPOINT
 					? findServiceCall(event)
 					: undefined;
-			// Only the service entrypoint logs this marker. Anywhere else it was
-			// forged, or the runtime stopped reporting the entrypoint; either way
-			// the event's headers cannot be trusted to attribute it.
+			// Only the service entrypoint logs this marker. Elsewhere the runtime
+			// stopped reporting the entrypoint, and the event's headers cannot be
+			// trusted to attribute it.
 			if (
 				serviceCall === null ||
 				(serviceCall === undefined &&
@@ -365,30 +413,31 @@ export default {
 			const attemptMarker = isDispatcherCandidate
 				? findLogMarker(event, USER_WORKER_ATTEMPT_MARKER)
 				: undefined;
+			// A worker names the host of an asset it fetches. The handler logs the
+			// scope once it has checked that the host is one of the project's.
+			if (
+				isDispatcherCandidate &&
+				scopeMarker === undefined &&
+				getHeader(requestHeaders, "X-Ploy-Asset-Fetch") !== undefined
+			) {
+				continue;
+			}
 			const attemptHeader = getHeader(requestHeaders, "X-Ploy-Attempt-Id");
-			const announcedAttemptId = attemptMarker?.[USER_WORKER_ATTEMPT_MARKER];
-			// The dispatcher's attempt ID is generated per request, so it never
-			// equals an X-Ploy-Attempt-Id the client sent. A user worker's request
-			// carries the header, and only a user worker can log a marker that
-			// matches its own header.
-			const invokedAttemptId =
-				typeof announcedAttemptId === "string" &&
-				announcedAttemptId !== attemptHeader
-					? announcedAttemptId
-					: undefined;
+			const announcedUsageKey = attemptMarker?.[USER_WORKER_ATTEMPT_MARKER];
+			const invokedUsageKey =
+				typeof announcedUsageKey === "string" ? announcedUsageKey : undefined;
 			// Both the main dispatcher worker and dynamically loaded user workers
 			// are tailed, so a request served by a user worker produces two trace
 			// events. Only the dispatcher event ingests the request log — it exists
 			// for every request, including static projects that never reach a user
 			// worker — and takes the user worker's CPU time from its event. User
-			// worker events still contribute their console logs. workerd reports
-			// no script name for either, so a user worker event is recognized by
-			// the attempt ID the dispatcher passes to it.
+			// worker events still contribute their console logs.
 			const isUserWorkerEvent =
+				fromUserWorker ||
 				isUserWorkerScriptName(event.scriptName) ||
 				(attemptHeader !== undefined &&
 					scopeMarker === undefined &&
-					invokedAttemptId === undefined);
+					invokedUsageKey === undefined);
 			if (isUserWorkerEvent && event.exceptions?.length) {
 				await sendDiagnostic(env, {
 					version: 1,
@@ -460,7 +509,10 @@ export default {
 					// to ensure accurate timing regardless of network delays
 					const now = new Date().toISOString();
 					const logsWithIds = logs.map(({ exception, platform, ...log }) => {
-						const extractedMetadata = extractInternalLogMetadata(log.message);
+						const extractedMetadata = extractInternalLogMetadata(
+							log.message,
+							workflowExecutionId,
+						);
 						const metadata: Record<string, unknown> = {
 							source: isUserWorkerEvent ? "worker" : "dispatcher",
 						};
@@ -544,13 +596,10 @@ export default {
 					const userAgent =
 						requestHeaders["user-agent"] || requestHeaders["User-Agent"];
 
-					const userWorkerUsage = invokedAttemptId
-						? await workerUsage.take(
-								invokedAttemptId,
-								USER_WORKER_USAGE_WAIT_MS,
-							)
+					const userWorkerUsage = invokedUsageKey
+						? await workerUsage.take(invokedUsageKey, USER_WORKER_USAGE_WAIT_MS)
 						: undefined;
-					if (invokedAttemptId && !userWorkerUsage) {
+					if (invokedUsageKey && !userWorkerUsage) {
 						// eslint-disable-next-line no-console
 						console.warn("[tail] User worker usage missing", {
 							request_id: getHeader(requestHeaders, "X-Request-Id"),
@@ -635,5 +684,17 @@ export default {
 				}
 			}
 		}
+	},
+};
+
+export default tailWorker;
+
+/**
+ * Receives the events of customer code. A worker can log anything, also what
+ * the handler logs for the tail, so nothing in its lines is read as such.
+ */
+export const UserWorkerTail = {
+	async tail(events: TraceEvent[], env: Env, ctx?: unknown) {
+		await tailWorker.tail(events, env, ctx, true);
 	},
 };
