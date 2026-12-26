@@ -1764,6 +1764,15 @@ const requestCounts = () => ({
 	clientErrorResponses: bigint({ mode: "bigint" }).notNull(),
 	serverErrorResponses: bigint({ mode: "bigint" }).notNull(),
 	otherResponses: bigint({ mode: "bigint" }).notNull(),
+	// Failed requests by category; not billed.
+	platformDependencyFailures: bigint({ mode: "bigint" }).notNull().default(0n),
+	platformRuntimeFailures: bigint({ mode: "bigint" }).notNull().default(0n),
+	applicationInputFailures: bigint({ mode: "bigint" }).notNull().default(0n),
+	applicationExceptionFailures: bigint({ mode: "bigint" })
+		.notNull()
+		.default(0n),
+	applicationResponseFailures: bigint({ mode: "bigint" }).notNull().default(0n),
+	unknownFailures: bigint({ mode: "bigint" }).notNull().default(0n),
 });
 
 // What still has to be billed. A row is written once, never added to, and

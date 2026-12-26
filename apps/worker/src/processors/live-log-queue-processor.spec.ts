@@ -14,8 +14,15 @@ import { processAnalyticsAggregationJob } from "@/jobs/analytics-aggregator.js";
 import { processLogBillingBatch } from "@/services/billing-processor.js";
 
 import {
+	ANONYMOUS_LIVE_LOG_DEAD_LETTER_STREAM,
+	ANONYMOUS_LIVE_LOG_STREAM,
+	claimPendingLiveLogEntries,
+	consumeLiveLogEntries,
+	getPendingLiveLogCount,
 	initLiveLogStreamConsumerGroup,
+	LIVE_LOG_DEAD_LETTER_STREAM,
 	LIVE_LOG_STREAM,
+	MAX_LOG_RETRY_COUNT,
 	publishLiveLogEntry,
 	redisClient,
 } from "@meetploy/cache";
@@ -139,8 +146,15 @@ beforeAll(async () => {
 	full = await seed("full", RequestLogs.FULL);
 });
 
+const STREAMS = [
+	LIVE_LOG_STREAM,
+	LIVE_LOG_DEAD_LETTER_STREAM,
+	ANONYMOUS_LIVE_LOG_STREAM,
+	ANONYMOUS_LIVE_LOG_DEAD_LETTER_STREAM,
+];
+
 beforeEach(async () => {
-	await redisClient.del(LIVE_LOG_STREAM);
+	await redisClient.del(...STREAMS);
 	await initLiveLogStreamConsumerGroup();
 	await db.delete(tables.liveLog);
 	await db.delete(tables.projectAnalyticsHourly);
@@ -148,7 +162,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-	await redisClient.del(LIVE_LOG_STREAM);
+	await redisClient.del(...STREAMS);
 	await closeDatabase();
 	await database.drop();
 });
@@ -278,6 +292,111 @@ describe("console lines of a project with request logs off", () => {
 		release();
 		await Promise.all([first, second]);
 		expect((await lines(off)).map(messageOf)).toEqual(["first", "second"]);
+	});
+});
+
+describe("the queue of console lines", () => {
+	/** The entries of a stream and every id Redis still knows of it. */
+	async function known(stream: string) {
+		const info = (await redisClient.xinfo("STREAM", stream)) as unknown[];
+		const groups = (await redisClient.xinfo("GROUPS", stream)) as unknown[];
+		return JSON.stringify([
+			info,
+			groups,
+			await redisClient.xrange(stream, "-", "+"),
+		]);
+	}
+
+	/** Runs of digits that are a time of today in milliseconds. */
+	const milliseconds = (text: string) =>
+		(text.match(/\d{13}/g) ?? []).filter(
+			(value) => Math.abs(Number(value) - Date.now()) < 86_400_000,
+		);
+
+	test("has no time in the ids of lines with request logs off", async () => {
+		await log(off, "first", { anonymous: true });
+		await log(full, "named", { anonymous: false });
+		await log(off, "second", { anonymous: true });
+
+		expect(milliseconds(await known(ANONYMOUS_LIVE_LOG_STREAM))).toEqual([]);
+		expect(await known(LIVE_LOG_STREAM)).not.toContain(off.deploymentId);
+		expect(milliseconds(await known(LIVE_LOG_STREAM))).not.toEqual([]);
+
+		await processLiveLogQueue();
+		expect((await lines(off)).map(messageOf)).toEqual(["first", "second"]);
+		expect((await lines(full)).map(messageOf)).toEqual(["named"]);
+		expect(await getPendingLiveLogCount()).toBe(0);
+		for (const stream of STREAMS) {
+			expect(await redisClient.xlen(stream)).toBe(0);
+		}
+		// The number goes on, so a new line is not taken for an old one.
+		await log(off, "third", { anonymous: true });
+		await processLiveLogQueue();
+		expect((await lines(off)).map(messageOf)).toEqual([
+			"first",
+			"second",
+			"third",
+		]);
+		expect(milliseconds(await known(ANONYMOUS_LIVE_LOG_STREAM))).toEqual([]);
+	});
+
+	test("hands on what a stopped worker had taken", async () => {
+		await log(off, "taken", { anonymous: true });
+		await log(off, "still held", { anonymous: true });
+		await log(full, "taken too", { anonymous: false });
+		await consumeLiveLogEntries();
+		expect(await getPendingLiveLogCount()).toBe(3);
+
+		for (const [stream, id] of [
+			[ANONYMOUS_LIVE_LOG_STREAM, "0-1"],
+			[
+				LIVE_LOG_STREAM,
+				(await redisClient.xrange(LIVE_LOG_STREAM, "-", "+"))[0][0],
+			],
+		]) {
+			await redisClient.xclaim(
+				stream,
+				"live_log_processors",
+				"stopped",
+				0,
+				id,
+				"IDLE",
+				3_600_000,
+			);
+		}
+		const claimed = await claimPendingLiveLogEntries();
+		expect(claimed.map((entry) => entry.message)).toEqual([
+			{ message: "taken too" },
+			{ message: "taken" },
+		]);
+	});
+
+	test("leaves no time behind for a line that can never be stored", async () => {
+		await log(off, "lost", { anonymous: true });
+		await consumeLiveLogEntries();
+		await redisClient.xclaim(
+			ANONYMOUS_LIVE_LOG_STREAM,
+			"live_log_processors",
+			"stopped",
+			0,
+			"0-1",
+			"RETRYCOUNT",
+			MAX_LOG_RETRY_COUNT + 1,
+		);
+		expect(await claimPendingLiveLogEntries()).toEqual([]);
+
+		expect(await getPendingLiveLogCount()).toBe(0);
+		expect(await redisClient.xlen(LIVE_LOG_DEAD_LETTER_STREAM)).toBe(0);
+		const kept = await redisClient.xrange(
+			ANONYMOUS_LIVE_LOG_DEAD_LETTER_STREAM,
+			"-",
+			"+",
+		);
+		expect(kept).toHaveLength(1);
+		expect(JSON.stringify(kept)).toContain("lost");
+		expect(milliseconds(JSON.stringify(kept))).toEqual([]);
+		const times = JSON.stringify(kept).match(/\d{4}-\d\d-\d\dT[\d:.]+Z/g) ?? [];
+		expect(new Set(times)).toEqual(new Set([HOUR.toISOString()]));
 	});
 });
 

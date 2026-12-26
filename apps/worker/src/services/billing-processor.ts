@@ -96,6 +96,12 @@ const COUNT_COLUMNS = [
 	"client_error_responses",
 	"server_error_responses",
 	"other_responses",
+	"platform_dependency_failures",
+	"platform_runtime_failures",
+	"application_input_failures",
+	"application_exception_failures",
+	"application_response_failures",
+	"unknown_failures",
 ];
 
 /** SQL for the organization's monthly CPU allowance; null means none. */

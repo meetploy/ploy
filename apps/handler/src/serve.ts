@@ -88,6 +88,7 @@ import {
 	NEXTJS_CACHE_RUNTIME_CODE,
 } from "@meetploy/shared";
 import {
+	countedFailure,
 	REQUEST_ID_HEADER,
 	REQUEST_LOGS_HEADER,
 	withRequestId,
@@ -125,7 +126,7 @@ import {
 	tenantThrottledResponse,
 	ThrottledTenants,
 } from "./tenant-cpu.js";
-import { announceToTail } from "./trace-markers.js";
+import { announceToTail, REQUEST_FAILURE_MARKER } from "./trace-markers.js";
 import {
 	FORMAT_ERROR_JS,
 	WORKFLOW_RUNTIME_CODE,
@@ -4220,6 +4221,13 @@ const dispatcher = {
 				env.RESPONSE_COMPRESSION,
 			);
 		};
+		const announceFailure = (attribution: ResponseAttribution) => {
+			if (requestLogs !== "full") {
+				announceToTail({
+					[REQUEST_FAILURE_MARKER]: countedFailure(attribution),
+				});
+			}
+		};
 		let response: Response;
 		try {
 			response = await handleRequest();
@@ -4227,9 +4235,7 @@ const dispatcher = {
 			if (undecided) {
 				decideRequestLogs("unknown");
 			}
-			// eslint-disable-next-line no-console
-			console.error("[handler] Request failed", {
-				...(requestLogs === "full" ? { request_id: requestId } : {}),
+			const attribution: ResponseAttribution = {
 				response_source: responseSource,
 				failure_domain: "unknown",
 				error_code:
@@ -4237,7 +4243,13 @@ const dispatcher = {
 						? "worker_invocation_failed"
 						: "platform_request_failed",
 				attribution: "unknown",
+			};
+			// eslint-disable-next-line no-console
+			console.error("[handler] Request failed", {
+				...(requestLogs === "full" ? { request_id: requestId } : {}),
+				...attribution,
 			});
+			announceFailure(attribution);
 			// An uncaught error reaches the edge without the header that keeps the
 			// request out of its records. A calling worker is told of the error.
 			if (
@@ -4264,6 +4276,9 @@ const dispatcher = {
 		) {
 			observation.failure_domain = "unknown";
 			observation.error_code = "unknown";
+		}
+		if (response.status >= 500) {
+			announceFailure(observation);
 		}
 		response = withRequestAttribution(response, requestId, observation);
 		if (requestLogs !== "full") {

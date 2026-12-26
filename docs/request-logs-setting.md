@@ -19,7 +19,8 @@ Before it is set:
 
 1. Every running handler, internal API and worker must be of a release that has this setting, and the next release must be out.
 2. Everything under [Not covered yet](#not-covered-yet) must be done.
-3. The Redis that holds the counters must not drop keys without an expiry. `CONFIG GET maxmemory-policy` must answer `noeviction` or one of the `volatile-` policies.
+3. Redis must be version 7 or newer (`INFO server`, `redis_version`). An older one refuses the ids of `live_log_anonymous_stream`, and the console lines of these projects would be lost.
+4. The Redis that holds the counters must not drop keys without an expiry. `CONFIG GET maxmemory-policy` must answer `noeviction` or one of the `volatile-` policies.
 
 Setting it to `false` later only stops further projects. Those that are off stay off, and can always go back to `full`.
 
@@ -44,7 +45,7 @@ A change takes effect within 35 seconds: the resolver keeps a host for up to 30 
 ## Where the cut is
 
 1. The internal API returns the setting with the deployment of a host. The host lookup already reads the project, so there is no additional query.
-2. The handler passes the setting to its tail worker with the marker of the request. For `off`, the tail sends only numbers and the full hour to `/requests/count`. Console lines of the app are kept with a random id and the full hour, without URL, trace id or browser.
+2. The handler passes the setting to its tail worker with the marker of the request. For `off`, the tail sends only numbers, the full hour and, if the request failed, the category of the failure to `/requests/count`. Console lines of the app are kept with a random id and the full hour, without URL, trace id or browser.
 3. The ingest routes read the setting again. A request that arrives in full for a project that is off is only counted, and no line of the internal API names it.
 
 If the setting cannot be read, it counts as `off`. The handler then answers the visitor from its cache as before. The tail asks for the setting again with nothing but the host, and drops the event if there is no answer: the internal API would have to take it anyway.
@@ -79,6 +80,7 @@ Lines of the runtime itself can repeat the url of a request or the text of an ap
 
 A line an app logs is stored as before, because the app decides what is in it. What Ploy adds is cut: a random id, no URL, trace id, browser or workflow run, and the full hour in every column, also in those for storing and billing. Of a line the handler itself logs, only the first part is kept ("fetchAssetFromS3 error"), because the error can name the requested file.
 
+- Until they are stored, these lines wait in a Redis stream of their own (`live_log_anonymous_stream`). The id of a stream entry is usually the exact time; here it is a running number. The same goes for `live_log_anonymous_dead_letter`, which keeps lines that could not be stored. While a line waits for a repeated attempt, Redis knows when a worker last read it. After that it only knows, across all projects, when a worker last read the stream.
 - `live_log.sequence` numbers these lines per deployment, so that they keep their order within the hour. It is empty for lines of projects with `full`. `live_log_sequence` holds the last number.
 - `processed_at` stays empty, because the hourly aggregation finds new lines by its exact time. Errors are added to the hourly counts when they are stored instead.
 - Billing charges the same per line. It writes the full hour, and neither changes `updated_at` of the organization nor logs a line.
@@ -101,8 +103,6 @@ If the resolver itself fails, no diagnostic event is sent for the affected reque
 
 ## Not covered yet
 
-- Entries of the Redis streams have the exact time in their id until they are processed.
-- Failures are not counted per category yet.
 - Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
 - Queue messages, workflow, cron and timer runs, and incoming email.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.

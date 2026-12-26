@@ -4,6 +4,7 @@ import { formatError } from "@/error.js";
 import { isUserWorkerScriptName, userWorkerDeploymentId } from "@/worker-id.js";
 
 import {
+	countedFailureOfOutcome,
 	extractTraceId,
 	fullHour,
 	shouldLogRequest,
@@ -33,7 +34,7 @@ import {
 	TenantCpuTracker,
 	THROTTLED_TENANTS_PATH,
 } from "./tenant-cpu.js";
-import { findTailMarker } from "./trace-markers.js";
+import { findTailMarker, REQUEST_FAILURE_MARKER } from "./trace-markers.js";
 import {
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
@@ -703,6 +704,14 @@ async function processEvents(
 							...measured,
 							hour: fullHour(event.eventTimestamp ?? Date.now()).toISOString(),
 							kind: invocation,
+							failure:
+								findTailMarker(event, REQUEST_FAILURE_MARKER)?.[
+									REQUEST_FAILURE_MARKER
+								] ??
+								countedFailureOfOutcome(
+									userWorkerUsage?.outcome,
+									event.outcome,
+								),
 						},
 						{ [REQUEST_LOGS_HEADER]: "off" },
 					);

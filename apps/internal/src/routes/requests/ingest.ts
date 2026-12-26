@@ -12,7 +12,11 @@ import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 import { publishRequestLogEntry } from "@meetploy/cache";
 import { db } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { WORKER_JOB_KINDS, type WorkerJobKind } from "@meetploy/shared";
+import {
+	COUNTED_FAILURES,
+	WORKER_JOB_KINDS,
+	type WorkerJobKind,
+} from "@meetploy/shared";
 import { recordAnalyticsRequestLink } from "@meetploy/tools/analytics-identity";
 
 import type { QueuedRequestLogEntry } from "@meetploy/cache";
@@ -158,6 +162,7 @@ const countRoute = createRoute({
 						cpuTime: z.number().nullish(),
 						requestSize: z.number().nullish(),
 						responseSize: z.number().nullish(),
+						failure: z.string().optional(),
 					}),
 				},
 			},
@@ -178,6 +183,7 @@ requestsRoutes.openapi(countRoute, async (c) => {
 		cpuTimeMs: request.cpuTime ?? undefined,
 		requestBytes: request.requestSize ?? undefined,
 		responseBytes: request.responseSize ?? undefined,
+		failure: COUNTED_FAILURES.find((name) => name === request.failure),
 	});
 	return c.json({ success: true });
 });

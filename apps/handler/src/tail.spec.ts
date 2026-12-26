@@ -1111,6 +1111,20 @@ describe("request logs off", () => {
 		expect(hour).toBe("2026-12-25T10:00:00.000Z");
 	});
 
+	it("passes on why the request failed, and only for off", async () => {
+		const failed = (requestLogs: string) => {
+			const of = event(requestLogs);
+			of.diagnosticsChannelEvents?.push(
+				...announced({ __ployRequestFailure: "platform_runtime" }),
+			);
+			return of;
+		};
+		const [off] = await sent(failed("off"));
+		expect(off.body).toMatchObject({ failure: "platform_runtime" });
+		const [full] = await sent(failed("full"));
+		expect(full.body).not.toHaveProperty("failure");
+	});
+
 	it.each(["unknown", undefined])(
 		"asks before it sends anything about a request whose setting is %s",
 		async (requestLogs) => {

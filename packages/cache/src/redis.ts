@@ -92,6 +92,12 @@ export const LIVE_LOG_CONSUMER_GROUP = "live_log_processors";
 export const LIVE_LOG_CONSUMER_NAME =
 	process.env.HOSTNAME ?? `live_consumer_${String(process.pid)}`;
 export const LIVE_LOG_DEAD_LETTER_STREAM = "live_log_dead_letter";
+// Lines of projects whose request logs are off. The id of an entry is usually
+// the exact time; here it is a number, for which they need their own streams.
+export const ANONYMOUS_LIVE_LOG_STREAM = "live_log_anonymous_stream";
+export const ANONYMOUS_LIVE_LOG_DEAD_LETTER_STREAM =
+	"live_log_anonymous_dead_letter";
+const LIVE_LOG_STREAMS = [LIVE_LOG_STREAM, ANONYMOUS_LIVE_LOG_STREAM] as const;
 
 // Request log stream constants
 export const REQUEST_LOG_STREAM = "request_log_stream";
@@ -140,8 +146,12 @@ const DEFAULT_ACTIVE_STREAM_MAX_LENGTH = parsePositiveIntegerEnv(
 	"REDIS_STREAM_MAX_LENGTH",
 );
 
+/** Gives entries running numbers instead of times. Needs Redis 7. */
+const NUMBERED = "0-*";
+
 async function appendToStream(
 	stream: string,
+	id: "*" | typeof NUMBERED,
 	...fields: string[]
 ): Promise<void> {
 	await streamsRedisClient.xadd(
@@ -149,13 +159,14 @@ async function appendToStream(
 		"MAXLEN",
 		"~",
 		DEFAULT_ACTIVE_STREAM_MAX_LENGTH,
-		"*",
+		id,
 		...fields,
 	);
 }
 
 async function appendToDeadLetterStream(
 	stream: string,
+	id: "*" | typeof NUMBERED,
 	...fields: string[]
 ): Promise<void> {
 	await streamsRedisClient.xadd(
@@ -163,7 +174,7 @@ async function appendToDeadLetterStream(
 		"MAXLEN",
 		"~",
 		DEFAULT_DEAD_LETTER_STREAM_MAX_LENGTH,
-		"*",
+		id,
 		...fields,
 	);
 }
@@ -227,6 +238,7 @@ export interface QueuedLiveLogEntry {
 }
 
 export interface StreamLiveLogEntry extends QueuedLiveLogEntry {
+	stream: (typeof LIVE_LOG_STREAMS)[number];
 	streamId: string;
 	deliveryCount?: number;
 }
@@ -304,6 +316,7 @@ export async function publishLogEntry(entry: QueuedLogEntry): Promise<void> {
 	try {
 		await appendToStream(
 			BUILD_LOG_STREAM,
+			"*",
 			"data",
 			JSON.stringify({
 				...entry,
@@ -660,6 +673,7 @@ export async function moveToDeadLetterQueue(
 		// Add to dead letter stream with metadata
 		await appendToDeadLetterStream(
 			BUILD_LOG_DEAD_LETTER_STREAM,
+			"*",
 			"data",
 			JSON.stringify(entry),
 			"reason",
@@ -707,20 +721,26 @@ export function calculateBackoffDelay(deliveryCount: number): number {
 // ============================================================================
 
 /**
- * Initialize the consumer group for the live log stream.
- * Creates the group if it doesn't exist.
+ * Initialize the consumer groups for the live log streams.
+ * Creates a group if it doesn't exist.
  */
 export async function initLiveLogStreamConsumerGroup(): Promise<void> {
+	for (const stream of LIVE_LOG_STREAMS) {
+		await createLiveLogConsumerGroup(stream);
+	}
+}
+
+async function createLiveLogConsumerGroup(stream: string): Promise<void> {
 	try {
 		await streamsRedisClient.xgroup(
 			"CREATE",
-			LIVE_LOG_STREAM,
+			stream,
 			LIVE_LOG_CONSUMER_GROUP,
 			"0",
 			"MKSTREAM",
 		);
 		logger.info("Created live log stream consumer group", {
-			stream: LIVE_LOG_STREAM,
+			stream,
 			group: LIVE_LOG_CONSUMER_GROUP,
 		});
 	} catch (error) {
@@ -744,7 +764,8 @@ export async function publishLiveLogEntry(
 ): Promise<void> {
 	try {
 		await appendToStream(
-			LIVE_LOG_STREAM,
+			entry.anonymous ? ANONYMOUS_LIVE_LOG_STREAM : LIVE_LOG_STREAM,
+			entry.anonymous ? NUMBERED : "*",
 			"data",
 			JSON.stringify({
 				...entry,
@@ -781,8 +802,8 @@ export async function consumeLiveLogEntries(
 			"BLOCK",
 			100,
 			"STREAMS",
-			LIVE_LOG_STREAM,
-			">",
+			...LIVE_LOG_STREAMS,
+			...LIVE_LOG_STREAMS.map(() => ">"),
 		);
 
 		if (!results || results.length === 0) {
@@ -790,7 +811,10 @@ export async function consumeLiveLogEntries(
 		}
 
 		for (const streamResult of results) {
-			const [, messages] = streamResult as [string, [string, string[]][]];
+			const [stream, messages] = streamResult as [
+				StreamLiveLogEntry["stream"],
+				[string, string[]][],
+			];
 			if (!messages) {
 				continue;
 			}
@@ -807,6 +831,7 @@ export async function consumeLiveLogEntries(
 						) as QueuedLiveLogEntry;
 						entries.push({
 							...data,
+							stream,
 							streamId: messageId,
 						});
 					}
@@ -823,7 +848,7 @@ export async function consumeLiveLogEntries(
 		// Handle NOGROUP error by auto-creating the consumer group
 		if (error instanceof Error && error.message.includes("NOGROUP")) {
 			logger.info("Consumer group does not exist, creating it automatically", {
-				stream: LIVE_LOG_STREAM,
+				streams: LIVE_LOG_STREAMS,
 				group: LIVE_LOG_CONSUMER_GROUP,
 			});
 			try {
@@ -848,19 +873,22 @@ export async function consumeLiveLogEntries(
  * Acknowledge successfully processed live log messages.
  */
 export async function acknowledgeLiveLogEntries(
-	streamIds: string[],
+	entries: Pick<StreamLiveLogEntry, "stream" | "streamId">[],
 ): Promise<void> {
-	if (streamIds.length === 0) {
-		return;
-	}
-
 	try {
-		await acknowledgeAndDeleteEntries(
-			LIVE_LOG_STREAM,
-			LIVE_LOG_CONSUMER_GROUP,
-			streamIds,
-		);
-		logger.debug("Acknowledged live log entries", { count: streamIds.length });
+		for (const stream of LIVE_LOG_STREAMS) {
+			const streamIds = entries
+				.filter((entry) => entry.stream === stream)
+				.map((entry) => entry.streamId);
+			if (streamIds.length > 0) {
+				await acknowledgeAndDeleteEntries(
+					stream,
+					LIVE_LOG_CONSUMER_GROUP,
+					streamIds,
+				);
+			}
+		}
+		logger.debug("Acknowledged live log entries", { count: entries.length });
 	} catch (error) {
 		logger.error(
 			"Error acknowledging live log entries",
@@ -884,11 +912,25 @@ export async function claimPendingLiveLogEntries(
 	baseMinIdleTimeMs = 60000,
 	batchSize = 100,
 ): Promise<StreamLiveLogEntry[]> {
+	const entries: StreamLiveLogEntry[] = [];
+	for (const stream of LIVE_LOG_STREAMS) {
+		entries.push(
+			...(await claimPendingOfStream(stream, baseMinIdleTimeMs, batchSize)),
+		);
+	}
+	return entries;
+}
+
+async function claimPendingOfStream(
+	stream: StreamLiveLogEntry["stream"],
+	baseMinIdleTimeMs: number,
+	batchSize: number,
+): Promise<StreamLiveLogEntry[]> {
 	try {
 		const entries: StreamLiveLogEntry[] = [];
 
 		const pendingInfo = await streamsRedisClient.xpending(
-			LIVE_LOG_STREAM,
+			stream,
 			LIVE_LOG_CONSUMER_GROUP,
 			"-",
 			"+",
@@ -938,7 +980,7 @@ export async function claimPendingLiveLogEntries(
 			for (const msgInfo of exceededRetryMessages) {
 				try {
 					const claimedMessages = await streamsRedisClient.xclaim(
-						LIVE_LOG_STREAM,
+						stream,
 						LIVE_LOG_CONSUMER_GROUP,
 						LIVE_LOG_CONSUMER_NAME,
 						0,
@@ -958,6 +1000,7 @@ export async function claimPendingLiveLogEntries(
 								) as QueuedLiveLogEntry;
 								const entry: StreamLiveLogEntry = {
 									...data,
+									stream,
 									streamId: messageId,
 									deliveryCount: msgInfo.deliveryCount,
 								};
@@ -987,7 +1030,7 @@ export async function claimPendingLiveLogEntries(
 		);
 
 		const claimedMessages = await streamsRedisClient.xclaim(
-			LIVE_LOG_STREAM,
+			stream,
 			LIVE_LOG_CONSUMER_GROUP,
 			LIVE_LOG_CONSUMER_NAME,
 			0,
@@ -1010,6 +1053,7 @@ export async function claimPendingLiveLogEntries(
 					const data = JSON.parse(fields[dataIndex + 1]) as QueuedLiveLogEntry;
 					entries.push({
 						...data,
+						stream,
 						streamId: messageId,
 						deliveryCount: deliveryCountMap.get(messageId),
 					});
@@ -1042,9 +1086,17 @@ export async function claimPendingLiveLogEntries(
  * Get count of pending live log messages.
  */
 export async function getPendingLiveLogCount(): Promise<number> {
+	let count = 0;
+	for (const stream of LIVE_LOG_STREAMS) {
+		count += await countPendingOfStream(stream);
+	}
+	return count;
+}
+
+async function countPendingOfStream(stream: string): Promise<number> {
 	try {
 		const info = await streamsRedisClient.xpending(
-			LIVE_LOG_STREAM,
+			stream,
 			LIVE_LOG_CONSUMER_GROUP,
 		);
 		if (Array.isArray(info) && info.length > 0) {
@@ -1072,26 +1124,26 @@ export async function moveLiveLogToDeadLetterQueue(
 ): Promise<void> {
 	try {
 		await appendToDeadLetterStream(
-			LIVE_LOG_DEAD_LETTER_STREAM,
+			entry.anonymous
+				? ANONYMOUS_LIVE_LOG_DEAD_LETTER_STREAM
+				: LIVE_LOG_DEAD_LETTER_STREAM,
+			entry.anonymous ? NUMBERED : "*",
 			"data",
 			JSON.stringify(entry),
 			"reason",
 			reason,
 			"originalStreamId",
 			entry.streamId,
-			"failedAt",
-			new Date().toISOString(),
+			...(entry.anonymous ? [] : ["failedAt", new Date().toISOString()]),
 		);
 
-		await acknowledgeAndDeleteEntries(
-			LIVE_LOG_STREAM,
-			LIVE_LOG_CONSUMER_GROUP,
-			[entry.streamId],
-		);
+		await acknowledgeAndDeleteEntries(entry.stream, LIVE_LOG_CONSUMER_GROUP, [
+			entry.streamId,
+		]);
 
 		logger.warn("Moved live log entry to dead letter queue", {
 			streamId: entry.streamId,
-			deploymentId: entry.deploymentId,
+			deploymentId: entry.anonymous ? undefined : entry.deploymentId,
 			reason,
 			deliveryCount: entry.deliveryCount,
 		});
@@ -1145,7 +1197,12 @@ export async function publishRequestLogEntry(
 	entry: QueuedRequestLogEntry,
 ): Promise<void> {
 	try {
-		await appendToStream(REQUEST_LOG_STREAM, "data", JSON.stringify(entry));
+		await appendToStream(
+			REQUEST_LOG_STREAM,
+			"*",
+			"data",
+			JSON.stringify(entry),
+		);
 	} catch (error) {
 		logger.error(
 			"Error publishing request log entry to stream",
@@ -1469,6 +1526,7 @@ export async function moveRequestLogToDeadLetterQueue(
 	try {
 		await appendToDeadLetterStream(
 			REQUEST_LOG_DEAD_LETTER_STREAM,
+			"*",
 			"data",
 			JSON.stringify(entry),
 			"reason",
@@ -1556,7 +1614,12 @@ export async function publishDbUsageLogEntry(
 	entry: QueuedDbUsageLogEntry,
 ): Promise<void> {
 	try {
-		await appendToStream(DB_USAGE_LOG_STREAM, "data", JSON.stringify(entry));
+		await appendToStream(
+			DB_USAGE_LOG_STREAM,
+			"*",
+			"data",
+			JSON.stringify(entry),
+		);
 	} catch (error) {
 		logger.error(
 			"Error publishing DB usage log entry to stream",
@@ -1835,6 +1898,7 @@ export async function moveDbUsageLogToDeadLetterQueue(
 	try {
 		await appendToDeadLetterStream(
 			DB_USAGE_LOG_DEAD_LETTER_STREAM,
+			"*",
 			"data",
 			JSON.stringify(entry),
 			"reason",

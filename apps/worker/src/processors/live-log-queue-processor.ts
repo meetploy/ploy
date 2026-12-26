@@ -56,7 +56,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 			count: undeliverable.length,
 			firstEntryId: undeliverable[0]?.id,
 		});
-		await acknowledgeLiveLogEntries(undeliverable.map((e) => e.streamId));
+		await acknowledgeLiveLogEntries(undeliverable);
 	}
 
 	if (insertable.length === 0) {
@@ -105,8 +105,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 	});
 
 	// Only acknowledge AFTER successful insertion
-	const streamIds = insertable.map((e) => e.streamId);
-	await acknowledgeLiveLogEntries(streamIds);
+	await acknowledgeLiveLogEntries(insertable);
 
 	return entries.length;
 }

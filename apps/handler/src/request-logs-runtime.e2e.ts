@@ -72,6 +72,9 @@ export default {
 			setTimeout(() => { throw new Error(secret); }, 1);
 			await new Promise((done) => setTimeout(done, 20));
 		}
+		if (url.searchParams.has("fail")) {
+			return new Response("", { status: 502 });
+		}
 		if (url.searchParams.has("stream")) {
 			return new Response(new ReadableStream({ pull() { throw new Error("secret-output"); } }));
 		}
@@ -614,6 +617,27 @@ describe("a project with request logs off", () => {
 			expect(breakNextCount).toBe(false);
 		},
 	);
+
+	it("counts why a request failed and nothing else about it", async () => {
+		const failures = {
+			"/?log": undefined,
+			"/missing": undefined,
+			// Something else failed, not the request.
+			"/?output": undefined,
+			"/?fail": "application_response",
+			"/?throw": "application_exception",
+			"/%E0%A4%A": "platform_runtime",
+			// Breaks off after status 200 was sent, and with it the connection.
+			"/?stream": "application_exception",
+		};
+		for (const [path, failure] of Object.entries(failures)) {
+			received = [];
+			await visit("off", path);
+			await recorded(1);
+			const [{ body }] = at("/requests/count");
+			expect([path, body.failure]).toEqual([path, failure]);
+		}
+	});
 
 	it("counts both sides of a service binding call", async () => {
 		await visit("off", `${paths[0]}&service`);

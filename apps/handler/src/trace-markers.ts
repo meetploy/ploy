@@ -2,6 +2,9 @@ import { channel } from "node:diagnostics_channel";
 
 import type { TraceEvent } from "@meetploy/shared";
 
+/** Why a request failed whose request logs are not "full". */
+export const REQUEST_FAILURE_MARKER = "__ployRequestFailure";
+
 const CHANNEL = "ploy:handler";
 const markers = channel(CHANNEL);
 
