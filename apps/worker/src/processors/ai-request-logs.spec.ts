@@ -17,7 +17,14 @@ import {
 	consumeAIUsage,
 	initAIUsageStream,
 } from "@meetploy/cache";
-import { closeDatabase, db, RequestLogs, sql, tables } from "@meetploy/db";
+import {
+	closeDatabase,
+	db,
+	OrganizationPlan,
+	RequestLogs,
+	sql,
+	tables,
+} from "@meetploy/db";
 import { exactColumns } from "@meetploy/db/testing/exact-columns";
 import { withRequestLogContext } from "@meetploy/logger";
 import { createAIToken, fullHour } from "@meetploy/shared";
@@ -57,7 +64,7 @@ async function seed(name: string, requestLogs: RequestLogs): Promise<Target> {
 	await db.insert(tables.organization).values({
 		id: target.organizationId,
 		name,
-		plan: "pro",
+		plan: OrganizationPlan.PRO,
 		credits: "1000",
 		updatedAt: new Date("2026-03-01T10:00:00Z"),
 	});

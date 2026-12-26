@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import { app } from "@/index.js";
 
-import { db, eq, RequestLogs, tables } from "@meetploy/db";
+import { db, eq, OrganizationPlan, RequestLogs, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { createAIToken } from "@meetploy/shared";
 
@@ -15,9 +15,11 @@ const lines: string[] = [];
 
 beforeAll(async () => {
 	vi.stubEnv("PLOY_AI_TOKEN_SECRET", "a-test-secret-of-at-least-32-characters");
-	await db
-		.insert(tables.organization)
-		.values({ id: organizationId, name: "AI lines", plan: "pro" });
+	await db.insert(tables.organization).values({
+		id: organizationId,
+		name: "AI lines",
+		plan: OrganizationPlan.PRO,
+	});
 	for (const requestLogs of [RequestLogs.OFF, RequestLogs.FULL]) {
 		await db.insert(tables.project).values({
 			id: projectOf(requestLogs),
