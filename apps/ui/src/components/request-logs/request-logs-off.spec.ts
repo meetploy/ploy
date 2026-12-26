@@ -17,7 +17,7 @@ import { RecentFailuresTable } from "@/components/errors/recent-failures-table";
 
 import {
 	OFF_FOR_PROJECT,
-	ProjectsLeftOutNotice,
+	ProjectsWithLogsOffNotice,
 	RequestLogsOffNotice,
 } from "./request-logs-off-notice";
 
@@ -73,7 +73,7 @@ describe("while request logs are off", () => {
 	it("an organization names the projects that are left out", () => {
 		const names = (count: number) =>
 			html(
-				React.createElement(ProjectsLeftOutNotice, {
+				React.createElement(ProjectsWithLogsOffNotice, {
 					projects: Array.from({ length: count }, (_, i) => ({
 						id: String(i),
 						name: `P${String(i)}`,

@@ -38,7 +38,7 @@ export function RequestLogsOffNotice({ children }: { children: ReactNode }) {
 const MAX_NAMES = 5;
 
 /** Which projects an organization's numbers leave out. */
-export function ProjectsLeftOutNotice({
+export function ProjectsWithLogsOffNotice({
 	projects,
 	children,
 }: {

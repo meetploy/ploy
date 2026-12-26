@@ -16,7 +16,7 @@ import {
 	AnalyticsMetricCard,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
-import { ProjectsLeftOutNotice } from "@/components/request-logs/request-logs-off-notice";
+import { ProjectsWithLogsOffNotice } from "@/components/request-logs/request-logs-off-notice";
 import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -210,11 +210,11 @@ export function OrgAnalyticsClient({
 				</div>
 			</div>
 
-			<ProjectsLeftOutNotice
+			<ProjectsWithLogsOffNotice
 				projects={summaryData?.projectsWithoutRequestLogs ?? []}
 			>
 				Response times and top paths do not include these requests.
-			</ProjectsLeftOutNotice>
+			</ProjectsWithLogsOffNotice>
 
 			{/* Metric Cards */}
 			<div className="grid gap-4 md:grid-cols-3">
