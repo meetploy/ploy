@@ -392,9 +392,9 @@ test("two times of a row together do not tell the minute either", async () => {
 	const timesAt = async (minute: number) => {
 		const env = setup(
 			{
-				sessionExpiry: 5400,
+				sessionExpiry: 9000,
 				sessionUpdateAge: 60,
-				sessionMaxLifetime: 10_800,
+				sessionMaxLifetime: 18_000,
 			},
 			{ providerTokenSeconds: 3000 },
 		);
@@ -634,34 +634,44 @@ describe("sessions", () => {
 			passTime(7 * MINUTE);
 		}
 		expect(exactTimes(env)).toEqual([]);
+		expect(
+			env.db.prepare("SELECT expires_at FROM ploy_sessions").get(),
+		).toEqual({ expires_at: "2026-01-01T13:00:00.000Z" });
 		vi.setSystemTime(START + 7198_000);
 		expect((await env.me(value)).status).toBe(200);
 		vi.setSystemTime(START + 7200_000);
 		expect((await env.me(value)).status).toBe(401);
 	});
 
-	test("a native session ends within two hours of its longest lifetime", async () => {
-		const settings = {
-			sessionExpiry: 3600,
-			sessionUpdateAge: 600,
-			sessionMaxLifetime: 7200,
-		};
-		const env = setup(settings);
-		let session = await env.signInWithApple();
-		let ended = 0;
-		while (!ended) {
-			passTime(10 * MINUTE);
-			const response = await env.refresh(session.refreshToken);
-			if (response.status === 200) {
-				session = await pair(response);
-			} else {
-				ended = Date.now() - START;
+	test.each([
+		["is still off", true],
+		["was turned on in between", false],
+	])(
+		"a native session ends within two hours of its longest lifetime, while the setting %s",
+		async (_name, anonymous) => {
+			const settings = {
+				sessionExpiry: 3600,
+				sessionUpdateAge: 600,
+				sessionMaxLifetime: 7200,
+			};
+			const env = setup(settings);
+			let session = await env.signInWithApple();
+			env.runtime.anonymous = anonymous;
+			let ended = 0;
+			while (!ended) {
+				passTime(10 * MINUTE);
+				const response = await env.refresh(session.refreshToken);
+				if (response.status === 200) {
+					session = await pair(response);
+				} else {
+					ended = Date.now() - START;
+				}
 			}
-		}
-		expect(exactTimes(env)).toEqual([]);
-		expect(ended).toBeGreaterThanOrEqual(7200_000);
-		expect(ended).toBeLessThanOrEqual(7200_000 + 2 * HOUR + 10 * MINUTE);
-	});
+			expect(exactTimes(env).length === 0).toBe(anonymous);
+			expect(ended).toBeGreaterThanOrEqual(7200_000);
+			expect(ended).toBeLessThanOrEqual(7200_000 + 2 * HOUR + 10 * MINUTE);
+		},
+	);
 
 	test("only a recent sign-in may link another account", async () => {
 		const env = setup();
