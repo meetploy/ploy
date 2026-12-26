@@ -13,11 +13,14 @@ import {
 
 import {
 	db,
+	DeploymentStatus,
 	EmailAccessStatus,
 	EmailDomainKind,
 	EmailDomainStatus,
 	eq,
 	OrganizationRole,
+	RepositoryProvider,
+	RequestLogs,
 	tables,
 } from "@meetploy/db";
 import { authSchemaSql } from "@meetploy/tools/auth";
@@ -26,11 +29,16 @@ import { organizationAuthUsers } from "./organization-auth-users.js";
 
 import type { ServerTypes } from "@/vars.js";
 
-const { sqlite, sendEmail, sendAuthAfterHook } = vi.hoisted(() => ({
-	sqlite: { db: null as DatabaseSync | null },
-	sendEmail: vi.fn(() => Promise.resolve({ id: "email_1" })),
-	sendAuthAfterHook: vi.fn(() => Promise.resolve()),
-}));
+const { sqlite, sendEmail, sendAuthAfterHook, consumeRateLimit } = vi.hoisted(
+	() => ({
+		sqlite: { db: null as DatabaseSync | null },
+		sendEmail: vi.fn(() => Promise.resolve({ id: "email_1" })),
+		sendAuthAfterHook: vi.fn(() => Promise.resolve()),
+		consumeRateLimit: vi.fn(() =>
+			Promise.resolve({ allowed: true, retryAfter: 0 }),
+		),
+	}),
+);
 
 vi.mock("@/lib/db-service-client.js", () => ({
 	postToDbService: (payload: {
@@ -64,7 +72,7 @@ vi.mock("@meetploy/tools", async (importOriginal) => ({
 
 vi.mock("@meetploy/cache", async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	consumeRateLimit: () => Promise.resolve({ allowed: true, retryAfter: 0 }),
+	consumeRateLimit,
 }));
 
 const testApp = new OpenAPIHono<ServerTypes>();
@@ -279,6 +287,71 @@ describe("organization auth users", () => {
 			}
 		} finally {
 			await setDisplayName(null);
+		}
+	});
+
+	test("tells and stores no address while request logs are off", async () => {
+		const [repository] = await db
+			.insert(tables.repository)
+			.values({
+				organizationId,
+				userId: ownerId,
+				provider: RepositoryProvider.GITHUB,
+				githubId: 1 + Math.floor(Math.random() * 1_000_000_000),
+				name: "shop",
+				fullName: `shop/${key}`,
+				url: "https://git.example.com/shop",
+				cloneUrl: "https://git.example.com/shop.git",
+				defaultBranch: "main",
+			})
+			.returning();
+		const projects = eq(tables.project.organizationId, organizationId);
+		const [project] = await db
+			.update(tables.project)
+			.set({ repositoryId: repository.id })
+			.where(projects)
+			.returning();
+		await db.insert(tables.deployment).values({
+			projectId: project.id,
+			commitSha: "abc123",
+			branch: "main",
+			url: project.id,
+			status: DeploymentStatus.SUCCESS,
+		});
+		await db
+			.update(tables.projectAuthBinding)
+			.set({ hooksEnabled: true })
+			.where(eq(tables.projectAuthBinding.id, authBindingId));
+		try {
+			for (const [requestLogs, limited, anonymous, id] of [
+				[RequestLogs.FULL, 3, false, "u1"],
+				[RequestLogs.OFF, 0, true, "u22"],
+			] as const) {
+				await db.update(tables.project).set({ requestLogs }).where(projects);
+				consumeRateLimit.mockClear();
+				sendAuthAfterHook.mockClear();
+				await request(ownerId, `/users/${id}/verification-email`, "POST");
+				expect(consumeRateLimit).toHaveBeenCalledTimes(limited);
+				await request(ownerId, `/users/${id}/verify`, "POST");
+				expect(sendAuthAfterHook).toHaveBeenCalledWith(
+					expect.objectContaining({ anonymous }),
+					"afterEmailVerified",
+					expect.objectContaining({
+						occurredAt: anonymous
+							? (expect.stringMatching(/T\d\d:00:00\.000Z$/) as string)
+							: (expect.any(String) as string),
+					}),
+				);
+			}
+		} finally {
+			await db
+				.update(tables.project)
+				.set({ requestLogs: RequestLogs.FULL, repositoryId: null })
+				.where(projects);
+			await db
+				.update(tables.projectAuthBinding)
+				.set({ hooksEnabled: false })
+				.where(eq(tables.projectAuthBinding.id, authBindingId));
 		}
 	});
 

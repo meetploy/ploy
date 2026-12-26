@@ -44,9 +44,10 @@ import {
 	invalidCredentialsError,
 } from "./errors.js";
 import {
+	anonymousHookEvent,
 	AUTH_METADATA_MAX_BYTES,
-	AuthHookFailedError,
 	type AuthHookDecision,
+	AuthHookFailedError,
 } from "./hooks.js";
 import {
 	hostedPageHeaders,
@@ -375,7 +376,8 @@ async function assertHumanChallenge(
 			"challenge_required",
 		);
 	}
-	if (!(await rt.humanChallenge.verify(token, rt.clientIp))) {
+	const ip = rt.anonymous ? null : rt.clientIp;
+	if (!(await rt.humanChallenge.verify(token, ip))) {
 		throw new AuthHttpError(
 			400,
 			"The verification challenge failed. Please try again.",
@@ -590,7 +592,8 @@ function hookEvent<T extends object>(
 	rt: AuthRuntime,
 	fields: T,
 ): AuthHookEventBase & T {
-	return { id: randomUUID(), occurredAt: now(), ip: rt.clientIp, ...fields };
+	const event = { id: randomUUID(), occurredAt: now(), ip: rt.clientIp };
+	return { ...(rt.anonymous ? anonymousHookEvent(event) : event), ...fields };
 }
 
 /** Send an after hook in the background; it never fails the request. */
@@ -1735,6 +1738,7 @@ function isScreeningExempt(rt: AuthRuntime, user: StoredUser): boolean {
 async function isClientIpBlocked(rt: AuthRuntime): Promise<boolean> {
 	return Boolean(
 		rt.settings.blockAbusiveIps === true &&
+			!rt.anonymous &&
 			rt.clientIp &&
 			rt.isAbusiveIp &&
 			(await rt.isAbusiveIp(rt.clientIp)),

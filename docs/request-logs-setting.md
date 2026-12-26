@@ -233,9 +233,33 @@ Usage of the AI in Ploy's own dashboard, such as the agent and the SQL assistant
 
 `runProjectWork()` keeps the lines and spans of work that a background task finds quiet, and `storedTimeSql()` does the rounding.
 
+### Ploy Auth
+
+The address of a caller reaches the internal API in a header. With request logs off (`anonymous` in `AuthRuntime`) it stays in the memory of that process:
+
+- **Limits** per address, per email and per session are counted by `createMemoryRateLimiter()` instead of Redis. It holds 100,000 counters and then forgets the oldest. **What it costs:** each replica counts for itself, so a limit is weaker by the number of replicas, and a deploy starts over.
+- **Abusive addresses** are not blocked, because AbuseIPDB would get the address and Redis would keep it for a day. The API refuses to turn `blockAbusiveIps` on. It is on by default, so a project usually has it on already; it is then ignored.
+- **Cloudflare Turnstile** gets the token without the address. The browser itself still loads the widget from Cloudflare, which is outside Ploy.
+- **Auth hooks** get `ip: null` and the full hour in `occurredAt`.
+- **Analytics identity** (`/_ploy/auth/analytics/*`) is disabled.
+
+`auth_hook_delivery` keeps the event of an after hook until it is delivered. Its row has the full hour in every column but `next_attempt_at`, which is exact while the event waits:
+
+| How an event ends            | Rounded at the latest                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------- |
+| It is delivered              | The row is deleted                                                                 |
+| It fails for good            | With the 10th attempt, about two days later. The row is deleted after another week |
+| The process stops in between | The worker's next run takes it, at the earliest a minute after the attempt began   |
+| Hooks are turned off         | The row is deleted when it is due                                                  |
+| The project is deleted       | The row goes with it                                                               |
+
+An event that was stored before the setting was turned off loses its address with its next attempt.
+
+Two entries stay in Redis because they name no caller: which deployment uses Turnstile, and whether the mail servers of an email domain are disposable. Their expiry would tell when they were written, so they end at a full hour (`cacheSeconds()`).
+
 ## Not covered yet
 
-- Sign-in limits and addresses in Ploy Auth.
+- Exact times in the tables of Ploy Auth in the project's own database.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
 - Database backups keep deleted data for as long as the backups are kept.

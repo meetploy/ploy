@@ -31,6 +31,7 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
+import { projectLogsOff } from "@meetploy/db/anonymous-rows";
 import {
 	AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS,
 	AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS,
@@ -3008,6 +3009,18 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	if (!canManageOrganization(userOrganization.role)) {
 		throw new HTTPException(403, {
 			message: "Only owners and admins can update auth settings",
+		});
+	}
+
+	// One that is on already is not used, and must not stop other changes.
+	if (
+		settings.blockAbusiveIps &&
+		!authBinding.blockAbusiveIps &&
+		projectLogsOff(project)
+	) {
+		throw new HTTPException(400, {
+			message:
+				"Abusive IP addresses cannot be blocked while request logs of this project are off, because the address would be sent to a reputation service. Turn request logs on first.",
 		});
 	}
 

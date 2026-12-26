@@ -188,7 +188,13 @@ export interface AuthRuntime {
 	 * sibling origins under it may call the auth routes with credentials.
 	 */
 	cookieDomain?: string | null;
+	/** The end user's address, kept in memory for the rate limits. */
 	clientIp: string | null;
+	/**
+	 * Request logs of the project are off: hooks get no address and only the
+	 * hour, and nobody else is told the address.
+	 */
+	anonymous?: boolean;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
 	/** Displayed on hosted pages, in passkey prompts and in auth emails. */

@@ -5,12 +5,13 @@ import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
 import { db, EmailDomainKind, EmailDomainStatus } from "@meetploy/db";
+import { projectLogsOff } from "@meetploy/db/anonymous-rows";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
-import { logger } from "@meetploy/logger";
+import { logger, requestLogMode } from "@meetploy/logger";
 import { authAppName } from "@meetploy/shared";
 import {
 	deploymentAuthHookCall,
-	redisAuthRateLimiter,
+	authRateLimiter,
 	projectCookieDomainError,
 	recordAuthHookFailure,
 	sendAuthAfterHook,
@@ -124,7 +125,12 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		columns: { id: true, branch: true, sourceVerified: true },
 		with: {
 			project: {
-				columns: { organizationId: true, name: true, deploymentUrl: true },
+				columns: {
+					organizationId: true,
+					name: true,
+					deploymentUrl: true,
+					requestLogs: true,
+				},
 				with: {
 					repository: { columns: { defaultBranch: true } },
 					organization: {
@@ -158,6 +164,9 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		throw new HTTPException(404, { message: "Auth binding not found" });
 	}
 	setDiagnosticOrganization(c, deployment.project.organizationId);
+	// The handler also says "off" while it cannot read the setting.
+	const anonymous =
+		projectLogsOff(deployment.project) || requestLogMode() === "off";
 
 	const binding = await db.query.projectAuthBinding.findFirst({
 		where: { projectId },
@@ -202,9 +211,11 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			: null;
 	return {
 		scope: projectId,
-		analytics: c.req.path.includes("/auth/analytics/")
-			? await resolveAuthAnalyticsRuntime(projectId, origin)
-			: undefined,
+		anonymous,
+		analytics:
+			!anonymous && c.req.path.includes("/auth/analytics/")
+				? await resolveAuthAnalyticsRuntime(projectId, origin)
+				: undefined,
 		store: databaseStore(binding.databaseId),
 		schemaKey: binding.databaseId,
 		tables: PLOY_AUTH_TABLES,
@@ -243,7 +254,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		secureCookies: origin
 			? origin.startsWith("https:")
 			: process.env.NODE_ENV === "production",
-		rateLimiter: redisAuthRateLimiter,
+		rateLimiter: authRateLimiter(anonymous),
 		rpName: authAppName(binding.displayName, deployment.project.name),
 		email: authEmailSender({
 			organizationId: deployment.project.organizationId,
@@ -274,6 +285,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 					host: origin
 						? new URL(origin).host
 						: deployment.project.deploymentUrl,
+					anonymous,
 				})
 			: null,
 	};

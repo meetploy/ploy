@@ -1,3 +1,5 @@
+import { fullHour } from "@meetploy/shared";
+
 import type {
 	AuthAfterHookName,
 	AuthBeforeHookName,
@@ -9,6 +11,21 @@ import type {
 export const AUTH_METADATA_MAX_BYTES = 1024;
 /** Longest rejection message shown to the user. */
 const MAX_REJECTION_MESSAGE = 300;
+
+/**
+ * An event as a project with request logs off gets it: no address, and the
+ * hour in which it happened.
+ */
+export function anonymousHookEvent<T extends object>(event: T): T {
+	const cut: T & { ip?: unknown; occurredAt?: unknown } = { ...event };
+	if ("ip" in cut) {
+		cut.ip = null;
+	}
+	if (typeof cut.occurredAt === "string") {
+		cut.occurredAt = fullHour(Date.parse(cut.occurredAt)).toISOString();
+	}
+	return cut;
+}
 
 /** A before hook's answer: refuse with `message`, or allow with new `metadata`. */
 export interface AuthHookDecision {
