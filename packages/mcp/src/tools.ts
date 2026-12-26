@@ -6,6 +6,7 @@ import {
 	gte,
 	inArray,
 	isNotNull,
+	notInArray,
 	or,
 	sql,
 	tables,
@@ -435,10 +436,18 @@ export function createMcpTools(context: McpToolContext) {
 
 		// Get deployment IDs for request and log stats
 		const deploymentRows = await database
-			.select({ id: tables.deployment.id })
+			.select({
+				id: tables.deployment.id,
+				projectId: tables.deployment.projectId,
+			})
 			.from(tables.deployment)
 			.where(inArray(tables.deployment.projectId, projectIds));
 		const deploymentIds = deploymentRows.map((d) => d.id);
+		const offDeploymentIds = deploymentRows
+			.filter((row) =>
+				requestLogsOff.some((project) => project.id === row.projectId),
+			)
+			.map((row) => row.id);
 
 		let requestStats = { total: 0, avgWallTime: 0, errorCount: 0 };
 		let logStats = { total: 0, errors: 0, warnings: 0 };
@@ -448,7 +457,7 @@ export function createMcpTools(context: McpToolContext) {
 			const [reqStats] = await database
 				.select({
 					total: count(),
-					avgWallTime: sql<number>`avg(${tables.requestLog.wallTime})`,
+					avgWallTime: sql<number>`avg(${tables.requestLog.wallTime}) filter (where ${notInArray(tables.requestLog.deploymentId, offDeploymentIds)})`,
 					errorCount: sql<number>`count(*) filter (where ${tables.requestLog.statusCode} >= 400)`,
 				})
 				.from(tables.requestLog)

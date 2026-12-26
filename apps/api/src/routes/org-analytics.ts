@@ -12,6 +12,7 @@ import {
 	readAnalyticsHours,
 	requestLogsSchema,
 	summarizeAnalyticsHours,
+	withoutVisitsOf,
 } from "@/lib/analytics-hourly.js";
 import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
 
@@ -167,7 +168,10 @@ orgAnalyticsRoutes.openapi(getOrgSummaryRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hours = await readAnalyticsHours(projectIds, threshold);
+	const hours = withoutVisitsOf(
+		scope.projectsWithoutRequestLogs.map((project) => project.id),
+		await readAnalyticsHours(projectIds, threshold),
+	);
 
 	const summary = summarizeAnalyticsHours(hours);
 	return c.json({
@@ -237,7 +241,10 @@ orgAnalyticsRoutes.openapi(getOrgTimeSeriesRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hours = await readAnalyticsHours(projectIds, threshold);
+	const hours = withoutVisitsOf(
+		scope.projectsWithoutRequestLogs.map((project) => project.id),
+		await readAnalyticsHours(projectIds, threshold),
+	);
 
 	const data = analyticsTimeSeries(buckets, hours, metric, scope.requestLogs);
 

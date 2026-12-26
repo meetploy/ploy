@@ -133,6 +133,28 @@ const COUNTERS_LACK: ReadonlySet<AnalyticsMetric> = new Set([
 	"responseTime",
 ]);
 
+/**
+ * Hours of several projects, without the visits and response times of those
+ * with request logs off. They may still have some from before the change.
+ */
+export function withoutVisitsOf<Hour extends AnalyticsHour>(
+	projectIds: string[],
+	hours: (Hour & { projectId: string })[],
+): AnalyticsHour[] {
+	return hours.map((hour) =>
+		projectIds.includes(hour.projectId)
+			? {
+					...hour,
+					uniqueVisitors: 0,
+					pageviews: 0,
+					timedRequests: 0,
+					sumWallTime: 0,
+					countedRequests: hour.countedRequests ?? hour.timedRequests,
+				}
+			: hour,
+	);
+}
+
 /** The summary of projects whose request logs are all off. */
 export function countedSummary(summary: AnalyticsSummary): AnalyticsSummary {
 	return {

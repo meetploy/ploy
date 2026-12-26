@@ -42,7 +42,7 @@ interface AnalyticsData {
 	};
 	requests: {
 		total: number;
-		averageLatency: number;
+		averageLatency: number | null;
 		errorRate: number;
 	};
 	logs: {
@@ -414,6 +414,9 @@ function getResultSummary(toolCall: ToolCall): string {
 		return `${result.total} items`;
 	}
 	if ("logs" in result && Array.isArray(result.logs)) {
+		if ("total" in result && result.total === null) {
+			return "Off for this project";
+		}
 		return `${result.logs.length} logs`;
 	}
 	if ("deployments" in result && Array.isArray(result.deployments)) {

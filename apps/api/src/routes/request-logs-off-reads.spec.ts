@@ -84,31 +84,43 @@ const mcp = createMcpTools({
 	db,
 });
 
-/** The same traffic for each project: 6 requests, of which 3 failed. */
+/**
+ * The same traffic for each project: 6 requests, of which 3 failed. With
+ * `counted`, request logs were turned off after the first one.
+ */
 async function traffic(projectId: string, counted: boolean) {
-	const count = counted
-		? (value: number) => value
-		: // What was logged before the change and is not deleted yet.
-			() => 0;
 	await db.insert(tables.projectAnalyticsHourly).values({
 		projectId,
 		deploymentId: projectId,
 		periodStart: hour,
-		totalRequests: 6 - count(6),
 		uniqueVisitors: 2,
 		pageviews: 2,
-		errors: 3 - count(3) + 1,
 		liveLogErrors: 1,
-		totalRequestSize: 100 - count(100),
-		totalResponseSize: 1000 - count(1000),
-		timedRequests: 6 - count(6),
-		sumWallTime: 60 - count(60),
-		sumCpuTime: 12 - count(12),
-		failedRequests: 3 - count(3),
-		failedException: 1 - count(1),
-		failedApplication: 1 - count(1),
-		failedPlatform: 1 - count(1),
+		failedApplication: 1,
 		processedAt: new Date(),
+		...(counted
+			? {
+					totalRequests: 1,
+					errors: 2,
+					totalRequestSize: 10,
+					totalResponseSize: 100,
+					timedRequests: 1,
+					sumWallTime: 1000,
+					sumCpuTime: 2,
+					failedRequests: 1,
+				}
+			: {
+					totalRequests: 6,
+					errors: 4,
+					totalRequestSize: 100,
+					totalResponseSize: 1000,
+					timedRequests: 6,
+					sumWallTime: 60,
+					sumCpuTime: 12,
+					failedRequests: 3,
+					failedException: 1,
+					failedPlatform: 1,
+				}),
 	});
 	for (const [dimension, key] of [
 		[AnalyticsDimension.PATH, "/secret"],
@@ -130,6 +142,7 @@ async function traffic(projectId: string, counted: boolean) {
 		headers: {},
 		statusCode: 500,
 		outcome: "ok",
+		wallTime: counted ? 1000 : 10,
 		timestamp: new Date(hour.getTime() + 60_000),
 	});
 	if (!counted) {
@@ -139,18 +152,17 @@ async function traffic(projectId: string, counted: boolean) {
 		deploymentId: projectId,
 		periodStart: hour,
 		kind: "request" as const,
-		requests: 5n,
-		cpuTimeNs: 10_000_000n,
-		requestBytes: 90n,
-		responseBytes: 900n,
+		requests: 4n,
+		cpuTimeNs: 8_000_000n,
+		requestBytes: 80n,
+		responseBytes: 800n,
 		informationalResponses: 0n,
 		successResponses: 2n,
 		redirectResponses: 0n,
 		clientErrorResponses: 1n,
-		serverErrorResponses: 2n,
+		serverErrorResponses: 1n,
 		otherResponses: 0n,
 		applicationExceptionFailures: 1n,
-		applicationResponseFailures: 1n,
 	};
 	await db.insert(tables.requestCounterHourly).values([
 		counter,
@@ -165,7 +177,6 @@ async function traffic(projectId: string, counted: boolean) {
 			clientErrorResponses: 0n,
 			serverErrorResponses: 1n,
 			applicationExceptionFailures: 0n,
-			applicationResponseFailures: 0n,
 			platformDependencyFailures: 1n,
 		},
 		// Outside of the time range.
@@ -318,7 +329,7 @@ describe("a project with request logs off", () => {
 			statusCodes: [
 				{ statusCode: "2xx", count: 2 },
 				{ statusCode: "4xx", count: 1 },
-				{ statusCode: "5xx", count: 3 },
+				{ statusCode: "5xx", count: 2 },
 			],
 		});
 	});
@@ -360,6 +371,7 @@ describe("a project with request logs off", () => {
 		"product-analytics/dimensions?dimension=country",
 		"product-analytics/journey?personId=" + "a".repeat(64),
 		"product-analytics/visits",
+		"product-analytics/revenue/overview",
 	])("says so where visits were shown: %s", async (path) => {
 		const shown = await app.request(`/projects/${full}/${path}`);
 		expect(shown.status).not.toBe(409);
@@ -393,8 +405,6 @@ describe("an organization", () => {
 			...without,
 			summary: {
 				...LOGGED,
-				uniqueVisitors: 4,
-				pageviews: 4,
 				totalRequests: 12,
 				errors: 8,
 				totalBandwidth: "2200",
@@ -404,6 +414,17 @@ describe("an organization", () => {
 				totalCpuTime: 24,
 			},
 		});
+		for (const [metric, value] of [
+			["visitors", 2],
+			["pageviews", 2],
+			["responseTime", 10],
+			["requests", 12],
+		] as const) {
+			const { data } = await get(
+				`/orgs/${mixed}/analytics/timeseries?metric=${metric}`,
+			);
+			expect(Math.max(...data.map((point) => point.value))).toBe(value);
+		}
 	});
 
 	it("says off if it is off for all of its projects", async () => {
@@ -465,22 +486,22 @@ describe("the MCP tools and the agent", () => {
 				.requests;
 		expect(await requests(mixed, full)).toEqual({
 			total: 1,
-			averageLatency: 0,
+			averageLatency: 10,
 			errorRate: 100,
 		});
 		// One old row, and the counted ones.
 		expect(await requests(allOff)).toEqual({
-			total: 7,
+			total: 6,
 			averageLatency: null,
-			errorRate: 71,
+			errorRate: 67,
 			requestLogsOff: {
 				projects: [{ id: alone, name: "off" }],
 				message: expect.stringContaining("Request logs are off"),
 			},
 		});
 		expect(await requests(mixed)).toMatchObject({
-			total: 8,
-			averageLatency: 0,
+			total: 7,
+			averageLatency: 10,
 			requestLogsOff: { projects: [{ id: off, name: "off" }] },
 		});
 	});
