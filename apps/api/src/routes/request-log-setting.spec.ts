@@ -424,7 +424,9 @@ describe("the request logs setting", () => {
 			await web(true);
 			await getWebAnalyticsSite(projectId);
 			await redisClient.set(keys[1], "cached", "EX", 60);
-			expect(await redisClient.exists(...keys)).toBe(2);
+			await vi.waitFor(async () => {
+				expect(await redisClient.exists(...keys)).toBe(2);
+			});
 			await change("owner", { ...OFF, turnOffAnalytics: true });
 			expect(await redisClient.exists(...keys)).toBe(0);
 			expect(await getWebAnalyticsSite(projectId)).toBeNull();
