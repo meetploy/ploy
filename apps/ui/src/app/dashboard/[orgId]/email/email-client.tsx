@@ -26,6 +26,10 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { AnalyticsMetricCard } from "@/components/analytics";
+import {
+	OrganizationLogsOffNote,
+	RequestLogsOffNote,
+} from "@/components/request-logs/request-logs-off-notes";
 import { CopyButton } from "@/components/ui/copy-button";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -124,6 +128,12 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 	const projectParam = searchParams.get("project");
 	const projectId =
 		projectParam && projectParam !== "all" ? projectParam : undefined;
+	const projects = api.useQuery(
+		"get",
+		"/orgs/{id}/projects",
+		{ params: { path: { id: orgId } } },
+		{ enabled: !!orgId },
+	);
 
 	const { data, isLoading, isError, refetch } = api.useQuery(
 		"get",
@@ -167,6 +177,12 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 					</div>
 					<ProjectFilter orgId={orgId} projectId={projectId} />
 				</div>
+
+				<OrganizationLogsOffNote
+					place="email"
+					projects={projects.data?.projects ?? []}
+					selectedId={projectId}
+				/>
 
 				{access?.status === "approved" ? (
 					<SendingEnabledCard access={access} />
@@ -2499,6 +2515,10 @@ export function ProjectEmailClient({
 				/>
 			) : (
 				<>
+					<RequestLogsOffNote
+						place="email"
+						project={project.data?.project ?? null}
+					/>
 					<EmailOverview orgId={orgId} projectId={projectId} />
 					<EmailTabs
 						orgId={orgId}

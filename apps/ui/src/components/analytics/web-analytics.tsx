@@ -19,6 +19,7 @@ import {
 } from "@/components/analytics";
 import { AnalyticsVisits } from "@/components/analytics/analytics-people";
 import { DestructiveConfirmation } from "@/components/analytics/product-analytics-settings";
+import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import { formatMilliseconds } from "@/lib/analytics-format";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -123,7 +124,8 @@ export function WebAnalyticsPanel({
 		start: new Date(new Date(end).getTime() - hours * 3600000).toISOString(),
 		end,
 	};
-	const { selectedOrganization } = useDashboardContext();
+	const { selectedOrganization, selectedProject } = useDashboardContext();
+	const off = selectedProject?.requestLogs === "off";
 	const canManage = canManageOrganization(selectedOrganization?.userRole);
 	const config = api.useQuery("get", "/projects/{id}/web-analytics/config", {
 		params: { path: { id: projectId } },
@@ -141,6 +143,16 @@ export function WebAnalyticsPanel({
 			<p role="alert" className="text-destructive text-sm">
 				Web analytics settings could not be loaded.
 			</p>
+		);
+	}
+	if (off && !config.data.enabled) {
+		return (
+			<div className="space-y-4">
+				<RequestLogsOffNote place="webAnalytics" />
+				{canManage && config.data.siteToken && (
+					<DeleteWebAnalyticsData projectId={projectId} />
+				)}
+			</div>
 		);
 	}
 	if (!config.data.enabled) {

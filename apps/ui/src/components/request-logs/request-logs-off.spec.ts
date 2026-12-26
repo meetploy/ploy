@@ -22,14 +22,14 @@ import {
 } from "./request-logs-off-notice";
 
 const context = vi.hoisted(() => ({
-	selectedProject: null as { requestLogs: string } | null,
+	selectedProject: null as { id: string; requestLogs: string } | null,
 }));
 
 vi.mock("@/lib/dashboard-context", () => ({
 	useDashboardContext: () => context,
 }));
 vi.mock("@/hooks/useDashboardNavigation", () => ({
-	useDashboardNavigation: () => ({ buildUrl: (path: string) => `/x/${path}` }),
+	useDashboardNavigation: () => ({ orgId: "org" }),
 }));
 
 beforeAll(() => {
@@ -60,14 +60,14 @@ const off: FailureCauseCounts = {
 describe("while request logs are off", () => {
 	it("a notice says so, but not for a project with full logs", () => {
 		const notice = React.createElement(RequestLogsOffNotice, null, "Because.");
-		for (const selectedProject of [null, { requestLogs: "full" }]) {
+		for (const selectedProject of [null, { id: "p", requestLogs: "full" }]) {
 			context.selectedProject = selectedProject;
 			expect(renderToStaticMarkup(notice)).toBe("");
 		}
-		context.selectedProject = { requestLogs: "off" };
+		context.selectedProject = { id: "p", requestLogs: "off" };
 		const markup = renderToStaticMarkup(notice);
 		expect(markup).toContain("off for this project. Because.");
-		expect(markup).toContain('href="/x/settings/request-logs"');
+		expect(markup).toContain('href="/dashboard/org/p/settings/request-logs"');
 	});
 
 	it("an organization names the projects that are left out", () => {

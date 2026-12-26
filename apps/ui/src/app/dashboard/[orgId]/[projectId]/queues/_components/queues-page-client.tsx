@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { QueueMetricsCards, QueueMessagesTable } from "@/components/queues";
+import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -120,6 +121,8 @@ export function QueuesPageClient({
 						</div>
 					)}
 				</header>
+
+				<RequestLogsOffNote place="queues" />
 
 				{/* Status Cards Grid */}
 				<QueueMetricsCards

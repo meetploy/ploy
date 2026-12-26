@@ -23,6 +23,7 @@ import { ErrorIssuesList } from "@/components/errors/error-issues-list";
 import { FailureCauseBreakdown } from "@/components/errors/failure-cause-breakdown";
 import { FailuresChart } from "@/components/errors/failures-chart";
 import { RecentFailuresTable } from "@/components/errors/recent-failures-table";
+import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import {
 	OFF_FOR_PROJECT,
 	RequestLogsOffNotice,
@@ -171,7 +172,8 @@ export default function ErrorsPage({
 					<TabsTrigger value="alerts">Alerts</TabsTrigger>
 				</TabsList>
 
-				<TabsContent value="alerts">
+				<TabsContent value="alerts" className="space-y-6">
+					<RequestLogsOffNote place="alerts" />
 					{tab === "alerts" && <ErrorAlertsPanel projectId={projectId} />}
 				</TabsContent>
 

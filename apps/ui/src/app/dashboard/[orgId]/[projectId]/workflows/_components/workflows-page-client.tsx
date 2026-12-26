@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
+import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import {
 	WorkflowExecutionsTable,
 	type WorkflowExecution,
@@ -149,6 +150,8 @@ export function WorkflowsPageClient({
 						</div>
 					)}
 				</div>
+
+				<RequestLogsOffNote place="workflows" />
 
 				{/* Filters */}
 				<div className="flex items-center gap-3 flex-wrap">

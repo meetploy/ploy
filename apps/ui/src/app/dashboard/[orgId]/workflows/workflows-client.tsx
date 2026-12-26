@@ -4,6 +4,7 @@ import { GitBranchPlus } from "lucide-react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useMemo, useCallback, useState } from "react";
 
+import { OrganizationLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import {
 	WorkflowExecutionsTable,
 	WorkflowsEmptyState,
@@ -36,11 +37,6 @@ interface WorkflowInfo {
 	name: string;
 	createdAt: string;
 	updatedAt: string;
-}
-
-interface Project {
-	id: string;
-	name: string;
 }
 
 interface Props {
@@ -103,7 +99,7 @@ export function OrganizationWorkflowsClient({
 	);
 
 	const projects = useMemo(
-		() => (projectsData?.projects as Project[]) ?? [],
+		() => projectsData?.projects ?? [],
 		[projectsData?.projects],
 	);
 
@@ -303,6 +299,12 @@ export function OrganizationWorkflowsClient({
 						)}
 					</div>
 				</div>
+
+				<OrganizationLogsOffNote
+					place="workflows"
+					projects={projects}
+					selectedId={selectedProjectId}
+				/>
 
 				{currentWorkflow && (
 					<div className="flex items-center gap-4 text-sm text-muted-foreground">

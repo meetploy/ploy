@@ -3,8 +3,9 @@
 import { ChevronRight, Loader2 } from "lucide-react";
 import Link from "next/link";
 
-import { formatDuration, GlassContainer, Time } from "@meetploy/storybook";
+import { GlassContainer, Time } from "@meetploy/storybook";
 
+import { runDuration } from "./run-duration";
 import { ExecutionStatusBadge } from "./workflow-status-badge";
 
 export interface WorkflowExecution {
@@ -105,7 +106,7 @@ export function WorkflowExecutionsTable({
 											{execution.stepsCompleted}/{execution.stepsCount}
 										</td>
 										<td className="py-4 px-4 text-sm dark:text-gray-300 text-gray-600">
-											{formatDuration(execution.durationMs)}
+											{runDuration(execution)}
 										</td>
 										<td className="py-4 px-4 text-sm dark:text-gray-300 text-gray-600">
 											{execution.startedAt ? (

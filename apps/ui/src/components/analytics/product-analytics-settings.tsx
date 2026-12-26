@@ -79,6 +79,7 @@ function CollectionSettings({
 	config: ProductAnalyticsConfig;
 	canManage: boolean;
 }) {
+	const logsOff = useDashboardContext().selectedProject?.requestLogs === "off";
 	const [enabled, setEnabled] = useState(config.enabled);
 	const [authIdentityEnabled, setAuthIdentityEnabled] = useState(
 		config.authIdentityEnabled ?? false,
@@ -160,6 +161,7 @@ function CollectionSettings({
 						<input
 							type="checkbox"
 							checked={enabled}
+							disabled={logsOff && !enabled}
 							onChange={(event) => setEnabled(event.target.checked)}
 						/>
 						Enable product event collection

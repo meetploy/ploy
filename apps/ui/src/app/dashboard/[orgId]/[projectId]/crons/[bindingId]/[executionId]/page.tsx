@@ -11,6 +11,9 @@ import {
 	requestUrlField,
 	type LogEntry,
 } from "@/components/logs-viewer";
+import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
+import { OFF_FOR_PROJECT } from "@/components/request-logs/request-logs-off-notice";
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -54,6 +57,7 @@ function MetricCard({
 
 export default function CronExecutionDetailPage() {
 	const api = useApi();
+	const off = useDashboardContext().selectedProject?.requestLogs === "off";
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
@@ -158,6 +162,8 @@ export default function CronExecutionDetailPage() {
 					<CronStatusBadge status={execution.status} />
 				</div>
 
+				<RequestLogsOffNote place="runLogs" />
+
 				<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
 					<MetricCard
 						label="Duration"
@@ -210,7 +216,11 @@ export default function CronExecutionDetailPage() {
 						autoScroll={
 							execution.status === "pending" || execution.status === "running"
 						}
-						emptyMessage="No cron logs captured for this execution yet."
+						emptyMessage={
+							off
+								? OFF_FOR_PROJECT
+								: "No cron logs captured for this execution yet."
+						}
 						className="h-[320px]"
 						summaryFields={[requestUrlField, makeTraceIdField(() => {})]}
 						showHeader={false}

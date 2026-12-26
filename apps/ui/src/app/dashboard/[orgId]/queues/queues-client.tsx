@@ -9,6 +9,7 @@ import {
 	QueueMessagesTable,
 	QueuesEmptyState,
 } from "@/components/queues";
+import { OrganizationLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -37,11 +38,6 @@ interface QueueInfo {
 	visibilityTimeoutSeconds: number;
 	createdAt: string;
 	updatedAt: string;
-}
-
-interface Project {
-	id: string;
-	name: string;
 }
 
 interface Props {
@@ -103,7 +99,7 @@ export function OrganizationQueuesClient({
 	);
 
 	const projects = useMemo(
-		() => (projectsData?.projects as Project[]) ?? [],
+		() => projectsData?.projects ?? [],
 		[projectsData?.projects],
 	);
 
@@ -317,6 +313,12 @@ export function OrganizationQueuesClient({
 						)}
 					</div>
 				</div>
+
+				<OrganizationLogsOffNote
+					place="queues"
+					projects={projects}
+					selectedId={selectedProjectId}
+				/>
 
 				{currentQueue && (
 					<div className="flex items-center gap-4 text-sm text-muted-foreground">
