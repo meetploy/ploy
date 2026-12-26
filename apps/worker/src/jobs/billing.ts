@@ -1,6 +1,7 @@
 import { Decimal } from "decimal.js";
 
 import {
+	processCounterBillingBatch,
 	processDBUsageBilling,
 	processInternalUsageBilling,
 	processLogBillingBatch,
@@ -67,6 +68,23 @@ export async function processBillingJob(): Promise<void> {
 		} catch (error) {
 			logger.error(
 				"Failed to process log billing batch",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+			break;
+		}
+	}
+
+	// Requests that were counted instead of logged.
+
+	for (let batch = 0; batch < MAX_BATCHES_PER_RUN; batch++) {
+		try {
+			const { hasMore } = await processCounterBillingBatch(BATCH_SIZE);
+			if (!hasMore) {
+				break;
+			}
+		} catch (error) {
+			logger.error(
+				"Failed to process counter billing batch",
 				error instanceof Error ? error : new Error(String(error)),
 			);
 			break;
