@@ -58,6 +58,7 @@ function scheduledFixture() {
 		initializeCache: cache,
 		runAsDelivery: (handler: () => unknown) => handler(),
 		withDiagnosticContext: (service: unknown) => service,
+		hideOutput: () => undefined,
 		runWithPloyContext: (_context: unknown, callback: () => unknown) =>
 			callback(),
 		Request,

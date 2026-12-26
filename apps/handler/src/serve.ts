@@ -104,6 +104,7 @@ import {
 import { CACHE_RUNTIME_CODE } from "./cache-runtime-code.js";
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import { decideReports, report, withReports } from "./report.js";
 import {
 	anonymousOutboundRequest,
 	rememberProjectHost,
@@ -124,6 +125,7 @@ import {
 	tenantThrottledResponse,
 	ThrottledTenants,
 } from "./tenant-cpu.js";
+import { announceToTail } from "./trace-markers.js";
 import {
 	FORMAT_ERROR_JS,
 	WORKFLOW_RUNTIME_CODE,
@@ -784,6 +786,9 @@ export function initializeAI(service, baseUrl, token) {
 // distinct from handler/loader infrastructure logs in the same raw log stream. The prefix
 // is stripped by tail.ts before logs are persisted, and replaced with `source: "worker"`
 // metadata on the stored log entry, so it is never user-visible in the dashboard.
+// While the project's request logs are not "full" the prefix is [__hidden__], and
+// infra/handler-output.sed drops the line from the container's output, where it would
+// keep the exact time of the request. The tail still gets it.
 //
 // Two interception points are needed:
 //   1. console.* methods  — the common case
@@ -809,6 +814,7 @@ export function initializeAI(service, baseUrl, token) {
 export function buildWorkerConsoleCode(
 	logLevel?: string,
 	maxLogLineChars: number = MAX_LOG_FIELD_CHARS,
+	hidden = false,
 ): string {
 	// Map level names to numeric thresholds for comparison.
 	// Methods at or above the threshold are kept; below are nooped.
@@ -826,7 +832,15 @@ export function buildWorkerConsoleCode(
 	return `
 import { getPloyWorkflowLogContext } from "./context-runtime.js";
 
-const __ployTag = "[__worker__]";
+let __ployTag;
+
+// Called with every request: the setting can be unreadable for a worker that was
+// loaded while it was "full".
+export function hideOutput(hidden) {
+  // As long as the other tag, so the runtime's size limits cut the same.
+  __ployTag = hidden ? "[__hidden__]" : "[__worker__]";
+}
+hideOutput(${String(hidden)});
 const __ployThreshold = ${String(threshold)};
 const __ployMaxLogLineChars = ${String(maxLogLineChars)};
 const __ployTruncationSuffix = ${JSON.stringify(LOG_TRUNCATION_SUFFIX)};
@@ -1409,6 +1423,7 @@ function loadDeploymentWorker(
 			js: buildWorkerConsoleCode(
 				deployment.logLevel,
 				deployment.maxLogLineChars,
+				resolvedRequestLogs(deployment) !== "full",
 			),
 		};
 		modules["__ploy_runtime/context-runtime.js"] = {
@@ -2198,9 +2213,8 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
-		const formattedError = formatError(error);
-		// eslint-disable-next-line no-console
-		console.error("[handler] fetchAssetFromS3 error:", formattedError);
+		const text = "[handler] fetchAssetFromS3 error:";
+		report("error", text, [text, formatError(error)], error);
 		return null;
 	}
 }
@@ -2940,7 +2954,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		: "";
 
 	return `
-import "./__ploy_runtime/worker-console.js";
+import { hideOutput } from "./__ploy_runtime/worker-console.js";
 ${imports.join("\n")}
 ${envInjectImport}
 import userWorkerModule from "./${config.workerKey}";
@@ -3092,6 +3106,7 @@ function ensureTraceRequest(request) {
 
 export default {
 	async fetch(request, platformEnv, ctx) {
+		hideOutput(request.headers.has("${REQUEST_LOGS_HEADER}"));
 		request = ensureTraceRequest(request);
 		const trustedInternal = request.headers.get("X-Ploy-Trusted-Internal") === "true";
 		const runtimeHost = trustedInternal
@@ -3295,8 +3310,7 @@ export const PloyDeploymentService = {
 			host: props.targetHost,
 			callerDeploymentId: props.callerDeploymentId,
 		};
-		// eslint-disable-next-line no-console
-		console.info({ [SERVICE_CALL_MARKER]: serviceCall });
+		announceToTail({ [SERVICE_CALL_MARKER]: serviceCall });
 
 		const depth = serviceInvocationDepth(request);
 		if (depth >= MAX_SERVICE_DEPTH) {
@@ -3322,6 +3336,15 @@ export const PloyDeploymentService = {
 };
 
 const handler = {
+	fetch: async (
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> =>
+		await withReports(async () => await dispatcher.fetch(request, env, ctx)),
+};
+
+const dispatcher = {
 	async fetch(
 		request: Request,
 		env: Env,
@@ -3366,6 +3389,7 @@ const handler = {
 			requestLogs = state;
 			undecided?.forEach(send);
 			undecided = undefined;
+			decideReports(state);
 		};
 		const emit = (
 			kind: DiagnosticEvent["kind"],
@@ -3588,23 +3612,35 @@ const handler = {
 					? getDeploymentFallback(host)
 					: { hit: false as const, deployment: null };
 				if (fallback.hit) {
-					// eslint-disable-next-line no-console
-					console.warn("[handler] Serving stale deployment fallback", {
-						hostname: host,
-						hasDeployment: fallback.deployment !== null,
-						error: formatError(error),
-					});
-					deployment = fallback.deployment;
-					if (deployment?.requestLogs === "off") {
-						requestLogs = "off";
+					const text = "[handler] Serving stale deployment fallback";
+					report(
+						"warn",
+						text,
+						[
+							text,
+							{
+								hostname: host,
+								hasDeployment: fallback.deployment !== null,
+								error: formatError(error),
+							},
+						],
+						error,
+					);
+					deployment = fallback.deployment && {
+						...fallback.deployment,
+						requestLogsOutdated: true,
+					};
+					if (deployment) {
+						decideRequestLogs(resolvedRequestLogs(deployment));
 					}
 				} else {
-					const formattedError = formatError(error);
-					// eslint-disable-next-line no-console
-					console.error("[handler] Failed to resolve deployment", {
-						hostname: host,
-						error: formattedError,
-					});
+					const text = "[handler] Failed to resolve deployment";
+					report(
+						"error",
+						text,
+						[text, { hostname: host, error: formatError(error) }],
+						error,
+					);
 					Object.assign(observation, platformDependencyFailure);
 					emit("platform_failure", "unavailable", resolveFailure);
 					return createServiceUnavailableResponse(
@@ -3755,8 +3791,7 @@ const handler = {
 			};
 			emit("scope", "none");
 			// Native dispatcher identity lets the tail distinguish this from customer logs.
-			// eslint-disable-next-line no-console
-			console.info({
+			announceToTail({
 				__ployRequestScope: {
 					requestId,
 					deploymentId,
@@ -4112,8 +4147,7 @@ const handler = {
 						headers.set(REQUEST_LOGS_HEADER, requestLogs);
 					}
 					// Lets the tail join the user worker's CPU time onto this request.
-					// eslint-disable-next-line no-console
-					console.info({ __ployUserWorkerAttempt: attemptId });
+					announceToTail({ __ployUserWorkerAttempt: attemptId });
 					return attributeDependencyFailure(
 						await defaultEntrypoint.fetch(new Request(event, { headers })),
 					);
@@ -4151,11 +4185,8 @@ const handler = {
 				}
 			})().catch((error: unknown) => {
 				if (phase !== "invoke") {
-					// eslint-disable-next-line no-console
-					console.error(
-						"[handler] Platform request failed",
-						formatError(error),
-					);
+					const text = "[handler] Platform request failed";
+					report("error", text, [text, formatError(error)], error);
 					emit("platform_failure", "internal");
 					return new Response("Internal Server Error", { status: 500 });
 				}
@@ -4193,6 +4224,9 @@ const handler = {
 		try {
 			response = await handleRequest();
 		} catch (error) {
+			if (undecided) {
+				decideRequestLogs("unknown");
+			}
 			// eslint-disable-next-line no-console
 			console.error("[handler] Request failed", {
 				...(requestLogs === "full" ? { request_id: requestId } : {}),

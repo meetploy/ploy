@@ -16,6 +16,7 @@ import {
 } from "@meetploy/shared";
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import { errorType } from "./report.js";
 import { anonymousLog, type RequestLogsState } from "./request-logs.js";
 import {
 	AI_TOKEN_ENTRYPOINT,
@@ -32,6 +33,7 @@ import {
 	TenantCpuTracker,
 	THROTTLED_TENANTS_PATH,
 } from "./tenant-cpu.js";
+import { findTailMarker } from "./trace-markers.js";
 import {
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
@@ -114,6 +116,7 @@ export function exceptionLog(
 }
 
 const WORKER_LOG_TAG = "[__worker__]";
+const HIDDEN_LOG_TAG = "[__hidden__]";
 
 const workerUsage = new WorkerUsageCorrelator();
 const tenantCpu = new TenantCpuTracker();
@@ -124,6 +127,13 @@ const INTERNAL_INGEST_TIMEOUT_MS = 5_000;
 // process.stdout/stderr chunks. Strip it from any captured string fragments
 // so the dashboard never shows the raw tag.
 const WORKER_LINE_PREFIX_REGEX = /^\[__worker__\] /gm;
+
+/** Turns a line that is kept out of the output into what "full" would store. */
+function unhideLine(value: unknown): unknown {
+	return typeof value === "string"
+		? value.replaceAll(HIDDEN_LOG_TAG, WORKER_LOG_TAG)
+		: value;
+}
 
 function stripWorkerLinePrefix(value: unknown): unknown {
 	if (typeof value !== "string") {
@@ -162,20 +172,7 @@ function resolveLogRequestUrl(
 	return null;
 }
 
-function findLogMarker(
-	event: TraceEvent,
-	key: string,
-): Record<string, unknown> | undefined {
-	return event.logs
-		?.flatMap((log) => log.message)
-		.find(
-			(value): value is Record<string, unknown> =>
-				typeof value === "object" && value !== null && key in value,
-		);
-}
-
 interface ServiceCall {
-	marker: Record<string, unknown>;
 	call: ServiceCallMarker;
 }
 
@@ -184,9 +181,10 @@ interface ServiceCall {
  * the event carries no well-formed marker.
  */
 function findServiceCall(event: TraceEvent): ServiceCall | null {
-	const marker = findLogMarker(event, SERVICE_CALL_MARKER);
-	const call = marker?.[SERVICE_CALL_MARKER];
-	if (!marker || typeof call !== "object" || call === null) {
+	const call = findTailMarker(event, SERVICE_CALL_MARKER)?.[
+		SERVICE_CALL_MARKER
+	];
+	if (typeof call !== "object" || call === null) {
 		return null;
 	}
 	const { requestId, deploymentId, host, callerDeploymentId } = call as Record<
@@ -202,7 +200,6 @@ function findServiceCall(event: TraceEvent): ServiceCall | null {
 		return null;
 	}
 	return {
-		marker,
 		call: { requestId, deploymentId, host, callerDeploymentId },
 	};
 }
@@ -426,7 +423,7 @@ async function processEvents(
 			serviceCall === null ||
 			(serviceCall === undefined &&
 				isDispatcherCandidate &&
-				findLogMarker(event, SERVICE_CALL_MARKER) !== undefined)
+				findTailMarker(event, SERVICE_CALL_MARKER) !== undefined)
 		) {
 			continue;
 		}
@@ -442,10 +439,10 @@ async function processEvents(
 			"X-Ploy-Workflow-Execute",
 		);
 		const scopeMarker = isDispatcherCandidate
-			? findLogMarker(event, "__ployRequestScope")
+			? findTailMarker(event, "__ployRequestScope")
 			: undefined;
 		const attemptMarker = isDispatcherCandidate
-			? findLogMarker(event, USER_WORKER_ATTEMPT_MARKER)
+			? findTailMarker(event, USER_WORKER_ATTEMPT_MARKER)
 			: undefined;
 		const attemptHeader = getHeader(requestHeaders, "X-Ploy-Attempt-Id");
 		const announcedAttemptId = attemptMarker?.[USER_WORKER_ATTEMPT_MARKER];
@@ -522,14 +519,7 @@ async function processEvents(
 			announcedScope?.requestId === requestId ? announcedScope : undefined;
 		// Add exceptions as error-level logs with full stack traces
 		const logs: TailLog[] = [
-			...(event.logs ?? []).filter(
-				(log) =>
-					(scopeMarker === undefined || !log.message.includes(scopeMarker)) &&
-					(attemptMarker === undefined ||
-						!log.message.includes(attemptMarker)) &&
-					(serviceCall === undefined ||
-						!log.message.includes(serviceCall.marker)),
-			),
+			...(event.logs ?? []),
 			...(event.exceptions?.map(exceptionLog) ?? []),
 			...(isUserWorkerEvent && event.outcome === "exceededCpu"
 				? [cpuLimitExceededLog(event)]
@@ -572,7 +562,7 @@ async function processEvents(
 				// The internal API counts and stores, so the event is lost with it.
 				// eslint-disable-next-line no-console
 				console.error("[tail] Failed to read the request logs setting", {
-					error: formatError(error),
+					error: errorType(error),
 				});
 				continue;
 			}
@@ -588,8 +578,13 @@ async function processEvents(
 				// Generate IDs and timestamps at the source (before HTTP latency)
 				// to ensure accurate timing regardless of network delays
 				const now = new Date().toISOString();
+				const isHidden =
+					isUserWorkerEvent &&
+					getHeader(requestHeaders, REQUEST_LOGS_HEADER) !== undefined;
 				const logsWithIds = logs.map(({ exception, platform, ...log }) => {
-					const extractedMetadata = extractInternalLogMetadata(log.message);
+					const extractedMetadata = extractInternalLogMetadata(
+						isHidden ? log.message.map(unhideLine) : log.message,
+					);
 					const metadata: Record<string, unknown> = {
 						source: isUserWorkerEvent ? "worker" : "dispatcher",
 					};
@@ -664,11 +659,10 @@ async function processEvents(
 							{ [REQUEST_LOGS_HEADER]: "off" },
 						));
 			} catch (error) {
-				const formattedError = formatError(error);
 				// eslint-disable-next-line no-console
 				console.error("[tail] Failed to send logs to internal API", {
 					...requestReference,
-					error: formattedError,
+					error: keepsRequestLogs ? formatError(error) : errorType(error),
 				});
 			}
 		}
@@ -761,11 +755,10 @@ async function processEvents(
 					{ [REQUEST_ID_HEADER]: requestId },
 				);
 			} catch (error) {
-				const formattedError = formatError(error);
 				// eslint-disable-next-line no-console
 				console.error("[tail] Failed to send request log to internal API", {
 					...requestReference,
-					error: formattedError,
+					error: keepsRequestLogs ? formatError(error) : errorType(error),
 				});
 			}
 		}

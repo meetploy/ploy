@@ -1,0 +1,18 @@
+# The output of the handler's container names no request of a project whose
+# request logs are off. Run with -E on the output of workerd, which is one JSON
+# object per line.
+
+# Lines of a worker that serves a request which must not be recorded. The tail
+# still stores them.
+/\[__hidden__\]/d
+
+# Lines of the runtime itself have a "source". They repeat the url of a request
+# or the text of an app's error without saying which project it was, so this
+# goes for every project. Kept are the kind of a runtime error and its place in
+# the runtime's code, or else the words up to the first other character.
+/^\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"/!b
+s/^(\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"[^"]*","message":"([A-Za-z0-9 ,_-]+: )?[A-Za-z0-9_.+-]+(\/[A-Za-z0-9_.+-]+)*:[0-9]+: (failed|overloaded|disconnected|unimplemented)(: ([a-z]+\.)*jsg\.[A-Za-z]+)?).*$/\1"}/
+t
+s/^(\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"[^"]*","message":"[A-Za-z0-9 ,_-]+)[;:"].*$/\1"}/
+t
+s/^(\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"[^"]*").*$/\1}/

@@ -11,6 +11,8 @@ import {
 	manifestMainModule,
 } from "@meetploy/shared";
 
+import { report } from "./report.js";
+
 export { hasDotSegment };
 
 export function isPrivateNextJsCachePath(pathname: string): boolean {
@@ -271,10 +273,13 @@ async function loadBuildManifestFromS3(
 		try {
 			return JSON.parse(manifestContent) as BuildManifest;
 		} catch (error) {
-			const formattedError = formatError(error);
-			// eslint-disable-next-line no-console
-			console.warn(
-				`[loader] Failed to parse ploy-manifest.json for prefix ${prefix}: ${String(formattedError.message)}`,
+			report(
+				"warn",
+				"[loader] Failed to parse ploy-manifest.json",
+				[
+					`[loader] Failed to parse ploy-manifest.json for prefix ${prefix}: ${String(formatError(error).message)}`,
+				],
+				error,
 			);
 			return null;
 		}
@@ -343,11 +348,8 @@ async function loadModulesFromS3(
 			content = await s3Client.getObject(workerKey);
 		} catch (error) {
 			const formattedError = formatError(error);
-			// eslint-disable-next-line no-console
-			console.error(
-				"[loader] Failed to load worker.js and index.js:",
-				formattedError,
-			);
+			const text = "[loader] Failed to load worker.js and index.js:";
+			report("error", text, [text, formattedError], error);
 			throw new Error(
 				`Failed to load bundled worker (tried worker.js and index.js): ${String(formattedError.message)}`,
 			);
@@ -406,11 +408,14 @@ async function loadModulesFromS3(
 									: { js: chunkContent };
 							}
 						} catch (error) {
-							const formattedError = formatError(error);
-							// eslint-disable-next-line no-console
-							console.error(
-								`[loader] Failed to load JS chunk ${key}:`,
-								formattedError,
+							report(
+								"error",
+								"[loader] Failed to load JS chunk",
+								[
+									`[loader] Failed to load JS chunk ${key}:`,
+									formatError(error),
+								],
+								error,
 							);
 						}
 					}
@@ -428,11 +433,14 @@ async function loadModulesFromS3(
 								);
 							}
 						} catch (error) {
-							const formattedError = formatError(error);
-							// eslint-disable-next-line no-console
-							console.error(
-								`[loader] Failed to load WASM file ${key}:`,
-								formattedError,
+							report(
+								"error",
+								"[loader] Failed to load WASM file",
+								[
+									`[loader] Failed to load WASM file ${key}:`,
+									formatError(error),
+								],
+								error,
 							);
 						}
 					}
@@ -450,11 +458,14 @@ async function loadModulesFromS3(
 								);
 							}
 						} catch (error) {
-							const formattedError = formatError(error);
-							// eslint-disable-next-line no-console
-							console.error(
-								`[loader] Failed to load binary file ${key}:`,
-								formattedError,
+							report(
+								"error",
+								"[loader] Failed to load binary file",
+								[
+									`[loader] Failed to load binary file ${key}:`,
+									formatError(error),
+								],
+								error,
 							);
 						}
 					}
@@ -462,12 +473,8 @@ async function loadModulesFromS3(
 			);
 		}
 	} catch (error) {
-		const formattedError = formatError(error);
-		// eslint-disable-next-line no-console
-		console.error(
-			"[loader] Failed to list binary module files:",
-			formattedError,
-		);
+		const text = "[loader] Failed to list binary module files:";
+		report("error", text, [text, formatError(error)], error);
 	}
 
 	return { modules, hasHandlers, entrypointKey: workerKey };
@@ -520,10 +527,13 @@ async function loadModulePackFromS3(
 			entrypointKey: `${prefix}${pack.entrypoint}`,
 		};
 	} catch (error) {
-		const formattedError = formatError(error);
-		// eslint-disable-next-line no-console
-		console.warn(
-			`[loader] Failed to load module pack for prefix ${prefix}; falling back to individual objects: ${String(formattedError.message)}`,
+		report(
+			"warn",
+			"[loader] Failed to load module pack; falling back to individual objects",
+			[
+				`[loader] Failed to load module pack for prefix ${prefix}; falling back to individual objects: ${String(formatError(error).message)}`,
+			],
+			error,
 		);
 		return null;
 	}

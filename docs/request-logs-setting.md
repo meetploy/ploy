@@ -60,9 +60,20 @@ Every response of such a project carries `X-Ploy-Request-Logs: off`, so that a p
 - **Service bindings.** Each side follows its own setting. If the calling project is off, the row of the called one names neither the calling deployment nor anything that came with the call.
 - **Public address.** Requests a worker of such a project sends to the internet lose `x-ploy-*`, `x-request-id`, `x-trace-id`, `traceparent`, `tracestate` and `x-real-ip`, and `origin` and `referer` if they name a host of the project itself. An app that passes on its incoming headers would otherwise name its caller to another project. `X-Forwarded-For` is left alone; Ploy does not store it. The called project sees the address of the handler, which all projects share.
 
-### Markers in the logs
+### Markers for the tail
 
-The handler and its tail worker talk through lines in the handler's own log. Events of customer code reach the tail through an entrypoint of their own (`UserWorkerTail`), so an app that logs such a line cannot be taken for the handler.
+The handler tells its tail worker which project, call and attempt an event belongs to with `node:diagnostics_channel` (`trace-markers.ts`). Unlike a console line, this never reaches the container's output. Events of customer code reach the tail through an entrypoint of their own (`UserWorkerTail`), so an app that publishes the same cannot be taken for the handler.
+
+### Output of the handler's container
+
+The runtime writes every console line to its output as well, with the exact time. For a request whose setting is not `full`:
+
+- **Lines of the app** are left out of the output. They get the tag `[__hidden__]` instead of `[__worker__]`, and `infra/handler-output.sed` drops them. What is stored of them stays the same. The tag is set with every request, so it also applies to a worker that was loaded with `full` when the setting cannot be read.
+- **Lines of the handler** consist of a fixed text and the type of the error (`report.ts`). Lines from before the setting is known wait for it. They keep their time, but say neither whose request it was nor what it asked for.
+
+Lines of the runtime itself can repeat the url of a request or the text of an app's error, and do not say which project it was. `infra/handler-output.sed` therefore shortens them **for every project** to the kind of the error and its place in the runtime. The stored logs of a project have the whole error.
+
+`infra/handler-output.sh` starts the runtime with the filter behind it. The runtime replaces the shell, so it gets the signals itself. If the filter dies, it is started again and no line is lost. When the container stops, the last lines before the end can be missing. stderr is not filtered: the runtime writes there only when it cannot start or crashes. **A deployment that starts `workerd` with a command of its own must go through this script too.** The script needs a writable `/tmp`. `pnpm dev` runs without the filter.
 
 ### Console lines, errors and alerts
 
@@ -90,7 +101,7 @@ If the resolver itself fails, no diagnostic event is sent for the affected reque
 
 ## Not covered yet
 
-- Lines the handler prints.
+- Entries of the Redis streams have the exact time in their id until they are processed.
 - Failures are not counted per category yet.
 - Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
 - Queue messages, workflow, cron and timer runs, and incoming email.

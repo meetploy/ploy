@@ -943,6 +943,7 @@ function wrapperModuleExports(
 		userWorkerModule: modules.userWorkerModule,
 		ployHandlers: modules.ployHandlers,
 		withDiagnosticContext: (service: unknown) => service,
+		hideOutput: () => undefined,
 		runWithPloyContext: (_context: unknown, handler: () => Promise<Response>) =>
 			handler(),
 		Response,
@@ -2350,15 +2351,16 @@ describe("buildWorkerConsoleCode", () => {
 			},
 			process: { stdout: { write: stdoutWrite } },
 			TextEncoder,
+			hideOutput: (_hidden: boolean) => undefined,
 			getPloyWorkflowLogContext: () => undefined,
 		};
-		const source = buildWorkerConsoleCode("trace", maxLogLineChars).replace(
-			/^import .*$/m,
-			"",
-		);
+		const source = buildWorkerConsoleCode("trace", maxLogLineChars)
+			.replaceAll(/^import .*$/gm, "")
+			.replace("export function hideOutput", "hideOutput = function");
 		runInNewContext(source, sandbox);
 		return {
 			console: sandbox.console,
+			hideOutput: (hidden: boolean) => sandbox.hideOutput(hidden),
 			stdout: sandbox.process.stdout,
 			// Evaluate in the shim's realm so instanceof checks match.
 			evaluate: (code: string): unknown => runInContext(code, sandbox),
@@ -2456,6 +2458,22 @@ describe("buildWorkerConsoleCode", () => {
 		shim.stdout.write(shim.evaluate("new Uint8Array(20).fill(122)"));
 		const written = shim.stdoutWrite.mock.calls[0]?.[0] as Uint8Array;
 		expect(new TextDecoder().decode(written)).toBe("z".repeat(10) + suffix);
+	});
+
+	it("marks what must stay out of the output", () => {
+		const shim = runConsoleShim();
+		shim.hideOutput(true);
+		shim.console.log("a");
+		shim.stdout.write("b\nc");
+		shim.hideOutput(false);
+		shim.console.log("d");
+		expect(shim.log.mock.calls).toEqual([
+			["[__hidden__]", "a"],
+			["[__worker__]", "d"],
+		]);
+		expect(shim.stdoutWrite.mock.calls[0]?.[0]).toBe(
+			"[__hidden__] b\n[__hidden__] c",
+		);
 	});
 
 	it("defaults to MAX_LOG_FIELD_CHARS", () => {
@@ -3108,6 +3126,7 @@ describe("Next.js ISR cache wiring", () => {
 			moduleExports: {},
 			userWorkerModule,
 			withDiagnosticContext: (service: unknown) => service,
+			hideOutput: () => undefined,
 			runWithPloyContext: (_context: unknown, handler: () => unknown) =>
 				handler(),
 			...nextjsCacheRuntime,

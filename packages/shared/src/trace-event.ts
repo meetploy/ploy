@@ -38,5 +38,6 @@ export interface TraceEvent {
 	cpuTime?: number;
 	truncated?: boolean;
 	executionModel?: string;
-	diagnosticsChannelEvents?: unknown[];
+	/** What the worker published with `node:diagnostics_channel`. */
+	diagnosticsChannelEvents?: { channel: string; message: unknown }[];
 }

@@ -10,6 +10,10 @@ import {
 
 import type { TraceEvent } from "@meetploy/shared";
 
+/** What the handler announced to the tail while it served an event. */
+const announced = (...markers: Record<string, unknown>[]) =>
+	markers.map((message) => ({ channel: "ploy:handler", message }));
+
 /** Runs the tail with an internal API that confirms the setting "full". */
 async function tail(
 	events: Parameters<typeof tailHandler.tail>[0],
@@ -458,21 +462,13 @@ describe("trusted request diagnostics", () => {
 			[
 				{
 					scriptName: null,
-					logs: [
-						{
-							level: "info",
-							timestamp: Date.now(),
-							message: [
-								{
-									__ployRequestScope: {
-										requestLogs: "full",
-										requestId,
-										deploymentId: "fixture-deployment",
-									},
-								},
-							],
+					diagnosticsChannelEvents: announced({
+						__ployRequestScope: {
+							requestLogs: "full",
+							requestId,
+							deploymentId: "fixture-deployment",
 						},
-					],
+					}),
 					event: {
 						request: {
 							url: "https://fixture.ploy.dev/",
@@ -552,30 +548,16 @@ describe("joining user worker usage onto the request log", () => {
 			cpuTime: 2,
 			wallTime: 900,
 			outcome: "ok",
-			logs: [
+			diagnosticsChannelEvents: announced(
 				{
-					level: "info",
-					timestamp: Date.now(),
-					message: [
-						{
-							__ployRequestScope: {
-								requestLogs: "full",
-								requestId,
-								deploymentId: "fixture-deployment",
-							},
-						},
-					],
+					__ployRequestScope: {
+						requestLogs: "full",
+						requestId,
+						deploymentId: "fixture-deployment",
+					},
 				},
-				...(attemptId
-					? [
-							{
-								level: "info",
-								timestamp: Date.now(),
-								message: [{ [USER_WORKER_ATTEMPT_MARKER]: attemptId }],
-							},
-						]
-					: []),
-			],
+				...(attemptId ? [{ [USER_WORKER_ATTEMPT_MARKER]: attemptId }] : []),
+			),
 			event: {
 				request: {
 					url: requestUrl,
@@ -739,13 +721,9 @@ describe("joining user worker usage onto the request log", () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 		const attemptId = crypto.randomUUID();
 		const spoofing = userWorkerEvent(attemptId, {
-			logs: [
-				{
-					level: "log",
-					timestamp: Date.now(),
-					message: [{ [USER_WORKER_ATTEMPT_MARKER]: attemptId }],
-				},
-			],
+			diagnosticsChannelEvents: announced({
+				[USER_WORKER_ATTEMPT_MARKER]: attemptId,
+			}),
 		});
 
 		await tail([dispatcherEvent(attemptId), spoofing], {
@@ -879,13 +857,15 @@ describe("internal invocations dialed on a pod IP", () => {
 
 describe("service-binding calls", () => {
 	const requestId = "0b6f4b52-8d1e-4d5f-9a39-0c6f6f5b7c11";
-	const serviceCallEvent = (logs: TraceEvent["logs"]): TraceEvent => ({
+	const serviceCallEvent = (
+		...markers: Record<string, unknown>[]
+	): TraceEvent => ({
 		scriptName: null,
 		entrypoint: "PloyDeploymentService",
 		cpuTime: 3,
 		wallTime: 9,
 		outcome: "ok",
-		logs,
+		diagnosticsChannelEvents: announced(...markers),
 		event: {
 			request: {
 				url: "http://api.ploy.dev/inner",
@@ -900,41 +880,26 @@ describe("service-binding calls", () => {
 			response: { status: 200 },
 		},
 	});
-	const marker = (): NonNullable<TraceEvent["logs"]>[number] => ({
-		level: "info",
-		message: [
-			{
-				__ployServiceCall: {
-					requestId,
-					deploymentId: "target-deployment",
-					host: "api.ploy.dev",
-					callerDeploymentId: "caller-deployment",
-				},
-			},
-		],
-		timestamp: Date.now(),
-	});
+	const marker = {
+		__ployServiceCall: {
+			requestId,
+			deploymentId: "target-deployment",
+			host: "api.ploy.dev",
+			callerDeploymentId: "caller-deployment",
+		},
+	};
 
 	it("logs the call as internal under the pinned target", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 		await tail(
 			[
-				serviceCallEvent([
-					marker(),
-					{
-						level: "info",
-						message: [
-							{
-								__ployRequestScope: {
-									requestLogs: "full",
-									requestId,
-									deploymentId: "target-deployment",
-								},
-							},
-						],
-						timestamp: Date.now(),
+				serviceCallEvent(marker, {
+					__ployRequestScope: {
+						requestLogs: "full",
+						requestId,
+						deploymentId: "target-deployment",
 					},
-				]),
+				}),
 			],
 			{ internal: { fetch } },
 		);
@@ -954,9 +919,24 @@ describe("service-binding calls", () => {
 		expect(JSON.parse(String(init.body))).not.toHaveProperty("trigger");
 	});
 
+	it("takes no marker from a line or another channel", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tail(
+			[
+				{
+					...serviceCallEvent(),
+					logs: [{ level: "info", message: [marker], timestamp: Date.now() }],
+					diagnosticsChannelEvents: [{ channel: "other", message: marker }],
+				},
+			],
+			{ internal: { fetch } },
+		);
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
 	it("drops a service entrypoint event without the handler's marker", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail([serviceCallEvent([])], { internal: { fetch } });
+		await tail([serviceCallEvent()], { internal: { fetch } });
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
@@ -966,7 +946,7 @@ describe("service-binding calls", () => {
 			[
 				{
 					scriptName: null,
-					logs: [marker()],
+					diagnosticsChannelEvents: announced(marker),
 					event: {
 						request: {
 							url: "https://api.ploy.dev/inner",
@@ -984,7 +964,7 @@ describe("service-binding calls", () => {
 
 	it("stores the headers the handler served, not the ones the caller forged", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail([serviceCallEvent([marker()])], {
+		await tail([serviceCallEvent(marker)], {
 			internal: { fetch },
 		});
 		const body = JSON.parse(
@@ -1016,23 +996,15 @@ describe("request logs off", () => {
 			wallTime: 900,
 			outcome: "ok",
 			eventTimestamp: Date.parse("2026-12-25T10:20:30.456Z"),
-			logs: [
-				{
-					level: "info",
-					timestamp: Date.now(),
-					message: [
-						{
-							__ployRequestScope: {
-								requestId,
-								deploymentId: "fixture-deployment",
-								projectId: "fixture-project",
-								organizationId: "fixture-organization",
-								requestLogs,
-							},
-						},
-					],
+			diagnosticsChannelEvents: announced({
+				__ployRequestScope: {
+					requestId,
+					deploymentId: "fixture-deployment",
+					projectId: "fixture-project",
+					organizationId: "fixture-organization",
+					requestLogs,
 				},
-			],
+			}),
 			event: {
 				request: {
 					url: "https://fixture.ploy.dev/secret?secret",
@@ -1095,14 +1067,16 @@ describe("request logs off", () => {
 	it("stores what failed in the handler without the error", async () => {
 		const failed = (requestLogs: string): TraceEvent => {
 			const of = event(requestLogs);
-			of.logs?.push({
-				level: "error",
-				timestamp: Date.now(),
-				message: [
-					"[handler] fetchAssetFromS3 error:",
-					{ name: "AccessDenied", message: "/assets/secret.js", requestId },
-				],
-			});
+			of.logs = [
+				{
+					level: "error",
+					timestamp: Date.now(),
+					message: [
+						"[handler] fetchAssetFromS3 error:",
+						{ name: "AccessDenied", message: "/assets/secret.js", requestId },
+					],
+				},
+			];
 			return of;
 		};
 		const [full] = await sent(failed("full"));
