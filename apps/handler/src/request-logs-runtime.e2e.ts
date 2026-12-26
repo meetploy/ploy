@@ -535,6 +535,17 @@ describe("a project with request logs off", () => {
 			expect(entry.body.deploymentId).toBe(deploymentId("off"));
 			expect(Date.parse(String(entry.body.hour)) % 3_600_000).toBe(0);
 		}
+		// Every line costs something, also the one about the uncaught error.
+		const lines = (entries: Received[]) =>
+			entries
+				.filter((entry) => entry.path === "/logs/ingest")
+				.flatMap(
+					(entry) => (entry.body.event as { logs: { level: string }[] }).logs,
+				)
+				.map(({ level }) => level)
+				.sort();
+		expect(lines(offEntries)).toEqual(lines(received));
+		expect(lines(offEntries)).toEqual(["error", "error", "error", "log"]);
 		// The rows of "full" still have what the other project must not have.
 		expect(logged[0].raw).toContain(CALLER.userAgent);
 		expect(logged[0].raw).toContain("secret-query");

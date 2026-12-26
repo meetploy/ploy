@@ -105,7 +105,7 @@ import {
 import { CACHE_RUNTIME_CODE } from "./cache-runtime-code.js";
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
-import { decideReports, report, withReports } from "./report.js";
+import { decideReports, errorType, report, withReports } from "./report.js";
 import {
 	anonymousOutboundRequest,
 	rememberProjectHost,
@@ -4258,6 +4258,10 @@ const dispatcher = {
 			) {
 				throw error;
 			}
+			// In place of the line that the runtime reports for an uncaught error,
+			// so that the request costs the same.
+			// eslint-disable-next-line no-console
+			console.error("[handler] Uncaught error", errorType(error));
 			return new Response("Internal Server Error", {
 				status: 500,
 				headers: { [REQUEST_LOGS_HEADER]: "off" },

@@ -82,7 +82,7 @@ Lines of the runtime itself can repeat the url of a request or the text of an ap
 
 ### Console lines, errors and alerts
 
-A line an app logs is stored as before, because the app decides what is in it. What Ploy adds is cut: a random id, no URL, trace id, browser or workflow run, and the full hour in every column, also in those for storing and billing. Of a line the handler itself logs, only the first part is kept ("fetchAssetFromS3 error"), because the error can name the requested file.
+A line an app logs is stored as before, because the app decides what is in it. What Ploy adds is cut: a random id, no URL, trace id, browser or workflow run, and the full hour in every column, also in those for storing and billing. Of a line the handler itself logs, only the first part is kept ("fetchAssetFromS3 error"), because the error can name the requested file. For an uncaught error, the handler answers itself, so that the answer can carry the header, and writes `[handler] Uncaught error` in place of the line the runtime would report. The price stays the same that way.
 
 - Until they are stored, these lines wait in a Redis stream of their own (`live_log_anonymous_stream`). The id of a stream entry is usually the exact time; here it is a running number. The same goes for `live_log_anonymous_dead_letter`, which keeps lines that could not be stored. While a line waits for a repeated attempt, Redis knows when a worker last read it. After that it only knows, across all projects, when a worker last read the stream.
 - `live_log.sequence` numbers these lines per deployment, so that they keep their order within the hour. It is empty for lines of projects with `full`. `live_log_sequence` holds the last number.
