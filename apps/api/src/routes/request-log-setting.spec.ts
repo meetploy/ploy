@@ -409,8 +409,12 @@ describe("the request logs setting", () => {
 			const { key } = await createAnalyticsKey(projectId, "server", "key");
 			await db.update(tables.project).set({ requestLogs: RequestLogs.OFF });
 
+			// The key of the rate limit tells the minute.
+			const limits = `product-analytics:rate:ingest:${projectId}:*`;
+			await redisClient.del("none", ...(await redisClient.keys(limits)));
 			expect(await visit(site.siteToken)).toBe("disabled");
 			await expect(productEvent(key)).rejects.toMatchObject({ status: 403 });
+			expect(await redisClient.keys(limits)).toEqual([]);
 			expect(await db.query.webAnalyticsEvent.findMany()).toEqual([]);
 			expect(await db.query.productAnalyticsEvent.findMany()).toEqual([]);
 		});

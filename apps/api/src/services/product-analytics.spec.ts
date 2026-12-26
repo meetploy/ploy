@@ -707,6 +707,7 @@ function ingestionServiceTests() {
 				keyHash: hashAnalyticsKey("private-publish-key"),
 				revokedAt: { isNull: true },
 			},
+			extras: { off: expect.any(Function) },
 		});
 		expect(mocks.config).toHaveBeenCalledWith({
 			where: { projectId: "project-fixture" },

@@ -284,7 +284,7 @@ Both store the time of each visit, so they cannot be on together with request lo
 - Turning one on is refused with 409 and a text that says why. Its other settings can still be saved.
 - Turning request logs off while one is on is refused with 409 as well, unless `turnOffAnalytics` confirms it. Then both go off in the same transaction. They stay off if request logs are turned on again later.
 - The setting and the analytics are changed under the same locks, so the two are never on together, whoever is first. A visit that is being stored at that moment is stored before the change, or not at all.
-- Both stores check the setting themselves, whatever the analytics' own settings say.
+- Both stores check the setting themselves, whatever the analytics' own settings say. Product events are refused before the rate limit, because its Redis key tells the minute.
 
 ## Not covered yet
 

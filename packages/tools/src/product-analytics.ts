@@ -17,7 +17,7 @@ import {
 	analyticsWebLink,
 	analyticsRequestLink,
 } from "@meetploy/db";
-import { projectLogsOff } from "@meetploy/db/anonymous-rows";
+import { projectLogsOff, requestLogsOffSql } from "@meetploy/db/anonymous-rows";
 
 import {
 	analyticsCorrelationCacheKey,
@@ -193,6 +193,8 @@ async function admitDimensions(
 		});
 	}
 }
+const collectionDisabled = () =>
+	new HTTPException(403, { message: "Analytics collection is disabled" });
 export async function ingestProductAnalytics(
 	token: string,
 	origin: string | undefined,
@@ -207,9 +209,14 @@ export async function ingestProductAnalytics(
 	}
 	const key = await db.query.productAnalyticsKey.findFirst({
 		where: { keyHash: hashAnalyticsKey(token), revokedAt: { isNull: true } },
+		extras: { off: (table) => requestLogsOffSql(table.projectId) },
 	});
 	if (!key) {
 		throw new HTTPException(401, { message: "Invalid analytics publish key" });
+	}
+	// Before the rate limit, whose Redis key tells the minute.
+	if (key.off) {
+		throw collectionDisabled();
 	}
 	await analyticsRateLimit(
 		`ingest:${key.projectId}`,
@@ -231,9 +238,7 @@ export async function ingestProductAnalytics(
 			where: { id: key.projectId, status: { ne: ProjectStatus.DELETED } },
 		});
 		if (!validKey || !config?.enabled || projectLogsOff(project)) {
-			throw new HTTPException(403, {
-				message: "Analytics collection is disabled",
-			});
+			throw collectionDisabled();
 		}
 		validateKeyOrigin(key.kind, origin, config.allowedOrigins);
 		const normalized = batch.data.events.map((e) =>
