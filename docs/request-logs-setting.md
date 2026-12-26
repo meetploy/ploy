@@ -302,6 +302,8 @@ Answers about requests carry `requestLogs`. With `off`:
 
 A project that changed back to `full` shows the visitors and response times of the time since then only.
 
+The dashboard says "Off for this project" wherever something is not known, and shows a zero only if it was counted. `RequestLogsOffNotice` explains it on a page of the project, and `ProjectsLeftOutNotice` names the projects that numbers of an organization leave out. A project that turned its logs on again also lists the failure causes `limit` and `unknown`, as long as such requests are in the period.
+
 ## Not covered yet
 
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
