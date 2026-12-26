@@ -15,6 +15,11 @@ import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { AppConfigProvider } from "@/lib/config";
 
+import {
+	cleanAnalyticsEvent,
+	keepStoredAddressesClean,
+} from "@meetploy/shared/analytics-address";
+
 import type { AppConfig } from "@/lib/config-server";
 import type { PostHogConfig } from "posthog-js";
 import type { ReactNode } from "react";
@@ -59,6 +64,8 @@ export function Providers({ children, config }: ProvidersProps) {
 		api_host: config.posthogHost,
 		capture_pageview: "history_change",
 		autocapture: true,
+		before_send: cleanAnalyticsEvent,
+		loaded: keepStoredAddressesClean,
 	};
 
 	// Set up Crisp if configured
