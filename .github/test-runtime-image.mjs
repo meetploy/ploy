@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 
 const [image, app] = process.argv.slice(2);
@@ -6,9 +7,10 @@ if (!image || !app) {
 	throw new Error("Usage: node .github/test-runtime-image.mjs IMAGE APP");
 }
 
-function docker(args, allowFailure = false) {
+function docker(args, allowFailure = false, input = undefined) {
 	const result = spawnSync("docker", args, {
 		encoding: "utf8",
+		input,
 		timeout: 30_000,
 	});
 	if (!allowFailure && (result.error || result.status !== 0)) {
@@ -43,6 +45,7 @@ if (nodeCommand) {
 }
 console.log(`${app}: final image default command exists (${entry})`);
 
+// The unused packages of these are removed from the image after the install.
 const services = {
 	sandbox: {
 		answer: "Sandbox Service OK",
@@ -52,11 +55,17 @@ const services = {
 			"SANDBOX_SWEEP_INTERVAL_S=0",
 			"PLOY_DIAGNOSTICS_ENABLED=false",
 		],
+		// The provider is created when its module is loaded.
+		loadModulesWith: [
+			["SANDBOX_PROVIDER=docker"],
+			["SANDBOX_PROVIDER=boat", "BOAT_API_KEY=smoke"],
+		],
 	},
-	// Its unused packages are removed from the image after the install.
 	broker: { answer: "Broker Service OK", env: [] },
 };
 const service = Object.hasOwn(services, app) ? services[app] : undefined;
+
+const DATABASE_URL = "DATABASE_URL=postgres://smoke:smoke@127.0.0.1:5432/smoke";
 
 if (service) {
 	// No production credentials, Docker socket, or provider calls. The normal
@@ -67,7 +76,7 @@ if (service) {
 		"--network",
 		"none",
 		"--env",
-		"DATABASE_URL=postgres://smoke:smoke@127.0.0.1:5432/smoke",
+		DATABASE_URL,
 		...service.env.flatMap((variable) => ["--env", variable]),
 		image,
 	]).stdout.trim();
@@ -107,5 +116,28 @@ if (service) {
 		throw error;
 	} finally {
 		docker(["rm", "--force", container], true);
+	}
+
+	for (const variables of service.loadModulesWith ?? []) {
+		const { stdout } = docker(
+			[
+				"run",
+				"--rm",
+				"--interactive",
+				"--network",
+				"none",
+				...[DATABASE_URL, ...variables].flatMap((value) => ["--env", value]),
+				image,
+				"node",
+				"--no-warnings",
+				// To resolve a package from the file that needs it.
+				"--experimental-import-meta-resolve",
+				"--input-type=module",
+				"-",
+			],
+			false,
+			readFileSync(new URL("./load-image-modules.mjs", import.meta.url)),
+		);
+		console.log(`${app} (${variables[0]}): ${stdout.trim()}`);
 	}
 }
