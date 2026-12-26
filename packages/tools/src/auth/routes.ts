@@ -1857,13 +1857,15 @@ async function storeProviderTokens(
 		tokens.accessToken,
 	);
 	const leased = refresh && !rt.anonymous;
-	if (
-		refresh &&
-		!leased &&
-		(await authMarks(rt).get(markKey(rt, "provider-refresh", identityId))) !==
-			refresh.lockId
-	) {
-		return false;
+	if (refresh && !leased) {
+		// If it cannot be read, the previous token still guards the update; the
+		// provider may not give the new tokens a second time.
+		const holder = await authMarks(rt)
+			.get(markKey(rt, "provider-refresh", identityId))
+			.catch(() => refresh.lockId);
+		if (holder !== refresh.lockId) {
+			return false;
+		}
 	}
 	await rt.store.execute(
 		`UPDATE ${rt.tables.identities} SET access_token = ?, refresh_token = COALESCE(?, refresh_token), token_expires_at = ?, scopes = ? WHERE id = ?${refresh ? " AND access_token IS ?" : ""}${leased ? ` AND EXISTS (SELECT 1 FROM ${rt.tables.tokens} WHERE id = ? AND expires_at > ?)` : ""}`,

@@ -182,6 +182,8 @@ function setup(
 	};
 }
 
+const unavailable = () => new AuthHttpError(503, "Unavailable", "unavailable");
+
 type Env = ReturnType<typeof setup>;
 
 function cookie(response: Response, name = SESSION_COOKIE) {
@@ -427,8 +429,7 @@ describe("links and codes end when they say, not with the hour", () => {
 		await env.post("/email-code", { email: "ada@example.com" });
 		const code = codeOf(await env.email());
 		const { get } = env.marks;
-		env.marks.get = () =>
-			Promise.reject(new AuthHttpError(503, "Unavailable", "unavailable"));
+		env.marks.get = () => Promise.reject(unavailable());
 		const body = { email: "ada@example.com", code };
 		for (let attempt = 0; attempt < 6; attempt++) {
 			expect((await env.post("/email-code/verify", body)).status).toBe(503);
@@ -474,11 +475,23 @@ describe("a replaced refresh token", () => {
 		const env = setup();
 		const { refreshToken } = await env.signInWithApple();
 		const { claim } = env.marks;
-		env.marks.claim = () =>
-			Promise.reject(new AuthHttpError(503, "Unavailable", "unavailable"));
+		env.marks.claim = () => Promise.reject(unavailable());
 		expect((await env.refresh(refreshToken)).status).toBe(503);
 		env.marks.claim = claim;
 		expect((await env.refresh(refreshToken)).status).toBe(200);
+	});
+
+	test("still gives the new pair if the mark cannot hold it", async () => {
+		const env = setup();
+		const { refreshToken } = await env.signInWithApple();
+		env.marks.replace = () => Promise.reject(unavailable());
+		const renewed = await pair(await env.refresh(refreshToken));
+		// A retry cannot get it again, but does not count as theft.
+		passTime(MINUTE);
+		const retry = await env.refresh(refreshToken);
+		expect(await retry.json()).toMatchObject({ code: "invalid_grant" });
+		expect((await env.get("/me", renewed.accessToken)).status).toBe(200);
+		expect(exactTimes(env)).toEqual([]);
 	});
 
 	test("does not end the session if a rotation stopped in between", async () => {
@@ -664,6 +677,18 @@ describe("a provider's access token", () => {
 			expect(response.status).toBe(200);
 			expect(env.refreshes()).toBe(refreshes);
 		}
+	});
+
+	test("is stored even if its lease cannot be checked any more", async () => {
+		const { env, read } = await signedIn(1);
+		const { get } = env.marks;
+		env.marks.get = (key) =>
+			key.includes(":provider-refresh:")
+				? Promise.reject(unavailable())
+				: get(key);
+		expect(await read()).toBe("refreshed-1");
+		expect(await read()).toBe("refreshed-1");
+		expect(env.refreshes()).toBe(1);
 	});
 
 	test("is refreshed once for concurrent requests", async () => {

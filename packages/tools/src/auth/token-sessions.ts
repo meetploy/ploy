@@ -320,6 +320,17 @@ async function reusedRefreshToken(
 	);
 }
 
+async function storeSuccessor(
+	rt: AuthRuntime,
+	rowId: string,
+	successor: string | null,
+): Promise<void> {
+	await rt.store.execute(
+		`UPDATE ${rt.tables.refreshTokens} SET successor = ? WHERE id = ?`,
+		[successor, rowId],
+	);
+}
+
 /**
  * Trade a refresh token for a new pair. The old refresh token and access
  * token stop working; the session's idle expiry moves forward, never past its
@@ -400,18 +411,21 @@ export async function rotateRefreshToken(
 		SUCCESSOR_KEY_INFO,
 	);
 	if (graceKey) {
-		// It holds the exact time, so it stays out of the database.
-		await authMarks(rt).replace(graceKey, successor);
+		// The pair holds its exact time, so it stays out of the database. If the
+		// mark cannot hold it either, the row stays pending: a retry fails, but
+		// does not look like theft.
+		await authMarks(rt)
+			.replace(graceKey, successor)
+			.then(() => storeSuccessor(rt, row.id, null))
+			.catch(() => undefined);
+	} else {
+		await storeSuccessor(rt, row.id, successor);
 	}
-	await rt.store.execute(
-		`UPDATE ${rt.tables.refreshTokens} SET successor = ? WHERE id = ?`,
-		[graceKey ? null : successor, row.id],
-	);
 	// Successors are only kept for the grace window; used tokens stay as
 	// hashes until they expire so a later reuse is still detected.
 	await rt.store.execute(
-		`UPDATE ${rt.tables.refreshTokens} SET successor = NULL WHERE session_id = ? AND used_at < ? AND successor IS NOT NULL`,
-		[row.session_id, iso(now - REFRESH_TOKEN_REUSE_GRACE_MS)],
+		`UPDATE ${rt.tables.refreshTokens} SET successor = NULL WHERE session_id = ? AND id != ? AND used_at < ? AND successor IS NOT NULL`,
+		[row.session_id, row.id, iso(now - REFRESH_TOKEN_REUSE_GRACE_MS)],
 	);
 	await rt.store.execute(
 		`DELETE FROM ${rt.tables.refreshTokens} WHERE session_id = ? AND expires_at < ?`,
