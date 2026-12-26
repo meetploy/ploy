@@ -11,7 +11,7 @@ import { memoryAuthMarks } from "./memory-marks.test-support.js";
 import { createMemoryRateLimiter } from "./rate-limit.js";
 import { createAuthRoutes } from "./routes.js";
 import { PLOY_AUTH_TABLES } from "./schema.js";
-import { FLOW_COOKIE, SESSION_COOKIE } from "./tokens.js";
+import { FLOW_COOKIE, SESSION_COOKIE, SESSION_FRESH_COOKIE } from "./tokens.js";
 
 import type { NativeSessionTokens } from "./token-sessions.js";
 import type { AuthEmailMessage, AuthRuntime, AuthSettings } from "./types.js";
@@ -155,9 +155,12 @@ function setup(
 				headers: { Authorization: `Bearer ${token}` },
 			}),
 		/** As a browser asks, so a renewed session comes with its cookie. */
-		me: async (session: string) =>
+		me: async (session: string, cookies = "") =>
 			await app.request("/me", {
-				headers: { Cookie: `${SESSION_COOKIE}=${session}`, Origin: ORIGIN },
+				headers: {
+					Cookie: `${SESSION_COOKIE}=${session}${cookies}`,
+					Origin: ORIGIN,
+				},
 			}),
 		signInWithApple: async (body: object = {}, claims: object = {}) => {
 			const response = await post("/oauth/apple/id-token", {
@@ -239,7 +242,7 @@ function passTime(ms: number): void {
 }
 
 beforeEach(() => {
-	vi.useFakeTimers({ toFake: ["Date"] });
+	vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
 	vi.setSystemTime(START);
 });
 
@@ -517,35 +520,46 @@ describe("a replaced refresh token", () => {
 
 describe("sessions", () => {
 	const signUp = async (env: Env) =>
-		cookie(
-			await env.post("/signup", {
-				email: "ada@example.com",
-				password: "correct horse",
-			}),
-		);
+		await env.post("/signup", {
+			email: "ada@example.com",
+			password: "correct horse",
+		});
 
 	test("a short idle time never ends a session that is in use", async () => {
 		const env = setup({ sessionExpiry: 300, sessionUpdateAge: 60 });
-		const { value, maxAge } = await signUp(env);
-		let cookieEnds = Date.now() + maxAge * 1000;
+		const jar = new Map<string, number>();
+		const keep = (response: Response) => {
+			for (const name of [SESSION_COOKIE, SESSION_FRESH_COOKIE]) {
+				const { value, maxAge } = cookie(response, name);
+				if (value) {
+					jar.set(name, Date.now() + maxAge * 1000);
+				}
+			}
+		};
+		const signedUp = await signUp(env);
+		keep(signedUp);
+		const { value } = cookie(signedUp);
 		for (let minutes = 0; minutes < 150; minutes += 3) {
 			passTime(3 * MINUTE);
-			expect(Date.now()).toBeLessThan(cookieEnds);
-			const response = await env.me(value);
+			expect(jar.get(SESSION_COOKIE)).toBeGreaterThan(Date.now());
+			const fresh = jar.get(SESSION_FRESH_COOKIE)! > Date.now();
+			const response = await env.me(
+				value,
+				fresh ? `; ${SESSION_FRESH_COOKIE}=1` : "",
+			);
 			expect(response.status).toBe(200);
-			const renewed = cookie(response);
-			if (renewed.value) {
-				cookieEnds = Date.now() + renewed.maxAge * 1000;
-			}
+			keep(response);
 		}
+		expect(exactTimes(env)).toEqual([]);
 		passTime(300_000 + HOUR);
 		expect((await env.me(value)).status).toBe(401);
 	});
 
 	test("a fixed session ends to the second", async () => {
 		const env = setup({ sessionExpiry: 3600, sessionUpdateAge: 0 });
-		const { value, maxAge } = await signUp(env);
+		const { value, maxAge } = cookie(await signUp(env));
 		expect(maxAge).toBeLessThanOrEqual(3600);
+		expect(exactTimes(env)).toEqual([]);
 		passTime(3598_000);
 		expect((await env.me(value)).status).toBe(200);
 		passTime(2000);
@@ -558,7 +572,7 @@ describe("sessions", () => {
 			sessionUpdateAge: 600,
 			sessionMaxLifetime: 7200,
 		});
-		const { value } = await signUp(env);
+		const { value } = cookie(await signUp(env));
 		for (let minutes = 0; minutes < 119; minutes += 7) {
 			expect((await env.me(value)).status).toBe(200);
 			passTime(7 * MINUTE);
@@ -593,7 +607,7 @@ describe("sessions", () => {
 
 	test("only a recent sign-in may link another account", async () => {
 		const env = setup();
-		const { value } = await signUp(env);
+		const { value } = cookie(await signUp(env));
 		const native = await env.signInWithApple(
 			{},
 			{ email: "grace@example.com" },
