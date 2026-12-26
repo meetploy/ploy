@@ -65,6 +65,7 @@ export function Providers({ children, config }: ProvidersProps) {
 		capture_pageview: "history_change",
 		autocapture: true,
 		before_send: cleanAnalyticsEvent,
+		disable_session_recording: true,
 		loaded: keepStoredAddressesClean,
 	};
 

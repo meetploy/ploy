@@ -25,6 +25,7 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
 				capture_pageview: "history_change",
 				autocapture: true,
 				before_send: cleanAnalyticsEvent,
+				disable_session_recording: true,
 				loaded: (ph) => {
 					keepStoredAddressesClean(ph);
 					ph.register({
