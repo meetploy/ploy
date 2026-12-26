@@ -677,7 +677,10 @@ beforeEach(() => {
 		kind: "browser",
 	});
 	mocks.config.mockResolvedValue(config());
-	mocks.project.mockResolvedValue({ id: "project-fixture" });
+	mocks.project.mockResolvedValue({
+		id: "project-fixture",
+		requestLogs: "full",
+	});
 	mocks.budget.mockResolvedValue({ events: 0 });
 	mocks.evalRedis.mockResolvedValue(1);
 	mocks.execute.mockResolvedValue({ rowCount: 0 });

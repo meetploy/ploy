@@ -17,12 +17,14 @@ import {
 	analyticsWebLink,
 	analyticsRequestLink,
 } from "@meetploy/db";
+import { projectLogsOff } from "@meetploy/db/anonymous-rows";
 
 import {
 	analyticsCorrelationCacheKey,
 	persistAnalyticsIdentities,
 	resolveAnalyticsPersons,
 } from "./analytics-identity.js";
+import { assertAnalyticsAllowed } from "./analytics-request-logs.js";
 import {
 	deletedEventIds,
 	PRODUCT_EVENT_SCOPE,
@@ -228,7 +230,7 @@ export async function ingestProductAnalytics(
 		const project = await tx.query.project.findFirst({
 			where: { id: key.projectId, status: { ne: ProjectStatus.DELETED } },
 		});
-		if (!validKey || !config?.enabled || !project) {
+		if (!validKey || !config?.enabled || projectLogsOff(project)) {
 			throw new HTTPException(403, {
 				message: "Analytics collection is disabled",
 			});
@@ -253,6 +255,9 @@ export async function saveAnalyticsConfig(
 		await tx.execute(
 			sql`select pg_advisory_xact_lock(hashtextextended(${`product-analytics:${projectId}`},0))`,
 		);
+		if (input.enabled) {
+			await assertAnalyticsAllowed(tx, projectId, "product");
+		}
 		const previous = await tx.query.productAnalyticsConfig.findFirst({
 			where: { projectId },
 		});
@@ -543,7 +548,7 @@ export async function ingestVerifiedAuthAnalytics(
 			!config.authIdentityEnabled ||
 			config.pseudonymSecret !== expectedSecret ||
 			config.updatedAt.toISOString() !== expectedGeneration ||
-			!project
+			projectLogsOff(project)
 		) {
 			throw new HTTPException(403, {
 				message: "Verified analytics collection is disabled",

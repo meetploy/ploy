@@ -1,5 +1,6 @@
 import { HTTPException } from "hono/http-exception";
 
+import { invalidateSWRCache } from "@meetploy/cache";
 import {
 	and,
 	db,
@@ -13,6 +14,14 @@ import {
 	REQUEST_LOGS_CHANGE_SECONDS,
 	REQUEST_LOGS_SETTING_ID,
 } from "@meetploy/shared";
+import { analyticsCorrelationCacheKey } from "@meetploy/tools/analytics-identity";
+import {
+	analyticsInUse,
+	analyticsInUseMessage,
+	lockProductAnalytics,
+	turnOffAnalytics,
+} from "@meetploy/tools/analytics-request-logs";
+import { webAnalyticsSiteCacheKey } from "@meetploy/tools/web-analytics";
 
 const MAX_CHANGES = 100;
 
@@ -29,7 +38,7 @@ export async function canTurnRequestLogsOff(): Promise<boolean> {
 }
 
 export async function readRequestLogSetting(projectId: string) {
-	const [project, changes, available] = await Promise.all([
+	const [project, changes, available, analytics] = await Promise.all([
 		db.query.project.findFirst({
 			where: {
 				id: { eq: projectId },
@@ -45,6 +54,7 @@ export async function readRequestLogSetting(projectId: string) {
 			limit: MAX_CHANGES,
 		}),
 		canTurnRequestLogsOff(),
+		analyticsInUse(projectId),
 	]);
 	if (!project) {
 		throw new HTTPException(404, { message: "Project not found" });
@@ -55,24 +65,33 @@ export async function readRequestLogSetting(projectId: string) {
 	return {
 		requestLogs: project.requestLogs,
 		available,
+		analyticsInUse: analytics,
 		appliesAt: appliesAt > Date.now() ? new Date(appliesAt) : null,
 		changes,
 	};
 }
 
-/** Changes the setting and records who changed it, both or neither. */
+/**
+ * Changes the setting and records who changed it, both or neither. Turning
+ * request logs off also turns off web and product analytics, if confirmed.
+ */
 export async function changeRequestLogSetting(change: {
 	projectId: string;
 	userId: string;
 	requestLogs: RequestLogs;
+	turnOffAnalytics: boolean;
 }): Promise<void> {
 	const { projectId, userId, requestLogs } = change;
-	if (requestLogs === RequestLogs.OFF && !(await canTurnRequestLogsOff())) {
+	const off = requestLogs === RequestLogs.OFF;
+	if (off && !(await canTurnRequestLogsOff())) {
 		throw new HTTPException(409, {
 			message: "Request logs cannot be turned off on this installation yet",
 		});
 	}
-	await db.transaction(async (tx) => {
+	const turnedOff = await db.transaction(async (tx) => {
+		if (off) {
+			await lockProductAnalytics(tx, projectId);
+		}
 		const [project] = await tx
 			.select({ requestLogs: tables.project.requestLogs })
 			.from(tables.project)
@@ -82,12 +101,22 @@ export async function changeRequestLogSetting(change: {
 					ne(tables.project.status, ProjectStatus.DELETED),
 				),
 			)
-			.for("update");
+			// Lets rows that refer to the project be stored in the meantime.
+			.for("no key update");
 		if (!project) {
 			throw new HTTPException(404, { message: "Project not found" });
 		}
 		if (project.requestLogs === requestLogs) {
-			return;
+			return false;
+		}
+		const analytics = off ? await analyticsInUse(projectId, tx) : [];
+		if (analytics.length > 0) {
+			if (!change.turnOffAnalytics) {
+				throw new HTTPException(409, {
+					message: analyticsInUseMessage(analytics),
+				});
+			}
+			await turnOffAnalytics(tx, projectId);
 		}
 		await tx
 			.update(tables.project)
@@ -99,5 +128,10 @@ export async function changeRequestLogSetting(change: {
 			oldValue: project.requestLogs,
 			newValue: requestLogs,
 		});
+		return analytics.length > 0;
 	});
+	if (turnedOff) {
+		await invalidateSWRCache(webAnalyticsSiteCacheKey(projectId));
+		await invalidateSWRCache(analyticsCorrelationCacheKey(projectId));
+	}
 }

@@ -38,7 +38,9 @@ If it is not 0, fix forward.
 
 `PATCH /projects/{id}/request-log-setting` with `{ "requestLogs": "off", "deleteStoredRequestData": "DELETE" }`. Owners and admins only. The second field confirms that the stored request data is deleted for good; without it the change is refused. `full` needs no confirmation.
 
-`GET` on the same path returns the setting, whether it can be turned off, and who changed it when. Every member may read it. The change and its record in `project_request_logs_change` are written together or not at all. Changes keep their exact time, because they are about the member who made them and not about a caller.
+If web or product analytics are on, the change also needs `"turnOffAnalytics": true`; see [Web and product analytics](#web-and-product-analytics).
+
+`GET` on the same path returns the setting, whether it can be turned off, which analytics are on (`analyticsInUse`), and who changed it when. Every member may read it. The change and its record in `project_request_logs_change` are written together or not at all. Changes keep their exact time, because they are about the member who made them and not about a caller.
 
 A change takes effect within 35 seconds: the resolver keeps a host for up to 30 seconds and the handler for 5. This holds for the default cache times. `appliesAt` in the answer says until when.
 
@@ -275,9 +277,17 @@ The tables of Ploy Auth are in the project's own database. With request logs off
 - Whether a session was extended can still tell in which part of an hour it was used, if the update interval or the longest lifetime is not a number of full hours.
 - What was written while the other setting applied is understood both ways, so nobody is signed out by a change.
 
+### Web and product analytics
+
+Both store the time of each visit, so they cannot be on together with request logs off (`analytics-request-logs.ts`):
+
+- Turning one on is refused with 409 and a text that says why. Its other settings can still be saved.
+- Turning request logs off while one is on is refused with 409 as well, unless `turnOffAnalytics` confirms it. Then both go off in the same transaction. They stay off if request logs are turned on again later.
+- The setting and the analytics are changed under the same locks, so the two are never on together, whoever is first. A visit that is being stored at that moment is stored before the change, or not at all.
+- Both stores check the setting themselves, whatever the analytics' own settings say.
+
 ## Not covered yet
 
-- Web and product analytics are ignored by the handler but not refused where they are turned on.
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
 - Exact times that Ploy Auth stored before the change stay in the project's database.
 - Database backups keep deleted data for as long as the backups are kept.

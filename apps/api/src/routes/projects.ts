@@ -76,6 +76,7 @@ import {
 	type ResolvedRef,
 } from "@meetploy/source";
 import { isSafePloyConfigPath } from "@meetploy/tools";
+import { ANALYTICS_KINDS } from "@meetploy/tools/analytics-request-logs";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
@@ -849,6 +850,10 @@ const requestLogSettingSchema = z.object({
 	available: z.boolean().openapi({
 		description: "Whether request logs can be turned off on this installation",
 	}),
+	analyticsInUse: z.array(z.enum(ANALYTICS_KINDS)).openapi({
+		description:
+			"Analytics that collect data at the moment. They store the time of each visit, so they are turned off together with the request logs.",
+	}),
 	appliesAt: z.date().nullable().openapi({
 		description:
 			"When every request follows the last change; null once that time has passed",
@@ -918,7 +923,7 @@ const updateRequestLogSetting = createRoute({
 	method: "patch",
 	path: "/{id}/request-log-setting",
 	description:
-		"Choose whether the project keeps request logs. With `off`, requests are only counted for billing. Turning them off deletes the request data stored so far, which must be confirmed with `deleteStoredRequestData`. Owners and admins only.",
+		"Choose whether the project keeps request logs. With `off`, requests are only counted for billing. Turning them off deletes the request data stored so far, which must be confirmed with `deleteStoredRequestData`. Web and product analytics cannot be on at the same time; if one is, `turnOffAnalytics` must confirm that it is turned off too. Owners and admins only.",
 	request: {
 		params: z.object({ id: z.string() }),
 		body: {
@@ -931,6 +936,10 @@ const updateRequestLogSetting = createRoute({
 							deleteStoredRequestData: z.literal("DELETE").optional().openapi({
 								description:
 									"Required to turn request logs off: confirms that the stored request data of the project is deleted for good.",
+							}),
+							turnOffAnalytics: z.literal(true).optional().openapi({
+								description:
+									"Required to turn request logs off while `analyticsInUse` is not empty.",
 							}),
 						})
 						.refine(
@@ -953,7 +962,8 @@ const updateRequestLogSetting = createRoute({
 			content: {
 				"application/json": { schema: z.object({ message: z.string() }) },
 			},
-			description: "Request logs cannot be turned off on this installation.",
+			description:
+				"Request logs cannot be turned off on this installation, or analytics are on and `turnOffAnalytics` is missing.",
 		},
 	},
 });
@@ -966,11 +976,12 @@ projects.openapi(updateRequestLogSetting, async (c) => {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
 	const { id } = c.req.valid("param");
-	const { requestLogs } = c.req.valid("json");
+	const { requestLogs, turnOffAnalytics } = c.req.valid("json");
 	await changeRequestLogSetting({
 		projectId: id,
 		userId: user.id,
 		requestLogs: requestLogs as RequestLogs,
+		turnOffAnalytics: turnOffAnalytics ?? false,
 	});
 	return c.json(await readRequestLogSetting(id), 200);
 });
