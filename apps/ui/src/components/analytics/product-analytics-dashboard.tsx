@@ -113,13 +113,13 @@ export function ProductAnalyticsDashboard({
 	const [refreshing, setRefreshing] = useState(false);
 	const client = useQueryClient();
 	const config = useProductQuery<ProductAnalyticsConfig>(projectId, "config");
-	const catalog = useProductQuery<{
-		events: EventSchema[];
-		dimensions: AnalyticsDimension[];
-	}>(projectId, "catalog");
 	const { selectedProject } = useDashboardContext();
 	const off =
 		selectedProject?.requestLogs === "off" && config.data?.enabled !== true;
+	const catalog = useProductQuery<{
+		events: EventSchema[];
+		dimensions: AnalyticsDimension[];
+	}>(projectId, "catalog", {}, { enabled: !off });
 	const window = {
 		start: new Date(
 			new Date(end).getTime() - RANGE_HOURS[timeRange] * 3600000,
