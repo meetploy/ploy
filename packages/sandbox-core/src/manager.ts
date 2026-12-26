@@ -29,6 +29,7 @@ import {
 	ProcessStartError,
 	validateProcessId,
 } from "./process-start.js";
+import { StartCheck } from "./start-check.js";
 
 import type { StoredExecutionLease } from "./private-profile-service.js";
 import type {
@@ -48,6 +49,7 @@ import type {
 	SandboxInfo,
 	SandboxInspection,
 	SandboxInspectOptions,
+	SandboxStartCheck,
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
 	SandboxProcessInfo,
@@ -278,6 +280,7 @@ export class SandboxManager {
 	// command-in-flight signal, not a recency guess. Also gates idle-suspend.
 	private readonly inFlight = new Map<string, number>();
 	private readonly lifecycleLocks = new Map<string, Promise<unknown>>();
+	private readonly startCheck: StartCheck;
 
 	constructor(options: SandboxManagerOptions) {
 		this.resolveLaunch = options.resolveLaunch;
@@ -291,6 +294,7 @@ export class SandboxManager {
 		this.maxContainerAgeMs = options.maxContainerAgeMs ?? 0;
 		this.logger = options.logger ?? defaultLogger;
 		this.logExec = options.logExec ?? false;
+		this.startCheck = new StartCheck(this.runtime, this.logger);
 		this.protectedOperations = options.protectedOperations;
 	}
 
@@ -710,6 +714,11 @@ export class SandboxManager {
 	 */
 	get launchTtlSeconds(): boolean {
 		return this.runtime.enforcesLaunchTtl === true;
+	}
+
+	/** Whether the provider could start a sandbox now; see {@link StartCheck}. */
+	async canStart(): Promise<SandboxStartCheck> {
+		return await this.startCheck.ask();
 	}
 
 	async launch(

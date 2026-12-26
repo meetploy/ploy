@@ -185,13 +185,12 @@ export function containerShell(command: string, timeoutMs?: number): string[] {
 	];
 }
 
-export async function dockerAvailable(): Promise<boolean> {
+export async function dockerAvailable(timeoutMs?: number): Promise<boolean> {
 	try {
-		const result = await runDocker([
-			"version",
-			"--format",
-			"{{.Server.Version}}",
-		]);
+		const result = await runDocker(
+			["version", "--format", "{{.Server.Version}}"],
+			{ timeoutMs },
+		);
 		return result.exitCode === 0;
 	} catch {
 		return false;
