@@ -1,7 +1,8 @@
 ---
 id: "11"
 slug: "workflow-steps-cut-off"
-date: "2026-12-26"
+date: "1970-01-01" # set on release day, then remove draft
+draft: true
 title: "Interrupted Workflow Steps Say Why They Failed"
 summary: "A workflow step that loses its server while it runs is no longer started a second time, and it fails with the real reason, not only with an exceeded time limit. A result that arrives after the step has failed no longer changes it."
 image:
