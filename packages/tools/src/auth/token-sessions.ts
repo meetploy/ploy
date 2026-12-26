@@ -3,6 +3,14 @@ import { AUTH_SESSION_DEFAULTS, AUTH_SESSION_LIMITS } from "@meetploy/shared";
 import { openProviderToken, sealProviderToken } from "./provider-tokens.js";
 import { sessionLifetime } from "./session.js";
 import {
+	authMarks,
+	HOUR_MS,
+	isCutTime,
+	markKey,
+	storedEnd,
+	storedNow,
+} from "./stored-times.js";
+import {
 	createAccessToken,
 	createRefreshToken,
 	hashToken,
@@ -27,6 +35,8 @@ export interface NativeSessionTokens {
  * a client that lost the response to a refresh can retry it.
  */
 export const REFRESH_TOKEN_REUSE_GRACE_MS = 10 * 1000;
+/** A session may link another sign-in method only this soon after sign-in. */
+export const LINK_SESSION_MAX_AGE_MS = 10 * 60 * 1000;
 /** How long a request that lost a refresh race waits for the winner. */
 const REFRESH_RACE_WAIT_MS = 3000;
 const SUCCESSOR_KEY_INFO = "ploy-auth-refresh-successor:v1";
@@ -58,13 +68,16 @@ function iso(ms: number): string {
  * now, never past the absolute maximum counted from sign-in.
  */
 function nextSessionExpiry(
-	settings: AuthSettings,
+	rt: AuthRuntime,
 	createdAt: number,
 	now: number,
 ): number {
-	return Math.min(
-		now + settings.sessionExpiry * 1000,
-		createdAt + sessionLifetime(settings) * 1000,
+	return storedEnd(
+		rt,
+		Math.min(
+			now + rt.settings.sessionExpiry * 1000,
+			createdAt + sessionLifetime(rt.settings) * 1000,
+		),
 	);
 }
 
@@ -91,7 +104,13 @@ async function mintTokens(
 	await rt.store.execute(
 		`INSERT INTO ${rt.tables.refreshTokens} (id, session_id, token_hash, expires_at, created_at)
 		 VALUES (?, ?, ?, ?, ?)`,
-		[refreshId, sessionId, hashToken(refreshToken), iso(expiresAt), iso(now)],
+		[
+			refreshId,
+			sessionId,
+			hashToken(refreshToken),
+			iso(expiresAt),
+			storedNow(rt),
+		],
 	);
 	return {
 		refreshId,
@@ -115,7 +134,7 @@ export async function issueNativeSession(
 ): Promise<NativeSessionTokens> {
 	const now = Date.now();
 	const sessionId = randomId();
-	const expiresAt = nextSessionExpiry(rt.settings, now, now);
+	const expiresAt = nextSessionExpiry(rt, now, now);
 	// The access token is minted first so its hash can be the session's.
 	const ttl = Math.min(
 		accessTokenTtl(rt.settings),
@@ -137,16 +156,32 @@ export async function issueNativeSession(
 			user_id: user.id,
 			token_hash: hashToken(access.token),
 			expires_at: iso(expiresAt),
-			created_at: iso(now),
+			created_at: storedNow(rt),
 			transport: "token",
 		},
 		checkedHash,
 	);
+	if (rt.anonymous) {
+		// Without it, linking another sign-in method asks to sign in again.
+		await authMarks(rt)
+			.set(
+				markKey(rt, "sign-in", sessionId),
+				"1",
+				LINK_SESSION_MAX_AGE_MS / 1000,
+			)
+			.catch(() => undefined);
+	}
 	const refreshToken = createRefreshToken();
 	await rt.store.execute(
 		`INSERT INTO ${rt.tables.refreshTokens} (id, session_id, token_hash, expires_at, created_at)
 		 VALUES (?, ?, ?, ?, ?)`,
-		[randomId(), sessionId, hashToken(refreshToken), iso(expiresAt), iso(now)],
+		[
+			randomId(),
+			sessionId,
+			hashToken(refreshToken),
+			iso(expiresAt),
+			storedNow(rt),
+		],
 	);
 	return {
 		accessToken: access.token,
@@ -205,18 +240,40 @@ export async function revokeSessionById(
 
 function openSuccessor(
 	rt: AuthRuntime,
-	row: Pick<RefreshRow, "id" | "successor">,
+	rowId: string,
+	successor: string | null,
 ): NativeSessionTokens | null {
-	if (!row.successor || row.successor.startsWith(PENDING_SUCCESSOR)) {
+	if (!successor || successor.startsWith(PENDING_SUCCESSOR)) {
 		return null;
 	}
 	const opened = openProviderToken(
 		rt.secret,
-		`refresh:${row.id}`,
-		row.successor,
+		`refresh:${rowId}`,
+		successor,
 		SUCCESSOR_KEY_INFO,
 	);
 	return opened ? (JSON.parse(opened) as NativeSessionTokens) : null;
+}
+
+/**
+ * What a used token's row says about its grace window. A row that only has the
+ * hour has a mark instead, which lasts as long as the window and holds the
+ * successor.
+ */
+async function graceWindow(
+	rt: AuthRuntime,
+	row: RefreshRow,
+): Promise<{ open: boolean; successor: string | null }> {
+	if (row.used_at !== null && isCutTime(row.used_at) && rt.marks) {
+		const successor = await rt.marks.get(markKey(rt, "refresh", row.id));
+		return { open: successor !== null, successor };
+	}
+	return {
+		open:
+			row.used_at !== null &&
+			Date.parse(row.used_at) + REFRESH_TOKEN_REUSE_GRACE_MS >= Date.now(),
+		successor: row.successor,
+	};
 }
 
 /**
@@ -235,17 +292,17 @@ async function reusedRefreshToken(
 		if (current.revoked === 1) {
 			throw invalidGrant();
 		}
-		const inGrace =
-			current.used_at !== null &&
-			Date.parse(current.used_at) + REFRESH_TOKEN_REUSE_GRACE_MS >= Date.now();
-		const successor = inGrace ? openSuccessor(rt, current) : null;
+		const grace = await graceWindow(rt, current);
+		const successor = grace.open
+			? openSuccessor(rt, current.id, grace.successor)
+			: null;
 		if (successor) {
 			return successor;
 		}
 		if (!current.successor?.startsWith(PENDING_SUCCESSOR)) {
 			break;
 		}
-		if (!inGrace || Date.now() > deadline) {
+		if (!grace.open || Date.now() > deadline) {
 			// The winning request never finished, e.g. after a failed write.
 			// That is not a sign of a stolen token, so the session survives.
 			throw invalidGrant();
@@ -294,9 +351,18 @@ export async function rotateRefreshToken(
 	}
 	// Claim the token; a concurrent refresh that loses waits for the winner.
 	const marker = `${PENDING_SUCCESSOR}${randomId()}`;
+	const graceKey = rt.anonymous ? markKey(rt, "refresh", row.id) : null;
+	if (graceKey) {
+		// Before anything changes, so a failure leaves the token as it was.
+		await authMarks(rt).claim(
+			graceKey,
+			PENDING_SUCCESSOR,
+			REFRESH_TOKEN_REUSE_GRACE_MS / 1000,
+		);
+	}
 	await rt.store.execute(
 		`UPDATE ${rt.tables.refreshTokens} SET used_at = ?, successor = ? WHERE id = ? AND used_at IS NULL`,
-		[iso(now), marker, row.id],
+		[storedNow(rt), marker, row.id],
 	);
 	const claimed = await findRefreshRow(rt, "id", row.id);
 	if (!claimed || claimed.successor !== marker) {
@@ -315,9 +381,11 @@ export async function rotateRefreshToken(
 	if (!user) {
 		throw invalidGrant();
 	}
+	const createdAt = Date.parse(row.session_created_at);
 	const expiresAt = nextSessionExpiry(
-		rt.settings,
-		Date.parse(row.session_created_at),
+		rt,
+		// Counted from the end of the hour, so no session ends too early.
+		isCutTime(row.session_created_at) ? createdAt + HOUR_MS : createdAt,
 		now,
 	);
 	const { tokens } = await mintTokens(rt, user, row.session_id, expiresAt, now);
@@ -325,17 +393,19 @@ export async function rotateRefreshToken(
 		`UPDATE ${rt.tables.sessions} SET token_hash = ?, expires_at = ? WHERE id = ? AND revoked = 0`,
 		[hashToken(tokens.accessToken), iso(expiresAt), row.session_id],
 	);
+	const successor = sealProviderToken(
+		rt.secret,
+		`refresh:${row.id}`,
+		JSON.stringify(tokens),
+		SUCCESSOR_KEY_INFO,
+	);
+	if (graceKey) {
+		// It holds the exact time, so it stays out of the database.
+		await authMarks(rt).replace(graceKey, successor);
+	}
 	await rt.store.execute(
 		`UPDATE ${rt.tables.refreshTokens} SET successor = ? WHERE id = ?`,
-		[
-			sealProviderToken(
-				rt.secret,
-				`refresh:${row.id}`,
-				JSON.stringify(tokens),
-				SUCCESSOR_KEY_INFO,
-			),
-			row.id,
-		],
+		[graceKey ? null : successor, row.id],
 	);
 	// Successors are only kept for the grace window; used tokens stay as
 	// hashes until they expire so a later reuse is still detected.

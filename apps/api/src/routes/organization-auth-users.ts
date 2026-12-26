@@ -23,7 +23,11 @@ import {
 	canManageOrganization,
 	getClientIp,
 } from "@meetploy/shared";
-import { authRateLimiter, sendAuthAfterHook } from "@meetploy/tools";
+import {
+	authRateLimiter,
+	redisAuthMarks,
+	sendAuthAfterHook,
+} from "@meetploy/tools";
 import {
 	AuthHttpError,
 	listAuthUsersForAdmin,
@@ -340,6 +344,7 @@ async function adminAuthRuntime(
 			clientIp: getClientIp(c.req.raw.headers, process.env),
 			secureCookies: origin.startsWith("https:"),
 			rateLimiter: authRateLimiter(anonymous),
+			marks: redisAuthMarks,
 			rpName: authAppName(binding.displayName, project.name),
 			email,
 			onEmailError: logAuthEmailError(project.id),

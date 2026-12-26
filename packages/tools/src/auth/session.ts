@@ -7,6 +7,7 @@ import {
 	clearCookie,
 	clearPreviousCookieScope,
 } from "./cookie-domain.js";
+import { isCutTime, storedEnd } from "./stored-times.js";
 import {
 	MAX_SESSION_COOKIE_CACHE_AGE,
 	MAX_SESSION_LIFETIME,
@@ -69,11 +70,12 @@ function sessionCookieCacheMaxAge(settings: AuthSettings): number {
 	);
 }
 
-/** Sliding expiry: after a positive refresh interval, move expiry to the idle lifetime from now, never past the signing token's limit. Ploy intentionally uses 0 to disable renewal. Times are epoch milliseconds. */
+/** Sliding expiry: after a positive refresh interval, move expiry to the idle lifetime from now, never past the signing token's limit. Ploy intentionally uses 0 to disable renewal. Times are epoch milliseconds; `endOf` tells the end that is stored for one. */
 export function planSessionRefresh(
 	settings: AuthSettings,
 	session: { expiresAt: number; createdAt: number; tokenExpiresAt: number },
 	now: number = Date.now(),
+	endOf: (ms: number) => number = (ms) => ms,
 ): SessionRefreshPlan {
 	const expiresInMs = settings.sessionExpiry * 1000;
 	const updateAgeMs = sessionUpdateAge(settings) * 1000;
@@ -84,7 +86,7 @@ export function planSessionRefresh(
 	const extendable = updateAgeMs > 0 && session.expiresAt < limit;
 	const refreshAt = session.expiresAt - expiresInMs + updateAgeMs;
 	if (extendable && refreshAt <= now) {
-		const expiresAt = Math.min(now + expiresInMs, limit);
+		const expiresAt = Math.min(endOf(now + expiresInMs), limit);
 		if (expiresAt > session.expiresAt) {
 			return {
 				expiresAt,
@@ -105,7 +107,7 @@ export function planSessionRefresh(
 	};
 }
 
-function secondsUntil(at: number, now: number): number {
+export function secondsUntil(at: number, now: number): number {
 	return Math.max(1, Math.ceil((at - now) / 1000));
 }
 
@@ -186,16 +188,20 @@ export async function refreshSession(
 	const plan = planSessionRefresh(
 		rt.settings,
 		{
-			expiresAt: Date.parse(session.expires_at),
-			createdAt: Date.parse(session.created_at),
+			expiresAt: Math.min(Date.parse(session.expires_at), payload.exp * 1000),
+			// The token was signed at sign-in.
+			createdAt: isCutTime(session.created_at)
+				? payload.iat * 1000
+				: Date.parse(session.created_at),
 			tokenExpiresAt: payload.exp * 1000,
 		},
 		now,
+		(ms) => storedEnd(rt, ms),
 	);
 	if (plan.refreshed) {
 		await rt.store.execute(
 			`UPDATE ${rt.tables.sessions} SET expires_at = ? WHERE id = ? AND revoked = 0`,
-			[new Date(plan.expiresAt).toISOString(), session.id],
+			[new Date(storedEnd(rt, plan.expiresAt)).toISOString(), session.id],
 		);
 	}
 	if (!fromCookie(c, rt, token)) {

@@ -165,6 +165,21 @@ export interface RateLimiter {
 /**
  * Everything the auth routes need to serve one request for one project.
  */
+/**
+ * What has to be known for a short time only and is not written to the
+ * project's database. A mark goes away by itself after `seconds`.
+ */
+export interface AuthMarks {
+	set: (key: string, value: string, seconds: number) => Promise<void>;
+	/** Changes a mark that is still there, without keeping it any longer. */
+	replace: (key: string, value: string) => Promise<void>;
+	/** Sets a mark that is not there yet; false if it is. */
+	claim: (key: string, value: string, seconds: number) => Promise<boolean>;
+	get: (key: string) => Promise<string | null>;
+	/** Removes a mark that still has this value. */
+	release: (key: string, value: string) => Promise<void>;
+}
+
 export interface AuthRuntime {
 	/** Namespace for rate-limit keys, e.g. the project id. */
 	scope: string;
@@ -202,6 +217,8 @@ export interface AuthRuntime {
 	 * the random id of the code and nobody, and end with the code.
 	 */
 	codeRateLimiter?: RateLimiter;
+	/** Exact times of a moment, for projects with request logs off. */
+	marks?: AuthMarks;
 	/** Displayed on hosted pages, in passkey prompts and in auth emails. */
 	rpName: string;
 	/** Sends auth emails. Null or missing when email is not configured. */

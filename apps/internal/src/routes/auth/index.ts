@@ -13,6 +13,7 @@ import {
 	deploymentAuthHookCall,
 	authRateLimiter,
 	projectCookieDomainError,
+	redisAuthMarks,
 	redisAuthRateLimiter,
 	recordAuthHookFailure,
 	sendAuthAfterHook,
@@ -257,6 +258,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			: process.env.NODE_ENV === "production",
 		rateLimiter: authRateLimiter(anonymous),
 		codeRateLimiter: redisAuthRateLimiter,
+		marks: redisAuthMarks,
 		rpName: authAppName(binding.displayName, deployment.project.name),
 		email: authEmailSender({
 			organizationId: deployment.project.organizationId,

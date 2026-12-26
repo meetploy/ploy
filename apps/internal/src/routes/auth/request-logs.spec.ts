@@ -217,7 +217,10 @@ async function auth(
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
-				Origin: "https://app.example.com",
+				// A native app has none.
+				...(path === "token" || "transport" in body
+					? {}
+					: { Origin: "https://app.example.com" }),
 				"X-Ploy-Public-Origin": "https://app.example.com",
 				"X-Ploy-Client-Ip": ip,
 				...(saysOff ? { [REQUEST_LOGS_HEADER]: "off" } : {}),
@@ -294,6 +297,59 @@ test("the address of a caller is neither stored nor sent with request logs off",
 	expect(Math.abs(end - Math.round(end / 3_600_000) * 3_600_000)).toBeLessThan(
 		1500,
 	);
+});
+
+/** The project's own tables of Ploy Auth. */
+async function authTables(projectId: string): Promise<unknown[]> {
+	const tables = [
+		"users",
+		"sessions",
+		"identities",
+		"passkeys",
+		"tokens",
+		"refresh_tokens",
+	];
+	return await Promise.all(
+		tables.map((table) =>
+			dbService.query(`${projectId}-db`, `SELECT * FROM ploy_${table}`),
+		),
+	);
+}
+
+test("the tables of a project hold no exact time with request logs off", async () => {
+	for (const projectId of [OFF, FULL]) {
+		const email = await signUp(projectId);
+		const signin = await auth(projectId, "signin", {
+			email,
+			password: "password123",
+			transport: "token",
+		});
+		expect(signin.status).toBe(200);
+		const { session } = (await signin.json()) as {
+			session: { refreshToken: string };
+		};
+		const refresh = async () => {
+			const response = await auth(projectId, "token", {
+				grant_type: "refresh_token",
+				refresh_token: session.refreshToken,
+			});
+			expect(response.status).toBe(200);
+			return await response.json();
+		};
+		expect(await refresh()).toEqual(await refresh());
+
+		const marks = (await redisKeys()).filter(
+			(key) => key.includes(projectId) && key.includes(":mark:refresh:"),
+		);
+		if (projectId === OFF) {
+			expect(exactTimes(await authTables(projectId))).toEqual([]);
+			expect(marks).toHaveLength(1);
+			expect(await redisClient.pttl(marks[0])).toBeLessThanOrEqual(10_000);
+		} else {
+			expect(exactTimes(await authTables(projectId))).not.toEqual([]);
+			expect(marks).toEqual([]);
+		}
+	}
 });
 
 test("both stay as they were for another project", async () => {
