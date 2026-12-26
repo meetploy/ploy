@@ -369,6 +369,7 @@ local function server_now()
   local t = redis.call('TIME')
   return tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 end
+local function full_hour(ms) return ms - ms % 3600000 end
 -- jemalloc size class of an n-byte allocation (4 classes per doubling).
 local function alloc(n)
   if n <= 8 then return 8 end
@@ -647,7 +648,8 @@ end
  * KEYS: global, projects, entry
  * ARGV: projectId, deploymentId, member, value, ttlMs, maxEntryBytes, quota,
  *       ceiling, overhead, deploymentOverhead, purgeLimit, evictLimit,
- *       trimLimit, pendingTtlMs, maxPendingProjects
+ *       trimLimit, pendingTtlMs, maxPendingProjects, 'exact' or 'hour' for
+ *       how the time of the deployment's last write is kept
  * Returns {outcome, reason, chargedBytes, evicted, projectBytes}.
  */
 export const SET_ENTRY_SCRIPT = `${LUA_HELPERS}
@@ -694,7 +696,7 @@ end
 redis.call('SET', KEYS[3], value, 'PX', ttl)
 redis.call('HSET', p.sizes, member, size)
 redis.call('ZADD', dep_index(p, dep), now + ttl, member)
-redis.call('ZADD', p.deps, now, dep)
+redis.call('ZADD', p.deps, ARGV[16] == 'hour' and full_hour(now) or now, dep)
 if dep_cost > 0 then
   redis.call('HSET', p.sizes, 'd:' .. dep, dep_cost)
 end

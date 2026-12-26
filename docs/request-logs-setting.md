@@ -205,7 +205,7 @@ A call still writes one usage row with its price, so bills do not change. The ro
 | `query_insights_aggregate` | id, and `created_at`, which is the time of the first call of an hour. The rest is added up per hour as before |
 | `query_plan_sample`        | id and full hour. At most 5 plans per query and round of the job are kept, instead of per minute              |
 
-There are no usage tables for state, cache and file storage.
+There are no usage tables for state, cache and file storage. What they keep is described under [Cache and state](#cache-and-state).
 
 - **A database that several projects use counts as off if one of them is off.** The worker finds that out through `project_database_binding` when it stores the usage. Until then, usually about a second, the call of a project with `full` waits in Redis with its exact time.
 - The database service queues the calls of projects that are off in a stream of its own, `db_usage_log_anonymous_stream`, whose ids are numbers instead of times. An entry that is given up after many attempts goes to `db_usage_log_anonymous_dead_letter`, without an exact time.
@@ -213,6 +213,24 @@ There are no usage tables for state, cache and file storage.
 - SQL comments are removed from the statements of query insights, because libraries put routes and trace ids there. Values were replaced with `?` already, now also numbers like `0x1F` and `1e5`. A project with `full` sends its statements with their comments: if its database counts as off, statements that contain one do not appear in query insights.
 - Billing takes the credits without a log line and without touching `updated_at` of the organization.
 - A database provider outside Ploy (Turso) knows the exact time of a statement.
+
+### Cache and state
+
+The value an app stores is its own. What Ploy adds is an expiry and, for the caches in Redis, when an entry was written, to find the oldest one when space runs out.
+
+| Where                                     | With request logs off                                                                                                                                       |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cache, time of the write                  | full hour                                                                                                                                                   |
+| Cache, expiry                             | exact until then. Redis removes the entry, and the sweep removes its accounting within 10 minutes                                                           |
+| State, expiry                             | exact until then. The sweep of the broker deletes the entry within an hour (`clearExpiredStateEntries()`)                                                   |
+| Next.js, last write of a deployment       | full hour                                                                                                                                                   |
+| Next.js, a page or a fetch that is cached | exact while it is cached, at most 7 days (`NEXTJS_CACHE_MAX_ENTRY_TTL_MS`). Next.js needs the time it was made to tell whether it is stale                  |
+| Next.js, a tag that was revalidated       | exact for 30 days (`NEXTJS_CACHE_TAG_TTL_MS`), to tell which pages are older. Without space for another tag, the same goes for one mark for a whole project |
+
+- **State** keeps an expired entry of a project with `full` for good: no app can read it, but it stays in the database with its exact end. `state.clear_expired` is set before the first entry of a project that is off gets an expiry, so a broker that stops in between leaves none behind. From then on the sweep deletes the expired entries of that state, also those of other projects that use it, and also after the project was deleted or changed back. Nobody pays for it.
+- A state that cannot be reached is tried again with the next sweep.
+- **What it costs:** if an organization reaches its cache limit, entries of the same hour are not removed in the order they were written.
+- What was written before the setting was turned off keeps the exact time of its write until the entry is written again, removed, or the stored data is deleted.
 
 ### AI
 

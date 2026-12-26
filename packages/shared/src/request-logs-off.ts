@@ -29,7 +29,15 @@ export const REQUEST_LOGS_OFF_SECTIONS: readonly RequestLogsOffSection[] = [
 		items: [
 			{
 				label: "Waiting work",
-				text: "Delayed queue messages, timers, sleeping workflows, runs in progress and expiring cache entries keep their exact time while they need it. Then only the full hour is left.",
+				text: "Delayed queue messages, timers, sleeping workflows and runs in progress keep their exact time while they need it. Then only the full hour is left.",
+			},
+			{
+				label: "Cache and state entries that expire",
+				text: "They keep the exact time at which they expire, and are deleted within an hour after it.",
+			},
+			{
+				label: "Cached pages of Next.js",
+				text: "They keep the exact time at which they were made while they are cached, at most seven days. When a tag was revalidated is kept for 30 days.",
 			},
 			{
 				label: "Sign-in codes, links and replaced tokens",

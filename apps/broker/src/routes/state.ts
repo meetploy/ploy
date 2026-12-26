@@ -1,5 +1,7 @@
+import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
+import { db, tables } from "@meetploy/db";
 import { logger, requestLogMode } from "@meetploy/logger";
 import {
 	DB_BUDGETS_MS,
@@ -318,9 +320,10 @@ async function ensureKVTable(stateId: string): Promise<void> {
 	}
 }
 
+/** Billed to the organization, if one is given. */
 async function dbQuery(
 	stateId: string,
-	organizationId: string,
+	organizationId: string | undefined,
 	query: string,
 	params: unknown[],
 ): Promise<{
@@ -375,6 +378,51 @@ async function queryKV(
 		}
 		await ensureKVTable(stateId);
 		return await dbQuery(stateId, organizationId, query, params);
+	}
+}
+
+/** Expired entries that one statement deletes. */
+const CLEAR_BATCH = 1000;
+
+/**
+ * Has the expired entries of a state deleted from now on. Without that they
+ * stay, unreadable, and keep the exact time at which they ended.
+ */
+async function clearExpiredFromNowOn(stateId: string): Promise<void> {
+	await db
+		.update(tables.state)
+		.set({
+			clearExpired: true,
+			// Would be the time of the request.
+			updatedAt: sql`${tables.state.updatedAt}`,
+		})
+		.where(
+			and(eq(tables.state.id, stateId), eq(tables.state.clearExpired, false)),
+		);
+}
+
+/** Deletes the entries of a state that no app can read anymore. */
+export async function deleteExpiredEntries(stateId: string): Promise<void> {
+	const now = getNowInSeconds();
+	for (;;) {
+		try {
+			const { meta } = await dbQuery(
+				stateId,
+				undefined,
+				`DELETE FROM kv WHERE key IN (
+					SELECT key FROM kv WHERE expiration <= ? LIMIT ${CLEAR_BATCH}
+				)`,
+				[now],
+			);
+			if (!meta.rows_written) {
+				return;
+			}
+		} catch (error) {
+			if (isSchemaError(error)) {
+				return;
+			}
+			throw error;
+		}
 	}
 }
 
@@ -453,6 +501,10 @@ stateRoutes.post("/set", async (c) => {
 		const parsedReq = await c.req.json();
 		req = parsedReq;
 
+		if (parsedReq.expiration && requestLogMode() !== "full") {
+			// Before the entry exists, so that a stop in between leaves none behind.
+			await clearExpiredFromNowOn(parsedReq.stateId);
+		}
 		await queryKV(
 			parsedReq.stateId,
 			parsedReq.organizationId,

@@ -2413,6 +2413,9 @@ export const state = snakeCase.table(
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
+		// Set with the first entry that a project with request logs off lets
+		// expire: such entries are deleted, as their end tells when they were set.
+		clearExpired: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("state_organization_id_idx").on(table.organizationId),

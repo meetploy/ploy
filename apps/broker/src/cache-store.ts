@@ -1,4 +1,4 @@
-import { logger } from "@meetploy/logger";
+import { logger, requestLogMode } from "@meetploy/logger";
 import { CACHE_USAGE_LUA, REMOVE_CACHE_ENTRIES_SCRIPT } from "@meetploy/shared";
 
 import {
@@ -36,11 +36,12 @@ local function cost_of(value_len, entry, ttl, overhead)
   local cost = charge(value_len, #entry, #entry, overhead)
   return ttl and cost + sds(#entry) + ${EXPIRY_OVERHEAD_BYTES} or cost
 end
--- \`ttl\` in milliseconds, or nil for an entry without expiry.
-local function track(a, entry, cost, now, ttl)
+-- \`ttl\` in milliseconds, or nil for an entry without expiry. \`written\` is
+-- when it was written, as exactly as it may be kept.
+local function track(a, entry, cost, now, ttl, written)
   add(a, cost - size_of(a, entry))
   redis.call('HSET', a.sizes, entry, int(cost))
-  redis.call('ZADD', a.written, int(now), entry)
+  redis.call('ZADD', a.written, int(written), entry)
   if ttl then
     redis.call('ZADD', a.expiry, int(now + ttl), entry)
   else
@@ -101,8 +102,9 @@ end
 // Returns `large` (nothing changed), `more` (still no room, run again), `fits`
 // (there is room, but no value was given) or `stored`, and how many entries
 // were removed before their expiry.
+// With request logs off, the time of the write is kept as its full hour.
 const SET_SCRIPT = `${LUA_ACCOUNT}
-local entry, a, ttl, value = KEYS[1], account(ARGV[1]), tonumber(ARGV[2]), ARGV[8]
+local entry, a, ttl, value = KEYS[1], account(ARGV[1]), tonumber(ARGV[2]), ARGV[9]
 local limit, total_limit = tonumber(ARGV[3]), tonumber(ARGV[4])
 local cost = cost_of(tonumber(ARGV[7]), entry, ttl, tonumber(ARGV[5]))
 if cost > limit then return {'large', 0} end
@@ -111,12 +113,13 @@ if not make_room(a, entry, cost, limit, total_limit, tonumber(ARGV[6]), now) the
   return {'more', early}
 end
 if not value then return {'fits', early} end
+local written = ARGV[8] == 'hour' and full_hour(now) or now
 if ttl then
   redis.call('SET', entry, value, 'EX', ARGV[2])
-  track(a, entry, cost, now, ttl * 1000)
+  track(a, entry, cost, now, ttl * 1000, written)
 else
   redis.call('SET', entry, value)
-  track(a, entry, cost, now)
+  track(a, entry, cost, now, nil, written)
 end
 return {'stored', early}
 `;
@@ -135,7 +138,7 @@ for i = 2, #ARGV, 2 do
   local ttl = redis.call('PTTL', entry)
   if ttl ~= -2 and redis.call('HEXISTS', a.sizes, entry) == 0 then
     if ttl == -1 then ttl = nil end
-    track(a, entry, cost_of(redis.call('STRLEN', entry), entry, ttl, tonumber(ARGV[1])), now, ttl)
+    track(a, entry, cost_of(redis.call('STRLEN', entry), entry, ttl, tonumber(ARGV[1])), now, ttl, now)
   end
 end
 `;
@@ -379,6 +382,7 @@ export function createCacheStore(
 					ENTRY_OVERHEAD_BYTES,
 					REMOVE_LIMIT,
 					Buffer.byteLength(value),
+					requestLogMode() === "full" ? "exact" : "hour",
 					...parts,
 				)) as [string, number];
 				removedEntries += removed;
