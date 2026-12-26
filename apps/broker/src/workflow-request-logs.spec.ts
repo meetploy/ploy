@@ -286,15 +286,21 @@ describe("a workflow run of a project with request logs off", () => {
 		expect(packed).toBe(1);
 	});
 
-	test("forgets when a sleep ended before the next one", async () => {
+	test("forgets when a sleep ended as soon as it goes on", async () => {
+		let running: Execution | undefined;
 		run = async ({ step }) => {
 			await step.sleep(5 * MINUTE);
+			await step.run("pack", async () => {
+				running = await execution(id);
+			});
 			await step.sleep(300 * MINUTE);
 		};
 		const id = await trigger(off);
 		await poll(id);
 		await pass(id, 6 * MINUTE);
-		expect(exact(await poll(id)).steps).toEqual([[], ["resumeAt"]]);
+		const asleep = await poll(id);
+		expect(running && exact(running).steps).toEqual([[], ["createdAt"]]);
+		expect(exact(asleep).steps).toEqual([[], [], ["resumeAt"]]);
 	});
 
 	describe("has no exact time left", () => {
@@ -494,12 +500,23 @@ describe("a workflow run of a project with request logs off", () => {
 		expect(new Set(modes)).toEqual(new Set(["off"]));
 
 		const ids = [done];
-		const failing = async (prepare: () => unknown, ms = 0) => {
+		const failing = async (
+			prepare: () => unknown,
+			ms = 0,
+			stepName?: string,
+		) => {
 			prepare();
 			const id = await trigger(off);
 			ids.push(id);
 			if (ms > 0) {
 				await leaveRunning(id);
+				if (stepName) {
+					await callAs(app, off, "/workflow/step/start", {
+						executionId: id,
+						stepName,
+						stepIndex: 0,
+					});
+				}
 				await pass(id, ms);
 			}
 			await poll(id);
@@ -516,10 +533,11 @@ describe("a workflow run of a project with request logs off", () => {
 		);
 		await failing(() => undefined, 6 * MINUTE);
 		await failing(() => undefined, 11 * MINUTE);
+		await failing(() => undefined, 3 * MINUTE, "pack");
 
 		expect(lines.length).toBeGreaterThan(0);
 		for (const line of lines) {
-			for (const secret of [...ids, "jobs-", "no stock", "fulfil"]) {
+			for (const secret of [...ids, "jobs-", "no stock", "fulfil", "pack"]) {
 				expect(line).not.toContain(secret);
 			}
 		}
