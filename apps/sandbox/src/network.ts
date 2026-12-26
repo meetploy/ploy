@@ -68,22 +68,23 @@ function networkName(scope: SandboxScope): string {
  */
 export async function ensureEgressProxy(build = false): Promise<void> {
 	const proxyName = build ? `${PROXY_NAME}-build` : PROXY_NAME;
-	const state = await containerState(proxyName);
-	if (state === "missing") {
-		ensureProxyScript();
-		await runEgressProxy({
-			name: proxyName,
-			image: PROXY_IMAGE,
-			network: "bridge",
-			scriptHostPath: PROXY_SCRIPT_PATH,
-			port: PROXY_PORT,
-			allow: build ? "" : process.env.SANDBOX_EGRESS_ALLOW,
-			aiUrl: build ? "" : process.env.SANDBOX_AI_URL,
-		});
-		logger.info("Started sandbox egress proxy");
-	} else {
-		await resumeEgressProxy({ name: proxyName, port: PROXY_PORT });
+	if (
+		(await containerState(proxyName)) !== "missing" &&
+		(await resumeEgressProxy({ name: proxyName, port: PROXY_PORT }))
+	) {
+		return;
 	}
+	ensureProxyScript();
+	await runEgressProxy({
+		name: proxyName,
+		image: PROXY_IMAGE,
+		network: "bridge",
+		scriptHostPath: PROXY_SCRIPT_PATH,
+		port: PROXY_PORT,
+		allow: build ? "" : process.env.SANDBOX_EGRESS_ALLOW,
+		aiUrl: build ? "" : process.env.SANDBOX_AI_URL,
+	});
+	logger.info("Started sandbox egress proxy");
 }
 
 export interface SandboxNetwork {
