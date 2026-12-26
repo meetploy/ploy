@@ -32,7 +32,10 @@ From the signal on, every answer carries `Connection: close`, so callers with a 
 With `BROKER_DRAIN_SECONDS` set, **a workflow step that still runs when the wait ends is never started a second time.** The broker leaves its execution as it is, and the recovery is slower in return:
 
 - If the step finishes after all, the next broker takes its result. The execution goes on with its next step once the recovery finds it: at least 5 minutes after it was dispatched, and at least 5 minutes after the next broker started. The workflow's own time limit (10 minutes by default) keeps running meanwhile, and a workflow whose limit ends first fails.
-- If the step is cut off, it fails at its time limit (2 minutes by default), and the workflow with it.
+- If the step is cut off, it fails at its time limit (2 minutes by default), and the workflow with it. The limit covers all attempts of the step together.
+- A result that arrives after that is ignored: a failed step stays failed, and a workflow that has ended stays as it is.
+
+Without `BROKER_DRAIN_SECONDS` this does not hold. A step that runs longer than 30 seconds after the broker was told to stop is started a second time by the next broker.
 
 | Work                                   | What happens to it                                                                                                                                     |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -51,7 +54,7 @@ Claims are made in Postgres, so a tick, a message and a workflow dispatch are ta
 
 This does not hold for a dispatch of its own that it knows to have ended. It recovers such an execution 5 minutes after the dispatch, as it does without the setting, unless a step is still active. There are two cases:
 
-- **The call was cut off**, for example because the handler was stopped or crashed. The next dispatch goes on with the completed steps. If the earlier handler still runs after all, it is refused at its next step, see below.
+- **The call was cut off**, for example because the handler was stopped or crashed. The next dispatch goes on with the completed steps. If the earlier handler still runs after all, it is refused at its next step, see below. A step that was running when the call was cut off is not started again. Its `error_message` says that it was cut off, and so do the errors of the step and the workflow when one reaches its limit. A broker that leaves a running step behind when it stops notes that Ploy was restarted, as it will not see whether the call is cut off later. If a note cannot be saved, the errors say only that the limit was exceeded.
 - **The broker could not save the end**, for example while the database was unavailable. It knows the end when the handler has answered every call of the dispatch, or when it had sent none. After a gateway error a step may still run, so the execution waits for the full time. Its own time limit ends before that, so it then fails.
 
 Only the broker that made the call knows this. If it stops first, the next one recovers the execution 5 minutes after its own start. In every case the workflow's own time limit keeps running.
