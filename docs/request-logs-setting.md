@@ -179,6 +179,7 @@ What stays as it is:
 
 - **Sender, recipient and subject**, which are the email log of the project. Rows of sent email are never deleted; those of received email after 30 days.
 - **`message_id` of a received email**, which its sender chose and a reply has to quote, and the ids in `email_reply_relay` for the replies of a conversation. Such an id can contain the time.
+- **The reason of a bounce or refusal**, in the words of the recipient's server or the provider. Some servers put a time or an id of theirs into it.
 - **The provider, the recipient's server and the stored original** of a received email (14 days in the file storage) are outside Ploy and know the exact time.
 - Sending limits are counted in Redis for an hour per recipient (hashed) and for a day per project. Until then, the expiry of a counter tells when it was started.
 
