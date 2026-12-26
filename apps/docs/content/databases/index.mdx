@@ -371,7 +371,8 @@ With `DB_STORAGE_MODE=turso-cloud`, `DB_MAX_UNANSWERED_STATEMENTS` controls when
 A database call from your worker is answered within 10 seconds. If the database does not respond in that time, the call throws an error with `status` `503`; left uncaught, your worker answers with `503`.
 
 - **Reads** (a single `SELECT`) that get no response are sent a second time within those 10 seconds, so a short stall usually shows up only as a slower query. If the database answers nothing at all, the second attempt may have to wait for its next answer, and is left out when none comes in time.
-- **Everything else** counts as a write and is sent once. If a write times out, treat it as possibly applied unless the error has `notSent` set to `true`. Ploy never repeats it for you, because that could apply it twice.
+- **Everything else** counts as a write and is sent once. If a write times out, treat it as possibly applied unless the error has `notSent` set to `true`. Ploy never repeats a write that was sent, because that could apply it twice.
+- **No connection to the database** within about 3 seconds means that nothing was sent yet, so Ploy tries once more, for reads and writes. If the second connection hangs too, the call throws with `status` `503` and `notSent` `true`.
 
 When many statements in a row get no answer at all, Ploy holds further ones back and sends only one from time to time until the database answers again. A statement whose 10 seconds end before it was sent fails with `status` `503` and `notSent` `true`, and nothing was applied.
 
