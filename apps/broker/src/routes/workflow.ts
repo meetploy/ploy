@@ -8,7 +8,6 @@ import { recordWorkflowOutcome } from "@/operation-outcomes.js";
 import {
 	endedStepCreatedAt,
 	executionUpdatedAt,
-	isSleepStep,
 	roundEndedSleeps,
 	settleExecutions,
 	unfinishedStep,
@@ -20,6 +19,7 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
+import { isSleepStep } from "@meetploy/db/anonymous-rows";
 import { logger, requestLogMode } from "@meetploy/logger";
 import {
 	extractTraceId,

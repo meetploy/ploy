@@ -116,7 +116,7 @@ The update that ends a message (delivered, or given up) rounds them in the same 
 
 - A message whose project was deleted is given up when it is due, and one whose queue is gone right away. Both are rounded.
 - Work of an organization that has reached its usage limit waits, and keeps its due time as long.
-- The setting is read when a message ends, so messages sent before it was turned off are rounded too. Only their id still contains the time; it is replaced when the stored data is deleted.
+- The setting is read when a message ends, so messages sent before it was turned off are rounded too. Only their id still contains the time; it is replaced [when the stored data is deleted](#queue-messages-runs-timers-and-email).
 - **What it costs:** `timestamp` of a message that an app receives is the full hour. In lists, messages of the same hour have no order.
 - The broker logs no line and no span for a delivery that worked. A line about a failure names neither the message, the queue nor the error.
 
@@ -138,7 +138,7 @@ The statement that ends a run (`settleExecutions()`) rounds all of it, in its st
 | Completion could not be confirmed, so the run is held | after 100 minutes (`WORKFLOW_STALL_TIMEOUT_S`), although the run stays held      |
 
 - Work of an organization that has reached its usage limit waits, and a run that has not started keeps its `created_at` as long.
-- Runs triggered before the setting was turned off are rounded when they end. Their id still contains the time until the stored data is deleted.
+- Runs triggered before the setting was turned off are rounded when they end. Their id still contains the time until it is [replaced](#queue-messages-runs-timers-and-email), two to four hours later.
 - **What it costs:** the start and end of a run are full hours, so the API answers `null` for its duration; steps keep theirs. In lists, runs of the same hour have no order. A cancelled run starts no further step, while with `full` it goes on in the background.
 - What the broker logs follows the rules for queue messages.
 
@@ -160,7 +160,7 @@ A waiting row in `timer_entry` keeps only its due time (`scheduled_time`). While
 
 - `project_cron_binding.last_triggered_tick` keeps the exact second of the last scheduled run, so that none runs twice. It follows from the schedule of the cron and says nothing about a caller. Runs started by hand do not change it.
 - The id of a timer is chosen by the app and stays as it is.
-- Runs and timers from before the setting was turned off are rounded when they end. The id of such a cron run still contains the time until the stored data is deleted.
+- Runs and timers from before the setting was turned off are rounded when they end. The id of such a cron run still contains the time until it is [replaced](#queue-messages-runs-timers-and-email), at most an hour later.
 - **What it costs:** the times of a run in the dashboard and the API are full hours, and runs of the same hour have no order. The duration stays exact.
 - What the broker logs follows the rules for queue messages.
 
@@ -328,31 +328,55 @@ The other pages carry a note with what is missing there (`request-logs-off-notes
 
 Turning request logs off writes a row to `project_request_logs_cleanup` in the same transaction. The worker job `request-logs-cleanup` (`apps/worker/src/request-logs-cleanup/steps.ts`) works it off. It starts two minutes after the change (`REQUEST_LOGS_SETTLE_SECONDS`), when every service follows the new setting.
 
-| Step              | What it does                                                                                                                                                                  |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `billing`         | Waits until everything from before the change is stored, billed and added to the charts. It looks again every minute                                                          |
-| `dead-letters`    | Deletes requests and console lines of the project that could not be stored. They were never billed                                                                            |
-| `request-logs`    | Deletes `request_log` and `request_log_correlation`                                                                                                                           |
-| `called-projects` | Requests the project sent to others through a service binding: removes the caller, address, browser, origin, trace and visitor hash, as for a call after the change           |
-| `diagnostics`     | Deletes `request_diagnostic` and `request_diagnostic_event`                                                                                                                   |
-| `console-lines`   | `live_log` stays, with a random id, the full hour, and without URL, trace, browser, run and request ids                                                                       |
-| `hourly-sums`     | `project_analytics_hourly` stays, with a random id and the full hour as its times                                                                                             |
-| `visitors`        | Deletes `analytics_visitor`                                                                                                                                                   |
-| `paths`           | Deletes `analytics_breakdown`                                                                                                                                                 |
-| `analytics`       | Deletes the visits, events, people, aliases and links of web and product analytics. Their settings, the monthly number of events and the record of deletions by a member stay |
-| `issues`          | `project_error_issue` stays, with a random id, the full hour, and without path and trace                                                                                      |
-| `alerts`          | The times of `project_error_alert` and its channels become the full hour. Waits for an email that is being sent                                                               |
+| Step                                                                                     | What it does                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `billing`                                                                                | Waits until everything from before the change is stored, billed and added to the charts. It looks again every minute                                                          |
+| `dead-letters`                                                                           | Deletes requests and console lines of the project that could not be stored. They were never billed                                                                            |
+| `request-logs`                                                                           | Deletes `request_log` and `request_log_correlation`                                                                                                                           |
+| `called-projects`                                                                        | Requests the project sent to others through a service binding: removes the caller, address, browser, origin, trace and visitor hash, as for a call after the change           |
+| `diagnostics`                                                                            | Deletes `request_diagnostic` and `request_diagnostic_event`                                                                                                                   |
+| `console-lines`                                                                          | `live_log` stays, with a random id, the full hour, and without URL, trace, browser, run and request ids                                                                       |
+| `hourly-sums`                                                                            | `project_analytics_hourly` stays, with a random id and the full hour as its times                                                                                             |
+| `visitors`                                                                               | Deletes `analytics_visitor`                                                                                                                                                   |
+| `paths`                                                                                  | Deletes `analytics_breakdown`                                                                                                                                                 |
+| `analytics`                                                                              | Deletes the visits, events, people, aliases and links of web and product analytics. Their settings, the monthly number of events and the record of deletions by a member stay |
+| `issues`                                                                                 | `project_error_issue` stays, with a random id, the full hour, and without path and trace                                                                                      |
+| `alerts`                                                                                 | The times of `project_error_alert` and its channels become the full hour. Waits for an email that is being sent                                                               |
+| `waiting-messages`, `ended-messages`, `runs`, `email`                                    | Write down the ids of the queue messages, workflow and cron runs, timers and emails from before the change, in `project_request_logs_cleanup_row`                             |
+| `reply-addresses`                                                                        | `email_reply_relay` stays, with a random id and the full hour                                                                                                                 |
+| `queue-messages`, `workflow-runs`, `cron-runs`, `timers`, `received-email`, `sent-email` | Clean the rows that were written down, see [below](#queue-messages-runs-timers-and-email)                                                                                     |
 
 - It works in batches of 2,000 rows, each its own transaction, with a pause in between and a new project every five seconds. The step is saved after each batch. Every step can be repeated, so it does not matter where a worker stops.
 - **Old console lines get negative numbers** in `live_log.sequence`, from the newest to the oldest (`live_log_sequence.first`). So they keep their order, stand before those that came after the change, and no error alert is sent for them again.
 - If request logs are turned on again before it is finished, it goes on, but leaves everything that came later (`before`). Web and product analytics can only be turned on once it is finished.
 - `cleanup` in the answer of the setting says how far it is. The dashboard and the CLI show it. Owners and admins can start it over while request logs are off, with `POST /projects/{id}/request-log-setting/restart-cleanup`, `ploy api project request-logs restart-cleanup` or **Delete again**. That is needed after a backup was restored.
 
+### Queue messages, runs, timers and email
+
+These rows stay. They get a random id, also where another row names them, the full hour in every column, and lose their trace. An id is what the services and the app know a row by, so it is replaced only when nobody needs it any more:
+
+| Row                                         | When it is cleaned                                                                                                                                                                                                                                    |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Queue message with its deliveries           | when it was delivered or given up                                                                                                                                                                                                                     |
+| Workflow run with its steps                 | about three hours after it ended (its end may be stored as the full hour), because the app may ask for the result, and a cancelled run may go on in the background. A run that is held until somebody cancels it: three hours after its last dispatch |
+| Cron run                                    | when it ended                                                                                                                                                                                                                                         |
+| Timer                                       | at once. Its id is chosen by the app and stays, and the broker rounds the due time when it fires                                                                                                                                                      |
+| Received email with its notices and answers | about two hours after it was delivered or given up, because the app may still answer it, and when no notice about it waits                                                                                                                            |
+| Sent email                                  | an hour after it was sent, because of the first events of the provider. A block that a bounce or complaint about it caused gets the full hour as well                                                                                                 |
+
+- **Work that is still going on does not hold up the deletion.** The rows stay in `project_request_logs_cleanup_row`, `waiting_work` is set, and the job looks again every hour until none is left. So an id is replaced at most about an hour after the time in the table, also when a worker stops in between: the row is removed there only in the transaction that cleans it.
+- This goes on if request logs are turned on again, but only for the rows that were written down.
+- What waiting work does not need is removed right away: the trace of a run, and `created_at` of a message, a timer and a run that has started.
+- A row is looked at once more when it is locked, so an email that a member tries again at that moment is left alone.
+- **What it costs:** links to such a message, run or email stop working, and an app cannot look up a run from before the change by its id once it was replaced.
+
 It cannot delete:
 
 - **Calls to a public address of another project.** Nothing in the row says who called. They go when the retention of that project ends.
 - **Origins in the charts of a called project whose request logs are gone already.** They go with the retention of that project's charts.
 - **Diagnostics that no project could be found for.** They are deleted after 24 hours.
+- **Queue messages, workflow runs and timers of a time when Ploy did not store the project.** Their `source_project_id` is empty.
+- **Runs of a deleted cron from a time when the project had another address.** Only the address in the run tells whose it was.
 - **The output of our own services and database backups.** They run out by themselves.
 
 To see what is open:
@@ -360,6 +384,10 @@ To see what is open:
 ```sql
 select project_id, step, rows, run_after, last_error from project_request_logs_cleanup
 where completed_at is null order by started_at;
+
+-- Work from before the change that is still going on.
+select project_id, kind, count(*) from project_request_logs_cleanup_row
+group by project_id, kind order by project_id, kind;
 ```
 
 ## The search test
@@ -375,5 +403,5 @@ Run it with `E2E_TEST=true WORKERD_BIN=<path> pnpm vitest run -c vitest/vitest.e
 
 ## Not covered yet
 
-- What was stored before the change about [queue messages, workflow and cron runs, timers and email](#queue-messages), about [usage](#usage-of-databases-queues-and-workflows) and [AI](#ai), in [caches and state](#cache-and-state) and by [Ploy Auth](#ploy-auth) keeps its exact times and ids. `NOT_CLEANED` in the search test lists the tables.
+- What was stored before the change about [usage](#usage-of-databases-queues-and-workflows) and [AI](#ai), in [caches and state](#cache-and-state) and by [Ploy Auth](#ploy-auth) keeps its exact times and ids. `NOT_CLEANED` in the search test lists the tables.
 - Database backups keep deleted data for as long as the backups are kept.

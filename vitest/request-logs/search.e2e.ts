@@ -459,11 +459,6 @@ const NOT_CLEANED: { place: RegExp; text?: RegExp; why: string }[] = [
 	// Not cleaned yet, see docs/request-logs-setting.md.
 	{
 		place:
-			/^public\.(cron_execution|queue_message|timer_entry|workflow_execution|workflow_step_execution)$/,
-		why: "waiting work",
-	},
-	{
-		place:
 			/^public\.(db_usage_log|internal_usage_log|query_insights_aggregate|query_plan_sample|queue_usage_log|workflow_usage_log)$/,
 		why: "usage",
 	},
@@ -640,6 +635,28 @@ describe("the same traffic with full request logs", () => {
 					});
 				},
 				{ timeout: 150_000, interval: 1000 },
+			);
+			// The runs keep their ids for a while after they ended. As if that and
+			// the hour until the next look had passed.
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					completedAt: sql`${tables.workflowExecution.completedAt} - interval '4 hours'`,
+				})
+				.where(eq(tables.workflowExecution.sourceProjectId, projectId));
+			await db
+				.update(tables.projectRequestLogsCleanup)
+				.set({ runAfter: startedAt })
+				.where(eq(tables.projectRequestLogsCleanup.projectId, projectId));
+			await vi.waitFor(
+				async () => {
+					expect(
+						await db.query.projectRequestLogsCleanupRow.findMany({
+							where: { projectId: { eq: projectId } },
+						}),
+					).toEqual([]);
+				},
+				{ timeout: 30_000, interval: 1000 },
 			);
 			findings = (
 				await search.find([...Object.values(caller), "secret-", ...ids])

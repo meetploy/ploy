@@ -8,7 +8,9 @@ import {
 } from "@meetploy/db";
 import {
 	fullHourIfSql,
+	isSleepStepSql,
 	requestLogsOffSql,
+	roundedStepOutputSql,
 	storedTimeSql,
 	timeSql,
 } from "@meetploy/db/anonymous-rows";
@@ -51,26 +53,6 @@ export function workflowFailureColumns() {
 		sourceProjectId: workflowExecution.sourceProjectId,
 		traceId: workflowExecution.traceId,
 	};
-}
-
-const SLEEP_STEP = /^__sleep_\d+$/;
-
-export function isSleepStep(stepName: string): boolean {
-	return SLEEP_STEP.test(stepName);
-}
-
-/**
- * The output of a step. A sleep has recorded there when it ends, which is
- * rounded down, so that it stays over.
- */
-function roundedStepOutput(): SQL {
-	const { output, stepName } = tables.workflowStepExecution;
-	const resumeAt = sql`${output} #> '{output,resumeAt}'`;
-	return sql`case
-		when ${stepName} ~ ${SLEEP_STEP.source} and jsonb_typeof(${resumeAt}) = 'number'
-		then jsonb_set(${output}, '{output,resumeAt}',
-			to_jsonb(floor((${resumeAt})::numeric / 3600000) * 3600000))
-		else ${output} end`;
 }
 
 /**
@@ -117,7 +99,7 @@ export async function settleExecutions(
 			.update(step)
 			.set({
 				createdAt: sql`date_trunc('hour', ${step.createdAt})`,
-				output: roundedStepOutput(),
+				output: roundedStepOutputSql(step),
 			})
 			.from(settled)
 			.where(
@@ -168,11 +150,11 @@ export async function roundEndedSleeps(
 	const step = tables.workflowStepExecution;
 	await database
 		.update(step)
-		.set({ output: roundedStepOutput() })
+		.set({ output: roundedStepOutputSql(step) })
 		.where(
 			and(
 				eq(step.workflowExecutionId, executionId),
-				sql`${step.stepName} ~ ${SLEEP_STEP.source}`,
+				isSleepStepSql(step.stepName),
 				sql`exists (
 					select 1 from workflow_execution execution
 					where execution.id = ${step.workflowExecutionId}

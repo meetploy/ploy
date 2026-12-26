@@ -1107,8 +1107,9 @@ export const projectRequestLogsChange = snakeCase.table(
 
 /** Where the deletion goes on in a step that takes several runs. */
 export interface RequestLogsCleanupPosition {
-	deploymentId: string;
-	/** Rows of this deployment up to here are left, newest first. */
+	/** What the step goes on with, such as a deployment. */
+	id: string;
+	/** Rows of it up to here are left, newest first. */
 	until: string | null;
 }
 
@@ -1139,12 +1140,30 @@ export const projectRequestLogsCleanup = snakeCase.table(
 		// Null while it works.
 		lastError: text(),
 		completedAt: timestamp(),
+		// Work from before the change goes on. Its rows are cleaned when it ends.
+		waitingWork: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("project_request_logs_cleanup_open_idx")
 			.on(table.runAfter)
 			.where(sql`${table.completedAt} is null`),
 	],
+);
+
+/**
+ * Rows of queues, workflows, crons, timers and email that the cleanup has to
+ * change. Each is deleted here together with the change of the row itself.
+ */
+export const projectRequestLogsCleanupRow = snakeCase.table(
+	"project_request_logs_cleanup_row",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		kind: text().notNull(),
+		id: cText().notNull(),
+	},
+	(table) => [primaryKey({ columns: [table.projectId, table.kind, table.id] })],
 );
 
 export const passkey = snakeCase.table(

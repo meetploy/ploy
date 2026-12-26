@@ -1,12 +1,11 @@
-import {
-	CLEANUP_STEPS,
-	type CleanupScope,
-} from "@/request-logs-cleanup/steps.js";
+import { CLEANUP_STEPS } from "@/request-logs-cleanup/steps.js";
+import { CLEAN_WORK_STEPS } from "@/request-logs-cleanup/work.js";
 
 import { db, sql, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { REQUEST_LOGS_SETTLE_SECONDS } from "@meetploy/shared";
 
+import type { CleanupScope } from "@/request-logs-cleanup/batch.js";
 import type { RequestLogsCleanupPosition } from "@meetploy/db";
 
 /** How long one project is worked on before the next one has its turn. */
@@ -14,6 +13,8 @@ const TURN_MS = 5000;
 /** Leaves room for other queries. */
 const BATCH_PAUSE_MS = 100;
 const RETRY_MS = 60_000;
+/** How often it looks for work that has ended since. */
+const WAITING_WORK_MS = 3_600_000;
 /** Projects in one run of the job; the next run goes on with the rest. */
 const PROJECTS_PER_RUN = 10;
 
@@ -31,7 +32,10 @@ async function pause(): Promise<void> {
  */
 export async function processRequestLogsCleanupJob(): Promise<void> {
 	const due = await db.query.projectRequestLogsCleanup.findMany({
-		where: { completedAt: { isNull: true }, runAfter: { lte: new Date() } },
+		where: {
+			OR: [{ completedAt: { isNull: true } }, { waitingWork: true }],
+			runAfter: { lte: new Date() },
+		},
 		orderBy: { runAfter: "asc" },
 		limit: PROJECTS_PER_RUN,
 	});
@@ -99,19 +103,20 @@ async function cleanProject(cleanup: Cleanup): Promise<void> {
 		if (result.state === "done") {
 			index++;
 		}
-		position = result.position ?? null;
+		position = result.state === "done" ? null : (result.position ?? null);
 		const completed = index === CLEANUP_STEPS.length;
 		const saved = await save(
 			cleanup,
-			{
-				step: completed ? null : CLEANUP_STEPS[index].name,
-				position,
-				lastError: null,
-				runAfter: new Date(
-					result.state === "waiting" ? Date.now() + RETRY_MS : Date.now(),
-				),
-				...(completed ? { completedAt: new Date() } : {}),
-			},
+			completed
+				? await completedState(cleanup)
+				: {
+						step: CLEANUP_STEPS[index].name,
+						position,
+						lastError: null,
+						runAfter: new Date(
+							result.state === "waiting" ? Date.now() + RETRY_MS : Date.now(),
+						),
+					},
 			result.rows,
 		);
 		if (!saved || result.state === "waiting" || Date.now() > end) {
@@ -121,4 +126,23 @@ async function cleanProject(cleanup: Cleanup): Promise<void> {
 			await pause();
 		}
 	}
+}
+
+/** Work that still goes on does not hold it up: it is cleaned when it ends. */
+async function completedState({
+	projectId,
+	completedAt,
+}: Cleanup): Promise<Partial<Cleanup>> {
+	const waiting = await db.query.projectRequestLogsCleanupRow.findFirst({
+		where: { projectId: { eq: projectId } },
+		columns: { id: true },
+	});
+	return {
+		step: waiting ? CLEAN_WORK_STEPS[0].name : null,
+		position: null,
+		lastError: null,
+		waitingWork: waiting !== undefined,
+		runAfter: new Date(Date.now() + WAITING_WORK_MS),
+		completedAt: completedAt ?? new Date(),
+	};
 }

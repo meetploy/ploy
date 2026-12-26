@@ -5,6 +5,20 @@ import { deleteDeadLetterLogs, oldestWaitingLogTime } from "@meetploy/cache";
 import { db, sql, tables, withStatementTimeout } from "@meetploy/db";
 import { isFullHourSql } from "@meetploy/db/anonymous-rows";
 
+import {
+	batch,
+	CLEANUP_BATCH_SIZE,
+	type CleanupScope,
+	type CleanupStep,
+	hour,
+	isOld,
+	randomId,
+	STATEMENT_TIMEOUT_MS,
+	type StepResult,
+	type Tx,
+} from "./batch.js";
+import { CLEAN_WORK_STEPS, WORK_STEPS } from "./work.js";
+
 import type {
 	Column,
 	RequestLogsCleanupPosition,
@@ -12,58 +26,12 @@ import type {
 	Table,
 } from "@meetploy/db";
 
-/** Rows per statement. */
-export const CLEANUP_BATCH_SIZE = 2000;
 /** Request log rows of another project that one statement looks at. */
 const READ_BATCH_SIZE = 5000;
 /** Each deleted person makes the database look for its aliases and links. */
 const PERSON_BATCH_SIZE = 200;
-const STATEMENT_TIMEOUT_MS = 30_000;
 /** A send that took longer was interrupted. */
 const SEND_MS = 3_600_000;
-
-export interface CleanupScope {
-	projectId: string;
-	organizationId: string;
-	/** From when on every request followed the setting. */
-	settledAt: Date;
-	/** Set if request logs are on again: later rows stay. */
-	before: Date | null;
-}
-
-export interface StepResult {
-	/** Rows deleted or cleaned. */
-	rows: number;
-	/** `waiting` is tried again in a minute, `more` right away. */
-	state: "done" | "more" | "waiting";
-	/** Where `more` goes on, for a step that needs it. */
-	position?: RequestLogsCleanupPosition | null;
-}
-
-export interface CleanupStep {
-	name: string;
-	run: (
-		scope: CleanupScope,
-		position: RequestLogsCleanupPosition | null,
-	) => Promise<StepResult>;
-}
-
-type Tx = Parameters<Parameters<typeof withStatementTimeout>[1]>[0];
-
-async function batch(
-	run: (tx: Tx) => Promise<number>,
-	size = CLEANUP_BATCH_SIZE,
-): Promise<StepResult> {
-	const rows = await withStatementTimeout(STATEMENT_TIMEOUT_MS, run);
-	return { rows, state: rows < size ? "done" : "more" };
-}
-
-/** Whether a row is from before request logs were turned on again. */
-function isOld(scope: CleanupScope, column: Column): SQL {
-	return scope.before
-		? sql`${column} < ${sql.param(scope.before, column)}::timestamp`
-		: sql`true`;
-}
 
 const ofProject = (scope: CleanupScope, deploymentId: Column) =>
 	sql`exists (
@@ -71,9 +39,6 @@ const ofProject = (scope: CleanupScope, deploymentId: Column) =>
 		where ${tables.deployment.id} = ${deploymentId}
 			and ${tables.deployment.projectId} = ${scope.projectId}
 	)`;
-
-const hour = (column: Column) => sql`date_trunc('hour', ${column})`;
-const randomId = sql`gen_random_uuid()::text`;
 
 /** Deletes a batch of the rows of each deployment, by its index. */
 async function deleteOfDeployments(
@@ -216,15 +181,14 @@ async function walk(
 			inner join ${tables.project}
 				on ${tables.project.id} = ${tables.deployment.projectId}
 			where ${options.deployments}
-				and ${tables.deployment.id} >= ${position?.deploymentId ?? ""}
+				and ${tables.deployment.id} >= ${position?.id ?? ""}
 			order by ${tables.deployment.id}
 			limit 2`);
 		if (next.rows.length === 0) {
 			return { rows: 0, state: "done" };
 		}
 		const deploymentId = next.rows[0].id;
-		const until =
-			position?.deploymentId === deploymentId ? position.until : null;
+		const until = position?.id === deploymentId ? position.until : null;
 		const older = sql`${table.deploymentId} = ${deploymentId}
 			and ${isOld(scope, table.timestamp)}
 			and ${until === null ? sql`true` : sql`${table.timestamp} < ${until}::timestamp`}`;
@@ -242,13 +206,17 @@ async function walk(
 			deploymentId,
 		);
 		if (since !== null) {
-			return { rows, state: "more", position: { deploymentId, until: since } };
+			return {
+				rows,
+				state: "more",
+				position: { id: deploymentId, until: since },
+			};
 		}
 		return next.rows.length > 1
 			? {
 					rows,
 					state: "more",
-					position: { deploymentId: next.rows[1].id, until: null },
+					position: { id: next.rows[1].id, until: null },
 				}
 			: { rows, state: "done" };
 	});
@@ -349,6 +317,7 @@ const REQUEST_METADATA = [
 	"workflowExecutionId",
 	"queueMessageId",
 	"cronExecutionId",
+	"inboundId",
 ];
 /** In a line of the handler, as it stands in the text of the JSON. */
 const REQUEST_ID_TEXT = String.raw`\\"request_id\\":\\"[^"\\]*\\",?`;
@@ -604,4 +573,6 @@ export const CLEANUP_STEPS: CleanupStep[] = [
 	},
 	{ name: "issues", run: cleanIssues },
 	{ name: "alerts", run: cleanAlerts },
+	...WORK_STEPS,
+	...CLEAN_WORK_STEPS,
 ];

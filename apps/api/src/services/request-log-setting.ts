@@ -58,6 +58,7 @@ async function startCleanup(
 		rows: 0,
 		lastError: null,
 		completedAt: null,
+		waitingWork: false,
 	};
 	await tx
 		.insert(tables.projectRequestLogsCleanup)

@@ -99,3 +99,33 @@ export function latestTimeSql(time: SQL | AnyPgColumn): SQL<Date> {
 export function timeSql(time: Date, column: AnyPgColumn): SQL {
 	return sql`${sql.param(time, column)}::timestamp`;
 }
+
+const SLEEP_STEP = /^__sleep_\d+$/;
+
+/** Whether a step of a workflow is a `step.sleep()`. */
+export function isSleepStep(stepName: string): boolean {
+	return SLEEP_STEP.test(stepName);
+}
+
+export function isSleepStepSql(stepName: AnyPgColumn): SQL<boolean> {
+	return sql<boolean>`${stepName} ~ ${SLEEP_STEP.source}`;
+}
+
+/**
+ * The output of a step. A sleep has recorded there when it ends, which is
+ * rounded down, so that it stays over.
+ */
+export function roundedStepOutputSql({
+	output,
+	stepName,
+}: {
+	output: AnyPgColumn;
+	stepName: AnyPgColumn;
+}): SQL {
+	const resumeAt = sql`${output} #> '{output,resumeAt}'`;
+	return sql`case
+		when ${isSleepStepSql(stepName)} and jsonb_typeof(${resumeAt}) = 'number'
+		then jsonb_set(${output}, '{output,resumeAt}',
+			to_jsonb(floor((${resumeAt})::numeric / 3600000) * 3600000))
+		else ${output} end`;
+}

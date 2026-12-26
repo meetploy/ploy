@@ -27,6 +27,10 @@ export const REQUEST_LOGS_OFF_SECTIONS: readonly RequestLogsOffSection[] = [
 				text: "They stay, with the full hour and without the URL and IDs of their requests.",
 			},
 			{
+				label: "Queue messages, runs and emails",
+				text: "They stay, with the full hour and a new ID. Links to them stop working, and your app cannot look up a workflow run from before by its ID any more.",
+			},
+			{
 				label: "Projects that yours has called",
 				text: "Calls through a service binding stay in their logs without your project's name. Calls over a public address are deleted there when they are too old to be kept.",
 			},
@@ -41,7 +45,7 @@ export const REQUEST_LOGS_OFF_SECTIONS: readonly RequestLogsOffSection[] = [
 		items: [
 			{
 				label: "Waiting work",
-				text: "Delayed queue messages, timers, sleeping workflows and runs in progress keep their exact time while they need it. Then only the full hour is left.",
+				text: "Delayed queue messages, timers, sleeping workflows and runs in progress keep their exact time while they need it. Then only the full hour is left. What was started before the change gets its new ID up to four hours after it ends.",
 			},
 			{
 				label: "Cache and state entries that expire",
