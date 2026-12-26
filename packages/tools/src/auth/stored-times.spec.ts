@@ -622,6 +622,25 @@ describe("sessions", () => {
 		expect((await env.me(value)).status).toBe(401);
 	});
 
+	test("no session is stored for longer than its longest lifetime", async () => {
+		const env = setup({
+			sessionExpiry: 9000,
+			sessionUpdateAge: 60,
+			sessionMaxLifetime: 18_000,
+		});
+		const { value } = cookie(await signUp(env));
+		const ends = [];
+		for (const time of ["11:40", "14:50"]) {
+			vi.setSystemTime(Date.parse(`2026-01-01T${time}:00Z`));
+			expect((await env.me(value)).status).toBe(200);
+			ends.push(env.db.prepare("SELECT expires_at FROM ploy_sessions").get());
+		}
+		expect(ends).toEqual([
+			{ expires_at: "2026-01-01T15:00:00.000Z" },
+			{ expires_at: "2026-01-01T16:00:00.000Z" },
+		]);
+	});
+
 	test("the longest lifetime counts from the exact sign-in", async () => {
 		const env = setup({
 			sessionExpiry: 3600,
@@ -634,9 +653,6 @@ describe("sessions", () => {
 			passTime(7 * MINUTE);
 		}
 		expect(exactTimes(env)).toEqual([]);
-		expect(
-			env.db.prepare("SELECT expires_at FROM ploy_sessions").get(),
-		).toEqual({ expires_at: "2026-01-01T13:00:00.000Z" });
 		vi.setSystemTime(START + 7198_000);
 		expect((await env.me(value)).status).toBe(200);
 		vi.setSystemTime(START + 7200_000);
