@@ -1596,6 +1596,32 @@ export interface StreamDbUsageLogEntry extends QueuedDbUsageLogEntry {
 	deliveryCount?: number;
 }
 
+/**
+ * An entry that was queued with its exact time, but must not tell it. Its
+ * statement was queued as the app sent it: a comment may name a route or a
+ * trace, so such a statement is left out of query insights.
+ */
+export function anonymousDbUsageLogEntry<T extends QueuedDbUsageLogEntry>(
+	entry: T,
+): T {
+	const { metadata } = entry;
+	const withoutStatement = {
+		...metadata,
+		queryText: undefined,
+		queryHash: undefined,
+		queryPlan: undefined,
+		durationMs: undefined,
+	};
+	return {
+		...entry,
+		anonymous: true,
+		createdAt: fullHour(new Date(entry.createdAt || Date.now())).toISOString(),
+		metadata: /--|\/\*/.test(String(metadata?.queryText))
+			? withoutStatement
+			: metadata,
+	};
+}
+
 export async function initDbUsageLogStreamConsumerGroup(): Promise<void> {
 	for (const stream of DB_USAGE_LOG_STREAMS) {
 		await createDbUsageLogConsumerGroup(stream);
@@ -1838,10 +1864,10 @@ async function claimPendingDbUsageOfStream(
 							const data = JSON.parse(
 								fields[dataIndex + 1],
 							) as QueuedDbUsageLogEntry;
+							const anonymous = data.anonymous ?? (await isAnonymous?.(data));
 							await moveDbUsageLogToDeadLetterQueue(
 								{
-									...data,
-									anonymous: data.anonymous ?? (await isAnonymous?.(data)),
+									...(anonymous ? anonymousDbUsageLogEntry(data) : data),
 									stream,
 									streamId: messageId,
 									deliveryCount: msgInfo.deliveryCount,
@@ -1964,15 +1990,7 @@ export async function moveDbUsageLogToDeadLetterQueue(
 				: DB_USAGE_LOG_DEAD_LETTER_STREAM,
 			anonymous ? NUMBERED : "*",
 			"data",
-			JSON.stringify(
-				anonymous
-					? {
-							...entry,
-							streamId: undefined,
-							createdAt: fullHour(new Date(entry.createdAt)).toISOString(),
-						}
-					: entry,
-			),
+			JSON.stringify(anonymous ? { ...entry, streamId: undefined } : entry),
 			"reason",
 			reason,
 			...(anonymous

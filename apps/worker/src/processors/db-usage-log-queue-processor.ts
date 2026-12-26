@@ -1,5 +1,6 @@
 import {
 	acknowledgeDbUsageLogEntries,
+	anonymousDbUsageLogEntry,
 	claimPendingDbUsageLogEntries,
 	consumeDbUsageLogEntries,
 	getPendingDbUsageLogCount,
@@ -87,7 +88,7 @@ async function markSharedDatabases(
 	});
 	const shared = new Set(bindings.map((binding) => binding.databaseId));
 	return entries.map((entry) =>
-		shared.has(entry.databaseId) ? { ...entry, anonymous: true } : entry,
+		shared.has(entry.databaseId) ? anonymousDbUsageLogEntry(entry) : entry,
 	);
 }
 

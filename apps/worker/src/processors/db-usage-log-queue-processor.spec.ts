@@ -110,7 +110,10 @@ async function seed(name: string, logs: RequestLogs[]): Promise<Target> {
 }
 
 /** What the database service queues for a call. */
-async function call(target: Target, { id = randomUUID() } = {}) {
+async function call(
+	target: Target,
+	{ id = randomUUID(), queryText = "SELECT * FROM users" } = {},
+) {
 	const now = new Date();
 	await publishDbUsageLogEntry({
 		id,
@@ -124,7 +127,7 @@ async function call(target: Target, { id = randomUUID() } = {}) {
 			method: "prepare",
 			queryType: "SELECT",
 			queryHash: "hash",
-			queryText: "SELECT * FROM users",
+			queryText,
 			durationMs: 2,
 			queryPlan: "SCAN users",
 		},
@@ -232,6 +235,24 @@ describe("database usage with request logs off", () => {
 			expect([...rows, ...aggregates, ...plans].flatMap(exactColumns)).toEqual(
 				[],
 			);
+		},
+	);
+
+	test.each(["/* route: /orders */ SELECT ?", "SELECT ? -- route: /orders"])(
+		"has no comment of another project (%s)",
+		async (queryText) => {
+			await call(shared, { queryText });
+			await call(full, { queryText });
+			await processDbUsageLogQueue();
+			await processInsightsAggregationJob();
+			const [ofShared] = await usage(shared);
+			expect(ofShared.metadata).toEqual({
+				method: "prepare",
+				queryType: "SELECT",
+			});
+			expect(await insights(shared)).toEqual([]);
+			expect(await samples(shared)).toEqual([]);
+			expect(await insights(full)).toMatchObject([{ queryText }]);
 		},
 	);
 
@@ -369,7 +390,10 @@ describe("the queue of database usage", () => {
 			const stream = target.anonymous
 				? ANONYMOUS_DB_USAGE_LOG_STREAM
 				: DB_USAGE_LOG_STREAM;
-			await call(target);
+			await call(
+				target,
+				target.anonymous ? {} : { queryText: "/* /orders */ SELECT ?" },
+			);
 			await consumeDbUsageLogEntries();
 			await giveUp(stream);
 			const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
@@ -381,6 +405,7 @@ describe("the queue of database usage", () => {
 			await stopDbUsageLogQueueProcessor();
 			const dead = await known(ANONYMOUS_DB_USAGE_LOG_DEAD_LETTER_STREAM);
 			expect(dead).toContain(target.databaseId);
+			expect(dead).not.toContain("/orders");
 			expect(exactTimes(dead)).toEqual([]);
 			expect(await redisClient.xlen(DB_USAGE_LOG_DEAD_LETTER_STREAM)).toBe(0);
 			expect(await redisClient.xlen(stream)).toBe(0);

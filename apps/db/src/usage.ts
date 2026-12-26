@@ -12,6 +12,9 @@ const MAX_QUERY_TEXT_LENGTH = 2000;
 
 const LITERAL_OR_COMMENT = /'[^']*'|"[^"]*"|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
 
+// Also 0x1F and 1e5, which are kept in the statements of other projects.
+const NUMBER = /\b\d\w*(\.\w+)?\b/g;
+
 /**
  * Apps and their libraries put request data into comments, such as a route or
  * a trace id. A quote in one would also shift which text counts as a literal.
@@ -26,7 +29,7 @@ function normalizeQuery(query: string, anonymous: boolean): string {
 	let normalized = (anonymous ? withoutComments(query) : query)
 		.replace(/'[^']*'/g, "?")
 		.replace(/"[^"]*"/g, "?")
-		.replace(/\b\d+(\.\d+)?\b/g, "?")
+		.replace(anonymous ? NUMBER : /\b\d+(\.\d+)?\b/g, "?")
 		.replace(/\s+/g, " ")
 		.trim();
 

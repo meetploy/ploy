@@ -67,7 +67,8 @@ afterAll(async () => {
 
 const QUERY = `/* route: /orders/anna, trace=4bf92f3577b34da6 */ SELECT *
 	FROM users -- don't cache for 10.1.2.3
-	WHERE name = 'anna' AND note = '-- kept' AND id = 7 -- the end`;
+	WHERE name = 'anna' AND note = '-- kept' AND id = 7
+	AND flags = 0x1Fa AND rate = 2.5 -- the end`;
 
 describe("usage of a database", () => {
 	test("tells only the full hour with request logs off", async () => {
@@ -85,7 +86,7 @@ describe("usage of a database", () => {
 	test("has no comment of the app with request logs off", async () => {
 		const { anonymous } = await call("off", QUERY);
 		expect(textOf(anonymous[0])).toBe(
-			"SELECT * FROM users WHERE name = ? AND note = ? AND id = ?",
+			"SELECT * FROM users WHERE name = ? AND note = ? AND id = ? AND flags = ? AND rate = ?",
 		);
 		expect(JSON.stringify(anonymous)).not.toMatch(/anna|orders|10\.1|4bf9/);
 	});

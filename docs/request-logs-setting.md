@@ -206,7 +206,7 @@ There are no usage tables for state, cache and file storage.
 - **A database that several projects use counts as off if one of them is off.** The worker finds that out through `project_database_binding` when it stores the usage. Until then, usually about a second, the call of a project with `full` waits in Redis with its exact time.
 - The database service queues the calls of projects that are off in a stream of its own, `db_usage_log_anonymous_stream`, whose ids are numbers instead of times. An entry that is given up after many attempts goes to `db_usage_log_anonymous_dead_letter`, without an exact time.
 - With `full`, usage that waited for more than 5 minutes is dropped unbilled. The age of an entry that only has its full hour is not known, so it is always billed.
-- SQL comments are removed from the statements of query insights, because libraries put routes and trace ids there. Values were replaced with `?` already.
+- SQL comments are removed from the statements of query insights, because libraries put routes and trace ids there. Values were replaced with `?` already, now also numbers like `0x1F` and `1e5`. A project with `full` sends its statements with their comments: if its database counts as off, statements that contain one do not appear in query insights.
 - Billing takes the credits without a log line and without touching `updated_at` of the organization.
 - A database provider outside Ploy (Turso) knows the exact time of a statement.
 
