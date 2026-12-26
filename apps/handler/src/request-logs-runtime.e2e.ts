@@ -1,6 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import {
 	createServer,
 	request,
@@ -8,10 +6,7 @@ import {
 	type IncomingMessage,
 	type Server,
 } from "node:http";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 
-import { build } from "esbuild";
 import {
 	afterAll,
 	beforeAll,
@@ -23,6 +18,11 @@ import {
 } from "vitest";
 
 import { isRequestId, type RequestLogsSetting } from "@meetploy/shared";
+
+import {
+	startHandler,
+	type HandlerProcess,
+} from "./handler-process.test-helpers.js";
 
 import type { ResolvedDeployment } from "./api.js";
 
@@ -147,10 +147,7 @@ interface Received {
 	raw: string;
 }
 
-let directory: string;
-let runtime: ChildProcess;
-let output = "";
-let handlerPort: number;
+let runtime: HandlerProcess;
 const servers: Server[] = [];
 /** What the internal API was sent, except for lookups of a host. */
 let received: Received[] = [];
@@ -265,7 +262,7 @@ const edge = createServer((call, response) => {
 	const forwarded = request(
 		{
 			host: "127.0.0.1",
-			port: handlerPort,
+			port: runtime.port,
 			path: call.url,
 			method: call.method,
 			headers: { ...call.headers, "X-Ploy-Client-IP": HANDLER_IP },
@@ -289,7 +286,7 @@ async function visit(
 ): Promise<Answer> {
 	const call = request({
 		host: "127.0.0.1",
-		port: handlerPort,
+		port: runtime.port,
 		path,
 		headers: {
 			Host: `${project}.example.test`,
@@ -327,98 +324,26 @@ async function recorded(count: number): Promise<void> {
 const nextSetting = () => new Promise((done) => setTimeout(done, 1200));
 
 beforeAll(async () => {
-	directory = await mkdtemp(join(tmpdir(), "ploy-request-logs-runtime-"));
-	const internalPort = await listen(internalApi);
-	const storagePort = await listen(storage);
-	const edgePort = await listen(edge);
-	const brokerPort = await listen(broker);
-	const collectorPort = await listen(collector);
-	const probe = createServer();
-	handlerPort = await listen(probe);
-	await new Promise((done) => probe.close(done));
-
-	const app = resolve(import.meta.dirname, "..");
-	let config = await readFile(join(app, "workerd.capnp"), "utf8");
-	const modules = Array.from(
-		config.matchAll(/embed "dist\/([\w-]+)\.bundle\.js"/g),
-		([, name]) => name,
-	);
-	await build({
-		entryPoints: Object.fromEntries(
-			modules.map((name) => [name, join(import.meta.dirname, `${name}.ts`)]),
-		),
-		bundle: true,
-		format: "esm",
-		platform: "node",
-		external: ["node:*"],
-		outdir: directory,
-		tsconfig: join(app, "tsconfig.json"),
-	});
-	config = config.replaceAll(
-		/embed "dist\/([\w-]+)\.bundle\.js"/g,
-		'embed "$1.js"',
-	);
-	const internet = /network = \([^]*?tlsOptions = \([^)]*\)\s*\)/;
-	expect(config).toMatch(internet);
-	await writeFile(
-		join(directory, "workerd.capnp"),
-		config.replace(internet, "external = (http = ())"),
-	);
-
-	const unused = "127.0.0.1:1";
-	const addresses = {
-		internal: `127.0.0.1:${internalPort}`,
-		s3: `127.0.0.1:${storagePort}`,
-		internet: `127.0.0.1:${edgePort}`,
-		db: unused,
-		primary: unused,
-		broker: `127.0.0.1:${brokerPort}`,
-		sandbox: unused,
-		diagnostics: `127.0.0.1:${collectorPort}`,
-	};
-	runtime = spawn(
-		"sh",
-		[
-			// As in the handler's image.
-			resolve(app, "../../infra/handler-output.sh"),
-			// CI sets the build that the image ships.
-			process.env.WORKERD_BIN ?? join(app, "node_modules/.bin/workerd"),
-			"serve",
-			"--experimental",
-			"--socket-addr",
-			`http=127.0.0.1:${handlerPort}`,
-			"--socket-addr",
-			"internal=127.0.0.1:0",
-			"--socket-addr",
-			"preflight=127.0.0.1:0",
-			...Object.entries(addresses).flatMap(([name, address]) => [
-				"--external-addr",
-				`${name}=${address}`,
-			]),
-			"workerd.capnp",
-		],
-		{
-			cwd: directory,
-			detached: true,
-			stdio: ["ignore", "pipe", "pipe"],
-			env: {
-				PATH: process.env.PATH,
-				S3_BUCKET: "bucket",
-				S3_ENDPOINT: `http://127.0.0.1:${storagePort}`,
-				S3_ACCESS_KEY_ID: "fixture",
-				S3_SECRET_ACCESS_KEY: "fixture",
-				PLOY_CLIENT_IP_HEADER: "X-Ploy-Client-IP",
-				PLOY_DIAGNOSTICS_ENABLED: "true",
-				DEPLOYMENT_CACHE_TTL_MS: "1000",
-				DEPLOYMENT_CACHE_NEGATIVE_TTL_MS: "0",
-			},
+	const address = async (server: Server) => `127.0.0.1:${await listen(server)}`;
+	runtime = await startHandler({
+		addresses: {
+			internal: await address(internalApi),
+			s3: await address(storage),
+			internet: await address(edge),
+			broker: await address(broker),
+			diagnostics: await address(collector),
 		},
-	);
-	for (const stream of [runtime.stdout, runtime.stderr]) {
-		stream?.on("data", (chunk: Buffer) => {
-			output += chunk.toString();
-		});
-	}
+		env: {
+			S3_BUCKET: "bucket",
+			S3_ENDPOINT: `http://127.0.0.1:${(storage.address() as { port: number }).port}`,
+			S3_ACCESS_KEY_ID: "fixture",
+			S3_SECRET_ACCESS_KEY: "fixture",
+			PLOY_CLIENT_IP_HEADER: "X-Ploy-Client-IP",
+			PLOY_DIAGNOSTICS_ENABLED: "true",
+			DEPLOYMENT_CACHE_TTL_MS: "1000",
+			DEPLOYMENT_CACHE_NEGATIVE_TTL_MS: "0",
+		},
+	});
 	settings = {
 		off: { value: "off" },
 		full: { value: "full" },
@@ -426,8 +351,8 @@ beforeAll(async () => {
 	};
 	await vi.waitFor(
 		async () => {
-			if (runtime.exitCode !== null) {
-				throw new Error(`workerd exited: ${output}`);
+			if (runtime.exited()) {
+				throw new Error(`workerd exited: ${runtime.output()}`);
 			}
 			expect((await visit("nobody")).status).toBe(404);
 		},
@@ -436,16 +361,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	if (runtime.pid !== undefined && runtime.exitCode === null) {
-		const exited = once(runtime, "exit");
-		process.kill(-runtime.pid, "SIGTERM");
-		await exited;
-	}
+	await runtime.stop();
 	for (const server of servers.filter((entry) => entry.listening)) {
 		server.closeAllConnections();
 		await new Promise((done) => server.close(done));
 	}
-	await rm(directory, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
@@ -747,14 +667,14 @@ describe("the output of the container", () => {
 	/** What the runtime wrote since `start`, once it is quiet. */
 	const since = async (start: number) => {
 		await new Promise((done) => setTimeout(done, 700));
-		return output.slice(start);
+		return runtime.output().slice(start);
 	};
 	const paths = ["", "&log", "&throw", "&output", "&stream", "&cache"].map(
 		(path) => `${CALLER.path}?${CALLER.query}${path}`,
 	);
 
 	it("names no request, project or caller with off", async () => {
-		const start = output.length;
+		const start = runtime.output().length;
 		for (const path of paths) {
 			await visit("off", path).catch(() => undefined);
 		}
@@ -769,7 +689,7 @@ describe("the output of the container", () => {
 	it("names nobody either while the setting cannot be read", async () => {
 		resolverDown = true;
 		await nextSetting();
-		const start = output.length;
+		const start = runtime.output().length;
 		await visit("off");
 		const written = await since(start);
 		expect(written).toContain("Serving stale deployment fallback");
@@ -780,7 +700,7 @@ describe("the output of the container", () => {
 		await visit("caller", paths[1]);
 		resolverDown = true;
 		await nextSetting();
-		const start = output.length;
+		const start = runtime.output().length;
 		for (const path of paths) {
 			await visit("caller", path).catch(() => undefined);
 		}
@@ -813,7 +733,7 @@ describe("the output of the container", () => {
 	});
 
 	it("still has the lines of an app with full", async () => {
-		const start = output.length;
+		const start = runtime.output().length;
 		await visit("caller", paths[1]);
 		expect(await since(start)).toContain("a line of the app");
 	});

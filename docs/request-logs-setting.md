@@ -324,6 +324,16 @@ The dashboard says "Off for this project" wherever something is not known, and s
 
 The other pages carry a note with what is missing there (`request-logs-off-notes.tsx`): logs, deployments, queues, workflows, crons, email, Ploy Auth and error alerts. On a page of an organization, the note names the projects. Web and product analytics show only the note, and the switch for abusive IP addresses is off and cannot be used, while the stored choice stays for the day the logs are turned on again.
 
+## The search test
+
+`vitest/request-logs/search.e2e.ts` runs the real services, sends the same traffic to a project that is off and to one with `full`, and then searches every table, every Redis key and the output of every service. It takes the tables from the database, so a new one is included.
+
+- **If it fails with "leaves no exact time of it" or "leaves nothing about its caller"**, something new stores the time or the caller of a request. Store the full hour instead (`fullHour()`, `storedTimeSql()`) and a random id. Add the place to `EXACT_TIMES_ALLOWED` only if the work needs the exact time, and then name it in this document and in `REQUEST_LOGS_OFF_SECTIONS`.
+- **If it fails with "costs the same"**, a project that is off pays more or less than one with `full`.
+- It looks at the end, so it does not see what is stored for a moment only. Email, passkeys, sign-in with a provider, the cache of Next.js, sandboxes and vector databases are not part of its traffic.
+
+Run it with `E2E_TEST=true WORKERD_BIN=<path> pnpm vitest run -c vitest/vitest.e2e.config.mts vitest/request-logs/search.e2e.ts`. `infra/install-workerd.sh` installs the runtime; without `WORKERD_BIN`, the request over the CPU limit is left out.
+
 ## Not covered yet
 
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
