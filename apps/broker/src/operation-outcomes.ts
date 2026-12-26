@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import {
 	db,
@@ -9,18 +9,8 @@ import {
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { recordProjectFailure } from "@meetploy/tools";
 
-import { storedTimeSql } from "./anonymous-rows.js";
-
-/** The columns a failed execution is logged with. */
-export function workflowFailureColumns() {
-	return {
-		id: tables.workflowExecution.id,
-		workflowId: tables.workflowExecution.workflowId,
-		workflowName: tables.workflowExecution.workflowName,
-		sourceProjectId: tables.workflowExecution.sourceProjectId,
-		traceId: tables.workflowExecution.traceId,
-	};
-}
+import { storedTimeSql, timeSql } from "./anonymous-rows.js";
+import { settleExecutions } from "./workflow-rows.js";
 
 /**
  * Counts executions this caller moved to FAILED and logs each for its
@@ -62,26 +52,17 @@ export async function recordWorkflowOutcome(
 	outcome: "success" | "failure",
 	values: Partial<typeof tables.workflowExecution.$inferInsert>,
 ): Promise<void> {
-	const changed = await db
-		.update(tables.workflowExecution)
-		.set({
+	const changed = await settleExecutions(
+		{
 			...values,
 			status:
 				outcome === "success"
 					? WorkflowExecutionStatus.COMPLETED
 					: WorkflowExecutionStatus.FAILED,
 			completedAt: new Date(),
-		})
-		.where(
-			and(
-				eq(tables.workflowExecution.id, id),
-				inArray(tables.workflowExecution.status, [
-					WorkflowExecutionStatus.PENDING,
-					WorkflowExecutionStatus.RUNNING,
-				]),
-			),
-		)
-		.returning(workflowFailureColumns());
+		},
+		eq(tables.workflowExecution.id, id),
+	);
 	if (outcome === "failure") {
 		await recordWorkflowFailures(changed, values.errorMessage ?? "");
 		return;
@@ -110,9 +91,7 @@ function settledQueueTimes(
 	) =>
 		storedTimeSql(
 			queueMessage.sourceProjectId,
-			time
-				? sql`${sql.param(time, queueMessage[name])}::timestamp`
-				: queueMessage[name],
+			time ? timeSql(time, queueMessage[name]) : queueMessage[name],
 		);
 	return {
 		createdAt: stored("createdAt"),

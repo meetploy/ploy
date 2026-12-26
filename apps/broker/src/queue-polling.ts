@@ -4,7 +4,6 @@ import {
 	db,
 	isDatabaseUnavailableError,
 	MessageStatus,
-	RequestLogs,
 	tables,
 } from "@meetploy/db";
 import { runBackgroundTask, runProjectWork } from "@meetploy/instrumentation";
@@ -18,7 +17,11 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { jobConcurrencySql, usageHeldSql } from "./admission.js";
-import { requestLogsOffSql, storedTimeSql } from "./anonymous-rows.js";
+import {
+	requestLogsOff,
+	requestLogsOffSql,
+	storedTimeSql,
+} from "./anonymous-rows.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 import { InFlightWork, type StopPolling } from "./in-flight.js";
 import { recordQueueOutcome } from "./operation-outcomes.js";
@@ -478,10 +481,7 @@ export async function recoverAbandonedQueueMessages(
 	});
 
 	for (const message of abandoned) {
-		const requestLogsOff =
-			message.sourceProjectId !== null &&
-			message.sourceProject?.requestLogs !== RequestLogs.FULL;
-		await runProjectWork(requestLogsOff, async () => {
+		await runProjectWork(requestLogsOff(message), async () => {
 			logger.warn("Recovering abandoned queue message delivery", {
 				messageId: message.id,
 				attempt: message.attempt,

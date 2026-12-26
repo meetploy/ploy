@@ -41,6 +41,7 @@ vi.mock("@meetploy/db", async () => {
 				attempt: integer(),
 			}),
 		},
+		WorkflowExecutionStatus: { PENDING: "pending", RUNNING: "running" },
 		RequestLogs: { FULL: "full", OFF: "off" },
 		MessageStatus: {
 			PROCESSING: "processing",

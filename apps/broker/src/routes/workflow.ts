@@ -1,8 +1,18 @@
+import { randomUUID } from "node:crypto";
+
 import { Decimal } from "decimal.js";
-import { and, eq, ne, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 
 import { recordWorkflowOutcome } from "@/operation-outcomes.js";
+import {
+	endedStepCreatedAt,
+	executionUpdatedAt,
+	isSleepStep,
+	roundEndedSleeps,
+	settleExecutions,
+	unfinishedStep,
+} from "@/workflow-rows.js";
 
 import {
 	db,
@@ -10,8 +20,12 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
-import { logger } from "@meetploy/logger";
-import { extractTraceId, WORKFLOW_DISPATCH_HEADER } from "@meetploy/shared";
+import { logger, requestLogMode } from "@meetploy/logger";
+import {
+	extractTraceId,
+	fullHour,
+	WORKFLOW_DISPATCH_HEADER,
+} from "@meetploy/shared";
 
 // Workflow pricing constants
 const WORKFLOW_EXECUTION_RATE = new Decimal("0.00001"); // $10 / 1M executions
@@ -187,20 +201,6 @@ async function logWorkflowUsage(
 }
 
 /**
- * A completed step is final: an earlier invocation of the same execution that
- * is still running must neither undo it nor replace its output.
- */
-function unfinishedStep(idempotencyKey: string) {
-	return and(
-		eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
-		ne(
-			tables.workflowStepExecution.status,
-			WorkflowStepExecutionStatus.COMPLETED,
-		),
-	);
-}
-
-/**
  * Refuses the calls of an invocation that another dispatch has replaced, so that
  * it cannot change what the current one records. An invocation whose execution
  * waits for its next dispatch may still record an outcome, but starts no step.
@@ -243,14 +243,20 @@ workflowRoutes.use("/fail", refuseReplacedDispatch);
 workflowRoutes.post("/trigger", async (c) => {
 	try {
 		const req: TriggerWorkflowRequest = await c.req.json();
-		const traceId =
-			req.traceId ??
-			extractTraceId((name: string) => c.req.header(name) ?? null) ??
-			null;
+		const anonymous = requestLogMode() !== "full";
+		const traceId = anonymous
+			? null
+			: (req.traceId ??
+				extractTraceId((name: string) => c.req.header(name) ?? null) ??
+				null);
 
 		const [execution] = await db
 			.insert(tables.workflowExecution)
 			.values({
+				// The default id is made of the exact time.
+				...(anonymous
+					? { id: randomUUID(), updatedAt: fullHour(Date.now()) }
+					: {}),
 				workflowId: req.workflowId,
 				sourceProjectId: req.sourceProjectId,
 				sourceDeploymentId: req.sourceDeploymentId,
@@ -408,6 +414,7 @@ workflowRoutes.post("/step/start", async (c) => {
 			.set({
 				status: WorkflowExecutionStatus.RUNNING,
 				startedAt: new Date(),
+				updatedAt: executionUpdatedAt(),
 			})
 			.where(
 				and(
@@ -420,6 +427,7 @@ workflowRoutes.post("/step/start", async (c) => {
 		const [step] = await db
 			.insert(tables.workflowStepExecution)
 			.values({
+				...(requestLogMode() === "full" ? {} : { id: randomUUID() }),
 				workflowExecutionId: req.executionId,
 				stepName: req.stepName,
 				stepIndex: req.stepIndex,
@@ -517,21 +525,34 @@ workflowRoutes.post("/step/complete", async (c) => {
 			where: { idempotencyKey },
 		});
 
-		await db
-			.update(tables.workflowStepExecution)
-			.set({
-				status: WorkflowStepExecutionStatus.COMPLETED,
-				output: buildStoredStepIoPayload({
-					input: req.input ?? extractStepInput(existingStep?.output),
-					output: req.output,
-					retryAttempts: extractStepRetryAttempts(existingStep?.output),
-				}),
-				errorMessage: null,
-				durationMs: req.durationMs,
-				attempt: req.attempt,
-				maxRetries: req.maxRetries,
-			})
-			.where(unfinishedStep(idempotencyKey));
+		const complete = async (database: Pick<typeof db, "update">) =>
+			await database
+				.update(tables.workflowStepExecution)
+				.set({
+					status: WorkflowStepExecutionStatus.COMPLETED,
+					createdAt: endedStepCreatedAt(),
+					output: buildStoredStepIoPayload({
+						input: req.input ?? extractStepInput(existingStep?.output),
+						output: req.output,
+						retryAttempts: extractStepRetryAttempts(existingStep?.output),
+					}),
+					errorMessage: null,
+					durationMs: req.durationMs,
+					attempt: req.attempt,
+					maxRetries: req.maxRetries,
+				})
+				.where(unfinishedStep(idempotencyKey));
+
+		if (isSleepStep(req.stepName)) {
+			// The execution may have been cancelled since the sleep began, and then
+			// nothing looks at this step again.
+			await db.transaction(async (tx) => {
+				await complete(tx);
+				await roundEndedSleeps(req.executionId, tx);
+			});
+		} else {
+			await complete(db);
+		}
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -566,6 +587,7 @@ workflowRoutes.post("/step/fail", async (c) => {
 			.update(tables.workflowStepExecution)
 			.set({
 				status: WorkflowStepExecutionStatus.FAILED,
+				createdAt: endedStepCreatedAt(),
 				output: buildStoredStepIoPayload({
 					input: req.input ?? extractStepInput(existingStep?.output),
 					retryAttempts: extractStepRetryAttempts(existingStep?.output),
@@ -663,21 +685,10 @@ workflowRoutes.post("/cancel", async (c) => {
 			});
 		}
 
-		await db
-			.update(tables.workflowExecution)
-			.set({
-				status: WorkflowExecutionStatus.CANCELLED,
-				completedAt: new Date(),
-			})
-			.where(
-				and(
-					eq(tables.workflowExecution.id, req.executionId),
-					inArray(tables.workflowExecution.status, [
-						WorkflowExecutionStatus.PENDING,
-						WorkflowExecutionStatus.RUNNING,
-					]),
-				),
-			);
+		await settleExecutions(
+			{ status: WorkflowExecutionStatus.CANCELLED, completedAt: new Date() },
+			eq(tables.workflowExecution.id, req.executionId),
+		);
 
 		return c.json({ success: true });
 	} catch (error) {

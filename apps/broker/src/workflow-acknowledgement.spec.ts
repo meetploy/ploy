@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	returning: vi.fn(),
 }));
 vi.mock("@meetploy/db", () => ({
+	RequestLogs: { FULL: "full", OFF: "off" },
 	db: {
 		update: mocks.update,
 		query: { workflowStepExecution: { findMany: async () => [] } },
@@ -71,10 +72,12 @@ function registerAcknowledgementDispatchCases() {
 	test("holds uncertain completion without failing or redispatching a durable invocation", async () => {
 		await processWorkflowExecution(execution);
 		expect(mocks.fetch).toHaveBeenCalledTimes(1);
-		expect(mocks.set).toHaveBeenCalledWith({
-			errorMessage: WORKFLOW_ACKNOWLEDGEMENT_PENDING,
-			resumeAt: null,
-		});
+		expect(mocks.set).toHaveBeenCalledWith(
+			expect.objectContaining({
+				errorMessage: WORKFLOW_ACKNOWLEDGEMENT_PENDING,
+				resumeAt: null,
+			}),
+		);
 		expect(
 			mocks.set.mock.calls.some(([value]) => value.status === "failed"),
 		).toBe(false);

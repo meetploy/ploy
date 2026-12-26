@@ -22,11 +22,35 @@ export function requestLogsOffSql(projectId: SQL | AnyPgColumn): SQL<boolean> {
 	)`;
 }
 
-/** `time`, or its full hour in a row that must not tell the exact one. */
+/** The same for a row that was read with its project. */
+export function requestLogsOff(row: {
+	sourceProjectId: string | null;
+	sourceProject: { requestLogs: RequestLogs } | null;
+}): boolean {
+	return (
+		row.sourceProjectId !== null &&
+		row.sourceProject?.requestLogs !== RequestLogs.FULL
+	);
+}
+
+/** `time`, or its full hour if the row must not tell the exact one. */
+export function fullHourIfSql(
+	anonymous: SQL,
+	time: SQL | AnyPgColumn,
+): SQL<Date> {
+	return sql<Date>`case when ${anonymous}
+		then date_trunc('hour', ${time}) else ${time} end`;
+}
+
+/** `time`, or its full hour in a row of a project with request logs off. */
 export function storedTimeSql(
 	projectId: SQL | AnyPgColumn,
 	time: SQL | AnyPgColumn,
 ): SQL<Date> {
-	return sql<Date>`case when ${requestLogsOffSql(projectId)}
-		then date_trunc('hour', ${time}) else ${time} end`;
+	return fullHourIfSql(requestLogsOffSql(projectId), time);
+}
+
+/** A time as it would be written to the column. */
+export function timeSql(time: Date, column: AnyPgColumn): SQL {
+	return sql`${sql.param(time, column)}::timestamp`;
 }

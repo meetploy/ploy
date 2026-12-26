@@ -50,6 +50,11 @@ export async function seedProject(
 	};
 }
 
+export const callHeaders = ({ requestLogs }: SeededProject) => ({
+	"Content-Type": "application/json",
+	...(requestLogs === RequestLogs.FULL ? {} : { [REQUEST_LOGS_HEADER]: "off" }),
+});
+
 /** A call as the handler makes it for a request of the project. */
 export async function callAs<T>(
 	app: Hono,
@@ -59,12 +64,7 @@ export async function callAs<T>(
 ): Promise<T> {
 	const response = await app.request(path, {
 		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			...(project.requestLogs === RequestLogs.FULL
-				? {}
-				: { [REQUEST_LOGS_HEADER]: "off" }),
-		},
+		headers: callHeaders(project),
 		body: JSON.stringify({
 			organizationId: project.organizationId,
 			sourceProjectId: project.projectId,

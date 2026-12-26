@@ -41,6 +41,7 @@ vi.mock("@meetploy/logger", () => {
 		warn: vi.fn(),
 	};
 	return {
+		requestLogMode: () => "full",
 		createLogger: () => logger,
 		logger,
 	};

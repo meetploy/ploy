@@ -116,12 +116,34 @@ The update that ends a message (delivered, or given up) rounds them in the same 
 - **What it costs:** `timestamp` of a message that an app receives is the full hour. In lists, messages of the same hour have no order.
 - The broker logs no line and no span for a delivery that worked. A line about a failure names neither the message, the queue nor the error.
 
-`runProjectWork()` does the last point for work a background task finds, and `storedTimeSql()` the rounding.
+### Workflow runs
+
+`workflow_execution` and `workflow_step_execution` get random ids and no trace id. While a run is going on, its rows keep the exact times the work needs, and `updated_at` is always the full hour:
+
+- `created_at` of the run until its first dispatch, as its place in the line.
+- `started_at` and `dispatched_at` of the run and `created_at` of a running step, for the time limits and to notice a broker that stopped. `started_at` also stays while the run sleeps.
+- `resume_at`, and the same time in the output of the `step.sleep()`, while the run sleeps.
+
+The statement that ends a run (`settleExecutions()`) rounds all of it, in its steps as well, and removes `trace_id`, `resume_at` and `dispatched_at`. A step is rounded when it ends, and a sleep that is over with the next dispatch.
+
+| How a run ends                                        | Rounded at the latest                                                            |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Completed, failed or cancelled                        | at that moment                                                                   |
+| Broker or handler stopped                             | after the time limit of the step or the run, or when another broker continues it |
+| Project deleted, or its workflow gone                 | about a second later                                                             |
+| Completion could not be confirmed, so the run is held | after 100 minutes (`WORKFLOW_STALL_TIMEOUT_S`), although the run stays held      |
+
+- Work of an organization that has reached its usage limit waits, and a run that has not started keeps its `created_at` as long.
+- Runs triggered before the setting was turned off are rounded when they end. Their id still contains the time until the stored data is deleted.
+- **What it costs:** the start and end of a run are full hours, so the API answers `null` for its duration; steps keep theirs. In lists, runs of the same hour have no order. A cancelled run starts no further step, while with `full` it goes on in the background.
+- What the broker logs follows the rules for queue messages.
+
+`runProjectWork()` keeps the lines and spans of work that a background task finds quiet, and `storedTimeSql()` does the rounding.
 
 ## Not covered yet
 
 - Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
-- Workflow, cron and timer runs, and incoming email.
+- Cron and timer runs, and incoming email.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
 - Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
 - Database backups keep deleted data for as long as the backups are kept.

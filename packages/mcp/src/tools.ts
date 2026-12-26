@@ -1115,7 +1115,7 @@ export function createMcpTools(context: McpToolContext) {
 				startedAt: true,
 				completedAt: true,
 			},
-			orderBy: { createdAt: "desc" },
+			orderBy: { createdAt: "desc", id: "desc" },
 			limit: Math.min(input.limit ?? 10, 50),
 		});
 

@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { activatedAtForNewOrganization } from "@/lib/billing.js";
 import { lockOrganizations } from "@/lib/organization-owners.js";
+import { runDurationMs } from "@/lib/run-times.js";
 import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
@@ -2254,6 +2255,7 @@ organization.openapi(getOrganizationWorkflowExecutions, async (c) => {
 		offset,
 		orderBy: (workflowExecution, { desc }) => [
 			desc(workflowExecution.createdAt),
+			desc(workflowExecution.id),
 		],
 	});
 
@@ -2269,10 +2271,7 @@ organization.openapi(getOrganizationWorkflowExecutions, async (c) => {
 					(s) => s.status === WorkflowStepExecutionStatus.COMPLETED,
 				).length || 0;
 
-			let durationMs: number | null = null;
-			if (e.startedAt && e.completedAt) {
-				durationMs = e.completedAt.getTime() - e.startedAt.getTime();
-			}
+			const durationMs = runDurationMs(e.startedAt, e.completedAt);
 
 			return {
 				id: e.id,
