@@ -53,6 +53,8 @@ If the setting cannot be read, it counts as `off`. The handler then answers the 
 
 This also applies to projects with `full`: if the setting cannot be read for longer than 35 seconds, for example because Postgres is down, their requests are counted and billed but not logged until it can be read again.
 
+A request that reaches no deployment is treated the same for every project, because its host can belong to one that is off: a branch without a deployment, an expired pin, a deleted project. So is every file on the files origin.
+
 Every response of such a project carries `X-Ploy-Request-Logs: off`, so that a proxy in front of the handler can leave the request out of its own logs and metrics.
 
 ### Calls between projects
@@ -60,8 +62,33 @@ Every response of such a project carries `X-Ploy-Request-Logs: off`, so that a p
 - **Service bindings.** Each side follows its own setting. If the calling project is off, the row of the called one names neither the calling deployment nor anything that came with the call.
 - **Public address.** Requests a worker of such a project sends to the internet lose `x-ploy-*`, `x-request-id`, `x-trace-id`, `traceparent`, `tracestate` and `x-real-ip`, and `origin` and `referer` if they name a host of the project itself. An app that passes on its incoming headers would otherwise name its caller to another project. `X-Forwarded-For` is left alone; Ploy does not store it. The called project sees the address of the handler, which all projects share.
 
+### Our own services
+
+Every call the handler makes for such a request to the internal API, the broker, the DB service or the sandbox service carries `X-Ploy-Request-Logs: off`, and no request, trace or attempt id. A service that calls the DB service passes the header on. With it, and also while the setting cannot be read:
+
+- **Diagnostics.** Neither the handler nor a service sends an event.
+- **Traces.** No span is recorded for the request or anything it leads to. Lookups of the resolver are never traced, for any project, because a span starts before the project is known.
+- **Lines of a service** keep their message, the type and code of an error, and `method`, `route`, `status`, `durationMs` and `errorCode`. The text of an error is dropped, because it can quote a query or a host. Lines below `warn` are not written. Lines of a lookup wait until the project is known.
+
+A new service must use `createDiagnosticMiddleware` before anything that logs, `followRequestLogs` in `initializeInstrumentation`, and `logger` from `@meetploy/logger` instead of `console`. Never do this in a service that can be called from outside, such as the API: a caller could then hide from its logs and traces with the header.
+
+If the resolver itself fails, no diagnostic event is sent for the affected requests, whatever the setting of their project is. Its `Unhandled error` line and the platform metrics remain.
+
+### Output of the handler's container
+
+The runtime writes every console line to its output as well. `infra/handler-output.sh` starts it with `infra/handler-output.sed` behind it, for every project:
+
+- **The line per request is left out.** The handler writes it for its tail worker, which reads it from the trace. It names the request, the project and the deployment.
+- **Lines of the runtime itself are shortened** to the kind of the error and its place in the runtime. They can repeat the URL of a request and do not say which project it was. The stored logs still have the whole error.
+- **Lines about the memory of a worker stay whole**, such as "evicted dynamic Worker from loader cache". They name only a deployment, and log metrics read them.
+
+Lines of the handler that can name a host or a file consist of a fixed text and the type of the error unless the setting is `full` (`report.ts`). Console lines of the app stay as they are.
+
+The runtime replaces the shell, so it gets the signals itself. If the filter dies, it is started again. When the container stops, the last lines before the end can be missing. stderr is not filtered; the runtime writes there only when it cannot start or crashes.
+
+**A deployment that starts the runtime with a command of its own bypasses the filter.** The command must go through `/app/handler-output.sh`, which needs a writable `/tmp`.
+
 ## Not covered yet
 
-- Diagnostic events, lines the handler prints, and the request log and traces of the internal API.
 - Sign-in limits and addresses in Ploy Auth, and the path in error reports and alerts.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.

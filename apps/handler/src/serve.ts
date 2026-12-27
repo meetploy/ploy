@@ -6,7 +6,6 @@ import {
 	stripAccessIdentity,
 	type DeploymentAccessResult,
 } from "@/deployment-access.js";
-import { formatError } from "@/error.js";
 import {
 	fsRuntimePath,
 	handleAppSignedFileRequest,
@@ -105,10 +104,12 @@ import {
 import { CACHE_RUNTIME_CODE } from "./cache-runtime-code.js";
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import { decideReports, report, withReports } from "./report.js";
 import {
 	anonymousOutboundRequest,
 	rememberProjectHost,
 	resolvedRequestLogs,
+	serviceCallerHeaders,
 	type RequestLogsState,
 } from "./request-logs.js";
 import {
@@ -1639,7 +1640,13 @@ function loadDeploymentWorker(
 			nextjsCache,
 		});
 		const scopedService = (props: ScopedServiceProps) =>
-			ctx.exports.PloyScopedService({ props: { ...props, projectId } });
+			ctx.exports.PloyScopedService({
+				props: {
+					...props,
+					projectId,
+					...(deployment.requestLogs === "off" && { requestLogs: "off" }),
+				},
+			});
 
 		return {
 			compatibilityDate: "2025-09-15",
@@ -2111,8 +2118,6 @@ export function resolvePublicProtocol(env: {
 
 interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
-	/** Nothing was found because the internal API failed. */
-	failed?: boolean;
 }
 
 interface DeploymentFallbackEntry {
@@ -2247,9 +2252,7 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
-		const formattedError = formatError(error);
-		// eslint-disable-next-line no-console
-		console.error("[handler] fetchAssetFromS3 error:", formattedError);
+		report("error", "[handler] fetchAssetFromS3 error:", error);
 		return null;
 	}
 }
@@ -3389,6 +3392,15 @@ export const PloyDeploymentService = {
 };
 
 const handler = {
+	fetch: async (
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> =>
+		await withReports(async () => await dispatcher.fetch(request, env, ctx)),
+};
+
+const dispatcher = {
 	async fetch(
 		request: Request,
 		env: Env,
@@ -3421,6 +3433,13 @@ const handler = {
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
 		> = {};
+		// A request that reaches no deployment is not recorded either: its host
+		// can still belong to a project whose request logs are off.
+		let requestLogs = "unknown" as RequestLogsState;
+		const decideRequestLogs = (state: RequestLogsState) => {
+			requestLogs = state;
+			decideReports(state);
+		};
 		const emit = (
 			kind: DiagnosticEvent["kind"],
 			code: DiagnosticEvent["code"],
@@ -3428,6 +3447,9 @@ const handler = {
 			dependency?: DiagnosticEvent["service"],
 		) => {
 			const eventId = crypto.randomUUID();
+			if (requestLogs !== "full") {
+				return eventId;
+			}
 			const task = sendDiagnostic(env, {
 				version: 1,
 				eventId,
@@ -3449,7 +3471,6 @@ const handler = {
 			ctx.waitUntil?.(task);
 			return eventId;
 		};
-		let requestLogs: RequestLogsState = "full";
 		let resolveFailure: string | undefined;
 		const resolverService: Fetcher = {
 			fetch: async (input, init) => {
@@ -3605,45 +3626,37 @@ const handler = {
 						return {
 							value: {
 								deployment: resolved,
-								failed: isNegative && resolveFailure !== undefined,
 							},
 							expiration: Date.now() + ttl,
 						};
 					},
 				);
 				deployment = cached.deployment;
-				requestLogs = deployment
-					? resolvedRequestLogs(deployment)
-					: cached.failed
-						? "unknown"
-						: "full";
+				decideRequestLogs(
+					deployment ? resolvedRequestLogs(deployment) : "unknown",
+				);
 				// Only ordinary host resolutions seed the bounded stale-if-error fallback
 				// map. Exact browser pins and trusted delivery scopes must fail closed.
 				if (canUseHostFallback) {
 					setDeploymentFallback(host, deployment, staleIfErrorMs);
 				}
 			} catch (error) {
-				requestLogs = "unknown";
+				decideRequestLogs("unknown");
 				const fallback = canUseHostFallback
 					? getDeploymentFallback(host)
 					: { hit: false as const, deployment: null };
 				if (fallback.hit) {
-					// eslint-disable-next-line no-console
-					console.warn("[handler] Serving stale deployment fallback", {
+					report("warn", "[handler] Serving stale deployment fallback", error, {
 						hostname: host,
 						hasDeployment: fallback.deployment !== null,
-						error: formatError(error),
 					});
 					deployment = fallback.deployment;
 					if (deployment?.requestLogs === "off") {
-						requestLogs = "off";
+						decideRequestLogs("off");
 					}
 				} else {
-					const formattedError = formatError(error);
-					// eslint-disable-next-line no-console
-					console.error("[handler] Failed to resolve deployment", {
+					report("error", "[handler] Failed to resolve deployment", error, {
 						hostname: host,
-						error: formattedError,
 					});
 					Object.assign(observation, platformDependencyFailure);
 					emit("platform_failure", "unavailable", resolveFailure);
@@ -3679,6 +3692,13 @@ const handler = {
 				});
 			}
 
+			const internal: Fetcher = {
+				fetch: async (input, init) =>
+					await env.internal.fetch(input, {
+						...init,
+						headers: serviceCallerHeaders(init?.headers, requestLogs),
+					}),
+			};
 			const signedFile = await handleAppSignedFileRequest(
 				event,
 				env,
@@ -3698,7 +3718,7 @@ const handler = {
 				let access: DeploymentAccessResult;
 				try {
 					access = await enforceDeploymentAccess(event, {
-						internal: env.internal,
+						internal,
 						memoryCache: env.memoryCache,
 						projectId: deployment.projectId,
 						host,
@@ -3848,7 +3868,7 @@ const handler = {
 					const authPath = url.pathname.replace(/^\/_ploy\/auth/, "/auth");
 					let response: Response;
 					try {
-						response = await env.internal.fetch(
+						response = await internal.fetch(
 							`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 							{
 								method: event.method,
@@ -4195,11 +4215,7 @@ const handler = {
 				}
 			})().catch((error: unknown) => {
 				if (phase !== "invoke") {
-					// eslint-disable-next-line no-console
-					console.error(
-						"[handler] Platform request failed",
-						formatError(error),
-					);
+					report("error", "[handler] Platform request failed", error);
 					emit("platform_failure", "internal");
 					return new Response("Internal Server Error", { status: 500 });
 				}

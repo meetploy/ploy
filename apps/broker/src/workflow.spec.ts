@@ -8,6 +8,8 @@ const dbMocks = vi.hoisted(() => ({
 	returning: vi.fn(),
 }));
 
+const requestLogMode = vi.hoisted(() => vi.fn(() => "full"));
+
 vi.mock("@meetploy/db", () => ({
 	db: {
 		insert: dbMocks.insert,
@@ -43,6 +45,7 @@ vi.mock("@meetploy/logger", () => {
 	return {
 		createLogger: () => logger,
 		logger,
+		requestLogMode,
 	};
 });
 
@@ -91,6 +94,25 @@ describe("workflow trace propagation", () => {
 				workflowId: "workflow_123",
 				traceId: "trace_from_request",
 			}),
+		);
+	});
+
+	it("stores no trace ID while request logs are off", async () => {
+		requestLogMode.mockReturnValueOnce("off");
+		const { workflowRoutes } = await importWorkflowRoutes();
+
+		const response = await workflowRoutes.request("/trigger", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				[TRACE_ID_HEADER]: "trace_from_request",
+			},
+			body: JSON.stringify({ input: {}, traceId: "trace_from_request" }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(dbMocks.values).toHaveBeenCalledWith(
+			expect.objectContaining({ traceId: null }),
 		);
 	});
 
