@@ -127,6 +127,37 @@ async function __ploySandboxResourceRecord(service, serviceUrl, id, scope, token
 	}
 }
 
+// Stops the run that inspect() named. Once the request is out, only a clear
+// answer says what became of it; everything else is "unclear", not an error. The
+// status alone decides, so an answer whose text hangs cannot blur a clear no.
+async function __ploySandboxStop(service, serviceUrl, id, run, scope, token) {
+	const headers = { "Content-Type": "application/json" };
+	if (token) {
+		headers["Authorization"] = "Bearer " + token;
+	}
+	let status;
+	try {
+		// A path of its own: an older service answers 404 here and stops nothing.
+		const response = await service.fetch(__ploySandboxEndpoint(serviceUrl, id, "stop-run"), {
+			method: "POST",
+			headers: headers,
+			body: JSON.stringify({ scope: scope, run: run }),
+			signal: AbortSignal.timeout(30000),
+		});
+		status = response.status;
+		if (response.ok) {
+			return await response.json();
+		}
+	} catch {
+		return { outcome: "unclear" };
+	}
+	if (status >= 500) {
+		return { outcome: "unclear" };
+	}
+	const error = new Error("Sandbox stop failed (status " + String(status) + ")");
+	throw status === 404 ? Object.assign(error, { code: "unsupported" }) : error;
+}
+
 function __ploySandboxMethods(service, serviceUrl, id, scope, token, sessionId, launch) {
 	const withSession = (body) => (sessionId ? { ...body, sessionId: sessionId } : body);
 	// Every action that may launch or resume the sandbox (each route that reaches
@@ -240,11 +271,19 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 					const r = await __ploySandboxCall(service, serviceUrl, id, "inspect", {
 						processId: options?.processId,
 						markerPath: options?.markerPath,
+						run: options?.run,
 					}, scope, token);
 					return await r.json();
 				},
 				async resourceRecord() {
 					return await __ploySandboxResourceRecord(service, serviceUrl, id, scope, token);
+				},
+				async stop(options) {
+					const run = options && options.run;
+					if (typeof run !== "string" || run === "") {
+						throw new TypeError("Sandbox stop needs the run that inspect({ run: true }) returned");
+					}
+					return await __ploySandboxStop(service, serviceUrl, id, run, scope, token);
 				},
 				...__ploySandboxMethods(service, serviceUrl, id, scope, token, undefined, launch),
 				async createSession(options) {

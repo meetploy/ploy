@@ -49,16 +49,16 @@ same `id` across requests resolves the same sandbox, so its files and state
 persist between calls.
 
 To cap how long a sandbox may live, pass `env.SANDBOX.get(id, { ttlSeconds })`.
-If any call through that client (everything except `inspect`, `resourceRecord`
-and `destroy`) launches or resumes the sandbox, it gets that absolute lifetime in
+If any call through that client (everything except `inspect`, `resourceRecord`,
+`stop` and `destroy`) launches or resumes the sandbox, it gets that absolute lifetime in
 seconds (a positive integer). The option can only shorten the platform default:
 longer values are capped, and a project sandbox recipe refuses values above its
 approved TTL. It does not change a sandbox that is already running.
 
 The lifetime is only enforced by sandbox providers that support it (the hosted
 Boat provider). On other providers, such as self-hosted Docker, every call
-through a client created with `ttlSeconds` (except `inspect`, `resourceRecord`
-and `destroy`) fails with status 400, so your limit is never dropped silently.
+through a client created with `ttlSeconds` (except `inspect`, `resourceRecord`,
+`stop` and `destroy`) fails with status 400, so your limit is never dropped silently.
 Calls without `ttlSeconds` work on every provider. Local development with
 `ploy dev` accepts the option but does not enforce it.
 
@@ -239,6 +239,47 @@ Destroys the sandbox and permanently deletes its contents.
 ```typescript
 await sandbox.destroy();
 ```
+
+### stop(options) — Stop the Machine, Keep the Files
+
+A sandbox that nobody uses is suspended after its idle time. `stop()` does the
+same right away. It never deletes anything, and the next command starts the
+sandbox again. Everything that still runs in it ends, including commands and
+background processes.
+
+```typescript
+const sandbox = env.SANDBOX.get("agent-1");
+const { run } = await sandbox.inspect({ run: true });
+
+if (run && sandbox.stop) {
+	const { outcome } = await sandbox.stop({ run });
+	console.log(outcome);
+}
+```
+
+`run` names what the sandbox is doing at the moment of the inspection. Every
+command, file operation or start makes it unfit, and the stop is then refused. So
+a call that arrives late cannot hit a sandbox that is in use again. Only
+`inspect` and `resourceRecord` do not count as a use. `run` has no other meaning, and calling `stop()` twice does no harm.
+
+A command that was already running at the inspection does not make the stop
+refused: it ends with the machine.
+
+| `outcome`         | Meaning                                                                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accepted`        | The machine is stopping.                                                                                                                     |
+| `already_stopped` | It was stopped before.                                                                                                                       |
+| `not_found`       | There is no such machine in your project.                                                                                                    |
+| `refused`         | Nothing was stopped: the sandbox was used or started since the inspection, or another change is under way. Inspect it again and decide anew. |
+| `unclear`         | There was no clear answer within 30 seconds. The machine may stop or keep running. If it keeps running, the idle time applies as always.     |
+
+**`accepted` does not mean that the machine has stopped.** That is only certain
+once `inspect()` returns `knownStopped: true`. A command that comes while the
+machine stops can fail with `Sandbox lifecycle operation in progress; retry later`.
+
+On an older Ploy the method or `run` can be missing, which is why the example
+checks both. If only some parts of Ploy are updated, the call can reject with the
+`code` `unsupported`; then nothing was stopped.
 
 ## Check Whether a Sandbox Can Start
 

@@ -30,6 +30,7 @@ import {
 	validateProcessId,
 } from "./process-start.js";
 import { StartCheck } from "./start-check.js";
+import { stopRun } from "./stop-run.js";
 
 import type { StoredExecutionLease } from "./private-profile-service.js";
 import type {
@@ -55,6 +56,7 @@ import type {
 	SandboxLifecycleStatus,
 	SandboxProcessInfo,
 	SandboxScope,
+	SandboxStopResult,
 } from "@meetploy/shared";
 
 /**
@@ -157,6 +159,24 @@ export interface SandboxStore {
 	) => Promise<SandboxRecord>;
 	update: (id: string, patch: Partial<SandboxRecord>) => Promise<SandboxRecord>;
 	touch: (id: string) => Promise<void>;
+	/**
+	 * Single-statement changes that tell a stop and a command apart when they come
+	 * at the same moment. A store without them does not offer `stop()` to workers.
+	 */
+	runs?: {
+		/** Like `touch`, but only while the status is "running"; false if it is not. */
+		touch: (id: string) => Promise<boolean>;
+		/**
+		 * Change the status only if it still is `from` and the last use still is
+		 * `lastActiveAt`; false if not. Does not count as a use.
+		 */
+		moveStatus: (
+			id: string,
+			from: SandboxLifecycleStatus,
+			to: SandboxLifecycleStatus,
+			only?: { lastActiveAt: Date },
+		) => Promise<boolean>;
+	};
 	/**
 	 * Return running sandboxes whose idle time has exceeded their per-sandbox
 	 * `sleepAfterS` (and that are not `keepAlive`). Optional: stores that omit it
@@ -381,6 +401,10 @@ export class SandboxManager {
 			((await this.isStale(existing.containerId)) && !this.isBusy(existing.id))
 		) {
 			return null;
+		}
+		if (this.store.runs) {
+			// False: it is being stopped. Under the lock it is resumed.
+			return (await this.store.runs.touch(existing.id)) ? existing : null;
 		}
 		await this.store.touch(existing.id);
 		return existing;
@@ -1924,6 +1948,28 @@ export class SandboxManager {
 			await this.runtime.stop(existing.containerId);
 			await this.store.update(existing.id, { status: "stopped" });
 		});
+	}
+
+	/** `stop()` of the worker binding; see {@link stopRun}. */
+	async stopRun(scope: SandboxScope, run: string): Promise<SandboxStopResult> {
+		assertGenericExecutionScope(scope);
+		let hasLock = false;
+		try {
+			return await this.withLifecycleLock(scope, async () => {
+				hasLock = true;
+				return await stopRun(scope, run, {
+					store: this.store,
+					runtime: this.runtime,
+					logger: this.logger,
+				});
+			});
+		} catch (error) {
+			if (hasLock) {
+				throw error;
+			}
+			// Something else starts, stops or looks at it: nothing was sent.
+			return { outcome: "refused" };
+		}
 	}
 
 	/**
