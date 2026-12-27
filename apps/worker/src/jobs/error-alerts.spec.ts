@@ -218,6 +218,32 @@ describe("error alerts job", () => {
 		expect(issues[0].lastSeenAt.getTime()).toBeGreaterThan(now.getTime());
 	});
 
+	test("names no sensitive value from an exception stored before it was hidden", async () => {
+		const fixture = await setup();
+		const now = new Date();
+		const text = "Invalid URL: /x?token=hunter2&page=2";
+		await db.insert(tables.liveLog).values({
+			deploymentId: fixture.deploymentId,
+			requestUrl: "https://app.example.test//x?token=hunter2",
+			level: LiveLogLevel.ERROR,
+			message: { message: `TypeError ${text}     at load (src/app.ts:1:2)` },
+			metadata: {
+				source: "worker",
+				exception: { name: "TypeError", message: text, hasStack: true },
+			},
+			timestamp: now,
+		});
+		await detectAndDeliver(now);
+
+		const [alert] = await alertsOf(fixture);
+		expect(alert?.issue).toMatchObject({
+			value: "Invalid URL: /x?token=REDACTED&page=2",
+			path: "//x",
+		});
+		expect(sentTexts(fixture)).toHaveLength(1);
+		expect(JSON.stringify(sentTexts(fixture))).not.toContain("hunter2");
+	});
+
 	test("waits for the batch window and sends several new errors as one digest", async () => {
 		const fixture = await setup();
 		const now = new Date();

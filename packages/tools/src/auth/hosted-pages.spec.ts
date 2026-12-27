@@ -250,7 +250,7 @@ describe("hosted pages", () => {
 		expect(codeOnly).toContain(
 			'<button type="submit" class="primary">Email me a sign-in code</button>',
 		);
-		expect(codeOnly).toContain('<form id="code-form" hidden>');
+		expect(codeOnly).toContain('<form id="code-form" method="post" hidden>');
 		expect(codeOnly).toContain('autocomplete="one-time-code"');
 		expect(codeOnly).toContain('"emailCode":true');
 		expect(codeOnly).toContain('"magicLinkPrimary":true');
@@ -264,7 +264,7 @@ describe("hosted pages", () => {
 		).text();
 		expect(both).toContain('id="magic"');
 		expect(both).toContain("Email me a sign-in link");
-		expect(both).toContain('<form id="code-form" hidden>');
+		expect(both).toContain('<form id="code-form" method="post" hidden>');
 		expect(both).toContain('"magicLink":true');
 	});
 

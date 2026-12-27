@@ -2547,6 +2547,21 @@ export function createAuthRoutes(
 		}),
 	);
 
+	// The pages above send their forms with a script. A browser that has not run
+	// it, or does not, posts the form to the page itself: open the page again and
+	// read nothing. The address is relative, because the mount path varies.
+	for (const page of [
+		"sign-in",
+		"sign-up",
+		"forgot-password",
+		"reset-password",
+	]) {
+		app.post(`/${page}`, (c) => {
+			c.header("Cache-Control", "no-store");
+			return c.redirect(`${page}${new URL(c.req.url).search}`, 303);
+		});
+	}
+
 	app.post(
 		"/signup",
 		handle(async (c, requestRt) => {

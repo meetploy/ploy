@@ -89,6 +89,7 @@ export default function ForgotPassword() {
 				) : (
 					<Form {...form}>
 						<form
+							method="post"
 							onSubmit={form.handleSubmit(handleSubmit)}
 							className="space-y-4"
 						>

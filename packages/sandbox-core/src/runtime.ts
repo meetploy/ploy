@@ -1,6 +1,8 @@
 import type {
 	SandboxLaunchOptions,
 	SandboxCreationBinding,
+	SandboxResourceRecord,
+	SandboxStartCheck,
 } from "@meetploy/shared";
 /**
  * Provider abstraction for the sandbox runtime. SandboxManager owns all the
@@ -147,6 +149,21 @@ export interface SandboxRuntime {
 	readonly secretEnvFile: string;
 	/** Whether the backend is reachable/usable right now (best-effort). */
 	isAvailable: () => Promise<boolean>;
+	/**
+	 * Whether the provider would accept a new instance now, for `canStart()` of
+	 * the worker binding only; a launch must never depend on it. Without it,
+	 * `isAvailable` answers.
+	 */
+	checkStart?: (signal: AbortSignal) => Promise<RuntimeStartCheck>;
+	/**
+	 * What the provider recorded about an instance, for `resourceRecord()` of the
+	 * worker binding only. Must never create or wake it. What is not known is left
+	 * out; once `signal` aborts, it settles with what it has.
+	 */
+	resourceRecord?: (
+		handle: string,
+		signal: AbortSignal,
+	) => Promise<SandboxResourceRecord>;
 	/** Provision or resume a running instance; returns its opaque handle. */
 	launch: (spec: RuntimeLaunchSpec) => Promise<string>;
 	/** Current lifecycle state of a handle. */
@@ -206,6 +223,10 @@ export interface SandboxRuntime {
 		persist: (receipt: RuntimeDeletionReceipt) => Promise<void>,
 	) => Promise<RuntimeDeletionReceipt>;
 }
+/** `detail` is the real reason, for Ploy's own log; callers never get it. */
+export type RuntimeStartCheck =
+	| { canStart: true }
+	| (Extract<SandboxStartCheck, { canStart: false }> & { detail: string });
 /** Precise read-only evidence; coarse exited is deliberately not stopped. */
 export type SandboxInspectionState =
 	| "running"
