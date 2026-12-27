@@ -9,7 +9,7 @@ import type { SandboxStore } from "@meetploy/sandbox-core";
 // Real PostgreSQL: what decides between a stop and a command is one statement each.
 vi.stubEnv("SANDBOX_PROVIDER", "docker");
 const { dbStore } = await import("./manager.js");
-const runs: NonNullable<SandboxStore["runs"]> = dbStore.runs;
+const runs: NonNullable<SandboxStore["runs"]> = dbStore.runs!;
 
 const suffix = randomUUID().slice(0, 8);
 const organizationId = `stop-org-${suffix}`;
