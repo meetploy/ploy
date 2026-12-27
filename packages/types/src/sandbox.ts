@@ -222,8 +222,9 @@ export interface SandboxGetOptions {
 	 * It belongs to the call, like `ttlSeconds`, and is not remembered: send it
 	 * with every `get`. Without it, a project with a sandbox recipe gets `small`,
 	 * also when a bigger sandbox is resumed; any other project gets the
-	 * provider's default, and a resumed sandbox keeps its size. Does not change a
-	 * sandbox that is already running.
+	 * provider's default, and a resumed sandbox keeps its size. One from before
+	 * the project's present recipe always keeps its size, and a resume that names
+	 * another one fails. Does not change a sandbox that is already running.
 	 *
 	 * If the provider refuses the size, the launch or resume fails; no other size
 	 * is used instead. A provider that cannot apply a size refuses every such

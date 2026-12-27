@@ -142,22 +142,96 @@ describe("native project-owned recipe selection", () => {
 			),
 		).rejects.toThrow("missing or not ready");
 	});
-	test("cannot reuse an old sandbox policy generation", async () => {
-		const existing = {
-			status: "running",
-			containerId: "bx_previous",
-			image: "boat-template:snapshot-fixture",
-			launchPolicyKey: "db:project-fixture:6",
-		} as SandboxRecord;
+	/** A machine from revision 5, when the project had another image. */
+	const EARLIER_KEY = "db:project-fixture:5:boat:small:1800";
+	const earlier = {
+		status: "running",
+		containerId: "bx_previous",
+		organizationId: scope.organizationId,
+		projectId: scope.projectId,
+		image: "boat-template:snapshot-earlier",
+		launchPolicyKey: EARLIER_KEY,
+		creationAttempt: {
+			version: 1,
+			key: "creation",
+			requestHash: sha256("request"),
+			createdAt: 1,
+			provider: "boat",
+			binding: { snapshotId: "snapshot-earlier", profile: "isolated" },
+			policyKey: EARLIER_KEY,
+			allocatedHandle: "bx_previous",
+		},
+	} as SandboxRecord;
+
+	test("a sandbox of an earlier policy generation goes on as what it is", async () => {
+		const launch = { ttlSeconds: 120, envVars: { A: "1" } };
+		expect(
+			await resolveNativeProjectLaunch(
+				scope,
+				launch,
+				earlier,
+				"boat",
+				fixture().policy,
+			),
+		).toEqual({
+			...launch,
+			image: "boat-template:snapshot-earlier",
+			template: undefined,
+			templateSnapshotId: undefined,
+			capabilityProfile: "isolated",
+			launchPolicyKey: EARLIER_KEY,
+			resumeOnly: true,
+		});
+	});
+	test.each([
+		"db:project-fixture:6",
+		"db:another-project:6:boat:small:600",
+		"env:image:isolated",
+	])("cannot reuse a sandbox of a foreign policy (%s)", async (key) => {
 		await expect(
 			resolveNativeProjectLaunch(
 				scope,
 				undefined,
-				existing,
+				{
+					...earlier,
+					launchPolicyKey: key,
+					creationAttempt: { ...earlier.creationAttempt!, policyKey: key },
+				},
 				"boat",
 				fixture().policy,
 			),
 		).rejects.toThrow("generation");
+	});
+	test.each([
+		{ organizationId: "another-org" },
+		{ projectId: "another-project" },
+	])("cannot reuse an earlier sandbox of %j", async (owner) => {
+		await expect(
+			resolveNativeProjectLaunch(
+				scope,
+				undefined,
+				{ ...earlier, ...owner },
+				"boat",
+				fixture().policy,
+			),
+		).rejects.toThrow("generation");
+	});
+	test.each([
+		{ image: "boat-template:snapshot-fixture" },
+		{ template: fixture().policy.templateName },
+		{ templateSnapshotId: "snapshot-fixture" },
+		{ aiToken: "broad-project-token" },
+		{ capabilityProfile: "task-supervisor" as const },
+	])("refuses %j for a sandbox of an earlier generation", async (launch) => {
+		await expect(
+			resolveNativeProjectLaunch(
+				scope,
+				launch,
+				earlier,
+				"boat",
+				fixture().policy,
+			),
+		).rejects.toThrow();
 	});
 	test.each([
 		{ template: "global-default" },
