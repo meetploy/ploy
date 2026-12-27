@@ -46,7 +46,7 @@ echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY
 # HANDLER_MEMORY_TARGET_BYTES sets it outright.
 #
 # The script also reads WORKER_MEMORY_BUDGET_BYTES and WORKER_MEMORY_LIMIT_BYTES,
-# which limit each single worker. With none of these set, what the image was built
+# which limit each single worker, and WORKER_NATIVE_MEMORY_REPORT. With none of these set, what the image was built
 # with stays, and the file may be read-only.
 share_of_request() {
 	name=$1
@@ -74,7 +74,7 @@ if [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
 		export HANDLER_MEMORY_TARGET_BYTES
 	fi
 fi
-own_values=$cache_bytes${WORKER_MEMORY_BUDGET_BYTES:-}${WORKER_MEMORY_LIMIT_BYTES:-}${HANDLER_MEMORY_TARGET_BYTES:-}
+own_values=$cache_bytes${WORKER_MEMORY_BUDGET_BYTES:-}${WORKER_MEMORY_LIMIT_BYTES:-}${HANDLER_MEMORY_TARGET_BYTES:-}${WORKER_NATIVE_MEMORY_REPORT:-}
 # The npm binary, the fallback below, has none of these settings.
 if [ -n "${WORKERD_BIN:-}" ] && [ -n "$own_values" ]; then
 	sh /app/configure-workerd-loader.sh workerd.capnp "$WORKERD_BIN" "$cache_bytes"

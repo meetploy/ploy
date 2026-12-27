@@ -45,6 +45,17 @@ No worker is unloaded or stopped because of this line. `processMemory` cannot be
 | `releasedMemory`       | Handed back since the process started                                                           |
 | `longestReleaseMicros` | The longest time that requests had to wait for one portion, in microseconds                     |
 
+### Which worker holds it
+
+`WORKER_NATIVE_MEMORY_REPORT=1` (default `0`) adds an estimate for each worker while that line is due. It takes a random sample of the native objects of each worker, and an exact count of what `tee()` and `clone()` keep because one half has not been read. It works for up to 5 milliseconds every 5 seconds, and starts again after 10 minutes. A worker that looks too large is garbage collected first.
+
+The estimate decides nothing yet: no worker is unloaded or stopped, and it counts towards no limit. It is there to be compared with real traffic, with two lines:
+
+- `would drop dynamic Worker over its memory budget with its native memory`: with `estimatedNativeMemory` added, this worker is over `WORKER_MEMORY_BUDGET_BYTES`. At most once per copy and hour.
+- `estimated the native memory of dynamic Workers`: the sum of all workers next to `unaccountedMemory`, at most once per hour. The closer the two are, the better the estimate. `longestCheckMicros` is the longest time that requests had to wait, a garbage collection included.
+
+The estimate is usually too low, as not every object reports all it holds. It needs the line for the process and a budget. A build of `workerd` that does not know `reportNativeMemory` prints `This workerd build cannot estimate the native memory of workers`.
+
 ## What callers see
 
 A request gets 503 with `Worker exceeded its memory limit.`, and `X-Ploy-Error-Code` is `memory_limit_exceeded`. While a worker is paused nothing is run, and the code is `memory_limit_paused`. A response that was already streaming is cut off.
@@ -75,6 +86,7 @@ The runtime writes these to the handler's log. `name` starts with `d-<project>-<
 | `paused dynamic Worker after repeated stops`               | Stopped again, with the length of the pause                                                                           |
 | `evicted dynamic Worker from loader cache`                 | The whole cache was full. `droppedWorkers` and `droppedMemory` are the copies that were unloaded and are still in use |
 | `process memory is high and not accounted for`             | See [Memory of the process](#memory-of-the-process). Names no worker                                                  |
+| `would drop dynamic Worker over its memory budget`         | See [Which worker holds it](#which-worker-holds-it). Nothing was dropped                                              |
 | `Worker reached the heap limit`                            | The process is about to end, and this worker is why. Often logged twice                                               |
 
 `project_analytics_hourly.failed_memory_limit` counts failed requests per project. It misses a worker that is replaced at its budget, as no request fails, so infrastructure should also count the lines above with a log-based metric. This is the one exception to [event-based collection](platform-monitoring.md#event-based-collection-not-logs): the runtime itself has no metrics endpoint. The deployment is the label, as only affected deployments create a series:
