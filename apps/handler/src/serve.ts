@@ -1005,6 +1005,49 @@ export function cpuLimitExceededResponse(
 	);
 }
 
+/**
+ * The runtime stopped the deployment's worker at its memory limit, or refuses
+ * to load it for a moment because that happened repeatedly.
+ */
+export function isMemoryLimitExceededError(error: unknown): error is Error {
+	return error instanceof Error && /exceeded memory limit/.test(error.message);
+}
+
+function isWorkerPaused(error: Error): boolean {
+	return /is paused/.test(error.message);
+}
+
+export function memoryLimitExceededAttribution(
+	error: Error,
+): ResponseAttribution {
+	return {
+		...CPU_LIMIT_EXCEEDED_ATTRIBUTION,
+		error_code: isWorkerPaused(error)
+			? "memory_limit_paused"
+			: "memory_limit_exceeded",
+	};
+}
+
+/**
+ * Unlike a job over its CPU limit, one that ends with its worker may only have
+ * run beside the request that filled the memory. So platform callers get a
+ * status they retry, too.
+ */
+export function memoryLimitExceededResponse(error: Error): Response {
+	return new Response(
+		isWorkerPaused(error)
+			? "Worker exceeded its memory limit repeatedly and is paused for a moment.\n"
+			: "Worker exceeded its memory limit.\n",
+		{
+			status: 503,
+			headers: {
+				"Content-Type": "text/plain; charset=utf-8",
+				"Cache-Control": "no-store",
+			},
+		},
+	);
+}
+
 const INVOCATION_LABELS: Record<WorkerInvocationKind, string> = {
 	request: "Request",
 	cron: "Cron run",
@@ -1030,6 +1073,15 @@ export function cpuLimitExceededLogMessage(
 	}
 	const limit = limitsMs.invocation ? ` of ${limitsMs.invocation} ms` : "";
 	return `${INVOCATION_LABELS[kind]} used more than its CPU time limit${limit} and was stopped.`;
+}
+
+export function memoryLimitExceededLogMessage(
+	error: Error,
+	kind: WorkerInvocationKind,
+): string {
+	return isWorkerPaused(error)
+		? `${INVOCATION_LABELS[kind]} was not run: the worker exceeded its memory limit repeatedly and is paused for a moment.`
+		: `${INVOCATION_LABELS[kind]} was stopped because the worker exceeded its memory limit.`;
 }
 
 function createServiceUnavailableError(
@@ -1747,6 +1799,9 @@ function preflightFailureMessage(env: Env, error: unknown): string {
 		return cpuLimitExceededLogMessage(error, "request", {
 			startup: "limits" in startup ? startup.limits.startupCpuMs : undefined,
 		});
+	}
+	if (isMemoryLimitExceededError(error)) {
+		return "Worker used more memory than its limit running top-level code and was stopped. Defer heavy initialization until a request needs it.";
 	}
 	return error instanceof Error ? error.message : String(error);
 }
@@ -4034,6 +4089,15 @@ const handler = {
 							error,
 							event.headers.get("X-Ploy-Trusted-Internal") === "true",
 						);
+					}
+					if (isMemoryLimitExceededError(error)) {
+						// eslint-disable-next-line no-console
+						console.error(
+							memoryLimitExceededLogMessage(error, invocationKind(event)),
+						);
+						Object.assign(observation, memoryLimitExceededAttribution(error));
+						emit("application_exception", "resource_limit");
+						return memoryLimitExceededResponse(error);
 					}
 					throw error;
 				} finally {

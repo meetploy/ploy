@@ -9,6 +9,8 @@ import {
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
+	memoryLimitAnswer,
+	PAUSED_WORKER_RETRY_MS,
 	QUEUE_MAX_RETRY_DELAY_MS,
 	readQueueDelivery,
 	type QueueDeliveryFailure,
@@ -278,9 +280,9 @@ export async function processQueueMessage(
 		return;
 	}
 
-	let failure: QueueDeliveryFailure | null;
+	let delivery: { failure: QueueDeliveryFailure | null; pausedError?: string };
 	try {
-		failure = await withRenewedClaim(
+		delivery = await withRenewedClaim(
 			QUEUE_CLAIM_RENEWAL_MS,
 			() => renewQueueClaim(message),
 			async () => {
@@ -305,11 +307,35 @@ export async function processQueueMessage(
 					},
 				);
 
-				return await readQueueDelivery(response);
+				if (memoryLimitAnswer(response) === "paused") {
+					return { failure: null, pausedError: await response.text() };
+				}
+				return { failure: await readQueueDelivery(response) };
 			},
 		);
 	} catch (error) {
-		failure = { error: error instanceof Error ? error.message : String(error) };
+		delivery = {
+			failure: {
+				error: error instanceof Error ? error.message : String(error),
+			},
+		};
+	}
+	const { failure, pausedError } = delivery;
+
+	if (pausedError !== undefined) {
+		// The worker was not started, so this was no attempt.
+		await recordQueueOutcome(
+			message.id,
+			"failure",
+			{
+				status: MessageStatus.PENDING,
+				attempt: message.attempt - 1,
+				visibleAt: new Date(Date.now() + PAUSED_WORKER_RETRY_MS),
+				lastError: pausedError,
+			},
+			message.attempt,
+		);
+		return;
 	}
 
 	if (failure === null) {

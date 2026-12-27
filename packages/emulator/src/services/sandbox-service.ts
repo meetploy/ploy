@@ -41,6 +41,21 @@ export function createEmulatorSandboxManager(
 	const key = (projectId: string, externalId: string) =>
 		`${projectId}:${externalId}`;
 
+	/** Replaces the record if `next` returns one; says whether it did. */
+	const change = (
+		id: string,
+		next: (record: SandboxRecord) => SandboxRecord | undefined,
+	): boolean => {
+		for (const [mapKey, record] of records) {
+			const changed = record.id === id ? next(record) : undefined;
+			if (changed) {
+				records.set(mapKey, changed);
+				return true;
+			}
+		}
+		return false;
+	};
+
 	const store: SandboxStore = {
 		find(scope) {
 			return Promise.resolve(
@@ -79,6 +94,28 @@ export function createEmulatorSandboxManager(
 				}
 			}
 			return Promise.resolve();
+		},
+		runs: {
+			touch(id) {
+				return Promise.resolve(
+					change(id, (record) =>
+						record.status === "running"
+							? { ...record, lastActiveAt: new Date() }
+							: undefined,
+					),
+				);
+			},
+			moveStatus(id, from, to, only) {
+				return Promise.resolve(
+					change(id, (record) =>
+						record.status === from &&
+						(!only ||
+							record.lastActiveAt.getTime() === only.lastActiveAt.getTime())
+							? { ...record, status: to }
+							: undefined,
+					),
+				);
+			},
 		},
 		list() {
 			return Promise.resolve([...records.values()]);

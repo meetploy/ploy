@@ -37,6 +37,19 @@ export default {
 			return Response.json({ state, burned: true });
 		}
 
+		if (url.pathname === "/grow-memory") {
+			// Keeps up to 4 GiB, in one go or with breaks for other requests.
+			const slowly = url.searchParams.has("slowly");
+			const kept: unknown[] = [await request.text()];
+			for (let i = 0; i < 4096; i++) {
+				kept.push(new Array(131_072).fill(i + 0.5));
+				if (slowly) {
+					await new Promise((resolve) => setTimeout(resolve, 1));
+				}
+			}
+			return Response.json({ kept: kept.length });
+		}
+
 		if (url.pathname === "/wait-until") {
 			const callbackUrl = url.searchParams.get("url");
 			if (!callbackUrl) {

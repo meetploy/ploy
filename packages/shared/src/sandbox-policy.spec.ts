@@ -1,11 +1,14 @@
 import { describe, expect, test } from "vitest";
 
+import { BUILD_MACHINE_SPECS, BuildMachineType } from "./build-enums.js";
 import {
 	isNativeBoatPolicyTtl,
 	isPrivateProfilePolicyTtl,
+	isSandboxMachineType,
 	NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS,
 	NATIVE_BOAT_POLICY_MAX_TTL_SECONDS,
 	PRIVATE_PROFILE_MAX_TTL_SECONDS,
+	SANDBOX_MACHINE_TYPES,
 } from "./sandbox-policy.js";
 
 describe("approved native Boat TTL bounds", () => {
@@ -20,6 +23,33 @@ describe("approved native Boat TTL bounds", () => {
 		"refuses %j",
 		(value) => {
 			expect(isNativeBoatPolicyTtl(value)).toBe(false);
+		},
+	);
+});
+
+describe("machine sizes a sandbox launch may ask for", () => {
+	test("are the build machine types without xlarge, in the same order", () => {
+		expect([...SANDBOX_MACHINE_TYPES, BuildMachineType.XLARGE]).toEqual(
+			Object.keys(BUILD_MACHINE_SPECS),
+		);
+	});
+	test("have the CPUs and memory the docs name", () => {
+		expect(
+			SANDBOX_MACHINE_TYPES.map((type) => {
+				const { vcpu, memoryGb } =
+					BUILD_MACHINE_SPECS[type as BuildMachineType];
+				return [type, vcpu, memoryGb];
+			}),
+		).toEqual([
+			["small", 2, 4],
+			["default", 4, 8],
+			["large", 8, 16],
+		]);
+	});
+	test.each(["xlarge", "", "Large", 4, null, undefined, ["large"]])(
+		"refuses %j",
+		(value) => {
+			expect(isSandboxMachineType(value)).toBe(false);
 		},
 	);
 });

@@ -1,7 +1,11 @@
+import { createHash } from "node:crypto";
+
+import { BUILD_SANDBOX_PREFIX } from "@meetploy/shared";
+
 import { shellQuote } from "./docker.js";
 import { validateProcessId } from "./process-start.js";
 
-import type { SandboxStore } from "./manager.js";
+import type { SandboxRecord, SandboxStore } from "./manager.js";
 import type { SandboxRuntime, SandboxInspectionState } from "./runtime.js";
 import type {
 	SandboxInspectOptions,
@@ -18,6 +22,9 @@ export function validateInspectionOptions(
 	}
 	if (options.processId !== undefined) {
 		validateProcessId(options.processId);
+	}
+	if (options.run !== undefined && typeof options.run !== "boolean") {
+		throw new Error("run must be a boolean");
 	}
 	if (
 		options.markerPath !== undefined &&
@@ -49,11 +56,35 @@ export function markerInspectionCommand(path: string): string {
 	return `/usr/bin/python3 -I -B -c ${shellQuote(program)} ${shellQuote(path)}`;
 }
 
+/**
+ * Names what the sandbox is doing now: its machine and the last use of it. Every
+ * command, file operation and launch moves `lastActiveAt`, so the name stops
+ * fitting as soon as anybody uses or resumes the sandbox.
+ */
+export function runOf(record: SandboxRecord): string {
+	return createHash("sha256")
+		.update(
+			JSON.stringify([
+				record.id,
+				record.containerId,
+				record.lastActiveAt.getTime(),
+			]),
+		)
+		.digest("base64url");
+}
+
+/** Leases have their own stop, and a machine that is being created has no run yet. */
+export const isStoppable = (record: SandboxRecord): boolean =>
+	!record.protectedLease &&
+	record.creationAttempt?.allocatedHandle !== null &&
+	record.status !== "provisioning" &&
+	!record.externalId.startsWith(BUILD_SANDBOX_PREFIX);
+
 export async function inspectSandbox(
 	scope: SandboxScope,
 	options: SandboxInspectOptions,
 	dependencies: {
-		store: Pick<SandboxStore, "find">;
+		store: Pick<SandboxStore, "find" | "runs">;
 		runtime: SandboxRuntime;
 		peekProcess: (
 			scope: SandboxScope,
@@ -140,9 +171,12 @@ export async function inspectSandbox(
 			result.markerPresent = null;
 		}
 	}
-	return result;
+	// From the record that was read first: a use since then makes it unfit.
+	return options.run && store.runs && isStoppable(record)
+		? { ...result, run: runOf(record) }
+		: result;
 }
-async function inspectRuntimeState(
+export async function inspectRuntimeState(
 	runtime: SandboxRuntime,
 	handle: string,
 ): Promise<SandboxInspectionState> {

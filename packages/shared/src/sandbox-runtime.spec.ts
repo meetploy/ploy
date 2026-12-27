@@ -23,7 +23,7 @@ const initialize = runInNewContext(
 	scope: {
 		organizationId: string;
 		projectId: string;
-		capabilities?: { launchTtlSeconds?: boolean };
+		capabilities?: { launchTtlSeconds?: boolean; launchMachineType?: boolean };
 	},
 ) => SandboxNamespace;
 afterEach(() => vi.unstubAllGlobals());
@@ -317,9 +317,118 @@ function sdkTests() {
 			}),
 		);
 	});
+	const askStop = async (
+		service: Service,
+		stop: { run: string } = { run: "run-1" },
+	) =>
+		await (
+			initialize("Sandbox", service, "https://sandbox.test/", {
+				organizationId: "org",
+				projectId: "project",
+				capabilities: { launchTtlSeconds: true },
+			}).get("task", { ttlSeconds: 120 }) as SandboxClient & {
+				stop: NonNullable<SandboxClient["stop"]>;
+			}
+		).stop(stop);
+	test("stop sends the run on a route of its own, never launch options", async () => {
+		const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+			Response.json({ outcome: "accepted" }),
+		);
+		expect(await askStop({ fetch })).toEqual({ outcome: "accepted" });
+		expect(fetch).toHaveBeenCalledOnce();
+		const [url, init] = fetch.mock.calls[0];
+		expect(url).toBe("https://sandbox.test/v1/sandboxes/task/stop-run");
+		expect(JSON.parse(String(init.body))).toEqual({
+			scope: {
+				organizationId: "org",
+				projectId: "project",
+				bindingName: "Sandbox",
+				externalId: "task",
+			},
+			run: "run-1",
+		});
+	});
+	test("stop without a run asks nobody", async () => {
+		const fetch = vi.fn(async () => Response.json({}));
+		for (const options of [null, {}, { run: "" }, { run: 1 }]) {
+			await expect(
+				askStop({ fetch }, options as unknown as { run: string }),
+			).rejects.toThrow(
+				"Sandbox stop needs the run that inspect({ run: true }) returned",
+			);
+		}
+		expect(fetch).not.toHaveBeenCalled();
+	});
+	test("a clear no rejects, and only an older service is unsupported", async () => {
+		for (const [status, code] of [
+			[400, undefined],
+			[401, undefined],
+			[404, "unsupported"],
+		] as const) {
+			const error: unknown = await askStop({
+				fetch: async () => new Response("private text", { status }),
+			}).catch((reason: unknown) => reason);
+			expect(error).toHaveProperty(
+				"message",
+				`Sandbox stop failed (status ${String(status)})`,
+			);
+			expect((error as { code?: string }).code).toBe(code);
+		}
+	});
+	test("no clear answer is unclear, never an error", async () => {
+		for (const fetch of [
+			() => Promise.reject(new Error("connection lost")),
+			async () => new Response("no", { status: 500 }),
+			async () => new Response("no", { status: 503 }),
+			async () => new Response("cut off {", { status: 200 }),
+		]) {
+			expect(await askStop({ fetch })).toEqual({ outcome: "unclear" });
+		}
+	});
+	test("a service that hangs is unclear after 30 s", async () => {
+		const asked: number[] = [];
+		const timeout = vi
+			.spyOn(AbortSignal, "timeout")
+			.mockImplementation((ms) => {
+				asked.push(ms);
+				return AbortSignal.abort();
+			});
+		try {
+			const fetch: Service["fetch"] = async (_url, init) => {
+				init.signal!.throwIfAborted();
+				return Response.json({ outcome: "accepted" });
+			};
+			expect(await askStop({ fetch })).toEqual({ outcome: "unclear" });
+			expect(asked).toEqual([30_000]);
+		} finally {
+			timeout.mockRestore();
+		}
+	});
+	test("inspect asks for the run only when told to", async () => {
+		const bodies: Record<string, unknown>[] = [];
+		const client = initialize(
+			"Sandbox",
+			{
+				fetch: async (_url, init) => {
+					bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+					return Response.json({});
+				},
+			},
+			"https://sandbox.test/",
+			{ organizationId: "org", projectId: "project" },
+		).get("task");
+		await client.inspect();
+		await client.inspect({ run: true });
+		expect(bodies.map((body) => body.run)).toEqual([undefined, true]);
+		expect(bodies[0]).not.toHaveProperty("run");
+	});
 	/** Calls every client method once; returns [route, launch] per request. */
-	async function everyAction(namespace: SandboxNamespace, id: string) {
-		const client = namespace.get(id, { ttlSeconds: 120 });
+	async function everyAction(
+		namespace: SandboxNamespace,
+		id: string,
+		options: SandboxGetOptions = { ttlSeconds: 120 },
+	) {
+		const client = namespace.get(id, options);
 		await client.exec("true");
 		await client.execStream("true");
 		await client.writeFile("/tmp/a", "x");
@@ -438,6 +547,70 @@ function sdkTests() {
 		expect(client.capabilities?.launchTtlSeconds).toBe(true);
 		expect(Object.isFrozen(client.capabilities)).toBe(true);
 	});
+	test.each([
+		{ launchTtlSeconds: true },
+		{ launchMachineType: true },
+		{ launchTtlSeconds: true, launchMachineType: true },
+		{ launchTtlSeconds: false, launchMachineType: false },
+	])("capabilities report each option on its own: %j", (known) => {
+		const namespace = initialize(
+			"Sandbox",
+			{ fetch: vi.fn() },
+			"https://sandbox.test",
+			{ organizationId: "org", projectId: "project", capabilities: known },
+		);
+		const expected = {
+			readOnlyInspection: true,
+			...Object.fromEntries(Object.entries(known).filter(([, yes]) => yes)),
+		};
+		expect(namespace.capabilities).toEqual(expected);
+		expect(namespace.get("task").capabilities).toEqual(expected);
+		expect(Object.keys(namespace.capabilities!)).toEqual(Object.keys(expected));
+	});
+	test.each(["small", "default", "large"] as const)(
+		"get(id, { machineType: %j }) is sent with every action that can launch, advertised or not",
+		async (machineType) => {
+			for (const capabilities of [undefined, { launchMachineType: true }]) {
+				for (const options of [
+					{ machineType },
+					{ ttlSeconds: 120, machineType },
+				]) {
+					const fetch = actionFetch();
+					const namespace = initialize(
+						"Sandbox",
+						{ fetch },
+						"https://sandbox.test",
+						{ organizationId: "org", projectId: "project", capabilities },
+					);
+					await everyAction(namespace, "task", options);
+					expect(launches(fetch, "task")).toEqual(
+						EVERY_LAUNCH.map(([action, sent]) => [action, sent && options]),
+					);
+				}
+			}
+		},
+	);
+	test.each(["xlarge", "", 4, null, ["large"]])(
+		"get(id, { machineType: %j }) is refused before any request",
+		(machineType) => {
+			const fetch = vi.fn();
+			const namespace = initialize(
+				"Sandbox",
+				{ fetch },
+				"https://sandbox.test",
+				{ organizationId: "org", projectId: "project" },
+			);
+			const ask = () =>
+				namespace.get("task", { machineType: machineType as "large" });
+			expect(ask).toThrow(
+				expect.objectContaining({
+					name: "TypeError",
+					message: "Sandbox machineType must be one of: small, default, large",
+				}),
+			);
+			expect(fetch).not.toHaveBeenCalled();
+		},
+	);
 	test.each([0, -1, 1.5, Number.NaN, "60"])(
 		"get(id, { ttlSeconds: %s }) is refused before any request",
 		(ttlSeconds) => {

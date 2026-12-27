@@ -79,7 +79,7 @@ interface TailLog {
 	/** Set on the log of an uncaught exception. */
 	exception?: { name: string; message: string; hasStack: boolean };
 	/** Set on a log Ploy writes about the request, not one the app wrote. */
-	platform?: "cpuLimit";
+	platform?: "cpuLimit" | "memoryLimit";
 }
 
 /** An exception's name is a class name; anything longer is not useful. */
@@ -356,6 +356,18 @@ export function cpuLimitExceededLog(event: TraceEvent): TailLog {
 	};
 }
 
+/** Like the CPU limit: the runtime tells only the operator, not the deployment. */
+export function memoryLimitExceededLog(event: TraceEvent): TailLog {
+	return {
+		level: "error",
+		message: [
+			"Worker exceeded its memory limit and was stopped. The next request starts it again. Look for data that is kept between requests, or read large bodies as a stream.",
+		],
+		timestamp: event.eventTimestamp ?? Date.now(),
+		platform: "memoryLimit",
+	};
+}
+
 const tailWorker = {
 	// The dispatcher polls the projects refused for using more than their
 	// share of the thread.
@@ -518,6 +530,9 @@ const tailWorker = {
 				...(event.exceptions?.map(exceptionLog) ?? []),
 				...(isUserWorkerEvent && event.outcome === "exceededCpu"
 					? [cpuLimitExceededLog(event)]
+					: []),
+				...(isUserWorkerEvent && event.outcome === "exceededMemory"
+					? [memoryLimitExceededLog(event)]
 					: []),
 			];
 
