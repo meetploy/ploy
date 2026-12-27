@@ -24,6 +24,7 @@ export interface Effect {
 }
 
 export interface Handler {
+	publicPort: number;
 	preflightPort: number;
 	kill: (signal: NodeJS.Signals) => void;
 	isRunning: () => boolean;
@@ -120,12 +121,12 @@ export async function startHandlers(deployment: Deployment) {
 		return `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
 	}
 
-	/** Starts a handler on an address of its own, such as 127.0.0.2. */
-	async function start(
+	/** Starts a handler, but does not wait until it can answer. */
+	async function launch(
 		name: string,
 		ip: string,
 		brokerUrl: string,
-	): Promise<Handler> {
+	): Promise<Handler & { output: () => string }> {
 		const platform = await startPlatform(name);
 		const publicPort = await freePort();
 		const workerd =
@@ -177,33 +178,44 @@ export async function startHandlers(deployment: Deployment) {
 				signal: signal as NodeJS.Signals | null,
 			};
 		});
-		const isRunning = () => children.has(child);
+		return {
+			publicPort,
+			preflightPort,
+			kill: (signal) => child.kill(signal),
+			isRunning: () => children.has(child),
+			exited,
+			output: () => output,
+		};
+	}
+
+	/** Starts a handler on an address of its own, such as 127.0.0.2. */
+	async function start(
+		name: string,
+		ip: string,
+		brokerUrl: string,
+	): Promise<Handler> {
+		const handler = await launch(name, ip, brokerUrl);
 		for (;;) {
-			const up = await fetch(`http://${ip}:${String(publicPort)}/`, {
+			const up = await fetch(`http://${ip}:${String(handler.publicPort)}/`, {
 				headers: { Host: "localhost" },
 			}).then(
 				() => true,
 				() => false,
 			);
 			if (up) {
-				break;
+				return handler;
 			}
-			if (!isRunning()) {
-				throw new Error(`Handler exited while starting: ${output}`);
+			if (!handler.isRunning()) {
+				throw new Error(`Handler exited while starting: ${handler.output()}`);
 			}
 			await wait(50);
 		}
-		return {
-			preflightPort,
-			kill: (signal) => child.kill(signal),
-			isRunning,
-			exited,
-		};
 	}
 
 	return {
 		effects,
 		internalPort,
+		launch,
 		start,
 		close() {
 			for (const child of children) {

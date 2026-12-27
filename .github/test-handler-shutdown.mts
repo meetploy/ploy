@@ -14,8 +14,19 @@ const directory = await mkdtemp(join(tmpdir(), "ploy-handler-shutdown-"));
 const network = `ploy-handler-shutdown-${process.pid}-${Date.now()}`;
 const containers = new Set<string>();
 const heldResponses = new Set<ServerResponse>();
-const gate = createServer((_request, response) => {
+/** The orders that were carried out, as "<handler> <body>". */
+const orders: string[] = [];
+const gate = createServer((request, response) => {
 	response.setHeader("Connection", "close");
+	if (request.url === "/order") {
+		let order = "";
+		request.on("data", (chunk) => (order += String(chunk)));
+		request.on("end", () => {
+			orders.push(order);
+			response.end();
+		});
+		return;
+	}
 	heldResponses.add(response);
 	response.on("close", () => heldResponses.delete(response));
 });
@@ -236,50 +247,135 @@ async function checkDrain(throughProxy: boolean) {
 }
 
 /** Asked inside the container: a published port accepts for it. */
-async function acceptsInternalCalls(name: string): Promise<boolean> {
+async function acceptsConnections(
+	name: string,
+	port: number,
+): Promise<boolean> {
 	return await docker(
 		"exec",
 		name,
 		"bash",
 		"-c",
-		"exec 3<>/dev/tcp/127.0.0.1/8081",
+		`exec 3<>/dev/tcp/127.0.0.1/${port}`,
 	).then(
 		() => true,
 		() => false,
 	);
 }
 
-async function checkInternalPort() {
-	const name = `${network}-internal`;
-	await handler(name);
-	let finished = false;
-	const running = get(`${await address(name, 8081)}/delay`)
+/** Starts a request that runs until `releaseRequests`. */
+async function hold(name: string, port: number) {
+	const held = heldResponses.size;
+	const request = { finished: false, answer: Promise.resolve("") };
+	request.answer = get(`${await address(name, port)}/delay`)
 		.then(async (response) => await response.text())
 		.catch(String)
-		.finally(() => (finished = true));
-	// A build preflight that runs as well must not keep the internal port open.
-	const preflight = get(`${await address(name, 8082)}/delay`)
-		.then(async (response) => await response.text())
-		.catch(String);
-	await until(async () => heldResponses.size === 2, "two running calls");
-	assert.equal(await acceptsInternalCalls(name), true);
+		.finally(() => (request.finished = true));
+	await until(async () => heldResponses.size === held + 1, "a running request");
+	return request;
+}
+
+async function checkBusyPort(label: string, port: number) {
+	const name = `${network}-${label}`;
+	await handler(name);
+	const running = await hold(name, port);
+	// A build preflight that runs as well must not keep the port open.
+	const preflight = await hold(name, 8082);
+	assert.equal(await acceptsConnections(name, port), true);
 
 	await docker("kill", "--signal", "TERM", name);
 	await until(
-		async () => !(await acceptsInternalCalls(name)),
-		"refused internal calls",
+		async () => !(await acceptsConnections(name, port)),
+		`refused connections on the ${label} port`,
 	);
 	assert.equal(
 		await docker("inspect", "--format", "{{.State.Running}}", name),
 		"true",
 	);
-	assert.equal(finished, false, "the running internal call must go on");
+	assert.equal(running.finished, false, "the running request must go on");
 
 	releaseRequests();
-	assert.equal(await running, "DELAYED\n");
-	assert.equal(await preflight, "DELAYED\n");
+	assert.equal(await running.answer, "DELAYED\n");
+	assert.equal(await preflight.answer, "DELAYED\n");
 	assert.equal(await docker("wait", name), "0");
-	console.log("PASS: a stopping handler refuses new internal calls");
+	console.log(`PASS: a stopping handler refuses on its busy ${label} port`);
+}
+
+/**
+ * The proxy still knows a handler that stops and is busy. Its configuration is
+ * not in this repository; what counts here is `lb_retries 2` and no time limit.
+ */
+async function checkProxyRetry() {
+	const old = `${network}-retry-old`;
+	const next = `${network}-retry-next`;
+	const proxy = `${network}-retry-proxy`;
+	await handler(old, ["-e", "HANDLER_NAME=old"]);
+	await handler(next, ["-e", "HANDLER_NAME=next"]);
+	const caddyfile = join(directory, "Caddyfile.retry");
+	await writeFile(
+		caddyfile,
+		`{
+	debug
+}
+:80 {
+	reverse_proxy ${old}:8080 ${next}:8080 {
+		lb_policy first
+		lb_retries 2
+	}
+}`,
+	);
+	await start(
+		proxy,
+		"-p",
+		"127.0.0.1::80",
+		"-v",
+		`${caddyfile}:/etc/caddy/Caddyfile:ro`,
+		"caddy:2.11.4",
+	);
+	const url = await address(proxy, 80);
+	await until(
+		async () => (await get(url).catch(() => null))?.ok === true,
+		"Caddy",
+	);
+	const order = async (body: string) => {
+		const startedAt = performance.now();
+		const response = await fetch(`${url}/order`, {
+			...(body ? { method: "POST", body } : {}),
+			signal: AbortSignal.timeout(5_000),
+		});
+		return {
+			handler: await response.text(),
+			ms: performance.now() - startedAt,
+		};
+	};
+	assert.equal((await order("before")).handler, "old");
+
+	const running = await hold(proxy, 80);
+	await docker("kill", "--signal", "TERM", old);
+	await sleep(200);
+	orders.length = 0;
+	for (const body of ["", "a body", "x".repeat(200_000)]) {
+		const { handler: ranOn, ms } = await order(body);
+		assert.equal(ranOn, "next");
+		assert(ms < 1_000, `answered after ${ms} ms`);
+		console.log(`${body ? "POST" : "GET"} answered after ${ms.toFixed()} ms`);
+	}
+	assert.deepEqual(orders, [
+		"next ",
+		"next a body",
+		`next ${"x".repeat(200_000)}`,
+	]);
+	assert.match(
+		await docker("logs", proxy),
+		/connect: connection refused/,
+		"the proxy must have tried the stopping handler first",
+	);
+	assert.equal(running.finished, false, "the running request must go on");
+
+	releaseRequests();
+	assert.equal(await running.answer, "DELAYED\n");
+	assert.equal(await docker("wait", old), "0");
+	console.log("PASS: Caddy sends new requests to the next handler at once");
 }
 
 try {
@@ -299,6 +395,11 @@ export default {
       await (await env.GATE.fetch("http://gate/hold")).text();
       active--;
       return new Response("DELAYED\\n");
+    }
+    if (path === "/order") {
+      const order = env.HANDLER_NAME + " " + await request.text();
+      await env.GATE.fetch("http://gate/order", { method: "POST", body: order });
+      return new Response(env.HANDLER_NAME);
     }
     if (path === "/stream") {
       active++;
@@ -334,7 +435,10 @@ export default {
 const config :Workerd.Config = (
   services = [(name = "main", worker = (
     compatibilityDate = "2025-09-15",
-    bindings = [(name = "GATE", service = "internal")],
+    bindings = [
+      (name = "GATE", service = "internal"),
+      (name = "HANDLER_NAME", fromEnvironment = "HANDLER_NAME")
+    ],
     modules = [(name = "worker", esModule = ${JSON.stringify(worker)})]
   )), ${services}],
   sockets = [
@@ -355,7 +459,9 @@ const config :Workerd.Config = (
 	);
 	await checkDrain(false);
 	await checkDrain(true);
-	await checkInternalPort();
+	await checkBusyPort("internal", 8081);
+	await checkProxyRetry();
+	await checkBusyPort("public", 8080);
 
 	const fallback = `${network}-fallback`;
 	await handler(fallback, ["-e", "SANDBOX_URL=http://unresolved.invalid:4006"]);
