@@ -654,6 +654,7 @@ vi.mock("@meetploy/db", () => ({
 		month: "budget.month",
 	},
 	ProjectStatus: { DELETED: "deleted" },
+	RequestLogs: { OFF: "off" },
 	sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
 		strings,
 		values,

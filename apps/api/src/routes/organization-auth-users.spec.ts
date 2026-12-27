@@ -18,6 +18,7 @@ import {
 	EmailDomainStatus,
 	eq,
 	OrganizationRole,
+	RequestLogs,
 	tables,
 } from "@meetploy/db";
 import { authSchemaSql } from "@meetploy/tools/auth";
@@ -26,11 +27,16 @@ import { organizationAuthUsers } from "./organization-auth-users.js";
 
 import type { ServerTypes } from "@/vars.js";
 
-const { sqlite, sendEmail, sendAuthAfterHook } = vi.hoisted(() => ({
-	sqlite: { db: null as DatabaseSync | null },
-	sendEmail: vi.fn(() => Promise.resolve({ id: "email_1" })),
-	sendAuthAfterHook: vi.fn(() => Promise.resolve()),
-}));
+const { sqlite, sendEmail, sendAuthAfterHook, consumeRateLimit } = vi.hoisted(
+	() => ({
+		sqlite: { db: null as DatabaseSync | null },
+		sendEmail: vi.fn(() => Promise.resolve({ id: "email_1" })),
+		sendAuthAfterHook: vi.fn(() => Promise.resolve()),
+		consumeRateLimit: vi.fn((_key: string) =>
+			Promise.resolve({ allowed: true, retryAfter: 0 }),
+		),
+	}),
+);
 
 vi.mock("@/lib/db-service-client.js", () => ({
 	postToDbService: (payload: {
@@ -64,7 +70,7 @@ vi.mock("@meetploy/tools", async (importOriginal) => ({
 
 vi.mock("@meetploy/cache", async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	consumeRateLimit: () => Promise.resolve({ allowed: true, retryAfter: 0 }),
+	consumeRateLimit,
 }));
 
 const testApp = new OpenAPIHono<ServerTypes>();
@@ -243,6 +249,26 @@ describe("organization auth users", () => {
 		expect(
 			(await request(ownerId, "/users/nope/verification-email", "POST")).status,
 		).toBe(404);
+	});
+
+	test("counts limits under a hash while request logs are off", async () => {
+		const resend = async (requestLogs: RequestLogs) => {
+			await db
+				.update(tables.project)
+				.set({ requestLogs })
+				.where(eq(tables.project.organizationId, organizationId));
+			consumeRateLimit.mockClear();
+			await request(ownerId, "/users/u22/verification-email", "POST");
+			return consumeRateLimit.mock.calls.map(([limitKey]) => limitKey);
+		};
+		const clear = await resend(RequestLogs.FULL);
+		expect(clear.length).toBeGreaterThan(0);
+		expect(clear.join()).not.toMatch(/ploy-auth:[0-9a-f]{64}/);
+		for (const limitKey of await resend(RequestLogs.OFF)) {
+			expect(limitKey).toMatch(/^ploy-auth:[0-9a-f]{64}$/);
+		}
+		expect(consumeRateLimit).toHaveBeenCalledTimes(clear.length);
+		await resend(RequestLogs.FULL);
 	});
 
 	test("names the display name in the email, not in the sender", async () => {

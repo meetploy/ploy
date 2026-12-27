@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requestLogsSchema } from "@/lib/analytics-hourly.js";
 import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
@@ -2218,6 +2219,7 @@ const getProjectRequestLogsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						requestLogs: requestLogsSchema,
 						logs: z.array(requestLogSchema),
 						total: z.number(),
 						limit: z.number(),
@@ -2407,7 +2409,12 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	const deploymentIds = projectDeployments.map((d) => d.id);
 
 	if (deploymentIds.length === 0) {
-		return c.json({ logs: [], total: 0, limit });
+		return c.json({
+			requestLogs: project.requestLogs,
+			logs: [],
+			total: 0,
+			limit,
+		});
 	}
 
 	if (targetDeploymentId && !deploymentIds.includes(targetDeploymentId)) {
@@ -2426,6 +2433,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	});
 
 	return c.json({
+		requestLogs: project.requestLogs,
 		logs: page.logs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
