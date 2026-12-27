@@ -40,7 +40,8 @@ echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY
 # which the manifest passes as HANDLER_MEMORY_REQUEST_BYTES through the Downward
 # API. The rest covers workerd itself, the platform workers, the deployment
 # cache, and workers evicted while a request still holds them. Without either,
-# the budget the image was built with stays.
+# the script's default applies. It also reads WORKER_MEMORY_BUDGET_BYTES and
+# WORKER_MEMORY_LIMIT_BYTES, which limit each single worker.
 cache_bytes=${WORKER_CACHE_MEMORY_BYTES:-}
 if [ -z "$cache_bytes" ] && [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
 	percent=${WORKER_CACHE_MEMORY_PERCENT:-60}
@@ -56,9 +57,9 @@ if [ -z "$cache_bytes" ] && [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
 	fi
 	cache_bytes=$((HANDLER_MEMORY_REQUEST_BYTES / 100 * percent))
 fi
-if [ -n "$cache_bytes" ]; then
-	sh /app/configure-workerd-loader.sh workerd.capnp "$cache_bytes"
-	echo "Worker cache budget: $cache_bytes bytes"
+# The npm binary, the fallback below, has none of these settings.
+if [ -n "${WORKERD_BIN:-}" ]; then
+	sh /app/configure-workerd-loader.sh workerd.capnp "$WORKERD_BIN" "$cache_bytes"
 fi
 
 # Bypass pnpm's shell launcher so tini delivers SIGTERM to the draining server.

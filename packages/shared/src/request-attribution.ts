@@ -27,6 +27,7 @@ const ATTRIBUTION_VALUES = {
 		"application_response",
 		"worker_invocation_failed",
 		"cpu_limit_exceeded",
+		"memory_limit_exceeded",
 		"platform_request_failed",
 		"unknown",
 	],

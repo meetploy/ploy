@@ -323,6 +323,37 @@ describe("handler tail request log deduplication", () => {
 		expect(log.exception?.message.length).toBeLessThan(1100);
 	});
 
+	it("logs why a user worker stopped at its memory limit", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail(
+			[
+				{
+					...requestEvent("d-project123-deployment456"),
+					logs: [],
+					outcome: "exceededMemory",
+				},
+			],
+			{ internal: { fetch: fetchMock } },
+		);
+
+		const call = fetchMock.mock.calls.find(
+			(c) => c[0] === "http://internal/logs/ingest",
+		);
+		const body = JSON.parse((call?.[1] as RequestInit).body as string) as {
+			event: { logs: unknown[] };
+		};
+		expect(body.event.logs).toEqual([
+			expect.objectContaining({
+				level: "error",
+				message: [
+					"Worker exceeded its memory limit and was stopped. The next request starts it again. Look for data that is kept between requests, or read large bodies as a stream.",
+				],
+				metadata: { source: "worker", platform: "memoryLimit" },
+			}),
+		]);
+	});
+
 	it("logs why a user worker stopped at its CPU limit", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 

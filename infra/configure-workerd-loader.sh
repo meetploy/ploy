@@ -1,28 +1,58 @@
 #!/bin/sh
-# Usage: configure-workerd-loader.sh <workerd.capnp> [bytes]. Caps the memory of
-# tenant workers the handler keeps loaded: once the cached workers exceed the
-# budget, workerd unloads the least recently used ones, which reload on their
-# next request. Only Ploy's workerd build (install-workerd.sh) understands
-# maxCachedMemoryBytes, so images apply it here instead of in
-# apps/handler/workerd.capnp, which local dev runs on npm workerd.
+# Usage: configure-workerd-loader.sh <workerd.capnp> <workerd binary> [cache bytes]
+# Limits the memory of tenant workers in the handler. Only Ploy's workerd build
+# (install-workerd.sh) understands these settings, so images apply them here
+# instead of in apps/handler/workerd.capnp, which local dev runs on npm workerd.
 #
-# Images run this at build time for a default, and handler-entrypoint.sh runs it
-# again at start-up to apply the pod's own budget, so it replaces any existing
-# value. 0 removes the budget.
+# - Cache: once all cached workers together exceed it (default 1 GiB), the least
+#   recently used ones are unloaded and reload on their next request.
+# - WORKER_MEMORY_BUDGET_BYTES (default 512 MiB): one worker that stays above it
+#   is unloaded; its running requests finish. A warning is logged at half of it.
+# - WORKER_MEMORY_LIMIT_BYTES (default 1 GiB): one worker that reaches it is
+#   stopped; its running requests fail. Must not be lower than the budget.
+#
+# 0 turns a limit off. The last two are left out, with a message, for a workerd
+# build that does not know them yet and would refuse to start.
+#
+# Images run this at build time for the defaults, and handler-entrypoint.sh runs
+# it again at start-up to apply the pod's own values, so it replaces existing
+# ones.
 set -eu
 
 config=$1
-bytes=${2:-1073741824}
+workerd=$2
+cache=${3:-1073741824}
+budget=${WORKER_MEMORY_BUDGET_BYTES:-536870912}
+limit=${WORKER_MEMORY_LIMIT_BYTES:-1073741824}
 
-case "$bytes" in
-	'' | *[!0-9]*)
-		echo "invalid byte count: $bytes" >&2
-		exit 1
-		;;
-esac
+for bytes in "$cache" "$budget" "$limit"; do
+	case "$bytes" in
+		*[!0-9]*)
+			echo "invalid byte count: $bytes" >&2
+			exit 1
+			;;
+	esac
+done
+if [ "$limit" -ne 0 ] && [ "$limit" -lt "$budget" ]; then
+	echo "WORKER_MEMORY_LIMIT_BYTES must not be lower than WORKER_MEMORY_BUDGET_BYTES" >&2
+	exit 1
+fi
+if [ ! -r "$workerd" ]; then
+	echo "workerd binary not found: $workerd" >&2
+	exit 1
+fi
 
-sed -i "s/(name = \"loader\", workerLoader = ([^)]*))/(name = \"loader\", workerLoader = (maxCachedMemoryBytes = $bytes))/" "$config"
-if ! grep -q "workerLoader = (maxCachedMemoryBytes = $bytes)" "$config"; then
+settings="maxCachedMemoryBytes = $cache"
+# workerd embeds its configuration schema, field names included.
+if grep -q workerMemoryLimitBytes "$workerd"; then
+	settings="$settings, workerMemoryBudgetBytes = $budget, workerMemoryLimitBytes = $limit"
+else
+	echo "This workerd build has no memory limit per worker"
+fi
+
+sed -i "s/(name = \"loader\", workerLoader = ([^)]*))/(name = \"loader\", workerLoader = ($settings))/" "$config"
+if ! grep -q "workerLoader = ($settings)" "$config"; then
 	echo "loader binding not found in $config" >&2
 	exit 1
 fi
+echo "Worker memory: $settings"
