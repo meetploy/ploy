@@ -3656,6 +3656,11 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		export default {
 			async fetch(request, env) {
 				if (new URL(request.url).pathname === "/plain") return new Response("plain");
+				if (new URL(request.url).pathname === "/size") {
+					if (env.SANDBOX.capabilities.launchMachineType !== true) return new Response("no sizes");
+					await env.SANDBOX.get("task", { machineType: "large" }).startProcess("agent");
+					return new Response("large");
+				}
 				if (new URL(request.url).pathname === "/unchecked") {
 					await env.SANDBOX.get("task", { ttlSeconds: ${String(TASK_TTL_SECONDS)} }).exec("true");
 					return new Response("ran");
@@ -3679,6 +3684,8 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		const calls: { path: string; launch?: unknown }[] = [];
 		const service = {
 			state: "away" as "away" | "hanging" | "docker" | "enforcing",
+			/** Whether the provider applies a size; a service from before has no answer. */
+			sizes: true as true | undefined,
 			calls,
 			questions: () =>
 				calls.filter(({ path }) => path.endsWith("/capabilities")).length,
@@ -3704,7 +3711,10 @@ describe("sandbox launch TTL of a loaded worker", () => {
 				}
 				const enforces = service.state === "enforcing";
 				if (pathname === "/v1/sandboxes/capabilities") {
-					return Response.json({ launchTtlSeconds: enforces });
+					return Response.json({
+						launchTtlSeconds: enforces,
+						launchMachineType: enforces && service.sizes,
+					});
 				}
 				return body?.launch && !enforces
 					? new Response(
@@ -3926,6 +3936,29 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		expect(await copy.get("/task")).toMatchObject({ status: 200 });
 		// A yes is not asked again.
 		expect(sandbox.questions()).toBe(21);
+	});
+
+	it("a loaded worker that asked a service from before the machine size learns it without a reload", async () => {
+		const sandbox = sandboxService();
+		sandbox.state = "enforcing";
+		sandbox.sizes = undefined;
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/size")).toMatchObject({ text: "no sizes" });
+
+		sandbox.sizes = true;
+		await copy.passSeconds(5);
+		// This request asks and does not wait for the answer.
+		expect(await copy.get("/plain")).toMatchObject({ text: "plain" });
+		await vi.waitFor(async () => {
+			expect(await copy.get("/size")).toMatchObject({ text: "large" });
+		});
+		await copy.passSeconds(3600);
+		expect(await copy.get("/size")).toMatchObject({ text: "large" });
+		expect(sandbox.questions()).toBe(2);
+		expect(starts(sandbox).at(-1)).toEqual({
+			path: STARTED.path,
+			launch: { machineType: "large" },
+		});
 	});
 
 	it("every cron pass asks again until there is a yes, also right after a failed question", async () => {

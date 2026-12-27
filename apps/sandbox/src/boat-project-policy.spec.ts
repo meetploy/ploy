@@ -12,6 +12,7 @@ import type { BoatApi } from "@boatdev/sdk";
 import type { db, tables } from "@meetploy/db";
 import type * as DatabaseModule from "@meetploy/db";
 import type { SandboxRecord } from "@meetploy/sandbox-core";
+import type { SandboxLaunchOptions } from "@meetploy/shared";
 
 const findOperation = vi.hoisted(() => vi.fn());
 vi.mock("@meetploy/db", async (original) => ({
@@ -219,9 +220,11 @@ describe("approved native execution budget", () => {
 		},
 	);
 	test.each([
-		{ machineType: "large" },
-		{ machineType: "default" },
+		{ machineType: "xlarge" },
 		{ machineType: "" },
+		{ machineType: 4 },
+		{ machineType: null },
+		{ machineType: ["large"] },
 		{ ttlSeconds: 601 },
 		{ ttlSeconds: 86400 },
 		{ ttlSeconds: 0 },
@@ -231,9 +234,42 @@ describe("approved native execution budget", () => {
 		{ ttlSeconds: Number.POSITIVE_INFINITY },
 	])("rejects requests outside the approved budget %j", async (launch) => {
 		await expect(
-			resolveNativeProjectLaunch(scope, launch, null, "boat", fixture().policy),
+			resolveNativeProjectLaunch(
+				scope,
+				launch as SandboxLaunchOptions,
+				null,
+				"boat",
+				fixture().policy,
+			),
 		).rejects.toThrow("execution limits");
 	});
+	test.each(["small", "default", "large"])(
+		"a launch and a resume get the size they ask for (%s) under the same key",
+		async (machineType) => {
+			const { policy } = fixture();
+			const stopped = {
+				status: "sleeping",
+				containerId: "bx_previous",
+				image: "boat-template:snapshot-fixture",
+				launchPolicyKey: "db:project-fixture:7:boat:small:600",
+			} as SandboxRecord;
+			for (const existing of [null, stopped]) {
+				expect(
+					await resolveNativeProjectLaunch(
+						scope,
+						{ machineType },
+						existing,
+						"boat",
+						policy,
+					),
+				).toMatchObject({
+					machineType,
+					ttlSeconds: 600,
+					launchPolicyKey: "db:project-fixture:7:boat:small:600",
+				});
+			}
+		},
+	);
 	test.each([1800, 3600, 3601, 10800])(
 		"honours a project's raised approved TTL of %is only when explicitly requested",
 		async (ttlSeconds) => {
