@@ -68,14 +68,14 @@ describe("stop({ run }) under ploy dev", () => {
 		const manager = createEmulatorSandboxManager();
 		await manager.exec(scope, "true");
 		const { run } = await manager.inspect(scope, { run: true });
-		expect(await manager.stopRun(scope, run)).toEqual({ outcome: "accepted" });
-		expect(await manager.stopRun(scope, run)).toEqual({
+		expect(await manager.stopRun(scope, run!)).toEqual({ outcome: "accepted" });
+		expect(await manager.stopRun(scope, run!)).toEqual({
 			outcome: "already_stopped",
 		});
 		expect((await manager.inspect(scope)).knownStopped).toBe(true);
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		expect((await manager.exec(scope, "true")).stdout).toBe("ran");
-		expect(await manager.stopRun(scope, run)).toEqual({ outcome: "refused" });
+		expect(await manager.stopRun(scope, run!)).toEqual({ outcome: "refused" });
 		expect(docker.stop).toHaveBeenCalledOnce();
 		expect(docker.destroy).not.toHaveBeenCalled();
 	});
