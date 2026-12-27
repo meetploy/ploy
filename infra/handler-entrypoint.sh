@@ -39,26 +39,42 @@ echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY
 # WORKER_CACHE_MEMORY_PERCENT (default 60) of the container's memory request,
 # which the manifest passes as HANDLER_MEMORY_REQUEST_BYTES through the Downward
 # API. The rest covers workerd itself, the platform workers, the deployment
-# cache, and workers evicted while a request still holds them. The script also
-# reads WORKER_MEMORY_BUDGET_BYTES and WORKER_MEMORY_LIMIT_BYTES, which limit each
-# single worker. With none of these set, what the image was built with stays, and
-# the file may be read-only.
-cache_bytes=${WORKER_CACHE_MEMORY_BYTES:-}
-if [ -z "$cache_bytes" ] && [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
-	percent=${WORKER_CACHE_MEMORY_PERCENT:-60}
+# cache, and workers evicted while a request still holds them.
+#
+# HANDLER_MEMORY_TARGET_PERCENT (default 60, 0 = off) of the same request is the
+# line above which the process hands freed memory back.
+# HANDLER_MEMORY_TARGET_BYTES sets it outright.
+#
+# The script also reads WORKER_MEMORY_BUDGET_BYTES and WORKER_MEMORY_LIMIT_BYTES,
+# which limit each single worker. With none of these set, what the image was built
+# with stays, and the file may be read-only.
+share_of_request() {
+	name=$1
+	percent=$2
+	min=$3
 	case "$HANDLER_MEMORY_REQUEST_BYTES$percent" in
 		*[!0-9]*)
-			echo "ERROR: HANDLER_MEMORY_REQUEST_BYTES and WORKER_CACHE_MEMORY_PERCENT must be integers" >&2
-			exit 1
+			echo "ERROR: HANDLER_MEMORY_REQUEST_BYTES and $name must be integers" >&2
+			return 1
 			;;
 	esac
-	if [ "$percent" -lt 1 ] || [ "$percent" -gt 90 ]; then
-		echo "ERROR: WORKER_CACHE_MEMORY_PERCENT must be between 1 and 90" >&2
-		exit 1
+	if [ "$percent" -lt "$min" ] || [ "$percent" -gt 90 ]; then
+		echo "ERROR: $name must be between $min and 90" >&2
+		return 1
 	fi
-	cache_bytes=$((HANDLER_MEMORY_REQUEST_BYTES / 100 * percent))
+	echo $((HANDLER_MEMORY_REQUEST_BYTES / 100 * percent))
+}
+cache_bytes=${WORKER_CACHE_MEMORY_BYTES:-}
+if [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
+	if [ -z "$cache_bytes" ]; then
+		cache_bytes=$(share_of_request WORKER_CACHE_MEMORY_PERCENT "${WORKER_CACHE_MEMORY_PERCENT:-60}" 1)
+	fi
+	if [ -z "${HANDLER_MEMORY_TARGET_BYTES:-}" ]; then
+		HANDLER_MEMORY_TARGET_BYTES=$(share_of_request HANDLER_MEMORY_TARGET_PERCENT "${HANDLER_MEMORY_TARGET_PERCENT:-60}" 0)
+		export HANDLER_MEMORY_TARGET_BYTES
+	fi
 fi
-own_values=$cache_bytes${WORKER_MEMORY_BUDGET_BYTES:-}${WORKER_MEMORY_LIMIT_BYTES:-}
+own_values=$cache_bytes${WORKER_MEMORY_BUDGET_BYTES:-}${WORKER_MEMORY_LIMIT_BYTES:-}${HANDLER_MEMORY_TARGET_BYTES:-}
 # The npm binary, the fallback below, has none of these settings.
 if [ -n "${WORKERD_BIN:-}" ] && [ -n "$own_values" ]; then
 	sh /app/configure-workerd-loader.sh workerd.capnp "$WORKERD_BIN" "$cache_bytes"
