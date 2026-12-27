@@ -23,19 +23,10 @@ import {
 
 import type * as LoggerModule from "@meetploy/logger";
 import type { SandboxClient } from "@meetploy/shared";
-import type { PgTable } from "drizzle-orm/pg-core";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const STATIC_TOKEN = "deletion-refusal-fixture-static-token";
-/** These tests come before the change; the casts go when it is there. */
-const NOT_WRITTEN_YET: string = "./deletion-refusals.js";
-interface TablesToCome {
-	sandboxDeletionRefusal: PgTable;
-}
-interface ClientToCome extends SandboxClient {
-	deletionState?: () => Promise<{ state: string; refusedSince?: number }>;
-}
 const ALARM = "Sandbox deletions refused for more than a day";
 
 // The job works on every refusal it finds.
@@ -77,14 +68,9 @@ async function startService(key = "limited") {
 	const { BoatRuntime } = await import("./boat-runtime.js");
 	const { sweepRetention } = await import("./retention.js");
 	const { authorizeSandboxScope } = await import("./scope.js");
-	const { deletionRefusals, retryRefusedDeletions } = (await import(
-		NOT_WRITTEN_YET
-	).catch(() => ({ retryRefusedDeletions: async () => 0 }))) as {
-		deletionRefusals: {
-			resolve: (handle: string, resolution: string) => Promise<void>;
-		};
-		retryRefusedDeletions: (boat: unknown) => Promise<number>;
-	};
+	const { deletionRefusals, retryRefusedDeletions } = await import(
+		"./deletion-refusals.js"
+	);
 	const { createSandboxRoutes } = await import("@meetploy/sandbox-core");
 	const { db, pool, sql, tables } = await import("@meetploy/db");
 	const { logger } = await import("@meetploy/logger");
@@ -186,11 +172,9 @@ interface Refusal {
 /** Through SQL, so that the time zone of the driver plays no part. */
 async function refusals(): Promise<Refusal[]> {
 	const { db, sql } = service;
-	const { rows } = await db
-		.execute(
-			sql`SELECT handle, sandbox_id, refused_at AT TIME ZONE 'UTC' AS refused_at, last_tried_at AT TIME ZONE 'UTC' AS last_tried_at, reported_at AT TIME ZONE 'UTC' AS reported_at, resolved_at AT TIME ZONE 'UTC' AS resolved_at, resolution FROM sandbox_deletion_refusal ORDER BY refused_at, handle`,
-		)
-		.catch(() => ({ rows: [] as Record<string, unknown>[] }));
+	const { rows } = await db.execute(
+		sql`SELECT handle, sandbox_id, refused_at AT TIME ZONE 'UTC' AS refused_at, last_tried_at AT TIME ZONE 'UTC' AS last_tried_at, reported_at AT TIME ZONE 'UTC' AS reported_at, resolved_at AT TIME ZONE 'UTC' AS resolved_at, resolution FROM sandbox_deletion_refusal ORDER BY refused_at, handle`,
+	);
 	return rows.map((row) => {
 		const date = (value: unknown) => (value ? new Date(String(value)) : null);
 		return {
@@ -248,7 +232,7 @@ async function binding(
 	const initialize = runInNewContext(
 		`${code.replace("export function initializeSandbox", "function initializeSandbox")}\ninitializeSandbox;`,
 		{ Response, AbortSignal },
-	) as (...args: unknown[]) => { get: (id: string) => ClientToCome };
+	) as (...args: unknown[]) => { get: (id: string) => SandboxClient };
 	return initialize(
 		"SANDBOX",
 		{
@@ -468,6 +452,7 @@ describe("a deletion that Boat refuses", () => {
 			boat.behaviour.stopAnswer = undefined;
 			await withoutTable(attempt);
 			expect(errors).toHaveLength(2);
+			expect(errors[1]).not.toMatch(/boat/i);
 			await post("destroy", sandbox);
 			await post("deletion-state", sandbox);
 			for (const text of [...answers, ...errors]) {
@@ -558,7 +543,7 @@ describe("refused elsewhere", () => {
 		const runtime = new BoatRuntime({
 			readyTimeoutMs: 0,
 			deletionRefusals: service.deletionRefusals,
-		} as object);
+		});
 		boat.behaviour.createdState = "provisioning";
 		await expect(
 			runtime.launch({
@@ -790,6 +775,71 @@ describe("the job that tries again", () => {
 		});
 	});
 
+	test("a later deletion that goes through counts, though an earlier machine is still refused", async () => {
+		const sandbox = await refuse(await createProject(), "task");
+		service = await startService("own");
+		expect((await post("launch", sandbox)).status).toBe(200);
+		const { containerId } = (await readRow(sandbox.id))!;
+		logs.length = 0;
+		boat.requests.length = 0;
+		expect((await post("destroy", sandbox)).body).toEqual({
+			ok: true,
+			deletion: "refused",
+		});
+		expect(deletes()).toEqual([containerId]);
+		expect(messages("info")).toContain("Sandbox destroyed");
+		expect(messages("info")).not.toContain("Sandbox stopped, deletion refused");
+		expect(await refusals()).toMatchObject([
+			{ handle: sandbox.handle, resolved_at: null },
+		]);
+	});
+
+	test("stops as soon as another instance has the lock", async () => {
+		const start = Date.now() - 48 * HOUR;
+		setClock(start);
+		const project = await createProject();
+		await refuse(project, "one");
+		await refuse(project, "two");
+		setClock(start + 25 * HOUR);
+		boat.requests.length = 0;
+		const { db, runtime, sql } = service;
+		const original = runtime.requestDeletion.bind(runtime);
+		vi.spyOn(runtime, "requestDeletion").mockImplementation(async (handle) => {
+			await db.execute(
+				sql`UPDATE lock SET owner = 'other' WHERE key = 'sandbox:refused-deletions'`,
+			);
+			return await original(handle);
+		});
+		try {
+			await service.job();
+			expect(deletes()).toHaveLength(1);
+			expect(messages("error")).toEqual([]);
+		} finally {
+			await db.execute(
+				sql`DELETE FROM lock WHERE key = 'sandbox:refused-deletions'`,
+			);
+		}
+	});
+
+	test("an alarm that could not be noted down comes again", async () => {
+		const start = Date.now() - 48 * HOUR;
+		setClock(start);
+		await refuse(await createProject(), "task");
+		setClock(start + 25 * HOUR);
+		const { db, sql } = service;
+		await db.execute(
+			sql`ALTER TABLE sandbox_deletion_refusal ADD CONSTRAINT unreported CHECK (reported_at IS NULL)`,
+		);
+		await expect(service.job()).rejects.toThrow();
+		expect(messages("error")).toEqual([ALARM]);
+		await db.execute(
+			sql`ALTER TABLE sandbox_deletion_refusal DROP CONSTRAINT unreported`,
+		);
+		await service.job();
+		await service.job();
+		expect(messages("error")).toEqual([ALARM, ALARM]);
+	});
+
 	test("refused again later keeps the time of the first refusal", async () => {
 		const start = Date.now() - 3 * HOUR;
 		setClock(start);
@@ -811,17 +861,15 @@ describe("the job that tries again", () => {
 	test("50 per run, those that waited longest first, an hour between two tries", async () => {
 		const start = Date.now() - 6 * HOUR;
 		const { db, tables } = service;
-		await db
-			.insert((tables as unknown as TablesToCome).sandboxDeletionRefusal)
-			.values(
-				Array.from({ length: 60 }, (_, index) => ({
-					provider: "boat",
-					handle: `bx_${String(index).padStart(2, "0")}`,
-					sandboxId: `record-${String(index)}`,
-					refusedAt: new Date(start),
-					lastTriedAt: new Date(start - index),
-				})),
-			);
+		await db.insert(tables.sandboxDeletionRefusal).values(
+			Array.from({ length: 60 }, (_, index) => ({
+				provider: "boat",
+				handle: `bx_${String(index).padStart(2, "0")}`,
+				sandboxId: `record-${String(index)}`,
+				refusedAt: new Date(start),
+				lastTriedAt: new Date(start - index),
+			})),
+		);
 		for (let index = 0; index < 60; index++) {
 			addMachine(`bx_${String(index).padStart(2, "0")}`, "");
 		}
@@ -889,17 +937,15 @@ describe("the job that tries again", () => {
 	test("the alarm lists 20 machines at most and counts all", async () => {
 		const start = Date.now() - 48 * HOUR;
 		const { db, tables } = service;
-		await db
-			.insert((tables as unknown as TablesToCome).sandboxDeletionRefusal)
-			.values(
-				Array.from({ length: 25 }, (_, index) => ({
-					provider: "boat",
-					handle: `bx_${String(index)}`,
-					sandboxId: "record",
-					refusedAt: new Date(start + index),
-					lastTriedAt: new Date(),
-				})),
-			);
+		await db.insert(tables.sandboxDeletionRefusal).values(
+			Array.from({ length: 25 }, (_, index) => ({
+				provider: "boat",
+				handle: `bx_${String(index)}`,
+				sandboxId: "record",
+				refusedAt: new Date(start + index),
+				lastTriedAt: new Date(),
+			})),
+		);
 		await service.job();
 		const [alarm] = logs.filter((entry) => entry.level === "error");
 		expect(alarm.data).toMatchObject({ count: 25 });

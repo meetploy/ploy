@@ -159,7 +159,11 @@ function launchRecoveryTests() {
 		expect(await manager.info(scope)).toMatchObject({ status: "destroyed" });
 		expect(await manager.peekProcess(scope, "old-process")).toBeNull();
 		expect(f.runtime.destroy).toHaveBeenCalledOnce();
-		expect(f.runtime.destroy).toHaveBeenCalledWith("retained", "owned-volume");
+		expect(f.runtime.destroy).toHaveBeenCalledWith(
+			"retained",
+			"owned-volume",
+			"record",
+		);
 		expect(f.runtime.launch).not.toHaveBeenCalled();
 		expect(f.runtime.state).not.toHaveBeenCalled();
 		expect(f.runtime.writeFile).not.toHaveBeenCalled();

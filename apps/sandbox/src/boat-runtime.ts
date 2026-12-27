@@ -148,6 +148,20 @@ export interface BoatRuntimeOptions {
 	readyTimeoutMs?: number;
 	/** Preconfigured client (tests); defaults to one built from the options. */
 	api?: BoatApi;
+	/** Without it, a deletion that Boat refuses is a failed one. */
+	deletionRefusals?: BoatDeletionRefusals;
+}
+
+/** Ploy's own record of the machines Boat refused to delete. */
+export interface BoatDeletionRefusals {
+	record: (handle: string, recordId: string) => Promise<void>;
+	/** No-op for a machine without an open refusal. */
+	resolve: (
+		handle: string,
+		resolution: "accepted" | "not_found",
+	) => Promise<void>;
+	/** First refusal of the record's machines that is still open. */
+	openSince: (recordId: string) => Promise<Date | undefined>;
 }
 
 /**
@@ -502,8 +516,10 @@ export class BoatRuntime implements SandboxRuntime {
 	private readonly templateSnapshotId?: string;
 	private readonly org?: string;
 	private readonly readyTimeoutMs: number;
+	private readonly deletionRefusals?: BoatDeletionRefusals;
 
 	constructor(options: BoatRuntimeOptions = {}) {
+		this.deletionRefusals = options.deletionRefusals;
 		this.logger = options.logger ?? defaultLogger;
 		this.api = options.api ?? createBoatApi(options);
 		const ttlFromEnv = process.env.BOAT_TTL_SECONDS
@@ -855,7 +871,9 @@ export class BoatRuntime implements SandboxRuntime {
 		} catch (error) {
 			// A persisted allocation remains recoverable even if readiness is uncertain.
 			if (!spec.onAllocated) {
-				await this.destroy(sandboxId).catch(() => undefined);
+				await this.destroy(sandboxId, spec.volumeName, spec.id).catch(
+					() => undefined,
+				);
 			}
 			throw error;
 		}
@@ -1191,7 +1209,11 @@ export class BoatRuntime implements SandboxRuntime {
 		});
 	}
 
-	async destroy(handle: string | null): Promise<void> {
+	async destroy(
+		handle: string | null,
+		_volumeName: string,
+		recordId: string,
+	): Promise<"refused" | undefined> {
 		if (!handle || !isBoatId(handle)) {
 			return;
 		}
@@ -1206,12 +1228,13 @@ export class BoatRuntime implements SandboxRuntime {
 			operationId = accepted.operation.id;
 		} catch (error) {
 			if (isNotFound(error)) {
+				await this.settleRefusal(handle, "not_found");
 				return;
 			}
 			// A scoped key with sandbox.delete-own cannot delete sandboxes that an
-			// earlier key created. Archive it instead and let the caller replace it;
-			// an account owner has to delete it (reported below).
-			if (await isActionForbidden(error)) {
+			// earlier key created. Archive it instead and let the caller replace it.
+			// The recorded refusal is tried again (see deletion-refusals.ts).
+			if (await isDeletionRefused(error)) {
 				await this.stop(handle).catch(() => {
 					throw error;
 				});
@@ -1220,13 +1243,15 @@ export class BoatRuntime implements SandboxRuntime {
 					"Boat sandbox could not be deleted with this API key; left archived for an account owner to delete",
 					{ sandboxId: handle },
 				);
-				return;
+				await this.recordRefusal(handle, recordId);
+				return "refused";
 			}
 			throw new Error(`boat delete failed: ${await describeBoatError(error)}`, {
 				cause: error,
 			});
 		}
 		this.privateDirs.delete(handle);
+		await this.settleRefusal(handle, "accepted");
 		// Follow the erase briefly so failures show up in logs. Data can legitimately
 		// outlive this (e.g. waiting for upload links to expire), so don't block on it.
 		const deadline = Date.now() + DELETE_SETTLE_TIMEOUT_MS;
@@ -1246,6 +1271,64 @@ export class BoatRuntime implements SandboxRuntime {
 				return;
 			}
 			await new Promise((resolve) => setTimeout(resolve, 2000));
+		}
+	}
+
+	/** Just the delete request: no stop, no waiting and nothing recorded. */
+	async requestDeletion(
+		handle: string,
+	): Promise<"accepted" | "not_found" | "refused"> {
+		try {
+			await this.api.deleteSandbox({
+				sandboxId: handle,
+				xAsciiConfirmDelete: handle,
+			});
+			return "accepted";
+		} catch (error) {
+			if (isNotFound(error)) {
+				return "not_found";
+			}
+			if (await isDeletionRefused(error)) {
+				return "refused";
+			}
+			throw new Error(`boat delete failed: ${await describeBoatError(error)}`, {
+				cause: error,
+			});
+		}
+	}
+
+	async deletionRefusedSince(recordId: string): Promise<Date | undefined> {
+		return await this.deletionRefusals?.openSince(recordId);
+	}
+
+	/** A refusal nobody knows of would look like a deletion, so failing is right. */
+	private async recordRefusal(handle: string, recordId: string): Promise<void> {
+		try {
+			if (!this.deletionRefusals) {
+				throw new Error("No store for refused deletions");
+			}
+			await this.deletionRefusals.record(handle, recordId);
+		} catch (error) {
+			this.logger.warn("Could not record a refused Boat sandbox deletion", {
+				sandboxId: handle,
+				error: errorCode(error),
+			});
+			throw new Error("The refused deletion could not be recorded");
+		}
+	}
+
+	/** Best effort: the deletion went through, and the retry job settles it too. */
+	private async settleRefusal(
+		handle: string,
+		resolution: "accepted" | "not_found",
+	): Promise<void> {
+		try {
+			await this.deletionRefusals?.resolve(handle, resolution);
+		} catch (error) {
+			this.logger.warn("Could not settle a refused Boat sandbox deletion", {
+				sandboxId: handle,
+				error: errorCode(error),
+			});
 		}
 	}
 
@@ -1335,7 +1418,7 @@ export class BoatRuntime implements SandboxRuntime {
 			);
 			for (const sandbox of recent) {
 				if (sandbox.name === name) {
-					await this.destroy(sandbox.id);
+					await this.destroy(sandbox.id, "", recordId);
 				}
 			}
 			cursor =
@@ -1945,13 +2028,17 @@ function isTimeout(error: unknown): boolean {
 	}
 	return false;
 }
-/** A 403 because this API key's scope doesn't include the action. */
-async function isActionForbidden(error: unknown): Promise<boolean> {
+/**
+ * A 403 because of this API key: its scope doesn't include the action, or not
+ * this sandbox. Boat doesn't say which one a delete-own key gets.
+ */
+async function isDeletionRefused(error: unknown): Promise<boolean> {
 	if (!(error instanceof ResponseError) || error.response.status !== 403) {
 		return false;
 	}
+	const { code } = await captureBoatErrorFacts(error);
 	return (
-		(await captureBoatErrorFacts(error)).code === "api_key_action_forbidden"
+		code === "api_key_action_forbidden" || code === "api_key_sandbox_forbidden"
 	);
 }
 
@@ -2018,6 +2105,7 @@ function captureBoatErrorFacts(error: ResponseError): Promise<BoatErrorFacts> {
 				"artifact_failed",
 				"stop_failed",
 				"api_key_action_forbidden",
+				"api_key_sandbox_forbidden",
 				"rate_limited",
 				"limit_reached",
 				"no_ready_machine",

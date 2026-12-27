@@ -25,7 +25,9 @@ describe("BoatRuntime with a handle from another provider", () => {
 
 	test("stop and destroy are no-ops", async () => {
 		await expect(runtime.stop(dockerContainerId)).resolves.toBeUndefined();
-		await expect(runtime.destroy(dockerContainerId)).resolves.toBeUndefined();
+		await expect(
+			runtime.destroy(dockerContainerId, "", "record"),
+		).resolves.toBeUndefined();
 	});
 });
 
@@ -982,9 +984,18 @@ describe("BoatRuntime destroy", () => {
 			.mockResolvedValueOnce({ sandbox: { state: "ready" } })
 			.mockResolvedValue({ sandbox: { state: "archived" } });
 		(api as unknown as { get: typeof get }).get = get;
+		const record = vi.fn(async () => {});
 		await expect(
-			new BoatRuntime({ api }).destroy("bx_otherkey"),
-		).resolves.toBeUndefined();
+			new BoatRuntime({
+				api,
+				deletionRefusals: {
+					record,
+					resolve: async () => {},
+					openSince: async () => undefined,
+				},
+			}).destroy("bx_otherkey", "", "record"),
+		).resolves.toBe("refused");
+		expect(record).toHaveBeenCalledExactlyOnceWith("bx_otherkey", "record");
 		expect(stop).toHaveBeenCalledWith({ sandboxId: "bx_otherkey" });
 	});
 
@@ -999,7 +1010,7 @@ describe("BoatRuntime destroy", () => {
 				),
 		});
 		await expect(
-			new BoatRuntime({ api }).destroy("bx_23456789"),
+			new BoatRuntime({ api }).destroy("bx_23456789", "", "record"),
 		).rejects.toThrow("boat delete failed");
 	});
 });

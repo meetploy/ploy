@@ -424,14 +424,10 @@ function sdkTests() {
 	});
 	test("deletionState sends the scope only, and passes on what it is told", async () => {
 		const ask = async (service: Service) =>
-			await (
-				initialize("Sandbox", service, "https://sandbox.test", {
-					organizationId: "org",
-					projectId: "project",
-				}).get("task", { ttlSeconds: 120 }) as unknown as {
-					deletionState: () => Promise<unknown>;
-				}
-			).deletionState();
+			await initialize("Sandbox", service, "https://sandbox.test", {
+				organizationId: "org",
+				projectId: "project",
+			}).get("task", { ttlSeconds: 120 }).deletionState!();
 		const refused = { state: "refused", refusedSince: 1_766_000_000_000 };
 		const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
 			Response.json(refused),
