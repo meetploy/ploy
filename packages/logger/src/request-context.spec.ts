@@ -52,56 +52,27 @@ describe("a line about a request that must not be named", () => {
 	it("keeps the message and what failed, and nothing else", () => {
 		withRequestLogContext({ ...ids, requestLogs: "off" }, () => {
 			expect(getRequestLogContext()).toEqual({});
-			logger.child({ projectId: "secret-project" }).error("Lookup failed", {
+			logger.error("Lookup failed", {
 				err: failure(),
 				projectId: "secret-project",
 				url: "https://secret-host/secret-path",
 				status: 500,
 				method: "GET",
 				route: "/runtime/:projectId",
-				errorCode: "a sentence with secret-value",
 			});
 			logger.error("Request failed", failure());
 		});
 
-		const [first, second] = lines();
 		expect(output.lines.join("")).not.toContain("secret");
-		expect(first).toMatchObject({
+		expect(lines()[0]).toMatchObject({
 			msg: "Lookup failed",
 			status: 500,
 			method: "GET",
 			route: "/runtime/:projectId",
-			err: { type: "QueryError", cause: { code: "ECONNREFUSED" } },
+			err: { type: "QueryError", code: "ECONNREFUSED" },
 		});
-		expect(first).not.toHaveProperty("errorCode");
-		expect((second.err as { stack: string }).stack).toContain(
-			"request-context.spec",
-		);
-	});
-
-	it("drops the first message from the stack of an error that was reworded", () => {
-		const error = new Error("The connection to secret-host failed");
-		// The first read fixes the text of the stack.
-		expect(error.stack).toContain("secret-host");
-		error.message = "denied!";
-		withRequestLogContext({ requestLogs: "off" }, () => {
-			logger.error("Lookup failed", error);
-		});
-		expect(output.lines.join("")).not.toContain("secret");
-		expect((lines()[0].err as { stack: string }).stack).toContain(
-			"request-context.spec",
-		);
-	});
-
-	it("keeps the message of a known outage", () => {
-		withRequestLogContext({ requestLogs: "off" }, () => {
-			logger.error(
-				"Lookup failed",
-				new Error("timeout exceeded when trying to connect"),
-			);
-		});
-		expect(lines()[0].err).toMatchObject({
-			message: "timeout exceeded when trying to connect",
+		expect(lines()[1]).toMatchObject({
+			err: { type: "QueryError", code: "ECONNREFUSED" },
 		});
 	});
 

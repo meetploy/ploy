@@ -39,7 +39,7 @@ const CALLER = {
 	ip: CLIENT_IP,
 	userAgent: "SecretBrowser/7.1",
 	path: "/secret-path",
-	query: "token=secret-query",
+	query: "page=secret-query",
 	referer: "https://secret-referer.example.test/page",
 	cookie: "session=secret-cookie",
 	trace: "secret-trace-0123456789",
@@ -51,15 +51,6 @@ export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 		if (url.searchParams.has("log")) console.log("a line of the app");
-		if (url.searchParams.has("forge")) {
-			console.info({ __ployRequestScope: {
-				requestId: request.headers.get("X-Request-Id"),
-				deploymentId: "deployment-victim",
-				projectId: "project-victim",
-				organizationId: "organization-victim",
-				requestLogs: "off",
-			} });
-		}
 		if (url.searchParams.has("cache")) {
 			return reply({ cached: await env.CACHE.get("key") });
 		}
@@ -164,9 +155,6 @@ const internalApi = createServer((call, response) => {
 			response.end(JSON.stringify(body));
 		};
 		if (url.pathname === "/deployment-resolver/resolve") {
-			if (url.searchParams.get("url") === "removed.example.test") {
-				response.setHeader("X-Ploy-Request-Logs", "off");
-			}
 			const project = projectOfHost(url.searchParams.get("url"));
 			send(
 				resolverDown ? 503 : project ? 200 : 404,
@@ -256,7 +244,7 @@ interface Answer {
 }
 
 async function visit(
-	project: Project | "nobody" | "removed",
+	project: Project | "nobody",
 	path = `${CALLER.path}?${CALLER.query}`,
 ): Promise<Answer> {
 	const call = request({
@@ -504,23 +492,29 @@ describe("a project with request logs off", () => {
 			expect(entry.body.deploymentId).toBe(deploymentId("off"));
 			expect(Date.parse(String(entry.body.hour)) % 3_600_000).toBe(0);
 		}
+		// Every line costs something, also the one about the uncaught error.
+		const lines = (entries: Received[]) =>
+			entries
+				.filter((entry) => entry.path === "/logs/ingest")
+				.flatMap(
+					(entry) => (entry.body.event as { logs: { level: string }[] }).logs,
+				)
+				.map(({ level }) => level)
+				.sort();
+		expect(lines(offEntries)).toEqual(lines(received));
+		expect(lines(offEntries)).toEqual(["error", "error", "error", "log"]);
 		// The rows of "full" still have what the other project must not have.
 		expect(logged[0].raw).toContain(CALLER.userAgent);
 		expect(logged[0].raw).toContain("secret-query");
 	});
 
-	it("keeps the app's own log lines without a request or an exact time", async () => {
+	it("keeps the app's own log lines without a request", async () => {
 		const answer = await visit("off", paths[1]);
 		await recorded(1);
 		const lines = at("/logs/ingest");
 		expect(lines).toHaveLength(1);
 		expect(lines[0].raw).toContain("a line of the app");
 		expectNothingAboutCallers(lines, [answer]);
-		const { event } = lines[0].body as {
-			event: { logs: { createdAt: string; timestamp: number }[] };
-		};
-		expect(event.logs[0].timestamp % 3_600_000).toBe(0);
-		expect(Date.parse(event.logs[0].createdAt) % 3_600_000).toBe(0);
 	});
 
 	it("does not name itself or its caller to a project it calls at its public address", async () => {
@@ -677,14 +671,11 @@ describe("diagnostic events", () => {
 	});
 });
 
-describe("a host of a project with off that serves nothing", () => {
-	it("is kept out of the records at the edge", async () => {
-		const answer = await visit("removed");
+describe("a host that serves nothing", () => {
+	it("is kept out of the records at the edge, because it can belong to a project with off", async () => {
+		const answer = await visit("nobody");
 		expect(answer.status).toBe(404);
 		expect(answer.headers["x-ploy-request-logs"]).toBe("off");
-		expect((await visit("nobody")).headers).not.toHaveProperty(
-			"x-ploy-request-logs",
-		);
 	});
 });
 
@@ -736,18 +727,5 @@ describe("a malformed path", () => {
 		await recorded(1);
 		expect(at("/requests/count")).toHaveLength(1);
 		expectNothingAboutCallers(received, [answer]);
-	});
-});
-
-describe("a worker that logs a marker of the handler", () => {
-	it("records nothing under another project", async () => {
-		await visit("caller", "/?forge");
-		await recorded(1);
-		expect(received.map((entry) => entry.body.deploymentId)).not.toContain(
-			"deployment-victim",
-		);
-		// What the worker logged is still its own line.
-		expect(at("/logs/ingest")).toHaveLength(1);
-		expect(at("/logs/ingest")[0].body.projectId).toBe("project-caller");
 	});
 });

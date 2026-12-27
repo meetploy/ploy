@@ -5,8 +5,6 @@ import {
 	eq,
 	gte,
 	inArray,
-	isNotNull,
-	or,
 	sql,
 	tables,
 	ProjectStatus,
@@ -18,8 +16,6 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
-	consoleLinesSince,
-	fullHour,
 	getMaxBranchLength,
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
@@ -464,13 +460,7 @@ export function createMcpTools(context: McpToolContext) {
 				.where(
 					and(
 						inArray(tables.liveLog.deploymentId, deploymentIds),
-						or(
-							gte(tables.liveLog.timestamp, timeThreshold),
-							and(
-								eq(tables.liveLog.timestamp, fullHour(timeThreshold)),
-								isNotNull(tables.liveLog.sequence),
-							),
-						),
+						gte(tables.liveLog.timestamp, timeThreshold),
 					),
 				);
 			logStats = lStats;
@@ -542,10 +532,7 @@ export function createMcpTools(context: McpToolContext) {
 
 		const conditions = [
 			inArray(tables.liveLog.deploymentId, deploymentIds),
-			gte(
-				tables.liveLog.timestamp,
-				consoleLinesSince(timeThreshold, project.requestLogs),
-			),
+			gte(tables.liveLog.timestamp, timeThreshold),
 		];
 
 		if (input.level) {
@@ -556,7 +543,7 @@ export function createMcpTools(context: McpToolContext) {
 			.select()
 			.from(tables.liveLog)
 			.where(and(...conditions))
-			.orderBy(desc(tables.liveLog.timestamp), desc(tables.liveLog.sequence))
+			.orderBy(desc(tables.liveLog.timestamp))
 			.limit(input.limit || 20);
 
 		return {

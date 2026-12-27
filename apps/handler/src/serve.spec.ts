@@ -3510,6 +3510,7 @@ describe("Next.js ISR cache wiring", () => {
 			]);
 			expect(exports.PloyScopedService).toHaveBeenCalledWith({
 				props: {
+					projectId: "project",
 					service: "broker",
 					prefixes: [
 						"/runtime/org/project/deployment/nextjs-cache/project/isr/",

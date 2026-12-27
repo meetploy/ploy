@@ -55,7 +55,7 @@ setQueryTags({ application: "broker", framework: "drizzle", db_driver: "pg" });
 const sdk = initializeInstrumentation({
 	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-broker",
 	projectId: process.env.GOOGLE_CLOUD_PROJECT,
-	requestLogs: {},
+	followRequestLogs: true,
 });
 
 app.use(

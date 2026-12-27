@@ -35,23 +35,25 @@ If it is not 0, fix forward.
 
 ## Changing it
 
-`PATCH /projects/{id}/request-log-setting` with `{ "requestLogs": "off", "deleteStoredRequestData": "DELETE" }`. Owners and admins only. The second field confirms that the stored request data is deleted for good; without it the change is refused. `full` needs no confirmation.
+`PATCH /projects/{id}/request-log-setting` with `{ "requestLogs": "off", "confirmRecordingStops": true }`. Owners and admins only. The second field confirms that requests are no longer recorded from then on.
 
-`GET` on the same path returns the setting, whether it can be turned off, and who changed it when. Every member may read it. The change and its record in `project_request_logs_change` are written together or not at all. Changes keep their exact time, because they are about the member who made them and not about a caller.
+**Turning it off deletes and changes nothing that is stored.** Stored rows stay until their normal retention ends: 3, 90 or 365 days by plan, or the organization's own `log_retention_days`. `retentionDays` in the answer has the number for the project. Turned on again, requests are recorded from then on.
+
+`GET` on the same path returns the setting, whether it can be turned off, and who changed it when. Every member may read it. The change and its record in `project_request_logs_change` are written together or not at all.
 
 A change takes effect within 35 seconds: the resolver keeps a host for up to 30 seconds and the handler for 5. This holds for the default cache times. `appliesAt` in the answer says until when.
 
 ## Where the cut is
 
 1. The internal API returns the setting with the deployment of a host. The host lookup already reads the project, so there is no additional query.
-2. The handler passes the setting to its tail worker with the marker of the request. For `off`, the tail sends only numbers and the full hour to `/requests/count`. Console lines of the app are kept with a random id and the full hour, without URL, trace id or browser.
+2. The handler passes the setting to its tail worker with the marker of the request. For `off`, the tail sends only numbers and the full hour to `/requests/count`. Console lines of the app keep their exact time and id, but have no URL, trace id or browser.
 3. The ingest routes read the setting again. A request that arrives in full for a project that is off is only counted, and no line of the internal API names it.
 
 If the setting cannot be read, it counts as `off`. The handler then answers the visitor from its cache as before. The tail asks for the setting again with nothing but the host, and drops the event if there is no answer: the internal API would have to take it anyway.
 
 This also applies to projects with `full`: if the setting cannot be read for longer than 35 seconds, for example because Postgres is down, their requests are counted and billed but not logged until it can be read again.
 
-A host that serves nothing can belong to such a project as well: a branch without a deployment, an expired pin, a deleted project, or a file on the files origin. The lookup says so in its 404, or with the storage; a storage counts as `off` if one of the projects that use it is.
+A request that reaches no deployment is treated the same for every project, because its host can belong to one that is off: a branch without a deployment, an expired pin, a deleted project. So is every file on the files origin.
 
 Every response of such a project carries `X-Ploy-Request-Logs: off`, so that a proxy in front of the handler can leave the request out of its own logs and metrics.
 
@@ -60,40 +62,20 @@ Every response of such a project carries `X-Ploy-Request-Logs: off`, so that a p
 - **Service bindings.** Each side follows its own setting. If the calling project is off, the row of the called one names neither the calling deployment nor anything that came with the call.
 - **Public address.** Requests a worker of such a project sends to the internet lose `x-ploy-*`, `x-request-id`, `x-trace-id`, `traceparent`, `tracestate` and `x-real-ip`, and `origin` and `referer` if they name a host of the project itself. An app that passes on its incoming headers would otherwise name its caller to another project. `X-Forwarded-For` is left alone; Ploy does not store it. The called project sees the address of the handler, which all projects share.
 
-### Markers in the logs
-
-The handler and its tail worker talk through lines in the handler's own log. Events of customer code reach the tail through an entrypoint of their own (`UserWorkerTail`), so an app that logs such a line cannot be taken for the handler.
-
-### Console lines, errors and alerts
-
-A line an app logs is stored as before, because the app decides what is in it. What Ploy adds is cut: a random id, no URL, trace id, browser or workflow run, and the full hour in every column, also in those for storing and billing. Of a line the handler itself logs, only the first part is kept ("fetchAssetFromS3 error"), because the error can name the requested file.
-
-- `live_log.sequence` numbers these lines per deployment, so that they keep their order within the hour. It is empty for lines of projects with `full`. `live_log_sequence` holds the last number.
-- `processed_at` stays empty, because the hourly aggregation finds new lines by its exact time. Errors are added to the hourly counts when they are stored instead.
-- Billing charges the same per line. It writes the full hour, and neither changes `updated_at` of the organization nor logs a line.
-- A time range covers every line of an hour it touches: "the last 5 minutes" shows the lines of the whole hour. Filtering by a trace id finds nothing, so the pages of a cron run or a workflow run show no lines.
-- Failures Ploy logs itself (cron runs, workflows, queues, email, auth hooks) follow the same rule and do not say which run failed.
-- Error issues have no path and no trace id. First and last seen are the full hour.
-- **Error alerts wait for the full hour.** The lines of an hour are scanned once it is over, and again until 15 minutes later for lines that were stored late. An alert is therefore sent up to about 65 minutes after the error. Rules that ignore a path never match. Alerts about failed deploys are not affected.
-
 ### Our own services
 
 Every call the handler makes for such a request to the internal API, the broker, the DB service or the sandbox service carries `X-Ploy-Request-Logs: off`, and no request, trace or attempt id. A service that calls the DB service passes the header on. With it, and also while the setting cannot be read:
 
-- **Diagnostics.** Neither the handler nor a service sends an event. Events of the handler wait until the setting is known.
+- **Diagnostics.** Neither the handler nor a service sends an event.
 - **Traces.** No span is recorded for the request or anything it leads to. Lookups of the resolver are never traced, for any project, because a span starts before the project is known.
-- **Lines of a service** keep their message, the type, code and stack of an error, and `method`, `route`, `status`, `durationMs` and `errorCode`. The message of an error is dropped, because it can quote a query or a host, except for a few that only name an outage. Lines below `warn` are not written. Lines of a lookup wait until the project is known.
+- **Lines of a service** keep their message, the type and code of an error, and `method`, `route`, `status`, `durationMs` and `errorCode`. The text of an error is dropped, because it can quote a query or a host. Lines below `warn` are not written. Lines of a lookup wait until the project is known.
 
-A new service must use `createDiagnosticMiddleware` before anything that logs, `requestLogs` in `initializeInstrumentation`, and `logger` from `@meetploy/logger` instead of `console`. Never do this in a service that can be called from outside, such as the API: a caller could then hide from its logs and traces with the header.
+A new service must use `createDiagnosticMiddleware` before anything that logs, `followRequestLogs` in `initializeInstrumentation`, and `logger` from `@meetploy/logger` instead of `console`. Never do this in a service that can be called from outside, such as the API: a caller could then hide from its logs and traces with the header.
 
 If the resolver itself fails, no diagnostic event is sent for the affected requests, whatever the setting of their project is. Its `Unhandled error` line and the platform metrics remain.
 
 ## Not covered yet
 
 - Lines the handler prints.
-- Failures are not counted per category yet.
-- Sign-in limits and addresses in Ploy Auth, and usage tables. The console line of an AI request still has its exact time and the id of the request.
-- Queue messages, workflow, cron and timer runs, and incoming email.
+- Sign-in limits and addresses in Ploy Auth, and the path in error reports and alerts.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
-- Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
-- Database backups keep deleted data for as long as the backups are kept.

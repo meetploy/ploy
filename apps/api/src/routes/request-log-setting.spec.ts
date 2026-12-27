@@ -17,6 +17,7 @@ import {
 	closeDatabase,
 	db,
 	eq,
+	OrganizationPlan,
 	ProjectStatus,
 	sql,
 	tables,
@@ -50,7 +51,7 @@ const members = {
 };
 type Member = keyof typeof members;
 
-const OFF = { requestLogs: "off", deleteStoredRequestData: "DELETE" };
+const OFF = { requestLogs: "off", confirmRecordingStops: true };
 const FULL = { requestLogs: "full" };
 
 let currentUser: string | undefined;
@@ -71,6 +72,7 @@ app.onError((error, c) =>
 interface Setting {
 	requestLogs: string;
 	available: boolean;
+	retentionDays: number;
 	appliesAt: string | null;
 	changes: {
 		oldValue: string;
@@ -158,9 +160,25 @@ describe("the request logs setting", () => {
 		expect(await response.json()).toEqual({
 			requestLogs: "full",
 			available: false,
+			retentionDays: 3,
 			appliesAt: null,
 			changes: [],
 		});
+	});
+
+	it("says how long the stored request logs of the project are kept", async () => {
+		const keptFor = async (values: {
+			plan?: OrganizationPlan;
+			logRetentionDays?: number | null;
+		}) => {
+			await db.update(tables.organization).set(values);
+			return ((await (await read("viewer")).json()) as Setting).retentionDays;
+		};
+		expect(await keptFor({ plan: OrganizationPlan.PRO })).toBe(90);
+		expect(await keptFor({ logRetentionDays: 14 })).toBe(14);
+		expect(
+			await keptFor({ plan: OrganizationPlan.FREE, logRetentionDays: null }),
+		).toBe(3);
 	});
 
 	it("cannot be turned off before an operator allows it", async () => {
@@ -180,10 +198,10 @@ describe("the request logs setting", () => {
 
 	it.each([
 		{ requestLogs: "off" },
-		{ requestLogs: "off", deleteStoredRequestData: "delete" },
-		{ requestLogs: "off", deleteStoredRequestData: true },
-		{ requestLogs: "off", confirmation: "DELETE" },
-		{ requestLogs: "none", deleteStoredRequestData: "DELETE" },
+		{ requestLogs: "off", confirmRecordingStops: false },
+		{ requestLogs: "off", confirmRecordingStops: "true" },
+		{ requestLogs: "off", confirmation: true },
+		{ requestLogs: "none", confirmRecordingStops: true },
 	])("is not turned off without the confirmation: %o", async (body) => {
 		await allowOff(true);
 		expect((await change("owner", body)).status).toBe(400);

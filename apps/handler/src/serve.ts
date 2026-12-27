@@ -75,6 +75,7 @@ import {
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 	parseCidrList,
 	resolveTrustedClientIp,
+	UNHANDLED_REJECTION_LOG,
 	WEB_ANALYTICS_PREFIX,
 	WORKFLOW_DISPATCH_HEADER,
 	type WorkerInvocationKind,
@@ -124,6 +125,7 @@ import {
 	tenantThrottledResponse,
 	ThrottledTenants,
 } from "./tenant-cpu.js";
+import { announceScopedCall, workerUsageKey } from "./worker-usage.js";
 import {
 	FORMAT_ERROR_JS,
 	WORKFLOW_RUNTIME_CODE,
@@ -949,7 +951,7 @@ if (typeof process !== "undefined") {
 // (workerd also captures these as tail exceptions tagged source:"worker" via tail.ts)
 if (typeof addEventListener !== "undefined") {
   addEventListener("unhandledrejection", (event) => {
-    console.error("Unhandled rejection:", event.reason);
+    console.error(${JSON.stringify(UNHANDLED_REJECTION_LOG)}, event.reason);
   });
 }
 `;
@@ -1587,10 +1589,11 @@ function loadDeploymentWorker(
 		});
 		const scopedService = (props: ScopedServiceProps) =>
 			ctx.exports.PloyScopedService({
-				props:
-					deployment.requestLogs === "off"
-						? { ...props, requestLogs: "off" }
-						: props,
+				props: {
+					...props,
+					projectId,
+					...(deployment.requestLogs === "off" && { requestLogs: "off" }),
+				},
 			});
 
 		return {
@@ -2060,10 +2063,6 @@ export function resolvePublicProtocol(env: {
 
 interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
-	/** Nothing was found because the internal API failed. */
-	failed?: boolean;
-	/** The setting of a project that serves nothing on this host. */
-	requestLogs?: "off";
 }
 
 interface DeploymentFallbackEntry {
@@ -3200,6 +3199,9 @@ export const PloyScopedService = {
 		ctx: HandlerContext,
 	): Promise<Response> {
 		const props = ctx.props && "service" in ctx.props ? ctx.props : undefined;
+		if (props?.projectId) {
+			announceScopedCall(props.projectId);
+		}
 		if (props?.service === "fs" && props.fs) {
 			return await handleFsScopedRequest(request, env, props.fs);
 		}
@@ -3354,19 +3356,9 @@ const handler = {
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
 		> = {};
-		let requestLogs: RequestLogsState = "full";
-		// Diagnostics wait until it is known whether the request may be recorded.
-		let undecided: DiagnosticEvent[] | undefined = [];
-		const send = (diagnostic: DiagnosticEvent) => {
-			if (requestLogs === "full") {
-				ctx.waitUntil?.(sendDiagnostic(env, diagnostic));
-			}
-		};
-		const decideRequestLogs = (state: RequestLogsState) => {
-			requestLogs = state;
-			undecided?.forEach(send);
-			undecided = undefined;
-		};
+		// A request that reaches no deployment is not recorded either: its host
+		// can still belong to a project whose request logs are off.
+		let requestLogs = "unknown" as RequestLogsState;
 		const emit = (
 			kind: DiagnosticEvent["kind"],
 			code: DiagnosticEvent["code"],
@@ -3374,7 +3366,10 @@ const handler = {
 			dependency?: DiagnosticEvent["service"],
 		) => {
 			const eventId = crypto.randomUUID();
-			const diagnostic: DiagnosticEvent = {
+			if (requestLogs !== "full") {
+				return eventId;
+			}
+			const task = sendDiagnostic(env, {
 				version: 1,
 				eventId,
 				dependency,
@@ -3391,23 +3386,15 @@ const handler = {
 				timestamp: new Date().toISOString(),
 				durationMs: performance.now() - attemptStarted,
 				streamState: "unknown",
-			};
-			if (undecided) {
-				undecided.push(diagnostic);
-			} else {
-				send(diagnostic);
-			}
+			});
+			ctx.waitUntil?.(task);
 			return eventId;
 		};
-		let hostRequestLogs: "off" | undefined;
 		let resolveFailure: string | undefined;
 		const resolverService: Fetcher = {
 			fetch: async (input, init) => {
 				try {
 					const response = await env.internal.fetch(input, init);
-					hostRequestLogs = response.headers.has(REQUEST_LOGS_HEADER)
-						? "off"
-						: undefined;
 					if (response.status >= 500) {
 						resolveFailure = emit(
 							"dependency_failure",
@@ -3454,11 +3441,7 @@ const handler = {
 					: urlHost;
 
 			if (isFilesOriginHost(env, host)) {
-				const file = await handleFilesOriginRequest(event, env);
-				decideRequestLogs(
-					file.headers.has(REQUEST_LOGS_HEADER) ? "off" : "full",
-				);
-				return file;
+				return await handleFilesOriginRequest(event, env);
 			}
 
 			if (host.startsWith("localhost")) {
@@ -3562,28 +3545,20 @@ const handler = {
 						return {
 							value: {
 								deployment: resolved,
-								failed: isNegative && resolveFailure !== undefined,
-								requestLogs: isNegative ? hostRequestLogs : undefined,
 							},
 							expiration: Date.now() + ttl,
 						};
 					},
 				);
 				deployment = cached.deployment;
-				decideRequestLogs(
-					deployment
-						? resolvedRequestLogs(deployment)
-						: cached.failed
-							? "unknown"
-							: (cached.requestLogs ?? "full"),
-				);
+				requestLogs = deployment ? resolvedRequestLogs(deployment) : "unknown";
 				// Only ordinary host resolutions seed the bounded stale-if-error fallback
 				// map. Exact browser pins and trusted delivery scopes must fail closed.
 				if (canUseHostFallback) {
 					setDeploymentFallback(host, deployment, staleIfErrorMs);
 				}
 			} catch (error) {
-				decideRequestLogs("unknown");
+				requestLogs = "unknown";
 				const fallback = canUseHostFallback
 					? getDeploymentFallback(host)
 					: { hit: false as const, deployment: null };
@@ -4113,7 +4088,9 @@ const handler = {
 					}
 					// Lets the tail join the user worker's CPU time onto this request.
 					// eslint-disable-next-line no-console
-					console.info({ __ployUserWorkerAttempt: attemptId });
+					console.info({
+						__ployUserWorkerAttempt: workerUsageKey(projectId, attemptId),
+					});
 					return attributeDependencyFailure(
 						await defaultEntrypoint.fetch(new Request(event, { headers })),
 					);
@@ -4212,6 +4189,10 @@ const handler = {
 			) {
 				throw error;
 			}
+			// In place of the line that the runtime reports for an uncaught error,
+			// so that the request costs the same.
+			// eslint-disable-next-line no-console
+			console.error("[handler] Uncaught error");
 			return new Response("Internal Server Error", {
 				status: 500,
 				headers: { [REQUEST_LOGS_HEADER]: "off" },

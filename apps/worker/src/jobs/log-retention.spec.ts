@@ -201,25 +201,6 @@ describe("log retention", () => {
 		expect(liveLogs).toEqual([]);
 	});
 
-	test("keeps the line numbers of a deployment until it is gone", async () => {
-		const kept = deploymentId(OrganizationPlan.FREE);
-		await db
-			.insert(tables.liveLogSequence)
-			.values([
-				{ deploymentId: kept, last: 7 },
-				{ deploymentId: "rettest-gone", last: 7 },
-			])
-			.onConflictDoNothing();
-		await processLogRetentionJob();
-		const rows = await db.query.liveLogSequence.findMany({
-			where: { deploymentId: { in: [kept, "rettest-gone"] } },
-		});
-		expect(rows).toEqual([{ deploymentId: kept, last: 7 }]);
-		await db
-			.delete(tables.liveLogSequence)
-			.where(inArray(tables.liveLogSequence.deploymentId, [kept]));
-	});
-
 	test("deletes diagnostics correlation links with their request logs", async () => {
 		await insertRequestLog("ret-corr-old", OrganizationPlan.FREE, 5);
 		await insertRequestLog("ret-corr-recent", OrganizationPlan.FREE, 1);

@@ -12,7 +12,12 @@ import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 import { publishRequestLogEntry } from "@meetploy/cache";
 import { db } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { WORKER_JOB_KINDS, type WorkerJobKind } from "@meetploy/shared";
+import {
+	redactAddress,
+	redactOrigin,
+	WORKER_JOB_KINDS,
+	type WorkerJobKind,
+} from "@meetploy/shared";
 import { recordAnalyticsRequestLink } from "@meetploy/tools/analytics-identity";
 
 import type { QueuedRequestLogEntry } from "@meetploy/cache";
@@ -211,11 +216,14 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		trigger?: WorkerJobKind;
 	};
 
+	// The handler redacts already, except one from before it did.
+	const url = redactAddress(payload.url);
+
 	// Named in an error only once the project is known to keep request logs.
 	let loggedUrl: string | undefined;
 	try {
 		const scope = await resolveIngestScope({
-			host: new URL(payload.url).host,
+			host: new URL(url).host,
 			deploymentId: payload.deploymentId,
 			projectId: payload.projectId,
 		});
@@ -244,7 +252,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			}
 			return c.json({ success: true });
 		}
-		loggedUrl = payload.url;
+		loggedUrl = url;
 
 		if (await hidesCaller(payload.callerDeploymentId)) {
 			payload.callerDeploymentId = undefined;
@@ -254,9 +262,10 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			payload.traceId = undefined;
 			payload.headers = undefined;
 		}
+		const origin = payload.origin && redactOrigin(payload.origin);
 
 		// Extract path from URL
-		const parsedUrl = new URL(payload.url);
+		const parsedUrl = new URL(url);
 		const path = parsedUrl.pathname + parsedUrl.search;
 
 		// Compute visitor hash for analytics
@@ -282,7 +291,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			deploymentId,
 			method: payload.method,
 			path,
-			url: payload.url,
+			url,
 			// Only the user agent is ever read back (bot classification at
 			// ingest). Full request headers were two thirds of every stored row
 			// and carried client credentials such as API keys.
@@ -299,7 +308,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 				: payload.createdAt,
 			// Analytics fields
 			responseContentType,
-			origin: payload.origin,
+			origin,
 			visitorHash,
 			traceId: payload.traceId,
 			requestId: payload.requestId,

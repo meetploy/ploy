@@ -26,10 +26,7 @@ import { createTracingMiddleware } from "./middleware.js";
 
 const exporter = new InMemorySpanExporter();
 const app = new Hono();
-app.use(
-	"*",
-	createDiagnosticMiddleware("internal", { undecidedPaths: ["/lookup/"] }),
-);
+app.use("*", createDiagnosticMiddleware("internal"));
 app.use("*", createTracingMiddleware({ serviceName: "fixture" }));
 
 /** A span as the Redis and Postgres instrumentation makes them. */
@@ -44,15 +41,13 @@ app.get("/runtime/:projectId", (c) => {
 	query();
 	return c.text("failed", 503);
 });
-app.get("/lookup/:setting", (c) => {
+app.get("/deployment-resolver/:setting", (c) => {
 	query();
 	const setting = c.req.param("setting");
 	if (setting === "off" || setting === "full") {
 		decideRequestLogs(setting);
 	}
-	return setting === "unknown-host"
-		? c.text("not found", 404)
-		: c.text("failed", 503);
+	return c.text("failed", 503);
 });
 
 const requestId = "338384dc-f3ce-4356-af5d-d967191aab5c";
@@ -95,13 +90,13 @@ describe("a request of a project with request logs off", () => {
 	});
 
 	it("leaves neither if only the lookup finds out", async () => {
-		await visit("/lookup/off");
+		await visit("/deployment-resolver/off");
 		expect(spans()).toEqual([]);
 		expect(diagnostics).not.toHaveBeenCalled();
 	});
 
 	it("leaves neither if the lookup fails before it finds out", async () => {
-		await visit("/lookup/failed");
+		await visit("/deployment-resolver/failed");
 		expect(spans()).toEqual([]);
 		expect(diagnostics).not.toHaveBeenCalled();
 	});
@@ -117,7 +112,7 @@ describe("other requests", () => {
 	});
 
 	it("are reported once the lookup says so, but a lookup is never traced", async () => {
-		await visit("/lookup/full");
+		await visit("/deployment-resolver/full");
 		expect(spans()).toEqual([]);
 		expect(diagnostics).toHaveBeenCalledOnce();
 	});

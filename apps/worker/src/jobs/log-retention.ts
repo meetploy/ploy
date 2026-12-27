@@ -260,19 +260,6 @@ async function cleanupOrphanedLogs(table: LogTable): Promise<number> {
 	return deleted;
 }
 
-/** A sequence is only removed with its deployment, or it would start again. */
-async function cleanupOrphanedSequences(): Promise<number> {
-	const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
-		tx.delete(tables.liveLogSequence).where(
-			sql`not exists (
-				select 1 from ${tables.deployment}
-				where ${tables.deployment.id} = ${tables.liveLogSequence.deploymentId}
-			)`,
-		),
-	);
-	return result.rowCount ?? 0;
-}
-
 async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
 	return await cleanupDeploymentLogs(
 		group,
@@ -540,7 +527,6 @@ export async function processLogRetentionJob(): Promise<void> {
 	for (const [step, cleanup] of [
 		["request_log:orphaned", () => cleanupOrphanedLogs(tables.requestLog)],
 		["live_log:orphaned", () => cleanupOrphanedLogs(tables.liveLog)],
-		["live_log_sequence:orphaned", cleanupOrphanedSequences],
 		[
 			"product_analytics_event",
 			async () =>

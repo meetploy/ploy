@@ -7,23 +7,14 @@ import {
 	resolvePreflightDeployment,
 } from "@/services/deployment-resolver.js";
 
-import { db, RequestLogs } from "@meetploy/db";
-import { decideRequestLogs, logger, requestLogMode } from "@meetploy/logger";
-import { REQUEST_LOGS_HEADER, resolveMaxLogLineChars } from "@meetploy/shared";
+import { db } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+import { resolveMaxLogLineChars } from "@meetploy/shared";
 import { getWebAnalyticsSite } from "@meetploy/tools/web-analytics";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const resolveRoutes = new OpenAPIHono<ServerTypes>();
-
-// A host that serves nothing can still belong to a project, and the caller must
-// not record a request to it either.
-resolveRoutes.use("*", async (c, next) => {
-	await next();
-	if (c.res.status === 404 && requestLogMode() === "off") {
-		c.header(REQUEST_LOGS_HEADER, "off");
-	}
-});
 
 const runtimeScopePattern = /^[A-Za-z0-9_-]{1,64}$/;
 const runtimeHostPattern = /^[A-Za-z0-9.-]{1,253}$/;
@@ -79,23 +70,11 @@ resolveRoutes.get("/fs/:fsId", async (c) => {
 	const storage = await db.query.fileStorage.findFirst({
 		where: { id: fsId },
 		columns: { organizationId: true, name: true, signingVersion: true },
-		with: {
-			bindings: {
-				where: { project: { requestLogs: RequestLogs.OFF } },
-				columns: { id: true },
-				limit: 1,
-			},
-		},
 	});
 	if (!storage) {
 		return c.json({ error: "File storage not found" }, 404);
 	}
-	const { bindings, ...record } = storage;
-	if (bindings.length === 0) {
-		return c.json(record);
-	}
-	decideRequestLogs("off");
-	return c.json({ ...record, requestLogs: "off" as const });
+	return c.json(storage);
 });
 
 const resolveDeploymentRoute = createRoute({

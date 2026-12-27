@@ -13,14 +13,12 @@ import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { createLogger } from "@meetploy/logger";
 import { REQUEST_LOGS_HEADER } from "@meetploy/shared";
 
-import {
-	initialRequestLogs,
-	type DiagnosticMiddlewareOptions,
-} from "./diagnostics.js";
+import { initialRequestLogs } from "./diagnostics.js";
 import {
 	startPlatformMetrics,
 	stopPlatformMetrics,
 } from "./platform-metrics.js";
+import { RedactAddressSpanProcessor } from "./redact-address-attributes.js";
 import { getSamplerConfig } from "./samplers/config.js";
 
 const logger = createLogger({ name: "instrumentation" });
@@ -32,7 +30,7 @@ export interface InstrumentationConfig {
 	 * Leaves requests out that carry `X-Ploy-Request-Logs`. Only for a service
 	 * that nobody else can call: a caller could hide from its traces with it.
 	 */
-	requestLogs?: DiagnosticMiddlewareOptions;
+	followRequestLogs?: boolean;
 }
 
 export function initializeInstrumentation(
@@ -60,7 +58,7 @@ export function initializeInstrumentation(
 	});
 
 	const sdk = new NodeSDK({
-		spanProcessors: [spanProcessor],
+		spanProcessors: [new RedactAddressSpanProcessor(), spanProcessor],
 		sampler,
 		serviceName: config.serviceName,
 		textMapPropagator: propagator,
@@ -70,12 +68,11 @@ export function initializeInstrumentation(
 					enabled: false,
 				},
 				"@opentelemetry/instrumentation-http": {
-					ignoreIncomingRequestHook: (request) =>
-						config.requestLogs !== undefined &&
+					ignoreIncomingRequestHook: ({ url = "/", headers }) =>
+						config.followRequestLogs === true &&
 						initialRequestLogs(
-							request.url ?? "/",
-							request.headers[REQUEST_LOGS_HEADER.toLowerCase()],
-							config.requestLogs.undecidedPaths,
+							url,
+							headers[REQUEST_LOGS_HEADER.toLowerCase()],
 						) !== "full",
 				},
 			}),

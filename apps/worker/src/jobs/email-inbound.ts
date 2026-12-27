@@ -7,7 +7,6 @@ import {
 	lte,
 	OrganizationStatus,
 	ProjectStatus,
-	RequestLogs,
 	sql,
 	tables,
 	LiveLogLevel,
@@ -26,7 +25,7 @@ import {
 } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { EMAIL_TRIGGER_HEADER } from "@meetploy/shared";
-import { handlerInternalFetch, insertAnonymousLiveLogs } from "@meetploy/tools";
+import { handlerInternalFetch } from "@meetploy/tools";
 
 import type { EmailNotificationDatabase } from "@meetploy/email";
 
@@ -225,9 +224,8 @@ async function deferForLimit(
 		if (updated.length > 0) {
 			await recordInboundFailure(
 				row,
-				error,
+				`${error} Delivery is retried after ${resumeAt.toISOString()}.`,
 				tx,
-				` Delivery is retried after ${resumeAt.toISOString()}.`,
 			);
 		}
 	});
@@ -454,42 +452,30 @@ export async function processEmailInboundJob(): Promise<void> {
 async function recordInboundFailure(
 	row: InboundRow,
 	error: string,
-	tx: EmailNotificationDatabase,
-	/** Names a time, so it is left out while request logs are off. */
-	retryNote = "",
+	database: EmailNotificationDatabase,
 ): Promise<void> {
 	if (!row.projectId) {
 		return;
 	}
-	const project = await tx.query.project.findFirst({
+	const project = await database.query.project.findFirst({
 		where: { id: row.projectId, organizationId: row.organizationId },
-		columns: { latestDeploymentId: true, requestLogs: true },
+		columns: { latestDeploymentId: true },
 	});
 	if (!project?.latestDeploymentId) {
 		return;
 	}
-	const keepsRequestLogs = project.requestLogs !== RequestLogs.OFF;
-	const log = {
+	await database.insert(tables.liveLog).values({
 		deploymentId: project.latestDeploymentId,
+		requestUrl: "/_ploy/email/trigger",
 		level: LiveLogLevel.ERROR,
-		message: {
-			message: `EmailDeliveryError: ${`${error}${keepsRequestLogs ? retryNote : ""}`.slice(0, 1000)}`,
-		},
+		message: { message: `EmailDeliveryError: ${error.slice(0, 1000)}` },
 		metadata: {
 			source: "email",
 			projectId: row.projectId,
 			organizationId: row.organizationId,
+			inboundId: row.id,
 			attempt: row.attempts,
 		},
-	};
-	if (!keepsRequestLogs) {
-		await insertAnonymousLiveLogs(tx, [{ ...log, timestamp: new Date() }]);
-		return;
-	}
-	await tx.insert(tables.liveLog).values({
-		...log,
-		metadata: { ...log.metadata, inboundId: row.id },
-		requestUrl: "/_ploy/email/trigger",
 		traceId: row.id,
 		processedAt: new Date(),
 	});

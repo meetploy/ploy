@@ -14,7 +14,6 @@ import {
 	createS3RequestClient,
 	fsObjectPrefix,
 	fsSignRequestClaims,
-	REQUEST_LOGS_HEADER,
 	handleFsServiceRequest,
 	handleFsSignedRequest,
 	type FsObjectStore,
@@ -48,8 +47,6 @@ interface StorageRecord {
 	organizationId: string;
 	name: string;
 	signingVersion: number;
-	/** A project that uses the storage has its request logs off. */
-	requestLogs?: "off";
 }
 
 /**
@@ -286,16 +283,12 @@ export async function handleFsScopedRequest(
 	}
 }
 
-function resolveSignedStorage(
-	env: FileStorageEnv,
-	onRecord?: (record: StorageRecord | null) => void,
-) {
+function resolveSignedStorage(env: FileStorageEnv) {
 	return async (
 		fsId: string,
 		version: number,
 	): Promise<FsSignedStorage | null> => {
 		const record = await lookupStorage(env, fsId, { minVersion: version });
-		onRecord?.(record);
 		return record
 			? {
 					organizationId: record.organizationId,
@@ -321,26 +314,16 @@ export async function handleFilesOriginRequest(
 	if (!files) {
 		return new Response("Not Found", { status: 404 });
 	}
-	let hidden = false;
-	let response: Response;
 	try {
-		response = await handleFsSignedRequest(request, {
+		return await handleFsSignedRequest(request, {
 			basePath: "",
 			host: files.host,
 			filesOrigin: true,
-			resolveStorage: resolveSignedStorage(env, (record) => {
-				hidden = record?.requestLogs === "off";
-			}),
+			resolveStorage: resolveSignedStorage(env),
 		});
 	} catch (error) {
-		response = failure(error);
-		hidden = true;
+		return failure(error);
 	}
-	if (hidden) {
-		response = new Response(response.body, response);
-		response.headers.set(REQUEST_LOGS_HEADER, "off");
-	}
-	return response;
 }
 
 /**
