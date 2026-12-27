@@ -484,6 +484,8 @@ export class BoatRuntime implements SandboxRuntime {
 	readonly name = "boat";
 	// `launch` and `resumeArchived` send spec.ttlSeconds as Boat's absolute TTL.
 	readonly enforcesLaunchTtl = true;
+	// Both send spec.machineType as Boat's machine type too.
+	readonly appliesLaunchMachineType = true;
 	// Boat command cwd + file paths are relative to the sandbox work directory.
 	readonly workdir = ".";
 	// Boat runs commands as a non-root user, so /var/run isn't writable; keep
@@ -878,6 +880,7 @@ export class BoatRuntime implements SandboxRuntime {
 			sandboxId,
 			id: spec.id,
 			template: spec.template ?? this.template,
+			machineType: created.sandbox.type,
 		});
 		return sandboxId;
 	}
@@ -1622,12 +1625,15 @@ export class BoatRuntime implements SandboxRuntime {
 			}
 		};
 		try {
+			let resumed: Awaited<ReturnType<typeof resume>>;
 			try {
-				await resume(spec.machineType);
+				resumed = await resume(spec.machineType);
 			} catch (error) {
 				// Boat refuses to shrink a sandbox whose data won't fit the smaller
-				// disk; keep its current size rather than losing the filesystem.
+				// disk; keep its current size rather than losing the filesystem. Never
+				// when the caller asked for the size: another one is not its choice.
 				if (
+					spec.requireMachineType ||
 					spec.image?.startsWith("boat-template:") ||
 					!spec.machineType ||
 					!(error instanceof Error) ||
@@ -1639,9 +1645,14 @@ export class BoatRuntime implements SandboxRuntime {
 					sandboxId: handle,
 					machineType: spec.machineType,
 				});
-				await resume();
+				resumed = await resume();
 			}
 			await this.waitFor(handle, RUNNING_STATES);
+			this.logger.info("Boat sandbox resumed", {
+				sandboxId: handle,
+				id: spec.id,
+				machineType: resumed.sandbox?.type,
+			});
 			return true;
 		} catch (error) {
 			if (
@@ -1900,10 +1911,17 @@ function withSandboxName(name: string): InitOverrideFunction {
 	return ({ init }) =>
 		Promise.resolve({ body: { ...(init.body as object), name } as never });
 }
-/** Boat's limits and "no machine ready" answers: nothing was created. */
+/**
+ * Boat's limits, "no machine ready" and "this account may not use that machine
+ * type" answers: nothing was created.
+ */
 function isRefusal(error: ResponseError, message: string): boolean {
 	return (
 		error.response.status === 429 ||
+		(error.response.status === 403 &&
+			/machine_class_plan_required|trial_machine_class_not_allowed/.test(
+				message,
+			)) ||
 		(error.response.status === 503 &&
 			/limit_reached|no_ready_machine/.test(message))
 	);
@@ -2004,6 +2022,8 @@ function captureBoatErrorFacts(error: ResponseError): Promise<BoatErrorFacts> {
 				"limit_reached",
 				"no_ready_machine",
 				"type_too_small",
+				"machine_class_plan_required",
+				"trial_machine_class_not_allowed",
 				"idempotency_in_progress",
 				"idempotency_key_reused",
 				"unknown_error",
