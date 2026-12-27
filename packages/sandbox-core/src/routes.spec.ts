@@ -11,8 +11,9 @@ import type { SandboxManager } from "./manager.js";
 // SDK depends on. `launch` records the options it receives.
 const launches: unknown[] = [];
 const stubManager = {
-	// As on Boat: the runtime enforces a per-launch TTL.
+	// As on Boat: the runtime enforces a per-launch TTL and applies a size.
 	launchTtlSeconds: true,
+	launchMachineType: true,
 	launch: (scope: { externalId: string }, launch?: unknown) => {
 		launches.push(launch);
 		return Promise.resolve({
@@ -369,6 +370,58 @@ describe("sandbox HTTP routing", () => {
 		},
 	);
 
+	test.each(["xlarge", "", 4, null, ["large"], { type: "large" }])(
+		"an unknown launch machineType (%j) is a readable 400 and never launches",
+		async (machineType) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const token = await createSandboxToken("org", "proj");
+			for (const action of ["launch", "resume", "exec"]) {
+				const res = await app.request(`/v1/sandboxes/demo/${action}`, {
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						authorization: `Bearer ${token}`,
+					},
+					body: JSON.stringify({
+						scope,
+						command: "true",
+						launch: { machineType },
+					}),
+				});
+				expect(res.status).toBe(400);
+				expect(await res.text()).toContain(
+					"launch.machineType must be one of: small, default, large",
+				);
+			}
+			expect(launches).toEqual([]);
+		},
+	);
+
+	test.each(["small", "default", "large", "xlarge"])(
+		"a build still starts on %s",
+		async (machineType) => {
+			process.env.NODE_ENV = "production";
+			process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+			const res = await app.request(
+				`/v1/sandboxes/${encodeURIComponent("ploy-build:abc")}/launch`,
+				{
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						authorization: "Bearer a-long-static-shared-secret",
+					},
+					body: JSON.stringify({
+						scope: { ...scope, externalId: "ploy-build:abc" },
+						launch: { machineType },
+					}),
+				},
+			);
+			expect(res.status).toBe(200);
+			expect(launches).toEqual([{ machineType }]);
+		},
+	);
+
 	test("a trusted caller keeps its launch options", async () => {
 		process.env.NODE_ENV = "production";
 		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
@@ -577,6 +630,7 @@ const NON_WAKING_ROUTES = [
 	"files/download",
 	"processes/peek",
 	"stop",
+	"stop-run",
 	"build/reuse",
 	"build/release",
 	"destroy",
@@ -596,13 +650,16 @@ test("every sandbox route is classified as waking (carries the TTL) or not", () 
 describe("launch TTL on every route that can wake the sandbox", () => {
 	const calls: { method: string; args: unknown[] }[] = [];
 	/** A manager whose every method records its arguments. */
-	const recording = (enforces: boolean) =>
+	const recording = (enforces: boolean, appliesSizes = enforces) =>
 		new Proxy(
 			{},
 			{
 				get(_target, method: string) {
 					if (method === "launchTtlSeconds") {
 						return enforces;
+					}
+					if (method === "launchMachineType") {
+						return appliesSizes;
 					}
 					return (...args: unknown[]) => {
 						calls.push({ method, args });
@@ -719,7 +776,62 @@ describe("launch TTL on every route that can wake the sandbox", () => {
 				"/capabilities",
 			);
 			expect(res.status).toBe(200);
-			await expect(res.json()).resolves.toEqual({ launchTtlSeconds: enforces });
+			await expect(res.json()).resolves.toEqual({
+				launchTtlSeconds: enforces,
+				launchMachineType: enforces,
+			});
+		},
+	);
+
+	test("GET /capabilities reports each option on its own", async () => {
+		const res = await createSandboxRoutes(recording(true, false)).request(
+			"/capabilities",
+		);
+		await expect(res.json()).resolves.toEqual({
+			launchTtlSeconds: true,
+			launchMachineType: false,
+		});
+	});
+
+	test.each(
+		WAKING_ROUTES.flatMap(([action, method, body]) =>
+			["small", "default", "large"].map(
+				(machineType) => [action, machineType, method, body] as const,
+			),
+		),
+	)(
+		"%s passes a worker's machine size %s to manager.%s",
+		async (action, machineType, method, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const routes = createSandboxRoutes(recording(true));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { machineType },
+			});
+			expect(res.status).toBe(200);
+			expect(calls.map((call) => call.method)).toEqual([method]);
+			expect(calls[0].args).toContainEqual(
+				expect.objectContaining({ machineType }),
+			);
+		},
+	);
+
+	test.each(WAKING_ROUTES)(
+		"%s refuses a worker's machine size with 400 when the provider has no sizes",
+		async (action, _method, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const routes = createSandboxRoutes(recording(true, false));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { machineType: "small" },
+			});
+			expect(res.status).toBe(400);
+			await expect(res.text()).resolves.toContain(
+				"launch.machineType is not supported",
+			);
+			expect(calls).toEqual([]);
 		},
 	);
 

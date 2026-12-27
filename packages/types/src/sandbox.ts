@@ -124,6 +124,16 @@ export interface SandboxClient {
 	 * it did not answer within 5 seconds.
 	 */
 	resourceRecord?: () => Promise<SandboxResourceRecord>;
+	/**
+	 * Stop the machine and keep its files, instead of waiting for the idle time.
+	 * Never deletes anything; the next command starts it again. Everything that
+	 * runs in it ends. `run` comes from `inspect({ run: true })`: any command, file
+	 * operation or start since then makes it unfit, and the stop is refused.
+	 * "accepted" does not mean stopped yet: `inspect()` says when it is. Absent on
+	 * a Ploy that does not know it. Rejects with `code` "unsupported" when the
+	 * sandbox service is older; then nothing was stopped.
+	 */
+	stop?: (options: SandboxStopOptions) => Promise<SandboxStopResult>;
 	exec: (
 		command: string,
 		options?: SandboxExecOptions,
@@ -185,19 +195,42 @@ export interface SandboxInspectionCapabilities {
 	 * cannot enforce it refuses the call.
 	 */
 	readonly launchTtlSeconds?: true;
+	/**
+	 * True only when the platform knows that the sandbox provider applies
+	 * `machineType` (Boat). Absent otherwise, for example on Docker or while the
+	 * platform does not know it yet. Read it again on each request instead of
+	 * storing it. `get(id, { machineType })` sends the size either way, and a
+	 * provider that cannot apply it refuses the call.
+	 */
+	readonly launchMachineType?: true;
 }
 /** Options of `get(id, options)`, applied when an action launches the sandbox. */
 export interface SandboxGetOptions {
 	/**
 	 * Absolute lifetime of the sandbox VM in seconds if a call through this
 	 * client launches or resumes it (any call except `inspect`,
-	 * `resourceRecord` and `destroy`).
+	 * `resourceRecord`, `stop` and `destroy`).
 	 * Can only shorten the default: project recipe policies refuse values above
 	 * their approved TTL. Does not change a sandbox that is already running.
 	 * A provider that cannot enforce a TTL refuses every such call with status
 	 * 400; only local development ignores the option there.
 	 */
 	ttlSeconds?: number;
+	/**
+	 * Machine size if a call through this client launches or resumes the sandbox:
+	 * `small` (2 CPUs, 4 GB), `default` (4 CPUs, 8 GB) or `large` (8 CPUs, 16 GB).
+	 * It belongs to the call, like `ttlSeconds`, and is not remembered: send it
+	 * with every `get`. Without it, a project with a sandbox recipe gets `small`,
+	 * also when a bigger sandbox is resumed; any other project gets the
+	 * provider's default, and a resumed sandbox keeps its size. One from before
+	 * the project's present recipe always keeps its size, and a resume that names
+	 * another one fails. Does not change a sandbox that is already running.
+	 *
+	 * If the provider refuses the size, the launch or resume fails; no other size
+	 * is used instead. A provider that cannot apply a size refuses every such
+	 * call with status 400; only local development ignores the option there.
+	 */
+	machineType?: "small" | "default" | "large";
 }
 /** Answer of `canStart()`, at most 60 seconds old. */
 export type SandboxStartCheck =
@@ -244,6 +277,23 @@ export interface SandboxInspectOptions {
 	processId?: string;
 	/** Absolute path inside this sandbox, never a command. */
 	markerPath?: string;
+	/** Also return `run`, for `stop()`. */
+	run?: boolean;
+}
+export interface SandboxStopOptions {
+	/** `run` of the inspection that the decision to stop is based on. */
+	run: string;
+}
+/** Answer of `stop()`. */
+export interface SandboxStopResult {
+	/**
+	 * "accepted": the machine is stopping. "already_stopped": it was stopped
+	 * before. "not_found": there is no such machine. "refused": nothing was
+	 * stopped, because the sandbox was used or started since the inspection, or
+	 * another change of it is under way. "unclear": no clear answer; it may stop
+	 * or keep running, and then the idle time applies as always.
+	 */
+	outcome: "accepted" | "already_stopped" | "not_found" | "refused" | "unclear";
 }
 export type SandboxInspectionState =
 	| "running"
@@ -258,4 +308,10 @@ export interface SandboxInspection {
 	reservation: "none" | "pending" | "allocated" | "destroyed";
 	process: SandboxProcessInfo | null;
 	markerPresent: boolean | null;
+	/**
+	 * Names what the sandbox is doing now, for `stop()`; no other meaning. Only if
+	 * asked for, and only while the machine runs. Absent if this sandbox cannot be
+	 * stopped, or if the sandbox service is older than `stop()`.
+	 */
+	run?: string;
 }

@@ -15,6 +15,8 @@ import { logger } from "@meetploy/logger";
 import {
 	TRACE_ID_HEADER,
 	formatErrorForStorage,
+	memoryLimitAnswer,
+	PAUSED_WORKER_RETRY_MS,
 	WORKFLOW_ACKNOWLEDGEMENT_PENDING,
 	WORKFLOW_DISPATCH_HEADER,
 } from "@meetploy/shared";
@@ -94,6 +96,9 @@ const inFlightExecutions = new Map<string, Date>();
 // for example because the database was unavailable. No other broker knows that
 // they ended.
 const unsavedEnds = new Map<string, Date>();
+// The tries used up by executions that wait until their worker is no longer
+// paused. An execution that fills the memory itself must not get new ones.
+const attemptsBeforePause = new Map<string, number>();
 const dispatches = new InFlightWork();
 let isShuttingDown = false;
 
@@ -138,6 +143,29 @@ interface WorkflowDispatchResult {
 	// suspension run to completion and never set it.
 	suspended?: boolean;
 	resumeAt?: number | null;
+}
+
+/**
+ * A failure the project's own workflow code reported through the runtime, as
+ * opposed to a handler or network failure on the platform's side.
+ */
+class ProjectWorkflowError extends Error {}
+
+/**
+ * The runtime answers a workflow that threw with a 500 and
+ * `{ success: false, error }`. Anything else that is not ok, such as a plain
+ * text 500 or a gateway error, did not come from the workflow.
+ */
+function isWorkflowFailureResponse(status: number, body: string): boolean {
+	if (RETRIABLE_STATUS_CODES.has(status)) {
+		return false;
+	}
+	try {
+		const result = JSON.parse(body) as WorkflowDispatchResult | null;
+		return result?.success === false && typeof result.error === "string";
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -215,11 +243,21 @@ async function runWorkflowInvocation(
 ): Promise<boolean> {
 	const dispatchedAt = new Date();
 	inFlightExecutions.set(execution.id, dispatchedAt);
+	const firstAttempt = attemptsBeforePause.get(execution.id) ?? 0;
+	attemptsBeforePause.delete(execution.id);
 	let continueNow = false;
 	let acknowledgementPending = false;
 	let endSaved = true;
 	// Whether the handler may go on running a call that got no answer of its own.
 	let mayStillRun = false;
+	// Whether the worker was stopped during a call, and its running step with it.
+	let workerStopped = false;
+	// A step may still be running after a gateway error; it must not start a
+	// second time.
+	const noStepRuns = () =>
+		workerStopped && !mayStillRun
+			? undefined
+			: hasNoStep(WorkflowStepExecutionStatus.RUNNING);
 
 	try {
 		if (!execution.deploymentHost) {
@@ -271,15 +309,11 @@ async function runWorkflowInvocation(
 			completedSteps: await loadCompletedSteps(execution.id),
 		});
 
-		for (let attempt = 0; attempt < FETCH_MAX_RETRIES; attempt++) {
+		for (let attempt = firstAttempt; attempt < FETCH_MAX_RETRIES; attempt++) {
 			if (isShuttingDown) {
-				// A step may still be running after a gateway error; it must not start
-				// a second time.
-				await returnToPending(
-					execution.id,
-					dispatchedAt,
-					hasNoStep(WorkflowStepExecutionStatus.RUNNING),
-				);
+				await returnToPending(execution.id, dispatchedAt, {
+					condition: noStepRuns(),
+				});
 				return false;
 			}
 
@@ -317,8 +351,26 @@ async function runWorkflowInvocation(
 				throw error;
 			}
 
+			const memoryLimit = memoryLimitAnswer(response);
+			workerStopped ||= memoryLimit === "stopped";
 			// Above 500 a gateway may have answered in place of the handler.
-			mayStillRun ||= response.status > 500;
+			mayStillRun ||= response.status > 500 && !memoryLimit;
+
+			// The worker was not started, and the pause outlasts the retries below.
+			if (
+				memoryLimit === "paused" &&
+				(await returnToPending(execution.id, dispatchedAt, {
+					condition: noStepRuns(),
+					resumeAt: new Date(Date.now() + PAUSED_WORKER_RETRY_MS),
+				}))
+			) {
+				attemptsBeforePause.set(execution.id, attempt);
+				recordPlatformOperation("workflow_attempt", "failure");
+				logger.warn("Worker is paused at its memory limit, workflow waits", {
+					executionId: execution.id,
+				});
+				return false;
+			}
 
 			// Only retry transient gateway errors (502/503/504).
 			// 500 indicates a real handler/workflow error — don't retry.
@@ -345,7 +397,10 @@ async function runWorkflowInvocation(
 		if (!response!.ok) {
 			recordPlatformOperation("workflow_attempt", "failure");
 			const errorText = await response!.text();
-			throw new Error(`Handler returned ${response!.status}: ${errorText}`);
+			const message = `Handler returned ${response!.status}: ${errorText}`;
+			throw isWorkflowFailureResponse(response!.status, errorText)
+				? new ProjectWorkflowError(message)
+				: new Error(message);
 		}
 
 		let result: WorkflowDispatchResult;
@@ -372,7 +427,10 @@ async function runWorkflowInvocation(
 			return false;
 		}
 		if (!result.success) {
-			throw new Error(result.error || "Workflow execution failed");
+			const message = result.error || "Workflow execution failed";
+			throw result.success === false
+				? new ProjectWorkflowError(message)
+				: new Error(message);
 		}
 
 		if (result.suspended) {
@@ -388,10 +446,14 @@ async function runWorkflowInvocation(
 	} catch (error) {
 		endSaved = false;
 		const fullError = formatErrorForStorage(error);
-		logger.error("Workflow execution error", {
-			executionId: execution.id,
-			error: fullError,
-		});
+		const details = { executionId: execution.id, error: fullError };
+		// The project gets its own failures through recordWorkflowFailures. At
+		// `error` they would also raise an alert about the broker.
+		if (error instanceof ProjectWorkflowError) {
+			logger.warn("Workflow execution failed in project code", details);
+		} else {
+			logger.error("Workflow execution error", details);
+		}
 		if (acknowledgementPending) {
 			// Even a failed hold write cannot turn an uncertain successful callback into failure.
 			return false;
@@ -427,17 +489,23 @@ async function runWorkflowInvocation(
 
 /**
  * Returns a running execution that meets `condition` to the pending pool, along
- * with its running steps, so that they are executed again. The execution goes
- * first: its steps are reset only if it was.
+ * with its running steps, so that they are executed again, not before
+ * `resumeAt`. The execution goes first: its steps are reset only if it was.
+ * Returns whether it was.
  */
 async function returnToPendingIf(
 	executionId: string,
 	condition: SQL | undefined,
-): Promise<void> {
-	await db.transaction(async (tx) => {
+	resumeAt: Date | null = null,
+): Promise<boolean> {
+	return await db.transaction(async (tx) => {
 		const returned = await tx
 			.update(tables.workflowExecution)
-			.set({ status: WorkflowExecutionStatus.PENDING, dispatchedAt: null })
+			.set({
+				status: WorkflowExecutionStatus.PENDING,
+				dispatchedAt: null,
+				resumeAt,
+			})
 			.where(
 				and(
 					eq(tables.workflowExecution.id, executionId),
@@ -448,7 +516,7 @@ async function returnToPendingIf(
 			)
 			.returning({ id: tables.workflowExecution.id });
 		if (returned.length === 0) {
-			return;
+			return false;
 		}
 		await tx
 			.update(tables.workflowStepExecution)
@@ -462,18 +530,23 @@ async function returnToPendingIf(
 					),
 				),
 			);
+		return true;
 	});
 }
 
-/** Gives up this process's invocation so that another broker starts one. */
+/**
+ * Gives up this process's invocation so that another one starts, on this broker
+ * or the next.
+ */
 async function returnToPending(
 	executionId: string,
 	dispatchedAt: Date,
-	condition?: SQL,
-): Promise<void> {
-	await returnToPendingIf(
+	{ condition, resumeAt }: { condition?: SQL; resumeAt?: Date } = {},
+): Promise<boolean> {
+	return await returnToPendingIf(
 		executionId,
 		and(eq(tables.workflowExecution.dispatchedAt, dispatchedAt), condition),
+		resumeAt,
 	);
 }
 

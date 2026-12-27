@@ -1015,6 +1015,12 @@ snapshots only after no deployment configuration references them.
 | `BUILD_ARTIFACT_MAX_BYTES` | `2147483648` | Maximum extracted artifact bytes.  |
 | `BUILD_ARTIFACT_MAX_FILES` | `100000`     | Maximum artifact entries.          |
 
+After bundling a Next.js app, the builder removes spaces and comments from its
+worker code, so that every running copy uses less memory. Set
+`BUILD_COMPACT_WORKER=false` on the builder and restart it to deploy the code as
+the bundlers print it. The setting covers local and sandbox builds, from the next
+build on; redeploy an app to change one that is already live.
+
 The builder sends project environment variables to the build job, never its own
 platform credentials. Platform-created job and credential files are removed
 before archival. Customer build commands can still write their own environment
