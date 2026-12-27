@@ -470,7 +470,7 @@ describe("service bindings", () => {
 			'import { initializeService } from "./__ploy_runtime/service-runtime.js";',
 		);
 		expect(wrapper).toContain(
-			'userEnv.API = initializeService(platformEnv.__ployService_API, "http://api.ploy.dev/", { context: request });',
+			'userEnv.API = initializeService(platformEnv.__ployService_API, "http://api.ploy.dev/", { context: { headers: request.headers } });',
 		);
 		expect(wrapper).not.toContain("userEnv.__ployService_API");
 	});

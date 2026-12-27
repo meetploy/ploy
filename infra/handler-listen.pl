@@ -1,25 +1,30 @@
 #!/usr/bin/perl
-# Usage: handler-listen.pl <internal address> <workerd> [args...]
+# Usage: handler-listen.pl <public address> <internal address> <workerd> [args...]
 #
-# Runs workerd so that a stopping handler refuses new internal calls.
+# Runs workerd so that a stopping handler refuses new requests and calls.
 #
 # On SIGTERM workerd closes a port at once if nothing runs on it. A port with a
 # running request stays open until that request ends: it still accepts
 # connections, but never reads them. A caller then waits for a handler that will
 # not answer, and cannot tell whether its work was started. A refused connection
-# tells it that nothing was, so it can go to the next handler.
+# tells it that nothing was, so it can go to the next handler. This holds for the
+# broker's calls and for the requests that the proxy sends.
 #
-# This script opens the internal port and then becomes workerd, which gets every
-# signal itself and stops as it does without this script. A child process closes
-# the port for good once workerd has stopped accepting. It must not do so
-# earlier: workerd ends with an error when a port that it accepts on is closed.
+# This script opens both ports and then becomes workerd, which gets every signal
+# itself and stops as it does without this script. A child process closes the
+# ports for good once workerd has stopped accepting. It must not do so earlier:
+# workerd ends with an error when a port that it accepts on is closed.
 #
 # To see that moment, workerd also gets a socket that nobody uses. Nothing ever
 # runs on it, so workerd always closes it as soon as it stops.
 #
-# Without the child, the internal port would stay open until workerd ends, busy
-# or not. So the handler does not start if there is none, and the child never
-# gives up while workerd runs.
+# Without the child, the ports would stay open until workerd ends, busy or not.
+# So the handler does not start if there is none, and the child never gives up
+# while workerd runs.
+#
+# The ports accept a moment before workerd can serve, because workerd takes no
+# socket that does not listen yet. A connection made then waits and is answered
+# once workerd runs. If workerd does not start, the connection is dropped.
 use strict;
 use warnings;
 use Fcntl qw(F_SETFD);
@@ -92,9 +97,10 @@ sub wait_for_stop {
 	}
 }
 
-die "Usage: handler-listen.pl <internal address> <workerd> [args...]\n"
-	if @ARGV < 2;
-my ( $internal_address, @command ) = @ARGV;
+die "Usage: handler-listen.pl <public address> <internal address> <workerd> [args...]\n"
+	if @ARGV < 3;
+my ( $public_address, $internal_address, @command ) = @ARGV;
+my $public   = listen_on($public_address);
 my $internal = listen_on($internal_address);
 my $stop     = listen_for_stop();
 
@@ -103,11 +109,12 @@ my $child   = fork // die "handler-listen: fork: $!\n";
 if ( $child == 0 ) {
 	$SIG{$_} = 'IGNORE' for qw(TERM INT HUP);
 	wait_for_stop( $workerd, fileno($stop) );
-	shutdown( $internal, 2 );
+	shutdown( $_, 2 ) for $public, $internal;
 	exit 0;
 }
 
 exec { $command[0] } @command,
+	'--socket-fd', 'http=' . fileno($public),
 	'--socket-fd', 'internal=' . fileno($internal),
 	'--socket-fd', 'stop=' . fileno($stop)
 	or die "exec $command[0]: $!\n";
