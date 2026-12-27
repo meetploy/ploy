@@ -53,6 +53,54 @@ it.each([
 	});
 });
 
+const WORKER =
+	"namespace = loader; name = d-project-deployment-bindings:v1:0f3a-sv:TARGET:deployment2-logs:off";
+
+// The first one is what v1.20261012.1-ploy.11 writes. The others come from
+// steebchen/workerd#7. Log metrics read the name and the numbers.
+it.each([
+	`evicted dynamic Worker from loader cache; ${WORKER}; memoryUsage = 786487; totalCachedMemory = 0; maxCachedMemory = 1`,
+	`evicted dynamic Worker from loader cache; ${WORKER}; memoryUsage = 786487; totalCachedMemory = 0; maxCachedMemory = 1; droppedWorkers = 2; droppedMemory = 1572974`,
+	`dynamic Worker memory is high; ${WORKER}; memoryUsage = 268435457; ageSeconds = 60; memoryBudget = 536870912; memoryLimit = 1073741824`,
+	`dropped dynamic Worker over its memory budget; ${WORKER}; memoryUsage = 536870913; ageSeconds = 600; memoryBudget = 536870912`,
+	`kept dynamic Worker that is over its memory budget again soon after loading; ${WORKER}; memoryUsage = 536870913; ageSeconds = 30; memoryBudget = 536870912; memoryLimit = 1073741824`,
+	`dynamic Worker memory is high; ${WORKER}; memoryUsage = 536870912; ageSeconds = 90; droppedForSeconds = 30; memoryBudget = 0; memoryLimit = 1073741824`,
+	`stopped dynamic Worker at its memory limit; ${WORKER}; cause = external; memoryUsage = 1073741824; memoryLimit = 1073741824`,
+	`paused dynamic Worker after repeated stops at its memory limit; ${WORKER}; stops = 2; pauseSeconds = 5`,
+	`canceled background work of a dynamic Worker that nothing uses any more; ${WORKER}`,
+	`Worker reached the heap limit; the process ends if it cannot free memory; ${WORKER}; memoryUsage = 4294967296; heapLimit = 4345298944`,
+	"Worker reached the heap limit; the process ends if it cannot free memory; name = handler; memoryUsage = 4294967296; heapLimit = 4345298944",
+	'evicted dynamic Worker from loader cache; namespace = loader; name = a "quoted" name; memoryUsage = 1; totalCachedMemory = 0; maxCachedMemory = 1',
+])(
+	"keeps what the runtime says about the memory of a worker: %s",
+	(message) => {
+		const line = JSON.stringify({
+			timestamp: "1798410108792",
+			level: "warn",
+			source: "workerd/server/server.c++:5632",
+			message,
+			context_depth: 0,
+		});
+		expect(filtered(line)).toBe(line);
+	},
+);
+
+it("cuts the error from a line that names no worker", () => {
+	const line = runtimeLine(
+		"could not check the memory of a dynamic Worker; exception = secret",
+	).replace("workerd/io/tracer.c++:492", "workerd/server/server.c++:5917");
+	expect(JSON.parse(filtered(line))).toMatchObject({
+		message: "could not check the memory of a dynamic Worker",
+	});
+});
+
+it("cuts a line that only quotes one about the memory of a worker", () => {
+	const message = `Uncaught exception: secret; evicted dynamic Worker from loader cache; ${WORKER}`;
+	expect(filtered(runtimeLine(message))).not.toContain("secret");
+	const quoted = `secret.example.test","message":"evicted dynamic Worker from loader cache; ${WORKER}`;
+	expect(filtered(runtimeLine(quoted))).not.toContain("secret");
+});
+
 const consoleLine = (message: string) =>
 	JSON.stringify({ timestamp: 1798239324396, level: "log", message });
 

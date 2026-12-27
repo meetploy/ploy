@@ -4,7 +4,11 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { SANDBOX_RUNTIME_CODE } from "./sandbox-runtime.js";
 
-import type { SandboxNamespace } from "./sandbox-types.js";
+import type {
+	SandboxClient,
+	SandboxGetOptions,
+	SandboxNamespace,
+} from "./sandbox-types.js";
 
 interface Service {
 	fetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -228,6 +232,91 @@ function sdkTests() {
 			expect(performance.now() - startedAt).toBeLessThan(1950);
 		},
 	);
+	/** The question with the given service; an older binding has no such method. */
+	const askRecord = (service: Service, options?: SandboxGetOptions) => {
+		const client = initialize("Sandbox", service, "https://sandbox.test", {
+			organizationId: "org",
+			projectId: "project",
+			capabilities: { launchTtlSeconds: true },
+		}).get("task", options) as SandboxClient & {
+			resourceRecord: () => Promise<unknown>;
+		};
+		return client.resourceRecord();
+	};
+	test("resourceRecord sends the scope only, never launch options", async () => {
+		const record = { memoryBytes: 1024, peakMemoryBytes: null };
+		const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+			Response.json(record),
+		);
+		expect(await askRecord({ fetch }, { ttlSeconds: 120 })).toEqual(record);
+		expect(fetch).toHaveBeenCalledOnce();
+		const [url, init] = fetch.mock.calls[0];
+		expect(url).toBe("https://sandbox.test/v1/sandboxes/task/resource-record");
+		expect(init.method).toBe("POST");
+		expect(JSON.parse(String(init.body))).toEqual({
+			scope: {
+				organizationId: "org",
+				projectId: "project",
+				bindingName: "Sandbox",
+				externalId: "task",
+			},
+		});
+	});
+	test.each([
+		[401, undefined],
+		[404, "unsupported"],
+		[500, undefined],
+		[503, undefined],
+	])(
+		"resourceRecord rejects on status %s with code %s",
+		async (status, code) => {
+			const error: unknown = await askRecord({
+				fetch: async () => new Response("refused", { status }),
+			}).catch((reason: unknown) => reason);
+			expect(error).toHaveProperty(
+				"message",
+				`Sandbox resource-record failed (status ${String(status)}): refused`,
+			);
+			expect((error as { code?: string }).code).toBe(code);
+		},
+	);
+	test("resourceRecord passes on a failed connection as it came", async () => {
+		const lost = new Error("connection lost");
+		await expect(askRecord({ fetch: () => Promise.reject(lost) })).rejects.toBe(
+			lost,
+		);
+	});
+	test("resourceRecord gives up after 5 s when the service hangs before or in its answer", async () => {
+		const service = (part: "headers" | "body" | "error body"): Service => ({
+			fetch: async (_url, init) => {
+				const hangs = new Promise<never>((_resolve, reject) => {
+					init.signal!.addEventListener("abort", () =>
+						reject(init.signal!.reason as Error),
+					);
+				});
+				return part === "headers"
+					? await hangs
+					: ({
+							ok: part === "body",
+							status: part === "body" ? 200 : 404,
+							json: () => hangs,
+							text: () => hangs,
+						} as unknown as Response);
+			},
+		});
+		await Promise.all(
+			(["headers", "body", "error body"] as const).map(async (part) => {
+				const startedAt = performance.now();
+				await expect(askRecord(service(part))).rejects.toMatchObject({
+					code: "timeout",
+					message: "Sandbox resource-record failed: no answer within 5000 ms",
+				});
+				const ms = performance.now() - startedAt;
+				expect(ms).toBeGreaterThan(4900);
+				expect(ms).toBeLessThan(5900);
+			}),
+		);
+	});
 	/** Calls every client method once; returns [route, launch] per request. */
 	async function everyAction(namespace: SandboxNamespace, id: string) {
 		const client = namespace.get(id, { ttlSeconds: 120 });

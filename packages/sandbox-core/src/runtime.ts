@@ -1,6 +1,7 @@
 import type {
 	SandboxLaunchOptions,
 	SandboxCreationBinding,
+	SandboxResourceRecord,
 	SandboxStartCheck,
 } from "@meetploy/shared";
 /**
@@ -154,6 +155,15 @@ export interface SandboxRuntime {
 	 * `isAvailable` answers.
 	 */
 	checkStart?: (signal: AbortSignal) => Promise<RuntimeStartCheck>;
+	/**
+	 * What the provider recorded about an instance, for `resourceRecord()` of the
+	 * worker binding only. Must never create or wake it. What is not known is left
+	 * out; once `signal` aborts, it settles with what it has.
+	 */
+	resourceRecord?: (
+		handle: string,
+		signal: AbortSignal,
+	) => Promise<SandboxResourceRecord>;
 	/** Provision or resume a running instance; returns its opaque handle. */
 	launch: (spec: RuntimeLaunchSpec) => Promise<string>;
 	/** Current lifecycle state of a handle. */
