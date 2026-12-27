@@ -206,7 +206,9 @@ export async function startStack(options: {
 
 	const outputOf = (name: ServiceName) =>
 		name === "handler" ? handler.output() : (output.get(name) ?? "");
-	for (const port of [internal, db, broker, handler.port]) {
+	// The worker listens for diagnostics. The handler logs each one that it cannot
+	// send, and lines cost money.
+	for (const port of [internal, db, broker, diagnostics, handler.port]) {
 		const deadline = Date.now() + 60_000;
 		while (
 			!(await fetch(`http://${at(port)}/`).then(
