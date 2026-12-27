@@ -10,10 +10,8 @@ import {
 	db,
 	desc,
 	eq,
-	getSandboxMachineTypeOrganizations,
 	OrganizationPlan,
 	OrganizationStatus,
-	setSandboxMachineTypeOrganization,
 	sql,
 	tables,
 } from "@meetploy/db";
@@ -552,86 +550,5 @@ adminOrganizations.openapi(updateOrganizationLogRetention, async (c) => {
 		200,
 	);
 });
-
-const sandboxMachineTypesSchema = z.object({
-	// Organizations that may ask for a sandbox machine bigger than `small`.
-	organizationIds: z.array(z.string()),
-});
-
-adminOrganizations.openapi(
-	createRoute({
-		method: "get",
-		path: "/sandbox-machine-types",
-		responses: {
-			200: {
-				content: { "application/json": { schema: sandboxMachineTypesSchema } },
-				description:
-					"Organizations that may choose the machine size of their sandboxes.",
-			},
-		},
-	}),
-	async (c) =>
-		c.json(
-			{ organizationIds: await getSandboxMachineTypeOrganizations() },
-			200,
-		),
-);
-
-/**
- * Lets an organization choose sandbox machines above `small`, or stops it. Ploy
- * pays the provider for the size without billing it. The sandbox service reads
- * the list on every start and resume, so a change needs no release.
- */
-adminOrganizations.openapi(
-	createRoute({
-		method: "patch",
-		path: "/organizations/{organizationId}/sandbox-machine-types",
-		request: {
-			params: z.object({ organizationId: z.string() }),
-			body: {
-				required: true,
-				content: {
-					"application/json": {
-						schema: z.object({ allowed: z.boolean() }).strict(),
-					},
-				},
-			},
-		},
-		responses: {
-			200: {
-				content: { "application/json": { schema: sandboxMachineTypesSchema } },
-				description: "The list after the change.",
-			},
-			404: {
-				content: {
-					"application/json": { schema: z.object({ message: z.string() }) },
-				},
-				description: "Organization not found.",
-			},
-		},
-	}),
-	async (c) => {
-		const { organizationId } = c.req.valid("param");
-		const { allowed } = c.req.valid("json");
-		const organization = await db.query.organization.findFirst({
-			where: { id: organizationId },
-			columns: { id: true },
-		});
-		if (!organization) {
-			throw new HTTPException(404, { message: "Organization not found" });
-		}
-		await setSandboxMachineTypeOrganization(organizationId, allowed);
-		logger.info("Admin set organization sandbox machine types", {
-			organizationId,
-			allowed,
-			adminEmail: c.get("user")?.email,
-		});
-		// What is in effect, which a row disabled by hand keeps empty.
-		return c.json(
-			{ organizationIds: await getSandboxMachineTypeOrganizations() },
-			200,
-		);
-	},
-);
 
 export default adminOrganizations;

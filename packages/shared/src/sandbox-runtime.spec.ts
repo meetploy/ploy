@@ -506,40 +506,6 @@ function sdkTests() {
 			expect(fetch).not.toHaveBeenCalled();
 		},
 	);
-	test.each([
-		[403, { error: "no", code: "machine_type_not_allowed" }, true],
-		[403, { error: "no", code: "forbidden" }, false],
-		[403, "machine_type_not_allowed", false],
-		[400, { error: "no", code: "machine_type_not_allowed" }, false],
-	])(
-		"a call refused with %i %j carries the error code: %s",
-		async (status, body, carries) => {
-			const namespace = initialize(
-				"Sandbox",
-				{
-					fetch: vi.fn(async () =>
-						typeof body === "string"
-							? new Response(body, { status })
-							: Response.json(body, { status }),
-					),
-				},
-				"https://sandbox.test",
-				{ organizationId: "org", projectId: "project" },
-			);
-			const error: unknown = await namespace
-				.get("task", { machineType: "large" })
-				.exec("true")
-				.catch((cause: unknown) => cause);
-			expect(error).toMatchObject({
-				message: expect.stringContaining(
-					`Sandbox exec failed (status ${String(status)})`,
-				) as string,
-			});
-			expect((error as { code?: string }).code).toBe(
-				carries ? "machine_type_not_allowed" : undefined,
-			);
-		},
-	);
 	test.each([0, -1, 1.5, Number.NaN, "60"])(
 		"get(id, { ttlSeconds: %s }) is refused before any request",
 		(ttlSeconds) => {

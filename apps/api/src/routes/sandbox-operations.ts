@@ -11,7 +11,6 @@ import {
 	BUILD_SANDBOX_PREFIX,
 	createSandboxToken,
 	isPlatformSandboxId,
-	SANDBOX_MACHINE_TYPE_NOT_ALLOWED,
 	SANDBOX_MACHINE_TYPES,
 } from "@meetploy/shared";
 import { requestSandbox } from "@meetploy/tools/sandbox-control";
@@ -75,9 +74,7 @@ const message = {
 	description:
 		"Authorization, scope, validation or provider failure; never raw command/file/provider output",
 	content: {
-		"application/json": {
-			schema: z.object({ message: z.string(), code: z.string().optional() }),
-		},
+		"application/json": { schema: z.object({ message: z.string() }) },
 	},
 };
 const output = {
@@ -265,17 +262,6 @@ async function relay(
 		throw new HTTPException(503, {
 			message:
 				"Sandbox operation outcome may be uncertain; inspect state, never blindly replay commands",
-		});
-	}
-	if (
-		response.status === 403 &&
-		record(await response.json().catch(() => null)).code ===
-			SANDBOX_MACHINE_TYPE_NOT_ALLOWED
-	) {
-		throw new HTTPException(403, {
-			message:
-				"This organization may not use that machine size; nothing was started",
-			cause: SANDBOX_MACHINE_TYPE_NOT_ALLOWED,
 		});
 	}
 	if (!response.ok) {
@@ -479,15 +465,7 @@ for (const action of Object.keys(schemas) as Action[]) {
 }
 sandboxOperationRoutes.onError((error, c) =>
 	error instanceof HTTPException
-		? c.json(
-				{
-					message: error.message,
-					...(error.cause === SANDBOX_MACHINE_TYPE_NOT_ALLOWED
-						? { code: SANDBOX_MACHINE_TYPE_NOT_ALLOWED }
-						: {}),
-				},
-				error.status,
-			)
+		? c.json({ message: error.message }, error.status)
 		: c.json(
 				{
 					message:

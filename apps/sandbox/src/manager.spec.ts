@@ -4,19 +4,17 @@ import { db } from "@meetploy/db";
 
 import {
 	buildContainerEnv,
-	manager,
 	refreshAiTokens,
 	resolveConfiguredProjectLaunch,
 } from "./manager.js";
 
-const { findProjects, findSandboxes, listedOrganizations } = vi.hoisted(() => {
+const { findProjects, findSandboxes } = vi.hoisted(() => {
 	vi.stubEnv("SANDBOX_PROVIDER", "boat");
 	vi.stubEnv("BOAT_API_KEY", "synthetic-test-key");
 	vi.stubEnv("SANDBOX_AI_URL", "");
 	return {
 		findProjects: vi.fn(() => Promise.resolve({ ai: false })),
 		findSandboxes: vi.fn(),
-		listedOrganizations: vi.fn(async () => ["listed"]),
 	};
 });
 
@@ -28,7 +26,6 @@ vi.mock("@meetploy/db", () => ({
 			sandboxProjectPolicy: { findFirst: vi.fn(async () => undefined) },
 		},
 	},
-	getSandboxMachineTypeOrganizations: listedOrganizations,
 	tables: {},
 	SandboxStatus: {},
 }));
@@ -239,17 +236,3 @@ test(
 	"native project recipe cannot bypass an operator environment policy",
 	rejectNativeEnvironmentConflict,
 );
-
-test("the service asks the platform's list whether an organization may choose a machine size", async () => {
-	const scope = {
-		organizationId: "listed",
-		projectId: "project",
-		externalId: "task",
-		bindingName: "Sandbox",
-	};
-	expect(manager.launchMachineType).toBe(true);
-	expect(await manager.allowsMachineTypes(scope)).toBe(true);
-	expect(
-		await manager.allowsMachineTypes({ ...scope, organizationId: "other" }),
-	).toBe(false);
-});

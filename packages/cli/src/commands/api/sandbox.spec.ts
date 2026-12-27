@@ -153,25 +153,6 @@ function sandboxCliTests() {
 		}
 		expect(mocks.client).not.toHaveBeenCalled();
 	});
-	test("says that the organization may not use the size", async () => {
-		mocks.post.mockResolvedValue({
-			response: new Response(null, { status: 403 }),
-			error: { message: "raw", code: "machine_type_not_allowed" },
-		});
-		await expect(
-			runSandboxOperator("launch", "project-fixture", "task-fixture", {
-				...options,
-				machineType: "large",
-			}),
-		).rejects.toMatchObject({
-			status: 403,
-			code: "machine_type_not_allowed",
-			message: expect.stringContaining(
-				"may not use machine size large; nothing was started",
-			) as string,
-		});
-		expect(mocks.post).toHaveBeenCalledOnce();
-	});
 	test("wrong target confirmation is rejected before auth or consuming stdin", async () => {
 		const stdin = vi.fn().mockResolvedValue("private-stdin");
 		await expect(

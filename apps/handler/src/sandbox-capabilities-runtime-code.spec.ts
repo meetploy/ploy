@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
 	SANDBOX_CAPABILITIES_PAUSE_MS,
-	SANDBOX_CAPABILITIES_REFRESH_MS,
 	SANDBOX_CAPABILITIES_REPEAT_WAIT_MS,
 	SANDBOX_CAPABILITIES_RUNTIME_CODE,
 	SANDBOX_CAPABILITIES_TIMEOUT_MS,
@@ -12,11 +11,9 @@ import {
 
 type Answer = (signal: AbortSignal) => Promise<Response>;
 
-/** A complete yes, as the sandbox service answers a listed organization. */
+/** What the sandbox service answers on a provider with both options. */
 const YES: Answer = async () =>
 	Response.json({ launchTtlSeconds: true, launchMachineType: true });
-const NO_SIZES: Answer = async () =>
-	Response.json({ launchTtlSeconds: true, launchMachineType: false });
 /** A service from before the machine size existed. */
 const OLD_SERVICE: Answer = async () =>
 	Response.json({ launchTtlSeconds: true });
@@ -121,7 +118,6 @@ describe("sandbox capabilities of a loaded worker", () => {
 		expect(SANDBOX_CAPABILITIES_TIMEOUT_MS).toBe(2000);
 		expect(SANDBOX_CAPABILITIES_REPEAT_WAIT_MS).toBe(500);
 		expect(SANDBOX_CAPABILITIES_PAUSE_MS).toBe(5000);
-		expect(SANDBOX_CAPABILITIES_REFRESH_MS).toBe(60_000);
 	});
 
 	it.each<[string, Answer]>([
@@ -278,8 +274,18 @@ describe("sandbox capabilities of a loaded worker", () => {
 		expect(copy.service.fetch).toHaveBeenCalledTimes(1);
 	});
 
-	it("a yes to the TTL is kept whatever later answers say, and nothing waits any more", async () => {
+	it("a yes is kept and not asked again", async () => {
 		const copy = loadCopy(YES);
+		expect(await copy.ask()).toBe(true);
+		copy.service.answer = REFUSED;
+		await pass(24 * 60 * 60 * 1000);
+		expect(await copy.ask()).toBe(true);
+		expect(await copy.ask(true)).toBe(true);
+		expect(copy.service.fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("while only the TTL is a yes, it is kept whatever later answers say, and nothing waits", async () => {
+		const copy = loadCopy(OLD_SERVICE);
 		expect(await copy.ask()).toBe(true);
 		for (const answer of [
 			REFUSED,
@@ -292,6 +298,8 @@ describe("sandbox capabilities of a loaded worker", () => {
 			expect(await copy.timed()).toEqual({ enforced: true, ms: 0 });
 			expect(await copy.timed(true)).toEqual({ enforced: true, ms: 0 });
 		}
+		// One question per pause, not one per invocation.
+		expect(copy.service.fetch).toHaveBeenCalledTimes(5);
 	});
 
 	it("a worker learns the size without a reload once the service knows it, and no request waits", async () => {
@@ -313,51 +321,10 @@ describe("sandbox capabilities of a loaded worker", () => {
 		expect(handedOut.launchMachineType).toBe(false);
 		await pass(1500);
 		expect(handedOut.launchMachineType).toBe(true);
-	});
-
-	it("a change of the organization's permission arrives within a minute, in both directions", async () => {
-		const copy = loadCopy(NO_SIZES);
-		const handedOut = await copy.capabilities();
-		expect(handedOut.launchMachineType).toBe(false);
-		for (const [answer, expected] of [
-			[YES, true],
-			[NO_SIZES, false],
-			[YES, true],
-		] as const) {
-			copy.service.answer = answer;
-			const asked = copy.service.fetch.mock.calls.length;
-			await pass(59_999);
-			expect(await copy.timed()).toEqual({ enforced: true, ms: 0 });
-			expect(await copy.timed(true)).toEqual({ enforced: true, ms: 0 });
-			expect(copy.service.fetch).toHaveBeenCalledTimes(asked);
-			expect(handedOut.launchMachineType).toBe(!expected);
-			await pass(1);
-			await copy.ask();
-			await pass(0);
-			expect(copy.service.fetch).toHaveBeenCalledTimes(asked + 1);
-			expect(handedOut.launchMachineType).toBe(expected);
-		}
-	});
-
-	it("a question without an answer keeps what is known about the size, and is repeated after 5 s", async () => {
-		for (const answer of [
-			REFUSED,
-			async () => new Response("", { status: 503 }),
-		]) {
-			const copy = loadCopy(YES);
-			const handedOut = await copy.capabilities();
-			copy.service.answer = answer;
-			await pass(60_000);
-			await copy.ask();
-			await pass(0);
-			expect(handedOut.launchMachineType).toBe(true);
-			copy.service.answer = NO_SIZES;
-			await pass(5000);
-			await copy.ask();
-			await pass(0);
-			expect(handedOut.launchMachineType).toBe(false);
-			expect(copy.service.fetch).toHaveBeenCalledTimes(3);
-		}
+		// Both are known now: no more questions.
+		await pass(24 * 60 * 60 * 1000);
+		await copy.ask();
+		expect(copy.service.fetch).toHaveBeenCalledTimes(2);
 	});
 
 	it.each([1, "true", null, {}])(

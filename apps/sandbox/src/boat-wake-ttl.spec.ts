@@ -172,8 +172,6 @@ function harness(approved: number, lease?: { expiresAt: number }) {
 		store,
 		runtime,
 		prepareLaunch: async () => ({ env: {} }),
-		allowsMachineTypes: async ({ organizationId }) =>
-			organizationId === scope.organizationId,
 		protectedOperations: {
 			initialize: async () => {},
 			cleanup: async () => {},

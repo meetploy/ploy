@@ -3,11 +3,7 @@ import { Command } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
-import {
-	isSandboxMachineType,
-	SANDBOX_MACHINE_TYPE_NOT_ALLOWED,
-	SANDBOX_MACHINE_TYPES,
-} from "@meetploy/shared";
+import { isSandboxMachineType, SANDBOX_MACHINE_TYPES } from "@meetploy/shared";
 
 export type SandboxOperatorAction =
 	| "list"
@@ -278,13 +274,6 @@ export async function runSandboxOperator(
 					`/projects/{projectId}/sandbox-operations/{sandboxId}/${action}`,
 					{ params, body },
 				);
-	if (record(response.error).code === SANDBOX_MACHINE_TYPE_NOT_ALLOWED) {
-		throw new ApiClientError(
-			`This organization may not use machine size ${options.machineType ?? ""}; nothing was started (${SANDBOX_MACHINE_TYPE_NOT_ALLOWED})`,
-			403,
-			SANDBOX_MACHINE_TYPE_NOT_ALLOWED,
-		);
-	}
 	if (!response.response.ok || response.error || !response.data) {
 		throw new ApiClientError(
 			"Sandbox operator request failed; inspect state before retrying, never blindly replay commands",

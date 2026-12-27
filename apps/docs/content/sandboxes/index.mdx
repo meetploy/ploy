@@ -74,8 +74,7 @@ after that still counts for the next request.
 
 ### Machine size
 
-If Ploy has enabled machine sizes for your organization, a call can also choose
-the machine: `env.SANDBOX.get(id, { machineType })`.
+Choose the machine of a sandbox with `env.SANDBOX.get(id, { machineType })`:
 
 | `machineType` | CPUs | Memory |
 | ------------- | ---- | ------ |
@@ -90,14 +89,10 @@ Without `machineType`, a project with a sandbox recipe gets `small`, also when i
 resumes a bigger sandbox. Any other project gets the provider's default size, and
 a resumed sandbox keeps the size it had.
 
-`env.SANDBOX.capabilities.launchMachineType` is `true` once Ploy knows that your
-project may choose a size, and absent otherwise. Read it again on each request:
-a change to your organization reaches a running worker within a few minutes.
+`env.SANDBOX.capabilities.launchMachineType` is `true` once Ploy knows that the
+sandbox provider applies the size, and absent otherwise. Read it again on each
+request.
 
-- **Sizes not enabled for your organization:** a launch or resume with `default`
-  or `large` fails with status 403, and the error's `code` is
-  `machine_type_not_allowed`. Nothing is started, and a stopped sandbox keeps its
-  files. `small` is always allowed.
 - **The provider refuses the size**, for example because the sandbox's files don't
   fit on the smaller machine's disk: the launch or resume fails. Ploy never picks
   another size for you.

@@ -1,14 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
-import {
-	db,
-	eq,
-	getSandboxMachineTypeOrganizations,
-	OrganizationPlan,
-	setSandboxMachineTypeOrganization,
-	tables,
-} from "@meetploy/db";
+import { db, eq, OrganizationPlan, tables } from "@meetploy/db";
 
 import adminOrganizations from "./admin-organizations.js";
 
@@ -133,64 +126,5 @@ describe("admin organization log retention", () => {
 	test("is restricted to platform admins", async () => {
 		const response = await call(memberId, "PATCH", path(), { days: 30 });
 		expect(response.status).toBe(403);
-	});
-
-	describe("sandbox machine types", () => {
-		const list = "/admin/sandbox-machine-types";
-		const change = () =>
-			`/admin/organizations/${organizationId}/sandbox-machine-types`;
-		const ids = async (response: Response) =>
-			((await response.json()) as { organizationIds: string[] })
-				.organizationIds;
-
-		afterAll(async () => {
-			await setSandboxMachineTypeOrganization(organizationId, false);
-		});
-
-		test("a platform admin allows an organization, reads the list back and stops it", async () => {
-			expect(await ids(await call(adminId, "GET", list))).not.toContain(
-				organizationId,
-			);
-			const allow = await call(adminId, "PATCH", change(), { allowed: true });
-			expect(allow.status).toBe(200);
-			expect(await ids(allow)).toContain(organizationId);
-			expect(await ids(await call(adminId, "GET", list))).toContain(
-				organizationId,
-			);
-			expect(await getSandboxMachineTypeOrganizations()).toContain(
-				organizationId,
-			);
-
-			const stop = await call(adminId, "PATCH", change(), { allowed: false });
-			expect(await ids(stop)).not.toContain(organizationId);
-			expect(await getSandboxMachineTypeOrganizations()).not.toContain(
-				organizationId,
-			);
-		});
-
-		test("nobody else can read or change the list", async () => {
-			expect((await call(memberId, "GET", list)).status).toBe(403);
-			expect(
-				(await call(memberId, "PATCH", change(), { allowed: true })).status,
-			).toBe(403);
-			expect(await getSandboxMachineTypeOrganizations()).not.toContain(
-				organizationId,
-			);
-		});
-
-		test("an unknown organization or body changes nothing", async () => {
-			const before = await getSandboxMachineTypeOrganizations();
-			const unknown = await call(
-				adminId,
-				"PATCH",
-				"/admin/organizations/unknown/sandbox-machine-types",
-				{ allowed: true },
-			);
-			expect(unknown.status).toBe(404);
-			for (const body of [{}, { allowed: "true" }, { allowed: true, all: 1 }]) {
-				expect((await call(adminId, "PATCH", change(), body)).status).toBe(400);
-			}
-			expect(await getSandboxMachineTypeOrganizations()).toEqual(before);
-		});
 	});
 });

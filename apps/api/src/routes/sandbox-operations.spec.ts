@@ -207,11 +207,6 @@ function authorizationTests() {
 	});
 }
 function machineTypeTests() {
-	const refusal = () =>
-		Response.json(
-			{ error: "private detail", code: "machine_type_not_allowed" },
-			{ status: 403 },
-		);
 	test.each(
 		["launch", "resume"].flatMap((action) =>
 			["small", "default", "large"].map((size) => [action, size] as const),
@@ -269,26 +264,6 @@ function machineTypeTests() {
 			(await request(action, { ...input, machineType: "large" })).status,
 		).toBe(400);
 		expect(mocks.request).not.toHaveBeenCalled();
-	});
-	test("says that the organization may not use the size, with the code", async () => {
-		mocks.request.mockResolvedValue(refusal());
-		const response = await request("launch", { machineType: "large" });
-		expect(response.status).toBe(403);
-		expect(await response.json()).toEqual({
-			message:
-				"This organization may not use that machine size; nothing was started",
-			code: "machine_type_not_allowed",
-		});
-	});
-	test("any other refusal of the service carries no code", async () => {
-		mocks.request.mockResolvedValue(
-			Response.json({ error: "private detail" }, { status: 403 }),
-		);
-		const response = await request("launch", { machineType: "large" });
-		expect(response.status).toBe(403);
-		const body = await response.text();
-		expect(body).not.toContain("machine_type_not_allowed");
-		expect(body).not.toContain("private detail");
 	});
 }
 function confidentialityTests() {

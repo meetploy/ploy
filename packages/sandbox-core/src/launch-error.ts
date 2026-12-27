@@ -1,5 +1,3 @@
-import { SANDBOX_MACHINE_TYPE_NOT_ALLOWED } from "@meetploy/shared";
-
 import { redactCredentials } from "./log.js";
 
 /**
@@ -39,20 +37,6 @@ export class SandboxCreationPendingError extends Error {
 			"Provider creation outcome is unknown; reconcile the same creation attempt before destruction",
 		);
 		this.name = "SandboxCreationPendingError";
-	}
-}
-
-/**
- * The organization may not use the machine size it asked for. Thrown before
- * anything is started or written, so a stopped sandbox stays as it is.
- */
-export class SandboxMachineTypeNotAllowedError extends Error {
-	public readonly code = SANDBOX_MACHINE_TYPE_NOT_ALLOWED;
-	public constructor(machineType: string) {
-		super(
-			`Machine type ${machineType} is not enabled for this organization. Nothing was started, and an existing sandbox keeps its files. Leave out machineType to use the normal size.`,
-		);
-		this.name = "SandboxMachineTypeNotAllowedError";
 	}
 }
 

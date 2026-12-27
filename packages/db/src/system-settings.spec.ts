@@ -3,27 +3,17 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { eq } from "drizzle-orm";
-import {
-	afterAll,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	test,
-} from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
 	AUTH_BLOCKED_EMAIL_DOMAINS_SETTING_ID,
 	DEFAULT_AUTH_BLOCKED_EMAIL_DOMAINS,
-	SANDBOX_MACHINE_TYPE_ORGANIZATIONS_SETTING_ID,
 } from "@meetploy/shared";
 
 import { db } from "./db.js";
 import { systemSetting } from "./schema.js";
 import {
 	getAuthBlockedEmailDomains,
-	getSandboxMachineTypeOrganizations,
-	setSandboxMachineTypeOrganization,
 	updateAuthBlockedEmailDomains,
 } from "./system-settings.js";
 
@@ -121,70 +111,4 @@ describe("blocked registration domains setting", () => {
 			"two-mail.com",
 		]);
 	});
-});
-
-describe("organizations that may choose a sandbox machine size", () => {
-	const SETTING = SANDBOX_MACHINE_TYPE_ORGANIZATIONS_SETTING_ID;
-	const clear = async () =>
-		await db.delete(systemSetting).where(eq(systemSetting.id, SETTING));
-	let original: typeof systemSetting.$inferSelect | undefined;
-
-	beforeAll(async () => {
-		original = await db.query.systemSetting.findFirst({
-			where: { id: SETTING },
-		});
-	});
-	beforeEach(clear);
-	afterAll(async () => {
-		await clear();
-		if (original) {
-			await db.insert(systemSetting).values(original);
-		}
-	});
-
-	test("nobody is on the list until somebody is added", async () => {
-		expect(await getSandboxMachineTypeOrganizations()).toEqual([]);
-	});
-
-	test("adds and removes one organization without touching the others", async () => {
-		expect(await setSandboxMachineTypeOrganization("one", true)).toEqual([
-			"one",
-		]);
-		await setSandboxMachineTypeOrganization("two", true);
-		await setSandboxMachineTypeOrganization("one", true);
-		expect((await getSandboxMachineTypeOrganizations()).sort()).toEqual([
-			"one",
-			"two",
-		]);
-		expect(await setSandboxMachineTypeOrganization("one", false)).toEqual([
-			"two",
-		]);
-		expect(await getSandboxMachineTypeOrganizations()).toEqual(["two"]);
-	});
-
-	test("concurrent changes do not lose one", async () => {
-		await Promise.all(
-			["one", "two", "three"].map((id) =>
-				setSandboxMachineTypeOrganization(id, true),
-			),
-		);
-		expect((await getSandboxMachineTypeOrganizations()).sort()).toEqual([
-			"one",
-			"three",
-			"two",
-		]);
-	});
-
-	test.each([
-		["not JSON", true, []],
-		['{"one":true}', true, []],
-		['["one",7,null]', true, ["one"]],
-		['["one"]', false, []],
-	])(
-		"a stored %s (enabled: %s) allows %j",
-		async (value, enabled, expected) => {
-			await db.insert(systemSetting).values({ id: SETTING, enabled, value });
-			expect(await getSandboxMachineTypeOrganizations()).toEqual(expected);
-		},
-	);
 });

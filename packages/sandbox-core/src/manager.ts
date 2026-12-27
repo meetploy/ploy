@@ -16,7 +16,6 @@ import {
 	SandboxCreationPendingError,
 	SandboxCreationRefusedError,
 	SandboxLaunchError,
-	SandboxMachineTypeNotAllowedError,
 } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 import {
@@ -248,12 +247,6 @@ export interface SandboxManagerOptions {
 		| SandboxLaunchOptions
 		| undefined
 		| Promise<SandboxLaunchOptions | undefined>;
-	/**
-	 * Whether the scope's organization may start or resume a machine bigger than
-	 * `small` by asking for one. Nobody may without this option. `scope` is the
-	 * authorized one, never a caller's claim.
-	 */
-	allowsMachineTypes?: (scope: SandboxScope) => Promise<boolean>;
 	/** Platform provisioning attempts only; healthy reuse and user commands are excluded. */
 	recordPlatformOperation?: (
 		kind: "sandbox_create" | "sandbox_restore",
@@ -279,7 +272,6 @@ function lifecycleKey(scope: SandboxScope): string {
 export class SandboxManager {
 	private readonly store: SandboxStore;
 	private readonly prepareLaunch: SandboxManagerOptions["prepareLaunch"];
-	private readonly machineTypesAllowed: SandboxManagerOptions["allowsMachineTypes"];
 	private readonly runtime: SandboxRuntime;
 	private readonly defaultImage: string;
 	private readonly defaultSleepAfterS: number;
@@ -299,7 +291,6 @@ export class SandboxManager {
 
 	constructor(options: SandboxManagerOptions) {
 		this.resolveLaunch = options.resolveLaunch;
-		this.machineTypesAllowed = options.allowsMachineTypes;
 		this.store = options.store;
 		this.recordPlatformOperation = options.recordPlatformOperation;
 		this.prepareLaunch = options.prepareLaunch;
@@ -502,9 +493,6 @@ export class SandboxManager {
 						});
 					}
 				}
-			}
-			if (!initializingHandle) {
-				await this.assertMachineTypeAllowed(scope, launch?.machineType);
 			}
 			const prep = await this.prepareLaunch(scope, launch);
 			let record: SandboxRecord;
@@ -709,39 +697,9 @@ export class SandboxManager {
 			this.recordProvisioningOutcome(kind, "success");
 			return record;
 		} catch (error) {
-			// A refused size never was a provisioning attempt.
-			if (!(error instanceof SandboxMachineTypeNotAllowedError)) {
-				this.recordProvisioningOutcome(kind, "failure");
-			}
+			this.recordProvisioningOutcome(kind, "failure");
 			throw error;
 		}
-	}
-
-	/**
-	 * Refuses a size above `small` to an organization that may not use one. Runs
-	 * right before a machine is started or resumed and before anything is
-	 * written; a machine that already runs is never cut off by it. Builds have
-	 * sizes of their own, and a runtime without sizes ignores them.
-	 */
-	private async assertMachineTypeAllowed(
-		scope: SandboxScope,
-		machineType: string | undefined,
-	): Promise<void> {
-		if (
-			machineType === undefined ||
-			machineType === "small" ||
-			!this.launchMachineType ||
-			scope.externalId.startsWith(BUILD_SANDBOX_PREFIX) ||
-			(await this.allowsMachineTypes(scope))
-		) {
-			return;
-		}
-		throw new SandboxMachineTypeNotAllowedError(machineType);
-	}
-
-	/** Whether the scope's organization may ask for a size above `small`. */
-	async allowsMachineTypes(scope: SandboxScope): Promise<boolean> {
-		return (await this.machineTypesAllowed?.(scope)) === true;
 	}
 
 	/**
@@ -770,8 +728,7 @@ export class SandboxManager {
 
 	/**
 	 * Whether this manager's runtime applies a per-launch machine size
-	 * (`launch.machineType`). Workers of an organization that may use the sizes
-	 * see it as `launchMachineType`.
+	 * (`launch.machineType`); workers see it as `launchMachineType`.
 	 */
 	get launchMachineType(): boolean {
 		return this.runtime.appliesLaunchMachineType === true;

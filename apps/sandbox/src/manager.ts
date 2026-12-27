@@ -36,7 +36,6 @@ import {
 	projectSandboxPolicy,
 	resolveProjectLaunch,
 } from "./project-policy.js";
-import { allowsSandboxMachineTypes } from "./scope.js";
 
 import type { StoredExecutionLease } from "@meetploy/sandbox-core";
 import type {
@@ -399,7 +398,6 @@ export const manager = new SandboxManager({
 	runtime,
 	defaultImage: DEFAULT_IMAGE,
 	resolveLaunch: resolveConfiguredProjectLaunch,
-	allowsMachineTypes: allowsSandboxMachineTypes,
 	defaultSleepAfterS: DEFAULT_SLEEP_AFTER_S,
 	logger,
 	logExec:

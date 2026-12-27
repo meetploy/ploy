@@ -648,10 +648,7 @@ test("every sandbox route is classified as waking (carries the TTL) or not", () 
 
 describe("launch TTL on every route that can wake the sandbox", () => {
 	const calls: { method: string; args: unknown[] }[] = [];
-	/**
-	 * A manager whose every method records its arguments, and which allows
-	 * machine sizes to the organization of these tests only.
-	 */
+	/** A manager whose every method records its arguments. */
 	const recording = (enforces: boolean, appliesSizes = enforces) =>
 		new Proxy(
 			{},
@@ -662,10 +659,6 @@ describe("launch TTL on every route that can wake the sandbox", () => {
 					}
 					if (method === "launchMachineType") {
 						return appliesSizes;
-					}
-					if (method === "allowsMachineTypes") {
-						return ({ organizationId }: { organizationId: string }) =>
-							Promise.resolve(organizationId === "org");
 					}
 					return (...args: unknown[]) => {
 						calls.push({ method, args });
@@ -782,69 +775,21 @@ describe("launch TTL on every route that can wake the sandbox", () => {
 				"/capabilities",
 			);
 			expect(res.status).toBe(200);
-			// Nobody may choose a size without the signed token of a project.
 			await expect(res.json()).resolves.toEqual({
 				launchTtlSeconds: enforces,
-				launchMachineType: false,
+				launchMachineType: enforces,
 			});
 		},
 	);
 
-	const sizeAnswer = async (
-		manager: SandboxManager,
-		options?: Parameters<typeof createSandboxRoutes>[1],
-		organizationId = "org",
-		headers: Record<string, string> = {},
-	) => {
-		process.env.NODE_ENV = "production";
-		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
-		const token = await createSandboxToken(organizationId, "proj");
-		const res = await createSandboxRoutes(manager, options).request(
+	test("GET /capabilities reports each option on its own", async () => {
+		const res = await createSandboxRoutes(recording(true, false)).request(
 			"/capabilities",
-			{ headers: { authorization: `Bearer ${token}`, ...headers } },
 		);
-		expect(res.status).toBe(200);
-		return (await res.json()) as unknown;
-	};
-
-	test("GET /capabilities reports launchMachineType only to an allowed organization on a provider with sizes", async () => {
-		expect(await sizeAnswer(recording(true))).toEqual({
-			launchTtlSeconds: true,
-			launchMachineType: true,
-		});
-		expect(await sizeAnswer(recording(true), undefined, "other")).toEqual({
+		await expect(res.json()).resolves.toEqual({
 			launchTtlSeconds: true,
 			launchMachineType: false,
 		});
-		expect(await sizeAnswer(recording(true, false))).toEqual({
-			launchTtlSeconds: true,
-			launchMachineType: false,
-		});
-	});
-
-	test("GET /capabilities does not trust a revoked or forged project token", async () => {
-		const no = { launchTtlSeconds: true, launchMachineType: false };
-		expect(
-			await sizeAnswer(recording(true), {
-				authorizeScope: () => Promise.resolve(false),
-			}),
-		).toEqual(no);
-		expect(
-			await sizeAnswer(recording(true), undefined, "org", {
-				authorization: "Bearer forged",
-			}),
-		).toEqual(no);
-	});
-
-	test("GET /capabilities still answers the TTL when the sizes cannot be read", async () => {
-		const warn = vi.fn();
-		expect(
-			await sizeAnswer(recording(true), {
-				authorizeScope: () => Promise.reject(new Error("database away")),
-				logger: { info: vi.fn(), warn, error: vi.fn() },
-			}),
-		).toEqual({ launchTtlSeconds: true, launchMachineType: false });
-		expect(warn).toHaveBeenCalledOnce();
 	});
 
 	test.each(

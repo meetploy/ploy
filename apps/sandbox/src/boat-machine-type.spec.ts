@@ -30,8 +30,7 @@ vi.mock("@meetploy/db", async (original) => ({
  */
 
 const SECRET = "a-test-secret-that-is-at-least-32-chars";
-const LISTED = "org-listed";
-const UNLISTED = "org-unlisted";
+const ORGANIZATION = "org-fixture";
 const PROJECT = "project-fixture";
 const EXTERNAL_ID = "task-fixture";
 const SIZES = ["small", "default", "large"] as const;
@@ -129,11 +128,12 @@ function fakeBoat() {
 	return { boat, server };
 }
 
-function recipePolicy(
-	organizationId: string,
-): [typeof tables.sandboxProjectPolicy.$inferSelect, never] {
+function recipePolicy(): [
+	typeof tables.sandboxProjectPolicy.$inferSelect,
+	never,
+] {
 	const recipe = {
-		organizationId,
+		organizationId: ORGANIZATION,
 		projectId: PROJECT,
 		sourceKind: "boat-setup" as const,
 		operationId: "operation-fixture",
@@ -160,7 +160,7 @@ function recipePolicy(
 	return [
 		{
 			projectId: PROJECT,
-			organizationId,
+			organizationId: ORGANIZATION,
 			provider: "boat",
 			sourceKind: "boat-setup",
 			image: null,
@@ -208,9 +208,8 @@ afterEach(async () => {
 	await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-/** The sandbox service of one project, whose organization `owner` owns it. */
-function service({ recipe = false, owner = LISTED } = {}) {
-	const list = new Set([LISTED]);
+/** The sandbox service of one project of an ordinary organization. */
+function service({ recipe = false } = {}) {
 	const writes: Partial<SandboxRecord>[] = [];
 	let row: SandboxRecord | null = null;
 	const store: SandboxStore = {
@@ -235,8 +234,7 @@ function service({ recipe = false, owner = LISTED } = {}) {
 		touch: async () => {},
 	};
 	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-	const operations: string[] = [];
-	const [policy, database] = recipePolicy(owner);
+	const [policy, database] = recipePolicy();
 	const manager = new SandboxManager({
 		store,
 		runtime: new BoatRuntime({
@@ -245,10 +243,6 @@ function service({ recipe = false, owner = LISTED } = {}) {
 			readyTimeoutMs: 1000,
 		}),
 		prepareLaunch: async () => ({ env: {} }),
-		allowsMachineTypes: async ({ organizationId }) => list.has(organizationId),
-		recordPlatformOperation: (kind, outcome) => {
-			operations.push(`${kind}:${outcome}`);
-		},
 		...(recipe
 			? {
 					resolveLaunch: async (scope, launch, existing) =>
@@ -265,18 +259,16 @@ function service({ recipe = false, owner = LISTED } = {}) {
 	});
 	const routes = createSandboxRoutes(manager, {
 		authorizeScope: async (scope) =>
-			scope.projectId === PROJECT && scope.organizationId === owner,
+			scope.projectId === PROJECT && scope.organizationId === ORGANIZATION,
 		logger,
 	});
 	const headers = async () => ({
 		"content-type": "application/json",
-		authorization: `Bearer ${await createSandboxToken(owner, PROJECT)}`,
+		authorization: `Bearer ${await createSandboxToken(ORGANIZATION, PROJECT)}`,
 	});
 	return {
-		list,
 		writes,
 		logger,
-		operations,
 		row: () => row,
 		/** What a worker with this project's signed token sends. */
 		call: async (
@@ -302,7 +294,6 @@ function service({ recipe = false, owner = LISTED } = {}) {
 			boat.state = "archived";
 			row = { ...row!, status: "sleeping" };
 			writes.length = 0;
-			operations.length = 0;
 			boat.requests.length = 0;
 		},
 		forget: () => {
@@ -314,42 +305,47 @@ function service({ recipe = false, owner = LISTED } = {}) {
 
 describe("a launch that asks for no size", () => {
 	test("no recipe and no pick means no machineType in the request to the provider", async () => {
-		for (const owner of [LISTED, UNLISTED]) {
-			const s = service({ owner });
-			boat.requests.length = 0;
-			expect((await s.call("launch")).status).toBe(200);
-			expect(boat.sent("create")).toHaveLength(1);
-			expect(boat.sent("create")[0]).not.toHaveProperty("type");
-			expect(boat.sent("create")[0]).not.toHaveProperty("machineType");
+		const s = service();
+		expect((await s.call("launch")).status).toBe(200);
+		expect(boat.sent("create")).toHaveLength(1);
+		expect(boat.sent("create")[0]).not.toHaveProperty("type");
+		expect(boat.sent("create")[0]).not.toHaveProperty("machineType");
 
-			s.pause();
-			expect((await s.call("resume")).status).toBe(200);
-			expect(boat.sent("resume")).toHaveLength(1);
-			expect(boat.sent("resume")[0]).not.toHaveProperty("type");
-			expect(boat.sent("resume")[0]).not.toHaveProperty("machineType");
-			expect(boat.sent("create")).toEqual([]);
-		}
+		s.pause();
+		expect((await s.call("resume")).status).toBe(200);
+		expect(boat.sent("resume")).toHaveLength(1);
+		expect(boat.sent("resume")[0]).not.toHaveProperty("type");
+		expect(boat.sent("resume")[0]).not.toHaveProperty("machineType");
+		expect(boat.sent("create")).toEqual([]);
 	});
 
 	test("a project with a recipe gets small, also when a bigger sandbox is resumed", async () => {
-		for (const owner of [LISTED, UNLISTED]) {
-			const s = service({ recipe: true, owner });
-			boat.requests.length = 0;
-			expect((await s.call("launch")).status).toBe(200);
-			expect(boat.sent("create")).toMatchObject([{ type: "small" }]);
-			boat.size = "large";
-			s.pause();
-			expect((await s.call("resume")).status).toBe(200);
-			expect(boat.sent("resume")).toMatchObject([{ type: "small" }]);
-			expect(s.row()?.launchPolicyKey).toBe(POLICY_KEY);
-		}
+		const s = service({ recipe: true });
+		expect((await s.call("launch")).status).toBe(200);
+		expect(boat.sent("create")).toMatchObject([{ type: "small" }]);
+
+		s.pause();
+		expect((await s.call("resume", { machineType: "large" })).status).toBe(200);
+		s.pause();
+		expect((await s.call("resume")).status).toBe(200);
+		expect(boat.sent("resume")).toMatchObject([{ type: "small" }]);
+		expect(s.row()?.launchPolicyKey).toBe(POLICY_KEY);
 	});
+});
+
+test("the capability is true for every project", async () => {
+	for (const recipe of [true, false]) {
+		expect(await service({ recipe }).capabilities()).toEqual({
+			launchTtlSeconds: true,
+			launchMachineType: true,
+		});
+	}
 });
 
 describe.each([
 	["with a recipe", true],
 	["without a recipe", false],
-])("a listed organization's project %s", (_name, recipe) => {
+])("any organization's project %s", (_name, recipe) => {
 	test.each(SIZES)(
 		"starts and resumes on %s when it asks for it",
 		async (machineType) => {
@@ -400,123 +396,35 @@ describe.each([
 	});
 });
 
-describe("an organization that is not on the list", () => {
-	test.each(["default", "large"])(
-		"gets a clear refusal for %s before anything is started or counted",
-		async (machineType) => {
-			for (const recipe of [true, false]) {
-				const s = service({ recipe, owner: UNLISTED });
-				boat.requests.length = 0;
-				const res = await s.call("launch", { machineType });
-				expect(res.status).toBe(403);
-				expect(await res.json()).toEqual({
-					code: "machine_type_not_allowed",
-					error: expect.stringContaining(
-						`Machine type ${machineType} is not enabled for this organization`,
-					) as string,
-				});
-				expect(boat.requests).toEqual([]);
-				expect(s.writes).toEqual([]);
-				expect(s.operations).toEqual([]);
-			}
-		},
-	);
+describe("the provider's limit on sandboxes that run at once", () => {
+	test.each(
+		[true, false].flatMap((recipe) =>
+			SIZES.map((machineType) => [machineType, recipe] as const),
+		),
+	)(
+		"holds for %s as well (recipe: %s): nothing starts, and no other size is tried",
+		async (machineType, recipe) => {
+			const s = service({ recipe });
+			boat.refusal = { status: 429, code: "limit_reached" };
+			expect((await s.call("launch", { machineType })).ok).toBe(false);
+			expect(new Set(boat.sent("create").map((body) => body.type))).toEqual(
+				new Set([machineType]),
+			);
+			expect(s.row()?.containerId).toBeNull();
+			expect(s.row()?.creationAttempt).toBeNull();
 
-	test("may still name small, and its running sandbox stays usable with any size", async () => {
-		const s = service({ recipe: true, owner: UNLISTED });
-		expect((await s.call("launch", { machineType: "small" })).status).toBe(200);
-		expect(boat.sent("create")).toMatchObject([{ type: "small" }]);
-		s.forget();
-		expect((await s.call("launch", { machineType: "large" })).status).toBe(200);
-		expect(boat.sent("create")).toEqual([]);
-		expect(boat.sent("resume")).toEqual([]);
-	});
-
-	test("a caller that sends a listed organization's id gets the same refusal", async () => {
-		const s = service({ recipe: true, owner: UNLISTED });
-		const res = await s.call(
-			"launch",
-			{ machineType: "large" },
-			{
-				scope: {
-					organizationId: LISTED,
-					projectId: PROJECT,
-					bindingName: "Sandbox",
-				},
-				organizationId: LISTED,
-			},
-		);
-		expect(res.status).toBe(403);
-		expect(await res.json()).toMatchObject({
-			code: "machine_type_not_allowed",
-		});
-		expect(boat.requests).toEqual([]);
-		expect(s.writes).toEqual([]);
-	});
-
-	test("the capability is true only for the organization on the list", async () => {
-		expect(await service().capabilities()).toEqual({
-			launchTtlSeconds: true,
-			launchMachineType: true,
-		});
-		expect(await service({ owner: UNLISTED }).capabilities()).toEqual({
-			launchTtlSeconds: true,
-			launchMachineType: false,
-		});
-	});
-});
-
-describe("an organization taken off the list while a large sandbox is paused", () => {
-	const paused = async (recipe: boolean) => {
-		const s = service({ recipe });
-		expect((await s.call("launch", { machineType: "large" })).status).toBe(200);
-		s.pause();
-		s.list.clear();
-		return s;
-	};
-
-	test.each([true, false])(
-		"the refusal says why, and the sandbox and its files stay (recipe: %s)",
-		async (recipe) => {
-			const s = await paused(recipe);
-			const before = s.row();
-			const res = await s.call("resume", { machineType: "large" });
-			expect(res.status).toBe(403);
-			expect(await res.json()).toEqual({
-				code: "machine_type_not_allowed",
-				error: expect.stringContaining(
-					"an existing sandbox keeps its files",
-				) as string,
-			});
-			expect(boat.sent("resume")).toEqual([]);
+			boat.refusal = undefined;
+			await s.call("launch", { machineType });
+			s.pause();
+			boat.refusal = { status: 429, code: "limit_reached" };
+			expect((await s.call("resume", { machineType })).ok).toBe(false);
+			expect(new Set(boat.sent("resume").map((body) => body.type))).toEqual(
+				new Set([machineType]),
+			);
 			expect(boat.sent("create")).toEqual([]);
-			expect(boat.requests.filter(({ method }) => method !== "GET")).toEqual(
-				[],
-			);
-			expect(s.writes).toEqual([]);
-			expect(s.operations).toEqual([]);
-			expect(s.row()).toEqual(before);
-
-			// Back on the list, the same call resumes the same machine.
-			s.list.add(LISTED);
-			expect((await s.call("resume", { machineType: "large" })).status).toBe(
-				200,
-			);
-			expect(boat.sent("resume")).toMatchObject([{ type: "large" }]);
 			expect(s.row()?.containerId).toBe("bx_fixture1");
 		},
 	);
-
-	test("without a size it follows the rule of a call without one", async () => {
-		const withRecipe = await paused(true);
-		expect((await withRecipe.call("resume")).status).toBe(200);
-		expect(boat.sent("resume")).toMatchObject([{ type: "small" }]);
-
-		const withoutRecipe = await paused(false);
-		expect((await withoutRecipe.call("resume")).status).toBe(200);
-		expect(boat.sent("resume")).toHaveLength(1);
-		expect(boat.sent("resume")[0]).not.toHaveProperty("type");
-	});
 });
 
 describe("a size the provider's account may not use", () => {

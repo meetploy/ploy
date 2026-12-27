@@ -14,7 +14,6 @@ import {
 	isStartTimeout,
 	SandboxCreationPendingError,
 	SandboxLaunchError,
-	SandboxMachineTypeNotAllowedError,
 } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 import { ProcessStartError } from "./process-start.js";
@@ -93,12 +92,6 @@ function serverError(
 			: {};
 	if (error instanceof SandboxLaunchOptionsError) {
 		return badRequest(error.message);
-	}
-	if (error instanceof SandboxMachineTypeNotAllowedError) {
-		return Response.json(
-			{ error: error.message, code: error.code },
-			{ status: 403 },
-		);
 	}
 	if (isBuild && error instanceof SandboxCreationPendingError) {
 		return Response.json(
@@ -221,9 +214,7 @@ interface ProcessRequest {
  * runtime enforces it (`enforcesTtl`, the advertised `launchTtlSeconds`); on
  * any other provider it is refused rather than silently ignored. The same goes
  * for `machineType` (`appliesMachineType`), which is limited to the sizes open
- * to workers; trusted callers such as builds may use others. Whether the
- * organization may use the size is checked by the manager when it starts or
- * resumes a machine.
+ * to workers; trusted callers such as builds may use others.
  */
 function workerLaunch(
 	resolved: ResolvedScope,
@@ -487,33 +478,11 @@ export function createSandboxRoutes(
 			manager.launchMachineType,
 		);
 
-	/** Whether the project whose signed token this request carries may choose a size. */
-	async function allowsMachineTypes(c: Context): Promise<boolean> {
-		if (!manager.launchMachineType) {
-			return false;
-		}
-		try {
-			const resolved = await resolveScope(c, undefined);
-			return (
-				resolved !== null && (await manager.allowsMachineTypes(resolved.scope))
-			);
-		} catch (error) {
-			// The answer about the TTL must not depend on this one.
-			log.warn("Could not read the machine sizes of a project", {
-				error: redactCredentials(
-					error instanceof Error ? error.message : String(error),
-				),
-			});
-			return false;
-		}
-	}
-
-	// For the worker binding's `capabilities`: what this provider enforces, and
-	// what the calling project may use.
-	routes.get("/capabilities", async (c: Context) =>
+	// What this provider applies, for the worker binding's `capabilities`.
+	routes.get("/capabilities", (c: Context) =>
 		c.json({
 			launchTtlSeconds: manager.launchTtlSeconds,
-			launchMachineType: await allowsMachineTypes(c),
+			launchMachineType: manager.launchMachineType,
 		}),
 	);
 

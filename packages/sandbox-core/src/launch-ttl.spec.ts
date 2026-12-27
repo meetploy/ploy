@@ -3,11 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import { DockerRuntime } from "./docker-runtime.js";
 import { SandboxManager } from "./manager.js";
 
-import type {
-	SandboxManagerOptions,
-	SandboxRecord,
-	SandboxStore,
-} from "./manager.js";
+import type { SandboxRecord, SandboxStore } from "./manager.js";
 import type {
 	RuntimeExecStream,
 	SandboxRuntime,
@@ -26,12 +22,7 @@ const launch = { ttlSeconds: 120, machineType: "large" };
  * A sandbox that went idle (its record holds a stopped handle), or with
  * `awake` one that is already running.
  */
-function sleeping(
-	enforcesLaunchTtl = true,
-	awake = false,
-	allowsMachineTypes: SandboxManagerOptions["allowsMachineTypes"] = async () =>
-		true,
-) {
+function sleeping(enforcesLaunchTtl = true, awake = false) {
 	let row: SandboxRecord = {
 		id: "record",
 		externalId: scope.externalId,
@@ -83,7 +74,6 @@ function sleeping(
 		store,
 		runtime,
 		prepareLaunch: async () => ({ env: {} }),
-		allowsMachineTypes,
 	});
 	return { manager, runtime, store };
 }
@@ -142,37 +132,8 @@ describe("launch TTL on every manager path that wakes a sandbox", () => {
 		},
 	);
 
-	test.each(WAKES)(
-		"%s starts nothing on a size the organization may not use",
-		async (_name, call) => {
-			const allowed = vi.fn(async () => false);
-			const { manager, runtime, store } = sleeping(true, false, allowed);
-			await expect(call(manager)).rejects.toMatchObject({
-				code: "machine_type_not_allowed",
-			});
-			expect(allowed).toHaveBeenCalledWith(scope);
-			expect(runtime.launch).not.toHaveBeenCalled();
-			expect(store.update).not.toHaveBeenCalled();
-		},
-	);
-
-	test("without a list nobody may use a size above small", async () => {
-		const { runtime, store } = sleeping();
-		const manager = new SandboxManager({
-			store,
-			runtime,
-			prepareLaunch: async () => ({ env: {} }),
-		});
-		expect(await manager.allowsMachineTypes(scope)).toBe(false);
-		await expect(
-			manager.launch(scope, { machineType: "default" }),
-		).rejects.toMatchObject({ code: "machine_type_not_allowed" });
-		await manager.launch(scope, { machineType: "small" });
-		expect(runtime.launch).toHaveBeenCalledOnce();
-	});
-
-	test("a build needs no permission for its size, and may fall back to the one it had", async () => {
-		const { manager, runtime } = sleeping(true, false, async () => false);
+	test("a build keeps its own sizes, and may fall back to the one it had", async () => {
+		const { manager, runtime } = sleeping();
 		await manager.launch(
 			{ ...scope, externalId: "ploy-build:branch" },
 			{ machineType: "xlarge" },
@@ -183,36 +144,10 @@ describe("launch TTL on every manager path that wakes a sandbox", () => {
 		});
 	});
 
-	test("a machine that runs by the time a call gets its turn is used without permission", async () => {
-		const { manager, runtime } = sleeping(true, true, async () => false);
-		// Another call started it after this one had looked.
-		vi.mocked(runtime.state).mockResolvedValueOnce("exited");
-		await expect(manager.ensureRunning(scope, launch)).resolves.toMatchObject({
-			containerId: "live",
-		});
-		expect(runtime.launch).not.toHaveBeenCalled();
-	});
-
-	test("the list being unreadable starts nothing", async () => {
-		const { manager, runtime, store } = sleeping(true, false, async () => {
-			throw new Error("database away");
-		});
-		await expect(manager.launch(scope, launch)).rejects.toThrow(
-			"database away",
-		);
-		expect(runtime.launch).not.toHaveBeenCalled();
-		expect(store.update).not.toHaveBeenCalled();
-	});
-
 	test.each(WAKES)(
 		"%s on an already-running sandbox does not relaunch, resize or extend it",
 		async (_name, call) => {
-			// Not even for an organization that may not use the size any more.
-			const { manager, runtime, store } = sleeping(
-				true,
-				true,
-				async () => false,
-			);
+			const { manager, runtime, store } = sleeping(true, true);
 			await call(manager).catch(() => undefined);
 			expect(runtime.launch).not.toHaveBeenCalled();
 			expect(store.update).not.toHaveBeenCalled();

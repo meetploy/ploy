@@ -1,7 +1,4 @@
-import {
-	SANDBOX_MACHINE_TYPE_NOT_ALLOWED,
-	SANDBOX_MACHINE_TYPES,
-} from "./sandbox-policy.js";
+import { SANDBOX_MACHINE_TYPES } from "./sandbox-policy.js";
 
 /**
  * Runtime injected as env.<binding> for sandbox namespace bindings. The binding
@@ -46,19 +43,6 @@ function __ploySandboxEndpoint(serviceUrl, id, action) {
 	return base + "v1/sandboxes/" + encodeURIComponent(id) + "/" + action;
 }
 
-// Lets an app tell a size its organization may not use from any other failure.
-function __ploySandboxRefusal(status, text) {
-	if (status !== 403) {
-		return {};
-	}
-	try {
-		const { code } = JSON.parse(text);
-		return code === "${SANDBOX_MACHINE_TYPE_NOT_ALLOWED}" ? { code: code } : {};
-	} catch {
-		return {};
-	}
-}
-
 async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, token) {
 	const headers = { "Content-Type": "application/json" };
 	if (token) {
@@ -71,11 +55,8 @@ async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, t
 	});
 	if (!response.ok) {
 		const text = await response.text();
-		throw Object.assign(
-			new Error(
-				"Sandbox " + action + " failed (status " + String(response.status) + "): " + (text || "no body"),
-			),
-			__ploySandboxRefusal(response.status, text),
+		throw new Error(
+			"Sandbox " + action + " failed (status " + String(response.status) + "): " + (text || "no body"),
 		);
 	}
 	return response;

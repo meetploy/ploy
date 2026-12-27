@@ -186,12 +186,11 @@ export interface SandboxInspectionCapabilities {
 	 */
 	readonly launchTtlSeconds?: true;
 	/**
-	 * True only when the platform knows that this project may choose a machine
-	 * size: the sandbox provider applies one (Boat) and Ploy has enabled sizes
-	 * for the project's organization. Absent otherwise, and while the platform
-	 * does not know it yet. It can change, so read it again on each request
-	 * instead of storing it. `get(id, { machineType })` sends the size either
-	 * way, and a size that is not available is refused.
+	 * True only when the platform knows that the sandbox provider applies
+	 * `machineType` (Boat). Absent otherwise, for example on Docker or while the
+	 * platform does not know it yet. Read it again on each request instead of
+	 * storing it. `get(id, { machineType })` sends the size either way, and a
+	 * provider that cannot apply it refuses the call.
 	 */
 	readonly launchMachineType?: true;
 }
@@ -216,13 +215,9 @@ export interface SandboxGetOptions {
 	 * provider's default, and a resumed sandbox keeps its size. Does not change a
 	 * sandbox that is already running.
 	 *
-	 * Sizes above `small` have to be enabled for the organization by Ploy
-	 * (`capabilities.launchMachineType`). Otherwise a launch or resume with one
-	 * fails with status 403 and `code` "machine_type_not_allowed"; nothing is
-	 * started and a stopped sandbox keeps its files. If the provider refuses the
-	 * size, the launch or resume fails; no other size is used instead. A provider
-	 * that cannot apply a size refuses every such call with status 400; only
-	 * local development ignores the option there.
+	 * If the provider refuses the size, the launch or resume fails; no other size
+	 * is used instead. A provider that cannot apply a size refuses every such
+	 * call with status 400; only local development ignores the option there.
 	 */
 	machineType?: "small" | "default" | "large";
 }
