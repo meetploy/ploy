@@ -47,9 +47,16 @@ With `BROKER_DRAIN_SECONDS` set, **a workflow step that still runs when the wait
 
 Claims are made in Postgres, so a tick, a message and a workflow dispatch are taken by one broker only, and the queue and workflow limits of a project hold for both together.
 
-**Workflows.** An invocation may spend a long time outside its steps, and only the broker that dispatched it knows that it still runs. With `BROKER_DRAIN_SECONDS` set, a broker therefore recovers no execution without an active step during its first 5 minutes. Later it leaves those that were dispatched since alone until no call can still be open (10.5 minutes by default).
+**Workflows.** An invocation may spend a long time outside its steps, and only the broker that dispatched it knows that it still runs. With `BROKER_DRAIN_SECONDS` set, a broker therefore recovers no execution without an active step during its first 5 minutes. Later it leaves those that were dispatched since alone until no call can still be open: 30 seconds longer than the workflow's own time limit, so 10.5 minutes by default.
 
-This does not hold for a dispatch of its own that it knows to have ended, although it could not save that, for example while the database was unavailable. It recovers such an execution 5 minutes after the dispatch, as it does without the setting. It knows the end when the handler has answered every call of the dispatch, or when it had sent none. After a gateway error or a cut-off call a step may still run, so the execution waits for the full time. One whose own time limit is shorter than that, such as the default of 10 minutes, then fails.
+This does not hold for a dispatch of its own that it knows to have ended. It recovers such an execution 5 minutes after the dispatch, as it does without the setting, unless a step is still active. There are two cases:
+
+- **The call was cut off**, for example because the handler was stopped or crashed. The next dispatch goes on with the completed steps. If the earlier handler still runs after all, it is refused at its next step, see below.
+- **The broker could not save the end**, for example while the database was unavailable. It knows the end when the handler has answered every call of the dispatch, or when it had sent none. After a gateway error a step may still run, so the execution waits for the full time. Its own time limit ends before that, so it then fails.
+
+Only the broker that made the call knows this. If it stops first, the next one recovers the execution 5 minutes after its own start. In every case the workflow's own time limit keeps running.
+
+The broker repeats a call only if no handler could be reached, or after a 502, 503 or 504. A call that was cut off or that reached its limit is not repeated, because the handler may still run it. After a cut-off call the execution is recovered as described above. At the limit of the call the workflow has reached its own time limit, so it fails.
 
 Each dispatch carries an id in `X-Ploy-Workflow-Dispatch`, which the handler sends back with every step and outcome call. The broker refuses the calls of a dispatch that another one has replaced with 409. The handler recognizes this refusal by its text, `Replaced by a later dispatch`, and ends the invocation quietly, like a suspension: neither the workflow's `onError` nor an agent's `onRunError` is called for it. A broker that predates the header sends no id and refuses nothing, so a newer handler works with it as before. A handler that predates the header sends no id, and its calls are accepted as before; only the output of a completed step is safe from them. A dispatch that the broker repeats itself, after a gateway error, keeps its id.
 
