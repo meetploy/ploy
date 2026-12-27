@@ -7,7 +7,9 @@
 # - Cache: once all cached workers together exceed it (default 1 GiB), the least
 #   recently used ones are unloaded and reload on their next request.
 # - WORKER_MEMORY_BUDGET_BYTES (default 512 MiB): one worker that stays above it
-#   is unloaded; its running requests finish. A warning is logged at half of it.
+#   is unloaded; its running requests finish. One that is above it again soon
+#   after loading is kept. A warning is logged from half of it on, or of the
+#   limit below without a budget.
 # - WORKER_MEMORY_LIMIT_BYTES (default 1 GiB): one worker that reaches it is
 #   stopped; its running requests fail. Must not be lower than the budget.
 #
