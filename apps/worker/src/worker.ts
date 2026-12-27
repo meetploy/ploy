@@ -23,6 +23,10 @@ import {
 	stopLiveLogQueueProcessor,
 } from "./processors/live-log-queue-processor.js";
 import {
+	startRequestCounterProcessor,
+	stopRequestCounterProcessor,
+} from "./processors/request-counter-processor.js";
+import {
 	startRequestLogQueueProcessor,
 	stopRequestLogQueueProcessor,
 } from "./processors/request-log-queue-processor.js";
@@ -226,6 +230,7 @@ export async function startWorker(): Promise<void> {
 		// they run outside the lock-based job loops.
 		await startLiveLogQueueProcessor();
 		await startRequestLogQueueProcessor();
+		startRequestCounterProcessor();
 		await startDbUsageLogQueueProcessor();
 		try {
 			await startDiagnostics();
@@ -281,6 +286,7 @@ export async function stopWorker(): Promise<void> {
 		if (!EDGE_TLS_MODE) {
 			await stopLiveLogQueueProcessor();
 			await stopRequestLogQueueProcessor();
+			await stopRequestCounterProcessor();
 			await stopDbUsageLogQueueProcessor();
 			await stopDiagnostics();
 			await stopAIUsageQueueProcessor();

@@ -63,3 +63,11 @@ Each dispatch carries an id in `X-Ploy-Workflow-Dispatch`, which the handler sen
 **Cron.** The runs of a cron trigger are tracked in the broker's memory. With `BROKER_DRAIN_SECONDS` set, a broker also reads the runs that another one has recorded as running, and the brokers claim in turns. Such a run holds its trigger, and a slot of its project, for up to two minutes, counted from the later of its start and the start of the broker that reads it.
 
 Metrics are kept per process. While two brokers run, add up counters, but take the maximum of the `ploy_nextjs_cache_*` gauges, which describe the shared Redis, and of the last operation timestamps, which stand still on a broker that is shutting down.
+
+## When a handler stops
+
+The broker finds the handlers through DNS, which can go on naming a handler for a while after it was told to stop. After `SIGTERM`, a handler refuses new calls on its internal port, 8081, within milliseconds, also while an earlier call still runs there. The broker then sends the call to the next handler, so the work runs there at once and no attempt is used up. Calls that a handler already runs go on to their end, and then it exits with 0. The public and the preflight port are not affected.
+
+In the few milliseconds before the port is closed, a call can still get a connection. It is then reset at once, and the handler has not read it.
+
+`infra/handler-listen.pl` does this in the handler image. With a single handler, a refused call ends like any call while no handler can be reached.

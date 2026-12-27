@@ -120,6 +120,16 @@ export interface SandboxClient {
 	readonly capabilities?: SandboxInspectionCapabilities;
 	/** Observe without creating, resuming, refreshing credentials or touching idle activity. */
 	inspect: (options?: SandboxInspectOptions) => Promise<SandboxInspection>;
+	/**
+	 * What the provider recorded about this sandbox's machine: memory size, peak
+	 * memory, commands killed for memory, last restart. Ask before `destroy()`:
+	 * afterwards the machine is no longer known and the answer is `{}`. Launches,
+	 * resumes and touches nothing, and no other call waits for it. Absent on a
+	 * Ploy that does not know the question. Rejects if there is no answer: with
+	 * `code` "unsupported" when the sandbox service is older, and "timeout" when
+	 * it did not answer within 5 seconds.
+	 */
+	resourceRecord?: () => Promise<SandboxResourceRecord>;
 }
 
 export interface SandboxSessionOptions {
@@ -237,13 +247,55 @@ export interface SandboxInspectionCapabilities {
 export interface SandboxGetOptions {
 	/**
 	 * Absolute lifetime of the sandbox VM in seconds if a call through this
-	 * client launches or resumes it (any call except `inspect` and `destroy`).
+	 * client launches or resumes it (any call except `inspect`,
+	 * `resourceRecord` and `destroy`).
 	 * Can only shorten the default: project recipe policies refuse values above
 	 * their approved TTL. Does not change a sandbox that is already running.
 	 * A provider that cannot enforce a TTL refuses every such call with status
 	 * 400; only local development ignores the option there.
 	 */
 	ttlSeconds?: number;
+}
+/** Answer of `canStart()`, at most 60 seconds old. */
+export type SandboxStartCheck =
+	| { canStart: true }
+	| {
+			canStart: false;
+			/**
+			 * "unreachable": the provider did not answer, or answered that it cannot
+			 * serve this Ploy. "start_limit": its hourly or daily limit on sandbox
+			 * starts is used up.
+			 */
+			reason: "unreachable" | "start_limit";
+	  };
+/**
+ * Answer of `resourceRecord()`: what the sandbox provider recorded about the
+ * sandbox's machine. Peak and kills cover the machine's whole life, not the
+ * moment it was lost. A field that is not known is left out.
+ */
+export interface SandboxResourceRecord {
+	/** Size of the machine's memory. */
+	memoryBytes?: number;
+	/**
+	 * Highest memory use in the provider's samples, one every 30 seconds, so a
+	 * short peak can be missing. A peak near `memoryBytes` makes memory a likely
+	 * cause; a low one clears nothing. `null`: the provider has no sample.
+	 */
+	peakMemoryBytes?: number | null;
+	/**
+	 * Commands that the provider's own memory limit killed. 0 does not mean that
+	 * memory was not the cause: as far as we know, the limit covers only the part
+	 * of the machine where the provider starts commands. A process that moved to
+	 * another control group is not counted, nor is one that the kernel killed
+	 * there, nor a detached command on a machine without monitoring.
+	 */
+	memoryKills?: number;
+	/**
+	 * Last restart of the machine's system, `null` if there was none. `at` is in
+	 * milliseconds since the epoch. `crashed`: its log ended without a shutdown.
+	 * `false` includes a restart whose reason the provider does not know.
+	 */
+	lastRestart?: { at: number; crashed: boolean } | null;
 }
 export interface SandboxInspectOptions {
 	processId?: string;
@@ -269,6 +321,14 @@ export interface SandboxInspection {
 }
 export interface SandboxNamespace {
 	readonly capabilities?: SandboxInspectionCapabilities;
+	/**
+	 * Whether the sandbox provider could start a sandbox now. Launches nothing,
+	 * and no other call depends on the answer. Absent on a Ploy that does not
+	 * know the question. Rejects if there is no answer: with `code`
+	 * "unsupported" when the sandbox service is older, and "timeout" when it did
+	 * not answer within 1750 ms.
+	 */
+	canStart?: () => Promise<SandboxStartCheck>;
 	get: (id: string, options?: SandboxGetOptions) => SandboxClient;
 }
 
