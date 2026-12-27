@@ -183,6 +183,16 @@ describe("launch TTL on every manager path that wakes a sandbox", () => {
 		});
 	});
 
+	test("a machine that runs by the time a call gets its turn is used without permission", async () => {
+		const { manager, runtime } = sleeping(true, true, async () => false);
+		// Another call started it after this one had looked.
+		vi.mocked(runtime.state).mockResolvedValueOnce("exited");
+		await expect(manager.ensureRunning(scope, launch)).resolves.toMatchObject({
+			containerId: "live",
+		});
+		expect(runtime.launch).not.toHaveBeenCalled();
+	});
+
 	test("the list being unreadable starts nothing", async () => {
 		const { manager, runtime, store } = sleeping(true, false, async () => {
 			throw new Error("database away");

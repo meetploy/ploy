@@ -620,16 +620,17 @@ adminOrganizations.openapi(
 		if (!organization) {
 			throw new HTTPException(404, { message: "Organization not found" });
 		}
-		const organizationIds = await setSandboxMachineTypeOrganization(
-			organizationId,
-			allowed,
-		);
+		await setSandboxMachineTypeOrganization(organizationId, allowed);
 		logger.info("Admin set organization sandbox machine types", {
 			organizationId,
 			allowed,
 			adminEmail: c.get("user")?.email,
 		});
-		return c.json({ organizationIds }, 200);
+		// What is in effect, which a row disabled by hand keeps empty.
+		return c.json(
+			{ organizationIds: await getSandboxMachineTypeOrganizations() },
+			200,
+		);
 	},
 );
 
