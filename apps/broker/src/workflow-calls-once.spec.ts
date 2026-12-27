@@ -9,13 +9,17 @@ import {
 	ProjectKind,
 	tables,
 	WorkflowExecutionStatus,
+	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import { WORKFLOW_DISPATCH_HEADER } from "@meetploy/shared";
 
 import { workflowRoutes } from "./routes/workflow.js";
 import {
+	enforceStepTimeouts,
+	enforceWorkflowTimeouts,
 	processWorkflowExecution,
 	recoverOrphanedRunningExecutions,
+	releaseWorkflowExecutions,
 } from "./workflow-polling.js";
 
 import type { AddressInfo } from "node:net";
@@ -269,4 +273,260 @@ test("a call is repeated until a handler can be reached", async () => {
 	await runWorkflow();
 
 	expect(requests).toBe(1);
+});
+
+const readStep = async (executionId: string) =>
+	await db.query.workflowStepExecution.findFirst({
+		where: { workflowExecutionId: executionId },
+	});
+
+/** Reports to the broker as the handler of the current dispatch does. */
+async function report(path: string, body: object = {}) {
+	const execution = await readExecution();
+	const answer = await workflowRoutes.request(path, {
+		method: "POST",
+		headers: {
+			[WORKFLOW_DISPATCH_HEADER]: String(execution!.dispatchedAt?.getTime()),
+		},
+		body: JSON.stringify({
+			executionId: execution!.id,
+			stepName: "step",
+			stepIndex: 0,
+			...body,
+		}),
+	});
+	expect(answer.status).toBe(200);
+}
+
+/** A workflow whose call breaks, or runs on, while its only step runs. */
+async function runStep({ breaks }: { breaks: boolean }) {
+	const execution = await addExecution();
+	const pod = createServer((request) => {
+		request.resume();
+		request.on("end", () => {
+			void report("/step/start").then(() => {
+				if (breaks) {
+					request.socket.destroy();
+				}
+			});
+		});
+	});
+	vi.stubEnv("HANDLER_URL", `http://127.0.0.1:${await listen(pod)}`);
+	const dispatch = processWorkflowExecution(execution);
+	if (breaks) {
+		await dispatch;
+	} else {
+		await vi.waitFor(async () => {
+			expect(await readStep(execution.id)).toBeDefined();
+		});
+	}
+	return {
+		id: execution.id,
+		async end() {
+			pod.close();
+			pod.closeAllConnections();
+			await dispatch;
+		},
+	};
+}
+
+/** Lets the step, or the whole workflow, have started `minutes` ago. */
+async function startedMinutesAgo(what: "step" | "workflow", minutes: number) {
+	const startedAt = new Date(Date.now() - minutes * MINUTE_MS);
+	const execution = await readExecution();
+	if (what === "workflow") {
+		await db
+			.update(tables.workflowExecution)
+			.set({ startedAt })
+			.where(eq(tables.workflowExecution.id, execution!.id));
+		return;
+	}
+	await db
+		.update(tables.workflowStepExecution)
+		.set({ createdAt: startedAt })
+		.where(eq(tables.workflowStepExecution.workflowExecutionId, execution!.id));
+}
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Starts `work` while `change` is written, but not committed yet. */
+async function whileUncommitted(
+	work: () => Promise<void>,
+	change: (tx: Transaction) => Promise<void>,
+) {
+	let started: Promise<void> | undefined;
+	await db.transaction(async (tx) => {
+		await change(tx);
+		started = work();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await started;
+}
+
+test("a step that is cut off says so, and can still finish", async () => {
+	const { id, end } = await runStep({ breaks: true });
+
+	expect(await readStep(id)).toMatchObject({
+		status: WorkflowStepExecutionStatus.RUNNING,
+		errorMessage: expect.stringMatching(/^Cut off: .*handler was stopped/),
+	});
+
+	await report("/step/complete", { output: "late but in time" });
+	expect(await readStep(id)).toMatchObject({
+		status: WorkflowStepExecutionStatus.COMPLETED,
+		errorMessage: null,
+	});
+	await report("/complete", { output: "done" });
+	expect((await readExecution())?.status).toBe(
+		WorkflowExecutionStatus.COMPLETED,
+	);
+	await end();
+});
+
+/** Reports everything a handler can report about the step, too late. */
+async function reportLate() {
+	await report("/step/retry", { error: "late", attempt: 1 });
+	await report("/step/complete", { output: "late" });
+	await report("/step/fail", { error: "late" });
+	await report("/step/start");
+	await report("/complete", { output: "late" });
+}
+
+test.each([
+	["cut off", /was cut off: .*handler was stopped.*not started again/],
+	["left by its broker", /exceeded timeout of \d+s\. Ploy was restarted/],
+	["too slow", /^Step ('step' )?exceeded timeout of \d+s$/],
+])(
+	"a step that is %s fails at its limit for good, with the reason",
+	async (what, reason) => {
+		const { id, end } = await runStep({ breaks: what === "cut off" });
+		if (what === "left by its broker") {
+			await releaseWorkflowExecutions({ otherBrokers: true });
+		}
+		// The handler still runs, and tries again.
+		await report("/step/retry", { error: "first attempt", attempt: 1 });
+		await startedMinutesAgo("step", 61);
+		await enforceStepTimeouts();
+
+		const step = await readStep(id);
+		const execution = await readExecution();
+		expect(step?.status).toBe(WorkflowStepExecutionStatus.FAILED);
+		expect(step?.errorMessage).toMatch(reason);
+		expect(execution?.status).toBe(WorkflowExecutionStatus.FAILED);
+		expect(execution?.errorMessage).toMatch(reason);
+
+		await reportLate();
+		expect(await readStep(id)).toEqual(step);
+		expect(await readExecution()).toEqual(execution);
+		await end();
+	},
+);
+
+test.each([
+	["cut off", /exceeded timeout of \d+s\. .*cut off: .*was stopped/],
+	["left by its broker", /exceeded timeout of \d+s\. Ploy was restarted/],
+	["too slow", /^Workflow exceeded timeout of \d+s$/],
+])(
+	"a workflow whose step is %s fails at its limit for good, with the reason",
+	async (what, reason) => {
+		const { end } = await runStep({ breaks: what === "cut off" });
+		if (what === "left by its broker") {
+			await releaseWorkflowExecutions({ otherBrokers: true });
+		}
+		await startedMinutesAgo("workflow", 61);
+		await enforceWorkflowTimeouts();
+
+		const execution = await readExecution();
+		expect(execution?.status).toBe(WorkflowExecutionStatus.FAILED);
+		expect(execution?.errorMessage).toMatch(reason);
+
+		await reportLate();
+		expect(await readExecution()).toEqual(execution);
+		await end();
+	},
+);
+
+test("a step that finishes at its limit does not fail its workflow", async () => {
+	const { id, end } = await runStep({ breaks: true });
+	await startedMinutesAgo("step", 61);
+
+	await whileUncommitted(enforceStepTimeouts, async (tx) => {
+		await tx
+			.update(tables.workflowStepExecution)
+			.set({ status: WorkflowStepExecutionStatus.COMPLETED })
+			.where(eq(tables.workflowStepExecution.workflowExecutionId, id));
+	});
+
+	expect((await readStep(id))?.status).toBe(
+		WorkflowStepExecutionStatus.COMPLETED,
+	);
+	expect((await readExecution())?.status).toBe(WorkflowExecutionStatus.RUNNING);
+	await end();
+});
+
+test("a step that is started again at its limit gets its full time", async () => {
+	const { id, end } = await runStep({ breaks: true });
+	await startedMinutesAgo("step", 61);
+
+	await whileUncommitted(enforceStepTimeouts, async (tx) => {
+		await tx
+			.update(tables.workflowStepExecution)
+			.set({ createdAt: new Date() })
+			.where(eq(tables.workflowStepExecution.workflowExecutionId, id));
+	});
+
+	expect((await readStep(id))?.status).toBe(
+		WorkflowStepExecutionStatus.RUNNING,
+	);
+	expect((await readExecution())?.status).toBe(WorkflowExecutionStatus.RUNNING);
+	await end();
+});
+
+test("a step cannot be started again while its limit ends the workflow", async () => {
+	const { id, end } = await runStep({ breaks: true });
+
+	await whileUncommitted(
+		async () => await report("/step/start"),
+		async (tx) => {
+			await tx
+				.update(tables.workflowExecution)
+				.set({ status: WorkflowExecutionStatus.FAILED })
+				.where(eq(tables.workflowExecution.id, id));
+			await tx
+				.update(tables.workflowStepExecution)
+				.set({ status: WorkflowStepExecutionStatus.FAILED })
+				.where(eq(tables.workflowStepExecution.workflowExecutionId, id));
+		},
+	);
+
+	expect((await readStep(id))?.status).toBe(WorkflowStepExecutionStatus.FAILED);
+	await end();
+});
+
+test("steps of onError are recorded after the workflow has reached its limit", async () => {
+	const { id, end } = await runStep({ breaks: false });
+	await report("/step/fail", { error: "broken" });
+	const [running, later] = [
+		{ stepName: "clean up", stepIndex: 1 },
+		{ stepName: "tell someone", stepIndex: 2 },
+	];
+	await report("/step/start", running);
+	await startedMinutesAgo("workflow", 61);
+	await enforceWorkflowTimeouts();
+
+	await report("/step/complete", running);
+	await report("/step/start", later);
+	await report("/step/complete", later);
+
+	const steps = await db.query.workflowStepExecution.findMany({
+		where: { workflowExecutionId: id },
+		orderBy: { stepIndex: "asc" },
+	});
+	expect(steps.map((step) => step.status)).toEqual([
+		WorkflowStepExecutionStatus.FAILED,
+		WorkflowStepExecutionStatus.COMPLETED,
+		WorkflowStepExecutionStatus.COMPLETED,
+	]);
+	expect((await readExecution())?.status).toBe(WorkflowExecutionStatus.FAILED);
+	await end();
 });

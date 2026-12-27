@@ -89,6 +89,13 @@ const ACTIVE_STEP_STATUSES = [
 	WorkflowStepExecutionStatus.RUNNING,
 	WorkflowStepExecutionStatus.PENDING,
 ];
+const CUT_OFF =
+	"the connection to its handler broke, most likely because the handler was stopped or restarted";
+// Why a running step may never report a result. Kept as its error message, for
+// the project and for the broker that fails it at its limit, until it ends.
+const STEP_CUT_OFF = `Cut off: ${CUT_OFF}. If the handler still runs, the step can still finish.`;
+const STEP_UNWATCHED =
+	"Ploy was restarted while this step ran and no longer watches it. The step can still finish.";
 const FETCH_MAX_RETRIES = 4;
 const FETCH_INITIAL_BACKOFF_MS = 1000;
 const RETRIABLE_STATUS_CODES = new Set([502, 503, 504]);
@@ -205,6 +212,37 @@ export async function suspendExecution(
 				: {}),
 		})
 		.where(isOwnInvocation(executionId, dispatchedAt));
+}
+
+/**
+ * Notes on the running steps of a dispatch why no result may come. Without the
+ * note they fail as steps that took too long, so an error is only logged.
+ */
+async function noteOnRunningSteps(
+	executionId: string,
+	dispatchedAt: Date,
+	note: string,
+): Promise<void> {
+	try {
+		await db
+			.update(tables.workflowStepExecution)
+			.set({ errorMessage: note })
+			.where(
+				and(
+					eq(tables.workflowStepExecution.workflowExecutionId, executionId),
+					eq(
+						tables.workflowStepExecution.status,
+						WorkflowStepExecutionStatus.RUNNING,
+					),
+					sql`EXISTS (SELECT 1 FROM ${tables.workflowExecution} WHERE ${isOwnInvocation(executionId, dispatchedAt)})`,
+				),
+			);
+	} catch (error) {
+		logger.warn("Failed to note why a workflow step may not finish", {
+			executionId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
 }
 
 export async function processWorkflowExecution(
@@ -343,6 +381,7 @@ async function runWorkflowInvocation(
 						executionId: execution.id,
 						error: formatErrorForStorage(error),
 					});
+					await noteOnRunningSteps(execution.id, dispatchedAt, STEP_CUT_OFF);
 					return false;
 				}
 				if (attempt < FETCH_MAX_RETRIES - 1) {
@@ -679,7 +718,7 @@ export async function recoverOrphanedRunningExecutions(
 	}
 }
 
-async function enforceWorkflowTimeouts(): Promise<void> {
+export async function enforceWorkflowTimeouts(): Promise<void> {
 	// Find started workflows, running or suspended between steps, that have
 	// exceeded their configured timeout. Sleeps move startedAt forward, so time
 	// spent sleeping does not count.
@@ -690,6 +729,9 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 			id: tables.workflowExecution.id,
 			workflowName: tables.workflowExecution.workflowName,
 			timeoutS: sql<number>`COALESCE(${tables.workflow.timeoutS}, ${DEFAULT_WORKFLOW_TIMEOUT_S})`,
+			stepNote: sql<
+				string | null
+			>`(SELECT ${tables.workflowStepExecution.errorMessage} FROM ${tables.workflowStepExecution} WHERE ${tables.workflowStepExecution.workflowExecutionId} = ${tables.workflowExecution.id} AND ${eq(tables.workflowStepExecution.status, WorkflowStepExecutionStatus.RUNNING)} AND ${inArray(tables.workflowStepExecution.errorMessage, [STEP_CUT_OFF, STEP_UNWATCHED])} LIMIT 1)`,
 		})
 		.from(tables.workflowExecution)
 		.innerJoin(
@@ -712,11 +754,18 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 			timeoutS: execution.timeoutS,
 		});
 
+		const errorMessage =
+			`Workflow exceeded timeout of ${execution.timeoutS}s` +
+			(execution.stepNote === STEP_CUT_OFF
+				? `. Its last call was cut off: ${CUT_OFF}.`
+				: execution.stepNote === STEP_UNWATCHED
+					? ". Ploy was restarted while its last step ran, so the step may have been cut off."
+					: "");
 		const failed = await db
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.FAILED,
-				errorMessage: `Workflow exceeded timeout of ${execution.timeoutS}s`,
+				errorMessage,
 				completedAt: new Date(),
 			})
 			.where(
@@ -727,14 +776,11 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 				),
 			)
 			.returning(workflowFailureColumns());
-		await recordWorkflowFailures(
-			failed,
-			`Workflow exceeded timeout of ${execution.timeoutS}s`,
-		);
+		await recordWorkflowFailures(failed, errorMessage);
 	}
 }
 
-async function enforceStepTimeouts(): Promise<void> {
+export async function enforceStepTimeouts(): Promise<void> {
 	// Find RUNNING steps that have exceeded their workflow's configured step timeout.
 	// Join through workflowExecution → workflow to get the stepTimeoutS setting.
 	const timedOutSteps = await db
@@ -742,6 +788,7 @@ async function enforceStepTimeouts(): Promise<void> {
 			stepId: tables.workflowStepExecution.id,
 			stepName: tables.workflowStepExecution.stepName,
 			executionId: tables.workflowStepExecution.workflowExecutionId,
+			stepError: tables.workflowStepExecution.errorMessage,
 			stepTimeoutS: sql<number>`COALESCE(${tables.workflow.stepTimeoutS}, ${DEFAULT_STEP_TIMEOUT_S})`,
 		})
 		.from(tables.workflowStepExecution)
@@ -776,45 +823,82 @@ async function enforceStepTimeouts(): Promise<void> {
 			stepTimeoutS: step.stepTimeoutS,
 		});
 
-		// Mark the step as failed
-		await db
+		const reason =
+			step.stepError === STEP_CUT_OFF
+				? `was cut off: ${CUT_OFF}. It reported no result within its limit of ${step.stepTimeoutS}s and is not started again, because it may have done its work.`
+				: `exceeded timeout of ${step.stepTimeoutS}s` +
+					(step.stepError === STEP_UNWATCHED
+						? ". Ploy was restarted while it ran, so it may have been cut off. It is not started again, because it may have done its work."
+						: "");
+		const errorMessage = `Step '${step.stepName}' ${reason}`;
+		const failed = await failTimedOutStep(step, `Step ${reason}`, errorMessage);
+		await recordWorkflowFailures(failed, errorMessage);
+	}
+}
+
+/**
+ * Fails a step at its limit, and the workflow that runs it, in one transaction.
+ * Does nothing if the step has reported a result, or was started again, since it
+ * was read.
+ */
+async function failTimedOutStep(
+	{
+		stepId,
+		executionId,
+		stepTimeoutS,
+	}: { stepId: string; executionId: string; stepTimeoutS: number },
+	stepError: string,
+	workflowError: string,
+) {
+	return await db.transaction(async (tx) => {
+		const [execution] = await tx
+			.select({ id: tables.workflowExecution.id })
+			.from(tables.workflowExecution)
+			.where(
+				and(
+					eq(tables.workflowExecution.id, executionId),
+					sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
+				),
+			)
+			.for("update");
+		if (!execution) {
+			return [];
+		}
+		const failedSteps = await tx
 			.update(tables.workflowStepExecution)
 			.set({
 				status: WorkflowStepExecutionStatus.FAILED,
-				errorMessage: `Step exceeded timeout of ${step.stepTimeoutS}s`,
+				errorMessage: stepError,
 			})
 			.where(
 				and(
-					eq(tables.workflowStepExecution.id, step.stepId),
-					sql`EXISTS (SELECT 1 FROM ${tables.workflowExecution} WHERE ${tables.workflowExecution.id} = ${tables.workflowStepExecution.workflowExecutionId} AND COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING})`,
+					eq(tables.workflowStepExecution.id, stepId),
 					eq(
 						tables.workflowStepExecution.status,
 						WorkflowStepExecutionStatus.RUNNING,
 					),
+					sql`${tables.workflowStepExecution.createdAt} < NOW() - MAKE_INTERVAL(secs => ${stepTimeoutS})`,
 				),
-			);
-
-		// Mark the parent workflow execution as failed
-		const failed = await db
+			)
+			.returning({ id: tables.workflowStepExecution.id });
+		if (failedSteps.length === 0) {
+			return [];
+		}
+		return await tx
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.FAILED,
-				errorMessage: `Step '${step.stepName}' exceeded timeout of ${step.stepTimeoutS}s`,
+				errorMessage: workflowError,
 				completedAt: new Date(),
 			})
 			.where(
 				and(
-					eq(tables.workflowExecution.id, step.executionId),
-					sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
+					eq(tables.workflowExecution.id, executionId),
 					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 				),
 			)
 			.returning(workflowFailureColumns());
-		await recordWorkflowFailures(
-			failed,
-			`Step '${step.stepName}' exceeded timeout of ${step.stepTimeoutS}s`,
-		);
-	}
+	});
 }
 
 /**
@@ -1024,6 +1108,12 @@ export async function releaseWorkflowExecutions({
 		logger.warn("Leaving running workflow executions to the next broker", {
 			executionCount: inFlightExecutions.size,
 		});
+		// The next broker does not see it when one of these calls is cut off.
+		await Promise.all(
+			[...inFlightExecutions].map(([executionId, dispatchedAt]) =>
+				noteOnRunningSteps(executionId, dispatchedAt, STEP_UNWATCHED),
+			),
+		);
 		return;
 	}
 
