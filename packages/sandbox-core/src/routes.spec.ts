@@ -574,6 +574,7 @@ const NON_WAKING_ROUTES = [
 	"info",
 	"inspect",
 	"resource-record",
+	"deletion-state",
 	"files/download",
 	"processes/peek",
 	"stop",

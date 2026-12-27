@@ -63,6 +63,7 @@ it.each([
 	"exec",
 	"inspect",
 	"resource-record",
+	"deletion-state",
 	"files/read",
 	"files/write",
 	"env",

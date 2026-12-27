@@ -264,6 +264,46 @@ function sandboxCliTests() {
 		expect(mocks.post).toHaveBeenCalledOnce();
 		expect(process.exitCode).toBe(1);
 	});
+	test.each([
+		["refused", 1],
+		["accepted", 0],
+		["none", 0],
+		["private-provider-text", 0],
+	])(
+		"destroy with deletion %s: %i line(s) on stderr, exit 0",
+		async (deletion, lines) => {
+			mocks.post.mockResolvedValueOnce({
+				response: new Response(null, { status: 200 }),
+				data: { ok: true, action: "destroy", deletion },
+			});
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const log = vi.spyOn(console, "log").mockImplementation(() => {});
+			await createSandboxCommand().parseAsync(
+				[
+					"destroy",
+					"project-fixture",
+					"task-fixture",
+					"--org",
+					"org-fixture",
+					"--confirm",
+					"project-fixture",
+					"--sandbox-confirm",
+					"task-fixture",
+					"--confirmation",
+					"DELETE",
+					"--json",
+				],
+				{ from: "user" },
+			);
+			expect(JSON.parse(String(log.mock.calls[0][0]))).toEqual({
+				ok: true,
+				action: "destroy",
+				...(deletion === "private-provider-text" ? {} : { deletion }),
+			});
+			expect(error).toHaveBeenCalledTimes(lines);
+			expect(process.exitCode).toBeUndefined();
+		},
+	);
 	test("bounded stdin reader never returns an oversized secret payload", async () => {
 		async function* input() {
 			yield "abc";
