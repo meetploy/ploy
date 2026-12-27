@@ -52,9 +52,13 @@ The API reuses the existing private `/v1/sandboxes` lifecycle, exec, files/write
 
 Configured project recipe policies continue to select the native template and enforce approved machine/TTL bounds in the existing core resolver. These operator commands do not modify policy, defaults, task admission, provider credentials or isolation attestation, and do not enable product flags. Run deterministic fake-ACP proof rather than billed model inference for the hosted canary. No live operator action was performed while implementing this surface.
 
+## After a new image or lifetime
+
+Activating another recipe image or approving another TTL changes what **new** sandboxes get. A sandbox that already exists goes on, running or stopped, for as long as Boat has its disk: with the image it was made from and in its own size, without its old template, which may be deleted. A call that resumes it may leave the size out or name exactly the one it has. A TTL is still limited by the policy of today. Such a sandbox can only go on, never be made anew: if Boat has no disk left, every command fails and the record stays as it is, until Ploy's retention marks the sandbox destroyed. After that, as after a `destroy`, the same ID starts a new, empty sandbox with the present image. Ploy lets an older sandbox go on only if its record belongs to this organization and project, names an earlier native policy revision of the project, matches the receipt of its own creation, and has an image from one of the project's completed recipe operations. Protected leases do not go on. To cut off older sandboxes, destroy them, or disable the policy, which stops every sandbox of the project from being used.
+
 ## Machine sizes
 
-`launch` and `resume` accept `--machine-type small|default|large`; every other action refuses it. The size counts only if the command starts or resumes the machine: a running sandbox keeps its size, and nothing is remembered for the next start. Without it, a project with a recipe gets `small`; for any other project Ploy sends no size and Boat uses its own default.
+`launch` and `resume` accept `--machine-type small|default|large`; every other action refuses it. The size counts only if the command starts or resumes the machine: a running sandbox keeps its size, and nothing is remembered for the next start. Without it, a project with a recipe gets `small` (but see [older sandboxes](#after-a-new-image-or-lifetime)); for any other project Ploy sends no size and Boat uses its own default.
 
 ```sh
 ploy api project sandbox resume PROJECT SANDBOX --org ORG --confirm PROJECT --sandbox-confirm SANDBOX \

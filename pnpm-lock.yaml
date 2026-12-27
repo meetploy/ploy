@@ -2309,6 +2309,9 @@ importers:
       '@meetploy/types':
         specifier: workspace:*
         version: link:../types
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
     devDependencies:
       '@meetploy/shared':
         specifier: workspace:*

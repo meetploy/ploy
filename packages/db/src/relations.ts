@@ -80,6 +80,12 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.organization.id,
 		}),
 	},
+	projectRequestLogsChange: {
+		user: r.one.user({
+			from: r.projectRequestLogsChange.userId,
+			to: r.user.id,
+		}),
+	},
 	project: {
 		organization: r.one.organization({
 			from: r.project.organizationId,

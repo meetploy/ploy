@@ -62,6 +62,7 @@ export interface RuntimeLaunchSpec
 		| "ttlSeconds"
 		| "resources"
 		| "capabilityProfile"
+		| "resumeOnly"
 	> {
 	/** Stable ploy sandbox record id (Docker derives container/volume names). */
 	id: string;

@@ -146,6 +146,29 @@ interface WorkflowDispatchResult {
 }
 
 /**
+ * A failure the project's own workflow code reported through the runtime, as
+ * opposed to a handler or network failure on the platform's side.
+ */
+class ProjectWorkflowError extends Error {}
+
+/**
+ * The runtime answers a workflow that threw with a 500 and
+ * `{ success: false, error }`. Anything else that is not ok, such as a plain
+ * text 500 or a gateway error, did not come from the workflow.
+ */
+function isWorkflowFailureResponse(status: number, body: string): boolean {
+	if (RETRIABLE_STATUS_CODES.has(status)) {
+		return false;
+	}
+	try {
+		const result = JSON.parse(body) as WorkflowDispatchResult | null;
+		return result?.success === false && typeof result.error === "string";
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Outputs of the execution's completed steps, keyed by step name, or
  * undefined when they are too large to send with the dispatch.
  */
@@ -374,7 +397,10 @@ async function runWorkflowInvocation(
 		if (!response!.ok) {
 			recordPlatformOperation("workflow_attempt", "failure");
 			const errorText = await response!.text();
-			throw new Error(`Handler returned ${response!.status}: ${errorText}`);
+			const message = `Handler returned ${response!.status}: ${errorText}`;
+			throw isWorkflowFailureResponse(response!.status, errorText)
+				? new ProjectWorkflowError(message)
+				: new Error(message);
 		}
 
 		let result: WorkflowDispatchResult;
@@ -401,7 +427,10 @@ async function runWorkflowInvocation(
 			return false;
 		}
 		if (!result.success) {
-			throw new Error(result.error || "Workflow execution failed");
+			const message = result.error || "Workflow execution failed";
+			throw result.success === false
+				? new ProjectWorkflowError(message)
+				: new Error(message);
 		}
 
 		if (result.suspended) {
@@ -417,10 +446,14 @@ async function runWorkflowInvocation(
 	} catch (error) {
 		endSaved = false;
 		const fullError = formatErrorForStorage(error);
-		logger.error("Workflow execution error", {
-			executionId: execution.id,
-			error: fullError,
-		});
+		const details = { executionId: execution.id, error: fullError };
+		// The project gets its own failures through recordWorkflowFailures. At
+		// `error` they would also raise an alert about the broker.
+		if (error instanceof ProjectWorkflowError) {
+			logger.warn("Workflow execution failed in project code", details);
+		} else {
+			logger.error("Workflow execution error", details);
+		}
 		if (acknowledgementPending) {
 			// Even a failed hold write cannot turn an uncertain successful callback into failure.
 			return false;

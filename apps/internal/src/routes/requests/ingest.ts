@@ -2,7 +2,11 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { resolveDeploymentId } from "@/services/deployment-resolver.js";
+import {
+	countAnonymousRequest,
+	hidesCaller,
+	resolveIngestScope,
+} from "@/services/request-logs.js";
 import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 
 import { publishRequestLogEntry } from "@meetploy/cache";
@@ -31,6 +35,16 @@ function clampToInt32(value: number | undefined): number | undefined {
 	return value === undefined ? undefined : Math.min(value, MAX_INT32);
 }
 
+const scopeId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const success = {
+	200: {
+		content: {
+			"application/json": { schema: z.object({ success: z.boolean() }) },
+		},
+		description: "Request ingestion successful",
+	},
+};
+
 // "text/html; charset=utf-8" -> "text/html", so analytics group by media type.
 function mediaType(contentType: string | undefined): string | undefined {
 	const type = contentType?.split(";")[0].trim().toLowerCase();
@@ -50,10 +64,9 @@ const ingestRoute = createRoute({
 						url: z.string(),
 						traceId: z.string().optional(),
 						requestId: z.string().uuid().optional(),
-						deploymentId: z
-							.string()
-							.regex(/^[A-Za-z0-9_-]{1,64}$/)
-							.optional(),
+						deploymentId: scopeId.optional(),
+						projectId: scopeId.optional(),
+						organizationId: scopeId.optional(),
 						method: z.string(),
 						headers: z.record(z.string(), z.string()).optional(),
 						statusCode: z.number().optional(),
@@ -75,18 +88,103 @@ const ingestRoute = createRoute({
 			},
 		},
 	},
+	responses: success,
+});
+
+const settingRoute = createRoute({
+	method: "post",
+	path: "/setting",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						host: z.string().max(260),
+						deploymentId: scopeId.optional(),
+						projectId: scopeId.optional(),
+					}),
+				},
+			},
+		},
+	},
 	responses: {
 		200: {
 			content: {
 				"application/json": {
 					schema: z.object({
-						success: z.boolean(),
+						scope: z
+							.object({
+								deploymentId: z.string(),
+								organizationId: z.string().optional(),
+								requestLogs: z.enum(["full", "off"]),
+							})
+							.nullable(),
 					}),
 				},
 			},
-			description: "Request log ingestion successful",
+			description:
+				"How the requests of a host are recorded; null if it serves no deployment",
 		},
 	},
+});
+
+// For a handler that could not read the setting. It asks before it sends
+// anything about the request.
+requestsRoutes.openapi(settingRoute, async (c) => {
+	const scope = await resolveIngestScope(c.req.valid("json"));
+	return c.json({
+		scope: scope
+			? {
+					deploymentId: scope.deploymentId,
+					organizationId: scope.organizationId,
+					requestLogs: scope.keepsRequestLogs
+						? ("full" as const)
+						: ("off" as const),
+				}
+			: null,
+	});
+});
+
+const countRoute = createRoute({
+	method: "post",
+	path: "/count",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: z.strictObject({
+						deploymentId: scopeId,
+						organizationId: scopeId,
+						hour: z.string(),
+						kind: z.enum(["request", ...WORKER_JOB_KINDS]),
+						// Not refused if out of range, because the request has to be billed.
+						// A number JSON cannot express arrives as null.
+						statusCode: z.number().nullish(),
+						cpuTime: z.number().nullish(),
+						requestSize: z.number().nullish(),
+						responseSize: z.number().nullish(),
+					}),
+				},
+			},
+		},
+	},
+	responses: success,
+});
+
+/** Counts a request of a project whose request logs are off. */
+requestsRoutes.openapi(countRoute, async (c) => {
+	const request = c.req.valid("json");
+	await countAnonymousRequest({
+		deploymentId: request.deploymentId,
+		organizationId: request.organizationId,
+		kind: request.kind,
+		startedAt: new Date(request.hour),
+		statusCode: request.statusCode ?? undefined,
+		cpuTimeMs: request.cpuTime ?? undefined,
+		requestBytes: request.requestSize ?? undefined,
+		responseBytes: request.responseSize ?? undefined,
+	});
+	return c.json({ success: true });
 });
 
 requestsRoutes.openapi(ingestRoute, async (c) => {
@@ -97,6 +195,8 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		traceId?: string;
 		requestId?: string;
 		deploymentId?: string;
+		projectId?: string;
+		organizationId?: string;
 
 		method: string;
 		headers?: Record<string, string>;
@@ -116,22 +216,53 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		trigger?: WorkerJobKind;
 	};
 
-	// The handler redacts both already, except one from before it did.
+	// The handler redacts already, except one from before it did.
 	const url = redactAddress(payload.url);
-	const origin = payload.origin && redactOrigin(payload.origin);
 
+	// Named in an error only once the project is known to keep request logs.
+	let loggedUrl: string | undefined;
 	try {
-		// Resolve deployment from URL
-		const host = new URL(url).host;
-		const deploymentId =
-			payload.deploymentId ?? (await resolveDeploymentId(host));
+		const scope = await resolveIngestScope({
+			host: new URL(url).host,
+			deploymentId: payload.deploymentId,
+			projectId: payload.projectId,
+		});
 
 		// A redirecting host serves no deployment, so there is nothing to
 		// attribute the request to. Publishing it would poison the batch insert
 		// because request_log.deployment_id is NOT NULL.
-		if (!deploymentId) {
+		if (!scope) {
 			return c.json({ success: true });
 		}
+		const { deploymentId } = scope;
+		if (!scope.keepsRequestLogs) {
+			const organizationId = scope.organizationId ?? payload.organizationId;
+			// Without an organization the deployment is gone and nobody pays.
+			if (organizationId) {
+				await countAnonymousRequest({
+					deploymentId,
+					organizationId,
+					kind: payload.trigger ?? "request",
+					startedAt: new Date(payload.eventTimestamp ?? payload.createdAt),
+					statusCode: payload.statusCode,
+					cpuTimeMs: payload.cpuTime,
+					requestBytes: payload.requestSize,
+					responseBytes: payload.responseSize,
+				});
+			}
+			return c.json({ success: true });
+		}
+		loggedUrl = url;
+
+		if (await hidesCaller(payload.callerDeploymentId)) {
+			payload.callerDeploymentId = undefined;
+			payload.clientIp = undefined;
+			payload.userAgent = undefined;
+			payload.origin = undefined;
+			payload.traceId = undefined;
+			payload.headers = undefined;
+		}
+		const origin = payload.origin && redactOrigin(payload.origin);
 
 		// Extract path from URL
 		const parsedUrl = new URL(url);
@@ -194,7 +325,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			// log error except if 404 as it happens for unrelated or old deployment urls
 			if (error.status !== 404) {
 				logger.error("HTTPException during request log ingestion", {
-					url,
+					url: loggedUrl,
 					status: error.status,
 					message: error.message,
 				});
@@ -203,7 +334,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		}
 
 		logger.error("Failed to ingest request log", {
-			url,
+			url: loggedUrl,
 			err: error,
 		});
 
