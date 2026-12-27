@@ -49,6 +49,7 @@ import type {
 	SandboxInfo,
 	SandboxInspection,
 	SandboxInspectOptions,
+	SandboxResourceRecord,
 	SandboxStartCheck,
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
@@ -65,6 +66,12 @@ import type {
  * startProcess() (background), which is not bound by this limit on any provider.
  */
 export const SANDBOX_MAX_EXEC_MS = 600_000;
+
+/**
+ * Longest wait for the provider in `resourceRecord()`. The worker binding allows
+ * 5 s in all, so this leaves time for authorization and the way there and back.
+ */
+const RESOURCE_RECORD_TIMEOUT_MS = 4000;
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -719,6 +726,36 @@ export class SandboxManager {
 	/** Whether the provider could start a sandbox now; see {@link StartCheck}. */
 	async canStart(): Promise<SandboxStartCheck> {
 		return await this.startCheck.ask();
+	}
+
+	/**
+	 * What the provider recorded about the sandbox's machine, `{}` if nothing is
+	 * known. Callers ask right before `destroy`, so it must not be in the way: no
+	 * lifecycle lock, no write, and the idle time does not move.
+	 */
+	async resourceRecord(scope: SandboxScope): Promise<SandboxResourceRecord> {
+		assertGenericExecutionScope(scope);
+		const record = await this.store.find(scope);
+		if (
+			!record?.containerId ||
+			record.status === "destroyed" ||
+			record.protectedLease ||
+			!this.runtime.resourceRecord
+		) {
+			return {};
+		}
+		const controller = new AbortController();
+		const timer = setTimeout(() => {
+			controller.abort(new DOMException("No answer in time", "TimeoutError"));
+		}, RESOURCE_RECORD_TIMEOUT_MS);
+		try {
+			return await this.runtime.resourceRecord(
+				record.containerId,
+				controller.signal,
+			);
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 
 	async launch(
