@@ -63,8 +63,10 @@ The broker finds the handlers through DNS, which can go on naming a handler for 
 
 The public port, 8080, refuses new requests in the same way. Open answers, streams and WebSockets go on to their end. The proxy in front of the handlers has to send a refused request to another handler. For Caddy this takes both of these in its `reverse_proxy`:
 
-- `lb_retries` (or `lb_try_duration`). Caddy repeats a refused request with any method, because nothing was sent.
+- `lb_retries`. Caddy repeats a refused request with any method, because nothing was sent.
 - `fail_duration`, unless the `lb_policy` itself avoids a handler that just refused. Without it, a policy that prefers one handler for a host picks the same one for every retry, and the client gets a 502 at once.
+
+`max_fails` says how often a handler has to refuse before such a policy picks another one, so `lb_retries` must be at least as high. With `max_fails 2` and `lb_retries 2`, the last try reaches the next handler. If that one refuses as well, the client gets a 502.
 
 In the few milliseconds before a port is closed, a call or a request can still get a connection. It is then reset at once, and the handler has not read it. Caddy repeats such a request only if it is a `GET`, unless `lb_retry_match` says otherwise.
 

@@ -302,44 +302,36 @@ async function checkBusyPort(label: string, port: number) {
 }
 
 /**
- * The proxy still knows a handler that stops and is busy. The configuration of
- * the hosted proxy is not in this repository. What counts is `lb_retries` with no
- * time limit, and `fail_duration`: without it, a policy that prefers one handler
- * picks the refused one again each time, and the client gets a 502.
+ * A proxy that prefers the first of `handlers`, with the retry settings of the
+ * hosted one. Its own policy, `spread`, is a private module: `first` stands in
+ * for it, as both pick the same handler again while it counts as available.
  */
-async function checkProxyRetry() {
-	const old = `${network}-retry-old`;
-	const next = `${network}-retry-next`;
-	const proxy = `${network}-retry-proxy`;
-	await handler(old, ["-e", "HANDLER_NAME=old"]);
-	await handler(next, ["-e", "HANDLER_NAME=next"]);
-	const caddyfile = join(directory, "Caddyfile.retry");
+async function startProxy(label: string, handlers: string[]) {
+	const name = `${network}-proxy-${label}`;
+	const caddyfile = join(directory, `Caddyfile.${label}`);
 	await writeFile(
 		caddyfile,
 		`{
 	debug
 }
 :80 {
-	reverse_proxy ${old}:8080 ${next}:8080 {
+	reverse_proxy ${handlers.map((handler) => `${handler}:8080`).join(" ")} {
 		lb_policy first
 		lb_retries 2
-		fail_duration 1s
+		fail_duration 10s
+		max_fails 2
 	}
 }`,
 	);
 	await start(
-		proxy,
+		name,
 		"-p",
 		"127.0.0.1::80",
 		"-v",
 		`${caddyfile}:/etc/caddy/Caddyfile:ro`,
-		"caddy:2.11.4",
+		"caddy:2.11.7",
 	);
-	const url = await address(proxy, 80);
-	await until(
-		async () => (await get(url).catch(() => null))?.ok === true,
-		"Caddy",
-	);
+	const url = await address(name, 80);
 	const order = async (body: string) => {
 		const startedAt = performance.now();
 		const response = await fetch(`${url}/order`, {
@@ -347,38 +339,78 @@ async function checkProxyRetry() {
 			signal: AbortSignal.timeout(5_000),
 		});
 		return {
+			status: response.status,
 			handler: await response.text(),
 			ms: performance.now() - startedAt,
 		};
 	};
+	const refusals = async () =>
+		(await docker("logs", name))
+			.split("\n")
+			.filter(
+				(line) =>
+					line.includes('"msg":"upstream roundtrip"') &&
+					line.includes("connect: connection refused"),
+			).length;
+	await until(
+		async () => (await get(url).catch(() => null))?.ok === true,
+		"Caddy",
+	);
 	assert.equal((await order("before")).handler, "old");
+	return { name, order, refusals };
+}
 
-	const running = await hold(proxy, 80);
-	await docker("kill", "--signal", "TERM", old);
+/** The proxy still knows handlers that stop and are busy. */
+async function checkProxyRetry() {
+	const old = `${network}-retry-old`;
+	const older = `${network}-retry-older`;
+	const next = `${network}-retry-next`;
+	await Promise.all([
+		handler(old, ["-e", "HANDLER_NAME=old"]),
+		handler(older, ["-e", "HANDLER_NAME=older"]),
+		handler(next, ["-e", "HANDLER_NAME=next"]),
+	]);
+	// A proxy remembers refusals, so each request gets one that has seen none.
+	const cases = await Promise.all(
+		["", "a body", "x".repeat(200_000)].map(async (body, index) => ({
+			body,
+			proxy: await startProxy(`one-${index}`, [old, next]),
+		})),
+	);
+	const twoRefuse = await startProxy("two", [old, older, next]);
+
+	const running = await hold(cases[0].proxy.name, 80);
+	const runningOlder = await hold(older, 8080);
+	await docker("kill", "--signal", "TERM", old, older);
 	await sleep(200);
 	orders.length = 0;
-	for (const body of ["", "a body", "x".repeat(200_000)]) {
-		const { handler: ranOn, ms } = await order(body);
+	for (const { body, proxy } of cases) {
+		const { handler: ranOn, ms } = await proxy.order(body);
 		assert.equal(ranOn, "next");
 		assert(ms < 1_000, `answered after ${ms} ms`);
+		assert.equal(await proxy.refusals(), 2, "only the last try may succeed");
 		console.log(`${body ? "POST" : "GET"} answered after ${ms.toFixed()} ms`);
 	}
-	assert.deepEqual(orders, [
-		"next ",
-		"next a body",
-		`next ${"x".repeat(200_000)}`,
-	]);
-	assert.match(
-		await docker("logs", proxy),
-		/connect: connection refused/,
-		"the proxy must have tried the stopping handler first",
+	assert.deepEqual(
+		orders,
+		cases.map(({ body }) => `next ${body}`),
 	);
-	assert.equal(running.finished, false, "the running request must go on");
+	console.log("PASS: Caddy sends new requests to the next handler at once");
 
+	// A known limit: the retries are used up before the third handler's turn.
+	orders.length = 0;
+	assert.equal((await twoRefuse.order("a body")).status, 502);
+	assert.equal(await twoRefuse.refusals(), 3);
+	assert.deepEqual(orders, []);
+	console.log("PASS: two refusing handlers use up the retries of Caddy");
+
+	assert.equal(running.finished, false, "the running request must go on");
+	assert.equal(runningOlder.finished, false, "the other one must go on too");
 	releaseRequests();
 	assert.equal(await running.answer, "DELAYED\n");
+	assert.equal(await runningOlder.answer, "DELAYED\n");
 	assert.equal(await docker("wait", old), "0");
-	console.log("PASS: Caddy sends new requests to the next handler at once");
+	assert.equal(await docker("wait", older), "0");
 }
 
 try {
