@@ -177,6 +177,20 @@ test("gives the agent start a budget covering the sandbox's start sequence", asy
 	});
 	expect(PROCESS_START_TIMEOUT_MS).toBeGreaterThanOrEqual(4 * 30_000);
 });
+test.each([
+	["", true],
+	["false", false],
+])(
+	"tells the build agent the builder's BUILD_COMPACT_WORKER=%s",
+	async (value, compactWorkers) => {
+		vi.stubEnv("BUILD_COMPACT_WORKER", value);
+		await expect(build()).rejects.toThrow("disappeared");
+		const job = request.mock.calls
+			.map(([, , body]) => body as { path?: string; content: string })
+			.find((body) => body?.path === "job.json");
+		expect(JSON.parse(job!.content)).toMatchObject({ compactWorkers });
+	},
+);
 test("never retries starting the agent after it timed out", async () => {
 	const implementation = request.getMockImplementation()!;
 	request.mockImplementation((...args) =>

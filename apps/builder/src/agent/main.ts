@@ -34,6 +34,7 @@ async function main(): Promise<void> {
 	const raw = await readFile(path, "utf8");
 	await rm(path);
 	const job = buildJobSchema.parse(JSON.parse(raw));
+	process.env.BUILD_COMPACT_WORKER = String(job.compactWorkers ?? true);
 	// Captured before Boat may swap the lazy home mount: afterwards this
 	// process's own working directory is the retired mount, not the real disk.
 	const home = process.cwd();

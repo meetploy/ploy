@@ -12,6 +12,7 @@ import {
 import { buildJobSchema, logSchema, resultSchema } from "@/agent/protocol.js";
 import { buildProject } from "@/services/build-project.js";
 import { resolveCloneCredentials } from "@/services/clone-credentials.js";
+import { compactsWorkers } from "@/services/compact-worker.js";
 import {
 	deploymentDeadline,
 	DEPLOYMENT_TIMEOUT_MINUTES,
@@ -422,6 +423,7 @@ export async function executeBuild(
 		installBase,
 		buildCommandInInstallBase,
 		ployConfigPath,
+		compactWorkers: compactsWorkers(),
 	});
 	const scope: SandboxScope = {
 		organizationId: deployment.project.organizationId,
