@@ -14,8 +14,8 @@ import {
 	DeploymentStatus,
 	EmailAccessStatus,
 	ProjectStatus,
+	RequestLogs,
 } from "@meetploy/db";
-import { projectLogsOff } from "@meetploy/db/anonymous-rows";
 import { EmailError } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import {
@@ -24,8 +24,8 @@ import {
 	getClientIp,
 } from "@meetploy/shared";
 import {
-	authRateLimiter,
-	redisAuthMarks,
+	hashedAuthRateLimiter,
+	redisAuthRateLimiter,
 	sendAuthAfterHook,
 } from "@meetploy/tools";
 import {
@@ -268,7 +268,7 @@ async function adminAuthRuntime(
 		throw new HTTPException(409, { message: "Auth schema is not ready" });
 	}
 
-	const anonymous = projectLogsOff(project);
+	const anonymous = project.requestLogs === RequestLogs.OFF;
 	const defaultBranch = project.repository?.defaultBranch ?? null;
 	const [customDomain] = defaultBranch
 		? await getVerifiedDomains(project.id, defaultBranch)
@@ -312,7 +312,6 @@ async function adminAuthRuntime(
 				projectId: project.id,
 				deploymentId: deployment.id,
 				host: new URL(origin).host,
-				anonymous,
 			}
 		: null;
 
@@ -343,8 +342,9 @@ async function adminAuthRuntime(
 			isAllowedAppOrigin: (candidate) => candidate === origin,
 			clientIp: getClientIp(c.req.raw.headers, process.env),
 			secureCookies: origin.startsWith("https:"),
-			rateLimiter: authRateLimiter(anonymous),
-			marks: redisAuthMarks,
+			rateLimiter: anonymous
+				? hashedAuthRateLimiter(binding.jwtSecret)
+				: redisAuthRateLimiter,
 			rpName: authAppName(binding.displayName, project.name),
 			email,
 			onEmailError: logAuthEmailError(project.id),

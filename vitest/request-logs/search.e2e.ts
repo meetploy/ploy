@@ -5,9 +5,15 @@ import { request, type IncomingMessage } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { APP } from "./app.js";
-import { findExactTimes, findTexts } from "./find-times.js";
-import { allKeys, allProjectRows, allRows, type Entry } from "./search.js";
+import {
+	allKeys,
+	allProjectRows,
+	allRows,
+	type Entry,
+	findTexts,
+} from "./search.js";
 import { CLIENT_IP_HEADER, SERVICES, startStack, type Stack } from "./stack.js";
+import { changeRequestLogSetting } from "../../apps/api/src/services/request-log-setting.js";
 import {
 	closeRedisClient,
 	redisClient,
@@ -21,11 +27,17 @@ import {
 	type SQL,
 	tables,
 } from "../../packages/db/src/index.js";
+import { REQUEST_LOGS_SETTING_ID } from "../../packages/shared/src/index.js";
 import { authSchemaSql } from "../../packages/tools/src/auth/schema.js";
 import {
 	setupTestDatabase,
 	type TestDatabaseConfig,
 } from "../setup/e2e-utils.js";
+
+/**
+ * Sends the same traffic to a project twice, with full request logs and after
+ * they were turned off, and searches everything that is stored or written.
+ */
 
 const database = await vi.hoisted(async () => {
 	process.env.ENCRYPTION_KEY = "0".repeat(64);
@@ -37,61 +49,41 @@ const database = await vi.hoisted(async () => {
 
 /** The npm build of the runtime has no CPU limits. CI runs the one we ship. */
 const HAS_CPU_LIMIT = Boolean(process.env.WORKERD_BIN);
-const CREDITS = 10;
 const PRICE_PER_CPU_MS = 0.00001;
+const PASSWORD = "secret-password";
 const NEW_STREAM = "request-logs-search:a-new-stream";
 
-type Name = "off" | "full";
-
-/** A project with full request logs that the one under test calls. */
-const neighborOf = (name: Name): TestDatabaseConfig => ({
-	organizationId: `organization-search-${name}`,
-	projectId: `project-neighbor-${name}`,
-	deploymentId: `deployment-neighbor-${name}`,
-	deploymentUrl: `neighbor-${name}`,
-	deploymentBaseUrl: `http://neighbor-${name}.ploy.localtest.me`,
-});
-
-function configOf(name: Name): TestDatabaseConfig {
-	const url = `search-${name}`;
-	return {
-		organizationId: `organization-search-${name}`,
-		projectId: `project-search-${name}`,
-		deploymentId: `deployment-search-${name}`,
-		deploymentUrl: url,
-		deploymentBaseUrl: `http://${url}.ploy.localtest.me`,
-		dbBindings: [{ bindingName: "DB", databaseName: "data" }],
-		queueBindings: [{ bindingName: "QUEUE", queueName: "queue" }],
-		workflowBindings: [{ bindingName: "FLOW", workflowName: "flow" }],
-		stateBindings: [{ bindingName: "STATE", stateName: "state" }],
-		cacheBindings: [{ bindingName: "CACHE", cacheName: "cache" }],
-		fileStorageBindings: [{ bindingName: "FILES", fsName: "files" }],
-		timerBindings: [{ bindingName: "TIMER", timerName: "timer" }],
-		authBinding: { bindingName: "AUTH" },
-		ai: true,
-	};
-}
-
-const configs = {
-	off: configOf("off"),
-	full: configOf("full"),
+const organizationId = "organization-search";
+const neighbor: TestDatabaseConfig = {
+	organizationId,
+	projectId: "project-neighbor",
+	deploymentId: "deployment-neighbor",
+	deploymentUrl: "neighbor-search",
+	deploymentBaseUrl: "http://neighbor-search.ploy.localtest.me",
+};
+const config: TestDatabaseConfig = {
+	organizationId,
+	projectId: "project-search",
+	deploymentId: "deployment-search",
+	deploymentUrl: "search",
+	deploymentBaseUrl: "http://search.ploy.localtest.me",
+	dbBindings: [{ bindingName: "DB", databaseName: "data" }],
+	queueBindings: [{ bindingName: "QUEUE", queueName: "queue" }],
+	workflowBindings: [{ bindingName: "FLOW", workflowName: "flow" }],
+	stateBindings: [{ bindingName: "STATE", stateName: "state" }],
+	cacheBindings: [{ bindingName: "CACHE", cacheName: "cache" }],
+	fileStorageBindings: [{ bindingName: "FILES", fsName: "files" }],
+	timerBindings: [{ bindingName: "TIMER", timerName: "timer" }],
+	authBinding: { bindingName: "AUTH" },
+	ai: true,
 };
 
-/** What leads to a project in a line, and what its app logged. */
-const namesOf = (name: Name) => [
-	configs[name].projectId,
-	configs[name].deploymentId,
-	configs[name].organizationId,
-	configs[name].deploymentUrl,
-	"a line of the app",
-];
-
-const PASSWORD = "secret-password";
+type Name = "full" | "off";
 
 /** A new address and email each time, as sign-in limits outlast a run. */
 const RUN = randomInt(1, 250 * 250);
 
-/** Everything a caller brings. None of it may be found again. */
+/** Everything a caller brings. */
 const callerOf = (name: Name) => ({
 	ip: `198.${name === "off" ? 18 : 19}.${Math.floor(RUN / 250)}.${RUN % 250}`,
 	userAgent: `SecretBrowser-${name}/7.1`,
@@ -105,11 +97,7 @@ const callerOf = (name: Name) => ({
 
 let stack: Stack;
 
-async function call(
-	name: Name,
-	path: string,
-	body?: unknown,
-): Promise<{ status: number | undefined; id: string }> {
+async function call(name: Name, path: string, body?: unknown) {
 	const caller = callerOf(name);
 	const outgoing = request({
 		host: "127.0.0.1",
@@ -117,7 +105,7 @@ async function call(
 		path,
 		method: body ? "POST" : "GET",
 		headers: {
-			Host: new URL(configs[name].deploymentBaseUrl).host,
+			Host: new URL(config.deploymentBaseUrl).host,
 			[CLIENT_IP_HEADER]: caller.ip,
 			"User-Agent": caller.userAgent,
 			Referer: caller.referer,
@@ -132,12 +120,20 @@ async function call(
 	await once(response, "end");
 	return {
 		status: response.statusCode,
+		requestLogs: response.headers["x-ploy-request-logs"],
 		id: String(response.headers["x-request-id"] ?? ""),
 	};
 }
 
 /** Uses everything once. Returns the ids of the requests. */
 async function useEverything(name: Name): Promise<string[]> {
+	const at = new Date(Date.now() + 3000);
+	await db.insert(tables.projectCronBinding).values({
+		id: `cron-search-${name}`,
+		projectId: config.projectId,
+		bindingName: `CRON_${name.toUpperCase()}`,
+		cronExpression: `${at.getUTCSeconds()} ${at.getUTCMinutes()} ${at.getUTCHours()} * * *`,
+	});
 	const { path, query, email } = callerOf(name);
 	const ids: string[] = [];
 	const visit = async (status: number, target: string, body?: unknown) => {
@@ -173,17 +169,6 @@ async function useEverything(name: Name): Promise<string[]> {
 	return ids.filter(Boolean);
 }
 
-/** Has the cron of a project run once, a few seconds from now. */
-async function addCron(name: Name): Promise<void> {
-	const at = new Date(Date.now() + 3000);
-	await db.insert(tables.projectCronBinding).values({
-		id: `cron-search-${name}`,
-		projectId: configs[name].projectId,
-		bindingName: "CRON",
-		cronExpression: `${at.getUTCSeconds()} ${at.getUTCMinutes()} ${at.getUTCHours()} * * *`,
-	});
-}
-
 async function valuesOf(...queries: SQL[]): Promise<(string | null)[]> {
 	const { rows } = await db.execute<{ all: (string | null)[] }>(
 		sql`select array[${sql.join(
@@ -195,23 +180,21 @@ async function valuesOf(...queries: SQL[]): Promise<(string | null)[]> {
 }
 
 /** Waits until all work of the requests ended and is paid for. */
-async function waitForWork(name: Name, jobsToo: boolean): Promise<void> {
-	const { organizationId, projectId } = configs[name];
-	const resource = (kind: string) => `${organizationId}-${kind}`;
+async function waitForWork(rounds: number): Promise<void> {
+	const all = (status: string) => Array(rounds).fill(status).join(" ");
 	await vi.waitFor(
 		async () => {
 			expect(
 				await valuesOf(
-					sql`select string_agg(status::text, ' ') from queue_message where queue_id = ${resource("queue")}`,
-					sql`select string_agg(status::text, ' ') from timer_entry where source_project_id = ${projectId}`,
-					sql`select string_agg(status::text, ' ') from workflow_execution where workflow_id = ${resource("flow")}`,
-					sql`select string_agg(status::text, ' ') from cron_execution where project_cron_binding_id = ${`cron-search-${name}`}`,
+					sql`select string_agg(status::text, ' ') from queue_message`,
+					sql`select string_agg(status::text, ' ') from timer_entry`,
+					sql`select string_agg(status::text, ' ') from workflow_execution`,
+					sql`select string_agg(status::text, ' ') from cron_execution`,
 				),
-			).toEqual(["acknowledged", "fired", "completed", "completed"]);
+			).toEqual(["acknowledged", "fired", "completed", "completed"].map(all));
 		},
 		{ timeout: 40_000, interval: 250 },
 	);
-	const ended = new Date();
 	let credits: (string | null)[] = [];
 	await vi.waitFor(
 		async () => {
@@ -226,167 +209,119 @@ async function waitForWork(name: Name, jobsToo: boolean): Promise<void> {
 			expect(credits.slice(1)).toEqual(["0", "0", "0", "0"]);
 			// Longer than a round of the billing job.
 			expect(credits).toEqual(before);
-			if (jobsToo) {
-				const cursor = await db.query.analyticsCursor.findFirst();
-				expect(cursor?.updatedAt.getTime()).toBeGreaterThan(ended.getTime());
-			}
 		},
 		{ timeout: 120_000, interval: 7000 },
 	);
 }
 
-interface Finding {
-	place: string;
-	text: string;
-	/** What the caller brought, and ids of the requests. */
-	secrets: string[];
-	/** Later than the start of the traffic, and not a full hour. */
-	times: string[];
+/** What was spent without the CPU time, which differs every time. */
+async function spent(): Promise<number> {
+	const organization = await db.query.organization.findFirst({
+		where: { id: organizationId },
+		columns: { credits: true, usageCpuMs: true },
+	});
+	return -(
+		Number(organization?.credits) +
+		Number(organization?.usageCpuMs) * PRICE_PER_CPU_MS
+	);
 }
 
-/** Everything that is stored or was written since `start()`. */
-class Search {
-	private before = new Set<string>();
-	private outputLengths: number[] = [];
-	private since = 0;
-
-	public async start(): Promise<void> {
-		// The services first finish what other tests left in Redis.
-		await vi.waitFor(
-			async () => {
-				const last = this.before;
-				this.before = new Set((await allKeys()).map(({ text }) => text));
-				expect([...this.before].sort()).toEqual([...last].sort());
-			},
-			{ timeout: 60_000, interval: 2000 },
-		);
-		this.outputLengths = SERVICES.map((name) => stack.output(name).length);
-		await new Promise((done) => setTimeout(done, 10));
-		this.since = Date.now();
-	}
-
-	public output(): Entry[] {
-		return SERVICES.flatMap((name, index) =>
-			stack
-				.output(name)
-				.slice(this.outputLengths[index])
-				.split("\n")
-				.map((text) => ({ place: `output ${name}`, text })),
-		);
-	}
-
-	/** The lines that contain one of the texts. */
-	public outputWith(texts: string[]): string[] {
-		return this.output()
-			.map(({ text }) => text)
-			.filter((line) => texts.some((text) => line.includes(text)));
-	}
-
-	public async find(secrets: string[]): Promise<Finding[]> {
-		const entries: Entry[] = [
-			...(await allRows()),
-			...(await allKeys()).filter(({ text }) => !this.before.has(text)),
-			...(await allProjectRows(stack.dbUrl, await stack.databases())),
-			...this.output(),
-		];
-		return entries
-			.map((entry) => ({
-				...entry,
-				secrets: findTexts(entry.text, secrets),
-				times: findExactTimes(entry.text, this.since),
-			}))
-			.filter(({ secrets, times }) => secrets.length + times.length > 0);
-	}
-}
-
-/**
- * Where an exact time may stand although request logs are off, and why. A new
- * table or key is not in this list, so it fails until somebody looked at it.
- */
-const EXACT_TIMES_ALLOWED: { place: RegExp; text?: RegExp; why: string }[] = [
-	{
-		place: /^public\.analytics_cursor$/,
-		why: "when a job of the platform last ran",
-	},
-	{
-		place: /^redis diagnostics:metrics:v1$/,
-		why: "when a job of the platform last ran",
-	},
-	{
-		place: /^public\.project_cron_binding$/,
-		why: "follows from the schedule of the cron",
-	},
-	{
-		place: /^redis organization-search-off:cache:key$/,
-		why: "exception: when a waiting entry of the cache expires",
-	},
-	{
-		place: /^redis cache-usage:organization-search-off:expiry$/,
-		why: "exception: when a waiting entry of the cache expires",
-	},
-	{
-		place: /^organization-search-off-state kv$/,
-		text: /"key":"short"/,
-		why: "exception: when a waiting entry of the state expires",
-	},
-	{
-		place: /^public\.request_log$/,
-		text: /"project_id": "project-neighbor-off"|https:\/\/neighbor-off\//,
-		why: "the called project has full request logs",
-	},
-	{
-		place: /^public\.request_log_correlation$/,
-		why: "of the request to the called project",
-	},
-	{
-		place: /^redis request_log_stream$/,
-		why: "of the request to the called project",
-	},
-	{
-		place: /^public\.organization$/,
-		text: /"id": "organization-search-off"/,
-		why: "when the request to the called project was paid",
-	},
-	{
-		place: /^output /,
-		why: "a failure without a word about whose request it was, see below",
-	},
+const storedRows = async (): Promise<Entry[]> => [
+	...(await allRows()),
+	...(await allProjectRows(stack.dbUrl, await stack.databases())),
 ];
+
+const output = (): Entry[] =>
+	SERVICES.map((name) => ({
+		place: `output ${name}`,
+		text: stack.output(name),
+	}));
+
+/** Every place that has one of the texts, and which. */
+const find = (entries: Entry[], texts: string[]) =>
+	entries
+		.map(({ place, text }) => ({ place, text, found: findTexts(text, texts) }))
+		.filter(({ found }) => found.length > 0);
+
+/** Rows that go on after the change: sums, balances and the state of a job. */
+const CHANGING =
+	/^public\.(organization|project|analytics_cursor|project_analytics_hourly|request_counter_hourly)$/;
+
+let ids: string[];
+let laterIds: string[];
+let withFull: Entry[];
+let rowsBefore: Entry[];
+let rowsAfter: Entry[];
+let keysAfter: Entry[];
+let priceWithFull: number;
+let priceWithOff: number;
 
 beforeAll(async () => {
 	stack = await startStack({ worker: APP, cpuLimitMs: 100 });
-	for (const name of ["off", "full"] as const) {
-		const config = configs[name];
-		const neighbor = neighborOf(name);
-		await setupTestDatabase(neighbor);
-		await setupTestDatabase(config);
-		await db
-			.update(tables.organization)
-			.set({ credits: String(CREDITS) })
-			.where(eq(tables.organization.id, config.organizationId));
-		await db
-			.update(tables.project)
-			.set({
-				requestLogs: name === "off" ? RequestLogs.OFF : RequestLogs.FULL,
-			})
-			.where(eq(tables.project.id, config.projectId));
-		await db.insert(tables.projectServiceBinding).values({
-			projectId: config.projectId,
-			targetProjectId: neighbor.projectId,
-			bindingName: "TARGET",
-		});
-		const response = await fetch(stack.dbUrl, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				databaseId: config.authBinding?.databaseId,
-				method: "exec",
-				query: authSchemaSql(),
-			}),
-		});
-		expect(response.status).toBe(200);
-	}
-}, 180_000);
+	await setupTestDatabase(neighbor);
+	await setupTestDatabase(config);
+	const userId = "user-search";
+	await db
+		.insert(tables.user)
+		.values({ id: userId, name: "Test User", email: "search@example.test" });
+	await db
+		.insert(tables.systemSetting)
+		.values({ id: REQUEST_LOGS_SETTING_ID, enabled: true });
+	await db
+		.update(tables.organization)
+		.set({ credits: "10" })
+		.where(eq(tables.organization.id, organizationId));
+	await db.insert(tables.projectServiceBinding).values({
+		projectId: config.projectId,
+		targetProjectId: neighbor.projectId,
+		bindingName: "TARGET",
+	});
+	const schema = await fetch(stack.dbUrl, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			databaseId: config.authBinding?.databaseId,
+			method: "exec",
+			query: authSchemaSql(),
+		}),
+	});
+	expect(schema.status).toBe(200);
+
+	const atStart = await spent();
+	ids = await useEverything("full");
+	await waitForWork(1);
+	priceWithFull = (await spent()) - atStart;
+	const { ip } = callerOf("full");
+	await db.execute(sql`create table a_new_table (value jsonb)`);
+	await db.execute(
+		sql`insert into a_new_table values (${JSON.stringify({ ip })}::jsonb)`,
+	);
+	const otherRedis = redisClient.duplicate({ db: 11 });
+	await otherRedis.xadd(NEW_STREAM, "*", "ip", ip);
+	await otherRedis.expire(NEW_STREAM, 60);
+	otherRedis.disconnect();
+	withFull = [...(await storedRows()), ...(await allKeys()), ...output()];
+
+	await changeRequestLogSetting({
+		projectId: config.projectId,
+		userId,
+		requestLogs: RequestLogs.OFF,
+	});
+	await vi.waitFor(
+		async () => {
+			expect((await call("full", "/")).requestLogs).toBe("off");
+		},
+		{ timeout: 40_000, interval: 1000 },
+	);
+	await waitForWork(1);
+	rowsBefore = await storedRows();
+	const beforeOff = await spent();
+	laterIds = await useEverything("off");
+	await waitForWork(2);
+	priceWithOff = (await spent()) - beforeOff;
+	rowsAfter = await storedRows();
+	keysAfter = await allKeys();
+}, 400_000);
 
 afterAll(async () => {
 	await stack.stop();
@@ -395,164 +330,87 @@ afterAll(async () => {
 	await database.drop();
 }, 60_000);
 
-/** Some of the places that have exact times with full request logs. */
-const WITH_EXACT_TIMES = [
-	"public.cron_execution",
-	"public.db_usage_log",
-	"public.internal_usage_log",
-	"public.live_log",
-	"public.queue_message",
-	"public.queue_usage_log",
-	"public.request_log",
-	"public.timer_entry",
-	"public.workflow_execution",
-	"public.workflow_step_execution",
-	"public.workflow_usage_log",
-	"organization-search-full-auth ploy_sessions",
-	"organization-search-full-auth ploy_users",
-	"redis ai_usage_stream",
-	"redis cache-usage:organization-search-full:written",
-	"redis db_usage_log_stream",
-	"redis live_log_stream",
-	"redis request_log_stream",
-	"output handler",
-];
-
-const describeFinding = ({ place, text, ...found }: Finding) =>
-	`${place}: ${JSON.stringify(found)} in ${text.slice(0, 600)}`;
-
-/** What the traffic cost without the CPU time, which differs every time. */
-async function priceOf(name: Name): Promise<number> {
-	const organization = await db.query.organization.findFirst({
-		where: { id: configs[name].organizationId },
-		columns: { credits: true, usageCpuMs: true },
-	});
-	const spent = CREDITS - Number(organization?.credits);
-	expect(spent).toBeGreaterThan(0);
-	return spent - Number(organization?.usageCpuMs) * PRICE_PER_CPU_MS;
-}
-
-describe("a request of a project with request logs off", () => {
-	const search = new Search();
-	let findings: Finding[];
-
-	beforeAll(async () => {
-		await search.start();
-		await addCron("off");
-		const ids = await useEverything("off");
-		expect(ids.length).toBeGreaterThan(10);
-		await waitForWork("off", true);
-		findings = await search.find([
-			...Object.values(callerOf("off")),
-			PASSWORD,
-			"secret-",
-			...ids,
-		]);
-	}, 200_000);
-
-	it("leaves nothing about its caller, wherever one looks", () => {
+describe("with full request logs", () => {
+	it("a caller is found, so the search can find one", () => {
+		// Ploy never stores a cookie or a query.
+		const { cookie: _, query: __, ...stored } = callerOf("full");
+		const wanted = [...Object.values(stored), ...ids];
+		const found = find(withFull, wanted);
 		expect(
-			findings
-				.filter(({ secrets }) => secrets.length > 0)
-				// The account itself, in the database of the project.
-				.filter(
-					({ place, secrets }) =>
-						place !== "organization-search-off-auth ploy_users" ||
-						secrets.some(
-							(secret) =>
-								secret !== callerOf("off").email && secret !== "secret-",
-						),
-				)
-				.map(describeFinding),
+			wanted.filter(
+				(text) => !found.some((entry) => entry.found.includes(text)),
+			),
 		).toEqual([]);
-	});
-
-	it("leaves no exact time of it", () => {
-		expect(
-			findings
-				.filter(({ times }) => times.length > 0)
-				.filter(
-					(finding) =>
-						!EXACT_TIMES_ALLOWED.some(
-							({ place, text }) =>
-								place.test(finding.place) && (text?.test(finding.text) ?? true),
-						),
-				)
-				.map(describeFinding),
-		).toEqual([]);
-	});
-
-	it("is not named in the output of any service", () => {
-		expect(search.outputWith(namesOf("off"))).toEqual([]);
-	});
-
-	it("is not named by the project it called", async () => {
-		const rows = (await allRows()).filter(({ place }) =>
-			place.startsWith("public.request_log"),
-		);
-		expect(rows.length).toBeGreaterThan(0);
-		for (const { text } of rows) {
-			expect(text).not.toContain(configs.off.projectId);
-			expect(text).not.toContain(configs.off.deploymentId);
+		const places = found.map(({ place }) => place);
+		for (const place of [
+			"public.request_log",
+			"public.live_log",
+			// Nobody told the search about these two.
+			"public.a_new_table",
+			`redis ${NEW_STREAM}`,
+		]) {
+			expect(places).toContain(place);
 		}
+		expect(
+			find(withFull, ["a line of the app"]).map(({ place }) => place),
+		).toContain("output handler");
 	});
 });
 
-describe("the same traffic with full request logs", () => {
-	const search = new Search();
-	let findings: Finding[];
-	let ids: string[];
-	const caller = callerOf("full");
+describe("once request logs are off", () => {
+	const isNew = ({ place, text }: Entry) =>
+		!rowsBefore.some((row) => row.place === place && row.text === text);
 
-	beforeAll(async () => {
-		await search.start();
-		await addCron("full");
-		ids = await useEverything("full");
-		await waitForWork("full", false);
-		await db.execute(sql`create table a_new_table (value jsonb)`);
-		await db.execute(
-			sql`insert into a_new_table values (${JSON.stringify({ ip: caller.ip, at: new Date(Date.now() - 1) })}::jsonb)`,
-		);
-		const otherRedis = redisClient.duplicate({ db: 11 });
-		await otherRedis.xadd(NEW_STREAM, "*", "ip", caller.ip);
-		await otherRedis.expire(NEW_STREAM, 60);
-		otherRedis.disconnect();
-		findings = await search.find([...Object.values(caller), ...ids]);
-	}, 200_000);
-
-	const foundIn = (place: string) =>
-		findings.filter((finding) => finding.place === place);
-
-	it("is found, so the search can find it", () => {
-		const found = new Set(findings.flatMap(({ secrets }) => secrets));
-		// Ploy never stores a cookie.
-		const { cookie: _, ...stored } = caller;
+	it("nothing about a caller is stored or written", () => {
+		const { email, ...caller } = callerOf("off");
+		const secrets = [...Object.values(caller), email, PASSWORD, ...laterIds];
+		expect(laterIds.length).toBeGreaterThan(10);
 		expect(
-			[...Object.values(stored), ...ids].filter((secret) => !found.has(secret)),
+			find([...rowsAfter, ...keysAfter, ...output()], secrets)
+				// The account itself, in the database of the project.
+				.filter(
+					({ place, found }) =>
+						!(
+							place.endsWith("-auth ploy_users") &&
+							found.every((text) => email.includes(text))
+						),
+				)
+				.map(({ place, text, found }) => ({
+					place,
+					found,
+					text: text.slice(0, 600),
+				})),
 		).toEqual([]);
-
-		const places = new Set(
-			findings
-				.filter(({ times }) => times.length > 0)
-				.map(({ place }) => place),
-		);
-		expect(WITH_EXACT_TIMES.filter((place) => !places.has(place))).toEqual([]);
-
-		expect(search.outputWith(namesOf("full"))).not.toEqual([]);
 	});
 
-	it("is found in a table and in a Redis database nobody told the search about", () => {
-		for (const place of ["public.a_new_table", `redis ${NEW_STREAM}`]) {
-			expect(foundIn(place).flatMap(({ secrets }) => secrets)).toEqual([
-				caller.ip,
-			]);
-			expect(
-				foundIn(place).flatMap(({ times }) => times).length,
-			).toBeGreaterThan(0);
+	it("no request is recorded, and nobody who was called names the caller", () => {
+		const recorded = rowsAfter
+			.filter(isNew)
+			.filter(({ place }) => place.startsWith("public.request_log"));
+		expect(recorded.length).toBeGreaterThan(0);
+		for (const { text } of recorded) {
+			expect(text).not.toContain(config.projectId);
+			expect(text).not.toContain(config.deploymentId);
 		}
+		expect(
+			rowsAfter
+				.filter(isNew)
+				.filter(({ text }) => /"(visitor_hash|trace_id)": "/.test(text)),
+		).toEqual([]);
 	});
 
-	it("costs the same", async () => {
-		expect(await priceOf("full")).toBeCloseTo(await priceOf("off"), 9);
+	it("every earlier row is still there and unchanged", () => {
+		const after = new Set(rowsAfter.map(({ place, text }) => place + text));
+		expect(rowsBefore.length).toBeGreaterThan(50);
+		expect(
+			rowsBefore
+				.filter(({ place }) => !CHANGING.test(place))
+				.filter(({ place, text }) => !after.has(place + text)),
+		).toEqual([]);
+	});
+
+	it("the same traffic costs the same", () => {
+		expect(priceWithFull).toBeGreaterThan(0);
+		expect(priceWithOff).toBeCloseTo(priceWithFull, 9);
 	});
 });

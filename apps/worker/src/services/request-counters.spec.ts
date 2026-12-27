@@ -1054,53 +1054,6 @@ describe("what is stored", () => {
 		]);
 	});
 
-	test("adds failures up by category", async () => {
-		const project = await createProject();
-		const failures: [Partial<Request>, number][] = [
-			[{ statusCode: 503, failure: "platform_dependency" }, 1],
-			[{ statusCode: 500, failure: "platform_runtime" }, 2],
-			[{ statusCode: 503, failure: "application_input" }, 3],
-			[{ statusCode: 500, failure: "application_exception" }, 4],
-			[{ statusCode: 502, failure: "application_response" }, 5],
-			[{ statusCode: 500 }, 6],
-			// Broke off after the status.
-			[{ statusCode: 200, failure: "application_exception" }, 1],
-			[{ statusCode: 200 }, 7],
-			[{ statusCode: 404 }, 7],
-		];
-		for (const [overrides, times] of failures) {
-			for (let index = 0; index < times; index++) {
-				await count(project, overrides);
-			}
-			// Each batch is added to the same hour.
-			await drainRequestCounters();
-			await processCounterBillingBatch(1000);
-		}
-
-		const rows = await hourly();
-		const sum = (name: keyof (typeof rows)[number]) =>
-			rows.reduce((total, row) => total + Number(row[name]), 0);
-		expect({
-			requests: sum("requests"),
-			serverErrorResponses: sum("serverErrorResponses"),
-			platformDependencyFailures: sum("platformDependencyFailures"),
-			platformRuntimeFailures: sum("platformRuntimeFailures"),
-			applicationInputFailures: sum("applicationInputFailures"),
-			applicationExceptionFailures: sum("applicationExceptionFailures"),
-			applicationResponseFailures: sum("applicationResponseFailures"),
-			unknownFailures: sum("unknownFailures"),
-		}).toEqual({
-			requests: 36,
-			serverErrorResponses: 21,
-			platformDependencyFailures: 1,
-			platformRuntimeFailures: 2,
-			applicationInputFailures: 3,
-			applicationExceptionFailures: 5,
-			applicationResponseFailures: 5,
-			unknownFailures: 6,
-		});
-	});
-
 	test("goes away with the project", async () => {
 		const project = await createProject();
 		await count(project);

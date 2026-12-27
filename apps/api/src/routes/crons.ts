@@ -2,7 +2,6 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { runsSince } from "@/lib/run-times.js";
 import { assertOrganizationMember } from "@/middleware/organization-role.js";
 
 import { CronExecutionStatus, db, ProjectStatus } from "@meetploy/db";
@@ -244,7 +243,7 @@ cronRoutes.openapi(listCronExecutionsRoute, async (c) => {
 	const whereClause: {
 		projectCronBindingId: string;
 		status?: { eq: CronExecutionStatus };
-		triggeredAt?: ReturnType<typeof runsSince>;
+		triggeredAt?: { gte: Date };
 	} = {
 		projectCronBindingId: bindingId,
 	};
@@ -254,7 +253,7 @@ cronRoutes.openapi(listCronExecutionsRoute, async (c) => {
 	}
 
 	if (sinceDate) {
-		whereClause.triggeredAt = runsSince(sinceDate);
+		whereClause.triggeredAt = { gte: sinceDate };
 	}
 
 	// Fetch one extra row to determine `hasMore` without a separate COUNT(*)
@@ -263,7 +262,7 @@ cronRoutes.openapi(listCronExecutionsRoute, async (c) => {
 		where: whereClause,
 		limit: limit + 1,
 		offset,
-		orderBy: (e, { desc }) => [desc(e.triggeredAt), desc(e.id)],
+		orderBy: (e, { desc }) => [desc(e.triggeredAt)],
 	});
 
 	const hasMore = rows.length > limit;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { REQUEST_LOGS_OFF_SECTIONS } from "@meetploy/shared";
+import { requestLogsOffText } from "@meetploy/shared";
 
 import { createRequestLogsCommand } from "./request-logs.js";
 
@@ -17,7 +17,7 @@ vi.mock("@/lib/api-client.js", () => ({
 const setting = {
 	requestLogs: "full",
 	available: true,
-	analyticsInUse: [] as string[],
+	retentionDays: 90,
 	appliesAt: null as string | null,
 	changes: [],
 };
@@ -84,27 +84,23 @@ describe("request-logs get", () => {
 describe("request-logs set", () => {
 	it("shows every consequence before it asks, and then sends the confirmation", async () => {
 		question.mockImplementation(() => {
-			for (const { items } of REQUEST_LOGS_OFF_SECTIONS) {
-				for (const { text } of items) {
-					expect(err.join("\n")).toContain(text);
-				}
+			const { summary, items } = requestLogsOffText(90);
+			for (const text of [summary, ...items.map((item) => item.text)]) {
+				expect(err.join("\n")).toContain(text);
 			}
 			expect(client.PATCH).not.toHaveBeenCalled();
-			return Promise.resolve("DELETE");
+			return Promise.resolve("yes");
 		});
 		await run("set", "proj", "off", "--json");
 		expect(question).toHaveBeenCalledTimes(1);
 		expect(client.PATCH).toHaveBeenCalledWith(
 			"/projects/{id}/request-log-setting",
-			{
-				...path,
-				body: { requestLogs: "off", deleteStoredRequestData: "DELETE" },
-			},
+			{ ...path, body: { requestLogs: "off", confirmRecordingStops: true } },
 		);
 		expect(out).toEqual([JSON.stringify(changed)]);
 	});
 
-	it.each([["delete"], [""], ["yes"]])(
+	it.each([["no"], [""]])(
 		"changes nothing after the answer '%s'",
 		async (answer) => {
 			question.mockResolvedValue(answer);
@@ -113,91 +109,48 @@ describe("request-logs set", () => {
 		},
 	);
 
-	it("asks separately before it turns analytics off", async () => {
-		client.GET.mockResolvedValue({
-			data: { ...setting, analyticsInUse: ["web", "product"] },
-			response,
-		});
-		question.mockResolvedValueOnce("no");
-		await expect(run("set", "proj", "off")).rejects.toThrow("Not confirmed");
-		expect(client.PATCH).not.toHaveBeenCalled();
-
-		question.mockResolvedValueOnce("yes").mockResolvedValueOnce("DELETE");
-		await run("set", "proj", "off");
-		expect(err.join("\n")).toContain("web and product analytics");
-		expect(client.PATCH.mock.calls[0][1].body).toEqual({
-			requestLogs: "off",
-			deleteStoredRequestData: "DELETE",
-			turnOffAnalytics: true,
-		});
-	});
-
-	it("needs both confirmations as flags without a terminal", async () => {
+	it("needs the flag where nobody can answer", async () => {
 		process.stdin.isTTY = false;
-		client.GET.mockResolvedValue({
-			data: { ...setting, analyticsInUse: ["web"] },
-			response,
-		});
 		await expect(run("set", "proj", "off")).rejects.toThrow(
-			"--delete-stored-request-data DELETE --turn-off-analytics",
+			"Confirm with --confirm-recording-stops",
 		);
-		await expect(
-			run("set", "proj", "off", "--delete-stored-request-data", "DELETE"),
-		).rejects.toThrow("Confirm with --turn-off-analytics");
-		await expect(
-			run(
-				"set",
-				"proj",
-				"off",
-				"--turn-off-analytics",
-				"--delete-stored-request-data",
-				"yes",
-			),
-		).rejects.toThrow("Not confirmed");
 		expect(client.PATCH).not.toHaveBeenCalled();
-
-		await run(
-			"set",
-			"proj",
-			"off",
-			"--turn-off-analytics",
-			"--delete-stored-request-data",
-			"DELETE",
-		);
+		await run("set", "proj", "off", "--confirm-recording-stops");
 		expect(question).not.toHaveBeenCalled();
+		expect(err.join("\n")).toContain("until they are 90 days old");
 		expect(client.PATCH).toHaveBeenCalledTimes(1);
 	});
 
-	it("asks nothing where there is nothing to change or it is not possible", async () => {
+	it("turns them on without a confirmation", async () => {
+		client.GET.mockResolvedValue({ data: changed, response });
 		await run("set", "proj", "full");
+		expect(question).not.toHaveBeenCalled();
+		expect(client.PATCH).toHaveBeenCalledWith(
+			"/projects/{id}/request-log-setting",
+			{ ...path, body: { requestLogs: "full" } },
+		);
+	});
+
+	it("changes nothing if there is nothing to change or it is not possible", async () => {
+		await run("set", "proj", "full");
+		expect(out[0]).toBe("Request logs: full");
 		client.GET.mockResolvedValue({
 			data: { ...setting, available: false },
 			response,
 		});
 		await expect(run("set", "proj", "off")).rejects.toThrow(
-			"cannot be turned off on this installation yet",
+			"on this installation yet",
 		);
-		expect(question).not.toHaveBeenCalled();
 		expect(client.PATCH).not.toHaveBeenCalled();
 	});
 
-	it("turns request logs on again without a confirmation", async () => {
-		client.GET.mockResolvedValue({ data: changed, response });
-		client.PATCH.mockResolvedValue({ data: setting, response });
-		await run("set", "proj", "full");
-		expect(question).not.toHaveBeenCalled();
-		expect(client.PATCH.mock.calls[0][1].body).toEqual({ requestLogs: "full" });
-		expect(out).toEqual(["Request logs: full"]);
-	});
-
-	it("shows why the API refused", async () => {
-		question.mockResolvedValue("DELETE");
+	it("says why a change was refused", async () => {
 		client.PATCH.mockResolvedValue({
-			error: { message: "Web analytics is on" },
-			response: { status: 409 },
+			error: { message: "Only owners and admins" },
+			response: { status: 403 },
 		});
-		await expect(run("set", "proj", "off")).rejects.toThrow(
-			"exit 1: Error: Web analytics is on",
-		);
+		await expect(
+			run("set", "proj", "off", "--confirm-recording-stops"),
+		).rejects.toThrow("Only owners and admins");
 	});
 });

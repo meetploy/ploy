@@ -8,11 +8,7 @@ import {
 	Skeleton,
 } from "@meetploy/storybook";
 
-import {
-	FAILURE_CAUSES,
-	shownFailureCauses,
-	type FailureCauseCounts,
-} from "./failure-causes";
+import { FAILURE_CAUSES, shownCauses } from "./failure-causes";
 
 import type { ReactNode } from "react";
 
@@ -21,13 +17,14 @@ export function FailureCauseBreakdown({
 	isLoading,
 	cpuLimitNote,
 }: {
-	causes: FailureCauseCounts | undefined;
+	causes: Record<keyof typeof FAILURE_CAUSES, number> | undefined;
 	isLoading: boolean;
 	cpuLimitNote: ReactNode;
 }) {
-	const shown = shownFailureCauses(causes);
-	const off = causes?.cpuLimit === null;
-	const total = shown.reduce((sum, cause) => sum + (causes?.[cause] ?? 0), 0);
+	const shown = shownCauses(causes ? [causes] : []);
+	const total = causes
+		? shown.reduce((sum, cause) => sum + causes[cause], 0)
+		: 0;
 
 	return (
 		<Card className="py-4">
@@ -71,9 +68,7 @@ export function FailureCauseBreakdown({
 									</div>
 									<p className="text-muted-foreground text-xs">
 										{info.description}
-										{(cause === "cpuLimit" || (off && cause === "limit")) && (
-											<> · {cpuLimitNote}</>
-										)}
+										{cause === "cpuLimit" && <> · {cpuLimitNote}</>}
 									</p>
 								</li>
 							);

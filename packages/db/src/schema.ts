@@ -36,8 +36,6 @@ import {
 	BuildMachineType,
 } from "@meetploy/shared/build-enums";
 
-import { updatedNowSql } from "./anonymous-rows.js";
-
 import type {
 	AuthEmailTemplates,
 	EmailAlertChannelConfig,
@@ -52,7 +50,6 @@ import type {
 	WorkerJobKind,
 	SandboxCreationAttempt,
 } from "@meetploy/shared";
-import type { SQL } from "drizzle-orm";
 
 export {
 	ProjectKind,
@@ -1628,7 +1625,6 @@ export const liveLog = snakeCase.table(
 		createdAt: timestamp().notNull().defaultNow(),
 		// No FK: high-volume log table. See build_log.
 		deploymentId: cText().notNull(),
-		// Empty if the row has a `sequence`.
 		requestUrl: text().notNull(),
 		level: liveLogLevelEnum().notNull().default(LiveLogLevel.LOG),
 		kind: liveLogKindEnum().notNull().default(LiveLogKind.STANDARD),
@@ -1637,17 +1633,13 @@ export const liveLog = snakeCase.table(
 		timestamp: timestamp().notNull().defaultNow(),
 		// Ingest watermark: set by the queue processor when the row lands in
 		// Postgres. Insert-ordered, unlike `timestamp`/`createdAt`, which are
-		// client-supplied and can arrive late. Null if the row has a `sequence`:
-		// its errors are counted when it is stored.
+		// client-supplied and can arrive late.
 		processedAt: timestamp(),
 		// Billing watermark. Kept separate from `processedAt` so that "ingested"
 		// and "billed" cannot be confused for one another.
 		billedAt: timestamp(),
 		price: text(),
 		traceId: text(),
-		// Set only if request logs of the project were off when the row was
-		// stored. All its times are the full hour then; this keeps the order.
-		sequence: bigint({ mode: "number" }),
 	},
 	(table) => [
 		index("live_log_deployment_id_timestamp_idx").on(
@@ -1668,13 +1660,6 @@ export const liveLog = snakeCase.table(
 		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
-
-// The last `live_log.sequence` of each deployment that has one.
-export const liveLogSequence = snakeCase.table("live_log_sequence", {
-	// No FK: log retention removes the rows of deleted deployments.
-	deploymentId: cText().primaryKey(),
-	last: bigint({ mode: "number" }).notNull(),
-});
 
 export const requestLog = snakeCase.table(
 	"request_log",
@@ -1767,15 +1752,6 @@ const requestCounts = () => ({
 	clientErrorResponses: bigint({ mode: "bigint" }).notNull(),
 	serverErrorResponses: bigint({ mode: "bigint" }).notNull(),
 	otherResponses: bigint({ mode: "bigint" }).notNull(),
-	// Failed requests by category; not billed.
-	platformDependencyFailures: bigint({ mode: "bigint" }).notNull().default(0n),
-	platformRuntimeFailures: bigint({ mode: "bigint" }).notNull().default(0n),
-	applicationInputFailures: bigint({ mode: "bigint" }).notNull().default(0n),
-	applicationExceptionFailures: bigint({ mode: "bigint" })
-		.notNull()
-		.default(0n),
-	applicationResponseFailures: bigint({ mode: "bigint" }).notNull().default(0n),
-	unknownFailures: bigint({ mode: "bigint" }).notNull().default(0n),
 });
 
 // What still has to be billed. A row is written once, never added to, and
@@ -2413,9 +2389,6 @@ export const state = snakeCase.table(
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
-		// Set with the first entry that a project with request logs off lets
-		// expire: such entries are deleted, as their end tells when they were set.
-		clearExpired: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("state_organization_id_idx").on(table.organizationId),
@@ -4547,7 +4520,7 @@ export const emailMessage = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate((): SQL => updatedNowSql(emailMessage)),
+			.$onUpdate(() => new Date()),
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -4678,7 +4651,7 @@ export const emailInbound = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate((): SQL => updatedNowSql(emailInbound)),
+			.$onUpdate(() => new Date()),
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -4739,7 +4712,7 @@ export const emailDeliveryNotification = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate((): SQL => updatedNowSql(emailDeliveryNotification)),
+			.$onUpdate(() => new Date()),
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -4780,7 +4753,7 @@ export const emailReplyRelay = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate((): SQL => updatedNowSql(emailReplyRelay)),
+			.$onUpdate(() => new Date()),
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -4870,14 +4843,6 @@ export const emailSuppressionLift = snakeCase.table(
 
 // Error alerts (see error-alerts.ts in @meetploy/shared). Settings per project;
 // alerts are evaluated by the worker's error-alerts job, never at ingest.
-export interface ErrorAlertHourScan {
-	hour: string;
-	/** The last `live_log.sequence` scanned of each deployment. */
-	sequences: Record<string, number>;
-	/** No more logs of the hour are expected. */
-	done: boolean;
-}
-
 export const projectErrorAlertSettings = snakeCase.table(
 	"project_error_alert_settings",
 	{
@@ -4903,9 +4868,6 @@ export const projectErrorAlertSettings = snakeCase.table(
 		baselinedAt: timestamp(),
 		// Error logs at or after this timestamp have not been scanned yet.
 		scanCursor: timestamp(),
-		// How far the logs of a finished hour have been scanned that were stored
-		// while request logs were off.
-		hourScan: jsonb().$type<ErrorAlertHourScan>(),
 	},
 	(table) => [
 		index("project_error_alert_settings_enabled_idx")

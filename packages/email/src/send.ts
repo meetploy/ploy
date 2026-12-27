@@ -1,11 +1,6 @@
 import { randomUUID } from "node:crypto";
 
 import { formatMailbox, parseMailbox } from "@/addresses.js";
-import {
-	anonymousEmailRow,
-	emailLogsOff,
-	storedMessageId,
-} from "@/anonymous-email.js";
 import { tenantName } from "@/domains.js";
 import { EmailError } from "@/errors.js";
 import { emailProvider } from "@/providers/index.js";
@@ -54,7 +49,6 @@ export interface SentEmail {
 	id: string;
 	/** One Ploy message ID per recipient, in to, cc, bcc order. */
 	ids: string[];
-	/** As it is stored, see `storedMessageId`. */
 	providerMessageId: string;
 	/** The Message-ID header, `<…>`, that replies refer to. */
 	messageId: string;
@@ -237,10 +231,8 @@ async function deliver(
 	// Persist linkage before calling SES. Its signed event can arrive before the
 	// API returns; the private batch tag resolves these pending rows in that race.
 	const correlationId = randomUUID();
-	const logsOff = await emailLogsOff(input.projectId);
 	const rows = authorized.recipients.map((toAddress) => ({
 		id: shortid(),
-		...anonymousEmailRow(logsOff),
 		inboundId: input.inboundId ?? null,
 		providerMessageId: `pending:${correlationId}`,
 		organizationId: input.organizationId,
@@ -258,9 +250,10 @@ async function deliver(
 		.returning({ id: tables.emailMessage.id });
 	const ids = inserted.map((row) => row.id);
 
-	let sent: ProviderSendResult;
+	let providerMessageId: string;
+	let messageId: string;
 	try {
-		sent = await send({
+		({ messageId: providerMessageId, headerMessageId: messageId } = await send({
 			purpose: input.purpose,
 			tenant: tenantName(input.organizationId),
 			tags: {
@@ -269,7 +262,7 @@ async function deliver(
 				purpose: input.purpose,
 				ploy_message: correlationId,
 			},
-		});
+		}));
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		await db
@@ -292,7 +285,6 @@ async function deliver(
 		throw new EmailError("send_failed", "The email could not be sent.");
 	}
 
-	const providerMessageId = storedMessageId(sent.messageId, logsOff);
 	// Preserve early feedback and never turn an accepted send into a retry because bookkeeping failed.
 	try {
 		await db
@@ -306,12 +298,7 @@ async function deliver(
 			providerMessageId,
 		});
 	}
-	return {
-		id: ids[0],
-		ids,
-		providerMessageId,
-		messageId: sent.headerMessageId,
-	};
+	return { id: ids[0], ids, providerMessageId, messageId };
 }
 
 /**

@@ -6,12 +6,7 @@ import {
 	MessageStatus,
 	tables,
 } from "@meetploy/db";
-import {
-	requestLogsOff,
-	requestLogsOffSql,
-	storedTimeSql,
-} from "@meetploy/db/anonymous-rows";
-import { runBackgroundTask, runProjectWork } from "@meetploy/instrumentation";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	QUEUE_MAX_RETRY_DELAY_MS,
@@ -55,8 +50,6 @@ interface ClaimedQueueMessage {
 	queueName: string;
 	maxAttempts: number;
 	visibilityTimeoutSeconds: number;
-	/** Nothing may say when it was delivered, or that it was. */
-	requestLogsOff: boolean;
 }
 
 // A message being delivered keeps its project's slot while its visibility
@@ -68,8 +61,7 @@ const QUEUE_IN_FLIGHT_GRACE_SECONDS = 15 * 60;
 /**
  * Claims the next batch of visible messages. Messages of a deleted project or
  * organization are dead-lettered in the same statement instead of being
- * claimed, so they are never delivered. So are messages whose queue is gone
- * with its organization: no later claim would find them.
+ * claimed, so they are never delivered.
  *
  * Every message of a project runs on the handler pod that owns its host, so
  * each project may have only its plan's number of messages in flight, and the
@@ -100,9 +92,6 @@ export async function claimPendingQueueMessages(): Promise<
 		ORDER BY qm.visible_at
 		LIMIT candidate_queue.cap
 	`;
-
-	const settled = (time: SQL) =>
-		storedTimeSql(sql`${tables.queueMessage.sourceProjectId}`, time);
 
 	return await db.transaction(async (tx) => {
 		const result = await tx.execute(sql`
@@ -192,37 +181,16 @@ export async function claimPendingQueueMessages(): Promise<
 				ORDER BY ${tables.queueMessage.visibleAt}
 				FOR UPDATE OF ${tables.queueMessage} SKIP LOCKED
 				LIMIT ${QUEUE_POLL_BATCH_SIZE}
-			), orphaned_pair AS MATERIALIZED (
-				SELECT queue_id, source_project_id
-				FROM pending_pair
-				WHERE queue_id NOT IN (SELECT id FROM candidate_queue)
-			), orphaned AS MATERIALIZED (
-				SELECT orphan.id
-				FROM orphaned_pair
-				CROSS JOIN LATERAL (
-					SELECT qm.id
-					FROM ${tables.queueMessage} qm
-					WHERE qm.status = ${MessageStatus.PENDING}
-						AND qm.queue_id = orphaned_pair.queue_id
-						AND qm.source_project_id = orphaned_pair.source_project_id
-					LIMIT ${QUEUE_POLL_BATCH_SIZE}
-					FOR UPDATE SKIP LOCKED
-				) orphan
 			), dead_lettered AS (
 				UPDATE ${tables.queueMessage}
 				SET
 					status = ${MessageStatus.DEAD_LETTER},
-					dead_lettered_at = ${settled(sql`NOW()::timestamp`)},
+					dead_lettered_at = NOW(),
 					last_error = ${INACTIVE_SCOPE_ERROR},
-					created_at = ${settled(sql`${tables.queueMessage.createdAt}`)},
-					visible_at = ${settled(sql`${tables.queueMessage.visibleAt}`)},
-					updated_at = ${settled(sql`NOW()::timestamp`)}
-				FROM (
-					SELECT id FROM claimed WHERE NOT active
-					UNION ALL
-					SELECT id FROM orphaned
-				) undeliverable
-				WHERE ${tables.queueMessage.id} = undeliverable.id
+					updated_at = NOW()
+				FROM claimed
+				WHERE ${tables.queueMessage.id} = claimed.id
+					AND NOT claimed.active
 			)
 			UPDATE ${tables.queueMessage}
 			SET
@@ -247,8 +215,7 @@ export async function claimPendingQueueMessages(): Promise<
 				${tables.queueMessage.sourceDeploymentId} AS "sourceDeploymentId",
 				${tables.queue.name} AS "queueName",
 				${tables.queue.maxAttempts} AS "maxAttempts",
-				${tables.queue.visibilityTimeoutSeconds} AS "visibilityTimeoutSeconds",
-				${requestLogsOffSql(sql`${tables.queueMessage.sourceProjectId}`)} AS "requestLogsOff"
+				${tables.queue.visibilityTimeoutSeconds} AS "visibilityTimeoutSeconds"
 		`);
 
 		return result.rows as unknown as ClaimedQueueMessage[];
@@ -375,14 +342,12 @@ export async function pollQueueMessages(): Promise<void> {
 
 		// Not awaited, to allow parallel processing.
 		deliveries.track(
-			runProjectWork(message.requestLogsOff, () =>
-				processQueueMessage(message).catch((error) => {
-					logger.error("Unexpected error processing queue message", {
-						messageId: message.id,
-						error: error instanceof Error ? error.message : String(error),
-					});
-				}),
-			),
+			processQueueMessage(message).catch((error) => {
+				logger.error("Unexpected error processing queue message", {
+					messageId: message.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}),
 		);
 	}
 
@@ -471,34 +436,29 @@ export async function recoverAbandonedQueueMessages(
 				lte: new Date(now - QUEUE_IN_FLIGHT_GRACE_SECONDS * 1000),
 			},
 		},
-		columns: { id: true, attempt: true, sourceProjectId: true },
-		with: {
-			queue: { columns: { maxAttempts: true } },
-			sourceProject: { columns: { requestLogs: true } },
-		},
+		columns: { id: true, attempt: true },
+		with: { queue: { columns: { maxAttempts: true } } },
 		orderBy: (qm, { asc }) => asc(qm.visibleAt),
 		limit: QUEUE_POLL_BATCH_SIZE,
 	});
 
 	for (const message of abandoned) {
-		await runProjectWork(requestLogsOff(message), async () => {
-			logger.warn("Recovering abandoned queue message delivery", {
-				messageId: message.id,
-				attempt: message.attempt,
-			});
-			await recordQueueOutcome(
-				message.id,
-				"failure",
-				// A message whose queue was deleted cannot be delivered again.
-				failedDeliveryValues(
-					message.attempt,
-					message.queue?.maxAttempts ?? 0,
-					ABANDONED_DELIVERY_ERROR,
-					now,
-				),
-				message.attempt,
-			);
+		logger.warn("Recovering abandoned queue message delivery", {
+			messageId: message.id,
+			attempt: message.attempt,
 		});
+		await recordQueueOutcome(
+			message.id,
+			"failure",
+			// A message whose queue was deleted cannot be delivered again.
+			failedDeliveryValues(
+				message.attempt,
+				message.queue?.maxAttempts ?? 0,
+				ABANDONED_DELIVERY_ERROR,
+				now,
+			),
+			message.attempt,
+		);
 	}
 
 	return abandoned.length;

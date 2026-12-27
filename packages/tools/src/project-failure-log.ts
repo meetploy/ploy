@@ -1,7 +1,5 @@
-import { db, LiveLogLevel, RequestLogs, tables } from "@meetploy/db";
+import { db, LiveLogLevel, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-
-import { insertAnonymousLiveLogs } from "./anonymous-live-log.js";
 
 import type { ErrorAlertSource } from "@meetploy/shared";
 
@@ -32,8 +30,6 @@ export interface ProjectFailure {
 	requestUrl: string;
 	traceId?: string | null;
 	metadata?: Record<string, unknown>;
-	/** Which run failed. Not stored while request logs of the project are off. */
-	runMetadata?: Record<string, unknown>;
 }
 
 /** `CronExecutionError: Cron NIGHTLY_REPORT failed: <error>`, as it is logged. */
@@ -54,17 +50,21 @@ export async function recordProjectFailure(
 	failure: ProjectFailure,
 ): Promise<void> {
 	try {
-		const project = await db.query.project.findFirst({
-			where: { id: failure.projectId },
-			columns: { latestDeploymentId: true, requestLogs: true },
-		});
-		const deploymentId = failure.deploymentId ?? project?.latestDeploymentId;
-		if (!project || !deploymentId) {
+		const deploymentId =
+			failure.deploymentId ??
+			(
+				await db.query.project.findFirst({
+					where: { id: failure.projectId },
+					columns: { latestDeploymentId: true },
+				})
+			)?.latestDeploymentId;
+		if (!deploymentId) {
 			return;
 		}
 		const now = new Date();
-		const log = {
+		await db.insert(tables.liveLog).values({
 			deploymentId,
+			requestUrl: failure.requestUrl,
 			level: LiveLogLevel.ERROR,
 			message: { message: projectFailureMessage(failure) },
 			metadata: {
@@ -73,17 +73,6 @@ export async function recordProjectFailure(
 				issueKey: `${failure.source}:${failure.subject}`,
 				projectId: failure.projectId,
 			},
-		};
-		if (project.requestLogs === RequestLogs.OFF) {
-			await db.transaction((tx) =>
-				insertAnonymousLiveLogs(tx, [{ ...log, timestamp: now, free: true }]),
-			);
-			return;
-		}
-		await db.insert(tables.liveLog).values({
-			...log,
-			metadata: { ...failure.runMetadata, ...log.metadata },
-			requestUrl: failure.requestUrl,
 			traceId: failure.traceId ?? null,
 			timestamp: now,
 			processedAt: now,

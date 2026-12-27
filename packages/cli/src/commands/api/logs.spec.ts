@@ -315,23 +315,18 @@ describe("logs command", () => {
 			);
 		});
 
-		it("says that request logs are off instead of that there are none", async () => {
-			const answer = {
-				data: { requestLogs: "off", logs: [], total: null, limit: 100 },
+		it("says that request logs are off", async () => {
+			mockClient.GET.mockResolvedValue({
+				data: { requestLogs: "off", logs: [], total: 0, limit: 100 },
 				error: undefined,
 				response: { status: 200 },
-			};
-			mockClient.GET.mockResolvedValue(answer);
-
-			await runLogs(["proj123", "--type", "request"]);
-			expect(consoleOutput).toEqual([]);
-			expect(consoleErrorOutput.join("\n")).toBe(
-				"Request logs are off for this project.",
-			);
+			});
 
 			await runLogs(["proj123", "--type", "request", "--json"]);
 			expect(consoleOutput).toEqual(["[]"]);
-			expect(consoleErrorOutput).toHaveLength(2);
+			expect(consoleErrorOutput).toEqual([
+				"Request logs are off: new requests are not recorded.",
+			]);
 		});
 
 		it("normalizes --type requests to request", async () => {

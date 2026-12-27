@@ -1,5 +1,4 @@
-import { AnalyticsDimension, db, sql } from "@meetploy/db";
-import { readCountedHours } from "@meetploy/db/counted-requests";
+import { AnalyticsDimension, db, readCountedHours, sql } from "@meetploy/db";
 
 export interface BreakdownRow {
 	key: string;

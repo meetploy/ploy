@@ -3,7 +3,6 @@
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
 
-import { OFF_FOR_PROJECT } from "@/components/request-logs/request-logs-off-notice";
 import { formatMilliseconds } from "@/lib/analytics-format";
 
 import {
@@ -42,13 +41,10 @@ function logsHref(logsPath: string, failure: RecentFailure): string {
 export function RecentFailuresTable({
 	failures,
 	isLoading,
-	off,
 	logsPath,
 }: {
 	failures: RecentFailure[];
 	isLoading: boolean;
-	/** Single requests are not stored. */
-	off: boolean;
 	logsPath: string;
 }) {
 	return (
@@ -63,7 +59,7 @@ export function RecentFailuresTable({
 					<Skeleton className="h-[200px] w-full" />
 				) : failures.length === 0 ? (
 					<p className="text-muted-foreground text-sm">
-						{off ? OFF_FOR_PROJECT : "No failed requests in this period."}
+						No failed requests in this period.
 					</p>
 				) : (
 					<Table>

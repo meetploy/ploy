@@ -5,17 +5,12 @@ import { useMemo, useState } from "react";
 import {
 	AnalyticsProjectsTable,
 	AnalyticsSeriesChart,
+	type ChartSeries,
 	type ProjectUsageRow,
+	type SeriesDataPoint,
 } from "@/components/analytics";
 import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import { useApi } from "@/lib/fetch-client";
-import {
-	breakdownChart,
-	MAX_CHART_SERIES,
-	OTHER_COLOR,
-	type BreakdownMetric,
-	type ProjectsBreakdownResponse,
-} from "@/lib/project-breakdown";
 
 import {
 	Select,
@@ -25,7 +20,19 @@ import {
 	SelectValue,
 } from "@meetploy/storybook";
 
+import type { paths } from "@/lib/api/v1";
+
+export type ProjectsBreakdownResponse =
+	paths["/orgs/{orgId}/analytics/projects"]["get"]["responses"][200]["content"]["application/json"];
+
+type ProjectBreakdown = ProjectsBreakdownResponse["projects"][number];
+type BreakdownMetric = keyof ProjectBreakdown["series"];
+
 const ALL_PROJECTS = "all";
+
+// Charts stay readable with a handful of lines; the rest of the projects are
+// folded into one "Other projects" line and remain listed in the table.
+const MAX_CHART_SERIES = 8;
 
 const SERIES_COLORS = [
 	"var(--color-chart-1)",
@@ -37,6 +44,7 @@ const SERIES_COLORS = [
 	"#14b8a6",
 	"#a855f7",
 ];
+const OTHER_COLOR = "var(--color-muted-foreground)";
 
 const CHARTS: {
 	metric: BreakdownMetric;
@@ -93,6 +101,7 @@ export function ProjectBreakdown({
 	);
 
 	const projects = data?.projects ?? [];
+	const off = projects.filter((project) => project.requestLogs === "off");
 	const buckets = data?.buckets ?? [];
 
 	// Rank by requests so colors stay stable between charts and the table.
@@ -120,6 +129,43 @@ export function ProjectBreakdown({
 		selectedProject === ALL_PROJECTS
 			? ranked
 			: ranked.filter((project) => project.id === selectedProject);
+	const charted = visible.slice(0, MAX_CHART_SERIES);
+	const folded = visible.slice(MAX_CHART_SERIES);
+
+	const series: ChartSeries[] = [
+		...charted.map((project) => ({
+			key: project.id,
+			label: project.name,
+			color: colorOf.get(project.id) ?? OTHER_COLOR,
+		})),
+		...(folded.length > 0
+			? [
+					{
+						key: "__other",
+						label: `Other projects (${String(folded.length)})`,
+						color: OTHER_COLOR,
+					},
+				]
+			: []),
+	];
+
+	const chartData = (metric: BreakdownMetric): SeriesDataPoint[] =>
+		buckets.map((timestamp, index) => {
+			const point: SeriesDataPoint = { timestamp };
+			for (const project of charted) {
+				point[project.id] = project.series[metric][index] ?? 0;
+			}
+			if (folded.length > 0) {
+				// Response time is a mean, not a sum, so average it across the rest.
+				const values: number[] = folded.map(
+					(project) => project.series[metric][index] ?? 0,
+				);
+				const total = values.reduce<number>((sum, value) => sum + value, 0);
+				point.__other =
+					metric === "responseTime" ? total / values.length : total;
+			}
+			return point;
+		});
 
 	const rows: ProjectUsageRow[] = visible.map((project) => ({
 		id: project.id,
@@ -130,7 +176,6 @@ export function ProjectBreakdown({
 		requestBytes: Number(project.summary.totalRequestBytes),
 		responseBytes: Number(project.summary.totalResponseBytes),
 		cpuTime: project.summary.totalCpuTime,
-		requestLogsOff: project.requestLogs === "off",
 		wallTime: project.summary.totalWallTime,
 		avgResponseTime: project.summary.avgResponseTime,
 	}));
@@ -144,6 +189,13 @@ export function ProjectBreakdown({
 						Compare traffic, bandwidth and compute across the projects in this
 						organization
 					</p>
+					{off.length > 0 && (
+						<p className="text-muted-foreground text-sm">
+							Request logs are off for{" "}
+							{off.map((project) => project.name).join(", ")}. Their newer
+							requests are only counted, without paths and response times.
+						</p>
+					)}
 				</div>
 				<Select value={selectedProject} onValueChange={setSelectedProject}>
 					<SelectTrigger className="w-[220px]">
@@ -165,19 +217,11 @@ export function ProjectBreakdown({
 					<AnalyticsSeriesChart
 						key={chart.metric}
 						title={chart.title}
-						{...breakdownChart({
-							metric: chart.metric,
-							projects: visible,
-							buckets,
-							colorOf,
-						})}
+						series={series}
+						data={chartData(chart.metric)}
 						isLoading={isLoading}
 						formatValue={chart.formatValue}
-						emptyMessage={
-							visible.length > 0
-								? "Off, because request logs are off"
-								: "No projects in this organization"
-						}
+						emptyMessage="No projects in this organization"
 					/>
 				))}
 			</div>

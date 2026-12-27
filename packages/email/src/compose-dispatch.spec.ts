@@ -17,9 +17,7 @@ import {
 	tables,
 	EmailDomainKind,
 	EmailDomainStatus,
-	RequestLogs,
 } from "@meetploy/db";
-import { exactColumns } from "@meetploy/db/testing/exact-columns";
 
 import { composeInboundEmail } from "./compose.js";
 
@@ -172,28 +170,6 @@ describe("compose durable dispatch", () => {
 			where: { inboundId: first.row.id },
 		});
 		expect(claim.status).toBe("sent");
-	});
-	test("a claim tells no exact time while request logs are off", async () => {
-		const setting = (requestLogs: RequestLogs) =>
-			db
-				.update(tables.project)
-				.set({ requestLogs })
-				.where(eq(tables.project.id, projectId));
-		const claimOf = async (messageId: string) => {
-			const { row, raw } = await incoming(messageId);
-			expect(await composeInboundEmail(row, raw)).toHaveProperty("sent");
-			const claim = await db.query.emailComposeDispatch.findFirst({
-				where: { inboundId: row.id },
-			});
-			return claim && exactColumns(claim);
-		};
-		expect(await claimOf("full")).toEqual(["createdAt", "id"]);
-		await setting(RequestLogs.OFF);
-		try {
-			expect(await claimOf("off")).toEqual([]);
-		} finally {
-			await setting(RequestLogs.FULL);
-		}
 	});
 	test("concurrent duplicate deliveries share one durable claim", async () => {
 		const first = await incoming("race");

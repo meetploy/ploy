@@ -3,7 +3,6 @@ import { HTTPException } from "hono/http-exception";
 
 import { authorizeAnalyticsDeletion } from "@/lib/product-analytics-access.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
-import { assertVisitsAvailable } from "@/lib/visits-available.js";
 
 import {
 	deleteAnalyticsEvents,
@@ -60,7 +59,7 @@ async function authorize(c: Context<ServerTypes>, projectId: string) {
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
-	assertVisitsAvailable(await verifyProjectAccess(user.id, projectId));
+	await verifyProjectAccess(user.id, projectId);
 }
 async function revenueEvents(
 	projectId: string,

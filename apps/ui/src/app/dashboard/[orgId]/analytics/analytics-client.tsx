@@ -16,7 +16,6 @@ import {
 	AnalyticsMetricCard,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
-import { ProjectsWithLogsOffNotice } from "@/components/request-logs/request-logs-off-notice";
 import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -30,10 +29,12 @@ import {
 	SelectValue,
 } from "@meetploy/storybook";
 
-import { ProjectBreakdown } from "./project-breakdown";
+import {
+	ProjectBreakdown,
+	type ProjectsBreakdownResponse,
+} from "./project-breakdown";
 
 import type { paths } from "@/lib/api/v1";
-import type { ProjectsBreakdownResponse } from "@/lib/project-breakdown";
 
 export type SummaryResponse =
 	paths["/orgs/{orgId}/analytics/summary"]["get"]["responses"][200]["content"]["application/json"];
@@ -45,8 +46,6 @@ export type TopPathsResponse =
 type TimeRange = "6h" | "24h" | "7d" | "30d";
 
 const DEFAULT_TIME_RANGE: TimeRange = "24h";
-
-const OFF_FOR_ALL = "Off for all projects";
 
 interface Props {
 	orgId: string;
@@ -160,8 +159,6 @@ export function OrgAnalyticsClient({
 	);
 
 	const summary = summaryData?.summary;
-	// Only if they are off for every project.
-	const off = summaryData?.requestLogs === "off";
 
 	const handleRefresh = () => {
 		void refetchSummary();
@@ -210,12 +207,6 @@ export function OrgAnalyticsClient({
 				</div>
 			</div>
 
-			<ProjectsWithLogsOffNotice
-				projects={summaryData?.projectsWithoutRequestLogs ?? []}
-			>
-				Response times and top paths do not include these requests.
-			</ProjectsWithLogsOffNotice>
-
 			{/* Metric Cards */}
 			<div className="grid gap-4 md:grid-cols-3">
 				<AnalyticsMetricCard
@@ -249,8 +240,8 @@ export function OrgAnalyticsClient({
 			<div className="grid gap-4 md:grid-cols-3">
 				<AnalyticsMetricCard
 					title="Avg Response Time"
-					value={off ? "Off" : formatMilliseconds(summary?.avgResponseTime)}
-					description={off ? OFF_FOR_ALL : "Wall time per request"}
+					value={formatMilliseconds(summary?.avgResponseTime)}
+					description="Wall time per request"
 					icon={Timer}
 					iconColor="text-amber-500"
 					isLoading={summaryLoading}
@@ -291,9 +282,6 @@ export function OrgAnalyticsClient({
 					title="Response Time Over Time"
 					data={responseTimeData?.data ?? []}
 					isLoading={responseTimeLoading}
-					unavailable={
-						responseTimeData?.requestLogs === "off" ? OFF_FOR_ALL : undefined
-					}
 					color="var(--color-chart-4)"
 					formatValue={formatMilliseconds}
 				/>
@@ -310,9 +298,6 @@ export function OrgAnalyticsClient({
 			<AnalyticsTopPaths
 				paths={topPathsData?.paths ?? []}
 				isLoading={topPathsLoading}
-				emptyMessage={
-					topPathsData?.requestLogs === "off" ? OFF_FOR_ALL : undefined
-				}
 			/>
 
 			<ProjectBreakdown

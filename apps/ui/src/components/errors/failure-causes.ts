@@ -1,9 +1,7 @@
-import type { paths } from "@/lib/api/v1";
-
-export type FailureCauseCounts =
-	paths["/projects/{id}/errors"]["get"]["responses"]["200"]["content"]["application/json"]["summary"]["causes"];
-
-export type FailureCause = keyof FailureCauseCounts;
+import {
+	REQUEST_FAILURE_CAUSES,
+	type RequestFailureCause,
+} from "@meetploy/shared";
 
 export interface FailureCauseInfo {
 	label: string;
@@ -11,7 +9,9 @@ export interface FailureCauseInfo {
 	color: string;
 }
 
-export const FAILURE_CAUSES: Record<FailureCause, FailureCauseInfo> = {
+type ShownCause = RequestFailureCause | "unknown";
+
+export const FAILURE_CAUSES: Record<ShownCause, FailureCauseInfo> = {
 	cpuLimit: {
 		label: "CPU limit exceeded",
 		description:
@@ -22,12 +22,6 @@ export const FAILURE_CAUSES: Record<FailureCause, FailureCauseInfo> = {
 		label: "Memory limit exceeded",
 		description: "Stopped for using more memory than allowed",
 		color: "#a855f7",
-	},
-	limit: {
-		label: "CPU or memory limit",
-		description:
-			"Stopped for using more CPU time or memory than allowed, of requests that were only counted",
-		color: "#fb923c",
 	},
 	exception: {
 		label: "Uncaught exception",
@@ -51,26 +45,17 @@ export const FAILURE_CAUSES: Record<FailureCause, FailureCauseInfo> = {
 		color: "#64748b",
 	},
 	unknown: {
-		label: "Unknown cause",
-		description: "Of requests that were only counted",
+		label: "Unknown",
+		description: "A 5xx response while request logs were off",
 		color: "#94a3b8",
 	},
 };
 
-const ONLY_COUNTED: readonly FailureCause[] = ["limit", "unknown"];
-
-/**
- * The causes to list, in order. With request logs off, some are not known
- * (null). The causes of requests that were only counted are listed if they are
- * off, or if some of these requests are still in the period.
- */
-export function shownFailureCauses(
-	causes: FailureCauseCounts | undefined,
-): FailureCause[] {
-	const off = causes?.cpuLimit === null;
-	return (Object.keys(FAILURE_CAUSES) as FailureCause[]).filter((cause) =>
-		ONLY_COUNTED.includes(cause)
-			? off || (causes?.[cause] ?? 0) > 0
-			: causes?.[cause] !== null,
-	);
+/** The causes to list. "Unknown" only if there is such a failure. */
+export function shownCauses(
+	counts: Partial<Record<ShownCause, number>>[],
+): ShownCause[] {
+	return counts.some(({ unknown }) => unknown)
+		? [...REQUEST_FAILURE_CAUSES, "unknown"]
+		: [...REQUEST_FAILURE_CAUSES];
 }

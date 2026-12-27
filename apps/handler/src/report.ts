@@ -1,69 +1,41 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import { formatError } from "@/error.js";
+
 import type { RequestLogsState } from "./request-logs.js";
 
-interface ReportContext {
-	/** Not set while the setting of the request is still being looked up. */
-	requestLogs?: RequestLogsState;
-	waiting: ((requestLogs: RequestLogsState) => void)[];
-}
+const context = new AsyncLocalStorage<{ requestLogs: RequestLogsState }>();
 
-const context = new AsyncLocalStorage<ReportContext>();
-
-/** Runs a request whose lines wait until {@link decideReports} is called. */
+/** Runs a request that no line may describe until {@link decideReports}. */
 export async function withReports<T>(callback: () => Promise<T>): Promise<T> {
-	return await context.run({ waiting: [] }, async () => {
-		try {
-			return await callback();
-		} finally {
-			if (context.getStore()?.requestLogs === undefined) {
-				decideReports("unknown");
-			}
-		}
-	});
+	return await context.run({ requestLogs: "unknown" }, callback);
 }
 
-/** Decides how the current request is reported and writes what waited for it. */
+/** Says how the current request may be reported from now on. */
 export function decideReports(requestLogs: RequestLogsState): void {
 	const store = context.getStore();
-	if (!store) {
-		return;
+	if (store) {
+		store.requestLogs = requestLogs;
 	}
-	store.requestLogs = requestLogs;
-	for (const write of store.waiting.splice(0)) {
-		write(requestLogs);
-	}
-}
-
-/** Only what kind of error it was: its message can name a file or a host. */
-export function errorType(error: unknown): string {
-	const name = error instanceof Error ? error.name : typeof error;
-	return /^\w{1,60}$/.test(name) ? name : "Error";
 }
 
 /**
  * Writes a line of the handler about the current request. Unless its request
- * logs are "full", the line consists of `anonymous`, which must be a fixed
- * text, and the type of `error`.
+ * logs are "full", only `text` and the type of the error are written: an error
+ * and the details can name a file or a host.
  */
 export function report(
 	level: "warn" | "error",
-	anonymous: string,
-	full: unknown[],
+	text: string,
 	error?: unknown,
+	details?: object,
 ): void {
-	const write = (requestLogs: RequestLogsState) => {
-		// eslint-disable-next-line no-console
-		console[level](
-			...(requestLogs === "full"
-				? full
-				: [anonymous, ...(error === undefined ? [] : [errorType(error)])]),
-		);
-	};
-	const store = context.getStore();
-	if (store && store.requestLogs === undefined) {
-		store.waiting.push(write);
-	} else {
-		write(store?.requestLogs ?? "full");
-	}
+	const isFull = (context.getStore()?.requestLogs ?? "full") === "full";
+	const type = error instanceof Error ? error.name : "Error";
+	// eslint-disable-next-line no-console
+	console[level](
+		text,
+		...(error === undefined ? [] : [isFull ? formatError(error) : type]),
+		...(isFull && details ? [details] : []),
+	);
 }

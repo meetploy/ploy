@@ -211,10 +211,7 @@ export async function resolveDeployment(
 	}
 
 	if (!resolveResponse.ok) {
-		report("warn", "Deployment not found", [
-			"Deployment not found",
-			{ hostname },
-		]);
+		report("warn", "Deployment not found", undefined, { hostname });
 		return null;
 	}
 

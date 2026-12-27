@@ -49,24 +49,16 @@ async function readKey(
 			return pairs((await client.callBuffer("HGETALL", key)) as Buffer[]);
 		case "zset":
 			return pairs(await client.zrangeBuffer(key, 0, -1, "WITHSCORES"));
-		case "stream": {
-			const entries = await client.xrange(key, "-", "+");
-			const info = (await client.xinfo("STREAM", key)) as unknown[];
-			const last = String(info[info.indexOf("last-generated-id") + 1]);
-			return [
-				`last id ${last}`,
-				...entries.map(([id, fields]) => `${id} ${fields.join(" ")}`),
-			];
-		}
+		case "stream":
+			return (await client.xrange(key, "-", "+")).map(([id, fields]) =>
+				[id, ...fields].join(" "),
+			);
 		default:
 			throw new Error(`Cannot search a Redis value of type ${type}`);
 	}
 }
 
-/**
- * Everything in every database of the Redis. The key is part of each text, and
- * so is the time it expires, because that tells when it was set.
- */
+/** Everything in every database of the Redis. The key is part of each text. */
 export async function allKeys(): Promise<Entry[]> {
 	const entries: Entry[] = [];
 	const [, databases] = await redisClient.config("GET", "databases");
@@ -79,12 +71,7 @@ export async function allKeys(): Promise<Entry[]> {
 				cursor = next.toString();
 				for (const key of keys) {
 					const name = key.toString("latin1");
-					const expires = await client.pexpiretime(key);
 					const texts = await readKey(client, key);
-					if (expires > 0) {
-						// The milliseconds alone tell nothing about the hour.
-						texts.push(`expires ${Math.floor(expires / 1000)}`);
-					}
 					entries.push(
 						...texts.map((text) => ({
 							place: `redis ${name}`,
@@ -138,4 +125,20 @@ export async function allProjectRows(
 		}
 	}
 	return entries;
+}
+
+/** Which of the texts occur, also as hex (`bytea`) or in a JWT. */
+export function findTexts(text: string, wanted: string[]): string[] {
+	const readings = [
+		text,
+		...[...text.matchAll(/\\x((?:[0-9a-f]{2}){4,})/g)].map(([, hex]) =>
+			Buffer.from(hex, "hex").toString("latin1"),
+		),
+		...[...text.matchAll(/(?<![\w-])eyJ[\w-]{8,}/g)].map(([encoded]) =>
+			Buffer.from(encoded, "base64url").toString("latin1"),
+		),
+	];
+	return wanted.filter((entry) =>
+		readings.some((reading) => reading.includes(entry)),
+	);
 }

@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 import {
 	afterAll,
@@ -18,12 +18,9 @@ import {
 	EmailAccessStatus,
 	EmailDomainKind,
 	EmailDomainStatus,
-	RequestLogs,
 } from "@meetploy/db";
-import { exactColumns } from "@meetploy/db/testing/exact-columns";
 import * as emailService from "@meetploy/email";
-import { requestLogMode } from "@meetploy/logger";
-import { fullHour, groupErrorEvents } from "@meetploy/shared";
+import { groupErrorEvents } from "@meetploy/shared";
 
 import {
 	EMAIL_LIMIT_MAX_DEFERRALS,
@@ -33,7 +30,6 @@ import {
 } from "./email-inbound.js";
 
 import type * as EmailPackage from "@meetploy/email";
-import type * as MeetployTools from "@meetploy/tools";
 
 const recipient = `support@queue-${randomBytes(6).toString("hex")}.example.com`;
 
@@ -62,10 +58,7 @@ vi.mock("@meetploy/email", async () => ({
 	queueSenderFailure,
 }));
 
-vi.mock("@meetploy/tools", async (importOriginal) => ({
-	...(await importOriginal<typeof MeetployTools>()),
-	handlerInternalFetch,
-}));
+vi.mock("@meetploy/tools", () => ({ handlerInternalFetch }));
 
 const suffix = randomBytes(4).toString("hex");
 let organizationId: string;
@@ -683,42 +676,6 @@ test("records a typed project error once when delivery first fails", async () =>
 	}
 });
 
-test("names neither the message nor the time with request logs off", async () => {
-	const deploymentId = `email-error-off-${suffix}`;
-	await db
-		.update(tables.project)
-		.set({ latestDeploymentId: deploymentId, requestLogs: RequestLogs.OFF })
-		.where(eq(tables.project.id, projectId));
-	try {
-		const row = await seed();
-		getInboundEmail.mockRejectedValue(new Error("storage unavailable"));
-		await processEmailInboundJob();
-		const logs = await db.query.liveLog.findMany({ where: { deploymentId } });
-		expect(logs).toHaveLength(1);
-		expect(JSON.stringify(logs)).not.toContain(row.id);
-		expect(logs[0]).toMatchObject({
-			requestUrl: "",
-			traceId: null,
-			timestamp: fullHour(logs[0].timestamp),
-			createdAt: fullHour(logs[0].createdAt),
-			processedAt: null,
-			metadata: { source: "email", projectId },
-			sequence: 1,
-		});
-	} finally {
-		await db
-			.delete(tables.liveLog)
-			.where(eq(tables.liveLog.deploymentId, deploymentId));
-		await db
-			.delete(tables.liveLogSequence)
-			.where(eq(tables.liveLogSequence.deploymentId, deploymentId));
-		await db
-			.update(tables.project)
-			.set({ latestDeploymentId: null, requestLogs: RequestLogs.FULL })
-			.where(eq(tables.project.id, projectId));
-	}
-});
-
 test.each(["send_failed", "access_not_approved"] as const)(
 	"exposes relay %s failures in project error logs",
 	async (code) => {
@@ -773,118 +730,3 @@ test.each(["send_failed", "access_not_approved"] as const)(
 		}
 	},
 );
-
-describe("a received email with request logs off", () => {
-	const received = () => ({
-		id: randomUUID(),
-		createdAt: fullHour(Date.now()),
-		updatedAt: fullHour(Date.now()),
-		sesReceivedAt: fullHour(Date.now()),
-	});
-	const setLogs = async (requestLogs: RequestLogs) =>
-		await db
-			.update(tables.project)
-			.set({ requestLogs })
-			.where(eq(tables.project.id, projectId));
-	const exactOf = async (id: string) => exactColumns((await reload(id)) ?? {});
-
-	beforeEach(async () => await setLogs(RequestLogs.OFF));
-	afterAll(async () => await setLogs(RequestLogs.FULL));
-
-	const answers: [EmailInboundStatus, object][] = [
-		[EmailInboundStatus.DELIVERED, { success: true }],
-		[EmailInboundStatus.REJECTED, { success: true, rejected: "Spam" }],
-		[EmailInboundStatus.FAILED, { code: "no_email_handler" }],
-	];
-	test.each(answers)(
-		"has no exact time when it is %s",
-		async (status, answer) => {
-			const row = await seed(received());
-			const modes: string[] = [];
-			handlerInternalFetch.mockImplementation(async () => {
-				// Lines and spans of the delivery depend on this.
-				modes.push(requestLogMode());
-				expect(await exactOf(row.id)).toEqual(["nextAttemptAt"]);
-				return Response.json(answer);
-			});
-			await processEmailInboundJob();
-			const done = await reload(row.id);
-			expect(done?.status).toBe(status);
-			expect(done?.deliveredAt !== null).toBe(
-				status !== EmailInboundStatus.FAILED,
-			);
-			expect(await exactOf(row.id)).toEqual([]);
-			expect(modes).toEqual(["off"]);
-		},
-	);
-
-	test("has none left when all attempts failed, also of a stopped worker", async () => {
-		const row = await seed(received());
-		handlerInternalFetch.mockRejectedValue(new Error("down"));
-		const due = async () =>
-			await db
-				.update(tables.emailInbound)
-				.set({ nextAttemptAt: new Date(Date.now() - 1000) })
-				.where(eq(tables.emailInbound.id, row.id));
-		for (const _ of EMAIL_RETRY_DELAYS_MS) {
-			await processEmailInboundJob();
-			expect(await exactOf(row.id)).toEqual(["nextAttemptAt"]);
-			await due();
-		}
-		// A worker that stopped leaves the lease, which the next one waits for.
-		await processEmailInboundJob();
-		expect((await reload(row.id))?.status).toBe(EmailInboundStatus.FAILED);
-		expect(await exactOf(row.id)).toEqual([]);
-	});
-
-	test("has none left when its project was deleted", async () => {
-		const [gone] = await db
-			.insert(tables.project)
-			.values({
-				name: `gone-${suffix}`,
-				organizationId,
-				deploymentUrl: `gone-${suffix}.example.test`,
-				requestLogs: RequestLogs.OFF,
-			})
-			.returning();
-		const row = await seed({ ...received(), projectId: gone.id });
-		await db.delete(tables.project).where(eq(tables.project.id, gone.id));
-		await processEmailInboundJob();
-		expect(await reload(row.id)).toMatchObject({
-			projectId: null,
-			status: EmailInboundStatus.DROPPED,
-		});
-		expect(await exactOf(row.id)).toEqual([]);
-	});
-
-	test("is rounded if it came in before the setting was turned off", async () => {
-		const row = await seed({ sesReceivedAt: new Date() });
-		handlerInternalFetch.mockResolvedValue(Response.json({ success: true }));
-		await processEmailInboundJob();
-		// Its id is replaced when the stored data of the project is deleted.
-		expect(await exactOf(row.id)).toEqual(["id"]);
-	});
-
-	test("is stored as before with request logs full", async () => {
-		await setLogs(RequestLogs.FULL);
-		const row = await seed({ sesReceivedAt: new Date() });
-		const modes: string[] = [];
-		handlerInternalFetch.mockImplementation(async () => {
-			modes.push(requestLogMode());
-			return Response.json({ success: true });
-		});
-		await processEmailInboundJob();
-		expect(await reload(row.id)).toMatchObject({
-			createdAt: row.createdAt,
-			sesReceivedAt: row.sesReceivedAt,
-		});
-		expect(await exactOf(row.id)).toEqual([
-			"createdAt",
-			"deliveredAt",
-			"id",
-			"sesReceivedAt",
-			"updatedAt",
-		]);
-		expect(modes).toEqual(["full"]);
-	});
-});

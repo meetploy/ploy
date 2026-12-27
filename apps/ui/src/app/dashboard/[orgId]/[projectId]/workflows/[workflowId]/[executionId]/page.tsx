@@ -17,13 +17,15 @@ import {
 	requestUrlField,
 	type LogEntry,
 } from "@/components/logs-viewer";
-import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
-import { OFF_FOR_PROJECT } from "@/components/request-logs/request-logs-off-notice";
-import { ExecutionStatusBadge, runDuration } from "@/components/workflows";
-import { useDashboardContext } from "@/lib/dashboard-context";
+import { ExecutionStatusBadge } from "@/components/workflows";
 import { useApi } from "@/lib/fetch-client";
 
-import { Button, GlassContainer, Time } from "@meetploy/storybook";
+import {
+	Button,
+	formatDuration,
+	GlassContainer,
+	Time,
+} from "@meetploy/storybook";
 
 import type { ReactNode } from "react";
 
@@ -152,7 +154,6 @@ function CodeBlock({
 
 export default function ExecutionDetailPage() {
 	const api = useApi();
-	const off = useDashboardContext().selectedProject?.requestLogs === "off";
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
@@ -298,10 +299,11 @@ export default function ExecutionDetailPage() {
 				</div>
 
 				{/* Metrics Grid */}
-				<RequestLogsOffNote place="runLogs" />
-
 				<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-					<MetricCard label="Duration" value={runDuration(execution)} />
+					<MetricCard
+						label="Duration"
+						value={formatDuration(execution.durationMs)}
+					/>
 					<MetricCard
 						label="Started"
 						value={
@@ -406,11 +408,7 @@ export default function ExecutionDetailPage() {
 						autoScroll={
 							execution.status === "PENDING" || execution.status === "RUNNING"
 						}
-						emptyMessage={
-							off
-								? OFF_FOR_PROJECT
-								: "No workflow logs captured for this execution yet."
-						}
+						emptyMessage="No workflow logs captured for this execution yet."
 						className="h-[320px]"
 						summaryFields={[requestUrlField, makeTraceIdField(() => {})]}
 						showHeader={false}

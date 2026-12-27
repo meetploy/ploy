@@ -1,1 +1,0 @@
-ALTER TABLE "state" ADD COLUMN "clear_expired" boolean DEFAULT false NOT NULL;

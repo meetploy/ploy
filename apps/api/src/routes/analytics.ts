@@ -8,7 +8,6 @@ import {
 	analyticsSummarySchema,
 	analyticsTimeRangeSchema,
 	analyticsTimeSeries,
-	countedSummary,
 	readAnalyticsHours,
 	requestLogsSchema,
 	summarizeAnalyticsHours,
@@ -16,7 +15,7 @@ import {
 import { verifyProjectAccess } from "@/lib/project-access.js";
 import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
 
-import { AnalyticsDimension, RequestLogs } from "@meetploy/db";
+import { AnalyticsDimension } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -92,13 +91,12 @@ analyticsRoutes.openapi(getSummaryRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hours = await readAnalyticsHours([id], threshold);
+	// Aggregate from hourly buckets
+	const hourlyData = await readAnalyticsHours([id], threshold);
 
-	const summary = summarizeAnalyticsHours(hours);
 	return c.json({
 		requestLogs,
-		summary:
-			requestLogs === RequestLogs.OFF ? countedSummary(summary) : summary,
+		summary: summarizeAnalyticsHours(hourlyData),
 	});
 });
 
@@ -123,7 +121,6 @@ const getTimeSeriesRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						requestLogs: requestLogsSchema,
 						data: z.array(timeSeriesDataPointSchema),
 					}),
 				},
@@ -142,7 +139,7 @@ analyticsRoutes.openapi(getTimeSeriesRoute, async (c) => {
 	const { id } = c.req.param();
 	const { timeRange, metric } = c.req.valid("query");
 
-	const { requestLogs } = await verifyProjectAccess(user.id, id);
+	await verifyProjectAccess(user.id, id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
@@ -152,11 +149,11 @@ analyticsRoutes.openapi(getTimeSeriesRoute, async (c) => {
 	// Generate all hourly buckets for the time range
 	const buckets = generateHourlyBuckets(timeRange);
 
-	const hours = await readAnalyticsHours([id], threshold);
+	const hourlyData = await readAnalyticsHours([id], threshold);
 
-	const data = analyticsTimeSeries(buckets, hours, metric, requestLogs);
+	const data = analyticsTimeSeries(buckets, hourlyData, metric);
 
-	return c.json({ requestLogs, data });
+	return c.json({ data });
 });
 
 // ============================================================================
@@ -180,7 +177,6 @@ const getTopPathsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						requestLogs: requestLogsSchema,
 						paths: z.array(pathBreakdownSchema),
 					}),
 				},
@@ -199,21 +195,23 @@ analyticsRoutes.openapi(getTopPathsRoute, async (c) => {
 	const { id } = c.req.param();
 	const { timeRange, limit } = c.req.valid("query");
 
-	const { requestLogs } = await verifyProjectAccess(user.id, id);
+	await verifyProjectAccess(user.id, id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const rows =
-		requestLogs === RequestLogs.OFF
-			? []
-			: await sumBreakdown([id], AnalyticsDimension.PATH, threshold, limit);
+	const rows = await sumBreakdown(
+		[id],
+		AnalyticsDimension.PATH,
+		threshold,
+		limit,
+	);
 
 	const paths = rows.map((row) => ({ path: row.key, count: row.count }));
 
-	return c.json({ requestLogs, paths });
+	return c.json({ paths });
 });
 
 // ============================================================================
@@ -237,7 +235,6 @@ const getTopOriginsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						requestLogs: requestLogsSchema,
 						origins: z.array(originBreakdownSchema),
 					}),
 				},
@@ -256,21 +253,23 @@ analyticsRoutes.openapi(getTopOriginsRoute, async (c) => {
 	const { id } = c.req.param();
 	const { timeRange, limit } = c.req.valid("query");
 
-	const { requestLogs } = await verifyProjectAccess(user.id, id);
+	await verifyProjectAccess(user.id, id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const rows =
-		requestLogs === RequestLogs.OFF
-			? []
-			: await sumBreakdown([id], AnalyticsDimension.ORIGIN, threshold, limit);
+	const rows = await sumBreakdown(
+		[id],
+		AnalyticsDimension.ORIGIN,
+		threshold,
+		limit,
+	);
 
 	const origins = rows.map((row) => ({ origin: row.key, count: row.count }));
 
-	return c.json({ requestLogs, origins });
+	return c.json({ origins });
 });
 
 // ============================================================================
@@ -293,7 +292,6 @@ const getStatusCodesRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						requestLogs: requestLogsSchema,
 						statusCodes: z.array(statusCodeBreakdownSchema),
 					}),
 				},
@@ -312,17 +310,14 @@ analyticsRoutes.openapi(getStatusCodesRoute, async (c) => {
 	const { id } = c.req.param();
 	const { timeRange } = c.req.valid("query");
 
-	const { requestLogs } = await verifyProjectAccess(user.id, id);
+	await verifyProjectAccess(user.id, id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	return c.json({
-		requestLogs,
-		statusCodes: await sumStatusCodes([id], threshold),
-	});
+	return c.json({ statusCodes: await sumStatusCodes([id], threshold) });
 });
 
 export default analyticsRoutes;

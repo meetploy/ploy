@@ -11,7 +11,6 @@ import {
 	CronsEmptyState,
 	type CronExecution,
 } from "@/components/crons";
-import { OrganizationLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -41,6 +40,11 @@ interface CronBinding {
 	deploymentHost: string | null;
 	projectId: string;
 	projectName: string;
+}
+
+interface Project {
+	id: string;
+	name: string;
 }
 
 interface Props {
@@ -117,7 +121,7 @@ export function OrganizationCronsClient({
 	);
 
 	const projects = useMemo(
-		() => projectsData?.projects ?? [],
+		() => (projectsData?.projects as Project[]) ?? [],
 		[projectsData?.projects],
 	);
 
@@ -363,12 +367,6 @@ export function OrganizationCronsClient({
 						</Button>
 					</div>
 				</div>
-
-				<OrganizationLogsOffNote
-					place="crons"
-					projects={projects}
-					selectedId={selectedProjectId}
-				/>
 
 				<div className="flex items-center gap-3 flex-wrap">
 					<Select

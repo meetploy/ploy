@@ -18,7 +18,6 @@ import { app } from "./index.js";
 import { sendInstallationBeacon } from "./lib/beacon.js";
 import { validateProductionSecrets } from "./lib/secrets.js";
 import { startRepositoryBrokerCleanup } from "./services/repository-broker-cleanup.js";
-import { undecidedRequests } from "./undecided-requests.js";
 
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
@@ -36,7 +35,6 @@ async function startServer() {
 		sdk = initializeInstrumentation({
 			serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-api",
 			projectId: process.env.GOOGLE_CLOUD_PROJECT,
-			requestLogs: undecidedRequests,
 		});
 	} catch (error) {
 		logger.error("Failed to initialize instrumentation", error as Error);

@@ -7,7 +7,6 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { CronExecutionsTable, type CronExecution } from "@/components/crons";
-import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -189,8 +188,6 @@ export function CronsPageClient({ projectId, bindings }: CronsPageClientProps) {
 						</Button>
 					</div>
 				</div>
-
-				<RequestLogsOffNote place="crons" />
 
 				<div className="flex items-center gap-3 flex-wrap">
 					<Select

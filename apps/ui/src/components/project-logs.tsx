@@ -11,8 +11,7 @@ import {
 	type LogEntry,
 	type SummaryField,
 } from "@/components/logs-viewer";
-import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
-import { OFF_FOR_PROJECT } from "@/components/request-logs/request-logs-off-notice";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import {
 	useLogsQueryParams,
 	type LogSource,
@@ -73,9 +72,7 @@ export function ProjectLogs({ projectId }: { projectId: string }) {
 		{ refetchInterval: 5000 },
 	);
 
-	const project = projectData?.project;
-	const off = project?.requestLogs === "off";
-	const latestDeploymentId = project?.latestDeploymentId;
+	const latestDeploymentId = projectData?.project.latestDeploymentId;
 	const projectDeployments = deploymentsData?.deployments.filter(
 		(d) => d.projectId === projectId,
 	);
@@ -174,15 +171,11 @@ export function ProjectLogs({ projectId }: { projectId: string }) {
 		return `${shortSha} - ${message} (${date})`;
 	};
 
-	const emptyMessage = off
-		? source === "request"
-			? OFF_FOR_PROJECT
-			: EMPTY_MESSAGES.runtime
-		: EMPTY_MESSAGES[source];
-
 	return (
 		<div className="space-y-4">
-			<RequestLogsOffNote place="logs" project={project ?? null} />
+			<RequestLogsOffNotice>
+				Newer requests are not recorded.
+			</RequestLogsOffNotice>
 			<Tabs
 				value={source}
 				onValueChange={(value) => {
@@ -305,7 +298,7 @@ export function ProjectLogs({ projectId }: { projectId: string }) {
 				logs={logs}
 				isLoading={isLoading}
 				autoScroll={liveUpdates}
-				emptyMessage={emptyMessage}
+				emptyMessage={EMPTY_MESSAGES[source]}
 				className="max-h-[600px]"
 				summaryFields={summaryFields}
 				showTimings={source !== "runtime"}

@@ -33,7 +33,6 @@ import {
 	AnalyticsTimeRangeSelect,
 	type AnalyticsTimeRange,
 } from "@/components/analytics/time-range-select";
-import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import { projectAnalyticsHref } from "@/lib/analytics-navigation";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import {
@@ -113,13 +112,11 @@ export function ProductAnalyticsDashboard({
 	const [refreshing, setRefreshing] = useState(false);
 	const client = useQueryClient();
 	const config = useProductQuery<ProductAnalyticsConfig>(projectId, "config");
-	const { selectedProject } = useDashboardContext();
-	const off =
-		selectedProject?.requestLogs === "off" && config.data?.enabled !== true;
 	const catalog = useProductQuery<{
 		events: EventSchema[];
 		dimensions: AnalyticsDimension[];
-	}>(projectId, "catalog", {}, { enabled: !off });
+	}>(projectId, "catalog");
+	const { selectedProject } = useDashboardContext();
 	const window = {
 		start: new Date(
 			new Date(end).getTime() - RANGE_HOURS[timeRange] * 3600000,
@@ -205,7 +202,6 @@ export function ProductAnalyticsDashboard({
 					))}
 				</div>
 			</nav>
-			{off && <RequestLogsOffNote place="productAnalytics" />}
 			{config.error && (
 				<QueryError
 					error={config.error}
@@ -214,7 +210,7 @@ export function ProductAnalyticsDashboard({
 					}}
 				/>
 			)}
-			{config.data && !config.data.enabled && !off && view !== "settings" && (
+			{config.data && !config.data.enabled && view !== "settings" && (
 				<Card>
 					<CardHeader>
 						<CardTitle>Start with the events that matter</CardTitle>
@@ -244,67 +240,63 @@ export function ProductAnalyticsDashboard({
 					</CardContent>
 				</Card>
 			)}
-			{!off && (
-				<>
-					{view === "overview" && (
-						<ProductOverviewView projectId={projectId} window={window} />
-					)}
-					{view === "people" && (
-						<AnalyticsPeople
-							key={window.start}
-							projectId={projectId}
-							window={window}
-						/>
-					)}
-					{view === "events" && (
-						<ProductEventsView
-							key={window.start}
-							projectId={projectId}
-							window={window}
-							catalog={catalog.data?.events ?? []}
-						/>
-					)}
-					{view === "acquisition" && (
-						<ProductDimensionView
-							key="acquisition"
-							projectId={projectId}
-							window={window}
-							audience={false}
-						/>
-					)}
-					{view === "audiences" && (
-						<div className="space-y-6">
-							<ProductDimensionView
-								key="audiences"
-								projectId={projectId}
-								window={window}
-								audience
-							/>
-							<ProductCohortView
-								key={window.start}
-								projectId={projectId}
-								window={window}
-								catalog={catalog.data?.events ?? []}
-							/>
-						</div>
-					)}
-					{(view === "funnels" || view === "retention") && (
-						<ProductJourneyView
-							key={`${view}:${window.start}`}
-							projectId={projectId}
-							window={window}
-							catalog={catalog.data?.events ?? []}
-							view={view}
-						/>
-					)}
-					{view === "revenue" && (
-						<ProductRevenueView
-							key={window.start}
-							projectId={projectId}
-							window={window}
-						/>
-					)}
-				</>
+			{view === "overview" && (
+				<ProductOverviewView projectId={projectId} window={window} />
+			)}
+			{view === "people" && (
+				<AnalyticsPeople
+					key={window.start}
+					projectId={projectId}
+					window={window}
+				/>
+			)}
+			{view === "events" && (
+				<ProductEventsView
+					key={window.start}
+					projectId={projectId}
+					window={window}
+					catalog={catalog.data?.events ?? []}
+				/>
+			)}
+			{view === "acquisition" && (
+				<ProductDimensionView
+					key="acquisition"
+					projectId={projectId}
+					window={window}
+					audience={false}
+				/>
+			)}
+			{view === "audiences" && (
+				<div className="space-y-6">
+					<ProductDimensionView
+						key="audiences"
+						projectId={projectId}
+						window={window}
+						audience
+					/>
+					<ProductCohortView
+						key={window.start}
+						projectId={projectId}
+						window={window}
+						catalog={catalog.data?.events ?? []}
+					/>
+				</div>
+			)}
+			{(view === "funnels" || view === "retention") && (
+				<ProductJourneyView
+					key={`${view}:${window.start}`}
+					projectId={projectId}
+					window={window}
+					catalog={catalog.data?.events ?? []}
+					view={view}
+				/>
+			)}
+			{view === "revenue" && (
+				<ProductRevenueView
+					key={window.start}
+					projectId={projectId}
+					window={window}
+				/>
 			)}
 			{view === "settings" && (
 				<ProductAnalyticsSettings projectId={projectId} />

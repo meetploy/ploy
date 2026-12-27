@@ -15,8 +15,7 @@ import {
 	type ProjectUsage,
 } from "@/nextjs-cache-sweeper.js";
 
-import { logger, withRequestLogContext } from "@meetploy/logger";
-import { fullHour } from "@meetploy/shared";
+import { logger } from "@meetploy/logger";
 
 import { NextjsCacheCircuitBreaker } from "./nextjs-cache-guards.js";
 import {
@@ -255,28 +254,6 @@ describe("nextjs-cache routes", () => {
 			expect(await redis.exists(key), key).toBe(1);
 			expect(await redis.pttl(key), key).toBe(-1);
 		}
-	});
-
-	it("keeps only the full hour of a deployment's last write with request logs off", async () => {
-		const { call } = createApp();
-		const written = async () =>
-			Number(
-				await redis.zscore(
-					projectAccountingKeys(PROJECT_A).deployments,
-					DEPLOYMENT_A,
-				),
-			);
-		const start = Date.now();
-		const set = async () =>
-			await call(scopeA, "set", { key: "/a", value: "x", revalidate: 60 });
-		await set();
-		expect(await written()).toBeGreaterThanOrEqual(start);
-
-		await withRequestLogContext({ requestLogs: "off" }, set);
-		expect([
-			fullHour(new Date(start)).getTime(),
-			fullHour(new Date()).getTime(),
-		]).toContain(await written());
 	});
 
 	it("names entries and tags by short hashes, whatever their length", async () => {

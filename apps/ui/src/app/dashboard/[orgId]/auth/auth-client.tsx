@@ -15,7 +15,6 @@ import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useMemo, useCallback, useState } from "react";
 import { toast } from "sonner";
 
-import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -89,6 +88,11 @@ function localPartError(value: string): string | null {
 		return "Use letters, digits, dots, hyphens, underscores or plus signs.";
 	}
 	return null;
+}
+
+interface Project {
+	id: string;
+	name: string;
 }
 
 interface Props {
@@ -702,7 +706,6 @@ function AuthSettingsPanel({
 	orgId,
 	authBinding,
 	email,
-	logsOff,
 	onUpdate,
 	isUpdating,
 	canManage,
@@ -710,7 +713,6 @@ function AuthSettingsPanel({
 	orgId: string;
 	authBinding: AuthBinding;
 	email: OrganizationEmail | undefined;
-	logsOff: boolean;
 	onUpdate: (settings: AuthBindingUpdate) => Promise<void>;
 	isUpdating: boolean;
 	canManage: boolean;
@@ -1067,14 +1069,10 @@ function AuthSettingsPanel({
 					/>
 					<SettingRow
 						title="Block abusive IP addresses"
-						description={
-							logsOff
-								? "Off for this project, because its request logs are off. Sign-ups are not checked for abusive IP addresses."
-								: "Refuse sign-ups and email verifications from IP addresses with a record of abuse, such as spam or attack sources. Those users are asked to try another network. Existing accounts can still sign in."
-						}
-						checked={blockAbusiveIps && !logsOff}
+						description="Refuse sign-ups and email verifications from IP addresses with a record of abuse, such as spam or attack sources. Those users are asked to try another network. Existing accounts can still sign in."
+						checked={blockAbusiveIps}
 						onCheckedChange={setBlockAbusiveIps}
-						disabled={disabled || logsOff}
+						disabled={disabled}
 					/>
 					<div className="space-y-2">
 						<Label htmlFor="auth-blocked-email-domains">
@@ -1241,7 +1239,7 @@ export function OrganizationAuthClient({
 	);
 
 	const projects = useMemo(
-		() => projectsData?.projects ?? [],
+		() => (projectsData?.projects as Project[]) ?? [],
 		[projectsData?.projects],
 	);
 
@@ -1315,9 +1313,6 @@ export function OrganizationAuthClient({
 		}
 		return authBindings[0];
 	}, [authBindings, selectedAuthBindingId]);
-	const currentProject = projects.find(
-		({ id }) => id === currentAuthBinding?.projectId,
-	);
 
 	const handleUpdateSettings = async (settings: AuthBindingUpdate) => {
 		if (!currentAuthBinding || !orgId) {
@@ -1508,7 +1503,6 @@ export function OrganizationAuthClient({
 
 				{currentAuthBinding && orgId && (
 					<>
-						<RequestLogsOffNote place="auth" project={currentProject ?? null} />
 						<section
 							aria-labelledby="auth-user-data"
 							className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3"
@@ -1548,7 +1542,6 @@ export function OrganizationAuthClient({
 							orgId={orgId}
 							authBinding={currentAuthBinding}
 							email={organizationEmail}
-							logsOff={currentProject?.requestLogs === "off"}
 							onUpdate={handleUpdateSettings}
 							isUpdating={updateMutation.isPending}
 							canManage={canManage}

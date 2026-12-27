@@ -35,10 +35,8 @@ import {
 	requestUrlField,
 	type LogEntry,
 } from "@/components/logs-viewer";
-import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
-import { OFF_FOR_PROJECT } from "@/components/request-logs/request-logs-off-notice";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import { useAppConfig } from "@/lib/config";
-import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
 
@@ -106,7 +104,7 @@ function LinkCard({ icon: Icon, label, subLabel, url }: LinkCardProps) {
 interface LogSectionProps {
 	icon: React.ElementType;
 	label: string;
-	count: number | string;
+	count: number;
 	defaultExpanded?: boolean;
 	timeRange?: TimeRange;
 	onTimeRangeChange?: (range: TimeRange | undefined) => void;
@@ -230,7 +228,6 @@ export default function DeploymentDetailPage() {
 	const [showRollbackConfirm, setShowRollbackConfirm] = useState(false);
 	const [isCancelling, setIsCancelling] = useState(false);
 	const [showCancelConfirm, setShowCancelConfirm] = useState(false);
-	const off = useDashboardContext().selectedProject?.requestLogs === "off";
 	const [liveLogsTimeRange, setLiveLogsTimeRange] = useState<
 		TimeRange | undefined
 	>(undefined);
@@ -882,7 +879,9 @@ export default function DeploymentDetailPage() {
 					<h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 						System Logs
 					</h3>
-					<RequestLogsOffNote place="logs" />
+					<RequestLogsOffNotice>
+						Newer requests are not recorded.
+					</RequestLogsOffNotice>
 
 					<Card className="overflow-hidden p-0">
 						{/* Live Logs */}
@@ -908,18 +907,14 @@ export default function DeploymentDetailPage() {
 							<LogSection
 								icon={Server}
 								label="Request Logs"
-								count={off ? "Off" : (requestLogsData?.total ?? 0)}
+								count={requestLogsData?.total ?? 0}
 								timeRange={requestLogsTimeRange}
 								onTimeRangeChange={setRequestLogsTimeRange}
 							>
 								<LogsViewer
 									logs={requestLogs}
 									isLoading={requestLogsLoading && !requestLogsData}
-									emptyMessage={
-										off
-											? OFF_FOR_PROJECT
-											: "No requests yet. Requests will appear here when the deployment is accessed."
-									}
+									emptyMessage="No requests yet. Requests will appear here when the deployment is accessed."
 									summaryFields={[httpStatusField, httpMethodField]}
 									showTimings
 								/>

@@ -7,32 +7,59 @@ import {
 	analyticsMetricSchema,
 	analyticsSummarySchema,
 	analyticsTimeSeries,
-	countedSummary,
 	EMPTY_ANALYTICS_SUMMARY,
 	readAnalyticsHours,
 	requestLogsSchema,
 	summarizeAnalyticsHours,
-	withoutVisitsOf,
 } from "@/lib/analytics-hourly.js";
 import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
 
-import {
-	AnalyticsDimension,
-	db,
-	ProjectStatus,
-	RequestLogs,
-} from "@meetploy/db";
-import { projectLogsOff } from "@meetploy/db/anonymous-rows";
+import { AnalyticsDimension, db, ProjectStatus } from "@meetploy/db";
 
 import type { AnalyticsMetric } from "@/lib/analytics-hourly.js";
 import type { ServerTypes } from "@/vars.js";
+import type { RequestLogs } from "@meetploy/db";
 
 export const orgAnalyticsRoutes = new OpenAPIHono<ServerTypes>();
 
 /**
+ * Verify user has access to the organization and get all project IDs
+ */
+async function verifyOrgAccessAndGetProjects(
+	userId: string,
+	orgId: string,
+): Promise<string[]> {
+	const userOrg = await db.query.userOrganization.findFirst({
+		where: {
+			userId,
+			organizationId: orgId,
+		},
+	});
+
+	if (!userOrg) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const projects = await db.query.project.findMany({
+		where: {
+			organizationId: orgId,
+			status: { ne: ProjectStatus.DELETED },
+		},
+		columns: { id: true },
+	});
+
+	return projects.map((p) => p.id);
+}
+
+/**
  * Verify user has access to the organization and get all its projects
  */
-async function verifyOrgAccessAndListProjects(userId: string, orgId: string) {
+async function verifyOrgAccessAndListProjects(
+	userId: string,
+	orgId: string,
+): Promise<{ id: string; name: string; requestLogs: RequestLogs }[]> {
 	const userOrg = await db.query.userOrganization.findFirst({
 		where: {
 			userId,
@@ -55,35 +82,6 @@ async function verifyOrgAccessAndListProjects(userId: string, orgId: string) {
 		orderBy: { name: "asc" },
 	});
 }
-
-/** Their ids, and what an answer about all of them has to say. */
-async function verifyOrgAccessAndGetProjects(userId: string, orgId: string) {
-	const projects = await verifyOrgAccessAndListProjects(userId, orgId);
-	const off = projects
-		.filter((project) => projectLogsOff(project))
-		.map(({ id, name }) => ({ id, name }));
-	const requestLogs =
-		off.length > 0 && off.length === projects.length
-			? RequestLogs.OFF
-			: RequestLogs.FULL;
-	return {
-		projectIds: projects.map((project) => project.id),
-		loggedProjectIds: projects
-			.filter((project) => !projectLogsOff(project))
-			.map((project) => project.id),
-		scope: { requestLogs, projectsWithoutRequestLogs: off },
-	};
-}
-
-const requestLogsScope = {
-	requestLogs: requestLogsSchema,
-	projectsWithoutRequestLogs: z
-		.array(z.object({ id: z.string(), name: z.string() }))
-		.openapi({
-			description:
-				"Projects whose requests are only counted. Visitors, pageviews, response times, paths and origins do not include them.",
-		}),
-};
 
 // Schema for analytics time range
 const analyticsTimeRangeSchema = z
@@ -134,7 +132,6 @@ const getOrgSummaryRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						...requestLogsScope,
 						summary: analyticsSummarySchema,
 					}),
 				},
@@ -154,13 +151,10 @@ orgAnalyticsRoutes.openapi(getOrgSummaryRoute, async (c) => {
 	const { orgId } = c.req.param();
 	const { timeRange } = c.req.valid("query");
 
-	const { projectIds, scope } = await verifyOrgAccessAndGetProjects(
-		user.id,
-		orgId,
-	);
+	const projectIds = await verifyOrgAccessAndGetProjects(user.id, orgId);
 
 	if (projectIds.length === 0) {
-		return c.json({ ...scope, summary: EMPTY_ANALYTICS_SUMMARY });
+		return c.json({ summary: EMPTY_ANALYTICS_SUMMARY });
 	}
 
 	const threshold = getTimeThreshold(timeRange);
@@ -168,17 +162,10 @@ orgAnalyticsRoutes.openapi(getOrgSummaryRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hours = withoutVisitsOf(
-		scope.projectsWithoutRequestLogs.map((project) => project.id),
-		await readAnalyticsHours(projectIds, threshold),
-	);
+	// Aggregate from hourly buckets across all projects
+	const hourlyData = await readAnalyticsHours(projectIds, threshold);
 
-	const summary = summarizeAnalyticsHours(hours);
-	return c.json({
-		...scope,
-		summary:
-			scope.requestLogs === RequestLogs.OFF ? countedSummary(summary) : summary,
-	});
+	return c.json({ summary: summarizeAnalyticsHours(hourlyData) });
 });
 
 // ============================================================================
@@ -202,7 +189,6 @@ const getOrgTimeSeriesRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						...requestLogsScope,
 						data: z.array(timeSeriesDataPointSchema),
 					}),
 				},
@@ -222,10 +208,7 @@ orgAnalyticsRoutes.openapi(getOrgTimeSeriesRoute, async (c) => {
 	const { orgId } = c.req.param();
 	const { timeRange, metric } = c.req.valid("query");
 
-	const { projectIds, scope } = await verifyOrgAccessAndGetProjects(
-		user.id,
-		orgId,
-	);
+	const projectIds = await verifyOrgAccessAndGetProjects(user.id, orgId);
 
 	// Generate all hourly buckets for the time range
 	const buckets = generateHourlyBuckets(timeRange);
@@ -233,7 +216,7 @@ orgAnalyticsRoutes.openapi(getOrgTimeSeriesRoute, async (c) => {
 	if (projectIds.length === 0) {
 		// Return empty time series with all buckets filled with zeros
 		const data = buckets.map((timestamp) => ({ timestamp, value: 0 }));
-		return c.json({ ...scope, data });
+		return c.json({ data });
 	}
 
 	const threshold = getTimeThreshold(timeRange);
@@ -241,14 +224,11 @@ orgAnalyticsRoutes.openapi(getOrgTimeSeriesRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hours = withoutVisitsOf(
-		scope.projectsWithoutRequestLogs.map((project) => project.id),
-		await readAnalyticsHours(projectIds, threshold),
-	);
+	const hourlyData = await readAnalyticsHours(projectIds, threshold);
 
-	const data = analyticsTimeSeries(buckets, hours, metric, scope.requestLogs);
+	const data = analyticsTimeSeries(buckets, hourlyData, metric);
 
-	return c.json({ ...scope, data });
+	return c.json({ data });
 });
 
 // ============================================================================
@@ -272,7 +252,6 @@ const getOrgTopPathsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						...requestLogsScope,
 						paths: z.array(pathBreakdownSchema),
 					}),
 				},
@@ -291,11 +270,10 @@ orgAnalyticsRoutes.openapi(getOrgTopPathsRoute, async (c) => {
 	const { orgId } = c.req.param();
 	const { timeRange, limit } = c.req.valid("query");
 
-	const { projectIds, loggedProjectIds, scope } =
-		await verifyOrgAccessAndGetProjects(user.id, orgId);
+	const projectIds = await verifyOrgAccessAndGetProjects(user.id, orgId);
 
 	if (projectIds.length === 0) {
-		return c.json({ ...scope, paths: [] });
+		return c.json({ paths: [] });
 	}
 
 	const threshold = getTimeThreshold(timeRange);
@@ -304,7 +282,7 @@ orgAnalyticsRoutes.openapi(getOrgTopPathsRoute, async (c) => {
 	}
 
 	const rows = await sumBreakdown(
-		loggedProjectIds,
+		projectIds,
 		AnalyticsDimension.PATH,
 		threshold,
 		limit,
@@ -312,7 +290,7 @@ orgAnalyticsRoutes.openapi(getOrgTopPathsRoute, async (c) => {
 
 	const paths = rows.map((row) => ({ path: row.key, count: row.count }));
 
-	return c.json({ ...scope, paths });
+	return c.json({ paths });
 });
 
 // ============================================================================
@@ -336,7 +314,6 @@ const getOrgTopOriginsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						...requestLogsScope,
 						origins: z.array(originBreakdownSchema),
 					}),
 				},
@@ -355,11 +332,10 @@ orgAnalyticsRoutes.openapi(getOrgTopOriginsRoute, async (c) => {
 	const { orgId } = c.req.param();
 	const { timeRange, limit } = c.req.valid("query");
 
-	const { projectIds, loggedProjectIds, scope } =
-		await verifyOrgAccessAndGetProjects(user.id, orgId);
+	const projectIds = await verifyOrgAccessAndGetProjects(user.id, orgId);
 
 	if (projectIds.length === 0) {
-		return c.json({ ...scope, origins: [] });
+		return c.json({ origins: [] });
 	}
 
 	const threshold = getTimeThreshold(timeRange);
@@ -368,7 +344,7 @@ orgAnalyticsRoutes.openapi(getOrgTopOriginsRoute, async (c) => {
 	}
 
 	const rows = await sumBreakdown(
-		loggedProjectIds,
+		projectIds,
 		AnalyticsDimension.ORIGIN,
 		threshold,
 		limit,
@@ -376,7 +352,7 @@ orgAnalyticsRoutes.openapi(getOrgTopOriginsRoute, async (c) => {
 
 	const origins = rows.map((row) => ({ origin: row.key, count: row.count }));
 
-	return c.json({ ...scope, origins });
+	return c.json({ origins });
 });
 
 // ============================================================================
@@ -399,7 +375,6 @@ const getOrgStatusCodesRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						...requestLogsScope,
 						statusCodes: z.array(statusCodeBreakdownSchema),
 					}),
 				},
@@ -418,13 +393,10 @@ orgAnalyticsRoutes.openapi(getOrgStatusCodesRoute, async (c) => {
 	const { orgId } = c.req.param();
 	const { timeRange } = c.req.valid("query");
 
-	const { projectIds, scope } = await verifyOrgAccessAndGetProjects(
-		user.id,
-		orgId,
-	);
+	const projectIds = await verifyOrgAccessAndGetProjects(user.id, orgId);
 
 	if (projectIds.length === 0) {
-		return c.json({ ...scope, statusCodes: [] });
+		return c.json({ statusCodes: [] });
 	}
 
 	const threshold = getTimeThreshold(timeRange);
@@ -433,7 +405,6 @@ orgAnalyticsRoutes.openapi(getOrgStatusCodesRoute, async (c) => {
 	}
 
 	return c.json({
-		...scope,
 		statusCodes: await sumStatusCodes(projectIds, threshold),
 	});
 });
@@ -457,8 +428,7 @@ const projectBreakdownSchema = z.object({
 	name: z.string(),
 	requestLogs: requestLogsSchema,
 	summary: analyticsSummarySchema,
-	// One value per entry of `buckets`, per metric. `responseTime` is empty if
-	// request logs are off.
+	// One value per entry of `buckets`, per metric.
 	series: z.object({
 		requests: z.array(z.number()),
 		errors: z.array(z.number()),
@@ -517,7 +487,7 @@ orgAnalyticsRoutes.openapi(getOrgProjectsBreakdownRoute, async (c) => {
 	}
 
 	const hourlyData = await readAnalyticsHours(
-		projects.map((project) => project.id),
+		projects.map((p) => p.id),
 		threshold,
 	);
 
@@ -533,22 +503,17 @@ orgAnalyticsRoutes.openapi(getOrgProjectsBreakdownRoute, async (c) => {
 
 	const breakdown = projects.map((project) => {
 		const hours = hoursByProject.get(project.id) ?? [];
-		const { requestLogs } = project;
-		const summary = summarizeAnalyticsHours(hours);
 		const series = Object.fromEntries(
 			PROJECT_BREAKDOWN_METRICS.map((metric) => [
 				metric,
-				analyticsTimeSeries(buckets, hours, metric, requestLogs).map(
-					(point) => point.value,
-				),
+				analyticsTimeSeries(buckets, hours, metric).map((point) => point.value),
 			]),
 		) as Record<(typeof PROJECT_BREAKDOWN_METRICS)[number], number[]>;
 		return {
 			id: project.id,
 			name: project.name,
-			requestLogs,
-			summary:
-				requestLogs === RequestLogs.OFF ? countedSummary(summary) : summary,
+			requestLogs: project.requestLogs,
+			summary: summarizeAnalyticsHours(hours),
 			series,
 		};
 	});

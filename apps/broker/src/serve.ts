@@ -39,7 +39,6 @@ import {
 	resolveDrainSeconds,
 	trackOpenCalls,
 } from "./shutdown.js";
-import { startStateSweeper } from "./state-sweeper.js";
 import { startTimerPolling } from "./timer-polling.js";
 import {
 	releaseWorkflowExecutions,
@@ -56,7 +55,7 @@ setQueryTags({ application: "broker", framework: "drizzle", db_driver: "pg" });
 const sdk = initializeInstrumentation({
 	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-broker",
 	projectId: process.env.GOOGLE_CLOUD_PROJECT,
-	requestLogs: {},
+	followRequestLogs: true,
 });
 
 app.use(
@@ -266,7 +265,6 @@ app.all(
 app.route("/cache", cacheRoutes);
 // Each step of a sweep is complete in itself, so shutdown need not wait for it.
 startCacheSweeper(existingOrganizationIds);
-startStateSweeper();
 app.route("/state", stateRoutes);
 app.route("/fs", fsRoutes);
 app.route("/queue", queueRoutes);

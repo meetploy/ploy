@@ -5,7 +5,6 @@ import { z } from "zod";
 import { authorizeAnalyticsDeletion as authorizeDeletion } from "@/lib/product-analytics-access.js";
 import { boundedAnalyticsBody } from "@/lib/product-analytics-body.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
-import { assertVisitsAvailable } from "@/lib/visits-available.js";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 import {
 	configInputSchema,
@@ -357,7 +356,7 @@ productAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { projectId } = c.req.valid("param");
-		assertVisitsAvailable(await authorize(c, projectId));
+		await authorize(c, projectId);
 		const q = c.req.valid("query");
 		const events = (await queryEvents(projectId, q))
 			.filter((e) => !q.name || e.name === q.name)
@@ -482,7 +481,7 @@ productAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { projectId } = c.req.valid("param");
-		assertVisitsAvailable(await authorize(c, projectId));
+		await authorize(c, projectId);
 		const now = new Date();
 		const events = await readAnalyticsEvents(
 			projectId,
@@ -519,7 +518,7 @@ productAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { projectId } = c.req.valid("param");
-		assertVisitsAvailable(await authorize(c, projectId));
+		await authorize(c, projectId);
 		const q = c.req.valid("query");
 		const events = await queryEvents(projectId, q);
 		return c.json({
@@ -543,7 +542,7 @@ productAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { projectId } = c.req.valid("param");
-		assertVisitsAvailable(await authorize(c, projectId));
+		await authorize(c, projectId);
 		const config = await db.query.productAnalyticsConfig.findFirst({
 			where: { projectId },
 		});
@@ -574,7 +573,7 @@ productAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { projectId } = c.req.valid("param");
-		assertVisitsAvailable(await authorize(c, projectId));
+		await authorize(c, projectId);
 		const events = businessEvents(
 			await queryEvents(projectId, c.req.valid("query")),
 		);
@@ -615,7 +614,7 @@ productAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { projectId } = c.req.valid("param");
-		assertVisitsAvailable(await authorize(c, projectId));
+		await authorize(c, projectId);
 		const q = c.req.valid("query");
 		const events = businessEvents(await queryEvents(projectId, q));
 		const values = new Map<string, AnalyticsEventRecord[]>();
@@ -749,7 +748,7 @@ productAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { projectId } = c.req.valid("param");
-		assertVisitsAvailable(await authorize(c, projectId));
+		await authorize(c, projectId);
 		await analyticsRateLimit(`people:${projectId}`, 30);
 		const result = await analyticsPeople(projectId, c.req.valid("json"));
 		return c.json({
@@ -821,7 +820,7 @@ productAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { projectId } = c.req.valid("param");
-		assertVisitsAvailable(await authorize(c, projectId));
+		await authorize(c, projectId);
 		await analyticsRateLimit(`journey:${projectId}`, 30);
 		const result = await analyticsJourney(projectId, c.req.valid("query"));
 		return c.json({
@@ -857,7 +856,7 @@ productAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { projectId } = c.req.valid("param");
-		assertVisitsAvailable(await authorize(c, projectId));
+		await authorize(c, projectId);
 		await analyticsRateLimit(`visits:${projectId}`, 30);
 		const result = await analyticsVisits(projectId, c.req.valid("query"));
 		return c.json({

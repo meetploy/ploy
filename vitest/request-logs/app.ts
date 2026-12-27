@@ -21,18 +21,19 @@ export default {
 			case "workflow":
 				return reply(await env.FLOW.trigger({ order: "fixture" }));
 			case "timer":
-				await env.TIMER.set("fixture", Date.now() + 500);
+				await env.TIMER.set(crypto.randomUUID(), Date.now() + 500);
 				return reply({ set: true });
 			case "storage": {
 				await env.DB.exec("create table if not exists item (id integer primary key, name text)");
 				await env.DB.prepare("insert into item (name) values (?)").bind("fixture").run();
-				await env.STATE.set("key", "value");
-				await env.STATE.put("short", "value", { expirationTtl: 60 });
-				await env.CACHE.set("forever", "value");
-				await env.CACHE.set("key", "value", { ttl: 3600 });
-				await env.FILES.put("file.txt", "content");
-				const { results } = await env.DB.prepare("select * from item").all();
-				return reply({ rows: results.length, state: await env.STATE.get("key"), cached: await env.CACHE.get("key") });
+				const key = crypto.randomUUID();
+				await env.STATE.set(key, "value");
+				await env.STATE.put("short-" + key, "value", { expirationTtl: 60 });
+				await env.CACHE.set("forever-" + key, "value");
+				await env.CACHE.set(key, "value", { ttl: 3600 });
+				await env.FILES.put(key, "content");
+				const { results } = await env.DB.prepare("select * from item limit 1").all();
+				return reply({ rows: results.length, state: await env.STATE.get(key), cached: await env.CACHE.get(key) });
 			}
 			case "ai":
 				return reply(await env.AI.run("auto", { prompt: "fixture" }));

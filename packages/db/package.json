@@ -9,14 +9,6 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
-		"./anonymous-rows": {
-			"types": "./dist/anonymous-rows.d.ts",
-			"import": "./dist/anonymous-rows.js"
-		},
-		"./counted-requests": {
-			"types": "./dist/counted-requests.d.ts",
-			"import": "./dist/counted-requests.js"
-		},
 		"./resource-owner-scope": {
 			"types": "./dist/resource-owner-scope.d.ts",
 			"import": "./dist/resource-owner-scope.js"
@@ -24,10 +16,6 @@
 		"./seed-environment": {
 			"types": "./dist/seed-environment.d.ts",
 			"import": "./dist/seed-environment.js"
-		},
-		"./testing/exact-columns": {
-			"types": "./dist/testing/exact-columns.d.ts",
-			"import": "./dist/testing/exact-columns.js"
 		},
 		"./testing/throwaway-database": {
 			"types": "./dist/testing/throwaway-database.d.ts",

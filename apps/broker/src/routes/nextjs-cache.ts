@@ -19,7 +19,7 @@ import {
 	type NextjsCacheOperation,
 	type NextjsCacheOutcome,
 } from "@meetploy/instrumentation";
-import { logger, requestLogMode } from "@meetploy/logger";
+import { logger } from "@meetploy/logger";
 
 import {
 	NextjsCacheCircuitBreaker,
@@ -241,7 +241,6 @@ export function createNextjsCacheStore(
 				limits.trimLimit,
 				limits.pendingTtlMs,
 				limits.maxPendingProjects,
-				requestLogMode() === "full" ? "exact" : "hour",
 			);
 			return parseWriteResult(raw);
 		},

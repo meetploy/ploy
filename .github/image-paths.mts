@@ -22,6 +22,7 @@ export const SKIPPED_PATTERNS = [
 	"examples/**/*.e2e.ts",
 	"packages/**/*.spec.ts",
 	"packages/**/*.e2e.ts",
+	"vitest/*.e2e.ts",
 	"vitest/request-logs/*.ts",
 	"vitest/setup/*.ts",
 	// Documentation for people and agents who work on the repository.

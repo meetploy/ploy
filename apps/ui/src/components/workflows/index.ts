@@ -1,4 +1,3 @@
-export { runDuration } from "./run-duration";
 export { ExecutionStatusBadge, StepStatusBadge } from "./workflow-status-badge";
 export {
 	WorkflowExecutionsTable,

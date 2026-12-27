@@ -1,10 +1,8 @@
 import { z } from "zod";
 
-import { db, RequestLogs } from "@meetploy/db";
-import { readCountedHours } from "@meetploy/db/counted-requests";
+import { db, readCountedHours, RequestLogs } from "@meetploy/db";
 
 import type { tables } from "@meetploy/db";
-import type { CountedHour } from "@meetploy/db/counted-requests";
 
 type AnalyticsHour = Pick<
 	typeof tables.projectAnalyticsHourly.$inferSelect,
@@ -26,26 +24,8 @@ type AnalyticsHour = Pick<
 export const requestLogsSchema = z
 	.enum(RequestLogs)
 	.describe(
-		"With `off`, requests are only counted. Whatever needs more than the counters is null, and a list of single requests, paths or origins is empty.",
+		"With `off`, new requests are only counted: they are in the numbers of requests, errors, bandwidth and CPU time, but not in visitors, pageviews, wall time, paths, origins or any list of requests.",
 	);
-
-function analyticsHour(hour: CountedHour) {
-	return {
-		projectId: hour.projectId,
-		deploymentId: hour.deploymentId,
-		periodStart: hour.periodStart,
-		totalRequests: hour.requests,
-		countedRequests: hour.requests,
-		uniqueVisitors: 0,
-		pageviews: 0,
-		errors: hour.statusClasses["5xx"],
-		totalRequestSize: hour.requestBytes,
-		totalResponseSize: hour.responseBytes,
-		timedRequests: 0,
-		sumWallTime: 0,
-		sumCpuTime: hour.cpuTime,
-	};
-}
 
 /** Every hour of these projects since a time, from the logs and the counters. */
 export async function readAnalyticsHours(projectIds: string[], since: Date) {
@@ -60,7 +40,23 @@ export async function readAnalyticsHours(projectIds: string[], since: Date) {
 		}),
 		readCountedHours(db, projectIds, since),
 	]);
-	return [...logged, ...counted.map(analyticsHour)];
+	return [
+		...logged,
+		...counted.map((hour) => ({
+			projectId: hour.projectId,
+			periodStart: hour.periodStart,
+			totalRequests: hour.requests,
+			countedRequests: hour.requests,
+			uniqueVisitors: 0,
+			pageviews: 0,
+			errors: hour.statusClasses["5xx"],
+			totalRequestSize: hour.requestBytes,
+			totalResponseSize: hour.responseBytes,
+			timedRequests: 0,
+			sumWallTime: 0,
+			sumCpuTime: hour.cpuTimeMs,
+		})),
+	];
 }
 
 export const analyticsTimeRangeSchema = z
@@ -71,12 +67,11 @@ export const analyticsSummarySchema = z.object({
 	totalRequests: z.number(),
 	uniqueVisitors: z
 		.number()
-		.nullable()
 		.describe(
 			"Deprecated name: sum of per-deployment hourly visitor estimates, not distinct people across the selected range.",
 		),
 
-	pageviews: z.number().nullable(),
+	pageviews: z.number(),
 	errors: z.number(),
 	// Request plus response body bytes, as a decimal string (may exceed 2^53).
 	totalBandwidth: z.string(),
@@ -91,7 +86,7 @@ export const analyticsSummarySchema = z.object({
 	// CPU time spent across all requests, in milliseconds.
 	totalCpuTime: z.number(),
 	// Wall time spent across all requests, in milliseconds.
-	totalWallTime: z.number().nullable(),
+	totalWallTime: z.number(),
 });
 
 export type AnalyticsSummary = z.infer<typeof analyticsSummarySchema>;
@@ -127,45 +122,6 @@ export const EMPTY_ANALYTICS_SUMMARY: AnalyticsSummary = {
 	totalWallTime: 0,
 };
 
-const COUNTERS_LACK: ReadonlySet<AnalyticsMetric> = new Set([
-	"visitors",
-	"pageviews",
-	"responseTime",
-]);
-
-/**
- * Hours of several projects, without the visits and response times of those
- * with request logs off. They may still have some from before the change.
- */
-export function withoutVisitsOf<Hour extends AnalyticsHour>(
-	projectIds: string[],
-	hours: (Hour & { projectId: string })[],
-): AnalyticsHour[] {
-	return hours.map((hour) =>
-		projectIds.includes(hour.projectId)
-			? {
-					...hour,
-					uniqueVisitors: 0,
-					pageviews: 0,
-					timedRequests: 0,
-					sumWallTime: 0,
-					countedRequests: hour.countedRequests ?? hour.timedRequests,
-				}
-			: hour,
-	);
-}
-
-/** The summary of projects whose request logs are all off. */
-export function countedSummary(summary: AnalyticsSummary): AnalyticsSummary {
-	return {
-		...summary,
-		uniqueVisitors: null,
-		pageviews: null,
-		avgResponseTime: null,
-		totalWallTime: null,
-	};
-}
-
 /**
  * Sum hourly buckets (any mix of projects and deployments) into a summary.
  *
@@ -176,41 +132,36 @@ export function countedSummary(summary: AnalyticsSummary): AnalyticsSummary {
 export function summarizeAnalyticsHours(
 	hours: AnalyticsHour[],
 ): AnalyticsSummary {
-	let totalRequests = 0;
-	let uniqueVisitors = 0;
-	let pageviews = 0;
-	let errors = 0;
-	let countedRequests = 0;
 	let totalRequestBytes = BigInt(0);
 	let totalResponseBytes = BigInt(0);
 	let timedRequests = 0;
+	let countedRequests = 0;
 	let sumWallTime = 0;
 	let sumCpuTime = 0;
+	const summary = { ...EMPTY_ANALYTICS_SUMMARY };
 
 	for (const hour of hours) {
-		totalRequests += hour.totalRequests;
-		uniqueVisitors += hour.uniqueVisitors;
-		pageviews += hour.pageviews;
-		errors += hour.errors;
-		countedRequests += hour.countedRequests ?? 0;
+		summary.totalRequests += hour.totalRequests;
+		summary.uniqueVisitors += hour.uniqueVisitors;
+
+		summary.pageviews += hour.pageviews;
+		summary.errors += hour.errors;
 		totalRequestBytes += BigInt(hour.totalRequestSize || 0);
 		totalResponseBytes += BigInt(hour.totalResponseSize || 0);
 		timedRequests += hour.timedRequests;
+		countedRequests += hour.countedRequests ?? 0;
 		sumWallTime += hour.sumWallTime;
 		sumCpuTime += hour.sumCpuTime;
 	}
 
-	const cpuRequests = timedRequests + countedRequests;
+	const cpuTimed = timedRequests + countedRequests;
 	return {
-		totalRequests,
-		uniqueVisitors,
-		pageviews,
-		errors,
+		...summary,
 		totalBandwidth: (totalRequestBytes + totalResponseBytes).toString(),
 		totalRequestBytes: totalRequestBytes.toString(),
 		totalResponseBytes: totalResponseBytes.toString(),
 		avgResponseTime: timedRequests > 0 ? sumWallTime / timedRequests : null,
-		avgCpuTime: cpuRequests > 0 ? sumCpuTime / cpuRequests : null,
+		avgCpuTime: cpuTimed > 0 ? sumCpuTime / cpuTimed : null,
 		totalCpuTime: sumCpuTime,
 		totalWallTime: sumWallTime,
 	};
@@ -218,18 +169,13 @@ export function summarizeAnalyticsHours(
 
 /**
  * One value per hourly bucket for `metric`, summing across projects and
- * deployments and filling hours without traffic with 0. Empty if the metric is
- * not known because request logs are off.
+ * deployments and filling hours without traffic with 0.
  */
 export function analyticsTimeSeries(
 	buckets: string[],
 	hours: AnalyticsHour[],
 	metric: AnalyticsMetric,
-	requestLogs: RequestLogs = RequestLogs.FULL,
 ): { timestamp: string; value: number }[] {
-	if (requestLogs === RequestLogs.OFF && COUNTERS_LACK.has(metric)) {
-		return [];
-	}
 	const byHour = new Map<string, AnalyticsHour[]>();
 	for (const hour of hours) {
 		const key = hour.periodStart.toISOString();
@@ -252,9 +198,9 @@ function metricValue(summary: AnalyticsSummary, metric: AnalyticsMetric) {
 		case "requests":
 			return summary.totalRequests;
 		case "visitors":
-			return summary.uniqueVisitors ?? 0;
+			return summary.uniqueVisitors;
 		case "pageviews":
-			return summary.pageviews ?? 0;
+			return summary.pageviews;
 		case "errors":
 			return summary.errors;
 		case "bandwidth":

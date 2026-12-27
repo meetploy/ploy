@@ -1,7 +1,7 @@
 "use client";
 
 import { KeyRound, ShieldCheck } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { SENSITIVE_ANALYTICS_CLASS } from "@/lib/analytics-journey";
 import { useAppConfig } from "@/lib/config";
@@ -79,7 +79,6 @@ function CollectionSettings({
 	config: ProductAnalyticsConfig;
 	canManage: boolean;
 }) {
-	const logsOff = useDashboardContext().selectedProject?.requestLogs === "off";
 	const [enabled, setEnabled] = useState(config.enabled);
 	const [authIdentityEnabled, setAuthIdentityEnabled] = useState(
 		config.authIdentityEnabled ?? false,
@@ -161,7 +160,6 @@ function CollectionSettings({
 						<input
 							type="checkbox"
 							checked={enabled}
-							disabled={logsOff && !enabled}
 							onChange={(event) => setEnabled(event.target.checked)}
 						/>
 						Enable product event collection
@@ -594,8 +592,6 @@ export function DestructiveConfirmation({
 	pending,
 	error,
 	onConfirm,
-	blocked = false,
-	children,
 }: {
 	title: string;
 	description: string;
@@ -606,9 +602,6 @@ export function DestructiveConfirmation({
 	pending: boolean;
 	error?: string;
 	onConfirm: (done: () => void) => void;
-	/** Something in `children` still has to be confirmed. */
-	blocked?: boolean;
-	children?: ReactNode;
 }) {
 	const [open, setOpen] = useState(false);
 	const [confirmation, setConfirmation] = useState("");
@@ -644,7 +637,6 @@ export function DestructiveConfirmation({
 						<DialogTitle>{title}</DialogTitle>
 						<DialogDescription>{description}</DialogDescription>
 					</DialogHeader>
-					{children}
 					<Label htmlFor="analytics-delete-confirmation">
 						Type DELETE to confirm
 					</Label>
@@ -669,7 +661,7 @@ export function DestructiveConfirmation({
 						</Button>
 						<Button
 							variant="destructive"
-							disabled={confirmation !== "DELETE" || blocked || pending}
+							disabled={confirmation !== "DELETE" || pending}
 							onClick={() => onConfirm(() => setOpen(false))}
 						>
 							{pending ? "Working…" : trigger}

@@ -23,10 +23,7 @@ import {
 	type AnalyticsTimeRange,
 } from "@/components/analytics/time-range-select";
 import { WebAnalyticsPanel } from "@/components/analytics/web-analytics";
-import {
-	OFF_FOR_PROJECT,
-	RequestLogsOffNotice,
-} from "@/components/request-logs/request-logs-off-notice";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import {
 	parseProjectAnalyticsView,
@@ -125,7 +122,6 @@ export default function AnalyticsPage({
 	);
 
 	const summary = summaryData?.summary;
-	const off = summaryData?.requestLogs === "off";
 
 	const handleRefresh = () => {
 		setEnd(new Date().toISOString());
@@ -168,6 +164,11 @@ export default function AnalyticsPage({
 				)}
 			</div>
 
+			<RequestLogsOffNotice>
+				Newer requests are only counted, per hour. Visitors, paths, response
+				times, web analytics and product analytics have no newer data.
+			</RequestLogsOffNotice>
+
 			<Tabs value={view} onValueChange={setView}>
 				<TabsList className="max-w-full overflow-x-auto">
 					<TabsTrigger value="traffic">Traffic</TabsTrigger>
@@ -193,9 +194,6 @@ export default function AnalyticsPage({
 						All requests served by your deployments, including assets, APIs and
 						bots.
 					</p>
-					<RequestLogsOffNotice>
-						Requests are only counted, per full hour.
-					</RequestLogsOffNotice>
 
 					{/* Metric Cards */}
 					<div className="grid gap-4 md:grid-cols-3">
@@ -230,8 +228,8 @@ export default function AnalyticsPage({
 					<div className="grid gap-4 md:grid-cols-3">
 						<AnalyticsMetricCard
 							title="Avg Response Time"
-							value={off ? "Off" : formatMilliseconds(summary?.avgResponseTime)}
-							description={off ? OFF_FOR_PROJECT : "Wall time per request"}
+							value={formatMilliseconds(summary?.avgResponseTime)}
+							description="Wall time per request"
 							icon={Timer}
 							iconColor="text-amber-500"
 							isLoading={summaryLoading}
@@ -272,11 +270,6 @@ export default function AnalyticsPage({
 							title="Response Time Over Time"
 							data={responseTimeData?.data ?? []}
 							isLoading={responseTimeLoading}
-							unavailable={
-								responseTimeData?.requestLogs === "off"
-									? OFF_FOR_PROJECT
-									: undefined
-							}
 							color="var(--color-chart-4)"
 							formatValue={formatMilliseconds}
 						/>
@@ -293,9 +286,6 @@ export default function AnalyticsPage({
 					<AnalyticsTopPaths
 						paths={topPathsData?.paths ?? []}
 						isLoading={topPathsLoading}
-						emptyMessage={
-							topPathsData?.requestLogs === "off" ? OFF_FOR_PROJECT : undefined
-						}
 					/>
 				</TabsContent>
 			</Tabs>

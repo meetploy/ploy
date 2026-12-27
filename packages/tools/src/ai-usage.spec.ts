@@ -11,8 +11,7 @@ const mocks = vi.hoisted(() => ({
 	error: vi.fn(),
 }));
 vi.mock("@meetploy/cache", () => ({ publishAIUsage: mocks.publish }));
-vi.mock("@meetploy/logger", async (importOriginal) => ({
-	...(await importOriginal<Record<string, unknown>>()),
+vi.mock("@meetploy/logger", () => ({
 	logger: { warn: mocks.warn, error: mocks.error },
 }));
 vi.mock("@meetploy/db", () => ({

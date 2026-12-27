@@ -6,7 +6,6 @@ import {
 	stripAccessIdentity,
 	type DeploymentAccessResult,
 } from "@/deployment-access.js";
-import { formatError } from "@/error.js";
 import {
 	fsRuntimePath,
 	handleAppSignedFileRequest,
@@ -75,6 +74,7 @@ import {
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 	parseCidrList,
 	resolveTrustedClientIp,
+	UNHANDLED_REJECTION_LOG,
 	WEB_ANALYTICS_PREFIX,
 	WORKFLOW_DISPATCH_HEADER,
 	type WorkerInvocationKind,
@@ -88,7 +88,6 @@ import {
 	NEXTJS_CACHE_RUNTIME_CODE,
 } from "@meetploy/shared";
 import {
-	countedFailure,
 	REQUEST_ID_HEADER,
 	REQUEST_LOGS_HEADER,
 	withRequestId,
@@ -105,7 +104,7 @@ import {
 import { CACHE_RUNTIME_CODE } from "./cache-runtime-code.js";
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
-import { decideReports, errorType, report, withReports } from "./report.js";
+import { decideReports, report, withReports } from "./report.js";
 import {
 	anonymousOutboundRequest,
 	rememberProjectHost,
@@ -126,7 +125,7 @@ import {
 	tenantThrottledResponse,
 	ThrottledTenants,
 } from "./tenant-cpu.js";
-import { announceToTail, REQUEST_FAILURE_MARKER } from "./trace-markers.js";
+import { announceScopedCall, workerUsageKey } from "./worker-usage.js";
 import {
 	FORMAT_ERROR_JS,
 	WORKFLOW_RUNTIME_CODE,
@@ -787,9 +786,6 @@ export function initializeAI(service, baseUrl, token) {
 // distinct from handler/loader infrastructure logs in the same raw log stream. The prefix
 // is stripped by tail.ts before logs are persisted, and replaced with `source: "worker"`
 // metadata on the stored log entry, so it is never user-visible in the dashboard.
-// While the project's request logs are not "full" the prefix is [__hidden__], and
-// infra/handler-output.sed drops the line from the container's output, where it would
-// keep the exact time of the request. The tail still gets it.
 //
 // Two interception points are needed:
 //   1. console.* methods  — the common case
@@ -815,7 +811,6 @@ export function initializeAI(service, baseUrl, token) {
 export function buildWorkerConsoleCode(
 	logLevel?: string,
 	maxLogLineChars: number = MAX_LOG_FIELD_CHARS,
-	hidden = false,
 ): string {
 	// Map level names to numeric thresholds for comparison.
 	// Methods at or above the threshold are kept; below are nooped.
@@ -833,15 +828,7 @@ export function buildWorkerConsoleCode(
 	return `
 import { getPloyWorkflowLogContext } from "./context-runtime.js";
 
-let __ployTag;
-
-// Called with every request: the setting can be unreadable for a worker that was
-// loaded while it was "full".
-export function hideOutput(hidden) {
-  // As long as the other tag, so the runtime's size limits cut the same.
-  __ployTag = hidden ? "[__hidden__]" : "[__worker__]";
-}
-hideOutput(${String(hidden)});
+const __ployTag = "[__worker__]";
 const __ployThreshold = ${String(threshold)};
 const __ployMaxLogLineChars = ${String(maxLogLineChars)};
 const __ployTruncationSuffix = ${JSON.stringify(LOG_TRUNCATION_SUFFIX)};
@@ -964,7 +951,7 @@ if (typeof process !== "undefined") {
 // (workerd also captures these as tail exceptions tagged source:"worker" via tail.ts)
 if (typeof addEventListener !== "undefined") {
   addEventListener("unhandledrejection", (event) => {
-    console.error("Unhandled rejection:", event.reason);
+    console.error(${JSON.stringify(UNHANDLED_REJECTION_LOG)}, event.reason);
   });
 }
 `;
@@ -1424,7 +1411,6 @@ function loadDeploymentWorker(
 			js: buildWorkerConsoleCode(
 				deployment.logLevel,
 				deployment.maxLogLineChars,
-				resolvedRequestLogs(deployment) !== "full",
 			),
 		};
 		modules["__ploy_runtime/context-runtime.js"] = {
@@ -1603,10 +1589,11 @@ function loadDeploymentWorker(
 		});
 		const scopedService = (props: ScopedServiceProps) =>
 			ctx.exports.PloyScopedService({
-				props:
-					deployment.requestLogs === "off"
-						? { ...props, requestLogs: "off" }
-						: props,
+				props: {
+					...props,
+					projectId,
+					...(deployment.requestLogs === "off" && { requestLogs: "off" }),
+				},
 			});
 
 		return {
@@ -2076,10 +2063,6 @@ export function resolvePublicProtocol(env: {
 
 interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
-	/** Nothing was found because the internal API failed. */
-	failed?: boolean;
-	/** The setting of a project that serves nothing on this host. */
-	requestLogs?: "off";
 }
 
 interface DeploymentFallbackEntry {
@@ -2214,8 +2197,7 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
-		const text = "[handler] fetchAssetFromS3 error:";
-		report("error", text, [text, formatError(error)], error);
+		report("error", "[handler] fetchAssetFromS3 error:", error);
 		return null;
 	}
 }
@@ -2955,7 +2937,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		: "";
 
 	return `
-import { hideOutput } from "./__ploy_runtime/worker-console.js";
+import "./__ploy_runtime/worker-console.js";
 ${imports.join("\n")}
 ${envInjectImport}
 import userWorkerModule from "./${config.workerKey}";
@@ -3107,7 +3089,6 @@ function ensureTraceRequest(request) {
 
 export default {
 	async fetch(request, platformEnv, ctx) {
-		hideOutput(request.headers.has("${REQUEST_LOGS_HEADER}"));
 		request = ensureTraceRequest(request);
 		const trustedInternal = request.headers.get("X-Ploy-Trusted-Internal") === "true";
 		const runtimeHost = trustedInternal
@@ -3216,6 +3197,9 @@ export const PloyScopedService = {
 		ctx: HandlerContext,
 	): Promise<Response> {
 		const props = ctx.props && "service" in ctx.props ? ctx.props : undefined;
+		if (props?.projectId) {
+			announceScopedCall(props.projectId);
+		}
 		if (props?.service === "fs" && props.fs) {
 			return await handleFsScopedRequest(request, env, props.fs);
 		}
@@ -3311,7 +3295,8 @@ export const PloyDeploymentService = {
 			host: props.targetHost,
 			callerDeploymentId: props.callerDeploymentId,
 		};
-		announceToTail({ [SERVICE_CALL_MARKER]: serviceCall });
+		// eslint-disable-next-line no-console
+		console.info({ [SERVICE_CALL_MARKER]: serviceCall });
 
 		const depth = serviceInvocationDepth(request);
 		if (depth >= MAX_SERVICE_DEPTH) {
@@ -3378,18 +3363,11 @@ const dispatcher = {
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
 		> = {};
-		let requestLogs: RequestLogsState = "full";
-		// Diagnostics wait until it is known whether the request may be recorded.
-		let undecided: DiagnosticEvent[] | undefined = [];
-		const send = (diagnostic: DiagnosticEvent) => {
-			if (requestLogs === "full") {
-				ctx.waitUntil?.(sendDiagnostic(env, diagnostic));
-			}
-		};
+		// A request that reaches no deployment is not recorded either: its host
+		// can still belong to a project whose request logs are off.
+		let requestLogs = "unknown" as RequestLogsState;
 		const decideRequestLogs = (state: RequestLogsState) => {
 			requestLogs = state;
-			undecided?.forEach(send);
-			undecided = undefined;
 			decideReports(state);
 		};
 		const emit = (
@@ -3399,7 +3377,10 @@ const dispatcher = {
 			dependency?: DiagnosticEvent["service"],
 		) => {
 			const eventId = crypto.randomUUID();
-			const diagnostic: DiagnosticEvent = {
+			if (requestLogs !== "full") {
+				return eventId;
+			}
+			const task = sendDiagnostic(env, {
 				version: 1,
 				eventId,
 				dependency,
@@ -3416,23 +3397,15 @@ const dispatcher = {
 				timestamp: new Date().toISOString(),
 				durationMs: performance.now() - attemptStarted,
 				streamState: "unknown",
-			};
-			if (undecided) {
-				undecided.push(diagnostic);
-			} else {
-				send(diagnostic);
-			}
+			});
+			ctx.waitUntil?.(task);
 			return eventId;
 		};
-		let hostRequestLogs: "off" | undefined;
 		let resolveFailure: string | undefined;
 		const resolverService: Fetcher = {
 			fetch: async (input, init) => {
 				try {
 					const response = await env.internal.fetch(input, init);
-					hostRequestLogs = response.headers.has(REQUEST_LOGS_HEADER)
-						? "off"
-						: undefined;
 					if (response.status >= 500) {
 						resolveFailure = emit(
 							"dependency_failure",
@@ -3479,11 +3452,7 @@ const dispatcher = {
 					: urlHost;
 
 			if (isFilesOriginHost(env, host)) {
-				const file = await handleFilesOriginRequest(event, env);
-				decideRequestLogs(
-					file.headers.has(REQUEST_LOGS_HEADER) ? "off" : "full",
-				);
-				return file;
+				return await handleFilesOriginRequest(event, env);
 			}
 
 			if (host.startsWith("localhost")) {
@@ -3587,8 +3556,6 @@ const dispatcher = {
 						return {
 							value: {
 								deployment: resolved,
-								failed: isNegative && resolveFailure !== undefined,
-								requestLogs: isNegative ? hostRequestLogs : undefined,
 							},
 							expiration: Date.now() + ttl,
 						};
@@ -3596,11 +3563,7 @@ const dispatcher = {
 				);
 				deployment = cached.deployment;
 				decideRequestLogs(
-					deployment
-						? resolvedRequestLogs(deployment)
-						: cached.failed
-							? "unknown"
-							: (cached.requestLogs ?? "full"),
+					deployment ? resolvedRequestLogs(deployment) : "unknown",
 				);
 				// Only ordinary host resolutions seed the bounded stale-if-error fallback
 				// map. Exact browser pins and trusted delivery scopes must fail closed.
@@ -3613,35 +3576,18 @@ const dispatcher = {
 					? getDeploymentFallback(host)
 					: { hit: false as const, deployment: null };
 				if (fallback.hit) {
-					const text = "[handler] Serving stale deployment fallback";
-					report(
-						"warn",
-						text,
-						[
-							text,
-							{
-								hostname: host,
-								hasDeployment: fallback.deployment !== null,
-								error: formatError(error),
-							},
-						],
-						error,
-					);
-					deployment = fallback.deployment && {
-						...fallback.deployment,
-						requestLogsOutdated: true,
-					};
-					if (deployment) {
-						decideRequestLogs(resolvedRequestLogs(deployment));
+					report("warn", "[handler] Serving stale deployment fallback", error, {
+						hostname: host,
+						hasDeployment: fallback.deployment !== null,
+					});
+					deployment = fallback.deployment;
+					if (deployment?.requestLogs === "off") {
+						decideRequestLogs("off");
 					}
 				} else {
-					const text = "[handler] Failed to resolve deployment";
-					report(
-						"error",
-						text,
-						[text, { hostname: host, error: formatError(error) }],
-						error,
-					);
+					report("error", "[handler] Failed to resolve deployment", error, {
+						hostname: host,
+					});
 					Object.assign(observation, platformDependencyFailure);
 					emit("platform_failure", "unavailable", resolveFailure);
 					return createServiceUnavailableResponse(
@@ -3792,7 +3738,8 @@ const dispatcher = {
 			};
 			emit("scope", "none");
 			// Native dispatcher identity lets the tail distinguish this from customer logs.
-			announceToTail({
+			// eslint-disable-next-line no-console
+			console.info({
 				__ployRequestScope: {
 					requestId,
 					deploymentId,
@@ -4148,7 +4095,10 @@ const dispatcher = {
 						headers.set(REQUEST_LOGS_HEADER, requestLogs);
 					}
 					// Lets the tail join the user worker's CPU time onto this request.
-					announceToTail({ __ployUserWorkerAttempt: attemptId });
+					// eslint-disable-next-line no-console
+					console.info({
+						__ployUserWorkerAttempt: workerUsageKey(projectId, attemptId),
+					});
 					return attributeDependencyFailure(
 						await defaultEntrypoint.fetch(new Request(event, { headers })),
 					);
@@ -4186,8 +4136,7 @@ const dispatcher = {
 				}
 			})().catch((error: unknown) => {
 				if (phase !== "invoke") {
-					const text = "[handler] Platform request failed";
-					report("error", text, [text, formatError(error)], error);
+					report("error", "[handler] Platform request failed", error);
 					emit("platform_failure", "internal");
 					return new Response("Internal Server Error", { status: 500 });
 				}
@@ -4221,21 +4170,13 @@ const dispatcher = {
 				env.RESPONSE_COMPRESSION,
 			);
 		};
-		const announceFailure = (attribution: ResponseAttribution) => {
-			if (requestLogs !== "full") {
-				announceToTail({
-					[REQUEST_FAILURE_MARKER]: countedFailure(attribution),
-				});
-			}
-		};
 		let response: Response;
 		try {
 			response = await handleRequest();
 		} catch (error) {
-			if (undecided) {
-				decideRequestLogs("unknown");
-			}
-			const attribution: ResponseAttribution = {
+			// eslint-disable-next-line no-console
+			console.error("[handler] Request failed", {
+				...(requestLogs === "full" ? { request_id: requestId } : {}),
 				response_source: responseSource,
 				failure_domain: "unknown",
 				error_code:
@@ -4243,13 +4184,7 @@ const dispatcher = {
 						? "worker_invocation_failed"
 						: "platform_request_failed",
 				attribution: "unknown",
-			};
-			// eslint-disable-next-line no-console
-			console.error("[handler] Request failed", {
-				...(requestLogs === "full" ? { request_id: requestId } : {}),
-				...attribution,
 			});
-			announceFailure(attribution);
 			// An uncaught error reaches the edge without the header that keeps the
 			// request out of its records. A calling worker is told of the error.
 			if (
@@ -4261,7 +4196,7 @@ const dispatcher = {
 			// In place of the line that the runtime reports for an uncaught error,
 			// so that the request costs the same.
 			// eslint-disable-next-line no-console
-			console.error("[handler] Uncaught error", errorType(error));
+			console.error("[handler] Uncaught error");
 			return new Response("Internal Server Error", {
 				status: 500,
 				headers: { [REQUEST_LOGS_HEADER]: "off" },
@@ -4280,9 +4215,6 @@ const dispatcher = {
 		) {
 			observation.failure_domain = "unknown";
 			observation.error_code = "unknown";
-		}
-		if (response.status >= 500) {
-			announceFailure(observation);
 		}
 		response = withRequestAttribution(response, requestId, observation);
 		if (requestLogs !== "full") {

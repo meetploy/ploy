@@ -23,11 +23,7 @@ import { ErrorIssuesList } from "@/components/errors/error-issues-list";
 import { FailureCauseBreakdown } from "@/components/errors/failure-cause-breakdown";
 import { FailuresChart } from "@/components/errors/failures-chart";
 import { RecentFailuresTable } from "@/components/errors/recent-failures-table";
-import { RequestLogsOffNote } from "@/components/request-logs/request-logs-off-notes";
-import {
-	OFF_FOR_PROJECT,
-	RequestLogsOffNotice,
-} from "@/components/request-logs/request-logs-off-notice";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -118,11 +114,9 @@ export default function ErrorsPage({
 	const unhandledEvents = issueList
 		.filter((issue) => issue.mechanism === "uncaught")
 		.reduce((sum, issue) => sum + issue.count, 0);
-	const pathsOff = issues.data?.requestLogs === "off";
 	const affectedPaths = issues.data?.pathCount ?? 0;
 
 	const summary = errors.data?.summary;
-	const off = errors.data?.requestLogs === "off";
 	const cpuLimitMs = errors.data?.cpuLimitMs;
 	const plan = errors.data ? PLAN_LABELS[errors.data.plan] : undefined;
 	const cpuLimitNote =
@@ -161,6 +155,11 @@ export default function ErrorsPage({
 				</div>
 			</div>
 
+			<RequestLogsOffNotice>
+				Newer failed requests are only counted, per hour and without a cause.
+				Newer issues have no path.
+			</RequestLogsOffNotice>
+
 			<Tabs
 				value={tab}
 				onValueChange={(value) => setTab(value as ErrorsTab)}
@@ -172,15 +171,11 @@ export default function ErrorsPage({
 					<TabsTrigger value="alerts">Alerts</TabsTrigger>
 				</TabsList>
 
-				<TabsContent value="alerts" className="space-y-6">
-					<RequestLogsOffNote place="alerts" />
+				<TabsContent value="alerts">
 					{tab === "alerts" && <ErrorAlertsPanel projectId={projectId} />}
 				</TabsContent>
 
 				<TabsContent value="issues" className="space-y-6">
-					<RequestLogsOffNotice>
-						Errors have the full hour instead of their exact time, and no path.
-					</RequestLogsOffNotice>
 					<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
 						<AnalyticsMetricCard
 							title="Issues"
@@ -206,8 +201,7 @@ export default function ErrorsPage({
 						/>
 						<AnalyticsMetricCard
 							title="Affected Paths"
-							value={pathsOff ? "Off" : affectedPaths.toLocaleString()}
-							description={pathsOff ? OFF_FOR_PROJECT : undefined}
+							value={affectedPaths.toLocaleString()}
 							icon={MessageSquareWarning}
 							iconColor="text-amber-500"
 							isLoading={issues.isLoading}
@@ -222,10 +216,6 @@ export default function ErrorsPage({
 				</TabsContent>
 
 				<TabsContent value="requests" className="space-y-6">
-					<RequestLogsOffNotice>
-						Failed requests are only counted, per full hour. A timeout counts
-						under another cause, and a client that disconnects is not a failure.
-					</RequestLogsOffNotice>
 					<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
 						<AnalyticsMetricCard
 							title="Total Requests"
@@ -249,10 +239,8 @@ export default function ErrorsPage({
 							isLoading={errors.isLoading}
 						/>
 						<AnalyticsMetricCard
-							title={off ? "CPU or Memory Limit" : "CPU Limit Exceeded"}
-							value={(
-								(off ? summary?.causes.limit : summary?.causes.cpuLimit) ?? 0
-							).toLocaleString()}
+							title="CPU Limit Exceeded"
+							value={summary?.causes.cpuLimit.toLocaleString() ?? "0"}
 							description={cpuLimitNote}
 							icon={Cpu}
 							iconColor="text-orange-500"
@@ -264,7 +252,6 @@ export default function ErrorsPage({
 						<div className="lg:col-span-2">
 							<FailuresChart
 								data={errors.data?.timeseries ?? []}
-								causes={summary?.causes}
 								isLoading={errors.isLoading}
 							/>
 						</div>
@@ -278,7 +265,6 @@ export default function ErrorsPage({
 					<RecentFailuresTable
 						failures={recent.data?.failures ?? []}
 						isLoading={recent.isLoading}
-						off={recent.data?.requestLogs === "off"}
 						logsPath={logsPath}
 					/>
 				</TabsContent>

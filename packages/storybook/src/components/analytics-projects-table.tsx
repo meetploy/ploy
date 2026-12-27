@@ -26,10 +26,8 @@ export interface ProjectUsageRow {
 	responseBytes: number;
 	/** Total CPU time across all requests, in milliseconds. */
 	cpuTime: number;
-	/** Requests are only counted, so wall and response times are not known. */
-	requestLogsOff?: boolean;
 	/** Total wall time across all requests, in milliseconds. */
-	wallTime: number | null;
+	wallTime: number;
 	/** Mean wall time per request, in milliseconds; null when nothing was timed. */
 	avgResponseTime: number | null;
 }
@@ -85,7 +83,7 @@ const COLUMNS: Column[] = [
 		key: "wallTime",
 		label: "Wall time",
 		numeric: true,
-		sortValue: (r) => r.wallTime ?? -1,
+		sortValue: (r) => r.wallTime,
 	},
 	{
 		key: "avgResponseTime",
@@ -235,12 +233,10 @@ export function AnalyticsProjectsTable({
 										{formatDuration(row.cpuTime)}
 									</TableCell>
 									<TableCell className="text-right tabular-nums">
-										{row.requestLogsOff ? "Off" : formatDuration(row.wallTime)}
+										{formatDuration(row.wallTime)}
 									</TableCell>
 									<TableCell className="text-right tabular-nums">
-										{row.requestLogsOff
-											? "Off"
-											: formatDuration(row.avgResponseTime)}
+										{formatDuration(row.avgResponseTime)}
 									</TableCell>
 								</TableRow>
 							))}

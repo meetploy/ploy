@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { serve } from "@hono/node-server";
 import Database from "better-sqlite3";
 import { Hono } from "hono";
 
+import { publishDbUsageLogEntry } from "@meetploy/cache";
 import {
 	StorageMode,
 	deleteTursoDatabaseStorage,
@@ -29,6 +31,7 @@ import {
 	DB_NOT_SENT_HEADER,
 	DbLimitError,
 	decodeDbParams,
+	dbUsagePrice,
 	dependencyFailureAttribution,
 	requestId,
 	REQUEST_ID_HEADER,
@@ -67,7 +70,6 @@ import {
 } from "./read-only.js";
 import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
 import { DatabaseBusyError } from "./statement-limit.js";
-import { enqueueDBUsage } from "./usage.js";
 
 import type { Context } from "hono";
 
@@ -75,6 +77,83 @@ function resolveDbLimits() {
 	return getDbLimits(process.env, (invalid) => {
 		logger.warn("Invalid DB limit configuration, using fallback", {
 			...invalid,
+		});
+	});
+}
+
+// Query insights sampling rate (0.0 to 1.0, default 1.0 = 100%)
+const QUERY_INSIGHTS_SAMPLE_RATE = parseFloat(
+	process.env.QUERY_INSIGHTS_SAMPLE_RATE || "1.0",
+);
+const MAX_QUERY_TEXT_LENGTH = 2000;
+
+function normalizeQuery(query: string): string {
+	let normalized = query
+		.replace(/'[^']*'/g, "?")
+		.replace(/"[^"]*"/g, "?")
+		.replace(/\b\d+(\.\d+)?\b/g, "?")
+		.replace(/\s+/g, " ")
+		.trim();
+
+	if (normalized.length > MAX_QUERY_TEXT_LENGTH) {
+		normalized = normalized.substring(0, MAX_QUERY_TEXT_LENGTH);
+	}
+
+	return normalized;
+}
+
+function hashQuery(normalizedQuery: string): string {
+	return createHash("sha256")
+		.update(normalizedQuery)
+		.digest("hex")
+		.slice(0, 16);
+}
+
+function shouldSampleQuery(): boolean {
+	return Math.random() < QUERY_INSIGHTS_SAMPLE_RATE;
+}
+
+interface QueryInsightsData {
+	query: string;
+	durationMs: number;
+	queryPlan?: string;
+}
+
+function enqueueDBUsage(
+	organizationId: string,
+	databaseId: string,
+	rowsRead: number,
+	rowsWritten: number,
+	metadata?: Record<string, unknown>,
+	queryInsights?: QueryInsightsData,
+): void {
+	const price = dbUsagePrice(rowsRead, rowsWritten);
+	const enhancedMetadata: Record<string, unknown> = { ...metadata };
+
+	if (queryInsights && shouldSampleQuery()) {
+		const normalizedQuery = normalizeQuery(queryInsights.query);
+		enhancedMetadata.queryHash = hashQuery(normalizedQuery);
+		enhancedMetadata.queryText = normalizedQuery;
+		enhancedMetadata.durationMs = queryInsights.durationMs;
+		if (queryInsights.queryPlan) {
+			enhancedMetadata.queryPlan = queryInsights.queryPlan;
+		}
+	}
+
+	void publishDbUsageLogEntry({
+		id: randomUUID(),
+		createdAt: new Date().toISOString(),
+		organizationId,
+		databaseId,
+		rowsRead,
+		rowsWritten,
+		price,
+		metadata: enhancedMetadata,
+	}).catch((error: unknown) => {
+		logger.warn("Failed to enqueue DB usage log entry", {
+			organizationId,
+			databaseId,
+			error: error instanceof Error ? error.message : String(error),
 		});
 	});
 }

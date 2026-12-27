@@ -9,8 +9,7 @@ import {
 	vi,
 } from "vitest";
 
-import { logger, withRequestLogContext } from "@meetploy/logger";
-import { fullHour } from "@meetploy/shared";
+import { logger } from "@meetploy/logger";
 
 import { createCacheStore } from "./cache-store.js";
 import { cacheRoutes } from "./routes/cache.js";
@@ -130,47 +129,6 @@ describe("cache store", () => {
 		await write("a:c:y1", VALUE);
 		expect(await left("third")).toBe(0);
 		expect(await left("soon", "first", "x0", "y1")).toBe(4);
-		await expectConsistent();
-	});
-
-	it.each(["off", "undecided"] as const)(
-		"keeps only the full hour of a write with request logs %s",
-		async (requestLogs) => {
-			const store = createStore();
-			const start = Date.now();
-			await store.set("a", "a:c:full", VALUE);
-			await withRequestLogContext({ requestLogs }, async () => {
-				await store.set("a", "a:c:kept", VALUE);
-				await store.set("a", "a:c:short", VALUE, 60);
-			});
-			const time = async (set: string, name: string) =>
-				Number(await redis.zscore(`cache-usage:a:${set}`, `a:c:${name}`));
-
-			expect(await time("written", "full")).toBeGreaterThanOrEqual(start);
-			for (const name of ["kept", "short"]) {
-				expect([
-					fullHour(new Date(start)).getTime(),
-					fullHour(new Date()).getTime(),
-				]).toContain(await time("written", name));
-			}
-			expect(await time("expiry", "short")).toBeGreaterThanOrEqual(
-				start + 60_000,
-			);
-			expect(await redis.ttl("a:c:short")).toBeGreaterThan(55);
-			await expectConsistent();
-		},
-	);
-
-	it("makes room among entries that have only the full hour", async () => {
-		const store = createStore();
-		await withRequestLogContext({ requestLogs: "off" }, async () => {
-			for (let index = 0; index < 30; index++) {
-				expect(await store.set("a", `a:c:${index}`, VALUE)).toBe(true);
-				expect(await redis.exists(`a:c:${index}`)).toBe(1);
-			}
-		});
-		expect(await chargedBytes("a")).toBeLessThanOrEqual(LIMIT);
-		expect((await entries("a")).length).toBeGreaterThan(5);
 		await expectConsistent();
 	});
 

@@ -13,13 +13,12 @@ import {
 	vi,
 } from "vitest";
 
-import { redisClient } from "@meetploy/cache";
 import {
 	closeDatabase,
 	db,
 	eq,
+	OrganizationPlan,
 	ProjectStatus,
-	RequestLogs,
 	sql,
 	tables,
 } from "@meetploy/db";
@@ -27,18 +26,6 @@ import {
 	REQUEST_LOGS_CHANGE_SECONDS,
 	REQUEST_LOGS_SETTING_ID,
 } from "@meetploy/shared";
-import { analyticsCorrelationCacheKey } from "@meetploy/tools/analytics-identity";
-import { lockProductAnalytics } from "@meetploy/tools/analytics-request-logs";
-import {
-	createAnalyticsKey,
-	ingestProductAnalytics,
-	saveAnalyticsConfig,
-} from "@meetploy/tools/product-analytics";
-import {
-	ingestWebAnalyticsBeacon,
-	saveWebAnalyticsSite,
-	webAnalyticsSiteCacheKey,
-} from "@meetploy/tools/web-analytics";
 
 import { projects } from "./projects.js";
 
@@ -64,7 +51,7 @@ const members = {
 };
 type Member = keyof typeof members;
 
-const OFF = { requestLogs: "off", deleteStoredRequestData: "DELETE" };
+const OFF = { requestLogs: "off", confirmRecordingStops: true };
 const FULL = { requestLogs: "full" };
 
 let currentUser: string | undefined;
@@ -85,6 +72,7 @@ app.onError((error, c) =>
 interface Setting {
 	requestLogs: string;
 	available: boolean;
+	retentionDays: number;
 	appliesAt: string | null;
 	changes: {
 		oldValue: string;
@@ -172,10 +160,25 @@ describe("the request logs setting", () => {
 		expect(await response.json()).toEqual({
 			requestLogs: "full",
 			available: false,
-			analyticsInUse: [],
+			retentionDays: 3,
 			appliesAt: null,
 			changes: [],
 		});
+	});
+
+	it("says how long the stored request logs of the project are kept", async () => {
+		const keptFor = async (values: {
+			plan?: OrganizationPlan;
+			logRetentionDays?: number | null;
+		}) => {
+			await db.update(tables.organization).set(values);
+			return ((await (await read("viewer")).json()) as Setting).retentionDays;
+		};
+		expect(await keptFor({ plan: OrganizationPlan.PRO })).toBe(90);
+		expect(await keptFor({ logRetentionDays: 14 })).toBe(14);
+		expect(
+			await keptFor({ plan: OrganizationPlan.FREE, logRetentionDays: null }),
+		).toBe(3);
 	});
 
 	it("cannot be turned off before an operator allows it", async () => {
@@ -195,10 +198,10 @@ describe("the request logs setting", () => {
 
 	it.each([
 		{ requestLogs: "off" },
-		{ requestLogs: "off", deleteStoredRequestData: "delete" },
-		{ requestLogs: "off", deleteStoredRequestData: true },
-		{ requestLogs: "off", confirmation: "DELETE" },
-		{ requestLogs: "none", deleteStoredRequestData: "DELETE" },
+		{ requestLogs: "off", confirmRecordingStops: false },
+		{ requestLogs: "off", confirmRecordingStops: "true" },
+		{ requestLogs: "off", confirmation: true },
+		{ requestLogs: "none", confirmRecordingStops: true },
 	])("is not turned off without the confirmation: %o", async (body) => {
 		await allowOff(true);
 		expect((await change("owner", body)).status).toBe(400);
@@ -281,229 +284,6 @@ describe("the request logs setting", () => {
 			change("owner", OFF),
 		]);
 		expect(await stored()).toEqual({ requestLogs: "off", changes: 1 });
-	});
-
-	describe("with web and product analytics", () => {
-		const userAgent =
-			"Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15";
-		const productConfig = {
-			enabled: true,
-			allowedOrigins: ["https://app.example.com"],
-			eventSchemas: [{ name: "visit", version: 1, properties: {} }],
-			monthlyEventLimit: 1000,
-			retentionDays: 30,
-		};
-		const web = async (enabled: boolean) =>
-			await saveWebAnalyticsSite(projectId, { enabled, autoInject: true });
-		const visit = async (site: string) =>
-			await ingestWebAnalyticsBeacon(redisClient, {
-				projectId,
-				deploymentId: "deployment",
-				host: "app.example.com",
-				clientIp: "198.51.100.1",
-				userAgent,
-				beacon: { v: 1, site, id: randomUUID(), path: "/", nav: "load" },
-			});
-		const productEvent = async (key: string) =>
-			await ingestProductAnalytics(key, undefined, {
-				version: 1,
-				consent: true,
-				events: [
-					{
-						id: randomUUID(),
-						name: "visit",
-						version: 1,
-						timestamp: new Date().toISOString(),
-						anonymousId: randomUUID(),
-						properties: {},
-					},
-				],
-			});
-		const inUse = async () =>
-			((await (await read("viewer")).json()) as { analyticsInUse: string[] })
-				.analyticsInUse;
-
-		beforeEach(async () => {
-			await db.delete(tables.webAnalyticsSite);
-			await db.delete(tables.webAnalyticsEvent);
-			await db.delete(tables.productAnalyticsConfig);
-			await allowOff(true);
-		});
-
-		it("needs a second confirmation, which turns them off too", async () => {
-			const site = await web(true);
-			await saveAnalyticsConfig(projectId, productConfig);
-			const { key } = await createAnalyticsKey(projectId, "server", "key");
-			expect(await inUse()).toEqual(["web", "product"]);
-
-			const refused = await change("owner", OFF);
-			expect(refused.status).toBe(409);
-			expect(await refused.json()).toEqual({
-				message: expect.stringMatching(
-					/^Web analytics and Product analytics must be turned off/,
-				),
-			});
-			expect(await stored()).toEqual({ requestLogs: "full", changes: 0 });
-			expect(await visit(site.siteToken)).toBe("accepted");
-			expect(await productEvent(key)).toMatchObject({ accepted: 1 });
-
-			const confirmed = await change("owner", {
-				...OFF,
-				turnOffAnalytics: true,
-			});
-			expect(await confirmed.json()).toMatchObject({
-				requestLogs: "off",
-				analyticsInUse: [],
-			});
-			expect(await visit(site.siteToken)).toBe("disabled");
-			await expect(productEvent(key)).rejects.toMatchObject({ status: 403 });
-
-			await change("owner", FULL);
-			expect(await inUse()).toEqual([]);
-		});
-
-		it.each([
-			["web", "Web analytics must", async () => await web(true)],
-			[
-				"product",
-				"Product analytics must",
-				async () => await saveAnalyticsConfig(projectId, productConfig),
-			],
-		])("names only %s analytics if only those are on", async (...args) => {
-			const [kind, message, turnOn] = args;
-			await turnOn();
-			expect(await inUse()).toEqual([kind]);
-			const refused = await change("owner", OFF);
-			expect(((await refused.json()) as { message: string }).message).toMatch(
-				message,
-			);
-		});
-
-		it("are refused while request logs are off", async () => {
-			await change("owner", OFF);
-			await expect(web(true)).rejects.toMatchObject({
-				status: 409,
-				message: expect.stringContaining("Web analytics stores the time"),
-			});
-			await expect(
-				saveAnalyticsConfig(projectId, productConfig),
-			).rejects.toMatchObject({
-				status: 409,
-				message: expect.stringContaining("Product analytics stores the time"),
-			});
-			// Other settings can still be saved.
-			await web(false);
-			await saveAnalyticsConfig(projectId, {
-				...productConfig,
-				enabled: false,
-			});
-			await change("owner", FULL);
-			await web(true);
-			await saveAnalyticsConfig(projectId, productConfig);
-			expect(await inUse()).toEqual(["web", "product"]);
-		});
-
-		it("store nothing even if they are still marked as on", async () => {
-			const site = await web(true);
-			await saveAnalyticsConfig(projectId, productConfig);
-			const { key } = await createAnalyticsKey(projectId, "server", "key");
-			await db.update(tables.project).set({ requestLogs: RequestLogs.OFF });
-
-			// The key of the rate limit tells the minute.
-			const limits = `product-analytics:rate:ingest:${projectId}:*`;
-			await redisClient.del("none", ...(await redisClient.keys(limits)));
-			expect(await visit(site.siteToken)).toBe("disabled");
-			await expect(productEvent(key)).rejects.toMatchObject({ status: 403 });
-			expect(await redisClient.keys(limits)).toEqual([]);
-			expect(await db.query.webAnalyticsEvent.findMany()).toEqual([]);
-			expect(await db.query.productAnalyticsEvent.findMany()).toEqual([]);
-		});
-
-		it("are not served from a cache any more", async () => {
-			const keys = [
-				webAnalyticsSiteCacheKey(projectId),
-				analyticsCorrelationCacheKey(projectId),
-			];
-			await web(true);
-			for (const key of keys) {
-				await redisClient.set(key, "cached", "EX", 60);
-			}
-			await change("owner", { ...OFF, turnOffAnalytics: true });
-			expect(await redisClient.exists(...keys)).toBe(0);
-		});
-
-		it("are turned off after the events that are being stored", async () => {
-			await saveAnalyticsConfig(projectId, productConfig);
-			const order: string[] = [];
-			let changed: Promise<unknown> = Promise.resolve();
-			await db.transaction(async (tx) => {
-				// As ingesting events does until they are stored.
-				await lockProductAnalytics(tx, projectId);
-				changed = change("owner", { ...OFF, turnOffAnalytics: true }).then(() =>
-					order.push("changed"),
-				);
-				await new Promise((resolve) => setTimeout(resolve, 200));
-				order.push("stored");
-			});
-			await changed;
-			expect(order).toEqual(["stored", "changed"]);
-		});
-
-		it("wait for a change of the setting that is not finished", async () => {
-			let results: Promise<PromiseSettledResult<unknown>[]> | undefined;
-			await db.transaction(async (tx) => {
-				await tx
-					.update(tables.project)
-					.set({ requestLogs: RequestLogs.OFF })
-					.where(eq(tables.project.id, projectId));
-				results = Promise.allSettled([
-					web(true),
-					saveAnalyticsConfig(projectId, productConfig),
-				]);
-				await new Promise((resolve) => setTimeout(resolve, 200));
-			});
-			expect(await results).toEqual([
-				{
-					status: "rejected",
-					reason: expect.objectContaining({ status: 409 }),
-				},
-				{
-					status: "rejected",
-					reason: expect.objectContaining({ status: 409 }),
-				},
-			]);
-			expect(await inUse()).toEqual([]);
-		});
-
-		it("are never on together with request logs off, whoever is first", async () => {
-			const site = await web(true);
-			await saveAnalyticsConfig(projectId, productConfig);
-			const { key } = await createAnalyticsKey(projectId, "server", "key");
-			for (let round = 0; round < 10; round++) {
-				await change("owner", FULL);
-				await web(true);
-				await saveAnalyticsConfig(projectId, productConfig);
-				const results = await Promise.allSettled([
-					visit(site.siteToken),
-					productEvent(key),
-					web(true),
-					change("owner", { ...OFF, turnOffAnalytics: true }),
-					saveAnalyticsConfig(projectId, productConfig),
-					visit(site.siteToken),
-					productEvent(key),
-					web(true),
-				]);
-				for (const result of results) {
-					if (result.status === "rejected") {
-						expect([403, 409]).toContain(
-							(result.reason as { status?: number }).status,
-						);
-					}
-				}
-				expect(await inUse()).toEqual([]);
-				expect((await stored()).requestLogs).toBe("off");
-			}
-		});
 	});
 
 	it("is gone with a deleted project", async () => {

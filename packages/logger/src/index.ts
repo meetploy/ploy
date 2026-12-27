@@ -14,7 +14,6 @@ export {
 	getRequestLogContext,
 	requestLogMode,
 	withRequestLogContext,
-	type RequestLogContext,
 	type RequestLogMode,
 } from "./request-context.js";
 
@@ -44,8 +43,6 @@ const PinoLevelToSeverityLookup: Record<string, string> = {
 
 class LLMGatewayLogger {
 	private logger: Logger;
-	/** Without the bindings of a child logger, which can name a project. */
-	private unbound: Logger;
 
 	public constructor(options: LoggerOptions = {}) {
 		const {
@@ -83,7 +80,6 @@ class LLMGatewayLogger {
 				},
 			}),
 		});
-		this.unbound = this.logger;
 	}
 
 	private getDefaultLevel(): LogLevel {
@@ -175,27 +171,21 @@ class LLMGatewayLogger {
 		level: LogLevel,
 		message: string,
 		extra: Error | object | undefined,
-		requestLogs = requestLogMode(),
 	): void {
+		const requestLogs = requestLogMode();
 		if (requestLogs === "undecided") {
-			waitForRequestLogs((decided) => {
-				this.write(level, message, extra, decided);
+			waitForRequestLogs(() => {
+				this.write(level, message, extra);
 			});
-			return;
+		} else if (requestLogs === "full") {
+			const fields =
+				extra instanceof Error
+					? { err: extra }
+					: this.serializeErrors(extra ?? {});
+			this.logger[level]({ ...this.getTraceContext(), ...fields }, message);
+		} else if (["warn", "error", "fatal"].includes(level)) {
+			this.logger[level](anonymousFields(extra), message);
 		}
-		if (requestLogs === "off") {
-			if (level === "warn" || level === "error" || level === "fatal") {
-				this.unbound[level](anonymousFields(extra), message);
-			}
-			return;
-		}
-		const fields =
-			extra instanceof Error
-				? { err: extra }
-				: extra
-					? this.serializeErrors(extra)
-					: {};
-		this.logger[level]({ ...this.getTraceContext(), ...fields }, message);
 	}
 
 	// Core logging methods
@@ -225,11 +215,11 @@ class LLMGatewayLogger {
 
 	// Create child logger with additional context
 	public child(bindings: object): LLMGatewayLogger {
+		const childPino = this.logger.child(bindings);
 		const childLogger = Object.create(
 			LLMGatewayLogger.prototype,
 		) as LLMGatewayLogger;
-		childLogger.logger = this.logger.child(bindings);
-		childLogger.unbound = this.unbound;
+		(childLogger as unknown as { logger: Logger }).logger = childPino;
 		return childLogger;
 	}
 }
