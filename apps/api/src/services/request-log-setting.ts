@@ -12,6 +12,7 @@ import {
 import {
 	REQUEST_LOGS_CHANGE_SECONDS,
 	REQUEST_LOGS_SETTING_ID,
+	resolveLogRetentionDays,
 } from "@meetploy/shared";
 
 const MAX_CHANGES = 100;
@@ -36,6 +37,9 @@ export async function readRequestLogSetting(projectId: string) {
 				status: { ne: ProjectStatus.DELETED },
 			},
 			columns: { requestLogs: true },
+			with: {
+				organization: { columns: { plan: true, logRetentionDays: true } },
+			},
 		}),
 		db.query.projectRequestLogsChange.findMany({
 			where: { projectId: { eq: projectId } },
@@ -46,15 +50,17 @@ export async function readRequestLogSetting(projectId: string) {
 		}),
 		canTurnRequestLogsOff(),
 	]);
-	if (!project) {
+	if (!project?.organization) {
 		throw new HTTPException(404, { message: "Project not found" });
 	}
+	const { plan, logRetentionDays } = project.organization;
 	const appliesAt = changes[0]
 		? changes[0].createdAt.getTime() + REQUEST_LOGS_CHANGE_SECONDS * 1000
 		: 0;
 	return {
 		requestLogs: project.requestLogs,
 		available,
+		retentionDays: resolveLogRetentionDays(plan, logRetentionDays),
 		appliesAt: appliesAt > Date.now() ? new Date(appliesAt) : null,
 		changes,
 	};

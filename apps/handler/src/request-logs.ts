@@ -1,6 +1,5 @@
-import { fullHour, type RequestLogsSetting } from "@meetploy/shared";
-
 import type { ResolvedDeployment } from "./api.js";
+import type { RequestLogsSetting } from "@meetploy/shared";
 
 /**
  * "unknown" if the setting could not be read in time. Nothing about the
@@ -75,20 +74,4 @@ export function anonymousOutboundRequest(
 		}
 	}
 	return new Request(request, { headers });
-}
-
-interface AnonymousLog {
-	id: string;
-	createdAt: string;
-	timestamp: number;
-}
-
-/** A log line that leads back to no request: a random id and the full hour. */
-export function anonymousLog<T extends AnonymousLog>(log: T): T {
-	return {
-		...log,
-		id: crypto.randomUUID(),
-		createdAt: fullHour(new Date(log.createdAt)).toISOString(),
-		timestamp: fullHour(log.timestamp).getTime(),
-	};
 }

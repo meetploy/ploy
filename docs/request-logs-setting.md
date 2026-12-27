@@ -35,16 +35,18 @@ If it is not 0, fix forward.
 
 ## Changing it
 
-`PATCH /projects/{id}/request-log-setting` with `{ "requestLogs": "off", "deleteStoredRequestData": "DELETE" }`. Owners and admins only. The second field confirms that the stored request data is deleted for good; without it the change is refused. `full` needs no confirmation.
+`PATCH /projects/{id}/request-log-setting` with `{ "requestLogs": "off", "confirmRecordingStops": true }`. Owners and admins only. The second field confirms that requests are no longer recorded from then on.
 
-`GET` on the same path returns the setting, whether it can be turned off, and who changed it when. Every member may read it. The change and its record in `project_request_logs_change` are written together or not at all. Changes keep their exact time, because they are about the member who made them and not about a caller.
+**Turning it off deletes and changes nothing that is stored.** Stored rows stay until their normal retention ends: 3, 90 or 365 days by plan, or the organization's own `log_retention_days`. `retentionDays` in the answer has the number for the project. Turned on again, requests are recorded from then on.
+
+`GET` on the same path returns the setting, whether it can be turned off, and who changed it when. Every member may read it. The change and its record in `project_request_logs_change` are written together or not at all.
 
 A change takes effect within 35 seconds: the resolver keeps a host for up to 30 seconds and the handler for 5. This holds for the default cache times. `appliesAt` in the answer says until when.
 
 ## Where the cut is
 
 1. The internal API returns the setting with the deployment of a host. The host lookup already reads the project, so there is no additional query.
-2. The handler passes the setting to its tail worker with the marker of the request. For `off`, the tail sends only numbers and the full hour to `/requests/count`. Console lines of the app are kept with a random id and the full hour, without URL, trace id or browser.
+2. The handler passes the setting to its tail worker with the marker of the request. For `off`, the tail sends only numbers and the full hour to `/requests/count`. Console lines of the app keep their exact time and id, but have no URL, trace id or browser.
 3. The ingest routes read the setting again. A request that arrives in full for a project that is off is only counted, and no line of the internal API names it.
 
 If the setting cannot be read, it counts as `off`. The handler then answers the visitor from its cache as before. The tail asks for the setting again with nothing but the host, and drops the event if there is no answer: the internal API would have to take it anyway.
@@ -58,14 +60,8 @@ Every response of such a project carries `X-Ploy-Request-Logs: off`, so that a p
 - **Service bindings.** Each side follows its own setting. If the calling project is off, the row of the called one names neither the calling deployment nor anything that came with the call.
 - **Public address.** Requests a worker of such a project sends to the internet lose `x-ploy-*`, `x-request-id`, `x-trace-id`, `traceparent`, `tracestate` and `x-real-ip`, and `origin` and `referer` if they name a host of the project itself. An app that passes on its incoming headers would otherwise name its caller to another project. `X-Forwarded-For` is left alone; Ploy does not store it. The called project sees the address of the handler, which all projects share.
 
-### Markers in the logs
-
-The handler and its tail worker talk through lines in the handler's own log. Events of customer code reach the tail through an entrypoint of their own (`UserWorkerTail`), so an app that logs such a line cannot be taken for the handler.
-
 ## Not covered yet
 
 - Diagnostic events, lines the handler prints, and the request log and traces of the internal API.
-- Sign-in limits and addresses in Ploy Auth, usage tables, error reports and alerts.
+- Sign-in limits and addresses in Ploy Auth, and the path in error reports and alerts.
 - Web and product analytics are ignored by the handler but not refused where they are turned on.
-- Data stored before the change, and what waits in Redis at that moment, is not deleted yet.
-- Database backups keep deleted data for as long as the backups are kept.

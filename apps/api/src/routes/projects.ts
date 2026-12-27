@@ -848,6 +848,10 @@ const requestLogSettingSchema = z.object({
 	available: z.boolean().openapi({
 		description: "Whether request logs can be turned off on this installation",
 	}),
+	retentionDays: z.number().openapi({
+		description:
+			"How many days the stored request logs of the project are kept, also after they are turned off",
+	}),
 	appliesAt: z.date().nullable().openapi({
 		description:
 			"When every request follows the last change; null once that time has passed",
@@ -917,7 +921,7 @@ const updateRequestLogSetting = createRoute({
 	method: "patch",
 	path: "/{id}/request-log-setting",
 	description:
-		"Choose whether the project keeps request logs. With `off`, requests are only counted for billing. Turning them off deletes the request data stored so far, which must be confirmed with `deleteStoredRequestData`. Owners and admins only.",
+		"Choose whether the project keeps request logs. With `off`, requests are only counted for billing. Nothing stored is deleted: it is kept for `retentionDays` as before. Turning them off must be confirmed with `confirmRecordingStops`. Owners and admins only.",
 	request: {
 		params: z.object({ id: z.string() }),
 		body: {
@@ -927,19 +931,19 @@ const updateRequestLogSetting = createRoute({
 					schema: z
 						.strictObject({
 							requestLogs: z.enum(["full", "off"]),
-							deleteStoredRequestData: z.literal("DELETE").optional().openapi({
+							confirmRecordingStops: z.literal(true).optional().openapi({
 								description:
-									"Required to turn request logs off: confirms that the stored request data of the project is deleted for good.",
+									"Required to turn request logs off: confirms that requests are no longer recorded from then on. Nothing stored is deleted.",
 							}),
 						})
 						.refine(
 							(body) =>
 								body.requestLogs === "full" ||
-								body.deleteStoredRequestData === "DELETE",
+								body.confirmRecordingStops === true,
 							{
-								path: ["deleteStoredRequestData"],
+								path: ["confirmRecordingStops"],
 								message:
-									'Turning request logs off deletes the stored request data of the project. Confirm it with "DELETE".',
+									"With request logs off, requests are no longer recorded. Confirm it with true.",
 							},
 						),
 				},

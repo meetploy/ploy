@@ -334,18 +334,17 @@ describe("a request of a project with request logs off", () => {
 });
 
 describe("a console line of a project with request logs off", () => {
-	it("is kept without its request, its caller or an exact time", async () => {
-		expect((await post("/logs/ingest", consoleLog(off))).status).toBe(200);
+	it("is kept with its exact time, without its request and its caller", async () => {
+		const sent = consoleLog(off);
+		expect((await post("/logs/ingest", sent)).status).toBe(200);
 		const [line, ...others] = await entries(LIVE_LOG_STREAM);
 		expect(others).toEqual([]);
 		expect(line).toContain("a line of the app");
-		for (const secret of [...SECRETS, "line-id", off.host]) {
+		for (const secret of [...SECRETS, off.host]) {
 			expect(line).not.toContain(secret);
 		}
-		for (const time of line.match(/\d{4}-\d\d-\d\dT[\d:.]+Z/g) ?? []) {
-			expect(Date.parse(time) % 3_600_000).toBe(0);
-		}
-		expect(line).toMatch(/\d{4}-\d\d-\d\dT/);
+		expect(line).toContain("line-id");
+		expect(line).toContain(sent.event.logs[0].createdAt);
 	});
 });
 

@@ -38,6 +38,8 @@ export interface ScopedServiceProps {
 	prefixes?: string[];
 	/** Headers forced onto every forwarded request; other X-Ploy-* headers are removed. */
 	headers?: Record<string, string>;
+	/** Project whose worker holds this binding; pins the call's CPU time to it. */
+	projectId?: string;
 	/** Deployment whose worker holds this binding; pins failure evidence to it. */
 	deploymentId?: string;
 	/**
@@ -394,6 +396,9 @@ export const aiScopeCredential = scopeTokenCache<AiTokenScope>(
 	(scope) => `${scope.projectId}/${scope.deploymentId}`,
 	(scope) => createAIToken(scope.projectId, scope.deploymentId),
 );
+
+/** Handler entrypoint that serves a worker's calls to platform services. */
+export const SCOPED_SERVICE_ENTRYPOINT = "PloyScopedService";
 
 /** Handler entrypoint that serves service-binding calls. */
 export const SERVICE_ENTRYPOINT = "PloyDeploymentService";

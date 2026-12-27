@@ -24,6 +24,7 @@ import {
 	groupErrorEvents,
 	matchErrorAlertIgnoreRule,
 	MAX_LOG_FIELD_CHARS,
+	redactAddressesInText,
 } from "@meetploy/shared";
 import { projectFailureMessage } from "@meetploy/tools";
 
@@ -250,7 +251,11 @@ async function detectNewIssues(
 				projectId: project.id,
 				fingerprint: issue.fingerprint,
 				type: issue.type?.slice(0, 200) ?? null,
-				value: issue.value.slice(0, 2000),
+				// A log from before addresses were redacted can still name one.
+				value: (issue.mechanism === "uncaught"
+					? redactAddressesInText(issue.value)
+					: issue.value
+				).slice(0, 2000),
 				context: issue.context?.slice(0, 500) ?? null,
 				culprit: issue.culprit?.slice(0, 500) ?? null,
 				mechanism: issue.mechanism,

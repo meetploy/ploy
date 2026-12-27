@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -9,7 +7,11 @@ import { hidesCaller, resolveIngestScope } from "@/services/request-logs.js";
 import { publishLiveLogEntry } from "@meetploy/cache";
 import { LiveLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { formatToUnifiedLog, fullHour } from "@meetploy/shared";
+import {
+	formatToUnifiedLog,
+	redactAddress,
+	redactUncaughtErrorLog,
+} from "@meetploy/shared";
 
 import type { QueuedLiveLogEntry } from "@meetploy/cache";
 
@@ -164,7 +166,13 @@ function mergeLogMetadata(
 }
 
 logsRoutes.openapi(ingestRoute, async (c) => {
-	const { url, traceId, workflow, event, ...source } = c.req.valid("json") as {
+	const {
+		url: requestUrl,
+		traceId,
+		workflow,
+		event,
+		...source
+	} = c.req.valid("json") as {
 		url: string;
 		traceId?: string;
 		deploymentId?: string;
@@ -173,6 +181,8 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		workflow?: IngestWorkflowContext | null;
 		event: IngestEvent;
 	};
+	// The handler redacts already, except one from before it did.
+	const url = redactAddress(requestUrl);
 
 	// Named in an error only once the project is known to keep request logs.
 	let loggedUrl: string | undefined;
@@ -223,25 +233,19 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 
 			// Acknowledge only after every entry reaches the stream.
 			// Use pre-generated id and createdAt from handler to ensure accurate timing
-			for (const log of event.logs) {
+			for (const log of event.logs.map(redactUncaughtErrorLog)) {
 				const combinedMetadata = mergeLogMetadata(metadata, log.metadata);
-				const timestamp = log.timestamp
-					? new Date(log.timestamp).toISOString()
-					: log.createdAt;
 				const entry: QueuedLiveLogEntry = {
-					// The handler's id contains the time.
-					id: keepsRequestLogs ? log.id : randomUUID(),
-					createdAt: keepsRequestLogs
-						? log.createdAt
-						: fullHour(new Date(log.createdAt)).toISOString(),
+					id: log.id,
+					createdAt: log.createdAt,
 					deploymentId,
 					requestUrl: keepsRequestLogs ? url : "",
 					level: levelMap[log.level] ?? LiveLogLevel.LOG,
 					message: formatToUnifiedLog(log.message),
 					metadata: combinedMetadata,
-					timestamp: keepsRequestLogs
-						? timestamp
-						: fullHour(new Date(timestamp)).toISOString(),
+					timestamp: log.timestamp
+						? new Date(log.timestamp).toISOString()
+						: log.createdAt,
 					traceId: anonymous ? undefined : traceId,
 				};
 				await publishLiveLogEntry(entry);
