@@ -4,9 +4,7 @@ Every request is billed from its row in `request_log`. Request counters bill the
 
 ## What is kept
 
-One counter per deployment, full hour and kind of call (`request`, `cron`, `queue`, `timer`, `workflow`, `email`): the number of requests, their CPU time, request and response bytes, the number of responses per status class, and the number of failed requests per category. CPU time is a whole number of nanoseconds, so that it adds up exactly.
-
-A request failed if its status was 500 or more, or if the app broke off after the status was sent (`countedFailureOfOutcome()`). A client that leaves early is no failure. The handler knows the category (`countedFailure()`); it is the same as in the diagnostics of a request with full logs: `platform_dependency`, `platform_runtime`, `application_input` (a limit), `application_exception`, `application_response` or `unknown`. Failures are not billed.
+One counter per deployment, full hour and kind of call (`request`, `cron`, `queue`, `timer`, `workflow`, `email`): the number of requests, their CPU time, request and response bytes, and the number of responses per status class. CPU time is a whole number of nanoseconds, so that it adds up exactly.
 
 No table has a column with a finer time than the full hour, and no id contains a time (`shortid` does).
 
@@ -31,7 +29,7 @@ From the first batch on, repeating is safe, because the id of the batch is store
 
 ## Memory in Redis
 
-Redis is shared with the caches. The counters are one hash with up to 16 fields per deployment, hour and kind of call, however many requests there are.
+Redis is shared with the caches. The counters are one hash with up to ten fields per deployment, hour and kind of call, however many requests there are.
 
 - At most 100,000 counters are open (`MAX_OPEN_REQUEST_COUNTERS`). A request that needs another one is then not counted, and the internal API logs an error.
 - At most one closed batch waits, also while Postgres is down.

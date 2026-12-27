@@ -2,7 +2,6 @@ import { Redis } from "ioredis";
 
 import { logger } from "@meetploy/logger";
 import {
-	fullHour,
 	resolveMaxLogLineChars,
 	truncateUnifiedLogMessage,
 } from "@meetploy/shared";
@@ -93,12 +92,6 @@ export const LIVE_LOG_CONSUMER_GROUP = "live_log_processors";
 export const LIVE_LOG_CONSUMER_NAME =
 	process.env.HOSTNAME ?? `live_consumer_${String(process.pid)}`;
 export const LIVE_LOG_DEAD_LETTER_STREAM = "live_log_dead_letter";
-// Lines of projects whose request logs are off. The id of an entry is usually
-// the exact time; here it is a number, for which they need their own streams.
-export const ANONYMOUS_LIVE_LOG_STREAM = "live_log_anonymous_stream";
-export const ANONYMOUS_LIVE_LOG_DEAD_LETTER_STREAM =
-	"live_log_anonymous_dead_letter";
-const LIVE_LOG_STREAMS = [LIVE_LOG_STREAM, ANONYMOUS_LIVE_LOG_STREAM] as const;
 
 // Request log stream constants
 export const REQUEST_LOG_STREAM = "request_log_stream";
@@ -147,12 +140,8 @@ const DEFAULT_ACTIVE_STREAM_MAX_LENGTH = parsePositiveIntegerEnv(
 	"REDIS_STREAM_MAX_LENGTH",
 );
 
-/** Gives entries running numbers instead of times. Needs Redis 7. */
-export const NUMBERED = "0-*";
-
 async function appendToStream(
 	stream: string,
-	id: "*" | typeof NUMBERED,
 	...fields: string[]
 ): Promise<void> {
 	await streamsRedisClient.xadd(
@@ -160,14 +149,13 @@ async function appendToStream(
 		"MAXLEN",
 		"~",
 		DEFAULT_ACTIVE_STREAM_MAX_LENGTH,
-		id,
+		"*",
 		...fields,
 	);
 }
 
 async function appendToDeadLetterStream(
 	stream: string,
-	id: "*" | typeof NUMBERED,
 	...fields: string[]
 ): Promise<void> {
 	await streamsRedisClient.xadd(
@@ -175,7 +163,7 @@ async function appendToDeadLetterStream(
 		"MAXLEN",
 		"~",
 		DEFAULT_DEAD_LETTER_STREAM_MAX_LENGTH,
-		id,
+		"*",
 		...fields,
 	);
 }
@@ -234,12 +222,9 @@ export interface QueuedLiveLogEntry {
 	timestamp: string;
 	traceId?: string;
 	price?: string | null;
-	/** Request logs of the project are off, so it must not lead to a request. */
-	anonymous?: boolean;
 }
 
 export interface StreamLiveLogEntry extends QueuedLiveLogEntry {
-	stream: (typeof LIVE_LOG_STREAMS)[number];
 	streamId: string;
 	deliveryCount?: number;
 }
@@ -317,7 +302,6 @@ export async function publishLogEntry(entry: QueuedLogEntry): Promise<void> {
 	try {
 		await appendToStream(
 			BUILD_LOG_STREAM,
-			"*",
 			"data",
 			JSON.stringify({
 				...entry,
@@ -674,7 +658,6 @@ export async function moveToDeadLetterQueue(
 		// Add to dead letter stream with metadata
 		await appendToDeadLetterStream(
 			BUILD_LOG_DEAD_LETTER_STREAM,
-			"*",
 			"data",
 			JSON.stringify(entry),
 			"reason",
@@ -722,26 +705,20 @@ export function calculateBackoffDelay(deliveryCount: number): number {
 // ============================================================================
 
 /**
- * Initialize the consumer groups for the live log streams.
- * Creates a group if it doesn't exist.
+ * Initialize the consumer group for the live log stream.
+ * Creates the group if it doesn't exist.
  */
 export async function initLiveLogStreamConsumerGroup(): Promise<void> {
-	for (const stream of LIVE_LOG_STREAMS) {
-		await createLiveLogConsumerGroup(stream);
-	}
-}
-
-async function createLiveLogConsumerGroup(stream: string): Promise<void> {
 	try {
 		await streamsRedisClient.xgroup(
 			"CREATE",
-			stream,
+			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
 			"0",
 			"MKSTREAM",
 		);
 		logger.info("Created live log stream consumer group", {
-			stream,
+			stream: LIVE_LOG_STREAM,
 			group: LIVE_LOG_CONSUMER_GROUP,
 		});
 	} catch (error) {
@@ -765,8 +742,7 @@ export async function publishLiveLogEntry(
 ): Promise<void> {
 	try {
 		await appendToStream(
-			entry.anonymous ? ANONYMOUS_LIVE_LOG_STREAM : LIVE_LOG_STREAM,
-			entry.anonymous ? NUMBERED : "*",
+			LIVE_LOG_STREAM,
 			"data",
 			JSON.stringify({
 				...entry,
@@ -803,8 +779,8 @@ export async function consumeLiveLogEntries(
 			"BLOCK",
 			100,
 			"STREAMS",
-			...LIVE_LOG_STREAMS,
-			...LIVE_LOG_STREAMS.map(() => ">"),
+			LIVE_LOG_STREAM,
+			">",
 		);
 
 		if (!results || results.length === 0) {
@@ -812,10 +788,7 @@ export async function consumeLiveLogEntries(
 		}
 
 		for (const streamResult of results) {
-			const [stream, messages] = streamResult as [
-				StreamLiveLogEntry["stream"],
-				[string, string[]][],
-			];
+			const [, messages] = streamResult as [string, [string, string[]][]];
 			if (!messages) {
 				continue;
 			}
@@ -832,7 +805,6 @@ export async function consumeLiveLogEntries(
 						) as QueuedLiveLogEntry;
 						entries.push({
 							...data,
-							stream,
 							streamId: messageId,
 						});
 					}
@@ -849,7 +821,7 @@ export async function consumeLiveLogEntries(
 		// Handle NOGROUP error by auto-creating the consumer group
 		if (error instanceof Error && error.message.includes("NOGROUP")) {
 			logger.info("Consumer group does not exist, creating it automatically", {
-				streams: LIVE_LOG_STREAMS,
+				stream: LIVE_LOG_STREAM,
 				group: LIVE_LOG_CONSUMER_GROUP,
 			});
 			try {
@@ -874,22 +846,19 @@ export async function consumeLiveLogEntries(
  * Acknowledge successfully processed live log messages.
  */
 export async function acknowledgeLiveLogEntries(
-	entries: Pick<StreamLiveLogEntry, "stream" | "streamId">[],
+	streamIds: string[],
 ): Promise<void> {
+	if (streamIds.length === 0) {
+		return;
+	}
+
 	try {
-		for (const stream of LIVE_LOG_STREAMS) {
-			const streamIds = entries
-				.filter((entry) => entry.stream === stream)
-				.map((entry) => entry.streamId);
-			if (streamIds.length > 0) {
-				await acknowledgeAndDeleteEntries(
-					stream,
-					LIVE_LOG_CONSUMER_GROUP,
-					streamIds,
-				);
-			}
-		}
-		logger.debug("Acknowledged live log entries", { count: entries.length });
+		await acknowledgeAndDeleteEntries(
+			LIVE_LOG_STREAM,
+			LIVE_LOG_CONSUMER_GROUP,
+			streamIds,
+		);
+		logger.debug("Acknowledged live log entries", { count: streamIds.length });
 	} catch (error) {
 		logger.error(
 			"Error acknowledging live log entries",
@@ -913,25 +882,11 @@ export async function claimPendingLiveLogEntries(
 	baseMinIdleTimeMs = 60000,
 	batchSize = 100,
 ): Promise<StreamLiveLogEntry[]> {
-	const entries: StreamLiveLogEntry[] = [];
-	for (const stream of LIVE_LOG_STREAMS) {
-		entries.push(
-			...(await claimPendingOfStream(stream, baseMinIdleTimeMs, batchSize)),
-		);
-	}
-	return entries;
-}
-
-async function claimPendingOfStream(
-	stream: StreamLiveLogEntry["stream"],
-	baseMinIdleTimeMs: number,
-	batchSize: number,
-): Promise<StreamLiveLogEntry[]> {
 	try {
 		const entries: StreamLiveLogEntry[] = [];
 
 		const pendingInfo = await streamsRedisClient.xpending(
-			stream,
+			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
 			"-",
 			"+",
@@ -981,7 +936,7 @@ async function claimPendingOfStream(
 			for (const msgInfo of exceededRetryMessages) {
 				try {
 					const claimedMessages = await streamsRedisClient.xclaim(
-						stream,
+						LIVE_LOG_STREAM,
 						LIVE_LOG_CONSUMER_GROUP,
 						LIVE_LOG_CONSUMER_NAME,
 						0,
@@ -1001,7 +956,6 @@ async function claimPendingOfStream(
 								) as QueuedLiveLogEntry;
 								const entry: StreamLiveLogEntry = {
 									...data,
-									stream,
 									streamId: messageId,
 									deliveryCount: msgInfo.deliveryCount,
 								};
@@ -1031,7 +985,7 @@ async function claimPendingOfStream(
 		);
 
 		const claimedMessages = await streamsRedisClient.xclaim(
-			stream,
+			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
 			LIVE_LOG_CONSUMER_NAME,
 			0,
@@ -1054,7 +1008,6 @@ async function claimPendingOfStream(
 					const data = JSON.parse(fields[dataIndex + 1]) as QueuedLiveLogEntry;
 					entries.push({
 						...data,
-						stream,
 						streamId: messageId,
 						deliveryCount: deliveryCountMap.get(messageId),
 					});
@@ -1087,17 +1040,9 @@ async function claimPendingOfStream(
  * Get count of pending live log messages.
  */
 export async function getPendingLiveLogCount(): Promise<number> {
-	let count = 0;
-	for (const stream of LIVE_LOG_STREAMS) {
-		count += await countPendingOfStream(stream);
-	}
-	return count;
-}
-
-async function countPendingOfStream(stream: string): Promise<number> {
 	try {
 		const info = await streamsRedisClient.xpending(
-			stream,
+			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
 		);
 		if (Array.isArray(info) && info.length > 0) {
@@ -1125,26 +1070,26 @@ export async function moveLiveLogToDeadLetterQueue(
 ): Promise<void> {
 	try {
 		await appendToDeadLetterStream(
-			entry.anonymous
-				? ANONYMOUS_LIVE_LOG_DEAD_LETTER_STREAM
-				: LIVE_LOG_DEAD_LETTER_STREAM,
-			entry.anonymous ? NUMBERED : "*",
+			LIVE_LOG_DEAD_LETTER_STREAM,
 			"data",
 			JSON.stringify(entry),
 			"reason",
 			reason,
 			"originalStreamId",
 			entry.streamId,
-			...(entry.anonymous ? [] : ["failedAt", new Date().toISOString()]),
+			"failedAt",
+			new Date().toISOString(),
 		);
 
-		await acknowledgeAndDeleteEntries(entry.stream, LIVE_LOG_CONSUMER_GROUP, [
-			entry.streamId,
-		]);
+		await acknowledgeAndDeleteEntries(
+			LIVE_LOG_STREAM,
+			LIVE_LOG_CONSUMER_GROUP,
+			[entry.streamId],
+		);
 
 		logger.warn("Moved live log entry to dead letter queue", {
 			streamId: entry.streamId,
-			deploymentId: entry.anonymous ? undefined : entry.deploymentId,
+			deploymentId: entry.deploymentId,
 			reason,
 			deliveryCount: entry.deliveryCount,
 		});
@@ -1198,12 +1143,7 @@ export async function publishRequestLogEntry(
 	entry: QueuedRequestLogEntry,
 ): Promise<void> {
 	try {
-		await appendToStream(
-			REQUEST_LOG_STREAM,
-			"*",
-			"data",
-			JSON.stringify(entry),
-		);
+		await appendToStream(REQUEST_LOG_STREAM, "data", JSON.stringify(entry));
 	} catch (error) {
 		logger.error(
 			"Error publishing request log entry to stream",
@@ -1527,7 +1467,6 @@ export async function moveRequestLogToDeadLetterQueue(
 	try {
 		await appendToDeadLetterStream(
 			REQUEST_LOG_DEAD_LETTER_STREAM,
-			"*",
 			"data",
 			JSON.stringify(entry),
 			"reason",
@@ -1568,14 +1507,6 @@ export const DB_USAGE_LOG_CONSUMER_GROUP = "db_usage_log_processors";
 export const DB_USAGE_LOG_CONSUMER_NAME =
 	process.env.HOSTNAME ?? `db_usage_consumer_${String(process.pid)}`;
 export const DB_USAGE_LOG_DEAD_LETTER_STREAM = "db_usage_log_dead_letter";
-// Usage of projects whose request logs are off, see ANONYMOUS_LIVE_LOG_STREAM.
-export const ANONYMOUS_DB_USAGE_LOG_STREAM = "db_usage_log_anonymous_stream";
-export const ANONYMOUS_DB_USAGE_LOG_DEAD_LETTER_STREAM =
-	"db_usage_log_anonymous_dead_letter";
-const DB_USAGE_LOG_STREAMS = [
-	DB_USAGE_LOG_STREAM,
-	ANONYMOUS_DB_USAGE_LOG_STREAM,
-] as const;
 
 export interface QueuedDbUsageLogEntry {
 	id: string;
@@ -1586,59 +1517,24 @@ export interface QueuedDbUsageLogEntry {
 	rowsWritten: number;
 	price: string;
 	metadata?: Record<string, unknown> | null;
-	/** Must not tell when the call was made, except for the full hour. */
-	anonymous?: boolean;
 }
 
 export interface StreamDbUsageLogEntry extends QueuedDbUsageLogEntry {
-	stream: (typeof DB_USAGE_LOG_STREAMS)[number];
 	streamId: string;
 	deliveryCount?: number;
 }
 
-/**
- * An entry that was queued with its exact time, but must not tell it. Its
- * statement was queued as the app sent it: a comment may name a route or a
- * trace, so such a statement is left out of query insights.
- */
-export function anonymousDbUsageLogEntry<T extends QueuedDbUsageLogEntry>(
-	entry: T,
-): T {
-	const { metadata } = entry;
-	const withoutStatement = {
-		...metadata,
-		queryText: undefined,
-		queryHash: undefined,
-		queryPlan: undefined,
-		durationMs: undefined,
-	};
-	return {
-		...entry,
-		anonymous: true,
-		createdAt: fullHour(new Date(entry.createdAt || Date.now())).toISOString(),
-		metadata: /--|\/\*/.test(String(metadata?.queryText))
-			? withoutStatement
-			: metadata,
-	};
-}
-
 export async function initDbUsageLogStreamConsumerGroup(): Promise<void> {
-	for (const stream of DB_USAGE_LOG_STREAMS) {
-		await createDbUsageLogConsumerGroup(stream);
-	}
-}
-
-async function createDbUsageLogConsumerGroup(stream: string): Promise<void> {
 	try {
 		await streamsRedisClient.xgroup(
 			"CREATE",
-			stream,
+			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
 			"0",
 			"MKSTREAM",
 		);
 		logger.info("Created DB usage log stream consumer group", {
-			stream,
+			stream: DB_USAGE_LOG_STREAM,
 			group: DB_USAGE_LOG_CONSUMER_GROUP,
 		});
 	} catch (error) {
@@ -1658,12 +1554,7 @@ export async function publishDbUsageLogEntry(
 	entry: QueuedDbUsageLogEntry,
 ): Promise<void> {
 	try {
-		await appendToStream(
-			entry.anonymous ? ANONYMOUS_DB_USAGE_LOG_STREAM : DB_USAGE_LOG_STREAM,
-			entry.anonymous ? NUMBERED : "*",
-			"data",
-			JSON.stringify(entry),
-		);
+		await appendToStream(DB_USAGE_LOG_STREAM, "data", JSON.stringify(entry));
 	} catch (error) {
 		logger.error(
 			"Error publishing DB usage log entry to stream",
@@ -1687,8 +1578,8 @@ export async function consumeDbUsageLogEntries(
 			"BLOCK",
 			100,
 			"STREAMS",
-			...DB_USAGE_LOG_STREAMS,
-			...DB_USAGE_LOG_STREAMS.map(() => ">"),
+			DB_USAGE_LOG_STREAM,
+			">",
 		);
 
 		if (!results || results.length === 0) {
@@ -1696,10 +1587,7 @@ export async function consumeDbUsageLogEntries(
 		}
 
 		for (const streamResult of results) {
-			const [stream, messages] = streamResult as [
-				StreamDbUsageLogEntry["stream"],
-				[string, string[]][],
-			];
+			const [, messages] = streamResult as [string, [string, string[]][]];
 			if (!messages) {
 				continue;
 			}
@@ -1714,7 +1602,7 @@ export async function consumeDbUsageLogEntries(
 						const data = JSON.parse(
 							fields[dataIndex + 1],
 						) as QueuedDbUsageLogEntry;
-						entries.push({ ...data, stream, streamId: messageId });
+						entries.push({ ...data, streamId: messageId });
 					}
 				} catch {
 					logger.error("Failed to parse DB usage log entry from stream", {
@@ -1728,7 +1616,7 @@ export async function consumeDbUsageLogEntries(
 	} catch (error) {
 		if (error instanceof Error && error.message.includes("NOGROUP")) {
 			logger.info("Consumer group does not exist, creating it automatically", {
-				streams: DB_USAGE_LOG_STREAMS,
+				stream: DB_USAGE_LOG_STREAM,
 				group: DB_USAGE_LOG_CONSUMER_GROUP,
 			});
 			try {
@@ -1750,23 +1638,19 @@ export async function consumeDbUsageLogEntries(
 }
 
 export async function acknowledgeDbUsageLogEntries(
-	entries: Pick<StreamDbUsageLogEntry, "stream" | "streamId">[],
+	streamIds: string[],
 ): Promise<void> {
+	if (streamIds.length === 0) {
+		return;
+	}
 	try {
-		for (const stream of DB_USAGE_LOG_STREAMS) {
-			const streamIds = entries
-				.filter((entry) => entry.stream === stream)
-				.map((entry) => entry.streamId);
-			if (streamIds.length > 0) {
-				await acknowledgeAndDeleteEntries(
-					stream,
-					DB_USAGE_LOG_CONSUMER_GROUP,
-					streamIds,
-				);
-			}
-		}
+		await acknowledgeAndDeleteEntries(
+			DB_USAGE_LOG_STREAM,
+			DB_USAGE_LOG_CONSUMER_GROUP,
+			streamIds,
+		);
 		logger.debug("Acknowledged DB usage log entries", {
-			count: entries.length,
+			count: streamIds.length,
 		});
 	} catch (error) {
 		logger.error(
@@ -1777,40 +1661,15 @@ export async function acknowledgeDbUsageLogEntries(
 	}
 }
 
-/**
- * `isAnonymous` is asked about an entry that is given up, which would otherwise
- * be kept with its exact time.
- */
 export async function claimPendingDbUsageLogEntries(
 	baseMinIdleTimeMs = 60000,
 	batchSize = 100,
-	isAnonymous?: (entry: QueuedDbUsageLogEntry) => Promise<boolean>,
-): Promise<StreamDbUsageLogEntry[]> {
-	const entries: StreamDbUsageLogEntry[] = [];
-	for (const stream of DB_USAGE_LOG_STREAMS) {
-		entries.push(
-			...(await claimPendingDbUsageOfStream(
-				stream,
-				baseMinIdleTimeMs,
-				batchSize,
-				isAnonymous,
-			)),
-		);
-	}
-	return entries;
-}
-
-async function claimPendingDbUsageOfStream(
-	stream: StreamDbUsageLogEntry["stream"],
-	baseMinIdleTimeMs: number,
-	batchSize: number,
-	isAnonymous?: (entry: QueuedDbUsageLogEntry) => Promise<boolean>,
 ): Promise<StreamDbUsageLogEntry[]> {
 	try {
 		const entries: StreamDbUsageLogEntry[] = [];
 
 		const pendingInfo = await streamsRedisClient.xpending(
-			stream,
+			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
 			"-",
 			"+",
@@ -1850,7 +1709,7 @@ async function claimPendingDbUsageOfStream(
 		for (const msgInfo of exceededRetryMessages) {
 			try {
 				const claimed = await streamsRedisClient.xclaim(
-					stream,
+					DB_USAGE_LOG_STREAM,
 					DB_USAGE_LOG_CONSUMER_GROUP,
 					DB_USAGE_LOG_CONSUMER_NAME,
 					0,
@@ -1864,11 +1723,9 @@ async function claimPendingDbUsageOfStream(
 							const data = JSON.parse(
 								fields[dataIndex + 1],
 							) as QueuedDbUsageLogEntry;
-							const anonymous = data.anonymous ?? (await isAnonymous?.(data));
 							await moveDbUsageLogToDeadLetterQueue(
 								{
-									...(anonymous ? anonymousDbUsageLogEntry(data) : data),
-									stream,
+									...data,
 									streamId: messageId,
 									deliveryCount: msgInfo.deliveryCount,
 								},
@@ -1895,7 +1752,7 @@ async function claimPendingDbUsageOfStream(
 		);
 
 		const claimedMessages = await streamsRedisClient.xclaim(
-			stream,
+			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
 			DB_USAGE_LOG_CONSUMER_NAME,
 			0,
@@ -1919,7 +1776,6 @@ async function claimPendingDbUsageOfStream(
 					) as QueuedDbUsageLogEntry;
 					entries.push({
 						...data,
-						stream,
 						streamId: messageId,
 						deliveryCount: deliveryCountMap.get(messageId),
 					});
@@ -1949,17 +1805,9 @@ async function claimPendingDbUsageOfStream(
 }
 
 export async function getPendingDbUsageLogCount(): Promise<number> {
-	let count = 0;
-	for (const stream of DB_USAGE_LOG_STREAMS) {
-		count += await countPendingDbUsageOfStream(stream);
-	}
-	return count;
-}
-
-async function countPendingDbUsageOfStream(stream: string): Promise<number> {
 	try {
 		const info = await streamsRedisClient.xpending(
-			stream,
+			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
 		);
 		if (Array.isArray(info) && info.length > 0) {
@@ -1982,34 +1830,26 @@ export async function moveDbUsageLogToDeadLetterQueue(
 	entry: StreamDbUsageLogEntry,
 	reason: string,
 ): Promise<void> {
-	const { anonymous } = entry;
 	try {
 		await appendToDeadLetterStream(
-			anonymous
-				? ANONYMOUS_DB_USAGE_LOG_DEAD_LETTER_STREAM
-				: DB_USAGE_LOG_DEAD_LETTER_STREAM,
-			anonymous ? NUMBERED : "*",
+			DB_USAGE_LOG_DEAD_LETTER_STREAM,
 			"data",
-			JSON.stringify(anonymous ? { ...entry, streamId: undefined } : entry),
+			JSON.stringify(entry),
 			"reason",
 			reason,
-			...(anonymous
-				? []
-				: [
-						"originalStreamId",
-						entry.streamId,
-						"failedAt",
-						new Date().toISOString(),
-					]),
+			"originalStreamId",
+			entry.streamId,
+			"failedAt",
+			new Date().toISOString(),
 		);
 		await acknowledgeAndDeleteEntries(
-			entry.stream,
+			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
 			[entry.streamId],
 		);
 		logger.warn("Moved DB usage log entry to dead letter queue", {
-			streamId: anonymous ? undefined : entry.streamId,
-			organizationId: anonymous ? undefined : entry.organizationId,
+			streamId: entry.streamId,
+			organizationId: entry.organizationId,
 			reason,
 			deliveryCount: entry.deliveryCount,
 		});

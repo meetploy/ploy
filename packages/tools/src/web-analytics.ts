@@ -11,7 +11,6 @@ import {
 	withStatementTimeout,
 	analyticsWebLink,
 } from "@meetploy/db";
-import { requestLogsOffSql } from "@meetploy/db/anonymous-rows";
 import { logger } from "@meetploy/logger";
 import {
 	isBrowserUserAgent,
@@ -21,7 +20,6 @@ import {
 } from "@meetploy/shared";
 
 import { recordAnalyticsWebLink } from "./analytics-identity.js";
-import { assertAnalyticsAllowed } from "./analytics-request-logs.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Yesterday's salt outlives midnight just long enough to continue sessions. */
@@ -131,28 +129,23 @@ export async function saveWebAnalyticsSite(
 	projectId: string,
 	input: { enabled: boolean; autoInject: boolean },
 ) {
-	const [row] = await db.transaction(async (tx) => {
-		if (input.enabled) {
-			await assertAnalyticsAllowed(tx, projectId, "web");
-		}
-		return await tx
-			.insert(webAnalyticsSite)
-			.values({
-				projectId,
+	const [row] = await db
+		.insert(webAnalyticsSite)
+		.values({
+			projectId,
+			enabled: input.enabled,
+			autoInject: input.autoInject,
+			siteToken: createWebAnalyticsSiteToken(),
+		})
+		.onConflictDoUpdate({
+			target: webAnalyticsSite.projectId,
+			set: {
 				enabled: input.enabled,
 				autoInject: input.autoInject,
-				siteToken: createWebAnalyticsSiteToken(),
-			})
-			.onConflictDoUpdate({
-				target: webAnalyticsSite.projectId,
-				set: {
-					enabled: input.enabled,
-					autoInject: input.autoInject,
-					updatedAt: new Date(),
-				},
-			})
-			.returning();
-	});
+				updatedAt: new Date(),
+			},
+		})
+		.returning();
 	await invalidateSWRCache(webAnalyticsSiteCacheKey(projectId));
 	return row;
 }
@@ -581,7 +574,6 @@ export async function ingestWebAnalyticsBeacon(
 				select 1 from ${webAnalyticsSite}
 				where project_id = ${input.projectId} and enabled
 					and site_token = ${beacon.site}
-					and not ${requestLogsOffSql(input.projectId)}
 				for share`);
 			if (authoritative.rows.length === 0) {
 				return "disabled" as const;

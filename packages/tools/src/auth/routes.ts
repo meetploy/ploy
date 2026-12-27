@@ -16,7 +16,6 @@ import {
 	canonicalIp,
 	clientIpRateLimitKey,
 	emailAddressDomain,
-	fullHour,
 	isAllowedSignupEmail,
 	parseAuthScopes,
 	SIGNUP_EMAIL_RESTRICTION_MESSAGES,
@@ -45,10 +44,9 @@ import {
 	invalidCredentialsError,
 } from "./errors.js";
 import {
-	anonymousHookEvent,
 	AUTH_METADATA_MAX_BYTES,
-	type AuthHookDecision,
 	AuthHookFailedError,
+	type AuthHookDecision,
 } from "./hooks.js";
 import {
 	hostedPageHeaders,
@@ -94,31 +92,20 @@ import {
 	markNewSession,
 	readSessionCache,
 	refreshSession,
-	secondsUntil,
 	sessionLifetime,
 	writeSessionCache,
 	type StoredSession,
 	cookieSessionToken,
 } from "./session.js";
 import {
-	authMarks,
-	HOUR_MS,
-	isCutTime,
-	markKey,
-	storedEnd,
-	storedNow,
-} from "./stored-times.js";
-import {
 	findNativeSession,
 	issueNativeSession,
-	LINK_SESSION_MAX_AGE_MS,
 	NativeSessionError,
 	revokeSessionById,
 	rotateRefreshToken,
 	type NativeSessionTokens,
 } from "./token-sessions.js";
 import {
-	createDatedLinkToken,
 	createEmailCode,
 	createEmailVerificationToken,
 	createPasswordResetToken,
@@ -133,7 +120,6 @@ import {
 	FLOW_TTL_SECONDS,
 	hashEmailCode,
 	hashToken,
-	isLinkTokenCurrent,
 	MAGIC_LINK_TTL_SECONDS,
 	PENDING_VERIFICATION_COOKIE,
 	randomId,
@@ -144,7 +130,6 @@ import {
 	verifyPasswordResetToken,
 	verifyPendingVerificationToken,
 	verifySessionToken,
-	type SessionPayload,
 	isCookieDomainTrusted,
 	sessionCookieDomain,
 } from "./tokens.js";
@@ -496,7 +481,7 @@ async function insertUser(
 	},
 ): Promise<StoredUser> {
 	const id = user.id ?? randomUUID();
-	const timestamp = storedNow(rt);
+	const timestamp = now();
 	await rt.store.execute(
 		`INSERT INTO ${rt.tables.users} (id, email, email_verified, password_hash, created_at, updated_at, metadata)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -556,20 +541,14 @@ async function startSession(
 	user: StoredUser,
 	checkedHash?: string,
 ): Promise<void> {
-	const lifetime = sessionLifetime(rt.settings);
-	const { token, sessionId, ...signed } = createSessionToken(
+	const { token, sessionId, expiresAt } = createSessionToken(
 		user.id,
 		user.email,
 		rt.secret,
 		rt.settings.sessionExpiry,
 		rt.cookieDomain,
-		lifetime,
+		sessionLifetime(rt.settings),
 	);
-	const idleMs = rt.settings.sessionExpiry * 1000;
-	const signedInAt = signed.expiresAt.getTime() - idleMs;
-	const storedUntil = storedEnd(rt, signedInAt, idleMs);
-	// As long as it is stored for, but never past the end of the signed token.
-	const expiresAt = Math.min(storedUntil, signedInAt + lifetime * 1000);
 	await insertForUser(
 		rt,
 		user,
@@ -578,8 +557,8 @@ async function startSession(
 			id: sessionId,
 			user_id: user.id,
 			token_hash: hashToken(token),
-			expires_at: new Date(storedUntil).toISOString(),
-			created_at: storedNow(rt),
+			expires_at: expiresAt.toISOString(),
+			created_at: now(),
 		},
 		checkedHash,
 	);
@@ -596,11 +575,9 @@ async function startSession(
 		httpOnly: true,
 		secure: rt.secureCookies,
 		sameSite: "Lax",
-		maxAge: rt.anonymous
-			? secondsUntil(expiresAt, Date.now())
-			: rt.settings.sessionExpiry,
+		maxAge: rt.settings.sessionExpiry,
 	});
-	markNewSession(c, rt, new Date(expiresAt));
+	markNewSession(c, rt, expiresAt);
 }
 
 interface AuthSource {
@@ -614,13 +591,12 @@ function hookEvent<T extends object>(
 	rt: AuthRuntime,
 	fields: T,
 ): AuthHookEventBase & T {
-	const event = {
+	return {
 		id: randomUUID(),
 		occurredAt: now(),
-		ip: rt.clientIp,
+		ip: rt.anonymous ? null : rt.clientIp,
 		...fields,
 	};
-	return rt.anonymous ? anonymousHookEvent(event) : event;
 }
 
 /** Send an after hook in the background; it never fails the request. */
@@ -770,7 +746,7 @@ export async function sendVerificationEmailAsAdmin(
 	await rateLimitEmailRequest(rt, user.email);
 	await rt.store.execute(
 		`UPDATE ${rt.tables.users} SET screening_exempt = 1, updated_at = ? WHERE id = ?`,
-		[storedNow(rt), user.id],
+		[now(), user.id],
 	);
 	await rt.email.send(message);
 	return "sent";
@@ -794,7 +770,7 @@ export async function markEmailVerifiedAsAdmin(
 	}
 	await rt.store.execute(
 		`UPDATE ${rt.tables.users} SET email_verified = 1, screening_exempt = 1, updated_at = ? WHERE id = ?`,
-		[storedNow(rt), user.id],
+		[now(), user.id],
 	);
 	const verified = await findUserById(rt, user.id);
 	if (verified) {
@@ -1387,15 +1363,13 @@ async function sendSignInEmail(
 				target.email,
 				target.userId,
 				target.metadata ? JSON.stringify(target.metadata) : null,
-				new Date(storedEnd(rt, Date.now(), ttlSeconds * 1000)).toISOString(),
-				storedNow(rt),
+				new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+				now(),
 			],
 		);
 	let url: string | null = null;
 	if (authBaseUrl) {
-		const token = rt.anonymous
-			? createDatedLinkToken(rt.secret, ttlSeconds)
-			: randomId(32);
+		const token = randomId(32);
 		await storeToken(randomUUID(), MAGIC_LINK_PURPOSE, hashToken(token));
 		const linkUrl = new URL(`${authBaseUrl}/magic-link/verify`);
 		linkUrl.searchParams.set("token", token);
@@ -1425,9 +1399,6 @@ async function sendSignInEmail(
 	);
 	const code = createEmailCode();
 	const id = randomUUID();
-	if (rt.anonymous) {
-		await authMarks(rt).set(markKey(rt, "code", id), "1", ttlSeconds);
-	}
 	await storeToken(id, EMAIL_CODE_PURPOSE, hashEmailCode(id, code, rt.secret));
 	await deliver(
 		rt,
@@ -1492,7 +1463,7 @@ async function findMagicLink(
 	rt: AuthRuntime,
 	token: string | undefined,
 ): Promise<StoredToken | null> {
-	if (!token || !isLinkTokenCurrent(token, rt.secret)) {
+	if (!token) {
 		return null;
 	}
 	const rows = await rt.store.query<StoredToken>(
@@ -1514,10 +1485,11 @@ async function consumeToken(
 	tokenHash: string,
 ): Promise<StoredToken | null> {
 	const marker = `used:${randomId()}`;
+	const timestamp = now();
 	await rt.store.execute(
 		`UPDATE ${rt.tables.tokens} SET used_at = ?, token_hash = ?
 		 WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?`,
-		[storedNow(rt), marker, tokenHash, purpose, now()],
+		[timestamp, marker, tokenHash, purpose, timestamp],
 	);
 	const rows = await rt.store.query<StoredToken>(
 		`SELECT * FROM ${rt.tables.tokens} WHERE token_hash = ?`,
@@ -1562,7 +1534,7 @@ async function claimUnverifiedAccount(
 	await dropSignInMethods(rt, user.id);
 	await rt.store.execute(
 		`UPDATE ${rt.tables.users} SET password_hash = '', email_verified = 1, updated_at = ? WHERE id = ?`,
-		[storedNow(rt), user.id],
+		[now(), user.id],
 	);
 	await dropSignInMethods(rt, user.id);
 	const claimed = (await findUserById(rt, user.id)) ?? user;
@@ -1645,7 +1617,7 @@ async function upgradePasswordHash(
 	const upgraded = await hashPassword(password);
 	await rt.store.execute(
 		`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
-		[upgraded, storedNow(rt), userId, checkedHash],
+		[upgraded, now(), userId, checkedHash],
 	);
 	const current = (await findUserById(rt, userId))?.password_hash;
 	if (
@@ -1786,61 +1758,12 @@ interface StoredIdentityTokens {
 
 /** Access tokens this close to expiry are refreshed before they are handed out. */
 const PROVIDER_TOKEN_REFRESH_MARGIN_MS = 60 * 1000;
-/** How long one request may refresh a provider's tokens before another tries. */
-const PROVIDER_REFRESH_LEASE_MS = 15_000;
-/** An access token that lasts longer can do without its last two hours. */
-const MARKED_PROVIDER_TOKEN_SECONDS = 2 * 60 * 60;
 
 function tokenBinding(
 	identityId: string,
 	column: "access_token" | "refresh_token",
 ) {
 	return `${identityId}:${column}`;
-}
-
-/**
- * The end to store for a provider's access token. With request logs off it is
- * a full hour up to two hours before the exact one, so a token is refreshed
- * early rather than late. One that lasts too short for that has a mark with the
- * exact end.
- */
-async function storeProviderTokenEnd(
-	rt: AuthRuntime,
-	tokens: OAuthTokens,
-): Promise<string | null> {
-	if (!rt.anonymous || !tokens.expiresAt) {
-		return tokens.expiresAt;
-	}
-	const end = Date.parse(tokens.expiresAt);
-	const seconds = Math.floor((end - Date.now()) / 1000);
-	if (seconds > 0 && seconds <= MARKED_PROVIDER_TOKEN_SECONDS) {
-		await authMarks(rt)
-			.set(
-				markKey(rt, "provider-token", hashToken(tokens.accessToken)),
-				tokens.expiresAt,
-				seconds,
-			)
-			.catch(() => undefined);
-	}
-	// Early enough for any start in this hour, for the same reason as storedEnd().
-	return new Date(
-		fullHour(Date.now()).getTime() +
-			Math.max(0, Math.floor(seconds / 3600)) * HOUR_MS,
-	).toISOString();
-}
-
-async function providerTokenEnd(
-	rt: AuthRuntime,
-	accessToken: string | null,
-	stored: string | null,
-): Promise<string | null> {
-	if (!accessToken || !stored || !isCutTime(stored) || !rt.marks) {
-		return stored;
-	}
-	const exact = await rt.marks
-		.get(markKey(rt, "provider-token", hashToken(accessToken)))
-		.catch(() => null);
-	return exact ?? stored;
 }
 
 /**
@@ -1861,19 +1784,8 @@ async function storeProviderTokens(
 		tokenBinding(identityId, "access_token"),
 		tokens.accessToken,
 	);
-	const leased = refresh && !rt.anonymous;
-	if (refresh && !leased) {
-		// If it cannot be read, the previous token still guards the update; the
-		// provider may not give the new tokens a second time.
-		const holder = await authMarks(rt)
-			.get(markKey(rt, "provider-refresh", identityId))
-			.catch(() => refresh.lockId);
-		if (holder !== refresh.lockId) {
-			return false;
-		}
-	}
 	await rt.store.execute(
-		`UPDATE ${rt.tables.identities} SET access_token = ?, refresh_token = COALESCE(?, refresh_token), token_expires_at = ?, scopes = ? WHERE id = ?${refresh ? " AND access_token IS ?" : ""}${leased ? ` AND EXISTS (SELECT 1 FROM ${rt.tables.tokens} WHERE id = ? AND expires_at > ?)` : ""}`,
+		`UPDATE ${rt.tables.identities} SET access_token = ?, refresh_token = COALESCE(?, refresh_token), token_expires_at = ?, scopes = ? WHERE id = ?${refresh ? ` AND access_token IS ? AND EXISTS (SELECT 1 FROM ${rt.tables.tokens} WHERE id = ? AND expires_at > ?)` : ""}`,
 		[
 			accessToken,
 			tokens.refreshToken
@@ -1883,11 +1795,10 @@ async function storeProviderTokens(
 						tokens.refreshToken,
 					)
 				: null,
-			await storeProviderTokenEnd(rt, tokens),
+			tokens.expiresAt,
 			tokens.scopes.join(" "),
 			identityId,
-			...(refresh ? [refresh.previousAccessToken] : []),
-			...(leased ? [refresh.lockId, now()] : []),
+			...(refresh ? [refresh.previousAccessToken, refresh.lockId, now()] : []),
 		],
 	);
 	if (!refresh) {
@@ -1906,51 +1817,6 @@ function isUsable(tokens: { expiresAt: string | null }): boolean {
 		!tokens.expiresAt ||
 		Date.parse(tokens.expiresAt) - Date.now() > PROVIDER_TOKEN_REFRESH_MARGIN_MS
 	);
-}
-
-/** Lets one request refresh a provider's tokens; null while another one does. */
-async function leaseProviderRefresh(
-	rt: AuthRuntime,
-	identityId: string,
-): Promise<{ id: string; release: () => Promise<void> } | null> {
-	const id = randomUUID();
-	if (rt.anonymous) {
-		const marks = authMarks(rt);
-		const key = markKey(rt, "provider-refresh", identityId);
-		return (await marks.claim(key, id, PROVIDER_REFRESH_LEASE_MS / 1000))
-			? {
-					id,
-					// It ends by itself if this fails.
-					release: () => marks.release(key, id).catch(() => undefined),
-				}
-			: null;
-	}
-	await rt.store.execute(
-		`INSERT INTO ${rt.tables.tokens} (id, purpose, token_hash, email, expires_at)
-		 VALUES (?, 'provider_refresh', ?, '', ?)
-		 ON CONFLICT(token_hash) DO UPDATE SET id = excluded.id, expires_at = excluded.expires_at
-		 WHERE expires_at <= ?`,
-		[
-			id,
-			hashToken(`provider-refresh:${identityId}`),
-			new Date(Date.now() + PROVIDER_REFRESH_LEASE_MS).toISOString(),
-			now(),
-		],
-	);
-	const [lease] = await rt.store.query<{ id: string }>(
-		`SELECT id FROM ${rt.tables.tokens} WHERE id = ?`,
-		[id],
-	);
-	return lease
-		? {
-				id,
-				release: () =>
-					rt.store.execute(
-						`DELETE FROM ${rt.tables.tokens} WHERE id = ? AND purpose = 'provider_refresh'`,
-						[id],
-					),
-			}
-		: null;
 }
 
 /**
@@ -1984,11 +1850,7 @@ async function usableProviderTokens(
 		);
 		const current = {
 			refreshToken,
-			expiresAt: await providerTokenEnd(
-				rt,
-				accessToken,
-				identity.token_expires_at,
-			),
+			expiresAt: identity.token_expires_at,
 			scopes: parseAuthScopes(identity.scopes ?? ""),
 		};
 		if (accessToken && isUsable(current)) {
@@ -2006,7 +1868,23 @@ async function usableProviderTokens(
 			);
 		}
 		// A database lease also serializes refreshes handled by other replicas.
-		const lock = await leaseProviderRefresh(rt, identity.id);
+		const lockId = randomUUID();
+		await rt.store.execute(
+			`INSERT INTO ${rt.tables.tokens} (id, purpose, token_hash, email, expires_at)
+			 VALUES (?, 'provider_refresh', ?, '', ?)
+			 ON CONFLICT(token_hash) DO UPDATE SET id = excluded.id, expires_at = excluded.expires_at
+			 WHERE expires_at <= ?`,
+			[
+				lockId,
+				hashToken(`provider-refresh:${identity.id}`),
+				new Date(Date.now() + 15000).toISOString(),
+				now(),
+			],
+		);
+		const [lock] = await rt.store.query<{ id: string }>(
+			`SELECT id FROM ${rt.tables.tokens} WHERE id = ?`,
+			[lockId],
+		);
 		if (!lock) {
 			await new Promise<void>((resolve) => setTimeout(resolve, 100));
 			identity = await reload();
@@ -2031,7 +1909,7 @@ async function usableProviderTokens(
 			if (
 				await storeProviderTokens(rt, identity.id, refreshed, {
 					previousAccessToken: identity.access_token,
-					lockId: lock.id,
+					lockId,
 				})
 			) {
 				return refreshed;
@@ -2047,12 +1925,17 @@ async function usableProviderTokens(
 			}
 			identity = latest;
 		} finally {
-			await lock.release();
+			await rt.store.execute(
+				`DELETE FROM ${rt.tables.tokens} WHERE id = ? AND purpose = 'provider_refresh'`,
+				[lockId],
+			);
 		}
 	}
 	return null;
 }
 
+/** A session may link another sign-in method only this soon after sign-in. */
+const LINK_SESSION_MAX_AGE_MS = 10 * 60 * 1000;
 const ID_TOKEN_PURPOSE = "id_token";
 const APPLE_NOTIFICATION_PURPOSE = "apple_notification";
 /** How long a delivered Apple notification is remembered to refuse replays. */
@@ -2070,21 +1953,6 @@ function requireServerSide(c: AuthContext, what: string): void {
 	}
 }
 
-async function isRecentSignIn(
-	rt: AuthRuntime,
-	session: StoredSession,
-	payload: SessionPayload,
-): Promise<boolean> {
-	if (isCutTime(session.created_at) && session.transport === "token") {
-		// Access tokens are signed anew with each refresh.
-		return Boolean(await rt.marks?.get(markKey(rt, "sign-in", session.id)));
-	}
-	const signedInAt = isCutTime(session.created_at)
-		? payload.iat * 1000
-		: Date.parse(session.created_at);
-	return Date.now() - signedInAt <= LINK_SESSION_MAX_AGE_MS;
-}
-
 /** The user of a live session that signed in within the last few minutes. */
 async function freshSessionUser(
 	rt: AuthRuntime,
@@ -2093,7 +1961,7 @@ async function freshSessionUser(
 	const payload = verifySessionToken(token, rt.secret);
 	const [session] = payload
 		? await rt.store.query<StoredSession>(
-				`SELECT id, user_id, revoked, expires_at, created_at, transport FROM ${rt.tables.sessions} WHERE token_hash = ?`,
+				`SELECT id, user_id, revoked, expires_at, created_at FROM ${rt.tables.sessions} WHERE token_hash = ?`,
 				[hashToken(token)],
 			)
 		: [];
@@ -2106,10 +1974,10 @@ async function freshSessionUser(
 		Date.parse(session.expires_at) > Date.now()
 			? await findUserOf(rt, "sessions", session.id)
 			: undefined;
-	if (!session || !user || !payload) {
+	if (!session || !user) {
 		throw new AuthHttpError(401, "Invalid or expired session", "unauthorized");
 	}
-	if (!(await isRecentSignIn(rt, session, payload))) {
+	if (Date.now() - Date.parse(session.created_at) > LINK_SESSION_MAX_AGE_MS) {
 		throw new AuthHttpError(
 			403,
 			"Sign in again before linking another account",
@@ -2129,9 +1997,10 @@ async function consumeOnce(
 	credential: string,
 	expiresAt: number,
 ): Promise<boolean> {
+	const timestamp = now();
 	await rt.store.execute(
 		`DELETE FROM ${rt.tables.tokens} WHERE purpose = ? AND expires_at < ?`,
-		[purpose, now()],
+		[purpose, timestamp],
 	);
 	const id = randomUUID();
 	const tokenHash = hashToken(`${purpose}:${credential}`);
@@ -2142,10 +2011,8 @@ async function consumeOnce(
 			id,
 			purpose,
 			tokenHash,
-			new Date(
-				storedEnd(rt, Date.now(), expiresAt * 1000 - Date.now()),
-			).toISOString(),
-			storedNow(rt),
+			new Date(expiresAt * 1000).toISOString(),
+			timestamp,
 		],
 	);
 	const [row] = await rt.store.query<{ id: string }>(
@@ -2392,7 +2259,7 @@ export async function resolveOAuthUser(
 		name: profile.name,
 		image: profile.image,
 	});
-	const timestamp = storedNow(rt);
+	const timestamp = now();
 
 	const existing = await rt.store.query<{ id: string; user_id: string }>(
 		`SELECT id, user_id FROM ${identities} WHERE provider = ? AND provider_user_id = ?`,
@@ -2687,6 +2554,21 @@ export function createAuthRoutes(
 		}),
 	);
 
+	// The pages above send their forms with a script. A browser that has not run
+	// it, or does not, posts the form to the page itself: open the page again and
+	// read nothing. The address is relative, because the mount path varies.
+	for (const page of [
+		"sign-in",
+		"sign-up",
+		"forgot-password",
+		"reset-password",
+	]) {
+		app.post(`/${page}`, (c) => {
+			c.header("Cache-Control", "no-store");
+			return c.redirect(`${page}${new URL(c.req.url).search}`, 303);
+		});
+	}
+
 	app.post(
 		"/signup",
 		handle(async (c, requestRt) => {
@@ -2832,7 +2714,7 @@ export function createAuthRoutes(
 			if (firstUse) {
 				await rt.store.execute(
 					`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
-					[storedNow(rt), user.id, user.email],
+					[now(), user.id, user.email],
 				);
 				clearSessionCache(c, rt);
 				const verified = await findUserById(rt, user.id);
@@ -2943,7 +2825,7 @@ export function createAuthRoutes(
 			// Following the link proves the user owns the address.
 			await rt.store.execute(
 				`UPDATE ${rt.tables.users} SET password_hash = ?, email_verified = 1, updated_at = ? WHERE id = ? AND password_hash = ?`,
-				[passwordHash, storedNow(rt), user.id, user.password_hash],
+				[passwordHash, now(), user.id, user.password_hash],
 			);
 			const updated = await findUserById(rt, user.id);
 			if (updated?.password_hash !== passwordHash) {
@@ -3006,13 +2888,7 @@ export function createAuthRoutes(
 			const passwordHash = await hashPassword(newPassword);
 			await rt.store.execute(
 				`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND COALESCE(password_hash, '') = ? AND email_verified = ?`,
-				[
-					passwordHash,
-					storedNow(rt),
-					user.id,
-					currentHash,
-					user.email_verified,
-				],
+				[passwordHash, now(), user.id, currentHash, user.email_verified],
 			);
 			const updated = await findUserById(rt, user.id);
 			if (!updated || updated.password_hash !== passwordHash) {
@@ -3077,24 +2953,15 @@ export function createAuthRoutes(
 				`SELECT * FROM ${rt.tables.tokens} WHERE purpose = ? AND email = ? AND used_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1`,
 				[EMAIL_CODE_PURPOSE, email, now()],
 			);
-			// A row that only has the hour is as old as its mark says.
-			const expired =
-				row &&
-				isCutTime(row.expires_at) &&
-				isCutTime(row.created_at) &&
-				!(await authMarks(rt).get(markKey(rt, "code", row.id)));
-			if (!row || expired) {
+			if (!row) {
 				throw invalidEmailCode();
 			}
 			// Every guess counts before the comparison, so concurrent guesses
 			// cannot get past the limit.
-			const attempt = await (rt.codeRateLimiter ?? rt.rateLimiter).hit(
+			const attempt = await rt.rateLimiter.hit(
 				`ploy-auth:${rt.scope}:emailCodeAttempt:${row.id}`,
 				EMAIL_CODE_MAX_ATTEMPTS,
-				Math.max(
-					1,
-					Math.ceil((Date.parse(row.expires_at) - Date.now()) / 1000),
-				),
+				EMAIL_CODE_TTL_SECONDS,
 			);
 			if (!attempt.allowed) {
 				await rt.store.execute(`DELETE FROM ${rt.tables.tokens} WHERE id = ?`, [
@@ -3164,10 +3031,9 @@ export function createAuthRoutes(
 					assertFormOrigin(c, rt);
 				}
 				const token = optionalString(body, "token");
-				const link =
-					token && isLinkTokenCurrent(token, rt.secret)
-						? await consumeToken(rt, MAGIC_LINK_PURPOSE, hashToken(token))
-						: null;
+				const link = token
+					? await consumeToken(rt, MAGIC_LINK_PURPOSE, hashToken(token))
+					: null;
 				if (!link) {
 					throw invalidMagicLink();
 				}
@@ -3797,7 +3663,7 @@ export function createAuthRoutes(
 					[
 						typeof email === "string" ? email : null,
 						type === "email-enabled" ? 1 : 0,
-						storedNow(rt),
+						now(),
 						identity.id,
 					],
 				);
@@ -4016,7 +3882,7 @@ export function createAuthRoutes(
 				typeof body.name === "string" && body.name.trim()
 					? body.name.trim().slice(0, 100)
 					: null;
-			const createdAt = storedNow(rt);
+			const createdAt = now();
 			await insertForUser(rt, user, rt.tables.passkeys, {
 				id: credential.id,
 				user_id: user.id,
@@ -4119,7 +3985,7 @@ export function createAuthRoutes(
 			}
 			await rt.store.execute(
 				`UPDATE ${rt.tables.passkeys} SET counter = ?, last_used_at = ? WHERE id = ?`,
-				[verification.authenticationInfo.newCounter, storedNow(rt), passkey.id],
+				[verification.authenticationInfo.newCounter, now(), passkey.id],
 			);
 			assertEmailVerified(rt, user);
 			await signIn(c, rt, user, { ...PASSKEY_SOURCE, newUser: false });

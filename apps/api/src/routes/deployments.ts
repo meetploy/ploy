@@ -2,7 +2,6 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { requestLogsSchema } from "@/lib/analytics-hourly.js";
 import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
@@ -33,12 +32,10 @@ import {
 	eq,
 	gte,
 	inArray,
-	RequestLogs,
 	sql,
 	tables,
 } from "@meetploy/db";
 import {
-	consoleLinesSince,
 	formatUnifiedLogMessage,
 	getMaxBranchLength,
 	sanitizeBranchForUrl,
@@ -409,9 +406,8 @@ const getRequestLogsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						requestLogs: requestLogsSchema,
 						logs: z.array(requestLogSchema),
-						total: z.number().nullable(),
+						total: z.number(),
 						limit: z.number(),
 					}),
 				},
@@ -936,19 +932,14 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 
-	const { project } = await getAuthorizedDeployment(deploymentId, user!.id);
+	await getAuthorizedDeployment(deploymentId, user!.id);
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
 	// Build where conditions
 	const conditions = [eq(tables.liveLog.deploymentId, deploymentId)];
 	if (timeThreshold) {
-		conditions.push(
-			gte(
-				tables.liveLog.timestamp,
-				consoleLinesSince(timeThreshold, project.requestLogs),
-			),
-		);
+		conditions.push(gte(tables.liveLog.timestamp, timeThreshold));
 	}
 
 	// Fetch logs
@@ -956,7 +947,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 		.select()
 		.from(tables.liveLog)
 		.where(and(...conditions))
-		.orderBy(asc(tables.liveLog.timestamp), asc(tables.liveLog.sequence))
+		.orderBy(asc(tables.liveLog.timestamp))
 		.limit(limit);
 
 	// Get total count
@@ -990,11 +981,6 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 
 	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
-	const { requestLogs } = deployment.project;
-	if (requestLogs === RequestLogs.OFF) {
-		return c.json({ requestLogs, logs: [], total: null, limit });
-	}
-
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
 	const page = await readRequestLogPage({
@@ -1007,7 +993,6 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 	});
 
 	return c.json({
-		requestLogs,
 		logs: page.logs.map((log) => ({
 			id: log.id,
 			requestId: log.requestId,

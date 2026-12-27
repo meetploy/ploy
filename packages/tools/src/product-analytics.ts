@@ -12,19 +12,18 @@ import {
 	sql,
 	withStatementTimeout,
 	ProjectStatus,
+	RequestLogs,
 	productAnalyticsPerson,
 	productAnalyticsAlias,
 	analyticsWebLink,
 	analyticsRequestLink,
 } from "@meetploy/db";
-import { requestLogsOffSql } from "@meetploy/db/anonymous-rows";
 
 import {
 	analyticsCorrelationCacheKey,
 	persistAnalyticsIdentities,
 	resolveAnalyticsPersons,
 } from "./analytics-identity.js";
-import { assertAnalyticsAllowed } from "./analytics-request-logs.js";
 import {
 	deletedEventIds,
 	PRODUCT_EVENT_SCOPE,
@@ -193,8 +192,6 @@ async function admitDimensions(
 		});
 	}
 }
-const collectionDisabled = () =>
-	new HTTPException(403, { message: "Analytics collection is disabled" });
 export async function ingestProductAnalytics(
 	token: string,
 	origin: string | undefined,
@@ -209,14 +206,9 @@ export async function ingestProductAnalytics(
 	}
 	const key = await db.query.productAnalyticsKey.findFirst({
 		where: { keyHash: hashAnalyticsKey(token), revokedAt: { isNull: true } },
-		extras: { off: (table) => requestLogsOffSql(table.projectId) },
 	});
 	if (!key) {
 		throw new HTTPException(401, { message: "Invalid analytics publish key" });
-	}
-	// Before the rate limit, whose Redis key tells the minute.
-	if (key.off) {
-		throw collectionDisabled();
 	}
 	await analyticsRateLimit(
 		`ingest:${key.projectId}`,
@@ -237,8 +229,15 @@ export async function ingestProductAnalytics(
 		const project = await tx.query.project.findFirst({
 			where: { id: key.projectId, status: { ne: ProjectStatus.DELETED } },
 		});
-		if (!validKey || !config?.enabled || !project) {
-			throw collectionDisabled();
+		if (
+			!validKey ||
+			!config?.enabled ||
+			!project ||
+			project.requestLogs === RequestLogs.OFF
+		) {
+			throw new HTTPException(403, {
+				message: "Analytics collection is disabled",
+			});
 		}
 		validateKeyOrigin(key.kind, origin, config.allowedOrigins);
 		const normalized = batch.data.events.map((e) =>
@@ -260,9 +259,6 @@ export async function saveAnalyticsConfig(
 		await tx.execute(
 			sql`select pg_advisory_xact_lock(hashtextextended(${`product-analytics:${projectId}`},0))`,
 		);
-		if (input.enabled) {
-			await assertAnalyticsAllowed(tx, projectId, "product");
-		}
 		const previous = await tx.query.productAnalyticsConfig.findFirst({
 			where: { projectId },
 		});

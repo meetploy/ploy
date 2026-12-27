@@ -1,4 +1,4 @@
-import { hideOutput } from "./__ploy_runtime/worker-console.js";
+import "./__ploy_runtime/worker-console.js";
 import { runWithPloyContext, runWithWorkflowLogContext, withDiagnosticContext } from "./__ploy_runtime/context-runtime.js";
 
 import userWorkerModule from "./sites/project/deployment/worker.js";
@@ -179,7 +179,6 @@ function ensureTraceRequest(request) {
 
 export default {
 	async fetch(request, platformEnv, ctx) {
-		hideOutput(request.headers.has("X-Ploy-Request-Logs"));
 		request = ensureTraceRequest(request);
 		const trustedInternal = request.headers.get("X-Ploy-Trusted-Internal") === "true";
 		const runtimeHost = trustedInternal

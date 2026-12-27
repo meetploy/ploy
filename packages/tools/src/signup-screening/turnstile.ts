@@ -1,8 +1,6 @@
 import { redisClient } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
 
-import { cacheSeconds } from "./cache-seconds.js";
-
 const SITEVERIFY_URL =
 	"https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const VERIFY_TIMEOUT_MS = 5000;
@@ -165,7 +163,7 @@ export function turnstileChallenge(
 			);
 			if (verdict === "valid") {
 				try {
-					await store.set(key, "1", "EX", cacheSeconds(ACTIVATION_TTL_SECONDS));
+					await store.set(key, "1", "EX", ACTIVATION_TTL_SECONDS);
 				} catch (error) {
 					logger.warn("Could not record Turnstile activation", { error });
 				}

@@ -71,7 +71,6 @@ beforeEach(async () => {
 		id: "project",
 		organizationId: "org",
 		ai: true,
-		requestLogs: "full",
 		status: "active",
 		organization: { status: "active", plan: "pro" },
 	});

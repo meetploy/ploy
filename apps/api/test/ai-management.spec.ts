@@ -1,7 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { exactColumns } from "@meetploy/db/testing/exact-columns";
 import { verifyAIToken } from "@meetploy/shared";
 
 import {
@@ -102,7 +101,7 @@ beforeEach(() => {
 	mocks.membership.mockResolvedValue(membership);
 	mocks.project.mockImplementation(async ({ where }) =>
 		where.id === "project" && where.organizationId === "org"
-			? { id: "project", ai: true, requestLogs: "full" }
+			? { id: "project", ai: true }
 			: undefined,
 	);
 	mocks.deployment.mockResolvedValue({ id: "deployment" });
@@ -194,22 +193,6 @@ describe("platform-login AI management", () => {
 			(await request("/delegations", input, "POST", "org", "foreign")).status,
 		).toBe(404);
 		expect(mocks.insert).not.toHaveBeenCalled();
-	});
-	it("stores neither tenant nor expiry with request logs off", async () => {
-		mocks.project.mockResolvedValue({
-			id: "project",
-			ai: true,
-			requestLogs: "off",
-		});
-		const { token, expiresAt: exact } = await (await request()).json();
-		expect(await verifyAIToken(token)).toMatchObject({
-			exp: exact,
-			delegation: { tenantId: "tenant", taskId: "task" },
-		});
-		const [row] = mocks.values.mock.lastCall as [Record<string, unknown>];
-		expect(row).toMatchObject({ tenantId: "", taskId: "" });
-		expect(row.expiresAt).not.toEqual(new Date(exact));
-		expect(exactColumns(row)).toEqual([]);
 	});
 	it("pins optional deployment to the same project", async () => {
 		const response = await request("/delegations", {

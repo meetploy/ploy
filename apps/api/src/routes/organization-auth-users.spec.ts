@@ -13,13 +13,11 @@ import {
 
 import {
 	db,
-	DeploymentStatus,
 	EmailAccessStatus,
 	EmailDomainKind,
 	EmailDomainStatus,
 	eq,
 	OrganizationRole,
-	RepositoryProvider,
 	RequestLogs,
 	tables,
 } from "@meetploy/db";
@@ -34,7 +32,7 @@ const { sqlite, sendEmail, sendAuthAfterHook, consumeRateLimit } = vi.hoisted(
 		sqlite: { db: null as DatabaseSync | null },
 		sendEmail: vi.fn(() => Promise.resolve({ id: "email_1" })),
 		sendAuthAfterHook: vi.fn(() => Promise.resolve()),
-		consumeRateLimit: vi.fn(() =>
+		consumeRateLimit: vi.fn((_key: string) =>
 			Promise.resolve({ allowed: true, retryAfter: 0 }),
 		),
 	}),
@@ -253,6 +251,26 @@ describe("organization auth users", () => {
 		).toBe(404);
 	});
 
+	test("counts limits under a hash while request logs are off", async () => {
+		const resend = async (requestLogs: RequestLogs) => {
+			await db
+				.update(tables.project)
+				.set({ requestLogs })
+				.where(eq(tables.project.organizationId, organizationId));
+			consumeRateLimit.mockClear();
+			await request(ownerId, "/users/u22/verification-email", "POST");
+			return consumeRateLimit.mock.calls.map(([limitKey]) => limitKey);
+		};
+		const clear = await resend(RequestLogs.FULL);
+		expect(clear.length).toBeGreaterThan(0);
+		expect(clear.join()).not.toMatch(/ploy-auth:[0-9a-f]{64}/);
+		for (const limitKey of await resend(RequestLogs.OFF)) {
+			expect(limitKey).toMatch(/^ploy-auth:[0-9a-f]{64}$/);
+		}
+		expect(consumeRateLimit).toHaveBeenCalledTimes(clear.length);
+		await resend(RequestLogs.FULL);
+	});
+
 	test("names the display name in the email, not in the sender", async () => {
 		const setDisplayName = (displayName: string | null) =>
 			db
@@ -287,71 +305,6 @@ describe("organization auth users", () => {
 			}
 		} finally {
 			await setDisplayName(null);
-		}
-	});
-
-	test("tells and stores no address while request logs are off", async () => {
-		const [repository] = await db
-			.insert(tables.repository)
-			.values({
-				organizationId,
-				userId: ownerId,
-				provider: RepositoryProvider.GITHUB,
-				githubId: 1 + Math.floor(Math.random() * 1_000_000_000),
-				name: "shop",
-				fullName: `shop/${key}`,
-				url: "https://git.example.com/shop",
-				cloneUrl: "https://git.example.com/shop.git",
-				defaultBranch: "main",
-			})
-			.returning();
-		const projects = eq(tables.project.organizationId, organizationId);
-		const [project] = await db
-			.update(tables.project)
-			.set({ repositoryId: repository.id })
-			.where(projects)
-			.returning();
-		await db.insert(tables.deployment).values({
-			projectId: project.id,
-			commitSha: "abc123",
-			branch: "main",
-			url: project.id,
-			status: DeploymentStatus.SUCCESS,
-		});
-		await db
-			.update(tables.projectAuthBinding)
-			.set({ hooksEnabled: true })
-			.where(eq(tables.projectAuthBinding.id, authBindingId));
-		try {
-			for (const [requestLogs, limited, anonymous, id] of [
-				[RequestLogs.FULL, 3, false, "u1"],
-				[RequestLogs.OFF, 0, true, "u22"],
-			] as const) {
-				await db.update(tables.project).set({ requestLogs }).where(projects);
-				consumeRateLimit.mockClear();
-				sendAuthAfterHook.mockClear();
-				await request(ownerId, `/users/${id}/verification-email`, "POST");
-				expect(consumeRateLimit).toHaveBeenCalledTimes(limited);
-				await request(ownerId, `/users/${id}/verify`, "POST");
-				expect(sendAuthAfterHook).toHaveBeenCalledWith(
-					expect.objectContaining({ anonymous }),
-					"afterEmailVerified",
-					expect.objectContaining({
-						occurredAt: anonymous
-							? (expect.stringMatching(/T\d\d:00:00\.000Z$/) as string)
-							: (expect.any(String) as string),
-					}),
-				);
-			}
-		} finally {
-			await db
-				.update(tables.project)
-				.set({ requestLogs: RequestLogs.FULL, repositoryId: null })
-				.where(projects);
-			await db
-				.update(tables.projectAuthBinding)
-				.set({ hooksEnabled: false })
-				.where(eq(tables.projectAuthBinding.id, authBindingId));
 		}
 	});
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { requestCounterRedisClient, streamsRedisClient } from "./redis.js";
 
-import type { CountedFailure, WorkerInvocationKind } from "@meetploy/shared";
+import type { WorkerInvocationKind } from "@meetploy/shared";
 
 const HOUR_MS = 3_600_000;
 const NS_PER_MS = 1_000_000;
@@ -25,12 +25,6 @@ export const REQUEST_COUNTS = [
 	"clientErrorResponses",
 	"serverErrorResponses",
 	"otherResponses",
-	"platformDependencyFailures",
-	"platformRuntimeFailures",
-	"applicationInputFailures",
-	"applicationExceptionFailures",
-	"applicationResponseFailures",
-	"unknownFailures",
 ] as const;
 
 export type RequestCount = (typeof REQUEST_COUNTS)[number];
@@ -43,8 +37,6 @@ export interface CountedRequest {
 	/** Only the full hour is kept. */
 	startedAt: Date;
 	statusCode?: number;
-	/** Why it failed, also if it broke off after its status was sent. */
-	failure?: CountedFailure;
 	cpuTimeMs?: number;
 	requestBytes?: number;
 	responseBytes?: number;
@@ -60,7 +52,7 @@ export interface RequestCounterRow extends Record<RequestCount, bigint> {
 /**
  * How many counters may be open at once, about 20 MB. Redis is shared, so they
  * must not be able to fill it while nobody stores them. A deployment needs up
- * to 16 per hour and kind of call.
+ * to ten per hour and kind of call.
  */
 export const MAX_OPEN_REQUEST_COUNTERS = 100_000;
 
@@ -107,15 +99,6 @@ function responseClass(statusCode: number | undefined): RequestCount {
 	}
 }
 
-const FAILURE_COUNTS: Record<CountedFailure, RequestCount> = {
-	platform_dependency: "platformDependencyFailures",
-	platform_runtime: "platformRuntimeFailures",
-	application_input: "applicationInputFailures",
-	application_exception: "applicationExceptionFailures",
-	application_response: "applicationResponseFailures",
-	unknown: "unknownFailures",
-};
-
 const cpuTimeNs = (cpuTimeMs: number | undefined) =>
 	Math.round((cpuTimeMs ?? 0) * NS_PER_MS);
 
@@ -159,19 +142,12 @@ export function countableRequest(request: CountedRequest): {
  * apart, because no trace of a single request is kept.
  */
 export async function countRequest(request: CountedRequest): Promise<void> {
-	const statusCount = responseClass(request.statusCode);
-	const failure =
-		request.failure ??
-		(statusCount === "serverErrorResponses" ? "unknown" : undefined);
 	const counts: [RequestCount, number][] = [
 		["requests", 1],
 		["cpuTimeNs", cpuTimeNs(request.cpuTimeMs)],
 		["requestBytes", request.requestBytes ?? 0],
 		["responseBytes", request.responseBytes ?? 0],
-		[statusCount, 1],
-		...(failure
-			? [[FAILURE_COUNTS[failure], 1] as [RequestCount, number]]
-			: []),
+		[responseClass(request.statusCode), 1],
 	];
 	// Redis would stop in the middle of the script at a value it cannot add.
 	for (const [name, value] of counts) {

@@ -5,7 +5,6 @@ import { triggerCronBinding } from "./cron-trigger.js";
 import type { tables } from "@meetploy/db";
 
 vi.mock("@meetploy/instrumentation", () => ({
-	runProjectWork: async (_off: boolean, fn: () => unknown) => await fn(),
 	recordPlatformOperation: vi.fn(),
 }));
 

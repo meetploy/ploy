@@ -300,7 +300,6 @@ describe("project errors", () => {
 				timeout: 1,
 				application: 2,
 				platform: 0,
-				limit: 0,
 				unknown: 0,
 			},
 		});

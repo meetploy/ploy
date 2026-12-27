@@ -4,7 +4,6 @@ import { z } from "zod";
 
 import { activatedAtForNewOrganization } from "@/lib/billing.js";
 import { lockOrganizations } from "@/lib/organization-owners.js";
-import { runDurationMs, runsSince } from "@/lib/run-times.js";
 import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
@@ -31,7 +30,6 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
-import { projectLogsOff } from "@meetploy/db/anonymous-rows";
 import {
 	AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS,
 	AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS,
@@ -1683,7 +1681,7 @@ organization.openapi(getOrganizationCronExecutions, async (c) => {
 	const whereClause: {
 		projectCronBindingId: string;
 		status?: { eq: CronExecutionStatus };
-		triggeredAt?: ReturnType<typeof runsSince>;
+		triggeredAt?: { gte: Date };
 	} = {
 		projectCronBindingId: bindingId,
 	};
@@ -1693,7 +1691,7 @@ organization.openapi(getOrganizationCronExecutions, async (c) => {
 	}
 
 	if (sinceDate) {
-		whereClause.triggeredAt = runsSince(sinceDate);
+		whereClause.triggeredAt = { gte: sinceDate };
 	}
 
 	// Fetch one extra row to determine `hasMore` without a separate COUNT(*)
@@ -1702,7 +1700,7 @@ organization.openapi(getOrganizationCronExecutions, async (c) => {
 		where: whereClause,
 		limit: limit + 1,
 		offset,
-		orderBy: (e, { desc }) => [desc(e.triggeredAt), desc(e.id)],
+		orderBy: (e, { desc }) => [desc(e.triggeredAt)],
 	});
 
 	const hasMore = rows.length > limit;
@@ -2002,10 +2000,7 @@ organization.openapi(getOrganizationQueueMessages, async (c) => {
 		where: whereClause,
 		limit,
 		offset,
-		orderBy: (queueMessage, { desc }) => [
-			desc(queueMessage.createdAt),
-			desc(queueMessage.id),
-		],
+		orderBy: (queueMessage, { desc }) => [desc(queueMessage.createdAt)],
 	});
 
 	const allMessages = await db.query.queueMessage.findMany({
@@ -2256,7 +2251,6 @@ organization.openapi(getOrganizationWorkflowExecutions, async (c) => {
 		offset,
 		orderBy: (workflowExecution, { desc }) => [
 			desc(workflowExecution.createdAt),
-			desc(workflowExecution.id),
 		],
 	});
 
@@ -2272,7 +2266,10 @@ organization.openapi(getOrganizationWorkflowExecutions, async (c) => {
 					(s) => s.status === WorkflowStepExecutionStatus.COMPLETED,
 				).length || 0;
 
-			const durationMs = runDurationMs(e.startedAt, e.completedAt);
+			let durationMs: number | null = null;
+			if (e.startedAt && e.completedAt) {
+				durationMs = e.completedAt.getTime() - e.startedAt.getTime();
+			}
 
 			return {
 				id: e.id,
@@ -3009,18 +3006,6 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	if (!canManageOrganization(userOrganization.role)) {
 		throw new HTTPException(403, {
 			message: "Only owners and admins can update auth settings",
-		});
-	}
-
-	// One that is on already is not used, and must not stop other changes.
-	if (
-		settings.blockAbusiveIps &&
-		!authBinding.blockAbusiveIps &&
-		projectLogsOff(project)
-	) {
-		throw new HTTPException(400, {
-			message:
-				"Abusive IP addresses cannot be blocked while request logs of this project are off, because the address would be sent to a reputation service. Turn request logs on first.",
 		});
 	}
 

@@ -654,6 +654,7 @@ vi.mock("@meetploy/db", () => ({
 		month: "budget.month",
 	},
 	ProjectStatus: { DELETED: "deleted" },
+	RequestLogs: { OFF: "off" },
 	sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
 		strings,
 		values,
@@ -677,10 +678,7 @@ beforeEach(() => {
 		kind: "browser",
 	});
 	mocks.config.mockResolvedValue(config());
-	mocks.project.mockResolvedValue({
-		id: "project-fixture",
-		requestLogs: "full",
-	});
+	mocks.project.mockResolvedValue({ id: "project-fixture" });
 	mocks.budget.mockResolvedValue({ events: 0 });
 	mocks.evalRedis.mockResolvedValue(1);
 	mocks.execute.mockResolvedValue({ rowCount: 0 });
@@ -707,7 +705,6 @@ function ingestionServiceTests() {
 				keyHash: hashAnalyticsKey("private-publish-key"),
 				revokedAt: { isNull: true },
 			},
-			extras: { off: expect.any(Function) },
 		});
 		expect(mocks.config).toHaveBeenCalledWith({
 			where: { projectId: "project-fixture" },

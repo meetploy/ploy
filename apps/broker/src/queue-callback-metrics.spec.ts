@@ -15,9 +15,7 @@ vi.mock("@meetploy/instrumentation", () => ({
 }));
 vi.mock("@meetploy/logger", () => ({ logger: { error: vi.fn() } }));
 vi.mock("@meetploy/db", async () => {
-	const { pgTable, text, integer, timestamp } = await import(
-		"drizzle-orm/pg-core"
-	);
+	const { pgTable, text, integer } = await import("drizzle-orm/pg-core");
 	return {
 		db: {
 			update: () => ({ set: mocks.set }),
@@ -28,12 +26,6 @@ vi.mock("@meetploy/db", async () => {
 				id: text(),
 				status: text(),
 				attempt: integer(),
-				sourceProjectId: text(),
-				createdAt: timestamp(),
-				updatedAt: timestamp(),
-				visibleAt: timestamp(),
-				acknowledgedAt: timestamp(),
-				deadLetteredAt: timestamp(),
 			}),
 			queueMessageDelivery: pgTable("delivery", {
 				id: text(),
@@ -41,8 +33,6 @@ vi.mock("@meetploy/db", async () => {
 				attempt: integer(),
 			}),
 		},
-		WorkflowExecutionStatus: { PENDING: "pending", RUNNING: "running" },
-		RequestLogs: { FULL: "full", OFF: "off" },
 		MessageStatus: {
 			PROCESSING: "processing",
 			PENDING: "pending",

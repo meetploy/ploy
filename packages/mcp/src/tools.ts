@@ -5,9 +5,6 @@ import {
 	eq,
 	gte,
 	inArray,
-	isNotNull,
-	notInArray,
-	or,
 	sql,
 	tables,
 	ProjectStatus,
@@ -15,17 +12,15 @@ import {
 	MessageStatus,
 	OrganizationRole,
 	OrganizationStatus,
+	readCountedHours,
 	RequestLogs,
 	type BuildLogLevel,
 } from "@meetploy/db";
-import { readCountedHours } from "@meetploy/db/counted-requests";
 import { logger } from "@meetploy/logger";
 import {
-	consoleLinesSince,
 	fullHour,
 	getMaxBranchLength,
 	normalizeLogMessage,
-	REQUEST_LOGS_OFF_MESSAGE,
 	sanitizeBranchForUrl,
 } from "@meetploy/shared";
 import { getSourceProvider, SourceAuthError } from "@meetploy/source";
@@ -53,7 +48,9 @@ import type {
 	LiveLogLevel,
 	WorkflowExecutionStatus,
 } from "@meetploy/db";
-import type { CountedHour } from "@meetploy/db/counted-requests";
+
+const REQUEST_LOGS_OFF_NOTE =
+	"Request logs are off: new requests are only counted per full hour. Latency and single requests are known only of those before.";
 
 export interface McpToolContext {
 	userId: string;
@@ -403,7 +400,7 @@ export function createMcpTools(context: McpToolContext) {
 				: { organizationId: input.organizationId },
 			columns: { id: true, name: true, requestLogs: true },
 		});
-		const requestLogsOff = projects.filter(
+		const requestLogsOff = projects.some(
 			(project) => project.requestLogs === RequestLogs.OFF,
 		);
 
@@ -436,18 +433,10 @@ export function createMcpTools(context: McpToolContext) {
 
 		// Get deployment IDs for request and log stats
 		const deploymentRows = await database
-			.select({
-				id: tables.deployment.id,
-				projectId: tables.deployment.projectId,
-			})
+			.select({ id: tables.deployment.id })
 			.from(tables.deployment)
 			.where(inArray(tables.deployment.projectId, projectIds));
 		const deploymentIds = deploymentRows.map((d) => d.id);
-		const offDeploymentIds = deploymentRows
-			.filter((row) =>
-				requestLogsOff.some((project) => project.id === row.projectId),
-			)
-			.map((row) => row.id);
 
 		let requestStats = { total: 0, avgWallTime: 0, errorCount: 0 };
 		let logStats = { total: 0, errors: 0, warnings: 0 };
@@ -457,7 +446,7 @@ export function createMcpTools(context: McpToolContext) {
 			const [reqStats] = await database
 				.select({
 					total: count(),
-					avgWallTime: sql<number>`avg(${tables.requestLog.wallTime}) filter (where ${notInArray(tables.requestLog.deploymentId, offDeploymentIds)})`,
+					avgWallTime: sql<number>`avg(${tables.requestLog.wallTime})`,
 					errorCount: sql<number>`count(*) filter (where ${tables.requestLog.statusCode} >= 400)`,
 				})
 				.from(tables.requestLog)
@@ -480,13 +469,7 @@ export function createMcpTools(context: McpToolContext) {
 				.where(
 					and(
 						inArray(tables.liveLog.deploymentId, deploymentIds),
-						or(
-							gte(tables.liveLog.timestamp, timeThreshold),
-							and(
-								eq(tables.liveLog.timestamp, fullHour(timeThreshold)),
-								isNotNull(tables.liveLog.sequence),
-							),
-						),
+						gte(tables.liveLog.timestamp, timeThreshold),
 					),
 				);
 			logStats = lStats;
@@ -498,17 +481,20 @@ export function createMcpTools(context: McpToolContext) {
 			projectIds,
 			fullHour(timeThreshold),
 		);
-		const sum = (count: (hour: CountedHour) => number) =>
-			counted.reduce((total, hour) => total + count(hour), 0);
-		const totalRequests =
-			Number(requestStats.total) + sum((hour) => hour.requests);
-		const requestErrors =
-			Number(requestStats.errorCount) +
-			sum((hour) => hour.statusClasses["4xx"] + hour.statusClasses["5xx"]);
+		let totalRequests = Number(requestStats.total);
+		let requestErrors = Number(requestStats.errorCount);
+		for (const { requests, statusClasses } of counted) {
+			totalRequests += requests;
+			requestErrors += statusClasses["4xx"] + statusClasses["5xx"];
+		}
 
 		return {
 			timeRange: input.timeRange,
-			projects: projects.map((p) => ({ id: p.id, name: p.name })),
+			projects: projects.map((p) => ({
+				id: p.id,
+				name: p.name,
+				requestLogs: p.requestLogs,
+			})),
 			deployments: {
 				total: deploymentStats.total,
 				successful: deploymentStats.successful,
@@ -517,21 +503,12 @@ export function createMcpTools(context: McpToolContext) {
 			},
 			requests: {
 				total: totalRequests,
-				averageLatency:
-					requestLogsOff.length === projects.length
-						? null
-						: Math.round(requestStats.avgWallTime * 100) / 100,
+				averageLatency: Math.round(requestStats.avgWallTime * 100) / 100,
 				errorRate:
 					totalRequests > 0
 						? Math.round((requestErrors / totalRequests) * 100)
 						: 0,
-				...(requestLogsOff.length > 0 && {
-					requestLogsOff: {
-						projects: requestLogsOff.map(({ id, name }) => ({ id, name })),
-						message:
-							"Request logs are off for these projects. Their requests are only counted per full hour, and averageLatency does not include them.",
-					},
-				}),
+				...(requestLogsOff && { note: REQUEST_LOGS_OFF_NOTE }),
 			},
 			logs: {
 				total: logStats.total,
@@ -582,10 +559,7 @@ export function createMcpTools(context: McpToolContext) {
 
 		const conditions = [
 			inArray(tables.liveLog.deploymentId, deploymentIds),
-			gte(
-				tables.liveLog.timestamp,
-				consoleLinesSince(timeThreshold, project.requestLogs),
-			),
+			gte(tables.liveLog.timestamp, timeThreshold),
 		];
 
 		if (input.level) {
@@ -596,7 +570,7 @@ export function createMcpTools(context: McpToolContext) {
 			.select()
 			.from(tables.liveLog)
 			.where(and(...conditions))
-			.orderBy(desc(tables.liveLog.timestamp), desc(tables.liveLog.sequence))
+			.orderBy(desc(tables.liveLog.timestamp))
 			.limit(input.limit || 20);
 
 		return {
@@ -629,16 +603,6 @@ export function createMcpTools(context: McpToolContext) {
 			throw new Error("Project not found or you do not have access");
 		}
 
-		if (project.requestLogs === RequestLogs.OFF) {
-			return {
-				projectId: input.projectId,
-				timeRange: input.timeRange,
-				logs: [],
-				total: null,
-				message: REQUEST_LOGS_OFF_MESSAGE,
-			};
-		}
-
 		// Get deployments for this project
 		const deployments = await database.query.deployment.findMany({
 			where: { projectId: input.projectId },
@@ -657,8 +621,13 @@ export function createMcpTools(context: McpToolContext) {
 			? [input.deploymentId]
 			: projectDeploymentIds;
 
+		const note =
+			project.requestLogs === RequestLogs.OFF
+				? { note: REQUEST_LOGS_OFF_NOTE }
+				: {};
+
 		if (deploymentIds.length === 0) {
-			return { logs: [], total: 0 };
+			return { logs: [], total: 0, ...note };
 		}
 
 		const timeThreshold = getTimeThreshold(input.timeRange);
@@ -692,6 +661,7 @@ export function createMcpTools(context: McpToolContext) {
 				timestamp: l.timestamp.toISOString(),
 			})),
 			total: logs.length,
+			...note,
 		};
 	}
 
@@ -1165,7 +1135,7 @@ export function createMcpTools(context: McpToolContext) {
 				startedAt: true,
 				completedAt: true,
 			},
-			orderBy: { createdAt: "desc", id: "desc" },
+			orderBy: { createdAt: "desc" },
 			limit: Math.min(input.limit ?? 10, 50),
 		});
 

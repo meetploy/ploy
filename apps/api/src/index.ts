@@ -12,7 +12,6 @@ import { EmailError } from "@meetploy/email";
 import {
 	createHonoRequestLogger,
 	createPlatformMetricsMiddleware,
-	createUndecidedRequestMiddleware,
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { HealthChecker } from "@meetploy/shared";
@@ -32,7 +31,6 @@ import { oauth } from "./routes/oauth.js";
 import { productAnalyticsIngest } from "./routes/product-analytics.js";
 import { storageWebhook } from "./routes/storage-webhook.js";
 import { stripeWebhook } from "./routes/stripe-webhook.js";
-import { undecidedRequests } from "./undecided-requests.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -56,7 +54,6 @@ app.route("/v1/product-analytics", productAnalyticsIngest);
 
 const honoRequestLogger = createHonoRequestLogger({ service: "api" });
 
-app.use("*", createUndecidedRequestMiddleware(undecidedRequests));
 // Keep tracing active for downstream handlers
 app.use("*", tracingMiddleware);
 app.use("*", requestPerformanceMiddleware);

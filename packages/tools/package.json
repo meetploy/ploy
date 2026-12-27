@@ -49,10 +49,6 @@
 			"types": "./dist/product-analytics-revenue.d.ts",
 			"import": "./dist/product-analytics-revenue.js"
 		},
-		"./analytics-request-logs": {
-			"types": "./dist/analytics-request-logs.d.ts",
-			"import": "./dist/analytics-request-logs.js"
-		},
 		"./web-analytics": {
 			"types": "./dist/web-analytics.d.ts",
 			"import": "./dist/web-analytics.js"

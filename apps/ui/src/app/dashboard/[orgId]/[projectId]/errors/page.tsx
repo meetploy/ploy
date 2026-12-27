@@ -234,11 +234,7 @@ export default function ErrorsPage({
 						/>
 						<AnalyticsMetricCard
 							title="CPU Limit Exceeded"
-							value={
-								summary?.causes.cpuLimit === null
-									? "Off"
-									: (summary?.causes.cpuLimit.toLocaleString() ?? "0")
-							}
+							value={summary?.causes.cpuLimit.toLocaleString() ?? "0"}
 							description={cpuLimitNote}
 							icon={Cpu}
 							iconColor="text-orange-500"

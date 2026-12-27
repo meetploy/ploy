@@ -3,7 +3,6 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { verifyProjectAccess } from "@/lib/project-access.js";
-import { assertVisitsAvailable } from "@/lib/visits-available.js";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db } from "@meetploy/db";
@@ -238,7 +237,6 @@ webAnalyticsRoutes.openapi(
 	async (c) => {
 		const { id } = c.req.valid("param");
 		const project = await authorize(c, id);
-		assertVisitsAvailable(project);
 		const range = resolveRange(c.req.valid("query"));
 		const summary = await webAnalyticsSummary(id, {
 			...range,
@@ -273,7 +271,6 @@ webAnalyticsRoutes.openapi(
 	async (c) => {
 		const { id } = c.req.valid("param");
 		const project = await authorize(c, id);
-		assertVisitsAvailable(project);
 		const query = c.req.valid("query");
 		const range = resolveRange(query);
 		const rows = await webAnalyticsBreakdown(

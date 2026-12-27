@@ -7,19 +7,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
  */
 export type RequestLogMode = "full" | "off" | "undecided";
 
-export interface RequestLogContext {
+interface RequestLogContext {
 	requestId?: string;
 	attemptId?: string;
 	/** "full" if left out. */
 	requestLogs?: RequestLogMode;
 }
 
-interface ActiveContext extends RequestLogContext {
-	/** Lines written while undecided, in order. */
-	waiting: ((requestLogs: "full" | "off") => void)[];
-}
-
-const activeContext = new AsyncLocalStorage<ActiveContext>();
+const activeContext = new AsyncLocalStorage<
+	RequestLogContext & { waiting: (() => void)[] }
+>();
 
 export function withRequestLogContext<T>(
 	context: RequestLogContext,
@@ -44,10 +41,7 @@ export function getRequestLogContext(): {
 		: {};
 }
 
-/**
- * Decides how the current request is logged and writes the lines that waited
- * for it. "off" is final, and only an undecided request can become "full".
- */
+/** Decides how the current request is logged. "off" is final. */
 export function decideRequestLogs(requestLogs: "full" | "off"): void {
 	const context = activeContext.getStore();
 	if (!context) {
@@ -57,82 +51,39 @@ export function decideRequestLogs(requestLogs: "full" | "off"): void {
 		context.requestLogs = requestLogs;
 	}
 	for (const write of context.waiting.splice(0)) {
-		write(requestLogs);
+		write();
 	}
 }
 
 /** Keeps a line back until the current request is decided. */
-export function waitForRequestLogs(
-	write: (requestLogs: "full" | "off") => void,
-): void {
+export function waitForRequestLogs(write: () => void): void {
 	activeContext.getStore()?.waiting.push(write);
 }
 
-/** What a line may say besides its message when it must not name a request. */
-const ANONYMOUS_FIELDS = new Set([
+const ANONYMOUS_FIELDS = [
 	"durationMs",
 	"errorCode",
 	"method",
 	"route",
 	"status",
-]);
+];
 
 /**
- * Messages that name nothing and tell an outage apart from a bug. Every other
- * message is dropped: it can quote a query, a host or what the caller sent.
+ * What a line may say besides its message when it must not name a request.
+ * The text of an error can quote a query, a host or what the caller sent.
  */
-const ANONYMOUS_ERROR_MESSAGES = new Set([
-	"Command timed out",
-	"Connection is closed.",
-	"Connection terminated due to connection timeout",
-	"Connection terminated unexpectedly",
-	"fetch failed",
-	"timeout exceeded when trying to connect",
-]);
-
-const LABEL = /^[A-Za-z0-9_]{1,60}$/;
-
-function anonymousError(error: Error, depth = 0): object {
-	const { code } = error as { code?: unknown };
+export function anonymousFields(extra: object = {}): object {
+	const fields = Object.entries(extra).filter(([key]) =>
+		ANONYMOUS_FIELDS.includes(key),
+	);
+	const error = [extra, ...(Object.values(extra) as unknown[])].find(
+		(value) => value instanceof Error,
+	) as (Error & { code?: unknown }) | undefined;
+	const cause = error?.cause as { code?: unknown } | undefined;
 	return {
-		type: LABEL.test(error.name) ? error.name : "Error",
-		...(typeof code === "string" && LABEL.test(code) ? { code } : {}),
-		...(ANONYMOUS_ERROR_MESSAGES.has(error.message)
-			? { message: error.message }
-			: {}),
-		// The frames without what comes before them, which repeats the message.
-		stack: error.stack
-			?.slice(
-				Math.max(error.stack.indexOf(error.message), 0) + error.message.length,
-			)
-			.split("\n")
-			.filter((line) => /^ {4}at \S.*:\d+:\d+\)?$/.test(line))
-			.join("\n"),
-		...(error.cause instanceof Error && depth < 3
-			? { cause: anonymousError(error.cause, depth + 1) }
-			: {}),
+		...Object.fromEntries(fields),
+		...(error && {
+			err: { type: error.name, code: error.code ?? cause?.code },
+		}),
 	};
-}
-
-/** The fields of a line that lead back to no request and no project. */
-export function anonymousFields(extra: object | undefined): object {
-	if (extra instanceof Error) {
-		return { err: anonymousError(extra) };
-	}
-	const fields: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(extra ?? {}) as [
-		string,
-		unknown,
-	][]) {
-		if (value instanceof Error) {
-			fields[key] = anonymousError(value);
-		} else if (
-			ANONYMOUS_FIELDS.has(key) &&
-			(typeof value === "number" ||
-				(typeof value === "string" && (key === "route" || LABEL.test(value))))
-		) {
-			fields[key] = value;
-		}
-	}
-	return fields;
 }

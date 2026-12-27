@@ -24,11 +24,7 @@ vi.mock("@/lib/project-access.js", () => ({
 		if (!mocks.members.has(userId) || projectId !== "project-1") {
 			throw new HTTPException(404, { message: "Project not found" });
 		}
-		return {
-			id: projectId,
-			organizationId: "org-1",
-			requestLogs: "full",
-		};
+		return { id: projectId, organizationId: "org-1" };
 	}),
 }));
 vi.mock("@/middleware/organization-role.js", () => ({

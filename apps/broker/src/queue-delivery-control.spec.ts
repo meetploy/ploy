@@ -66,7 +66,6 @@ async function deliver(attempt: number, response: Response): Promise<void> {
 		queueName: "queue-control",
 		maxAttempts: 3,
 		visibilityTimeoutSeconds: 30,
-		requestLogsOff: true,
 	});
 }
 

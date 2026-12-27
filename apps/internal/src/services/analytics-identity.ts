@@ -1,7 +1,6 @@
 import { redisClient } from "@/redis.js";
 
 import { db } from "@meetploy/db";
-import { requestLogsOffSql } from "@meetploy/db/anonymous-rows";
 import { ingestVerifiedAuthAnalytics } from "@meetploy/tools/product-analytics";
 
 import type { AuthAnalyticsRuntime } from "@meetploy/tools/auth";
@@ -15,11 +14,9 @@ export async function resolveAuthAnalyticsRuntime(
 ): Promise<AuthAnalyticsRuntime | undefined> {
 	const config = await db.query.productAnalyticsConfig.findFirst({
 		where: { projectId },
-		extras: { off: (table) => requestLogsOffSql(table.projectId) },
 	});
 	if (
 		!config?.enabled ||
-		config.off ||
 		!config.authIdentityEnabled ||
 		!origin ||
 		!config.allowedOrigins.includes(origin)

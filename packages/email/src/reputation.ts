@@ -21,7 +21,6 @@ import {
 	sql,
 	tables,
 } from "@meetploy/db";
-import { latestTimeSql } from "@meetploy/db/anonymous-rows";
 import { logger } from "@meetploy/logger";
 
 import type { BlockLift } from "@/block-lift.js";
@@ -343,22 +342,20 @@ export async function listBlockedAddresses(
 	const suppression = tables.emailSuppression;
 	const message = tables.emailMessage;
 	const bouncedMessage = sql`${message.status} = ${EmailMessageStatus.BOUNCED}`;
-	// Of an email stored under its full hour, a lift in that hour hides nothing:
-	// the organization could otherwise not see or lift the block that follows.
-	const sentAt = latestTimeSql(message.createdAt);
 	const own = database
 		.select({
 			email: message.toAddress,
 			lastAt: (projectId
-				? sql`max(${sentAt}) filter (where ${message.projectId} = ${projectId})`
-				: sql`max(${sentAt})`
+				? sql`max(${message.createdAt}) filter (where ${message.projectId} = ${projectId})`
+				: sql`max(${message.createdAt})`
 			).as("last_at"),
-			bouncedAt: sql`max(${sentAt}) filter (where ${bouncedMessage})`.as(
-				"bounced_at",
-			),
+			bouncedAt:
+				sql`max(${message.createdAt}) filter (where ${bouncedMessage})`.as(
+					"bounced_at",
+				),
 			projectId: sql<
 				string | null
-			>`(array_agg(${message.projectId} order by ${sentAt} desc) filter (where ${bouncedMessage}))[1]`.as(
+			>`(array_agg(${message.projectId} order by ${message.createdAt} desc) filter (where ${bouncedMessage}))[1]`.as(
 				"last_project_id",
 			),
 		})

@@ -49,9 +49,6 @@ const mocks = vi.hoisted(() => {
 			productAnalyticsBudget: { findFirst: budget },
 			productAnalyticsDeletedEvent: { findMany: async () => [] },
 		},
-		select: vi.fn(() => ({
-			from: () => ({ where: () => ({ for: async () => [await txProject()] }) }),
-		})),
 		insert: vi.fn(() => ({ values: insertValues })),
 		update: vi.fn(() => ({ set: updateValues })),
 		delete: vi.fn(() => ({ where: deleteWhere })),
@@ -102,7 +99,6 @@ vi.mock("@meetploy/db", () => ({
 		},
 	},
 	productAnalyticsConfig: { projectId: "config.project_id" },
-	project: { id: "project.id", requestLogs: "project.request_logs" },
 	productAnalyticsKey: {
 		projectId: "key.project_id",
 		id: "key.id",
@@ -119,6 +115,7 @@ vi.mock("@meetploy/db", () => ({
 		month: "budget.month",
 	},
 	ProjectStatus: { DELETED: "deleted" },
+	RequestLogs: { OFF: "off" },
 	OrganizationStatus: { DELETED: "deleted" },
 	OrganizationRole: {
 		OWNER: "owner",
@@ -241,13 +238,11 @@ beforeEach(() => {
 	mocks.config.mockResolvedValue(config);
 	mocks.project.mockResolvedValue({
 		id: "project-fixture",
-		requestLogs: "full",
 		organizationId: "org-fixture",
 		status: "active",
 	});
 	mocks.txProject.mockResolvedValue({
 		id: "project-fixture",
-		requestLogs: "full",
 		organizationId: "org-fixture",
 		status: "active",
 	});
