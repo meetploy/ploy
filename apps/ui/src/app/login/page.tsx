@@ -167,6 +167,7 @@ export default function Login() {
 
 				<Form {...form}>
 					<form
+						method="post"
 						onSubmit={form.handleSubmit(handleEmailSignIn)}
 						className="space-y-4"
 					>

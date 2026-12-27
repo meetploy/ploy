@@ -486,6 +486,16 @@ export function createSandboxRoutes(
 		return resolved;
 	}
 
+	// Whether the provider could start a sandbox now. An older service answers 404
+	// here, which the worker binding reports as "unsupported".
+	routes.post("/can-start", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		if (!(await resolveScope(c, body.scope))) {
+			return unauthorized(c);
+		}
+		return Response.json(await manager.canStart());
+	});
+
 	// Given candidate sandbox ids, return the subset with a command in flight.
 	// Used by the management API to show a true active/idle state.
 	routes.post("/active", async (c: Context) => {
@@ -877,6 +887,21 @@ export function createSandboxRoutes(
 			);
 		} catch (error) {
 			return serverError("inspect", error, log);
+		}
+	});
+
+	// Reads what the provider recorded; an older service answers 404 here, which
+	// the worker binding reports as "unsupported".
+	routes.post("/:externalId/resource-record", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		try {
+			return Response.json(await manager.resourceRecord(resolved.scope));
+		} catch (error) {
+			return serverError("resource-record", error, log);
 		}
 	});
 

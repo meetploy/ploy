@@ -1547,6 +1547,61 @@ describe("password change", () => {
 	});
 });
 
+describe("hosted pages without their script", () => {
+	const pages = ["sign-in", "sign-up", "forgot-password", "reset-password"];
+
+	it("have no form that puts its fields into the address", async () => {
+		const context = withInbox({ emailCodeEnabled: true });
+		await context.app.request(
+			"/signup",
+			json({ email: "ann@example.com", password: "correct horse" }),
+		);
+		await context.app.request(
+			"/password/forgot",
+			json({ email: "ann@example.com" }),
+		);
+		const link = linkIn(
+			context.inbox.find((message) => message.subject.startsWith("Reset")),
+		);
+		const addresses = [
+			"/sign-in",
+			"/sign-up",
+			"/forgot-password",
+			routeOf(link),
+		];
+		for (const address of addresses) {
+			const html = await (await context.app.request(address)).text();
+			const forms = html.match(/<form\b[^>]*>/g) ?? [];
+			expect(forms.length, address).toBeGreaterThan(0);
+			for (const form of forms) {
+				expect(form, address).toContain('method="post"');
+			}
+		}
+	});
+
+	it.each(pages)("open again when the form is posted: %s", async (page) => {
+		const { app, store } = setup();
+		const query = "?redirectTo=%2Fa%3Fb%3D1&token=t";
+		for (const origin of ["https://app.example.com", "null", undefined]) {
+			const response = await app.request(`/${page}${query}`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/x-www-form-urlencoded",
+					...(origin ? { Origin: origin } : {}),
+				},
+				body: "email=ann%40example.com&password=correct+horse&confirm=x",
+			});
+			expect(response.status).toBe(303);
+			expect(response.headers.get("location")).toBe(`${page}${query}`);
+			expect(response.headers.get("cache-control")).toBe("no-store");
+			expect(await response.text()).toBe("");
+		}
+		expect(
+			store.db.prepare("select count(*) as n from ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+});
+
 describe("redirects", () => {
 	it("never redirects off the app origin", () => {
 		const { runtime } = setup();

@@ -270,6 +270,30 @@ describe("handlerInternalFetch", () => {
 		expect(onNextCandidate).toHaveBeenCalledTimes(2);
 	});
 
+	it("logs why and after how long it leaves a candidate behind", async () => {
+		const warn = vi.mocked(logger.warn);
+		warn.mockClear();
+		const fetchMock = vi
+			.fn()
+			.mockRejectedValueOnce(connectionError("ECONNREFUSED"))
+			.mockImplementationOnce(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				throw connectionError("ECONNRESET");
+			})
+			.mockResolvedValue(new Response("ok"));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await handlerInternalFetch("myapp", "/_ploy/x", init);
+
+		const [refused, reset] = warn.mock.calls.map(
+			([, details]) => details as { code: string; elapsedMs: number },
+		);
+		expect(refused.code).toBe("ECONNREFUSED");
+		expect(refused.elapsedMs).toBeLessThan(40);
+		expect(reset.code).toBe("ECONNRESET");
+		expect(reset.elapsedMs).toBeGreaterThanOrEqual(45);
+	});
+
 	it("throws the last error once every candidate failed", async () => {
 		const fetchMock = vi
 			.fn()

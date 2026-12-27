@@ -7,7 +7,11 @@ import { resolveDeploymentId } from "@/services/deployment-resolver.js";
 import { publishLiveLogEntry } from "@meetploy/cache";
 import { LiveLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { formatToUnifiedLog } from "@meetploy/shared";
+import {
+	formatToUnifiedLog,
+	redactAddress,
+	redactUncaughtErrorLog,
+} from "@meetploy/shared";
 
 import type { QueuedLiveLogEntry } from "@meetploy/cache";
 
@@ -161,7 +165,7 @@ function mergeLogMetadata(
 
 logsRoutes.openapi(ingestRoute, async (c) => {
 	const {
-		url,
+		url: requestUrl,
 		traceId,
 		workflow,
 		event,
@@ -173,6 +177,8 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		workflow?: IngestWorkflowContext | null;
 		event: IngestEvent;
 	};
+	// The handler redacts already, except one from before it did.
+	const url = redactAddress(requestUrl);
 
 	try {
 		// Resolve deployment from URL
@@ -212,7 +218,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 
 			// Acknowledge only after every entry reaches the stream.
 			// Use pre-generated id and createdAt from handler to ensure accurate timing
-			for (const log of event.logs) {
+			for (const log of event.logs.map(redactUncaughtErrorLog)) {
 				const combinedMetadata = mergeLogMetadata(metadata, log.metadata);
 				const entry: QueuedLiveLogEntry = {
 					id: log.id,
