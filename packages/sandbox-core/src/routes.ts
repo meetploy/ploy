@@ -890,6 +890,21 @@ export function createSandboxRoutes(
 		}
 	});
 
+	// Reads what the provider recorded; an older service answers 404 here, which
+	// the worker binding reports as "unsupported".
+	routes.post("/:externalId/resource-record", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		try {
+			return Response.json(await manager.resourceRecord(resolved.scope));
+		} catch (error) {
+			return serverError("resource-record", error, log);
+		}
+	});
+
 	routes.post("/:externalId/processes/list", async (c: Context) => {
 		const body = await c.req.json<{
 			scope: SandboxScope;
