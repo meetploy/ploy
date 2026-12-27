@@ -1,4 +1,7 @@
-import type { RequestFailureCause } from "@meetploy/shared";
+import {
+	REQUEST_FAILURE_CAUSES,
+	type RequestFailureCause,
+} from "@meetploy/shared";
 
 export interface FailureCauseInfo {
 	label: string;
@@ -6,7 +9,9 @@ export interface FailureCauseInfo {
 	color: string;
 }
 
-export const FAILURE_CAUSES: Record<RequestFailureCause, FailureCauseInfo> = {
+type ShownCause = RequestFailureCause | "unknown";
+
+export const FAILURE_CAUSES: Record<ShownCause, FailureCauseInfo> = {
 	cpuLimit: {
 		label: "CPU limit exceeded",
 		description:
@@ -39,4 +44,18 @@ export const FAILURE_CAUSES: Record<RequestFailureCause, FailureCauseInfo> = {
 		description: "An internal Ploy error, not caused by the app",
 		color: "#64748b",
 	},
+	unknown: {
+		label: "Unknown",
+		description: "A 5xx response while request logs were off",
+		color: "#94a3b8",
+	},
 };
+
+/** The causes to list. "Unknown" only if there is such a failure. */
+export function shownCauses(
+	counts: Partial<Record<ShownCause, number>>[],
+): ShownCause[] {
+	return counts.some(({ unknown }) => unknown)
+		? [...REQUEST_FAILURE_CAUSES, "unknown"]
+		: [...REQUEST_FAILURE_CAUSES];
+}

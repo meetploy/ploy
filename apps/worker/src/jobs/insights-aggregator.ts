@@ -1,13 +1,5 @@
-import { randomUUID } from "node:crypto";
-
 import { db, eq, inArray, tables } from "@meetploy/db";
-import {
-	fullHourIfSql,
-	isFullHourSql,
-	timeSql,
-} from "@meetploy/db/anonymous-rows";
 import { logger } from "@meetploy/logger";
-import { fullHour, isFullHour } from "@meetploy/shared";
 
 const BATCH_SIZE = 1000;
 const MAX_PLAN_SAMPLES_PER_MINUTE = 5;
@@ -27,8 +19,6 @@ interface AggregateKey {
 }
 
 interface AggregateValue {
-	/** Includes a call of a project with request logs off. */
-	anonymous: boolean;
 	queryText: string;
 	queryType: string;
 	totalCalls: number;
@@ -51,7 +41,6 @@ function getMinuteStart(date: Date): Date {
 }
 
 interface PlanSampleData {
-	anonymous: boolean;
 	databaseId: string;
 	queryHash: string;
 	queryText: string;
@@ -60,27 +49,6 @@ interface PlanSampleData {
 	durationMs: number;
 	rowsRead: number;
 	rowsWritten: number;
-}
-
-/**
- * Identity of a new row, which is stored seconds after the call it is about.
- * The default id is made of the exact time.
- */
-function rowIdentity(anonymous: boolean) {
-	return anonymous
-		? { id: randomUUID(), createdAt: fullHour(Date.now()) }
-		: undefined;
-}
-
-/** Marks entries as done. An entry under its full hour stays without a time. */
-function processedNow() {
-	const { createdAt, insightsProcessedAt } = tables.dbUsageLog;
-	return {
-		insightsProcessedAt: fullHourIfSql(
-			isFullHourSql(createdAt),
-			timeSql(new Date(), insightsProcessedAt),
-		),
-	};
 }
 
 export async function processInsightsAggregationJob(): Promise<void> {
@@ -110,10 +78,6 @@ export async function processInsightsAggregationJob(): Promise<void> {
 		for (const log of logsWithInsights) {
 			logIds.push(log.id);
 			const metadata = log.metadata as DbUsageLogMetadata | null;
-			const anonymous = isFullHour(log.createdAt);
-			if (!anonymous) {
-				totalProcessed += 1;
-			}
 
 			if (metadata?.queryHash && metadata.queryText) {
 				const periodStart = getHourStart(log.createdAt);
@@ -127,7 +91,6 @@ export async function processInsightsAggregationJob(): Promise<void> {
 				const durationMs = metadata.durationMs ?? 0;
 
 				if (existing) {
-					existing.anonymous ||= anonymous;
 					existing.totalCalls += 1;
 					existing.totalDurationMs += durationMs;
 					existing.maxDurationMs = Math.max(existing.maxDurationMs, durationMs);
@@ -135,7 +98,6 @@ export async function processInsightsAggregationJob(): Promise<void> {
 					existing.totalRowsWritten += log.rowsWritten;
 				} else {
 					aggregates.set(key, {
-						anonymous,
 						queryText: metadata.queryText,
 						queryType: metadata.queryType ?? "OTHER",
 						totalCalls: 1,
@@ -155,7 +117,6 @@ export async function processInsightsAggregationJob(): Promise<void> {
 					if (currentCount < MAX_PLAN_SAMPLES_PER_MINUTE) {
 						planSampleCounts.set(sampleKey, currentCount + 1);
 						planSamplesToInsert.push({
-							anonymous,
 							databaseId: log.databaseId,
 							queryHash: metadata.queryHash,
 							queryText: metadata.queryText,
@@ -208,7 +169,6 @@ export async function processInsightsAggregationJob(): Promise<void> {
 							.where(eq(tables.queryInsightsAggregate.id, existing.id));
 					} else {
 						await tx.insert(tables.queryInsightsAggregate).values({
-							...rowIdentity(value.anonymous),
 							databaseId: key.databaseId,
 							queryHash: key.queryHash,
 							queryText: value.queryText,
@@ -232,7 +192,6 @@ export async function processInsightsAggregationJob(): Promise<void> {
 				if (planSamplesToInsert.length > 0) {
 					await tx.insert(tables.queryPlanSample).values(
 						planSamplesToInsert.map((sample) => ({
-							...rowIdentity(sample.anonymous),
 							databaseId: sample.databaseId,
 							queryHash: sample.queryHash,
 							queryText: sample.queryText,
@@ -245,21 +204,25 @@ export async function processInsightsAggregationJob(): Promise<void> {
 					);
 				}
 
+				const now = new Date();
 				if (logIds.length > 0) {
 					await tx
 						.update(tables.dbUsageLog)
-						.set(processedNow())
+						.set({ insightsProcessedAt: now })
 						.where(inArray(tables.dbUsageLog.id, logIds));
 				}
 			});
 		} else {
+			const now = new Date();
 			if (logIds.length > 0) {
 				await db
 					.update(tables.dbUsageLog)
-					.set(processedNow())
+					.set({ insightsProcessedAt: now })
 					.where(inArray(tables.dbUsageLog.id, logIds));
 			}
 		}
+
+		totalProcessed += logsWithInsights.length;
 
 		if (logsWithInsights.length < BATCH_SIZE) {
 			hasMore = false;

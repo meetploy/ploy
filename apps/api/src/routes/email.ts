@@ -984,7 +984,7 @@ email.openapi(listInboundRoute, async (c) => {
 
 	const messages = await db.query.emailInbound.findMany({
 		where: { organizationId: { eq: orgId }, ...projectFilter(projectId) },
-		orderBy: { createdAt: "desc", id: "desc" },
+		orderBy: { createdAt: "desc" },
 		limit: 100,
 		with: { project: { columns: { name: true } } },
 	});
@@ -1026,7 +1026,7 @@ email.openapi(listOutboundRoute, async (c) => {
 
 	const messages = await db.query.emailMessage.findMany({
 		where: { organizationId: { eq: orgId }, ...projectFilter(projectId) },
-		orderBy: { createdAt: "desc", id: "desc" },
+		orderBy: { createdAt: "desc" },
 		limit: 100,
 		with: { project: { columns: { name: true } } },
 	});

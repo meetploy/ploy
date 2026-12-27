@@ -27,17 +27,13 @@ export interface LogBillingStats {
 }
 
 export interface InternalUsageStats {
-	/** Without requests of projects whose request logs are off. */
 	internalUsageLogsProcessed: number;
-	hasProgress: boolean;
 	creditsDeducted: string;
 	organizationUpdated: boolean;
 }
 
 export interface DBUsageStats {
-	/** Without calls of projects whose request logs are off. */
 	dbUsageLogsProcessed: number;
-	hasProgress: boolean;
 	creditsDeducted: string;
 	organizationUpdated: boolean;
 }

@@ -9,7 +9,6 @@ import {
 	eq,
 	OrganizationRole,
 	sql,
-	RequestLogs,
 	tables,
 } from "@meetploy/db";
 
@@ -564,30 +563,6 @@ describe("organization auth binding settings", () => {
 			blockedEmailDomains: [],
 			allowedSignupEmails: [],
 		});
-	});
-
-	test("does not start blocking IP addresses while request logs are off", async () => {
-		const setRequestLogs = (requestLogs: RequestLogs) =>
-			db
-				.update(tables.project)
-				.set({ requestLogs })
-				.where(eq(tables.project.organizationId, organizationId));
-		await setRequestLogs(RequestLogs.OFF);
-		try {
-			// On already, as the dashboard sends it with every other change.
-			expect((await patch(ownerId, { blockAbusiveIps: true })).status).toBe(
-				200,
-			);
-			expect((await patch(ownerId, { blockAbusiveIps: false })).status).toBe(
-				200,
-			);
-			const refused = await patch(ownerId, { blockAbusiveIps: true });
-			expect(refused.status).toBe(400);
-			expect(await refused.text()).toContain("Turn request logs on first");
-		} finally {
-			await setRequestLogs(RequestLogs.FULL);
-		}
-		expect((await patch(ownerId, { blockAbusiveIps: true })).status).toBe(200);
 	});
 
 	test("saves email templates, dropping empty fields, and resets them", async () => {

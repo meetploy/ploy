@@ -10,7 +10,7 @@ import {
 import { sql, tables, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { normalizeLogMessage } from "@meetploy/shared";
-import { createRetryGate, insertAnonymousLiveLogs } from "@meetploy/tools";
+import { createRetryGate } from "@meetploy/tools";
 
 import type { StreamLiveLogEntry } from "@meetploy/cache";
 import type { LiveLogLevel, LiveLogKind } from "@meetploy/db";
@@ -56,7 +56,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 			count: undeliverable.length,
 			firstEntryId: undeliverable[0]?.id,
 		});
-		await acknowledgeLiveLogEntries(undeliverable);
+		await acknowledgeLiveLogEntries(undeliverable.map((e) => e.streamId));
 	}
 
 	if (insertable.length === 0) {
@@ -66,9 +66,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 	// Database clock, not this process's: `processedAt` is the analytics
 	// watermark. See the request log processor.
 	const processedAt = sql`now()`;
-	const anonymous = insertable.filter((entry) => entry.anonymous);
-	const full = insertable.filter((entry) => !entry.anonymous);
-	const values = full.map((entry) => ({
+	const values = insertable.map((entry) => ({
 		id: entry.id,
 		createdAt: new Date(entry.createdAt),
 		deploymentId: entry.deploymentId,
@@ -85,27 +83,13 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 
 	// Insert into database with ON CONFLICT DO NOTHING, bounded by a short
 	// statement timeout so a slow batch fails fast instead of pinning a connection.
-	await withStatementTimeout(LOG_INSERT_TIMEOUT_MS, async (tx) => {
-		if (values.length > 0) {
-			await tx.insert(tables.liveLog).values(values).onConflictDoNothing();
-		}
-		await insertAnonymousLiveLogs(
-			tx,
-			anonymous.map((entry) => ({
-				id: entry.id,
-				deploymentId: entry.deploymentId,
-				level: entry.level as LiveLogLevel,
-				kind: (entry.kind ?? "standard") as LiveLogKind,
-				message: normalizeLogMessage(entry.message),
-				metadata: entry.metadata,
-				timestamp: new Date(entry.timestamp),
-				price: entry.price ?? null,
-			})),
-		);
-	});
+	await withStatementTimeout(LOG_INSERT_TIMEOUT_MS, (tx) =>
+		tx.insert(tables.liveLog).values(values).onConflictDoNothing(),
+	);
 
 	// Only acknowledge AFTER successful insertion
-	await acknowledgeLiveLogEntries(insertable);
+	const streamIds = insertable.map((e) => e.streamId);
+	await acknowledgeLiveLogEntries(streamIds);
 
 	return entries.length;
 }

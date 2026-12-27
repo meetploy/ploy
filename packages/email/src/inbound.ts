@@ -1,5 +1,4 @@
 import { parseMailbox } from "@/addresses.js";
-import { anonymousEmailRow, emailLogsOff } from "@/anonymous-email.js";
 import {
 	EMAIL_INBOUND_OBJECT_DAYS,
 	inboundBucket,
@@ -29,7 +28,6 @@ import {
 import { logger } from "@meetploy/logger";
 import {
 	EMAIL_INBOUND_MANUAL_RETRIES,
-	fullHour,
 	matchEmailRoute,
 	untaggedEmailAddress,
 } from "@meetploy/shared";
@@ -217,17 +215,13 @@ async function insertInbound(
 	},
 	database: EmailNotificationDatabase = db,
 ): Promise<string | null> {
-	const logsOff = await emailLogsOff(target.projectId, database);
-	const sesReceivedAt = notification.sesReceivedAt ?? null;
 	const [row] = await database
 		.insert(tables.emailInbound)
 		.values({
-			...anonymousEmailRow(logsOff),
 			organizationId: target.organizationId,
 			projectId: target.projectId,
 			sesMessageId: notification.sesMessageId,
-			sesReceivedAt:
-				logsOff && sesReceivedAt ? fullHour(sesReceivedAt) : sesReceivedAt,
+			sesReceivedAt: notification.sesReceivedAt ?? null,
 			failureNotificationsAllowed:
 				notification.failureNotificationsAllowed ?? false,
 			recipient: target.recipient,

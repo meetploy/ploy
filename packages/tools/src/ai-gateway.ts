@@ -1,14 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
-import { projectLogsOff } from "@meetploy/db/anonymous-rows";
-import { decideRequestLogs, logger, requestLogMode } from "@meetploy/logger";
-import {
-	AIUsageObserver,
-	fullHour,
-	isPaidPlan,
-	verifyAIToken,
-} from "@meetploy/shared";
+import { logger } from "@meetploy/logger";
+import { AIUsageObserver, isPaidPlan, verifyAIToken } from "@meetploy/shared";
 
 import { appAttribution, setAIAttributionHeaders } from "./ai-attribution.js";
 import {
@@ -146,13 +140,6 @@ export function buildUpstreamHeaders(
 	return headers;
 }
 
-/**
- * What still goes on with request logs off: headers that steer the AI call.
- * Any other could name the caller, such as a session or a forwarded address.
- */
-const STEERING_HEADER =
-	/^(?:content-type|accept|authorization|x-no-(?:fallback|cache)|anthropic-(?:version|beta)|openai-beta|ai-(?!o11y-).+)$/;
-
 function responseHeaders(incoming: Headers): Headers {
 	const headers = new Headers(incoming);
 	for (const name of (incoming.get("connection") ?? "").split(",")) {
@@ -229,13 +216,6 @@ export async function proxyAIRequest(
 		where: { id: payload.projectId },
 		with: { organization: true },
 	});
-	// The handler also says "off" while it cannot read the setting.
-	const anonymous =
-		project !== undefined &&
-		(projectLogsOff(project) || requestLogMode() === "off");
-	if (project) {
-		decideRequestLogs(anonymous ? "off" : "full");
-	}
 	if (
 		!project ||
 		project.status === ProjectStatus.DELETED ||
@@ -268,7 +248,7 @@ export async function proxyAIRequest(
 		}
 	}
 	if (path === "/delegate" || path === "/delegate/revoke") {
-		return await handleAIDelegation(request, payload, path, anonymous);
+		return await handleAIDelegation(request, payload, path);
 	}
 	if (
 		payload.delegation &&
@@ -315,19 +295,10 @@ export async function proxyAIRequest(
 
 	const headers = buildUpstreamHeaders(request.headers, apiKey);
 	// Delegated tenants must not label requests on the app's behalf; Ploy
-	// attributes those through the signed tenant, task and grant instead. With
-	// request logs off, a label would be stored next to the request it is for.
-	const attribution =
-		payload.delegation || anonymous
-			? { values: {}, dropped: 0 }
-			: appAttribution(request.headers);
-	if (anonymous) {
-		for (const name of [...headers.keys()]) {
-			if (!STEERING_HEADER.test(name)) {
-				headers.delete(name);
-			}
-		}
-	}
+	// attributes those through the signed tenant, task and grant instead.
+	const attribution = payload.delegation
+		? { values: {}, dropped: 0 }
+		: appAttribution(request.headers);
 	let body: string | undefined;
 	if (request.method === "POST") {
 		// Parse every inference body once and forward exactly what was
@@ -384,23 +355,14 @@ export async function proxyAIRequest(
 	}
 	const started = Date.now();
 	const id = randomUUID();
-	const delegation = anonymous
-		? {}
-		: {
-				tenantId: payload.delegation?.tenantId,
-				taskId: payload.delegation?.taskId,
-				grantId: payload.delegation?.grantId,
-			};
 	setAIAttributionHeaders(headers, attribution, {
 		organizationId: project.organizationId,
-		...(anonymous
-			? {}
-			: {
-					projectId: project.id,
-					deploymentId: payload.deploymentId,
-					...delegation,
-					requestId: id,
-				}),
+		projectId: project.id,
+		deploymentId: payload.deploymentId,
+		tenantId: payload.delegation?.tenantId,
+		taskId: payload.delegation?.taskId,
+		grantId: payload.delegation?.grantId,
+		requestId: id,
 	});
 	const abort = new AbortController();
 	let observer = new AIUsageObserver("");
@@ -414,15 +376,13 @@ export async function proxyAIRequest(
 		request.signal.removeEventListener("abort", onAbort);
 		finalized = recordAIUsage({
 			id,
-			createdAt: (anonymous
-				? fullHour(started)
-				: new Date(started)
-			).toISOString(),
-			...(anonymous ? { anonymous } : {}),
+			createdAt: new Date(started).toISOString(),
 			organizationId: project.organizationId,
 			projectId: project.id,
 			deploymentId: payload.deploymentId,
-			...delegation,
+			tenantId: payload.delegation?.tenantId,
+			taskId: payload.delegation?.taskId,
+			grantId: payload.delegation?.grantId,
 			route: path,
 			method: request.method,
 			...(Object.keys(attribution.values).length

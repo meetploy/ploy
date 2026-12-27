@@ -4,17 +4,20 @@ import { resolveAuthAnalyticsRuntime } from "@/services/analytics-identity.js";
 import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
-import { db, EmailDomainKind, EmailDomainStatus } from "@meetploy/db";
-import { projectLogsOff } from "@meetploy/db/anonymous-rows";
+import {
+	db,
+	EmailDomainKind,
+	EmailDomainStatus,
+	RequestLogs,
+} from "@meetploy/db";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger, requestLogMode } from "@meetploy/logger";
 import { authAppName } from "@meetploy/shared";
 import {
 	deploymentAuthHookCall,
-	authRateLimiter,
-	projectCookieDomainError,
-	redisAuthMarks,
+	hashedAuthRateLimiter,
 	redisAuthRateLimiter,
+	projectCookieDomainError,
 	recordAuthHookFailure,
 	sendAuthAfterHook,
 	type AuthHookTarget,
@@ -168,7 +171,8 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	setDiagnosticOrganization(c, deployment.project.organizationId);
 	// The handler also says "off" while it cannot read the setting.
 	const anonymous =
-		projectLogsOff(deployment.project) || requestLogMode() === "off";
+		deployment.project.requestLogs === RequestLogs.OFF ||
+		requestLogMode() === "off";
 
 	const binding = await db.query.projectAuthBinding.findFirst({
 		where: { projectId },
@@ -256,9 +260,9 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		secureCookies: origin
 			? origin.startsWith("https:")
 			: process.env.NODE_ENV === "production",
-		rateLimiter: authRateLimiter(anonymous),
-		codeRateLimiter: redisAuthRateLimiter,
-		marks: redisAuthMarks,
+		rateLimiter: anonymous
+			? hashedAuthRateLimiter(binding.jwtSecret)
+			: redisAuthRateLimiter,
 		rpName: authAppName(binding.displayName, deployment.project.name),
 		email: authEmailSender({
 			organizationId: deployment.project.organizationId,
@@ -289,7 +293,6 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 					host: origin
 						? new URL(origin).host
 						: deployment.project.deploymentUrl,
-					anonymous,
 				})
 			: null,
 	};

@@ -40,8 +40,8 @@ export const RequestLogsCardRsc = async ({
 					</Badge>
 				</CardTitle>
 				<CardDescription>
-					Choose whether Ploy stores the requests of this project or only counts
-					them
+					Choose whether Ploy records the requests of this project or only
+					counts them
 				</CardDescription>
 			</CardHeader>
 			<CardContent>

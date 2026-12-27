@@ -19,12 +19,10 @@ import {
 	tables,
 } from "@meetploy/db";
 import { setEmailProvider } from "@meetploy/email";
-import { fullHour } from "@meetploy/shared";
-import { insertAnonymousLiveLogs, recordProjectFailure } from "@meetploy/tools";
+import { recordProjectFailure } from "@meetploy/tools";
 
 import {
 	ERROR_ALERT_BATCH_WINDOW_MS,
-	ERROR_ALERT_SCAN_LIMIT,
 	processErrorAlertsJob,
 } from "./error-alerts.js";
 
@@ -218,6 +216,32 @@ describe("error alerts job", () => {
 		});
 		expect(issues).toHaveLength(1);
 		expect(issues[0].lastSeenAt.getTime()).toBeGreaterThan(now.getTime());
+	});
+
+	test("names no sensitive value from an exception stored before it was hidden", async () => {
+		const fixture = await setup();
+		const now = new Date();
+		const text = "Invalid URL: /x?token=hunter2&page=2";
+		await db.insert(tables.liveLog).values({
+			deploymentId: fixture.deploymentId,
+			requestUrl: "https://app.example.test//x?token=hunter2",
+			level: LiveLogLevel.ERROR,
+			message: { message: `TypeError ${text}     at load (src/app.ts:1:2)` },
+			metadata: {
+				source: "worker",
+				exception: { name: "TypeError", message: text, hasStack: true },
+			},
+			timestamp: now,
+		});
+		await detectAndDeliver(now);
+
+		const [alert] = await alertsOf(fixture);
+		expect(alert?.issue).toMatchObject({
+			value: "Invalid URL: /x?token=REDACTED&page=2",
+			path: "//x",
+		});
+		expect(sentTexts(fixture)).toHaveLength(1);
+		expect(JSON.stringify(sentTexts(fixture))).not.toContain("hunter2");
 	});
 
 	test("waits for the batch window and sends several new errors as one digest", async () => {
@@ -492,115 +516,5 @@ describe("error alerts for work outside requests", () => {
 		const [issue] = await issuesOf(fixture);
 		expect(issue?.ignoredBy).toBe("/_ploy/cron/NOISY");
 		expect(sentTexts(fixture)).toHaveLength(0);
-	});
-});
-
-describe("alerts of a project with request logs off", () => {
-	const hour = fullHour(Date.now());
-	const hourEnd = new Date(hour.getTime() + 60 * MINUTE);
-	const after = (minutes: number) =>
-		new Date(hourEnd.getTime() + minutes * MINUTE);
-
-	async function logAnonymously(fixture: Fixture, ...messages: string[]) {
-		await db.transaction((tx) =>
-			insertAnonymousLiveLogs(
-				tx,
-				messages.map((message) => ({
-					deploymentId: fixture.deploymentId,
-					level: LiveLogLevel.ERROR,
-					message: { message },
-					timestamp: hour,
-				})),
-			),
-		);
-	}
-
-	async function issuesOf(fixture: Fixture) {
-		return await db.query.projectErrorIssue.findMany({
-			where: { projectId: fixture.projectId },
-		});
-	}
-
-	async function valuesOf(fixture: Fixture) {
-		return (await issuesOf(fixture)).map((issue) => issue.value).sort();
-	}
-
-	test("wait for the hour to end and name no request", async () => {
-		const fixture = await setup({ scanCursor: hour });
-		await logAnonymously(fixture, thrown("TypeError", "checkout"));
-
-		await processErrorAlertsJob(new Date(hour.getTime() + 5 * MINUTE));
-		await processErrorAlertsJob(new Date(hourEnd.getTime() - 1));
-		expect(await issuesOf(fixture)).toHaveLength(0);
-
-		await detectAndDeliver(after(1));
-		const [issue] = await issuesOf(fixture);
-		expect(issue).toMatchObject({
-			type: "TypeError",
-			path: null,
-			traceId: null,
-			firstSeenAt: hour,
-			lastSeenAt: hour,
-			createdAt: hourEnd,
-		});
-		expect(issue?.id).toMatch(/^[\da-f]{8}-/);
-		const emails = sentTexts(fixture);
-		expect(emails).toHaveLength(1);
-		expect(emails[0]?.text).toContain(`first seen ${hour.toISOString()}`);
-		expect(emails[0]?.text).not.toContain("  path ");
-	});
-
-	test("reach lines stored late, and each line only once", async () => {
-		const fixture = await setup();
-		await logAnonymously(fixture, thrown("TypeError", "one"));
-		await processErrorAlertsJob(after(1));
-		await logAnonymously(fixture, thrown("TypeError", "late"));
-		await processErrorAlertsJob(after(10));
-		expect(await valuesOf(fixture)).toEqual(["late failed", "one failed"]);
-
-		// A line that was scanned already does not bring the issue back.
-		await db
-			.delete(tables.projectErrorIssue)
-			.where(eq(tables.projectErrorIssue.projectId, fixture.projectId));
-		await processErrorAlertsJob(after(11));
-		expect(await issuesOf(fixture)).toHaveLength(0);
-	});
-
-	test("find an error behind more others than one scan reads", async () => {
-		const fixture = await setup();
-		const noise = Array.from({ length: ERROR_ALERT_SCAN_LIMIT }, () =>
-			thrown("TypeError", "noise"),
-		);
-		await logAnonymously(fixture, ...noise, thrown("RangeError", "rare"));
-		// The last scan of the hour that would still be made without a rest.
-		await processErrorAlertsJob(after(20));
-		expect(await valuesOf(fixture)).toEqual(["noise failed"]);
-		await processErrorAlertsJob(after(21));
-		expect(await valuesOf(fixture)).toEqual(["noise failed", "rare failed"]);
-	});
-
-	test("do not cover errors from before they were turned on", async () => {
-		const fixture = await setup({ baselinedAt: null, scanCursor: null });
-		await logAnonymously(fixture, thrown("TypeError", "known"));
-		await processErrorAlertsJob(new Date());
-		await logAnonymously(
-			fixture,
-			thrown("TypeError", "known"),
-			thrown("TypeError", "fresh"),
-		);
-		await detectAndDeliver(after(1));
-
-		const issues = await issuesOf(fixture);
-		expect(issues.map((issue) => [issue.value, issue.baseline]).sort()).toEqual(
-			[
-				["fresh failed", false],
-				["known failed", true],
-			],
-		);
-		const known = issues.find((issue) => issue.baseline);
-		expect(known?.createdAt).toEqual(hour);
-		expect(
-			(await alertsOf(fixture)).map((alert) => alert.issue?.value),
-		).toEqual(["fresh failed"]);
 	});
 });

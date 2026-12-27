@@ -2,8 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { db, TimerEntryStatus, tables } from "@meetploy/db";
-import { logger, requestLogMode } from "@meetploy/logger";
-import { fullHour } from "@meetploy/shared";
+import { logger } from "@meetploy/logger";
 
 interface SetTimerRequest {
 	timerId: string;
@@ -56,9 +55,6 @@ timerRoutes.post("/set", async (c) => {
 			payload: req.payload,
 			intervalMs: req.intervalMs,
 			status: TimerEntryStatus.PENDING,
-			...(requestLogMode() === "full"
-				? {}
-				: { createdAt: fullHour(Date.now()) }),
 		});
 
 		return c.json({ success: true });

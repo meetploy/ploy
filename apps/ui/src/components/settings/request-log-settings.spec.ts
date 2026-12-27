@@ -2,7 +2,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { REQUEST_LOGS_OFF_SECTIONS } from "@meetploy/shared";
+import { requestLogsOffText } from "@meetploy/shared";
 
 import {
 	RequestLogSettingsView,
@@ -19,7 +19,7 @@ beforeAll(() => {
 const full: RequestLogSetting = {
 	requestLogs: "full",
 	available: true,
-	analyticsInUse: [],
+	retentionDays: 90,
 	appliesAt: null,
 	changes: [],
 };
@@ -30,22 +30,22 @@ function render(setting: Partial<RequestLogSetting>, canManage = true) {
 			setting: { ...full, ...setting },
 			canManage,
 			pending: false,
-			onTurnOff: vi.fn(),
-			onTurnOn: vi.fn(),
+			onChange: vi.fn(),
 		}),
 	).replaceAll("&#x27;", "'");
 }
 
 describe("the request logs setting", () => {
-	it("lists every exception and cost above the button", () => {
-		const html = render({});
+	it("says everything above the button, with the days of the project", () => {
+		const html = render({ retentionDays: 3 });
+		const { summary, items } = requestLogsOffText(3);
 		const button = html.indexOf("Turn request logs off<");
-		for (const { items } of REQUEST_LOGS_OFF_SECTIONS) {
-			for (const { text } of items) {
-				expect(html).toContain(text);
-				expect(html.indexOf(text)).toBeLessThan(button);
-			}
+		for (const text of [summary, ...items.map((item) => item.text)]) {
+			expect(html).toContain(text);
+			expect(html.indexOf(text)).toBeLessThan(button);
 		}
+		expect(html).toContain("until they are 3 days old");
+		expect(html).toContain("Nothing that is stored is deleted");
 	});
 
 	it("offers only what is possible", () => {
@@ -58,11 +58,10 @@ describe("the request logs setting", () => {
 		expect(off).not.toContain("Turn request logs off<");
 	});
 
-	it("shows who changed it and until when it takes effect", () => {
+	it("shows who changed it", () => {
 		const at = "2026-12-26T10:00:00.000Z";
 		const html = render({
 			requestLogs: "off",
-			appliesAt: at,
 			changes: [
 				{
 					id: "2",
@@ -82,6 +81,5 @@ describe("the request logs setting", () => {
 		});
 		expect(html).toContain("Test User changed Full to Off");
 		expect(html).toContain("A deleted user changed Off to Full");
-		expect(html).toContain("takes effect by");
 	});
 });

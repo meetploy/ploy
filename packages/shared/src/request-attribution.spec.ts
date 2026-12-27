@@ -2,14 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
 	ATTRIBUTION_HEADERS,
-	countedFailure,
-	countedFailureOfOutcome,
 	dependencyFailureAttribution,
 	requestId,
 	withRequestAttribution,
 	withRequestId,
 	trustedResponseAttribution,
-	type ResponseAttribution,
 } from "./request-attribution.js";
 
 const id = "fa43fd1d-f53c-4d46-ae75-5e092e46c29b";
@@ -110,72 +107,4 @@ it("bounds metadata from a trusted dispatcher and keeps old handlers unknown", (
 		error_code: "unknown",
 		attribution: "unknown",
 	});
-});
-
-describe("counted failures", () => {
-	it.each<
-		[
-			string,
-			ResponseAttribution["response_source"],
-			ResponseAttribution["failure_domain"],
-			ResponseAttribution["error_code"],
-		]
-	>([
-		[
-			"platform_dependency",
-			"platform",
-			"platform_dependency",
-			"dependency_timeout",
-		],
-		[
-			"application_input",
-			"platform",
-			"application_input",
-			"cpu_limit_exceeded",
-		],
-		[
-			"application_exception",
-			"application",
-			"unknown",
-			"worker_invocation_failed",
-		],
-		["application_response", "application", "unknown", "application_response"],
-		["platform_runtime", "platform", "unknown", "platform_request_failed"],
-		["platform_runtime", "platform", "unknown", "unknown"],
-		["unknown", "application", "unknown", "unknown"],
-		["unknown", "unknown", "unknown", "unknown"],
-	])(
-		"are %s for %s, %s and %s",
-		(category, response_source, failure_domain, error_code) => {
-			expect(
-				countedFailure({
-					response_source,
-					failure_domain,
-					error_code,
-					attribution: "unknown",
-				}),
-			).toBe(category);
-		},
-	);
-
-	it.each([
-		["exceededCpu", "ok", "application_input"],
-		["exceededMemory", "ok", "application_input"],
-		["exception", "exception", "application_exception"],
-		["internalError", "ok", "platform_runtime"],
-		// The client left.
-		["canceled", "canceled", undefined],
-		["responseStreamDisconnected", "ok", undefined],
-		["ok", "canceled", undefined],
-		// Only the handler broke off, or nothing is known about the app.
-		["ok", "exception", "unknown"],
-		[undefined, "exceededCpu", "unknown"],
-		["ok", "ok", undefined],
-		[undefined, undefined, undefined],
-	])(
-		"after the status, app %s and handler %s, are %s",
-		(app, handler, category) => {
-			expect(countedFailureOfOutcome(app, handler)).toBe(category);
-		},
-	);
 });

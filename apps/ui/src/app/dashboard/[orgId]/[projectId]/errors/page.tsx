@@ -23,6 +23,7 @@ import { ErrorIssuesList } from "@/components/errors/error-issues-list";
 import { FailureCauseBreakdown } from "@/components/errors/failure-cause-breakdown";
 import { FailuresChart } from "@/components/errors/failures-chart";
 import { RecentFailuresTable } from "@/components/errors/recent-failures-table";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -154,6 +155,11 @@ export default function ErrorsPage({
 				</div>
 			</div>
 
+			<RequestLogsOffNotice>
+				Newer failed requests are only counted, per hour and without a cause.
+				Newer issues have no path.
+			</RequestLogsOffNotice>
+
 			<Tabs
 				value={tab}
 				onValueChange={(value) => setTab(value as ErrorsTab)}
@@ -234,11 +240,7 @@ export default function ErrorsPage({
 						/>
 						<AnalyticsMetricCard
 							title="CPU Limit Exceeded"
-							value={
-								summary?.causes.cpuLimit === null
-									? "Off"
-									: (summary?.causes.cpuLimit.toLocaleString() ?? "0")
-							}
+							value={summary?.causes.cpuLimit.toLocaleString() ?? "0"}
 							description={cpuLimitNote}
 							icon={Cpu}
 							iconColor="text-orange-500"

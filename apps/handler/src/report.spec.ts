@@ -13,45 +13,34 @@ afterEach(() => {
 });
 
 const line = () =>
-	report("warn", "It failed", ["It failed at secret"], new TypeError("secret"));
+	report("warn", "It failed", new TypeError("secret"), { host: "secret" });
+const anonymous = ["It failed", "TypeError"];
+const full = [
+	"It failed",
+	expect.objectContaining({ message: "secret" }),
+	{ host: "secret" },
+];
 
-it("waits for the setting and then writes every line of a full request", async () => {
+it("writes the whole line once the request is known to be full", async () => {
 	await withReports(async () => {
 		line();
-		expect(warn).not.toHaveBeenCalled();
 		decideReports("full");
 		line();
 	});
-	expect(warn.mock.calls).toEqual([
-		["It failed at secret"],
-		["It failed at secret"],
-	]);
+	expect(warn.mock.calls).toEqual([anonymous, full]);
 });
 
 it.each(["off", "unknown"] as const)(
 	"writes only what kind of error it was with %s",
 	async (state) => {
 		await withReports(async () => {
-			line();
 			decideReports(state);
 			line();
+			report("warn", "Not found", undefined, { host: "secret" });
 		});
-		expect(warn.mock.calls).toEqual([
-			["It failed", "TypeError"],
-			["It failed", "TypeError"],
-		]);
+		expect(warn.mock.calls).toEqual([anonymous, ["Not found"]]);
 	},
 );
-
-it("does not lose or name what no setting was found for", async () => {
-	await expect(
-		withReports(async () => {
-			line();
-			throw new Error("before the setting");
-		}),
-	).rejects.toThrow("before the setting");
-	expect(warn.mock.calls).toEqual([["It failed", "TypeError"]]);
-});
 
 it("keeps two requests at the same time apart", async () => {
 	await Promise.all(
@@ -64,22 +53,10 @@ it("keeps two requests at the same time apart", async () => {
 				}),
 		),
 	);
-	expect(warn.mock.calls).toEqual([
-		["It failed at secret"],
-		["It failed", "TypeError"],
-	]);
+	expect(warn.mock.calls).toEqual([full, anonymous]);
 });
 
-it("does not repeat an error's name that is not one", async () => {
-	const error = new Error("secret");
-	error.name = "secret.example.test";
-	await withReports(async () => {
-		decideReports("off");
-		report("warn", "It failed", [], error);
-		report("warn", "It failed", [], "secret");
-	});
-	expect(warn.mock.calls).toEqual([
-		["It failed", "Error"],
-		["It failed", "string"],
-	]);
+it("writes the whole line outside of a request", () => {
+	line();
+	expect(warn.mock.calls).toEqual([full]);
 });

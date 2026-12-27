@@ -7,8 +7,7 @@ import { getApiClient } from "@/lib/api-client.js";
 
 import {
 	REQUEST_LOGS_CHANGE_SECONDS,
-	REQUEST_LOGS_OFF_SECTIONS,
-	REQUEST_LOGS_OFF_SUMMARY,
+	requestLogsOffText,
 } from "@meetploy/shared";
 
 import type { paths } from "@/lib/api/v1.js";
@@ -21,8 +20,7 @@ interface JsonOption {
 }
 
 interface SetOptions extends JsonOption {
-	deleteStoredRequestData?: string;
-	turnOffAnalytics?: boolean;
+	confirmRecordingStops?: boolean;
 }
 
 function refuse(message: string): never {
@@ -61,67 +59,30 @@ function printSetting(setting: Setting, json?: boolean) {
 	}
 }
 
-/** Everything the dashboard shows as well. On stderr, so --json stays valid. */
-function printConsequences(analytics: string) {
-	console.error(REQUEST_LOGS_OFF_SUMMARY);
-	for (const section of REQUEST_LOGS_OFF_SECTIONS) {
-		console.error(`\n${section.title}`);
-		for (const item of section.items) {
-			console.error(`  - ${item.label}: ${item.text}`);
-		}
+/** All of it on stderr, so that --json stays valid. */
+async function confirmOff(setting: Setting, options: SetOptions) {
+	const { summary, items } = requestLogsOffText(setting.retentionDays);
+	console.error(summary);
+	for (const item of items) {
+		console.error(`  - ${item.label}: ${item.text}`);
 	}
 	console.error(
-		`\nA change takes up to ${REQUEST_LOGS_CHANGE_SECONDS} seconds to take effect.`,
+		`A change takes up to ${REQUEST_LOGS_CHANGE_SECONDS} seconds to take effect.`,
 	);
-	if (analytics) {
-		console.error(
-			`This project uses ${analytics} analytics, which is turned off too.`,
-		);
+	if (options.confirmRecordingStops) {
+		return;
 	}
-	console.error("");
-}
-
-async function ask(question: string): Promise<string> {
+	if (!process.stdin.isTTY) {
+		refuse("Nothing was changed. Confirm with --confirm-recording-stops");
+	}
 	const rl = createInterface({ input: process.stdin, output: process.stderr });
-	try {
-		return (await rl.question(question)).trim();
-	} finally {
-		rl.close();
-	}
-}
-
-async function confirmOff(setting: Setting, options: SetOptions) {
-	const analytics = setting.analyticsInUse.join(" and ");
-	printConsequences(analytics);
-	const flags = [
-		options.deleteStoredRequestData === undefined &&
-			"--delete-stored-request-data DELETE",
-		analytics && !options.turnOffAnalytics && "--turn-off-analytics",
-	].filter(Boolean);
-	if (flags.length > 0 && !process.stdin.isTTY) {
-		refuse(`Nothing was changed. Confirm with ${flags.join(" ")}`);
-	}
-	if (
-		analytics &&
-		!options.turnOffAnalytics &&
-		(await ask(`Turn ${analytics} analytics off? Type yes to confirm: `)) !==
-			"yes"
-	) {
+	const answer = await rl.question(
+		"Stop recording the requests of this project? Type yes to confirm: ",
+	);
+	rl.close();
+	if (answer.trim() !== "yes") {
 		refuse("Not confirmed. Nothing was changed.");
 	}
-	const confirmation =
-		options.deleteStoredRequestData ??
-		(await ask(
-			"Delete the stored request data of this project for good? Type DELETE to confirm: ",
-		));
-	if (confirmation !== "DELETE") {
-		refuse("Not confirmed. Nothing was changed.");
-	}
-	return {
-		requestLogs: "off" as const,
-		deleteStoredRequestData: "DELETE" as const,
-		...(analytics && { turnOffAnalytics: true as const }),
-	};
 }
 
 async function setRequestLogs(
@@ -137,14 +98,19 @@ async function setRequestLogs(
 	if (value === "off" && !current.available) {
 		refuse("Request logs cannot be turned off on this installation yet");
 	}
-	const body =
-		value === "off"
-			? await confirmOff(current, options)
-			: { requestLogs: "full" as const };
+	if (value === "off") {
+		await confirmOff(current, options);
+	}
 	const client = await getApiClient();
 	const { data, error } = await client.PATCH(
 		"/projects/{id}/request-log-setting",
-		{ params: { path: { id: projectId } }, body },
+		{
+			params: { path: { id: projectId } },
+			body:
+				value === "off"
+					? { requestLogs: value, confirmRecordingStops: true }
+					: { requestLogs: value },
+		},
 	);
 	printSetting(
 		data ??
@@ -155,7 +121,7 @@ async function setRequestLogs(
 
 export function createRequestLogsCommand(): Command {
 	const command = new Command("request-logs").description(
-		"Whether requests are stored or only counted (changes need an organization owner or admin)",
+		"Whether requests are recorded or only counted (changes need an organization owner or admin)",
 	);
 	command
 		.command("get <projectId>")
@@ -167,17 +133,13 @@ export function createRequestLogsCommand(): Command {
 	command
 		.command("set")
 		.description(
-			"Store requests in full, or turn request logs off, which deletes the stored request data for good",
+			"Record requests in full, or only count them from now on. Nothing stored is deleted",
 		)
 		.argument("<projectId>")
 		.addArgument(new Argument("<value>").choices(["full", "off"]))
 		.option(
-			"--delete-stored-request-data <word>",
-			"Pass DELETE to confirm turning request logs off without being asked",
-		)
-		.option(
-			"--turn-off-analytics",
-			"Also turn web and product analytics off, if they are in use",
+			"--confirm-recording-stops",
+			"Confirm turning request logs off without being asked",
 		)
 		.option("--json", "Output as JSON")
 		.action(setRequestLogs);

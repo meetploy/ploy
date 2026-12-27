@@ -283,29 +283,6 @@ export function verifySessionCache(
 	return { sid: payload.sid, user: payload.user };
 }
 
-/**
- * A sign-in link token that knows when it expires, for a project with request
- * logs off, whose database only keeps the hour.
- */
-export function createDatedLinkToken(
-	secret: string,
-	ttlSeconds: number,
-): string {
-	return signPayload(
-		{ id: randomId(32) },
-		derivedKey(secret, "magic-link"),
-		ttlSeconds,
-	);
-}
-
-/** False for a token of `createDatedLinkToken` that expired. */
-export function isLinkTokenCurrent(token: string, secret: string): boolean {
-	return (
-		!token.includes(".") ||
-		verifyPayload(token, derivedKey(secret, "magic-link")) !== null
-	);
-}
-
 interface EmailVerificationPayload {
 	sub: string;
 	email: string;

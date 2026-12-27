@@ -31,9 +31,9 @@ vi.mock("@meetploy/tools/signup-screening", () => ({
 
 vi.mock("@meetploy/tools", async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	authRateLimiter: () => ({
+	redisAuthRateLimiter: {
 		hit: () => Promise.resolve({ allowed: true, retryAfter: 0 }),
-	}),
+	},
 }));
 
 vi.mock("@meetploy/email", () => ({
@@ -236,7 +236,6 @@ describe("auth display name", () => {
 			id: "dep_1",
 			branch: "main",
 			project: {
-				requestLogs: "full",
 				organizationId: "org_1",
 				name: PROJECT,
 				repository: { defaultBranch: "main" },

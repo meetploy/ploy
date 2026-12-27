@@ -2,12 +2,6 @@ import { createHash } from "node:crypto";
 
 import { parseMailbox } from "@/addresses.js";
 import {
-	anonymousEmailRow,
-	emailLogsOff,
-	endedNoticeTimes,
-	storedMessageId,
-} from "@/anonymous-email.js";
-import {
 	getDeliveryFailureSender,
 	inboxEmailDomain,
 	SES_BOUNCE_WINDOW_MS,
@@ -159,7 +153,6 @@ export async function queueSenderFailure(
 	await database
 		.insert(tables.emailDeliveryNotification)
 		.values({
-			...anonymousEmailRow(await emailLogsOff(row.projectId, database)),
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			inboundId,
@@ -192,7 +185,6 @@ export async function queueOwnerFailure(
 	await database
 		.insert(tables.emailDeliveryNotification)
 		.values({
-			...anonymousEmailRow(await emailLogsOff(row.projectId, database)),
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			inboundId,
@@ -273,15 +265,7 @@ async function patch(
 ) {
 	await db
 		.update(tables.emailDeliveryNotification)
-		.set({
-			...values,
-			...(values.status === "pending"
-				? {}
-				: endedNoticeTimes({
-						nextAttemptAt: values.nextAttemptAt,
-						sentAt: values.sentAt ?? undefined,
-					})),
-		})
+		.set(values)
 		.where(eq(tables.emailDeliveryNotification.id, id));
 }
 
@@ -390,7 +374,6 @@ async function dispatch(notice: Notice): Promise<void> {
 	const [claimed] = await db
 		.update(tables.emailDeliveryNotification)
 		.set({
-			...endedNoticeTimes({}),
 			status: "sending",
 			attempts: sql`${tables.emailDeliveryNotification.attempts} + 1`,
 			lastError: null,
@@ -410,13 +393,11 @@ async function dispatch(notice: Notice): Promise<void> {
 	const subject = sender
 		? "Email delivery failed"
 		: "Email handler delivery needs attention";
-	const logsOff = await emailLogsOff(row.projectId);
 	// Do not attach inboundId: these notifications must not recursively notify on bounce.
 	const history = await db
 		.insert(tables.emailMessage)
 		.values(
 			recipients.map((toAddress) => ({
-				...anonymousEmailRow(logsOff),
 				organizationId: row.organizationId,
 				projectId: row.projectId,
 				purpose: EmailPurpose.WORKER,
@@ -476,17 +457,16 @@ async function dispatch(notice: Notice): Promise<void> {
 		});
 		return;
 	}
-	const providerMessageId = storedMessageId(messageId, logsOff);
 	// Persist success separately from the provider catch: a DB failure after acceptance
 	// must NEVER turn a successfully accepted call back into retryable pending work.
 	await patch(notice.id, {
 		status: "sent",
-		providerMessageId,
+		providerMessageId: messageId,
 		sentAt: new Date(),
 	});
 	await db
 		.update(tables.emailMessage)
-		.set({ status: EmailMessageStatus.SENT, providerMessageId })
+		.set({ status: EmailMessageStatus.SENT, providerMessageId: messageId })
 		.where(
 			inArray(
 				tables.emailMessage.id,

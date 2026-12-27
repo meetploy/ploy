@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { db, RequestLogs } from "@meetploy/db";
+import { db } from "@meetploy/db";
 import {
 	REQUEST_FAILURE_CAUSES,
 	REQUEST_FAILURE_OUTCOMES,
@@ -8,8 +8,7 @@ import {
 	type RequestFailureCause,
 } from "@meetploy/shared";
 
-import type { tables } from "@meetploy/db";
-import type { CountedHour } from "@meetploy/db/counted-requests";
+import type { CountedHour, tables } from "@meetploy/db";
 
 type FailureHour = Pick<
 	typeof tables.projectAnalyticsHourly.$inferSelect,
@@ -24,28 +23,27 @@ type FailureHour = Pick<
 	| "failedApplication"
 	| "failedPlatform"
 > & {
-	/** Failures that were only counted; see `limit` and `unknown` below. */
-	failedLimit?: number;
+	/** Failures of requests that were only counted. */
 	failedUnknown?: number;
 };
 
-/** An hour of requests that were only counted. */
+/**
+ * An hour of requests that were only counted. The counters have no cause, only
+ * the class of the status, so the failures are the 5xx responses.
+ */
 export function countedFailureHour(hour: CountedHour) {
-	const { limit, exception, application, platform, unknown } = hour.failures;
 	return {
 		periodStart: hour.periodStart,
 		deploymentId: hour.deploymentId,
 		totalRequests: hour.requests,
-		failedRequests: limit + exception + application + platform + unknown,
+		failedRequests: hour.statusClasses["5xx"],
+		failedUnknown: hour.statusClasses["5xx"],
 		failedCpuLimit: 0,
 		failedMemoryLimit: 0,
-		failedException: exception,
+		failedException: 0,
 		failedTimeout: 0,
-		failedApplication: application,
-		failedPlatform: platform,
-		failedLimit: limit,
-		failedUnknown: unknown,
-		liveLogErrors: 0,
+		failedApplication: 0,
+		failedPlatform: 0,
 	};
 }
 
@@ -63,25 +61,17 @@ const MAX_FAILURE_BUCKETS = 48;
 
 export const requestFailureCauseSchema = z.enum(REQUEST_FAILURE_CAUSES);
 
-/** Causes that are not known of a request that was only counted. */
-const LOGGED_CAUSES = ["cpuLimit", "memoryLimit", "timeout"] as const;
-
-const causeCountsSchema = z.object({
-	cpuLimit: z.number().nullable(),
-	memoryLimit: z.number().nullable(),
-	exception: z.number(),
-	timeout: z.number().nullable(),
-	application: z.number(),
-	platform: z.number(),
-	limit: z
-		.number()
-		.describe(
-			"Stopped at the CPU or memory limit, of requests that were only counted",
-		),
-	unknown: z
-		.number()
-		.describe("Failed without a known cause, of requests only counted"),
-});
+const causeCountsSchema = z
+	.object(
+		Object.fromEntries(
+			REQUEST_FAILURE_CAUSES.map((cause) => [cause, z.number()]),
+		) as Record<RequestFailureCause, z.ZodNumber>,
+	)
+	.extend({
+		unknown: z
+			.number()
+			.describe("5xx responses to requests that were only counted"),
+	});
 
 export type FailureCauseCounts = z.infer<typeof causeCountsSchema>;
 
@@ -117,43 +107,33 @@ export const recentFailureSchema = z.object({
 
 export type RecentFailure = z.infer<typeof recentFailureSchema>;
 
-const CAUSES = [...REQUEST_FAILURE_CAUSES, "limit", "unknown"] as const;
-
-type KnownCounts = Record<RequestFailureCause | "limit" | "unknown", number>;
-
-function causeCounts(hour: FailureHour): KnownCounts {
+function causeCounts(hour: FailureHour): FailureCauseCounts {
 	return {
-		limit: hour.failedLimit ?? 0,
-		unknown: hour.failedUnknown ?? 0,
 		cpuLimit: hour.failedCpuLimit,
 		memoryLimit: hour.failedMemoryLimit,
 		exception: hour.failedException,
 		timeout: hour.failedTimeout,
 		application: hour.failedApplication,
 		platform: hour.failedPlatform,
+		unknown: hour.failedUnknown ?? 0,
 	};
 }
 
-function emptyCauseCounts(): KnownCounts {
+function emptyCauseCounts(): FailureCauseCounts {
 	return {
-		limit: 0,
-		unknown: 0,
 		cpuLimit: 0,
 		memoryLimit: 0,
 		exception: 0,
 		timeout: 0,
 		application: 0,
 		platform: 0,
+		unknown: 0,
 	};
 }
 
-/**
- * Sum hourly buckets into totals per failure cause. With request logs off, the
- * causes the counters do not know are null.
- */
+/** Sum hourly buckets into totals per failure cause. */
 export function summarizeFailureHours(
 	hours: FailureHour[],
-	requestLogs: RequestLogs = RequestLogs.FULL,
 ): RequestFailureSummary {
 	const causes = emptyCauseCounts();
 	let totalRequests = 0;
@@ -163,7 +143,7 @@ export function summarizeFailureHours(
 		totalRequests += hour.totalRequests;
 		failedRequests += hour.failedRequests;
 		const counts = causeCounts(hour);
-		for (const cause of CAUSES) {
+		for (const cause of [...REQUEST_FAILURE_CAUSES, "unknown"] as const) {
 			causes[cause] += counts[cause];
 		}
 	}
@@ -172,13 +152,7 @@ export function summarizeFailureHours(
 		totalRequests,
 		failedRequests,
 		failureRate: totalRequests > 0 ? failedRequests / totalRequests : null,
-		causes:
-			requestLogs === RequestLogs.OFF
-				? {
-						...causes,
-						...Object.fromEntries(LOGGED_CAUSES.map((cause) => [cause, null])),
-					}
-				: causes,
+		causes,
 	};
 }
 
@@ -188,7 +162,6 @@ export function summarizeFailureHours(
 export function failureTimeSeries(
 	buckets: string[],
 	hours: FailureHour[],
-	requestLogs: RequestLogs = RequestLogs.FULL,
 ): z.infer<typeof requestFailureTimeSeriesPointSchema>[] {
 	const byHour = new Map<string, FailureHour[]>();
 	for (const hour of hours) {
@@ -197,10 +170,7 @@ export function failureTimeSeries(
 	}
 
 	return buckets.map((timestamp) => {
-		const summary = summarizeFailureHours(
-			byHour.get(timestamp) ?? [],
-			requestLogs,
-		);
+		const summary = summarizeFailureHours(byHour.get(timestamp) ?? []);
 		return {
 			timestamp,
 			failedRequests: summary.failedRequests,

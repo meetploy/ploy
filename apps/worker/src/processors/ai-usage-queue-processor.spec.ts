@@ -31,7 +31,7 @@ it("acknowledges only committed events", async () => {
 	mocks.consume.mockResolvedValueOnce([entry]);
 	await processAIUsageQueue();
 	expect(mocks.persist).toHaveBeenCalledWith(entry.event);
-	expect(mocks.ack).toHaveBeenCalledWith(entry);
+	expect(mocks.ack).toHaveBeenCalledWith(entry.streamId);
 	expect(mocks.persist.mock.invocationCallOrder[0]).toBeLessThan(
 		mocks.ack.mock.invocationCallOrder[0],
 	);
@@ -57,5 +57,5 @@ it("retries the same committed event after an ambiguous acknowledgement", async 
 	mocks.consume.mockResolvedValueOnce([entry]);
 	await processAIUsageQueue();
 	expect(mocks.persist.mock.calls).toEqual([[entry.event], [entry.event]]);
-	expect(mocks.ack.mock.calls).toEqual([[entry], [entry]]);
+	expect(mocks.ack.mock.calls).toEqual([[entry.streamId], [entry.streamId]]);
 });

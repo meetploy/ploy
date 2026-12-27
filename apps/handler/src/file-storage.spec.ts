@@ -23,12 +23,7 @@ function s3Env(overrides: Partial<FileStorageEnv> = {}) {
 	const lookups: string[] = [];
 	const storages: Record<
 		string,
-		{
-			organizationId: string;
-			name: string;
-			signingVersion: number;
-			requestLogs?: "off";
-		}
+		{ organizationId: string; name: string; signingVersion: number }
 	> = {
 		fs_1: { organizationId: "org_1", name: "uploads", signingVersion: 2 },
 	};
@@ -195,29 +190,6 @@ describe("file storage scope", () => {
 		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
 			404,
 		);
-	});
-
-	it("keeps a file out of the edge's records if a project that uses it is off", async () => {
-		const { env, storages } = s3Env({
-			PLOY_FILES_ORIGIN: "https://files.example",
-		});
-		const url = await sign(env, { key: "a.txt" });
-		const header = async () =>
-			(await handleFilesOriginRequest(new Request(url), env)).headers.get(
-				"X-Ploy-Request-Logs",
-			);
-		expect(await header()).toBeNull();
-
-		storages.fs_1.requestLogs = "off";
-		clearFsStorageCache();
-		expect(await header()).toBe("off");
-
-		clearFsStorageCache();
-		vi.spyOn(env.internal, "fetch").mockRejectedValue(new Error("down"));
-		vi.spyOn(console, "error").mockImplementation(() => {});
-		const failed = await handleFilesOriginRequest(new Request(url), env);
-		expect(failed.status).toBeGreaterThanOrEqual(500);
-		expect(failed.headers.get("X-Ploy-Request-Logs")).toBe("off");
 	});
 
 	it("signs from a cold cache and serves the URL", async () => {

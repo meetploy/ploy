@@ -1,4 +1,3 @@
-import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, vi } from "vitest";
@@ -575,8 +574,7 @@ describe("PloyDeploymentService", () => {
 	});
 
 	it("breaks the chain at the depth limit", async () => {
-		const announced = vi.fn();
-		subscribe("ploy:handler", announced);
+		const info = vi.spyOn(console, "info").mockImplementation(() => {});
 		const response = await PloyDeploymentService.fetch(
 			new Request("http://api.ploy.dev/", {
 				headers: { "X-Ploy-Service-Depth": String(MAX_SERVICE_DEPTH) },
@@ -585,16 +583,13 @@ describe("PloyDeploymentService", () => {
 			ctx(serviceProps),
 		);
 		expect(response.status).toBe(508);
-		expect(announced).toHaveBeenCalledWith(
-			{
-				__ployServiceCall: expect.objectContaining({
-					deploymentId: "target-deployment",
-					callerDeploymentId: "deployment",
-				}),
-			},
-			"ploy:handler",
-		);
-		unsubscribe("ploy:handler", announced);
+		expect(info).toHaveBeenCalledWith({
+			__ployServiceCall: expect.objectContaining({
+				deploymentId: "target-deployment",
+				callerDeploymentId: "deployment",
+			}),
+		});
+		info.mockRestore();
 	});
 });
 

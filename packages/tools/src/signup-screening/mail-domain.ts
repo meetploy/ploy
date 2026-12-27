@@ -6,8 +6,6 @@ import { redisClient } from "@meetploy/cache";
 import { getAuthBlockedEmailDomains } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-import { cacheSeconds } from "./cache-seconds.js";
-
 /**
  * Throwaway-inbox domains the disposable-email list does not know yet,
  * refused like any disposable domain, subdomains included.
@@ -185,7 +183,7 @@ export async function cachedMailDomainVerdict(
 			cacheKey,
 			verdict,
 			"EX",
-			cacheSeconds(MAIL_DOMAIN_CACHE_TTL_SECONDS),
+			MAIL_DOMAIN_CACHE_TTL_SECONDS,
 		);
 	} catch (error) {
 		logger.warn("Signup mail domain cache write failed", { error });
