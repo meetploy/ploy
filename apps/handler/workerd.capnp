@@ -120,6 +120,8 @@ const worker :Workerd.Worker = (
     (name = "broker", service = "broker"),
     (name = "sandbox", service = "sandbox"),
     (name = "tail", service = "log"),
+    # Events of customer code arrive apart from the handler's own.
+    (name = "userTail", service = (name = "log", entrypoint = "UserWorkerTail")),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",
       limits = (

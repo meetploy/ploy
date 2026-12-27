@@ -117,6 +117,7 @@ import {
 	tenantThrottledResponse,
 	ThrottledTenants,
 } from "./tenant-cpu.js";
+import { announceScopedCall, workerUsageKey } from "./worker-usage.js";
 import {
 	FORMAT_ERROR_JS,
 	WORKFLOW_RUNTIME_CODE,
@@ -1577,7 +1578,7 @@ function loadDeploymentWorker(
 			nextjsCache,
 		});
 		const scopedService = (props: ScopedServiceProps) =>
-			ctx.exports.PloyScopedService({ props });
+			ctx.exports.PloyScopedService({ props: { ...props, projectId } });
 
 		return {
 			compatibilityDate: "2025-09-15",
@@ -1701,7 +1702,7 @@ function loadDeploymentWorker(
 			// Outbound worker handles AI routing and internet access
 			globalOutbound: env.outbound,
 
-			tails: options.tail ? [env.tail] : [],
+			tails: options.tail ? [env.userTail] : [],
 		};
 	});
 }
@@ -1839,6 +1840,7 @@ interface Env extends DiagnosticEnv {
 	sandbox: Fetcher;
 	primary: Fetcher;
 	tail: any;
+	userTail: Fetcher;
 	memoryCache: {
 		read: <T>(
 			key: string,
@@ -3169,6 +3171,9 @@ export const PloyScopedService = {
 		ctx: HandlerContext,
 	): Promise<Response> {
 		const props = ctx.props && "service" in ctx.props ? ctx.props : undefined;
+		if (props?.projectId) {
+			announceScopedCall(props.projectId);
+		}
 		if (props?.service === "fs" && props.fs) {
 			return await handleFsScopedRequest(request, env, props.fs);
 		}
@@ -3981,7 +3986,9 @@ const handler = {
 					headers.set(TENANT_HEADER, projectId);
 					// Lets the tail join the user worker's CPU time onto this request.
 					// eslint-disable-next-line no-console
-					console.info({ __ployUserWorkerAttempt: attemptId });
+					console.info({
+						__ployUserWorkerAttempt: workerUsageKey(projectId, attemptId),
+					});
 					return attributeDependencyFailure(
 						await defaultEntrypoint.fetch(new Request(event, { headers })),
 					);

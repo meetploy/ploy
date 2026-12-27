@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LOG_TRUNCATION_SUFFIX, MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
 
-import tailHandler, { exceptionLog } from "./tail.js";
+import tailHandler, { exceptionLog, UserWorkerTail } from "./tail.js";
 import {
+	SCOPED_CALL_CHANNEL,
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
+	workerUsageKey,
 } from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
@@ -517,6 +519,7 @@ it.each([false, true])(
 
 describe("joining user worker usage onto the request log", () => {
 	const requestUrl = "https://fixture.ploy.dev/page";
+	const projectId = "fixture-project";
 
 	function dispatcherEvent(
 		attemptId: string | undefined,
@@ -547,7 +550,14 @@ describe("joining user worker usage onto the request log", () => {
 							{
 								level: "info",
 								timestamp: Date.now(),
-								message: [{ [USER_WORKER_ATTEMPT_MARKER]: attemptId }],
+								message: [
+									{
+										[USER_WORKER_ATTEMPT_MARKER]: workerUsageKey(
+											projectId,
+											attemptId,
+										),
+									},
+								],
 							},
 						]
 					: []),
@@ -578,7 +588,10 @@ describe("joining user worker usage onto the request log", () => {
 				request: {
 					url: requestUrl,
 					method: "GET",
-					headers: { "X-Ploy-Attempt-Id": attemptId },
+					headers: {
+						"X-Ploy-Attempt-Id": attemptId,
+						"X-Ploy-Tenant": projectId,
+					},
 				},
 				response: { status: 200 },
 			},
@@ -602,10 +615,12 @@ describe("joining user worker usage onto the request log", () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 		const attemptId = crypto.randomUUID();
 
-		await tailHandler.tail(
-			[dispatcherEvent(attemptId), userWorkerEvent(attemptId)],
-			{ internal: { fetch }, HANDLER_POD: "ploy-handler-shard-0-abc" },
-		);
+		const env = {
+			internal: { fetch },
+			HANDLER_POD: "ploy-handler-shard-0-abc",
+		};
+		await UserWorkerTail.tail([userWorkerEvent(attemptId)], env);
+		await tailHandler.tail([dispatcherEvent(attemptId)], env);
 
 		const bodies = requestLogBodies(fetch);
 		expect(bodies).toHaveLength(1);
@@ -644,10 +659,9 @@ describe("joining user worker usage onto the request log", () => {
 			},
 		};
 
-		await tailHandler.tail(
-			[userWorkerEvent(attemptId), serviceCall, dispatcherEvent(attemptId)],
-			{ internal: { fetch } },
-		);
+		const env = { internal: { fetch } };
+		await UserWorkerTail.tail([userWorkerEvent(attemptId)], env);
+		await tailHandler.tail([serviceCall, dispatcherEvent(attemptId)], env);
 
 		expect(requestLogBodies(fetch)).toEqual([
 			expect.objectContaining({ url: requestUrl, cpuTime: 340 }),
@@ -660,7 +674,7 @@ describe("joining user worker usage onto the request log", () => {
 		const env = { internal: { fetch } };
 
 		const dispatcher = tailHandler.tail([dispatcherEvent(attemptId)], env);
-		await tailHandler.tail(
+		await UserWorkerTail.tail(
 			[userWorkerEvent(attemptId, { outcome: "exceededCpu" })],
 			env,
 		);
@@ -714,26 +728,163 @@ describe("joining user worker usage onto the request log", () => {
 		]);
 	});
 
-	it("does not let a user worker pose as the dispatcher with its own attempt ID", async () => {
-		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		const attemptId = crypto.randomUUID();
-		const spoofing = userWorkerEvent(attemptId, {
-			logs: [
+	/** A call to a platform service, whose headers the worker wrote. */
+	const scopedCall = (attemptId: string, callerProjectId: string) =>
+		userWorkerEvent(attemptId, {
+			entrypoint: "PloyScopedService",
+			cpuTime: 5,
+			logs: [],
+			diagnosticsChannelEvents: [
 				{
-					level: "log",
-					timestamp: Date.now(),
-					message: [{ [USER_WORKER_ATTEMPT_MARKER]: attemptId }],
+					channel: SCOPED_CALL_CHANNEL,
+					message: { projectId: callerProjectId },
 				},
 			],
 		});
 
-		await tailHandler.tail([dispatcherEvent(attemptId), spoofing], {
-			internal: { fetch },
-		});
+	it("adds the CPU time of the worker's own calls to platform services", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const env = { internal: { fetch } };
+
+		await tailHandler.tail([scopedCall(attemptId, projectId)], env);
+		await UserWorkerTail.tail([userWorkerEvent(attemptId)], env);
+		await tailHandler.tail([dispatcherEvent(attemptId)], env);
+
+		expect(requestLogBodies(fetch)).toEqual([
+			expect.objectContaining({ cpuTime: 345 }),
+		]);
+	});
+
+	it("adds nothing for a call of another project's worker", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const env = { internal: { fetch } };
+
+		await tailHandler.tail([scopedCall(attemptId, "another-project")], env);
+		await UserWorkerTail.tail([userWorkerEvent(attemptId)], env);
+		await tailHandler.tail([dispatcherEvent(attemptId)], env);
 
 		expect(requestLogBodies(fetch)).toEqual([
 			expect.objectContaining({ cpuTime: 340 }),
 		]);
+	});
+
+	it("records no request for the host a worker names in such a call", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const headersOfCalls: Record<string, string>[] = [
+			{ "X-Ploy-Host": "another.ploy.dev" },
+			// As the primary handler sees it, before it knows the host's project.
+			{
+				"X-Ploy-Host": "another.ploy.dev",
+				"X-Ploy-Asset-Fetch": "fixture-deployment",
+				"X-Ploy-Asset-Project": projectId,
+			},
+		];
+		for (const headers of headersOfCalls) {
+			await tailHandler.tail(
+				[
+					{
+						...scopedCall("unused", projectId),
+						entrypoint:
+							"X-Ploy-Asset-Fetch" in headers ? undefined : "PloyScopedService",
+						event: { request: { url: requestUrl, method: "GET", headers } },
+					},
+				],
+				{ internal: { fetch } },
+			);
+		}
+		expect(fetch).not.toHaveBeenCalled();
+	});
+});
+
+describe("lines of a user worker", () => {
+	const requestId = crypto.randomUUID();
+	const stepOf = (workflowExecutionId: string) => ({
+		__ployInternalLogMeta: {
+			workflowStep: {
+				workflowExecutionId,
+				stepName: "step",
+				stepIndex: 0,
+				attempt: 1,
+				maxRetries: 0,
+			},
+		},
+	});
+	const eventWith = (message: unknown, headers = {}): TraceEvent => ({
+		scriptName: null,
+		logs: [
+			{ level: "error", message: ["own", message], timestamp: Date.now() },
+		],
+		event: {
+			request: {
+				url: "https://own.ploy.dev/",
+				method: "GET",
+				headers: { "X-Request-Id": requestId, ...headers },
+			},
+			response: { status: 200 },
+		},
+	});
+	const ingested = async (event: TraceEvent) => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await UserWorkerTail.tail([event], { internal: { fetch } });
+		return fetch.mock.calls.map((call) => ({
+			to: call[0] as string,
+			body: JSON.parse(String((call[1] as RequestInit).body)) as {
+				url: string;
+				deploymentId?: string;
+				event: { logs: { message: unknown[]; metadata: unknown }[] };
+			},
+		}));
+	};
+
+	it.each([
+		[{ __ployRequestScope: { requestId, deploymentId: "another" } }],
+		[{ __ployRequestScope: null }],
+		[{ __ployRequestScope: "text" }],
+		[{ [USER_WORKER_ATTEMPT_MARKER]: "another/attempt" }],
+		[
+			{
+				__ployServiceCall: {
+					requestId,
+					deploymentId: "another",
+					host: "another.ploy.dev",
+					callerDeploymentId: "another",
+				},
+			},
+		],
+		[stepOf("another-run")],
+		[{ __ployInternalLogMeta: null }],
+	])("are stored as they are: %j", async (message) => {
+		for (const headers of [{}, { "X-Ploy-Attempt-Id": "attempt" }]) {
+			const calls = await ingested(eventWith(message, headers));
+			expect(calls).toHaveLength(1);
+			expect(calls[0]).toMatchObject({
+				to: "http://internal/logs/ingest",
+				body: { url: "https://own.ploy.dev/" },
+			});
+			expect(calls[0].body.deploymentId).toBeUndefined();
+			expect(calls[0].body.event.logs).toEqual([
+				expect.objectContaining({
+					message: ["own", message],
+					metadata: { source: "worker" },
+				}),
+			]);
+		}
+	});
+
+	it("belong to a workflow step only in the run the handler dispatched", async () => {
+		const headers = { "X-Ploy-Workflow-Execute": "own-run" };
+		const [own] = await ingested(eventWith(stepOf("own-run"), headers));
+		expect(own.body.event.logs[0]).toMatchObject({
+			message: ["own"],
+			metadata: { workflowStep: { workflowExecutionId: "own-run" } },
+		});
+		const [another] = await ingested(eventWith(stepOf("another-run"), headers));
+		expect(another.body.event.logs[0]).toMatchObject({
+			message: ["own", stepOf("another-run")],
+			metadata: { source: "worker" },
+		});
 	});
 });
 
