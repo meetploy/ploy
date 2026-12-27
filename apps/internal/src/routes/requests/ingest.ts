@@ -8,7 +8,12 @@ import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 import { publishRequestLogEntry } from "@meetploy/cache";
 import { db } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { WORKER_JOB_KINDS, type WorkerJobKind } from "@meetploy/shared";
+import {
+	redactAddress,
+	redactOrigin,
+	WORKER_JOB_KINDS,
+	type WorkerJobKind,
+} from "@meetploy/shared";
 import { recordAnalyticsRequestLink } from "@meetploy/tools/analytics-identity";
 
 import type { QueuedRequestLogEntry } from "@meetploy/cache";
@@ -111,9 +116,13 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		trigger?: WorkerJobKind;
 	};
 
+	// The handler redacts both already, except one from before it did.
+	const url = redactAddress(payload.url);
+	const origin = payload.origin && redactOrigin(payload.origin);
+
 	try {
 		// Resolve deployment from URL
-		const host = new URL(payload.url).host;
+		const host = new URL(url).host;
 		const deploymentId =
 			payload.deploymentId ?? (await resolveDeploymentId(host));
 
@@ -125,7 +134,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		}
 
 		// Extract path from URL
-		const parsedUrl = new URL(payload.url);
+		const parsedUrl = new URL(url);
 		const path = parsedUrl.pathname + parsedUrl.search;
 
 		// Compute visitor hash for analytics
@@ -151,7 +160,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			deploymentId,
 			method: payload.method,
 			path,
-			url: payload.url,
+			url,
 			// Only the user agent is ever read back (bot classification at
 			// ingest). Full request headers were two thirds of every stored row
 			// and carried client credentials such as API keys.
@@ -168,7 +177,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 				: payload.createdAt,
 			// Analytics fields
 			responseContentType,
-			origin: payload.origin,
+			origin,
 			visitorHash,
 			traceId: payload.traceId,
 			requestId: payload.requestId,
@@ -185,7 +194,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			// log error except if 404 as it happens for unrelated or old deployment urls
 			if (error.status !== 404) {
 				logger.error("HTTPException during request log ingestion", {
-					url: payload.url,
+					url,
 					status: error.status,
 					message: error.message,
 				});
@@ -194,7 +203,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		}
 
 		logger.error("Failed to ingest request log", {
-			url: payload.url,
+			url,
 			err: error,
 		});
 

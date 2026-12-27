@@ -45,6 +45,7 @@ export * from "./plan.js";
 export * from "./private-ip.js";
 export * from "./queue-delivery.js";
 export * from "./queue-runtime.js";
+export * from "./redact-address.js";
 export * from "./s3-config.js";
 export * from "./s3-object-store.js";
 export * from "./sandbox-runtime.js";
