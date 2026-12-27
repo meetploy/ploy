@@ -75,6 +75,7 @@ import {
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 	parseCidrList,
 	resolveTrustedClientIp,
+	UNHANDLED_REJECTION_LOG,
 	WEB_ANALYTICS_PREFIX,
 	WORKFLOW_DISPATCH_HEADER,
 	type WorkerInvocationKind,
@@ -942,7 +943,7 @@ if (typeof process !== "undefined") {
 // (workerd also captures these as tail exceptions tagged source:"worker" via tail.ts)
 if (typeof addEventListener !== "undefined") {
   addEventListener("unhandledrejection", (event) => {
-    console.error("Unhandled rejection:", event.reason);
+    console.error(${JSON.stringify(UNHANDLED_REJECTION_LOG)}, event.reason);
   });
 }
 `;
