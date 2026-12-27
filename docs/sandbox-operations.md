@@ -1,6 +1,6 @@
 # Project sandbox operator commands
 
-These commands are for a **Ploy platform user who is the current organization owner/admin**. They are not a Phantom task API, native public-user token API, or worker binding. Existing member-facing sandbox endpoints remain unchanged. No image, capability, environment, template, or launch override is accepted by this operator surface.
+These commands are for a **Ploy platform user who is the current organization owner/admin**. They are not a Phantom task API, native public-user token API, or worker binding. Existing member-facing sandbox endpoints remain unchanged. No image, capability, environment or template override is accepted by this operator surface. The only launch option is the machine size of `launch` and `resume` ([below](#machine-sizes)).
 
 All setup and inspection goes through `ploy api project sandbox`. The platform API resolves the current organization/project/binding and pins the external sandbox ID from the route. Every non-list command requires both exact confirmations. Platform build IDs beginning `ploy-build:` are rejected. Destroy also requires `DELETE` and permanently deletes this sandbox and its disk.
 
@@ -46,8 +46,23 @@ The API module exports `sandboxOperationRoutes` for the `/projects` mount:
 - `GET /projects/{projectId}/operator-sandboxes?organizationId=ORG`
 - `POST /projects/{projectId}/sandbox-operations/{sandboxId}/{action}` for each action above.
 
-POST bodies always contain `organizationId`, `confirmation` (exact project), and `sandboxConfirmation` (exact external ID). Action-specific fields are strict: `exec` has command/cwd/timeoutMs/revealOutput; `files-write` has path/content; `process-start` has processId/command/cwd; get/kill have processId; logs have processId/revealOutput=true/offset/maxBytes; destroy additionally has cleanupConfirmation=DELETE. Scope, binding name, launch options, images, capabilities, environment variables and arbitrary forwarding endpoints cannot be supplied by callers.
+POST bodies always contain `organizationId`, `confirmation` (exact project), and `sandboxConfirmation` (exact external ID). Action-specific fields are strict: `launch` and `resume` have an optional `machineType`; `exec` has command/cwd/timeoutMs/revealOutput; `files-write` has path/content; `process-start` has processId/command/cwd; get/kill have processId; logs have processId/revealOutput=true/offset/maxBytes; destroy additionally has cleanupConfirmation=DELETE. Scope, binding name, other launch options, images, capabilities, environment variables and arbitrary forwarding endpoints cannot be supplied by callers.
 
-The API reuses the existing private `/v1/sandboxes` lifecycle, exec, files/write and process handlers with server-generated scope. `SANDBOX_AUTH_TOKEN` stays on the platform server. A server-created signed project token is the fallback for ordinary operations, never the caller's bearer credential. Read-only process inspection uses trusted `processes/peek`, not a getter that could implicitly resume a machine. Bounded log reads and process peek fail closed if static private authorization is not configured. Upstream failure bodies, commands, file data, provider credentials and logs are not copied into public errors.
+The API reuses the existing private `/v1/sandboxes` lifecycle, exec, files/write and process handlers with server-generated scope. `SANDBOX_AUTH_TOKEN` stays on the platform server. A server-created signed project token is the fallback for ordinary operations, and the only credential for a call with `machineType`, so that the service checks the size as it does for a worker. It is never the caller's bearer credential. Read-only process inspection uses trusted `processes/peek`, not a getter that could implicitly resume a machine. Bounded log reads and process peek fail closed if static private authorization is not configured. Upstream failure bodies, commands, file data, provider credentials and logs are not copied into public errors.
 
 Configured project recipe policies continue to select the native template and enforce approved machine/TTL bounds in the existing core resolver. These operator commands do not modify policy, defaults, task admission, provider credentials or isolation attestation, and do not enable product flags. Run deterministic fake-ACP proof rather than billed model inference for the hosted canary. No live operator action was performed while implementing this surface.
+
+## Machine sizes
+
+`launch` and `resume` accept `--machine-type small|default|large`; every other action refuses it. The size counts only if the command starts or resumes the machine: a running sandbox keeps its size, and nothing is remembered for the next start. Without it, a project with a recipe gets `small`; for any other project Ploy sends no size and Boat uses its own default.
+
+```sh
+ploy api project sandbox resume PROJECT SANDBOX --org ORG --confirm PROJECT --sandbox-confirm SANDBOX \
+  --machine-type large --json
+```
+
+The rules are the same as for `machineType` in a worker, which every organization may use:
+
+- Ploy pays the provider for the machine and does not bill the size yet.
+- Ploy has no limit of its own on how many sandboxes an organization runs at once. Boat's limits on running sandboxes and on starts hold for the whole provider account and count machines, whatever their size.
+- The provider account must be allowed to use the size. If Boat refuses it, the start fails; no other size is used instead.

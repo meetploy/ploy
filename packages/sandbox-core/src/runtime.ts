@@ -73,6 +73,11 @@ export interface RuntimeLaunchSpec
 	controllerBootstrapOnly?: boolean;
 	/** Current signed admission + actual synchronous ALS lock fence at the provider use-site. */
 	assertCreateAuthorized?: () => void;
+	/**
+	 * Fail if the provider refuses `machineType`. Without it, a resume whose disk
+	 * does not fit the size keeps the current one, as builds rely on.
+	 */
+	requireMachineType?: boolean;
 	/** Container image (Docker); hosted providers with fixed machines ignore it. */
 	image: string;
 	/** Named persistent volume (Docker); ignored by hosted providers. */
@@ -122,6 +127,13 @@ export interface SandboxRuntime {
 	 * has no lifetime and leaves this unset.
 	 */
 	readonly enforcesLaunchTtl?: boolean;
+	/**
+	 * True only when the provider gives the instance the size
+	 * `RuntimeLaunchSpec.machineType` on every create and resume. Workers may ask
+	 * for a size only on such a runtime; Docker has no machine sizes and leaves
+	 * this unset.
+	 */
+	readonly appliesLaunchMachineType?: boolean;
 	/** Metadata about the actual latest absolute-TTL provider request (not evidence of kernel enforcement). */
 	absoluteLeaseReceipt?: (recordId: string) =>
 		| {
