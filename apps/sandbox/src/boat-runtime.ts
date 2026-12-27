@@ -49,7 +49,10 @@ import {
 	SandboxProviderError,
 	SandboxStartTimeoutError,
 } from "@meetploy/sandbox-core";
-import { isPrivateIpAddress } from "@meetploy/shared";
+import {
+	isPrivateIpAddress,
+	type SandboxResourceRecord,
+} from "@meetploy/shared";
 
 import {
 	boundArtifactStream,
@@ -57,6 +60,7 @@ import {
 	downloadChunkedArtifact,
 } from "./boat-artifact.js";
 import { isBoatFileWriteAck } from "./boat-file-write-ack.js";
+import { toResourceRecord } from "./boat-resource-record.js";
 
 import type {
 	RuntimeExecOptions,
@@ -586,6 +590,47 @@ export class BoatRuntime implements SandboxRuntime {
 			);
 		}
 		return { canStart: true };
+	}
+
+	/**
+	 * Two reads at once, neither of which starts or wakes the machine. One that
+	 * fails or is ended by `signal` costs only its own fields. The SDK's typed
+	 * answers drop these fields and its usage call has no `include`, so this adds
+	 * the query and reads the raw bodies.
+	 */
+	async resourceRecord(
+		handle: string,
+		signal: AbortSignal,
+	): Promise<SandboxResourceRecord> {
+		if (!isBoatId(handle)) {
+			return {};
+		}
+		const read = async (
+			name: "usage" | "sandbox",
+			request: () => Promise<{ raw: Response }>,
+		): Promise<unknown> => {
+			try {
+				return await (await request()).raw.json();
+			} catch (error) {
+				this.logger.warn("Could not read Boat resource record", {
+					read: name,
+					error:
+						error instanceof ResponseError
+							? await describeBoatError(error)
+							: `no usable answer (${errorCode(error)})`,
+				});
+				return undefined;
+			}
+		};
+		const usageApi = this.api.withPreMiddleware(async ({ url, init }) => ({
+			url: `${url}?include=peakMemoryBytes,oomKills`,
+			init,
+		}));
+		const [usage, info] = await Promise.all([
+			read("usage", () => usageApi.usageRaw({ sandboxId: handle }, { signal })),
+			read("sandbox", () => this.api.getRaw({ sandboxId: handle }, { signal })),
+		]);
+		return toResourceRecord(usage, info);
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
