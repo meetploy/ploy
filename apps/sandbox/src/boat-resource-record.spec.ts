@@ -24,15 +24,24 @@ afterEach(async () => {
 });
 
 /** How the stand-in answers one read: a body, or its own way of failing. */
-type Answer = { status?: number; body: unknown } | "hang" | "hang in body";
+type Answer =
+	| { status?: number; body: unknown }
+	| "hang"
+	| "hang in body"
+	| "hang in error";
 
 function send(response: ServerResponse, answer: Answer) {
 	if (answer === "hang") {
 		return;
 	}
-	const status = answer === "hang in body" ? 200 : (answer.status ?? 200);
+	const isCutShort = answer === "hang in body" || answer === "hang in error";
+	const status = isCutShort
+		? answer === "hang in body"
+			? 200
+			: 500
+		: (answer.status ?? 200);
 	response.writeHead(status, { "Content-Type": "application/json" });
-	if (answer === "hang in body") {
+	if (isCutShort) {
 		response.write('{"oomKills":');
 		return;
 	}
@@ -225,23 +234,28 @@ describe("the provider's record of a Boat machine", () => {
 
 	test("a read that hangs is ended after 4 s; the other's fields are there", async () => {
 		const late = "no usable answer (TimeoutError)";
-		const [usage, usageInBody, sandbox, both] = await Promise.all([
-			ask("hang", { body: sandboxBody(machine) }),
-			ask("hang in body", { body: sandboxBody(machine) }),
-			ask({ body: usageBody }, "hang"),
-			ask("hang", "hang"),
-		]);
+		const [usage, usageInBody, usageInError, sandbox, both] = await Promise.all(
+			[
+				ask("hang", { body: sandboxBody(machine) }),
+				ask("hang in body", { body: sandboxBody(machine) }),
+				ask("hang in error", { body: sandboxBody(machine) }),
+				ask({ body: usageBody }, "hang"),
+				ask("hang", "hang"),
+			],
+		);
 		expect(usage.answer()).toStrictEqual(SANDBOX_FIELDS);
 		expect(usageInBody.answer()).toStrictEqual(SANDBOX_FIELDS);
+		expect(usageInError.answer()).toStrictEqual(SANDBOX_FIELDS);
 		expect(sandbox.answer()).toStrictEqual(USAGE_FIELDS);
 		expect(both.answer()).toEqual({});
-		for (const { ms } of [usage, usageInBody, sandbox, both]) {
+		for (const { ms } of [usage, usageInBody, usageInError, sandbox, both]) {
 			expect(ms).toBeGreaterThan(3900);
 			expect(ms).toBeLessThan(4900);
 		}
 		await vi.waitFor(() => {
 			expect(usage.ended).toEqual(["usage"]);
 			expect(usageInBody.ended).toEqual(["usage"]);
+			expect(usageInError.ended).toEqual(["usage"]);
 			expect(sandbox.ended).toEqual(["sandbox"]);
 			expect(both.ended.sort()).toEqual(["sandbox", "usage"]);
 		});
