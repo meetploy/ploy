@@ -26,7 +26,7 @@ export const PRICING_PLANS: PricingPlan[] = [
 	},
 	{
 		name: "Free",
-		description: "Ship your first agent and see how it behaves",
+		description: "Ship your first website or agent",
 		price: { monthly: "$0", annual: "$0" },
 		features: [
 			"Up to 3 repositories",
@@ -40,7 +40,7 @@ export const PRICING_PLANS: PricingPlan[] = [
 	},
 	{
 		name: "Pro",
-		description: "Agents running in production for real users",
+		description: "Websites and agents running in production",
 		price: { monthly: "$10", annual: "$100" },
 		features: [
 			"Unlimited repositories",

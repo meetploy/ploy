@@ -15,11 +15,11 @@ export default function CallToAction() {
 						Get started
 					</p>
 					<h2 className="mb-6 text-3xl font-bold tracking-tight md:text-4xl">
-						Your agents shouldn&apos;t live on someone else&apos;s black box
+						Put your next website or agent on Ploy
 					</h2>
 					<p className="mb-10 text-lg leading-relaxed text-muted-foreground">
-						Deploy in minutes on our cloud, or run the whole platform on your
-						own infrastructure. Same code, same primitives, no lock-in.
+						Use our cloud, or run the whole platform on your own servers. The
+						code is the same either way, so you can switch later.
 					</p>
 
 					<div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
@@ -31,11 +31,11 @@ export default function CallToAction() {
 									href="/signup"
 									ctaId="deploy_first_agent"
 									ctaLocation="cta_section"
-									ctaText="Deploy your first agent"
+									ctaText="Start deploying"
 								/>
 							}
 						>
-							Deploy your first agent
+							Start deploying
 						</Button>
 						<Button
 							size="lg"

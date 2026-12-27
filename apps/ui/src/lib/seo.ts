@@ -6,11 +6,11 @@ export const SITE_URL = process.env.UI_URL
 
 export const SITE_NAME = "Ploy";
 
-export const SITE_TAGLINE = "The open serverless cloud";
+export const SITE_TAGLINE = "The agent-first deployment platform";
 
 /** Default document title: brand, category, and the query people search. */
 export const SITE_TITLE =
-	"Ploy: open-source serverless cloud and Vercel alternative";
+	"Ploy: agent-first deployment platform and Vercel alternative";
 
 /**
  * The one sentence that defines Ploy. It is repeated verbatim on the homepage,
@@ -18,12 +18,12 @@ export const SITE_TITLE =
  * answer engines learn the category from a single consistent statement.
  */
 export const SITE_ENTITY =
-	"Ploy is an open-source serverless cloud for apps and AI agents.";
+	"Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents.";
 
 export const SITE_LEGAL_NAME = "Ploy, Inc.";
 
 export const SITE_DESCRIPTION =
-	"Ploy is an open-source serverless cloud for apps and AI agents. Git push to deploy, with databases, queues, cron, durable workflows, sandboxes, auth, and model access built in, on infrastructure you control.";
+	"Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents. Crons, email, queues, durable workflows, databases, and sandboxes are built in, on our cloud or your own servers.";
 
 export function canonical(path = "/") {
 	return new URL(path, SITE_URL).toString();

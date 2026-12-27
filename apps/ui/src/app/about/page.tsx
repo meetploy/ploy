@@ -24,7 +24,7 @@ import type { Metadata } from "next";
 
 const title = "About Ploy: the open-source serverless cloud";
 const description =
-	"What Ploy is, what it includes, how it is licensed, and who builds it. Ploy is an open-source serverless cloud for apps and AI agents, built by Ploy, Inc.";
+	"What Ploy is, what it includes, how it is licensed, and who builds it. Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents, built by Ploy, Inc.";
 
 export const metadata: Metadata = {
 	title: `${title} | ${SITE_NAME}`,
