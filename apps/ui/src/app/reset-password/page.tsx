@@ -159,6 +159,7 @@ export default function ResetPassword() {
 
 				<Form {...form}>
 					<form
+						method="post"
 						onSubmit={form.handleSubmit(handleSubmit)}
 						className="space-y-4"
 					>
