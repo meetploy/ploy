@@ -3,6 +3,12 @@ import { Command } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
+import {
+	isSandboxMachineType,
+	SANDBOX_MACHINE_TYPE_NOT_ALLOWED,
+	SANDBOX_MACHINE_TYPES,
+} from "@meetploy/shared";
+
 export type SandboxOperatorAction =
 	| "list"
 	| "launch"
@@ -34,6 +40,7 @@ export interface SandboxOperatorOptions {
 	json?: boolean;
 	status?: string;
 	includeDestroyed?: boolean;
+	machineType?: string;
 }
 interface Result {
 	data?: unknown;
@@ -160,6 +167,20 @@ export async function runSandboxOperator(
 	if (action === "destroy" && options.confirmation !== "DELETE") {
 		throw new ApiClientError("Destroy requires --confirmation DELETE", 400);
 	}
+	if (options.machineType !== undefined) {
+		if (action !== "launch" && action !== "resume") {
+			throw new ApiClientError(
+				"--machine-type is only for launch and resume",
+				400,
+			);
+		}
+		if (!isSandboxMachineType(options.machineType)) {
+			throw new ApiClientError(
+				`--machine-type must be one of: ${SANDBOX_MACHINE_TYPES.join(", ")}`,
+				400,
+			);
+		}
+	}
 	const body: Record<string, unknown> = {
 		organizationId: options.org,
 		confirmation: projectId,
@@ -167,6 +188,9 @@ export async function runSandboxOperator(
 	};
 	if (action === "destroy") {
 		body.cleanupConfirmation = "DELETE";
+	}
+	if (options.machineType !== undefined) {
+		body.machineType = options.machineType;
 	}
 	if (action === "exec" || action === "process-start") {
 		if (Boolean(options.command) === Boolean(options.commandStdin)) {
@@ -254,6 +278,13 @@ export async function runSandboxOperator(
 					`/projects/{projectId}/sandbox-operations/{sandboxId}/${action}`,
 					{ params, body },
 				);
+	if (record(response.error).code === SANDBOX_MACHINE_TYPE_NOT_ALLOWED) {
+		throw new ApiClientError(
+			`This organization may not use machine size ${options.machineType ?? ""}; nothing was started (${SANDBOX_MACHINE_TYPE_NOT_ALLOWED})`,
+			403,
+			SANDBOX_MACHINE_TYPE_NOT_ALLOWED,
+		);
+	}
 	if (!response.response.ok || response.error || !response.data) {
 		throw new ApiClientError(
 			"Sandbox operator request failed; inspect state before retrying, never blindly replay commands",
@@ -341,6 +372,12 @@ export function createSandboxCommand(): Command {
 				"--json",
 				"Metadata JSON; sensitive output only with explicit opt-in",
 			);
+		if (action === "launch" || action === "resume") {
+			command.option(
+				"--machine-type <size>",
+				`Machine size if this starts the sandbox (${SANDBOX_MACHINE_TYPES.join(", ")}); a running sandbox keeps its size`,
+			);
+		}
 		if (action === "destroy") {
 			command.requiredOption(
 				"--confirmation <text>",

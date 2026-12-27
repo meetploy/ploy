@@ -178,6 +178,7 @@ function authorizationTests() {
 		{ capAdd: ["SYS_ADMIN"] },
 		{ capabilityProfile: "task-supervisor" },
 		{ projectId: "other" },
+		{ machineType: "large" },
 	])("strict bodies reject authority/recipe forgery %j", async (input) => {
 		expect((await request("exec", { command: "true", ...input })).status).toBe(
 			400,
@@ -203,6 +204,91 @@ function authorizationTests() {
 			},
 			expect.objectContaining({ token: "private-platform-token" }),
 		);
+	});
+}
+function machineTypeTests() {
+	const refusal = () =>
+		Response.json(
+			{ error: "private detail", code: "machine_type_not_allowed" },
+			{ status: 403 },
+		);
+	test.each(
+		["launch", "resume"].flatMap((action) =>
+			["small", "default", "large"].map((size) => [action, size] as const),
+		),
+	)("%s passes machine size %s on as the project", async (action, size) => {
+		expect((await request(action, { machineType: size })).status).toBe(200);
+		expect(mocks.request).toHaveBeenCalledOnce();
+		expect(mocks.request).toHaveBeenCalledWith(
+			"task-fixture",
+			action,
+			{
+				scope: expect.objectContaining({
+					organizationId: "org-fixture",
+					projectId: "project-fixture",
+				}) as unknown,
+				launch: { machineType: size },
+			},
+			// The static token would skip the service's check of the size.
+			expect.objectContaining({ token: "signed-project-scope" }),
+		);
+	});
+	test.each(["launch", "resume"])(
+		"%s without a size sends none and stays the platform's call",
+		async (action) => {
+			expect((await request(action)).status).toBe(200);
+			expect(mocks.request.mock.calls[0][2]).not.toHaveProperty("launch");
+			expect(mocks.request.mock.calls[0][3]).toMatchObject({
+				token: "private-platform-token",
+			});
+		},
+	);
+	test.each(["xlarge", "", 4, null, ["large"]])(
+		"a wrong machine size %j is a 400",
+		async (machineType) => {
+			for (const action of ["launch", "resume"]) {
+				expect((await request(action, { machineType })).status).toBe(400);
+			}
+			expect(mocks.request).not.toHaveBeenCalled();
+		},
+	);
+	test.each([
+		["stop", {}],
+		["destroy", { cleanupConfirmation: "DELETE" }],
+		["info", {}],
+		["exec", { command: "true" }],
+		["files-write", { path: "/home/user/a", content: "x" }],
+		["process-start", { command: "true", processId: "process-fixture" }],
+		["process-get", { processId: "process-fixture" }],
+		["process-kill", { processId: "process-fixture" }],
+		["process-logs", { processId: "process-fixture", revealOutput: true }],
+	])("%s refuses a machine size", async (action, input) => {
+		expect((await request(action, input)).status).toBe(200);
+		mocks.request.mockClear();
+		expect(
+			(await request(action, { ...input, machineType: "large" })).status,
+		).toBe(400);
+		expect(mocks.request).not.toHaveBeenCalled();
+	});
+	test("says that the organization may not use the size, with the code", async () => {
+		mocks.request.mockResolvedValue(refusal());
+		const response = await request("launch", { machineType: "large" });
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({
+			message:
+				"This organization may not use that machine size; nothing was started",
+			code: "machine_type_not_allowed",
+		});
+	});
+	test("any other refusal of the service carries no code", async () => {
+		mocks.request.mockResolvedValue(
+			Response.json({ error: "private detail" }, { status: 403 }),
+		);
+		const response = await request("launch", { machineType: "large" });
+		expect(response.status).toBe(403);
+		const body = await response.text();
+		expect(body).not.toContain("machine_type_not_allowed");
+		expect(body).not.toContain("private detail");
 	});
 }
 function confidentialityTests() {
@@ -427,6 +513,7 @@ function confidentialityTests() {
 	});
 }
 describe("sandbox operator authorization", authorizationTests);
+describe("sandbox operator machine size", machineTypeTests);
 describe("sandbox operator confidentiality", confidentialityTests);
 async function sharedMock(original: () => Promise<unknown>) {
 	const actual = (await original()) as typeof SharedModule;

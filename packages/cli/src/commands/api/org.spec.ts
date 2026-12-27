@@ -4,6 +4,7 @@ import { createOrgCommand } from "./org.js";
 
 const mockClient = {
 	GET: vi.fn(),
+	PATCH: vi.fn(),
 };
 
 vi.mock("@/lib/api-client.js", () => ({
@@ -129,6 +130,62 @@ describe("org command", () => {
 
 			await expect(runOrg(["list"])).rejects.toThrow("process.exit(1)");
 			expect(consoleErrorOutput.join("\n")).toContain("Error: Unauthorized");
+		});
+	});
+
+	describe("org sandbox-sizes", () => {
+		const answer = (organizationIds: string[]) => ({
+			data: { organizationIds },
+			error: undefined,
+			response: { status: 200 },
+		});
+
+		it("lists the allowed organizations", async () => {
+			mockClient.GET.mockResolvedValueOnce(answer(["org123"]));
+			await runOrg(["sandbox-sizes", "list"]);
+			expect(mockClient.GET).toHaveBeenCalledWith(
+				"/admin/sandbox-machine-types",
+			);
+			expect(JSON.parse(consoleOutput.join("\n"))).toEqual({
+				organizationIds: ["org123"],
+			});
+		});
+
+		it.each([
+			["allow", true, ["org123"]],
+			["remove", false, []],
+		])("%s changes one organization", async (action, allowed, list) => {
+			mockClient.PATCH.mockResolvedValueOnce(answer(list));
+			await runOrg(["sandbox-sizes", action, "org123", "--confirm", "org123"]);
+			expect(mockClient.PATCH).toHaveBeenCalledWith(
+				"/admin/organizations/{organizationId}/sandbox-machine-types",
+				{ params: { path: { organizationId: "org123" } }, body: { allowed } },
+			);
+			expect(JSON.parse(consoleOutput.join("\n"))).toEqual({
+				organizationIds: list,
+			});
+		});
+
+		it("changes nothing when the confirmation names another organization", async () => {
+			await expect(
+				runOrg(["sandbox-sizes", "allow", "org123", "--confirm", "org124"]),
+			).rejects.toThrow("process.exit(1)");
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"--confirm must match the exact organization ID",
+			);
+			expect(mockClient.PATCH).not.toHaveBeenCalled();
+		});
+
+		it("shows why the platform refused", async () => {
+			mockClient.PATCH.mockResolvedValueOnce({
+				data: undefined,
+				error: { message: "Organization not found" },
+				response: { status: 404 },
+			});
+			await expect(
+				runOrg(["sandbox-sizes", "allow", "org123", "--confirm", "org123"]),
+			).rejects.toThrow("process.exit(1)");
+			expect(consoleErrorOutput.join("\n")).toContain("Organization not found");
 		});
 	});
 

@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import { authorizeSandboxScope } from "./scope.js";
+import { allowsSandboxMachineTypes, authorizeSandboxScope } from "./scope.js";
 
-const { findProject } = vi.hoisted(() => ({ findProject: vi.fn() }));
+const { findProject, listed } = vi.hoisted(() => ({
+	findProject: vi.fn(),
+	listed: vi.fn(),
+}));
 
 vi.mock("@meetploy/db", () => ({
 	db: { query: { project: { findFirst: findProject } } },
+	getSandboxMachineTypeOrganizations: listed,
 	ProjectStatus: { DELETED: "deleted" },
 	OrganizationStatus: { DELETED: "deleted" },
 }));
@@ -74,4 +78,13 @@ describe("sandbox scope authorization", () => {
 		await expect(authorizeSandboxScope(scope)).resolves.toBe(true);
 		await expect(authorizeSandboxScope(scope)).resolves.toBe(false);
 	});
+});
+
+test("machine sizes are allowed by the scope's organization, read again on every call", async () => {
+	listed.mockResolvedValue([]);
+	expect(await allowsSandboxMachineTypes(scope)).toBe(false);
+	listed.mockResolvedValue(["other", "org"]);
+	expect(await allowsSandboxMachineTypes(scope)).toBe(true);
+	expect(await allowsSandboxMachineTypes({ organizationId: "or" })).toBe(false);
+	expect(listed).toHaveBeenCalledTimes(3);
 });

@@ -3,7 +3,11 @@ import { describe, expect, test, vi } from "vitest";
 import { DockerRuntime } from "./docker-runtime.js";
 import { SandboxManager } from "./manager.js";
 
-import type { SandboxRecord, SandboxStore } from "./manager.js";
+import type {
+	SandboxManagerOptions,
+	SandboxRecord,
+	SandboxStore,
+} from "./manager.js";
 import type {
 	RuntimeExecStream,
 	SandboxRuntime,
@@ -16,13 +20,18 @@ const scope = {
 	externalId: "task",
 	bindingName: "Sandbox",
 };
-const launch = { ttlSeconds: 120 };
+const launch = { ttlSeconds: 120, machineType: "large" };
 
 /**
  * A sandbox that went idle (its record holds a stopped handle), or with
  * `awake` one that is already running.
  */
-function sleeping(enforcesLaunchTtl = true, awake = false) {
+function sleeping(
+	enforcesLaunchTtl = true,
+	awake = false,
+	allowsMachineTypes: SandboxManagerOptions["allowsMachineTypes"] = async () =>
+		true,
+) {
 	let row: SandboxRecord = {
 		id: "record",
 		externalId: scope.externalId,
@@ -52,6 +61,7 @@ function sleeping(enforcesLaunchTtl = true, awake = false) {
 	const runtime: SandboxRuntime = {
 		name: "fake",
 		enforcesLaunchTtl,
+		appliesLaunchMachineType: enforcesLaunchTtl,
 		workdir: "/sandbox",
 		procDir: "/processes",
 		secretEnvFile: "/private.env",
@@ -73,6 +83,7 @@ function sleeping(enforcesLaunchTtl = true, awake = false) {
 		store,
 		runtime,
 		prepareLaunch: async () => ({ env: {} }),
+		allowsMachineTypes,
 	});
 	return { manager, runtime, store };
 }
@@ -117,7 +128,7 @@ const WAKES: [string, (m: SandboxManager) => Promise<unknown>][] = [
 
 describe("launch TTL on every manager path that wakes a sandbox", () => {
 	test.each(WAKES)(
-		"%s resumes a sleeping sandbox with the caller's ttlSeconds",
+		"%s resumes a sleeping sandbox with the caller's ttlSeconds and size",
 		async (_name, call) => {
 			const { manager, runtime } = sleeping();
 			await call(manager).catch(() => undefined);
@@ -125,14 +136,73 @@ describe("launch TTL on every manager path that wakes a sandbox", () => {
 			expect(vi.mocked(runtime.launch).mock.calls[0][0]).toMatchObject({
 				previousHandle: "slept",
 				ttlSeconds: 120,
+				machineType: "large",
+				requireMachineType: true,
 			});
 		},
 	);
 
 	test.each(WAKES)(
-		"%s on an already-running sandbox does not relaunch or extend it",
+		"%s starts nothing on a size the organization may not use",
 		async (_name, call) => {
-			const { manager, runtime, store } = sleeping(true, true);
+			const allowed = vi.fn(async () => false);
+			const { manager, runtime, store } = sleeping(true, false, allowed);
+			await expect(call(manager)).rejects.toMatchObject({
+				code: "machine_type_not_allowed",
+			});
+			expect(allowed).toHaveBeenCalledWith(scope);
+			expect(runtime.launch).not.toHaveBeenCalled();
+			expect(store.update).not.toHaveBeenCalled();
+		},
+	);
+
+	test("without a list nobody may use a size above small", async () => {
+		const { runtime, store } = sleeping();
+		const manager = new SandboxManager({
+			store,
+			runtime,
+			prepareLaunch: async () => ({ env: {} }),
+		});
+		expect(await manager.allowsMachineTypes(scope)).toBe(false);
+		await expect(
+			manager.launch(scope, { machineType: "default" }),
+		).rejects.toMatchObject({ code: "machine_type_not_allowed" });
+		await manager.launch(scope, { machineType: "small" });
+		expect(runtime.launch).toHaveBeenCalledOnce();
+	});
+
+	test("a build needs no permission for its size, and may fall back to the one it had", async () => {
+		const { manager, runtime } = sleeping(true, false, async () => false);
+		await manager.launch(
+			{ ...scope, externalId: "ploy-build:branch" },
+			{ machineType: "xlarge" },
+		);
+		expect(vi.mocked(runtime.launch).mock.calls[0][0]).toMatchObject({
+			machineType: "xlarge",
+			requireMachineType: false,
+		});
+	});
+
+	test("the list being unreadable starts nothing", async () => {
+		const { manager, runtime, store } = sleeping(true, false, async () => {
+			throw new Error("database away");
+		});
+		await expect(manager.launch(scope, launch)).rejects.toThrow(
+			"database away",
+		);
+		expect(runtime.launch).not.toHaveBeenCalled();
+		expect(store.update).not.toHaveBeenCalled();
+	});
+
+	test.each(WAKES)(
+		"%s on an already-running sandbox does not relaunch, resize or extend it",
+		async (_name, call) => {
+			// Not even for an organization that may not use the size any more.
+			const { manager, runtime, store } = sleeping(
+				true,
+				true,
+				async () => false,
+			);
 			await call(manager).catch(() => undefined);
 			expect(runtime.launch).not.toHaveBeenCalled();
 			expect(store.update).not.toHaveBeenCalled();
@@ -161,5 +231,13 @@ describe("launch TTL on every manager path that wakes a sandbox", () => {
 			(new DockerRuntime() as SandboxRuntime).enforcesLaunchTtl,
 		).toBeUndefined();
 		expect(docker.launchTtlSeconds).toBe(false);
+	});
+
+	test("the manager offers machine sizes only for a runtime that applies them", () => {
+		expect(sleeping(true).manager.launchMachineType).toBe(true);
+		expect(sleeping(false).manager.launchMachineType).toBe(false);
+		expect(
+			(new DockerRuntime() as SandboxRuntime).appliesLaunchMachineType,
+		).toBeUndefined();
 	});
 });

@@ -23,7 +23,7 @@ const initialize = runInNewContext(
 	scope: {
 		organizationId: string;
 		projectId: string;
-		capabilities?: { launchTtlSeconds?: boolean };
+		capabilities?: { launchTtlSeconds?: boolean; launchMachineType?: boolean };
 	},
 ) => SandboxNamespace;
 afterEach(() => vi.unstubAllGlobals());
@@ -318,8 +318,12 @@ function sdkTests() {
 		);
 	});
 	/** Calls every client method once; returns [route, launch] per request. */
-	async function everyAction(namespace: SandboxNamespace, id: string) {
-		const client = namespace.get(id, { ttlSeconds: 120 });
+	async function everyAction(
+		namespace: SandboxNamespace,
+		id: string,
+		options: SandboxGetOptions = { ttlSeconds: 120 },
+	) {
+		const client = namespace.get(id, options);
 		await client.exec("true");
 		await client.execStream("true");
 		await client.writeFile("/tmp/a", "x");
@@ -438,6 +442,104 @@ function sdkTests() {
 		expect(client.capabilities?.launchTtlSeconds).toBe(true);
 		expect(Object.isFrozen(client.capabilities)).toBe(true);
 	});
+	test.each([
+		{ launchTtlSeconds: true },
+		{ launchMachineType: true },
+		{ launchTtlSeconds: true, launchMachineType: true },
+		{ launchTtlSeconds: false, launchMachineType: false },
+	])("capabilities report each option on its own: %j", (known) => {
+		const namespace = initialize(
+			"Sandbox",
+			{ fetch: vi.fn() },
+			"https://sandbox.test",
+			{ organizationId: "org", projectId: "project", capabilities: known },
+		);
+		const expected = {
+			readOnlyInspection: true,
+			...Object.fromEntries(Object.entries(known).filter(([, yes]) => yes)),
+		};
+		expect(namespace.capabilities).toEqual(expected);
+		expect(namespace.get("task").capabilities).toEqual(expected);
+		expect(Object.keys(namespace.capabilities!)).toEqual(Object.keys(expected));
+	});
+	test.each(["small", "default", "large"] as const)(
+		"get(id, { machineType: %j }) is sent with every action that can launch, advertised or not",
+		async (machineType) => {
+			for (const capabilities of [undefined, { launchMachineType: true }]) {
+				for (const options of [
+					{ machineType },
+					{ ttlSeconds: 120, machineType },
+				]) {
+					const fetch = actionFetch();
+					const namespace = initialize(
+						"Sandbox",
+						{ fetch },
+						"https://sandbox.test",
+						{ organizationId: "org", projectId: "project", capabilities },
+					);
+					await everyAction(namespace, "task", options);
+					expect(launches(fetch, "task")).toEqual(
+						EVERY_LAUNCH.map(([action, sent]) => [action, sent && options]),
+					);
+				}
+			}
+		},
+	);
+	test.each(["xlarge", "", 4, null, ["large"]])(
+		"get(id, { machineType: %j }) is refused before any request",
+		(machineType) => {
+			const fetch = vi.fn();
+			const namespace = initialize(
+				"Sandbox",
+				{ fetch },
+				"https://sandbox.test",
+				{ organizationId: "org", projectId: "project" },
+			);
+			const ask = () =>
+				namespace.get("task", { machineType: machineType as "large" });
+			expect(ask).toThrow(
+				expect.objectContaining({
+					name: "TypeError",
+					message: "Sandbox machineType must be one of: small, default, large",
+				}),
+			);
+			expect(fetch).not.toHaveBeenCalled();
+		},
+	);
+	test.each([
+		[403, { error: "no", code: "machine_type_not_allowed" }, true],
+		[403, { error: "no", code: "forbidden" }, false],
+		[403, "machine_type_not_allowed", false],
+		[400, { error: "no", code: "machine_type_not_allowed" }, false],
+	])(
+		"a call refused with %i %j carries the error code: %s",
+		async (status, body, carries) => {
+			const namespace = initialize(
+				"Sandbox",
+				{
+					fetch: vi.fn(async () =>
+						typeof body === "string"
+							? new Response(body, { status })
+							: Response.json(body, { status }),
+					),
+				},
+				"https://sandbox.test",
+				{ organizationId: "org", projectId: "project" },
+			);
+			const error: unknown = await namespace
+				.get("task", { machineType: "large" })
+				.exec("true")
+				.catch((cause: unknown) => cause);
+			expect(error).toMatchObject({
+				message: expect.stringContaining(
+					`Sandbox exec failed (status ${String(status)})`,
+				) as string,
+			});
+			expect((error as { code?: string }).code).toBe(
+				carries ? "machine_type_not_allowed" : undefined,
+			);
+		},
+	);
 	test.each([0, -1, 1.5, Number.NaN, "60"])(
 		"get(id, { ttlSeconds: %s }) is refused before any request",
 		(ttlSeconds) => {

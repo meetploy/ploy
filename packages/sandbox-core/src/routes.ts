@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 
-import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
+import {
+	BUILD_SANDBOX_PREFIX,
+	isSandboxMachineType,
+	SANDBOX_MACHINE_TYPES,
+	verifySandboxToken,
+} from "@meetploy/shared";
 
 import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { validateInspectionOptions } from "./inspection.js";
@@ -9,6 +14,7 @@ import {
 	isStartTimeout,
 	SandboxCreationPendingError,
 	SandboxLaunchError,
+	SandboxMachineTypeNotAllowedError,
 } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 import { ProcessStartError } from "./process-start.js";
@@ -87,6 +93,12 @@ function serverError(
 			: {};
 	if (error instanceof SandboxLaunchOptionsError) {
 		return badRequest(error.message);
+	}
+	if (error instanceof SandboxMachineTypeNotAllowedError) {
+		return Response.json(
+			{ error: error.message, code: error.code },
+			{ status: 403 },
+		);
 	}
 	if (isBuild && error instanceof SandboxCreationPendingError) {
 		return Response.json(
@@ -207,12 +219,17 @@ interface ProcessRequest {
  * the provider default a launch without it gets, and project recipe policies
  * bound it again by their approved TTL. A worker may set it only where the
  * runtime enforces it (`enforcesTtl`, the advertised `launchTtlSeconds`); on
- * any other provider it is refused rather than silently ignored.
+ * any other provider it is refused rather than silently ignored. The same goes
+ * for `machineType` (`appliesMachineType`), which is limited to the sizes open
+ * to workers; trusted callers such as builds may use others. Whether the
+ * organization may use the size is checked by the manager when it starts or
+ * resumes a machine.
  */
 function workerLaunch(
 	resolved: ResolvedScope,
 	launch: SandboxLaunchOptions | undefined,
 	enforcesTtl: boolean,
+	appliesMachineType: boolean,
 ): SandboxLaunchOptions | undefined {
 	if (
 		launch?.ttlSeconds !== undefined &&
@@ -230,6 +247,18 @@ function workerLaunch(
 			"launch.ttlSeconds is not supported by this sandbox provider",
 		);
 	}
+	if (launch.machineType !== undefined) {
+		if (!isSandboxMachineType(launch.machineType)) {
+			throw new SandboxLaunchOptionsError(
+				`launch.machineType must be one of: ${SANDBOX_MACHINE_TYPES.join(", ")}`,
+			);
+		}
+		if (!appliesMachineType) {
+			throw new SandboxLaunchOptionsError(
+				"launch.machineType is not supported by this sandbox provider",
+			);
+		}
+	}
 	const maxSleepAfterS = Number(process.env.SANDBOX_SLEEP_AFTER_S ?? 600);
 	return {
 		envVars: launch.envVars,
@@ -241,6 +270,7 @@ function workerLaunch(
 			launch.ttlSeconds === undefined
 				? undefined
 				: Math.min(launch.ttlSeconds, workerTtlCeilingSeconds()),
+		machineType: launch.machineType,
 	};
 }
 
@@ -445,15 +475,46 @@ export function createSandboxRoutes(
 	const log = options.logger ?? defaultLogger;
 	// Every route that can launch or resume the sandbox (anything reaching
 	// `ensureRunning`) takes the caller's launch options through this, so a
-	// worker's TTL applies however the sandbox is woken.
+	// worker's TTL and machine size apply however the sandbox is woken.
 	const launchFor = (
 		resolved: ResolvedScope,
 		launch: SandboxLaunchOptions | undefined,
-	) => workerLaunch(resolved, launch, manager.launchTtlSeconds);
+	) =>
+		workerLaunch(
+			resolved,
+			launch,
+			manager.launchTtlSeconds,
+			manager.launchMachineType,
+		);
 
-	// What this provider enforces, for the worker binding's `capabilities`.
-	routes.get("/capabilities", (c: Context) =>
-		c.json({ launchTtlSeconds: manager.launchTtlSeconds }),
+	/** Whether the project whose signed token this request carries may choose a size. */
+	async function allowsMachineTypes(c: Context): Promise<boolean> {
+		if (!manager.launchMachineType) {
+			return false;
+		}
+		try {
+			const resolved = await resolveScope(c, undefined);
+			return (
+				resolved !== null && (await manager.allowsMachineTypes(resolved.scope))
+			);
+		} catch (error) {
+			// The answer about the TTL must not depend on this one.
+			log.warn("Could not read the machine sizes of a project", {
+				error: redactCredentials(
+					error instanceof Error ? error.message : String(error),
+				),
+			});
+			return false;
+		}
+	}
+
+	// For the worker binding's `capabilities`: what this provider enforces, and
+	// what the calling project may use.
+	routes.get("/capabilities", async (c: Context) =>
+		c.json({
+			launchTtlSeconds: manager.launchTtlSeconds,
+			launchMachineType: await allowsMachineTypes(c),
+		}),
 	);
 
 	async function resolveScope(

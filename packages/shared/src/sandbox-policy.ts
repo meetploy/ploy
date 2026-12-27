@@ -26,6 +26,28 @@ export function isSandboxCapabilityProfile(
 	);
 }
 
+/** Machine sizes a sandbox launch may ask for, named after the Boat machine types. */
+export const SANDBOX_MACHINE_TYPES = ["small", "default", "large"] as const;
+
+export type SandboxMachineType = (typeof SANDBOX_MACHINE_TYPES)[number];
+
+export function isSandboxMachineType(
+	value: unknown,
+): value is SandboxMachineType {
+	return (SANDBOX_MACHINE_TYPES as readonly unknown[]).includes(value);
+}
+
+/**
+ * `system_setting` row with the ids of the organizations that may start or
+ * resume a sandbox on a machine bigger than `small`, as a JSON array. Ploy does
+ * not bill for the size, so nobody may until a platform admin adds them.
+ */
+export const SANDBOX_MACHINE_TYPE_ORGANIZATIONS_SETTING_ID =
+	"sandbox_machine_type_organizations";
+
+/** Error code of a launch or resume refused by that list (HTTP 403). */
+export const SANDBOX_MACHINE_TYPE_NOT_ALLOWED = "machine_type_not_allowed";
+
 /** Approved TTL a native Boat recipe policy gets unless an org owner/admin changes it. */
 export const NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS = 600;
 

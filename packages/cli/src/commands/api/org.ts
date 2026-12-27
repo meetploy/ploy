@@ -33,7 +33,79 @@ export function createOrgCommand(): Command {
 			await listOrgs(options);
 		});
 
+	const sizes = org
+		.command("sandbox-sizes")
+		.description(
+			"Which organizations may choose sandbox machines above small (Ploy platform admins only)",
+		);
+	sizes
+		.command("list")
+		.description("List the IDs of the allowed organizations")
+		.action(async () => {
+			await runSandboxSizes();
+		});
+	for (const action of ["allow", "remove"] as const) {
+		sizes
+			.command(`${action} <organizationId>`)
+			.description(
+				action === "allow"
+					? "Allow the organization; Ploy pays for its machines and does not bill the size"
+					: "Stop the organization; running machines go on, stopped ones keep their files",
+			)
+			.requiredOption(
+				"--confirm <organizationId>",
+				"Confirm exact organization ID",
+			)
+			.action(async (organizationId: string, options: { confirm: string }) => {
+				await runSandboxSizes({
+					organizationId,
+					allowed: action === "allow",
+					confirm: options.confirm,
+				});
+			});
+	}
+
 	return org;
+}
+
+/** Changes the list if asked to, and prints it. */
+export async function runSandboxSizes(change?: {
+	organizationId: string;
+	allowed: boolean;
+	confirm: string;
+}): Promise<void> {
+	try {
+		if (change && change.confirm !== change.organizationId) {
+			throw new ApiClientError(
+				"--confirm must match the exact organization ID",
+				400,
+			);
+		}
+		const client = await getApiClient();
+		const { data, error, response } = change
+			? await client.PATCH(
+					"/admin/organizations/{organizationId}/sandbox-machine-types",
+					{
+						params: { path: { organizationId: change.organizationId } },
+						body: { allowed: change.allowed },
+					},
+				)
+			: await client.GET("/admin/sandbox-machine-types");
+		if (!data) {
+			throw new ApiClientError(
+				(error as { message?: string } | undefined)?.message ??
+					"Failed to read the sandbox sizes list",
+				response.status,
+			);
+		}
+		console.log(JSON.stringify(data, null, 2));
+	} catch (error) {
+		if (!(error instanceof ApiClientError)) {
+			throw error;
+		}
+		console.error(`Error: ${error.message}`);
+		process.exit(1);
+	}
 }
 
 export async function fetchOrganizations(): Promise<

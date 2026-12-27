@@ -11,6 +11,8 @@ import {
 	BUILD_SANDBOX_PREFIX,
 	createSandboxToken,
 	isPlatformSandboxId,
+	SANDBOX_MACHINE_TYPE_NOT_ALLOWED,
+	SANDBOX_MACHINE_TYPES,
 } from "@meetploy/shared";
 import { requestSandbox } from "@meetploy/tools/sandbox-control";
 
@@ -34,9 +36,12 @@ const cwd = z
 	.min(1)
 	.max(1024)
 	.refine((value) => !value.includes("\0"));
+const start = owner
+	.extend({ machineType: z.enum(SANDBOX_MACHINE_TYPES).optional() })
+	.strict();
 const schemas = {
-	launch: owner,
-	resume: owner,
+	launch: start,
+	resume: start,
 	stop: owner,
 	destroy: owner.extend({ cleanupConfirmation: z.literal("DELETE") }).strict(),
 	info: owner,
@@ -70,7 +75,9 @@ const message = {
 	description:
 		"Authorization, scope, validation or provider failure; never raw command/file/provider output",
 	content: {
-		"application/json": { schema: z.object({ message: z.string() }) },
+		"application/json": {
+			schema: z.object({ message: z.string(), code: z.string().optional() }),
+		},
 	},
 };
 const output = {
@@ -203,7 +210,10 @@ async function relay(
 	},
 	input: Record<string, unknown>,
 ) {
-	let token = getSandboxAuthToken();
+	// The sandbox service ignores a size it cannot apply for a caller with the
+	// static token, but refuses it for one that acts as the project.
+	let token =
+		input.machineType === undefined ? getSandboxAuthToken() : undefined;
 	if ((action === "process-get" || action === "process-logs") && !token) {
 		throw new HTTPException(503, {
 			message:
@@ -213,6 +223,9 @@ async function relay(
 	token ??= await createSandboxToken(scope.organizationId, scope.projectId);
 	let endpoint: string = action;
 	const body: Record<string, unknown> = { scope };
+	if (input.machineType !== undefined) {
+		body.launch = { machineType: input.machineType };
+	}
 	if (action === "exec") {
 		body.command = input.command;
 		body.options = { cwd: input.cwd, timeoutMs: input.timeoutMs };
@@ -252,6 +265,17 @@ async function relay(
 		throw new HTTPException(503, {
 			message:
 				"Sandbox operation outcome may be uncertain; inspect state, never blindly replay commands",
+		});
+	}
+	if (
+		response.status === 403 &&
+		record(await response.json().catch(() => null)).code ===
+			SANDBOX_MACHINE_TYPE_NOT_ALLOWED
+	) {
+		throw new HTTPException(403, {
+			message:
+				"This organization may not use that machine size; nothing was started",
+			cause: SANDBOX_MACHINE_TYPE_NOT_ALLOWED,
 		});
 	}
 	if (!response.ok) {
@@ -455,7 +479,15 @@ for (const action of Object.keys(schemas) as Action[]) {
 }
 sandboxOperationRoutes.onError((error, c) =>
 	error instanceof HTTPException
-		? c.json({ message: error.message }, error.status)
+		? c.json(
+				{
+					message: error.message,
+					...(error.cause === SANDBOX_MACHINE_TYPE_NOT_ALLOWED
+						? { code: SANDBOX_MACHINE_TYPE_NOT_ALLOWED }
+						: {}),
+				},
+				error.status,
+			)
 		: c.json(
 				{
 					message:

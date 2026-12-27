@@ -185,6 +185,15 @@ export interface SandboxInspectionCapabilities {
 	 * cannot enforce it refuses the call.
 	 */
 	readonly launchTtlSeconds?: true;
+	/**
+	 * True only when the platform knows that this project may choose a machine
+	 * size: the sandbox provider applies one (Boat) and Ploy has enabled sizes
+	 * for the project's organization. Absent otherwise, and while the platform
+	 * does not know it yet. It can change, so read it again on each request
+	 * instead of storing it. `get(id, { machineType })` sends the size either
+	 * way, and a size that is not available is refused.
+	 */
+	readonly launchMachineType?: true;
 }
 /** Options of `get(id, options)`, applied when an action launches the sandbox. */
 export interface SandboxGetOptions {
@@ -198,6 +207,24 @@ export interface SandboxGetOptions {
 	 * 400; only local development ignores the option there.
 	 */
 	ttlSeconds?: number;
+	/**
+	 * Machine size if a call through this client launches or resumes the sandbox:
+	 * `small` (2 CPUs, 4 GB), `default` (4 CPUs, 8 GB) or `large` (8 CPUs, 16 GB).
+	 * It belongs to the call, like `ttlSeconds`, and is not remembered: send it
+	 * with every `get`. Without it, a project with a sandbox recipe gets `small`,
+	 * also when a bigger sandbox is resumed; any other project gets the
+	 * provider's default, and a resumed sandbox keeps its size. Does not change a
+	 * sandbox that is already running.
+	 *
+	 * Sizes above `small` have to be enabled for the organization by Ploy
+	 * (`capabilities.launchMachineType`). Otherwise a launch or resume with one
+	 * fails with status 403 and `code` "machine_type_not_allowed"; nothing is
+	 * started and a stopped sandbox keeps its files. If the provider refuses the
+	 * size, the launch or resume fails; no other size is used instead. A provider
+	 * that cannot apply a size refuses every such call with status 400; only
+	 * local development ignores the option there.
+	 */
+	machineType?: "small" | "default" | "large";
 }
 /** Answer of `canStart()`, at most 60 seconds old. */
 export type SandboxStartCheck =

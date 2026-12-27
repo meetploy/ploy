@@ -138,15 +138,18 @@ function harness(approved: number, lease?: { expiresAt: number }) {
 		touch: async () => {},
 	};
 	const launched: (number | undefined)[] = [];
+	const sizes: (string | undefined)[] = [];
 	const runtime: SandboxRuntime = {
 		name: "boat",
 		enforcesLaunchTtl: true,
+		appliesLaunchMachineType: true,
 		workdir: ".",
 		procDir: "/processes",
 		secretEnvFile: "/private.env",
 		isAvailable: async () => true,
 		launch: async (spec) => {
 			launched.push(spec.ttlSeconds);
+			sizes.push(spec.machineType);
 			state = "running";
 			return "woken";
 		},
@@ -169,6 +172,8 @@ function harness(approved: number, lease?: { expiresAt: number }) {
 		store,
 		runtime,
 		prepareLaunch: async () => ({ env: {} }),
+		allowsMachineTypes: async ({ organizationId }) =>
+			organizationId === scope.organizationId,
 		protectedOperations: {
 			initialize: async () => {},
 			cleanup: async () => {},
@@ -202,7 +207,7 @@ function harness(approved: number, lease?: { expiresAt: number }) {
 	});
 	const app = new Hono();
 	app.route("/v1/sandboxes", createSandboxRoutes(manager));
-	return { manager, app, launched };
+	return { manager, app, launched, sizes, row: () => row };
 }
 
 type Harness = ReturnType<typeof harness>;
@@ -353,6 +358,54 @@ describe("native sandbox launch/wake/resume TTL on every path", () => {
 			const h = harness(approved);
 			await post(h, "launch", `Bearer ${STATIC}`, { launch: { ttlSeconds } });
 			expect(h.launched).toEqual([ttlSeconds]);
+		},
+	);
+});
+
+describe("native sandbox machine size on every way to wake it", () => {
+	const WORKER_WAKES: [string, Record<string, unknown>][] = [
+		["launch", {}],
+		["resume", {}],
+		["exec", { command: "true" }],
+		["files/write", { path: "a.txt", content: "x" }],
+		["files/read", { path: "a.txt" }],
+		["files/list", { path: "." }],
+		["processes/start", { command: "agent", options: { processId: "p" } }],
+		["processes/list", {}],
+	];
+	const wake = async (
+		action: string,
+		body: Record<string, unknown>,
+		launch?: SandboxLaunchOptions,
+	) => {
+		const h = harness(3600);
+		const key = h.row().launchPolicyKey;
+		await post(h, action, await worker(), { ...body, launch });
+		// The key must not name the size, or the sandbox would be unusable for
+		// every other call.
+		expect(h.row().launchPolicyKey).toBe(key);
+		expect(key).toBe(`db:${scope.projectId}:7:boat:small:3600`);
+		return h.sizes;
+	};
+
+	test.each(
+		WORKER_WAKES.flatMap(([action, body]) =>
+			["small", "default", "large"].map(
+				(machineType) => [action, machineType, body] as const,
+			),
+		),
+	)(
+		"%s with %s resumes a sandbox on that size",
+		async (action, machineType, body) => {
+			expect(await wake(action, body, { machineType })).toEqual([machineType]);
+		},
+	);
+
+	test.each(WORKER_WAKES)(
+		"%s without a size resumes on small, whatever the sandbox had",
+		async (action, body) => {
+			expect(await wake(action, body)).toEqual(["small"]);
+			expect(await wake(action, body, { ttlSeconds: 1800 })).toEqual(["small"]);
 		},
 	);
 });
