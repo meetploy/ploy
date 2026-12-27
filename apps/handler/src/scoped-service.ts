@@ -384,6 +384,12 @@ export interface AiTokenScope {
  */
 export const AI_TOKEN_ENTRYPOINT = "PloyAiTokenService";
 
+/**
+ * Entrypoint the internet requests of a worker pass through while request logs
+ * of its project are off. Tail events with it are not requests to a deployment.
+ */
+export const ANONYMOUS_OUTBOUND_ENTRYPOINT = "PloyAnonymousOutbound";
+
 /** AI token for a deployment; see {@link scopeTokenCache}. */
 export const aiScopeCredential = scopeTokenCache<AiTokenScope>(
 	AI_TOKEN_TTL_MS,

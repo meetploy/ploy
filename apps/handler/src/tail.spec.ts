@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LOG_TRUNCATION_SUFFIX, MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
 
-import tailHandler, { exceptionLog, UserWorkerTail } from "./tail.js";
+import tailWorker, { exceptionLog, UserWorkerTail } from "./tail.js";
 import {
 	SCOPED_CALL_CHANNEL,
 	USER_WORKER_ATTEMPT_MARKER,
@@ -11,6 +11,24 @@ import {
 } from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
+
+type TailEnv = Parameters<typeof tailWorker.tail>[1];
+
+/** The tail with an internal API that confirms the setting "full". */
+const tailHandler = {
+	fetch: tailWorker.fetch,
+	tail: async (events: TraceEvent[], env: TailEnv) => {
+		await tailWorker.tail(events, {
+			...env,
+			internal: {
+				fetch: async (input, init) =>
+					input === "http://internal/requests/setting"
+						? Response.json({ scope: { requestLogs: "full" } })
+						: await env.internal.fetch(input, init),
+			},
+		});
+	},
+};
 
 describe("handler tail workflow log ingestion", () => {
 	it("ingests workflow execution console logs with workflow metadata and trace ID", async () => {
@@ -1284,5 +1302,190 @@ describe("values of sensitive parameters in addresses", () => {
 
 		expect([...bodies.keys()]).toEqual(["http://internal/logs/ingest"]);
 		expect([...bodies.values()].join()).not.toContain(SECRET);
+	});
+});
+
+describe("request logs off", () => {
+	const requestId = "0b6f4b52-8d1e-4d5f-9a39-0c6f6f5b7c11";
+	const VISITOR = "203.0.113.77";
+	const caller = [VISITOR, "SecretBrowser", "secret", requestId, "trace-1"];
+
+	/** A request that carries the visitor's address in one place or in both. */
+	function event(
+		requestLogs: string | undefined,
+		address: { cf?: string; header?: string } = {
+			cf: VISITOR,
+			header: VISITOR,
+		},
+	): TraceEvent {
+		return {
+			scriptName: null,
+			cpuTime: 12.5,
+			wallTime: 900,
+			outcome: "ok",
+			eventTimestamp: Date.parse("2026-12-25T10:20:30.456Z"),
+			logs: [
+				{
+					level: "info",
+					timestamp: Date.now(),
+					message: [
+						{
+							__ployRequestScope: {
+								requestId,
+								deploymentId: "fixture-deployment",
+								projectId: "fixture-project",
+								organizationId: "fixture-organization",
+								requestLogs,
+							},
+						},
+					],
+				},
+			],
+			event: {
+				request: {
+					url: "https://fixture.ploy.dev/secret?secret",
+					method: "GET",
+					bodySize: 100,
+					cf: { clientIp: address.cf },
+					headers: {
+						"X-Request-Id": requestId,
+						"X-Trace-Id": "trace-1",
+						"User-Agent": "SecretBrowser",
+						Referer: "https://secret.example.test/",
+						...(address.header ? { "X-Real-IP": address.header } : {}),
+					},
+				},
+				response: { status: 200, bodySize: 200 },
+			},
+		};
+	}
+
+	/** Runs the tail and returns every call to the internal API. */
+	async function sent(
+		of: TraceEvent,
+		setting: () => Response = () => new Response(null, { status: 503 }),
+	) {
+		const fetch = vi.fn(async (url: string | Request, _init?: RequestInit) =>
+			url === "http://internal/requests/setting"
+				? setting()
+				: new Response(null),
+		);
+		await tailWorker.tail([of], { internal: { fetch } });
+		return fetch.mock.calls.map(([url, init]) => ({
+			path: String(url).replace("http://internal", ""),
+			all: JSON.stringify([url, init]),
+			body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+		}));
+	}
+
+	const expectNoCaller = (calls: { all: string }[]) => {
+		for (const { all } of calls) {
+			for (const value of caller) {
+				expect(all).not.toContain(value);
+			}
+		}
+	};
+
+	it.each([
+		["in both places", { cf: VISITOR, header: VISITOR }],
+		["in the runtime's field only", { cf: VISITOR }],
+		["in the header only", { header: VISITOR }],
+	])("sends no address when it is %s", async (_, address) => {
+		// Shows that the event does carry it.
+		const [full] = await sent(event("full", address));
+		expect(full.all).toContain(VISITOR);
+
+		const calls = await sent(event("off", address));
+		expect(calls.map((call) => call.path)).toEqual(["/requests/count"]);
+		expectNoCaller(calls);
+	});
+
+	it.each([
+		["the app", { "X-Ploy-Request-Logs": "off" }, "said", { file: "/secret" }],
+		["the handler", undefined, "said"],
+	] as const)(
+		"keeps a line of %s with its exact time and nothing about the request",
+		async (_, headers, ...message) => {
+			const at = Date.parse("2026-12-25T10:20:30.789Z");
+			const line = event("off");
+			line.logs = [
+				...(headers ? [] : (line.logs ?? [])),
+				{
+					level: "error",
+					timestamp: at,
+					message: ["said", { file: "/secret" }],
+				},
+			];
+			const fetch = vi.fn().mockResolvedValue(new Response(null));
+			Object.assign(line.event?.request?.headers ?? {}, headers);
+			await (headers ? UserWorkerTail : tailWorker).tail([line], {
+				internal: { fetch },
+			});
+
+			const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+			expect(url).toBe("http://internal/logs/ingest");
+			const body = JSON.parse(String(init.body)) as {
+				url: string;
+				event: { logs: { timestamp: number; message: unknown[] }[] };
+			};
+			expect(body).not.toHaveProperty("traceId");
+			expect(body.url).toBe("https://fixture.ploy.dev/");
+			expect(Object.keys(body.event)).toEqual(["logs"]);
+			expect(body.event.logs.at(-1)).toMatchObject({ timestamp: at, message });
+			expect(JSON.stringify([url, init])).not.toContain(requestId);
+		},
+	);
+
+	it("counts exactly the numbers that full would store", async () => {
+		const [full] = await sent(event("full"));
+		const [off] = await sent(event("off"));
+		const { hour, kind, ...numbers } = off.body;
+		expect(full.body).toMatchObject(numbers);
+		expect(numbers).toEqual({
+			deploymentId: "fixture-deployment",
+			organizationId: "fixture-organization",
+			statusCode: 200,
+			cpuTime: 12.5,
+			requestSize: 100,
+			responseSize: 200,
+		});
+		expect(kind).toBe("request");
+		expect(hour).toBe("2026-12-25T10:00:00.000Z");
+	});
+
+	it.each(["unknown", undefined])(
+		"asks before it sends anything about a request whose setting is %s",
+		async (requestLogs) => {
+			const confirm = (setting: string) => () =>
+				Response.json({
+					scope: {
+						deploymentId: "fixture-deployment",
+						organizationId: "fixture-organization",
+						requestLogs: setting,
+					},
+				});
+			const off = await sent(event(requestLogs), confirm("off"));
+			expect(off.map((call) => call.path)).toEqual([
+				"/requests/setting",
+				"/requests/count",
+			]);
+			expectNoCaller(off);
+
+			const full = await sent(event(requestLogs), confirm("full"));
+			expect(full.map((call) => call.path)).toEqual([
+				"/requests/setting",
+				"/requests/ingest",
+			]);
+			expectNoCaller([full[0]]);
+		},
+	);
+
+	it("sends and logs nothing about a request whose setting cannot be read", async () => {
+		const error = vi.spyOn(console, "error").mockReturnValue(undefined);
+		const calls = await sent(event("unknown"));
+		expect(calls.map((call) => call.path)).toEqual(["/requests/setting"]);
+		expectNoCaller(calls);
+		expectNoCaller([{ all: JSON.stringify(error.mock.calls) }]);
+		error.mockRestore();
 	});
 });

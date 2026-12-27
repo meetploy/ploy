@@ -28,6 +28,7 @@ vi.mock("@meetploy/db", () => ({
 	DnsManagementMode: {},
 	eq: vi.fn(),
 	OrganizationStatus: { ACTIVE: "active" },
+	RequestLogs: { FULL: "full", OFF: "off" },
 	ProjectStatus: { ACTIVE: "active" },
 	tables: {},
 }));
