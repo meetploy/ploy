@@ -80,6 +80,7 @@ The runtime writes every console line to its output as well. `infra/handler-outp
 
 - **The line per request is left out.** The handler writes it for its tail worker, which reads it from the trace. It names the request, the project and the deployment.
 - **Lines of the runtime itself are shortened** to the kind of the error and its place in the runtime. They can repeat the URL of a request and do not say which project it was. The stored logs still have the whole error.
+- **Lines about the memory of a worker stay whole**, such as "evicted dynamic Worker from loader cache". They name only a deployment, and log metrics read them.
 
 Lines of the handler that can name a host or a file consist of a fixed text and the type of the error unless the setting is `full` (`report.ts`). Console lines of the app stay as they are.
 
