@@ -57,7 +57,11 @@ const config :Workerd.Config = (
     # onto the trusted 8081 path (ASSETS fetches, region forwarding), so the
     # preflight gets its own socket, which no binding or outbound route reaches.
     (name = "preflight", address = "*:8082", http = (),
-      service = (name = "main", entrypoint = "PloyPreflightService"))
+      service = (name = "main", entrypoint = "PloyPreflightService")),
+    # Shows infra/handler-listen.pl when workerd stops. It replaces the address
+    # with a local socket that nobody uses; elsewhere this is a public route.
+    # Keep it last: workerd stops its sockets in this order.
+    (name = "stop", address = "127.0.0.1:0", http = (), service = "publicIngress")
   ],
   logging = (
     structuredLogging = true
@@ -116,6 +120,8 @@ const worker :Workerd.Worker = (
     (name = "broker", service = "broker"),
     (name = "sandbox", service = "sandbox"),
     (name = "tail", service = "log"),
+    # Events of customer code arrive apart from the handler's own.
+    (name = "userTail", service = (name = "log", entrypoint = "UserWorkerTail")),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",
       limits = (

@@ -49,16 +49,16 @@ same `id` across requests resolves the same sandbox, so its files and state
 persist between calls.
 
 To cap how long a sandbox may live, pass `env.SANDBOX.get(id, { ttlSeconds })`.
-If any call through that client (everything except `inspect` and `destroy`)
-launches or resumes the sandbox, it gets that absolute lifetime in seconds (a
-positive integer). The option can only shorten the platform default: longer
-values are capped, and a project sandbox recipe refuses values above its
+If any call through that client (everything except `inspect`, `resourceRecord`
+and `destroy`) launches or resumes the sandbox, it gets that absolute lifetime in
+seconds (a positive integer). The option can only shorten the platform default:
+longer values are capped, and a project sandbox recipe refuses values above its
 approved TTL. It does not change a sandbox that is already running.
 
 The lifetime is only enforced by sandbox providers that support it (the hosted
 Boat provider). On other providers, such as self-hosted Docker, every call
-through a client created with `ttlSeconds` (except `inspect` and `destroy`)
-fails with status 400, so your limit is never dropped silently.
+through a client created with `ttlSeconds` (except `inspect`, `resourceRecord`
+and `destroy`) fails with status 400, so your limit is never dropped silently.
 Calls without `ttlSeconds` work on every provider. Local development with
 `ploy dev` accepts the option but does not enforce it.
 
@@ -210,6 +210,88 @@ Destroys the sandbox and permanently deletes its contents.
 ```typescript
 await sandbox.destroy();
 ```
+
+## Check Whether a Sandbox Can Start
+
+`env.SANDBOX.canStart()` answers whether a sandbox could be started right now,
+for example for a health check of your app. It belongs to the binding, not to one
+sandbox: it needs no id and starts nothing.
+
+```typescript
+const check = await env.SANDBOX.canStart?.();
+
+if (check && !check.canStart) {
+	console.warn(`Sandboxes cannot start: ${check.reason}`);
+}
+```
+
+The answer is `{ canStart: true }`, or `{ canStart: false, reason }` with one of
+two reasons:
+
+- `unreachable`: the sandbox provider does not answer, or answers that it cannot
+  start sandboxes.
+- `start_limit`: the provider's hourly or daily limit on sandbox starts is used
+  up. A full limit per minute is not a no, because it clears by itself.
+
+With self-hosted Docker and in local development, the answer says whether Docker
+is reachable.
+
+An answer can be up to 60 seconds old. It is a snapshot, not a promise: a start
+can still fail after a yes, and Ploy never refuses a start because of a no. So
+don't ask before every start, just start the sandbox and handle the error.
+
+If there is no answer, the call rejects within 2 seconds. That is not a no. The
+error has the `code` `timeout` if the sandbox service did not answer in time, and
+`unsupported` if the service is older than this method. On an older Ploy the
+method itself can be missing, which is why the example uses `?.()`.
+
+## Read What Was Recorded About a Sandbox
+
+`resourceRecord()` returns a few numbers that the sandbox provider recorded about
+the machine of one sandbox. They can help to explain why a sandbox was lost. Ask
+**before** `destroy()`: afterwards the machine is no longer known, and the answer
+is `{}`.
+
+```typescript
+const sandbox = env.SANDBOX.get("agent-1");
+const record = await sandbox.resourceRecord?.().catch(() => undefined);
+
+console.log("Sandbox lost", record);
+await sandbox.destroy();
+```
+
+| Field             | Meaning                                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `memoryBytes`     | Size of the machine's memory.                                                                                         |
+| `peakMemoryBytes` | Highest memory use that was measured. `null` if there is no sample.                                                   |
+| `memoryKills`     | Number of commands that the provider's memory limit killed.                                                           |
+| `lastRestart`     | `{ at, crashed }` of the machine's last restart, with `at` in milliseconds since the epoch. `null` if there was none. |
+
+A field that is not known is left out, so the answer can be `{}`. It always is
+with self-hosted Docker and in local development.
+
+Read the numbers with care:
+
+- **`peakMemoryBytes` and `memoryKills` cover the whole life of the machine**, not
+  the moment it was lost.
+- **`peakMemoryBytes` is one sample every 30 seconds**, so a short peak can be
+  missing. A peak near `memoryBytes` makes memory a likely cause. A low one clears
+  nothing.
+- **`memoryKills: 0` does not mean that memory was not the cause.** As far
+  as we know, the limit covers only the part of the machine where the provider
+  starts commands. A process that moved to another control group is not counted,
+  and neither is one that the kernel killed there, nor a detached command on a
+  machine without monitoring.
+- **`crashed: true`** means that the machine's system log ended without a
+  shutdown. `false` includes a restart whose reason is not known.
+
+The call does not start or wake the sandbox, does not count as activity, and does
+not hold up `destroy()`, which never waits for it either.
+
+If there is no answer, the call rejects within about 5 seconds. The error has the
+`code` `timeout` if the sandbox service did not answer in time, and `unsupported`
+if the service is older than this method. On an older Ploy the method itself can
+be missing, which is why the example uses `?.()`.
 
 ## Background Processes
 

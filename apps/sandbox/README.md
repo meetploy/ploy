@@ -62,6 +62,10 @@ the last lines of the proxy's log, and the proxy container is removed so that
 the next launch creates a new one. A proxy that was running before is kept if
 the check itself could not run, because other sandboxes may be using it.
 
+If the proxy container disappears while a launch waits for it, that launch
+creates a new one. Two launches at the same moment share one proxy, also while
+Docker is still creating its container.
+
 Set `SANDBOX_AUTH_TOKEN` to a long random secret (the same value on `apps/api`):
 the control plane rejects any request that doesn't present it as
 `Authorization: Bearer <token>`, so the port can be reachable from the API

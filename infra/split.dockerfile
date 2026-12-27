@@ -308,6 +308,7 @@ ENV NODE_ENV=production
 ENV WORKERD_BIN=/usr/local/bin/workerd
 EXPOSE 8080
 COPY --chmod=755 infra/handler-entrypoint.sh /app/handler-entrypoint.sh
+COPY --chmod=755 infra/handler-listen.pl /app/handler-listen.pl
 COPY --chmod=755 infra/configure-workerd-loader.sh /app/configure-workerd-loader.sh
 CMD ["/app/handler-entrypoint.sh"]
 
@@ -380,6 +381,8 @@ CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 FROM sandbox-builder AS sandbox-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbox --prod deploy --legacy /app/sandbox-dist
+# As for the broker: optional peers and the packages of the workspace root.
+RUN node infra/prune-optional-peers.mts /app/sandbox-dist
 
 # Sandbox Control Plane runtime stage
 FROM runtime AS sandbox
@@ -397,7 +400,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certifi
     mv /tmp/docker/docker /usr/local/bin/docker && \
     rm -rf /tmp/docker /tmp/docker.tgz && \
     rm -rf /var/lib/apt/lists/*
-WORKDIR /app
+# No WORKDIR: the runtime stage sets it, and a second one only adds an empty layer.
 COPY --from=sandbox-prep /app/sandbox-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 EXPOSE 80
