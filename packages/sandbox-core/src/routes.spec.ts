@@ -577,6 +577,7 @@ const NON_WAKING_ROUTES = [
 	"files/download",
 	"processes/peek",
 	"stop",
+	"stop-run",
 	"build/reuse",
 	"build/release",
 	"destroy",
