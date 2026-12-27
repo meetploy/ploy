@@ -12,8 +12,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	DB_RUNTIME_CODE_PRODUCTION,
 	MAX_LOG_FIELD_CHARS,
+	memoryLimitAnswer,
 	NEXTJS_CACHE_FACADE_NAME,
 	NEXTJS_CACHE_RUNTIME_CODE,
+	withRequestAttribution,
 } from "@meetploy/shared";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
@@ -27,6 +29,7 @@ import {
 	cpuLimitExceededResponse,
 	isCpuLimitExceededError,
 	isMemoryLimitExceededError,
+	memoryLimitExceededAttribution,
 	memoryLimitExceededLogMessage,
 	memoryLimitExceededResponse,
 	entrypointOptions,
@@ -795,21 +798,26 @@ describe("memory limit errors", () => {
 	});
 
 	it("answers 503 and says whether the worker is paused", async () => {
-		const response = memoryLimitExceededResponse(stopped, false);
+		const response = memoryLimitExceededResponse(stopped);
 		expect(response.status).toBe(503);
 		expect(response.headers.get("Cache-Control")).toBe("no-store");
 		expect(await response.text()).toBe("Worker exceeded its memory limit.\n");
-		expect(await memoryLimitExceededResponse(paused, false).text()).toBe(
+		expect(await memoryLimitExceededResponse(paused).text()).toBe(
 			"Worker exceeded its memory limit repeatedly and is paused for a moment.\n",
 		);
 	});
 
-	it("answers platform job delivery with a non-retryable 500", () => {
-		expect(memoryLimitExceededResponse(stopped, true).status).toBe(500);
-	});
-
-	it("lets platform job delivery retry while the worker is paused", () => {
-		expect(memoryLimitExceededResponse(paused, true).status).toBe(503);
+	it.each([
+		["stopped", stopped],
+		["paused", paused],
+	])("lets platform job delivery retry a %s worker", (answer, error) => {
+		const response = withRequestAttribution(
+			memoryLimitExceededResponse(error),
+			"request",
+			memoryLimitExceededAttribution(error),
+		);
+		expect(response.status).toBe(503);
+		expect(memoryLimitAnswer(response)).toBe(answer);
 	});
 
 	it("logs what happened to the invocation", () => {

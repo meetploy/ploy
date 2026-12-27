@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, readFileSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
-
-import { rm } from "fs/promises";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
@@ -156,6 +155,7 @@ describe.skipIf(!hasMemoryLimits)("worker memory limit (e2e)", () => {
 
 		const paused = await fetch(ctx.testConfig.deploymentBaseUrl);
 		expect(paused.status).toBe(503);
+		expect(paused.headers.get("X-Ploy-Error-Code")).toBe("memory_limit_paused");
 		expect(await paused.text()).toContain("is paused for a moment");
 
 		await expect

@@ -1013,30 +1013,33 @@ export function isMemoryLimitExceededError(error: unknown): error is Error {
 	return error instanceof Error && /exceeded memory limit/.test(error.message);
 }
 
-const MEMORY_LIMIT_EXCEEDED_ATTRIBUTION: ResponseAttribution = {
-	...CPU_LIMIT_EXCEEDED_ATTRIBUTION,
-	error_code: "memory_limit_exceeded",
-};
-
 function isWorkerPaused(error: Error): boolean {
 	return /is paused/.test(error.message);
 }
 
-/**
- * Answers like `cpuLimitExceededResponse`. A paused worker did not run the job
- * at all, so platform callers may retry it.
- */
-export function memoryLimitExceededResponse(
+export function memoryLimitExceededAttribution(
 	error: Error,
-	trustedInternal: boolean,
-): Response {
-	const paused = isWorkerPaused(error);
+): ResponseAttribution {
+	return {
+		...CPU_LIMIT_EXCEEDED_ATTRIBUTION,
+		error_code: isWorkerPaused(error)
+			? "memory_limit_paused"
+			: "memory_limit_exceeded",
+	};
+}
+
+/**
+ * Unlike a job over its CPU limit, one that ends with its worker may only have
+ * run beside the request that filled the memory. So platform callers get a
+ * status they retry, too.
+ */
+export function memoryLimitExceededResponse(error: Error): Response {
 	return new Response(
-		paused
+		isWorkerPaused(error)
 			? "Worker exceeded its memory limit repeatedly and is paused for a moment.\n"
 			: "Worker exceeded its memory limit.\n",
 		{
-			status: trustedInternal && !paused ? 500 : 503,
+			status: 503,
 			headers: {
 				"Content-Type": "text/plain; charset=utf-8",
 				"Cache-Control": "no-store",
@@ -4077,12 +4080,9 @@ const handler = {
 						console.error(
 							memoryLimitExceededLogMessage(error, invocationKind(event)),
 						);
-						Object.assign(observation, MEMORY_LIMIT_EXCEEDED_ATTRIBUTION);
+						Object.assign(observation, memoryLimitExceededAttribution(error));
 						emit("application_exception", "resource_limit");
-						return memoryLimitExceededResponse(
-							error,
-							event.headers.get("X-Ploy-Trusted-Internal") === "true",
-						);
+						return memoryLimitExceededResponse(error);
 					}
 					throw error;
 				} finally {

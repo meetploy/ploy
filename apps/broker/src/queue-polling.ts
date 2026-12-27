@@ -9,6 +9,8 @@ import {
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
+	memoryLimitAnswer,
+	PAUSED_WORKER_RETRY_MS,
 	QUEUE_MAX_RETRY_DELAY_MS,
 	readQueueDelivery,
 	type QueueDeliveryFailure,
@@ -269,6 +271,22 @@ export async function processQueueMessage(
 				}),
 			},
 		);
+
+		if (memoryLimitAnswer(response) === "paused") {
+			// The worker was not started, so this was no attempt.
+			await recordQueueOutcome(
+				message.id,
+				"failure",
+				{
+					status: MessageStatus.PENDING,
+					attempt: message.attempt - 1,
+					visibleAt: new Date(Date.now() + PAUSED_WORKER_RETRY_MS),
+					lastError: await response.text(),
+				},
+				message.attempt,
+			);
+			return;
+		}
 
 		failure = await readQueueDelivery(response);
 	} catch (error) {
