@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { compactWorkerFile, joinSplitDirectives } from "./compact-worker.js";
 
@@ -61,6 +61,7 @@ async function load() {
 }
 
 beforeEach(async () => {
+	vi.stubEnv("BUILD_COMPACT_WORKER", "");
 	root = await realpath(await mkdtemp(join(tmpdir(), "ploy-compact-")));
 	const esbuild = dirname(
 		createRequire(import.meta.url).resolve("esbuild/package.json"),
@@ -80,6 +81,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	vi.unstubAllEnvs();
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -180,6 +182,16 @@ describe("compactWorkerFile", () => {
 		expect(await readFile(file, "utf8")).toBe("export {");
 		expect(await readdir(join(root, "dist"))).toEqual(["worker.js"]);
 	});
+
+	it.each(["false", "0", "off"])(
+		"does nothing when BUILD_COMPACT_WORKER is %s",
+		async (value) => {
+			vi.stubEnv("BUILD_COMPACT_WORKER", value);
+			expect(await compactWorkerFile({ file, workingDir: root })).toBe(false);
+			expect(await readFile(file, "utf8")).toBe(WORKER);
+			expect(await readdir(join(root, "dist"))).toEqual(["worker.js"]);
+		},
+	);
 
 	it("never leaves half a file when the step is killed while writing", async () => {
 		const esbuild = join(root, "node_modules/wrangler/node_modules/esbuild");

@@ -97,6 +97,15 @@ export function joinSplitDirectives(
 	};
 }
 
+/**
+ * The way back for the whole step: with BUILD_COMPACT_WORKER set to anything
+ * but true, bundles are deployed the way the bundlers printed them. Sandbox
+ * builds get the builder's setting with their job.
+ */
+export function compactsWorkers(): boolean {
+	return (process.env.BUILD_COMPACT_WORKER || "true") === "true";
+}
+
 export interface CompactWorkerFileOptions {
 	file: string;
 	workingDir: string;
@@ -123,6 +132,9 @@ export async function compactWorkerFile({
 	sourceMap = false,
 	deploymentId,
 }: CompactWorkerFileOptions): Promise<boolean> {
+	if (!compactsWorkers()) {
+		return false;
+	}
 	const name = basename(file);
 	// Next to the file, where the bundle's own source map reference still holds.
 	const original = file.replace(/\.js$/, ".original.js");
