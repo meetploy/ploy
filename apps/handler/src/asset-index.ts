@@ -6,8 +6,6 @@ import {
 	parseAssetIndex,
 } from "@meetploy/shared";
 
-import { report } from "./report.js";
-
 import type { BuildManifest } from "@/load.js";
 import type { S3mini } from "@steebchen/s3mini";
 
@@ -54,8 +52,8 @@ export async function getAssetIndex(
 	try {
 		content = await s3Client.getObject(key);
 	} catch (error) {
-		const text = "[handler] asset index load error:";
-		report("error", text, [text, formatError(error)], error);
+		// eslint-disable-next-line no-console
+		console.error("[handler] asset index load error:", formatError(error));
 		assetIndexCache.set(key, { paths: null }, FAILED_ASSET_INDEX_TTL_MS);
 		return null;
 	}
@@ -69,9 +67,8 @@ export async function getAssetIndex(
 			content.length + paths.size * ASSET_INDEX_ENTRY_OVERHEAD_BYTES,
 		);
 	} else {
-		report("warn", "[handler] asset index missing or invalid", [
-			`[handler] asset index missing or invalid at ${key}`,
-		]);
+		// eslint-disable-next-line no-console
+		console.warn(`[handler] asset index missing or invalid at ${key}`);
 		assetIndexCache.set(key, { paths: null }, MISSING_ASSET_INDEX_TTL_MS);
 	}
 

@@ -2,9 +2,9 @@
 # request logs are off. Run with -E on the output of workerd, which is one JSON
 # object per line.
 
-# Lines of a worker that serves a request which must not be recorded. The tail
-# still stores them.
-/\[__hidden__\]/d
+# What the handler tells its tail with each request: its id, project and
+# deployment. The tail reads it from the trace, not from here.
+/__ploy(RequestScope|UserWorkerAttempt|ServiceCall)/d
 
 # Lines of the runtime itself have a "source". They repeat the url of a request
 # or the text of an app's error without saying which project it was, so this

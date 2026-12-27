@@ -2,39 +2,33 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LOG_TRUNCATION_SUFFIX, MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
 
-import tailHandler, { exceptionLog } from "./tail.js";
+import tailWorker, { exceptionLog, UserWorkerTail } from "./tail.js";
 import {
+	SCOPED_CALL_CHANNEL,
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
+	workerUsageKey,
 } from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
 
-/** What the handler announced to the tail while it served an event. */
-const announced = (...markers: Record<string, unknown>[]) =>
-	markers.map((message) => ({ channel: "ploy:handler", message }));
+type TailEnv = Parameters<typeof tailWorker.tail>[1];
 
-/** Runs the tail with an internal API that confirms the setting "full". */
-async function tail(
-	events: Parameters<typeof tailHandler.tail>[0],
-	env: Parameters<typeof tailHandler.tail>[1],
-): Promise<void> {
-	await tailHandler.tail(events, {
-		...env,
-		internal: {
-			fetch: async (input, init) =>
-				input === "http://internal/requests/setting"
-					? Response.json({
-							scope: {
-								deploymentId: "confirmed-deployment",
-								organizationId: "confirmed-organization",
-								requestLogs: "full",
-							},
-						})
-					: await env.internal.fetch(input, init),
-		},
-	});
-}
+/** The tail with an internal API that confirms the setting "full". */
+const tailHandler = {
+	fetch: tailWorker.fetch,
+	tail: async (events: TraceEvent[], env: TailEnv) => {
+		await tailWorker.tail(events, {
+			...env,
+			internal: {
+				fetch: async (input, init) =>
+					input === "http://internal/requests/setting"
+						? Response.json({ scope: { requestLogs: "full" } })
+						: await env.internal.fetch(input, init),
+			},
+		});
+	},
+};
 
 describe("handler tail workflow log ingestion", () => {
 	it("ingests workflow execution console logs with workflow metadata and trace ID", async () => {
@@ -77,7 +71,7 @@ describe("handler tail workflow log ingestion", () => {
 			},
 		};
 
-		await tail([event], {
+		await tailHandler.tail([event], {
 			internal: {
 				fetch: fetchMock,
 			},
@@ -173,7 +167,7 @@ describe("handler tail workflow log ingestion", () => {
 			},
 		};
 
-		await tail([event], {
+		await tailHandler.tail([event], {
 			internal: {
 				fetch: fetchMock,
 			},
@@ -227,7 +221,7 @@ describe("handler tail request log deduplication", () => {
 	it("ingests the request log from the dispatcher event", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
-		await tail([requestEvent("main")], {
+		await tailHandler.tail([requestEvent("main")], {
 			internal: { fetch: fetchMock },
 		});
 
@@ -239,7 +233,7 @@ describe("handler tail request log deduplication", () => {
 	it("skips the request log for user worker events but still ingests logs", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
-		await tail([requestEvent("d-project123-deployment456")], {
+		await tailHandler.tail([requestEvent("d-project123-deployment456")], {
 			internal: { fetch: fetchMock },
 		});
 
@@ -251,7 +245,7 @@ describe("handler tail request log deduplication", () => {
 	it("skips the log ingest for an event without logs", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
-		await tail([{ ...requestEvent("main"), logs: [] }], {
+		await tailHandler.tail([{ ...requestEvent("main"), logs: [] }], {
 			internal: { fetch: fetchMock },
 		});
 
@@ -263,7 +257,7 @@ describe("handler tail request log deduplication", () => {
 	it("ingests exceptions from an event without console logs", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					...requestEvent("main"),
@@ -283,7 +277,7 @@ describe("handler tail request log deduplication", () => {
 	it("marks an uncaught exception's log with the exception", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					...requestEvent("d-project123-deployment456"),
@@ -350,7 +344,7 @@ describe("handler tail request log deduplication", () => {
 	it("logs why a user worker stopped at its CPU limit", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					...requestEvent("d-project123-deployment456"),
@@ -384,7 +378,7 @@ describe("handler tail request log deduplication", () => {
 	it("bounds both internal ingest calls with a timeout signal", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
-		await tail([requestEvent("main")], {
+		await tailHandler.tail([requestEvent("main")], {
 			internal: { fetch: fetchMock },
 		});
 
@@ -407,7 +401,7 @@ describe("handler tail request log deduplication", () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 		const event = requestEvent("main");
 
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					...event,
@@ -442,7 +436,7 @@ describe("handler tail request log deduplication", () => {
 	it("ingests the request log when scriptName is missing", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
-		await tail([requestEvent()], {
+		await tailHandler.tail([requestEvent()], {
 			internal: { fetch: fetchMock },
 		});
 
@@ -458,17 +452,24 @@ describe("trusted request diagnostics", () => {
 			.fn()
 			.mockResolvedValue(new Response("unavailable", { status: 500 }));
 		const requestId = crypto.randomUUID();
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					scriptName: null,
-					diagnosticsChannelEvents: announced({
-						__ployRequestScope: {
-							requestLogs: "full",
-							requestId,
-							deploymentId: "fixture-deployment",
+					logs: [
+						{
+							level: "info",
+							timestamp: Date.now(),
+							message: [
+								{
+									__ployRequestScope: {
+										requestId,
+										deploymentId: "fixture-deployment",
+									},
+								},
+							],
 						},
-					}),
+					],
 					event: {
 						request: {
 							url: "https://fixture.ploy.dev/",
@@ -499,7 +500,7 @@ it.each([false, true])(
 			? vi.fn().mockRejectedValue(new Error("ingestion unavailable"))
 			: vi.fn().mockResolvedValue(new Response(null));
 		const log = vi.spyOn(console, "error").mockImplementation(() => {});
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					scriptName: "main",
@@ -536,6 +537,7 @@ it.each([false, true])(
 
 describe("joining user worker usage onto the request log", () => {
 	const requestUrl = "https://fixture.ploy.dev/page";
+	const projectId = "fixture-project";
 
 	function dispatcherEvent(
 		attemptId: string | undefined,
@@ -548,16 +550,36 @@ describe("joining user worker usage onto the request log", () => {
 			cpuTime: 2,
 			wallTime: 900,
 			outcome: "ok",
-			diagnosticsChannelEvents: announced(
+			logs: [
 				{
-					__ployRequestScope: {
-						requestLogs: "full",
-						requestId,
-						deploymentId: "fixture-deployment",
-					},
+					level: "info",
+					timestamp: Date.now(),
+					message: [
+						{
+							__ployRequestScope: {
+								requestId,
+								deploymentId: "fixture-deployment",
+							},
+						},
+					],
 				},
-				...(attemptId ? [{ [USER_WORKER_ATTEMPT_MARKER]: attemptId }] : []),
-			),
+				...(attemptId
+					? [
+							{
+								level: "info",
+								timestamp: Date.now(),
+								message: [
+									{
+										[USER_WORKER_ATTEMPT_MARKER]: workerUsageKey(
+											projectId,
+											attemptId,
+										),
+									},
+								],
+							},
+						]
+					: []),
+			],
 			event: {
 				request: {
 					url: requestUrl,
@@ -584,7 +606,10 @@ describe("joining user worker usage onto the request log", () => {
 				request: {
 					url: requestUrl,
 					method: "GET",
-					headers: { "X-Ploy-Attempt-Id": attemptId },
+					headers: {
+						"X-Ploy-Attempt-Id": attemptId,
+						"X-Ploy-Tenant": projectId,
+					},
 				},
 				response: { status: 200 },
 			},
@@ -608,10 +633,12 @@ describe("joining user worker usage onto the request log", () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 		const attemptId = crypto.randomUUID();
 
-		await tail([dispatcherEvent(attemptId), userWorkerEvent(attemptId)], {
+		const env = {
 			internal: { fetch },
 			HANDLER_POD: "ploy-handler-shard-0-abc",
-		});
+		};
+		await UserWorkerTail.tail([userWorkerEvent(attemptId)], env);
+		await tailHandler.tail([dispatcherEvent(attemptId)], env);
 
 		const bodies = requestLogBodies(fetch);
 		expect(bodies).toHaveLength(1);
@@ -650,10 +677,9 @@ describe("joining user worker usage onto the request log", () => {
 			},
 		};
 
-		await tail(
-			[userWorkerEvent(attemptId), serviceCall, dispatcherEvent(attemptId)],
-			{ internal: { fetch } },
-		);
+		const env = { internal: { fetch } };
+		await UserWorkerTail.tail([userWorkerEvent(attemptId)], env);
+		await tailHandler.tail([serviceCall, dispatcherEvent(attemptId)], env);
 
 		expect(requestLogBodies(fetch)).toEqual([
 			expect.objectContaining({ url: requestUrl, cpuTime: 340 }),
@@ -665,8 +691,11 @@ describe("joining user worker usage onto the request log", () => {
 		const attemptId = crypto.randomUUID();
 		const env = { internal: { fetch } };
 
-		const dispatcher = tail([dispatcherEvent(attemptId)], env);
-		await tail([userWorkerEvent(attemptId, { outcome: "exceededCpu" })], env);
+		const dispatcher = tailHandler.tail([dispatcherEvent(attemptId)], env);
+		await UserWorkerTail.tail(
+			[userWorkerEvent(attemptId, { outcome: "exceededCpu" })],
+			env,
+		);
 		await dispatcher;
 
 		expect(requestLogBodies(fetch)).toEqual([
@@ -679,7 +708,7 @@ describe("joining user worker usage onto the request log", () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 
-		const pending = tail([dispatcherEvent(crypto.randomUUID())], {
+		const pending = tailHandler.tail([dispatcherEvent(crypto.randomUUID())], {
 			internal: { fetch },
 		});
 		await vi.advanceTimersByTimeAsync(USER_WORKER_USAGE_WAIT_MS);
@@ -699,7 +728,7 @@ describe("joining user worker usage onto the request log", () => {
 	it("still logs a dispatcher request whose client sent X-Ploy-Attempt-Id", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 
-		await tail(
+		await tailHandler.tail(
 			[
 				dispatcherEvent(
 					undefined,
@@ -717,22 +746,163 @@ describe("joining user worker usage onto the request log", () => {
 		]);
 	});
 
-	it("does not let a user worker pose as the dispatcher with its own attempt ID", async () => {
-		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		const attemptId = crypto.randomUUID();
-		const spoofing = userWorkerEvent(attemptId, {
-			diagnosticsChannelEvents: announced({
-				[USER_WORKER_ATTEMPT_MARKER]: attemptId,
-			}),
+	/** A call to a platform service, whose headers the worker wrote. */
+	const scopedCall = (attemptId: string, callerProjectId: string) =>
+		userWorkerEvent(attemptId, {
+			entrypoint: "PloyScopedService",
+			cpuTime: 5,
+			logs: [],
+			diagnosticsChannelEvents: [
+				{
+					channel: SCOPED_CALL_CHANNEL,
+					message: { projectId: callerProjectId },
+				},
+			],
 		});
 
-		await tail([dispatcherEvent(attemptId), spoofing], {
-			internal: { fetch },
-		});
+	it("adds the CPU time of the worker's own calls to platform services", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const env = { internal: { fetch } };
+
+		await tailHandler.tail([scopedCall(attemptId, projectId)], env);
+		await UserWorkerTail.tail([userWorkerEvent(attemptId)], env);
+		await tailHandler.tail([dispatcherEvent(attemptId)], env);
+
+		expect(requestLogBodies(fetch)).toEqual([
+			expect.objectContaining({ cpuTime: 345 }),
+		]);
+	});
+
+	it("adds nothing for a call of another project's worker", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const env = { internal: { fetch } };
+
+		await tailHandler.tail([scopedCall(attemptId, "another-project")], env);
+		await UserWorkerTail.tail([userWorkerEvent(attemptId)], env);
+		await tailHandler.tail([dispatcherEvent(attemptId)], env);
 
 		expect(requestLogBodies(fetch)).toEqual([
 			expect.objectContaining({ cpuTime: 340 }),
 		]);
+	});
+
+	it("records no request for the host a worker names in such a call", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const headersOfCalls: Record<string, string>[] = [
+			{ "X-Ploy-Host": "another.ploy.dev" },
+			// As the primary handler sees it, before it knows the host's project.
+			{
+				"X-Ploy-Host": "another.ploy.dev",
+				"X-Ploy-Asset-Fetch": "fixture-deployment",
+				"X-Ploy-Asset-Project": projectId,
+			},
+		];
+		for (const headers of headersOfCalls) {
+			await tailHandler.tail(
+				[
+					{
+						...scopedCall("unused", projectId),
+						entrypoint:
+							"X-Ploy-Asset-Fetch" in headers ? undefined : "PloyScopedService",
+						event: { request: { url: requestUrl, method: "GET", headers } },
+					},
+				],
+				{ internal: { fetch } },
+			);
+		}
+		expect(fetch).not.toHaveBeenCalled();
+	});
+});
+
+describe("lines of a user worker", () => {
+	const requestId = crypto.randomUUID();
+	const stepOf = (workflowExecutionId: string) => ({
+		__ployInternalLogMeta: {
+			workflowStep: {
+				workflowExecutionId,
+				stepName: "step",
+				stepIndex: 0,
+				attempt: 1,
+				maxRetries: 0,
+			},
+		},
+	});
+	const eventWith = (message: unknown, headers = {}): TraceEvent => ({
+		scriptName: null,
+		logs: [
+			{ level: "error", message: ["own", message], timestamp: Date.now() },
+		],
+		event: {
+			request: {
+				url: "https://own.ploy.dev/",
+				method: "GET",
+				headers: { "X-Request-Id": requestId, ...headers },
+			},
+			response: { status: 200 },
+		},
+	});
+	const ingested = async (event: TraceEvent) => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await UserWorkerTail.tail([event], { internal: { fetch } });
+		return fetch.mock.calls.map((call) => ({
+			to: call[0] as string,
+			body: JSON.parse(String((call[1] as RequestInit).body)) as {
+				url: string;
+				deploymentId?: string;
+				event: { logs: { message: unknown[]; metadata: unknown }[] };
+			},
+		}));
+	};
+
+	it.each([
+		[{ __ployRequestScope: { requestId, deploymentId: "another" } }],
+		[{ __ployRequestScope: null }],
+		[{ __ployRequestScope: "text" }],
+		[{ [USER_WORKER_ATTEMPT_MARKER]: "another/attempt" }],
+		[
+			{
+				__ployServiceCall: {
+					requestId,
+					deploymentId: "another",
+					host: "another.ploy.dev",
+					callerDeploymentId: "another",
+				},
+			},
+		],
+		[stepOf("another-run")],
+		[{ __ployInternalLogMeta: null }],
+	])("are stored as they are: %j", async (message) => {
+		for (const headers of [{}, { "X-Ploy-Attempt-Id": "attempt" }]) {
+			const calls = await ingested(eventWith(message, headers));
+			expect(calls).toHaveLength(1);
+			expect(calls[0]).toMatchObject({
+				to: "http://internal/logs/ingest",
+				body: { url: "https://own.ploy.dev/" },
+			});
+			expect(calls[0].body.deploymentId).toBeUndefined();
+			expect(calls[0].body.event.logs).toEqual([
+				expect.objectContaining({
+					message: ["own", message],
+					metadata: { source: "worker" },
+				}),
+			]);
+		}
+	});
+
+	it("belong to a workflow step only in the run the handler dispatched", async () => {
+		const headers = { "X-Ploy-Workflow-Execute": "own-run" };
+		const [own] = await ingested(eventWith(stepOf("own-run"), headers));
+		expect(own.body.event.logs[0]).toMatchObject({
+			message: ["own"],
+			metadata: { workflowStep: { workflowExecutionId: "own-run" } },
+		});
+		const [another] = await ingested(eventWith(stepOf("another-run"), headers));
+		expect(another.body.event.logs[0]).toMatchObject({
+			message: ["own", stepOf("another-run")],
+			metadata: { source: "worker" },
+		});
 	});
 });
 
@@ -758,7 +928,7 @@ describe("internal invocations dialed on a pod IP", () => {
 			},
 		};
 
-		await tail([event], { internal: { fetch } });
+		await tailHandler.tail([event], { internal: { fetch } });
 
 		const calls = fetch.mock.calls.filter(
 			(call) => call[0] === "http://internal/requests/ingest",
@@ -778,7 +948,7 @@ describe("internal invocations dialed on a pod IP", () => {
 		["x-ploy-timer-fire", "true", "timer"],
 	])("marks a request carrying %s as a %s job", async (header, value, kind) => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					scriptName: null,
@@ -808,7 +978,7 @@ describe("internal invocations dialed on a pod IP", () => {
 
 	it("does not mark a job header without the trusted marker", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					scriptName: null,
@@ -834,7 +1004,7 @@ describe("internal invocations dialed on a pod IP", () => {
 
 	it("still skips a direct request to the pod IP without X-Ploy-Host", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					scriptName: null,
@@ -857,15 +1027,13 @@ describe("internal invocations dialed on a pod IP", () => {
 
 describe("service-binding calls", () => {
 	const requestId = "0b6f4b52-8d1e-4d5f-9a39-0c6f6f5b7c11";
-	const serviceCallEvent = (
-		...markers: Record<string, unknown>[]
-	): TraceEvent => ({
+	const serviceCallEvent = (logs: TraceEvent["logs"]): TraceEvent => ({
 		scriptName: null,
 		entrypoint: "PloyDeploymentService",
 		cpuTime: 3,
 		wallTime: 9,
 		outcome: "ok",
-		diagnosticsChannelEvents: announced(...markers),
+		logs,
 		event: {
 			request: {
 				url: "http://api.ploy.dev/inner",
@@ -880,26 +1048,40 @@ describe("service-binding calls", () => {
 			response: { status: 200 },
 		},
 	});
-	const marker = {
-		__ployServiceCall: {
-			requestId,
-			deploymentId: "target-deployment",
-			host: "api.ploy.dev",
-			callerDeploymentId: "caller-deployment",
-		},
-	};
+	const marker = (): NonNullable<TraceEvent["logs"]>[number] => ({
+		level: "info",
+		message: [
+			{
+				__ployServiceCall: {
+					requestId,
+					deploymentId: "target-deployment",
+					host: "api.ploy.dev",
+					callerDeploymentId: "caller-deployment",
+				},
+			},
+		],
+		timestamp: Date.now(),
+	});
 
 	it("logs the call as internal under the pinned target", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail(
+		await tailHandler.tail(
 			[
-				serviceCallEvent(marker, {
-					__ployRequestScope: {
-						requestLogs: "full",
-						requestId,
-						deploymentId: "target-deployment",
+				serviceCallEvent([
+					marker(),
+					{
+						level: "info",
+						message: [
+							{
+								__ployRequestScope: {
+									requestId,
+									deploymentId: "target-deployment",
+								},
+							},
+						],
+						timestamp: Date.now(),
 					},
-				}),
+				]),
 			],
 			{ internal: { fetch } },
 		);
@@ -919,34 +1101,19 @@ describe("service-binding calls", () => {
 		expect(JSON.parse(String(init.body))).not.toHaveProperty("trigger");
 	});
 
-	it("takes no marker from a line or another channel", async () => {
-		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail(
-			[
-				{
-					...serviceCallEvent(),
-					logs: [{ level: "info", message: [marker], timestamp: Date.now() }],
-					diagnosticsChannelEvents: [{ channel: "other", message: marker }],
-				},
-			],
-			{ internal: { fetch } },
-		);
-		expect(fetch).not.toHaveBeenCalled();
-	});
-
 	it("drops a service entrypoint event without the handler's marker", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail([serviceCallEvent()], { internal: { fetch } });
+		await tailHandler.tail([serviceCallEvent([])], { internal: { fetch } });
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
 	it("drops an event whose service marker did not come from the service entrypoint", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail(
+		await tailHandler.tail(
 			[
 				{
 					scriptName: null,
-					diagnosticsChannelEvents: announced(marker),
+					logs: [marker()],
 					event: {
 						request: {
 							url: "https://api.ploy.dev/inner",
@@ -964,7 +1131,7 @@ describe("service-binding calls", () => {
 
 	it("stores the headers the handler served, not the ones the caller forged", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
-		await tail([serviceCallEvent(marker)], {
+		await tailHandler.tail([serviceCallEvent([marker()])], {
 			internal: { fetch },
 		});
 		const body = JSON.parse(
@@ -974,6 +1141,136 @@ describe("service-binding calls", () => {
 			"X-Request-Id": requestId,
 			"X-Ploy-Host": "api.ploy.dev",
 		});
+	});
+});
+
+describe("values of sensitive parameters in addresses", () => {
+	const SECRET = "hunter2";
+	const query = `?page=2&email=${SECRET}%40b.test&projectkey=${SECRET}&next=${encodeURIComponent(`/cb?token=${SECRET}`)}`;
+	const redactedQuery = `?page=2&email=REDACTED&projectkey=REDACTED&next=${encodeURIComponent("/cb?token=REDACTED")}`;
+
+	const tail = async (event: TraceEvent) => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail([event], { internal: { fetch } });
+		return new Map(
+			fetch.mock.calls.map(([url, init]) => [
+				String(url),
+				String((init as RequestInit).body),
+			]),
+		);
+	};
+
+	it("leave the handler neither with the request log nor with the log lines", async () => {
+		const bodies = await tail({
+			scriptName: "main",
+			logs: [{ level: "log", message: ["hello"], timestamp: 1 }],
+			event: {
+				request: {
+					url: `https://user:${SECRET}@app.example.test//login${query}`,
+					method: "GET",
+					headers: {
+						Referer: `https://app.example.test/reset${query}#${SECRET}`,
+						"X-Original-Url": `/login${query}`,
+						"User-Agent": "Mozilla/5.0 (+https://bot.example.test/?about)",
+					},
+				},
+				response: { status: 200 },
+			},
+		});
+
+		expect([...bodies.keys()].sort()).toEqual([
+			"http://internal/logs/ingest",
+			"http://internal/requests/ingest",
+		]);
+		for (const body of bodies.values()) {
+			expect(body).not.toContain(SECRET);
+			expect(JSON.parse(body)).toMatchObject({
+				url: `https://app.example.test//login${redactedQuery}`,
+			});
+		}
+		expect(
+			JSON.parse(bodies.get("http://internal/requests/ingest") ?? ""),
+		).toMatchObject({
+			origin: "https://app.example.test/reset",
+			headers: {
+				Referer: "https://app.example.test/reset",
+				"X-Original-Url": "/login",
+				"User-Agent": "Mozilla/5.0 (+https://bot.example.test/?about)",
+			},
+		});
+	});
+
+	it.each([
+		["/callback", "code=hunter2&state=s1", "code=REDACTED&state=s1"],
+		[
+			"/api/auth/callback/github",
+			"state=s1&code=hunter2",
+			"state=s1&code=REDACTED",
+		],
+		[
+			"/verify-email",
+			"email=hunter2%40b.test&code=hunter2&token=hunter2",
+			"email=REDACTED&code=REDACTED&token=REDACTED",
+		],
+	])("are hidden on %s", async (path, sent, stored) => {
+		const bodies = await tail({
+			scriptName: "main",
+			logs: [{ level: "log", message: ["hello"], timestamp: 1 }],
+			event: {
+				request: {
+					url: `https://app.example.test${path}?${sent}`,
+					method: "GET",
+					headers: { Referer: `https://app.example.test${path}?${sent}` },
+				},
+				response: { status: 200 },
+			},
+		});
+
+		expect(bodies.size).toBe(2);
+		for (const body of bodies.values()) {
+			expect(body).not.toContain(SECRET);
+			expect(JSON.parse(body)).toMatchObject({
+				url: `https://app.example.test${path}?${stored}`,
+			});
+		}
+		expect(
+			JSON.parse(bodies.get("http://internal/requests/ingest") ?? ""),
+		).toMatchObject({ origin: `https://app.example.test${path}` });
+	});
+
+	it("do not leave the handler with the logs of a user worker", async () => {
+		const bodies = await tail({
+			scriptName: "d-project-deployment",
+			logs: [
+				{
+					level: "error",
+					message: [
+						"[__worker__]",
+						"Unhandled rejection:",
+						`TypeError: Invalid URL: /login${query}`,
+					],
+					timestamp: 1,
+				},
+			],
+			exceptions: [
+				{
+					name: "TypeError",
+					message: `Invalid URL: /login${query}`,
+					stack: `    at fetch (/x?token=${SECRET}:1:2)`,
+					timestamp: 1,
+				},
+			],
+			event: {
+				request: {
+					url: `https://app.example.test/login${query}`,
+					method: "GET",
+					headers: { "X-Ploy-Attempt-Id": "attempt" },
+				},
+			},
+		});
+
+		expect([...bodies.keys()]).toEqual(["http://internal/logs/ingest"]);
+		expect([...bodies.values()].join()).not.toContain(SECRET);
 	});
 });
 
@@ -996,15 +1293,23 @@ describe("request logs off", () => {
 			wallTime: 900,
 			outcome: "ok",
 			eventTimestamp: Date.parse("2026-12-25T10:20:30.456Z"),
-			diagnosticsChannelEvents: announced({
-				__ployRequestScope: {
-					requestId,
-					deploymentId: "fixture-deployment",
-					projectId: "fixture-project",
-					organizationId: "fixture-organization",
-					requestLogs,
+			logs: [
+				{
+					level: "info",
+					timestamp: Date.now(),
+					message: [
+						{
+							__ployRequestScope: {
+								requestId,
+								deploymentId: "fixture-deployment",
+								projectId: "fixture-project",
+								organizationId: "fixture-organization",
+								requestLogs,
+							},
+						},
+					],
 				},
-			}),
+			],
 			event: {
 				request: {
 					url: "https://fixture.ploy.dev/secret?secret",
@@ -1034,7 +1339,7 @@ describe("request logs off", () => {
 				? setting()
 				: new Response(null),
 		);
-		await tailHandler.tail([of], { internal: { fetch } });
+		await tailWorker.tail([of], { internal: { fetch } });
 		return fetch.mock.calls.map(([url, init]) => ({
 			path: String(url).replace("http://internal", ""),
 			all: JSON.stringify([url, init]),
@@ -1064,35 +1369,41 @@ describe("request logs off", () => {
 		expectNoCaller(calls);
 	});
 
-	it("stores what failed in the handler without the error", async () => {
-		const failed = (requestLogs: string): TraceEvent => {
-			const of = event(requestLogs);
-			of.logs = [
+	it.each([
+		["the app", { "X-Ploy-Request-Logs": "off" }, "said", { file: "/secret" }],
+		["the handler", undefined, "said"],
+	] as const)(
+		"keeps a line of %s with its exact time and nothing about the request",
+		async (_, headers, ...message) => {
+			const at = Date.parse("2026-12-25T10:20:30.789Z");
+			const line = event("off");
+			line.logs = [
+				...(headers ? [] : (line.logs ?? [])),
 				{
 					level: "error",
-					timestamp: Date.now(),
-					message: [
-						"[handler] fetchAssetFromS3 error:",
-						{ name: "AccessDenied", message: "/assets/secret.js", requestId },
-					],
+					timestamp: at,
+					message: ["said", { file: "/secret" }],
 				},
 			];
-			return of;
-		};
-		const [full] = await sent(failed("full"));
-		expect(full.path).toBe("/logs/ingest");
-		expect(full.all).toContain("/assets/secret.js");
+			const fetch = vi.fn().mockResolvedValue(new Response(null));
+			Object.assign(line.event?.request?.headers ?? {}, headers);
+			await (headers ? UserWorkerTail : tailWorker).tail([line], {
+				internal: { fetch },
+			});
 
-		const off = await sent(failed("off"));
-		expect(off.map((call) => call.path)).toEqual([
-			"/logs/ingest",
-			"/requests/count",
-		]);
-		expect(off[0].body.event).toMatchObject({
-			logs: [{ message: ["[handler] fetchAssetFromS3 error:"] }],
-		});
-		expectNoCaller(off);
-	});
+			const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+			expect(url).toBe("http://internal/logs/ingest");
+			const body = JSON.parse(String(init.body)) as {
+				url: string;
+				event: { logs: { timestamp: number; message: unknown[] }[] };
+			};
+			expect(body).not.toHaveProperty("traceId");
+			expect(body.url).toBe("https://fixture.ploy.dev/");
+			expect(Object.keys(body.event)).toEqual(["logs"]);
+			expect(body.event.logs.at(-1)).toMatchObject({ timestamp: at, message });
+			expect(JSON.stringify([url, init])).not.toContain(requestId);
+		},
+	);
 
 	it("counts exactly the numbers that full would store", async () => {
 		const [full] = await sent(event("full"));

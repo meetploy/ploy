@@ -18,10 +18,9 @@ import {
 	EmailAccessStatus,
 	EmailDomainKind,
 	EmailDomainStatus,
-	RequestLogs,
 } from "@meetploy/db";
 import * as emailService from "@meetploy/email";
-import { fullHour, groupErrorEvents } from "@meetploy/shared";
+import { groupErrorEvents } from "@meetploy/shared";
 
 import {
 	EMAIL_LIMIT_MAX_DEFERRALS,
@@ -31,7 +30,6 @@ import {
 } from "./email-inbound.js";
 
 import type * as EmailPackage from "@meetploy/email";
-import type * as MeetployTools from "@meetploy/tools";
 
 const recipient = `support@queue-${randomBytes(6).toString("hex")}.example.com`;
 
@@ -60,10 +58,7 @@ vi.mock("@meetploy/email", async () => ({
 	queueSenderFailure,
 }));
 
-vi.mock("@meetploy/tools", async (importOriginal) => ({
-	...(await importOriginal<typeof MeetployTools>()),
-	handlerInternalFetch,
-}));
+vi.mock("@meetploy/tools", () => ({ handlerInternalFetch }));
 
 const suffix = randomBytes(4).toString("hex");
 let organizationId: string;
@@ -677,42 +672,6 @@ test("records a typed project error once when delivery first fails", async () =>
 		await db
 			.update(tables.project)
 			.set({ latestDeploymentId: null })
-			.where(eq(tables.project.id, projectId));
-	}
-});
-
-test("names neither the message nor the time with request logs off", async () => {
-	const deploymentId = `email-error-off-${suffix}`;
-	await db
-		.update(tables.project)
-		.set({ latestDeploymentId: deploymentId, requestLogs: RequestLogs.OFF })
-		.where(eq(tables.project.id, projectId));
-	try {
-		const row = await seed();
-		getInboundEmail.mockRejectedValue(new Error("storage unavailable"));
-		await processEmailInboundJob();
-		const logs = await db.query.liveLog.findMany({ where: { deploymentId } });
-		expect(logs).toHaveLength(1);
-		expect(JSON.stringify(logs)).not.toContain(row.id);
-		expect(logs[0]).toMatchObject({
-			requestUrl: "",
-			traceId: null,
-			timestamp: fullHour(logs[0].timestamp),
-			createdAt: fullHour(logs[0].createdAt),
-			processedAt: null,
-			metadata: { source: "email", projectId },
-			sequence: 1,
-		});
-	} finally {
-		await db
-			.delete(tables.liveLog)
-			.where(eq(tables.liveLog.deploymentId, deploymentId));
-		await db
-			.delete(tables.liveLogSequence)
-			.where(eq(tables.liveLogSequence.deploymentId, deploymentId));
-		await db
-			.update(tables.project)
-			.set({ latestDeploymentId: null, requestLogs: RequestLogs.FULL })
 			.where(eq(tables.project.id, projectId));
 	}
 });

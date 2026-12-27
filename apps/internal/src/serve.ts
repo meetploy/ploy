@@ -14,7 +14,6 @@ import { logger } from "@meetploy/logger";
 import { app } from "./index.js";
 import { redisClient } from "./redis.js";
 import { drainDeploymentResolver } from "./services/deployment-resolver.js";
-import { undecidedPaths } from "./undecided-paths.js";
 
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
@@ -35,7 +34,7 @@ async function startServer() {
 		sdk = initializeInstrumentation({
 			serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-internal",
 			projectId: process.env.GOOGLE_CLOUD_PROJECT,
-			requestLogs: { undecidedPaths },
+			followRequestLogs: true,
 		});
 	} catch (error) {
 		logger.error("Failed to initialize instrumentation", error as Error);

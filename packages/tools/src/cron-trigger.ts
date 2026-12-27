@@ -89,9 +89,9 @@ async function recordCronFailure(
 		traceId: execution.id,
 		metadata: {
 			cronBindingId: binding.id,
+			cronExecutionId: execution.id,
 			cronExpression: binding.cronExpression,
 		},
-		runMetadata: { cronExecutionId: execution.id },
 	});
 }
 

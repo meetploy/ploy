@@ -1625,7 +1625,6 @@ export const liveLog = snakeCase.table(
 		createdAt: timestamp().notNull().defaultNow(),
 		// No FK: high-volume log table. See build_log.
 		deploymentId: cText().notNull(),
-		// Empty if the row has a `sequence`.
 		requestUrl: text().notNull(),
 		level: liveLogLevelEnum().notNull().default(LiveLogLevel.LOG),
 		kind: liveLogKindEnum().notNull().default(LiveLogKind.STANDARD),
@@ -1634,17 +1633,13 @@ export const liveLog = snakeCase.table(
 		timestamp: timestamp().notNull().defaultNow(),
 		// Ingest watermark: set by the queue processor when the row lands in
 		// Postgres. Insert-ordered, unlike `timestamp`/`createdAt`, which are
-		// client-supplied and can arrive late. Null if the row has a `sequence`:
-		// its errors are counted when it is stored.
+		// client-supplied and can arrive late.
 		processedAt: timestamp(),
 		// Billing watermark. Kept separate from `processedAt` so that "ingested"
 		// and "billed" cannot be confused for one another.
 		billedAt: timestamp(),
 		price: text(),
 		traceId: text(),
-		// Set only if request logs of the project were off when the row was
-		// stored. All its times are the full hour then; this keeps the order.
-		sequence: bigint({ mode: "number" }),
 	},
 	(table) => [
 		index("live_log_deployment_id_timestamp_idx").on(
@@ -1665,13 +1660,6 @@ export const liveLog = snakeCase.table(
 		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
-
-// The last `live_log.sequence` of each deployment that has one.
-export const liveLogSequence = snakeCase.table("live_log_sequence", {
-	// No FK: log retention removes the rows of deleted deployments.
-	deploymentId: cText().primaryKey(),
-	last: bigint({ mode: "number" }).notNull(),
-});
 
 export const requestLog = snakeCase.table(
 	"request_log",
@@ -4855,14 +4843,6 @@ export const emailSuppressionLift = snakeCase.table(
 
 // Error alerts (see error-alerts.ts in @meetploy/shared). Settings per project;
 // alerts are evaluated by the worker's error-alerts job, never at ingest.
-export interface ErrorAlertHourScan {
-	hour: string;
-	/** The last `live_log.sequence` scanned of each deployment. */
-	sequences: Record<string, number>;
-	/** No more logs of the hour are expected. */
-	done: boolean;
-}
-
 export const projectErrorAlertSettings = snakeCase.table(
 	"project_error_alert_settings",
 	{
@@ -4888,9 +4868,6 @@ export const projectErrorAlertSettings = snakeCase.table(
 		baselinedAt: timestamp(),
 		// Error logs at or after this timestamp have not been scanned yet.
 		scanCursor: timestamp(),
-		// How far the logs of a finished hour have been scanned that were stored
-		// while request logs were off.
-		hourScan: jsonb().$type<ErrorAlertHourScan>(),
 	},
 	(table) => [
 		index("project_error_alert_settings_enabled_idx")
