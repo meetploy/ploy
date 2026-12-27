@@ -11,7 +11,12 @@ import {
 
 type Answer = (signal: AbortSignal) => Promise<Response>;
 
-const YES: Answer = async () => Response.json({ launchTtlSeconds: true });
+/** What the sandbox service answers on a provider with both options. */
+const YES: Answer = async () =>
+	Response.json({ launchTtlSeconds: true, launchMachineType: true });
+/** A service from before the machine size existed. */
+const OLD_SERVICE: Answer = async () =>
+	Response.json({ launchTtlSeconds: true });
 const REFUSED: Answer = async () => {
 	throw new Error("connect ECONNREFUSED");
 };
@@ -67,7 +72,10 @@ function loadCopy(answer: Answer) {
 		service: unknown,
 		ctx: { waitUntil: (promise: Promise<unknown>) => void },
 		isCron: boolean,
-	) => Promise<{ readonly launchTtlSeconds: boolean }>;
+	) => Promise<{
+		readonly launchTtlSeconds: boolean;
+		readonly launchMachineType: boolean;
+	}>;
 	const waitUntil = vi.fn((_promise: Promise<unknown>) => undefined);
 	const ask = async (isCron = false) =>
 		(await sandboxCapabilities(service, { waitUntil }, isCron))
@@ -275,6 +283,64 @@ describe("sandbox capabilities of a loaded worker", () => {
 		expect(await copy.ask(true)).toBe(true);
 		expect(copy.service.fetch).toHaveBeenCalledTimes(1);
 	});
+
+	it("while only the TTL is a yes, it is kept whatever later answers say, and nothing waits", async () => {
+		const copy = loadCopy(OLD_SERVICE);
+		expect(await copy.ask()).toBe(true);
+		for (const answer of [
+			REFUSED,
+			HANGS,
+			async () => Response.json({ launchTtlSeconds: false }),
+			async () => new Response("", { status: 503 }),
+		]) {
+			copy.service.answer = answer;
+			await pass(24 * 60 * 60 * 1000);
+			expect(await copy.timed()).toEqual({ enforced: true, ms: 0 });
+			expect(await copy.timed(true)).toEqual({ enforced: true, ms: 0 });
+		}
+		// One question per pause, not one per invocation.
+		expect(copy.service.fetch).toHaveBeenCalledTimes(5);
+	});
+
+	it("a worker learns the size without a reload once the service knows it, and no request waits", async () => {
+		const copy = loadCopy(OLD_SERVICE);
+		const handedOut = await copy.capabilities();
+		expect(handedOut.launchTtlSeconds).toBe(true);
+		expect(handedOut.launchMachineType).toBe(false);
+
+		// The new service answers slowly: still nobody waits for it.
+		copy.service.answer = after(1500, YES);
+		await pass(4999);
+		expect(await copy.timed()).toEqual({ enforced: true, ms: 0 });
+		expect(copy.service.fetch).toHaveBeenCalledTimes(1);
+		await pass(1);
+		expect(await copy.timed()).toEqual({ enforced: true, ms: 0 });
+		expect(await copy.timed(true)).toEqual({ enforced: true, ms: 0 });
+		expect(copy.service.fetch).toHaveBeenCalledTimes(2);
+		expect(copy.waitUntil).toHaveBeenCalledTimes(2);
+		expect(handedOut.launchMachineType).toBe(false);
+		await pass(1500);
+		expect(handedOut.launchMachineType).toBe(true);
+		// Both are known now: no more questions.
+		await pass(24 * 60 * 60 * 1000);
+		await copy.ask();
+		expect(copy.service.fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([1, "true", null, {}])(
+		"only a boolean yes counts for the size, not %j",
+		async (launchMachineType) => {
+			const copy = loadCopy(async () =>
+				Response.json({ launchTtlSeconds: true, launchMachineType }),
+			);
+			const { launchMachineType: size, launchTtlSeconds } =
+				await copy.capabilities();
+			expect({ size, launchTtlSeconds }).toEqual({
+				size: false,
+				launchTtlSeconds: true,
+			});
+		},
+	);
 
 	it("capabilities handed out before the yes report it afterwards", async () => {
 		const copy = loadCopy(REFUSED);

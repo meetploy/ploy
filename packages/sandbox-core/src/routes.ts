@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 
-import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
+import {
+	BUILD_SANDBOX_PREFIX,
+	isSandboxMachineType,
+	SANDBOX_MACHINE_TYPES,
+	verifySandboxToken,
+} from "@meetploy/shared";
 
 import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { validateInspectionOptions } from "./inspection.js";
@@ -207,12 +212,15 @@ interface ProcessRequest {
  * the provider default a launch without it gets, and project recipe policies
  * bound it again by their approved TTL. A worker may set it only where the
  * runtime enforces it (`enforcesTtl`, the advertised `launchTtlSeconds`); on
- * any other provider it is refused rather than silently ignored.
+ * any other provider it is refused rather than silently ignored. The same goes
+ * for `machineType` (`appliesMachineType`), which is limited to the sizes open
+ * to workers; trusted callers such as builds may use others.
  */
 function workerLaunch(
 	resolved: ResolvedScope,
 	launch: SandboxLaunchOptions | undefined,
 	enforcesTtl: boolean,
+	appliesMachineType: boolean,
 ): SandboxLaunchOptions | undefined {
 	if (
 		launch?.ttlSeconds !== undefined &&
@@ -230,6 +238,18 @@ function workerLaunch(
 			"launch.ttlSeconds is not supported by this sandbox provider",
 		);
 	}
+	if (launch.machineType !== undefined) {
+		if (!isSandboxMachineType(launch.machineType)) {
+			throw new SandboxLaunchOptionsError(
+				`launch.machineType must be one of: ${SANDBOX_MACHINE_TYPES.join(", ")}`,
+			);
+		}
+		if (!appliesMachineType) {
+			throw new SandboxLaunchOptionsError(
+				"launch.machineType is not supported by this sandbox provider",
+			);
+		}
+	}
 	const maxSleepAfterS = Number(process.env.SANDBOX_SLEEP_AFTER_S ?? 600);
 	return {
 		envVars: launch.envVars,
@@ -241,6 +261,7 @@ function workerLaunch(
 			launch.ttlSeconds === undefined
 				? undefined
 				: Math.min(launch.ttlSeconds, workerTtlCeilingSeconds()),
+		machineType: launch.machineType,
 	};
 }
 
@@ -445,15 +466,24 @@ export function createSandboxRoutes(
 	const log = options.logger ?? defaultLogger;
 	// Every route that can launch or resume the sandbox (anything reaching
 	// `ensureRunning`) takes the caller's launch options through this, so a
-	// worker's TTL applies however the sandbox is woken.
+	// worker's TTL and machine size apply however the sandbox is woken.
 	const launchFor = (
 		resolved: ResolvedScope,
 		launch: SandboxLaunchOptions | undefined,
-	) => workerLaunch(resolved, launch, manager.launchTtlSeconds);
+	) =>
+		workerLaunch(
+			resolved,
+			launch,
+			manager.launchTtlSeconds,
+			manager.launchMachineType,
+		);
 
-	// What this provider enforces, for the worker binding's `capabilities`.
+	// What this provider applies, for the worker binding's `capabilities`.
 	routes.get("/capabilities", (c: Context) =>
-		c.json({ launchTtlSeconds: manager.launchTtlSeconds }),
+		c.json({
+			launchTtlSeconds: manager.launchTtlSeconds,
+			launchMachineType: manager.launchMachineType,
+		}),
 	);
 
 	async function resolveScope(
@@ -859,6 +889,7 @@ export function createSandboxRoutes(
 			scope: SandboxScope;
 			processId?: unknown;
 			markerPath?: unknown;
+			run?: unknown;
 		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -870,9 +901,13 @@ export function createSandboxRoutes(
 		if (body.markerPath !== undefined && typeof body.markerPath !== "string") {
 			return badRequest("markerPath must be an absolute string");
 		}
+		if (body.run !== undefined && typeof body.run !== "boolean") {
+			return badRequest("run must be a boolean");
+		}
 		const inspectionOptions: SandboxInspectOptions = {
 			processId: body.processId,
 			markerPath: body.markerPath,
+			run: body.run,
 		};
 		try {
 			validateInspectionOptions(inspectionOptions);
@@ -1101,6 +1136,24 @@ export function createSandboxRoutes(
 			return Response.json({ ok: true });
 		} catch (error) {
 			return serverError("stop", error, log);
+		}
+	});
+
+	// A route of its own: an older service would ignore the run on `/stop` and
+	// stop whatever runs now. Here it answers 404 and stops nothing.
+	routes.post("/:externalId/stop-run", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope; run?: unknown }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		if (typeof body.run !== "string" || body.run === "") {
+			return badRequest("run must be the string that inspect returned");
+		}
+		try {
+			return Response.json(await manager.stopRun(resolved.scope, body.run));
+		} catch (error) {
+			return serverError("stop-run", error, log);
 		}
 	});
 

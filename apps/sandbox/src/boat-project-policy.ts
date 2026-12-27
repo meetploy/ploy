@@ -1,6 +1,7 @@
 import { db } from "@meetploy/db";
 import {
 	isNativeBoatPolicyTtl,
+	isSandboxMachineType,
 	NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS,
 } from "@meetploy/shared";
 
@@ -70,7 +71,8 @@ export async function resolveNativeProjectLaunch(
 	}
 	const approvedTtlSeconds = executionLimits.ttlSeconds as number;
 	if (
-		(launch?.machineType !== undefined && launch.machineType !== "small") ||
+		(launch?.machineType !== undefined &&
+			!isSandboxMachineType(launch.machineType)) ||
 		(launch?.ttlSeconds !== undefined &&
 			(!Number.isInteger(launch.ttlSeconds) ||
 				launch.ttlSeconds < 1 ||
@@ -123,6 +125,9 @@ export async function resolveNativeProjectLaunch(
 	) {
 		deny("Requested sandbox options conflict with the approved native recipe");
 	}
+	// `small` is what a launch gets that asks for no size, not the size of this
+	// machine. That stays out of the key: a sandbox must remain usable whatever
+	// size a call names, also after a rollback to a Ploy that knows only `small`.
 	const launchPolicyKey = `db:${scope.projectId}:${stored.revision}:boat:small:${approvedTtlSeconds}`;
 	if (
 		existing &&
@@ -140,7 +145,7 @@ export async function resolveNativeProjectLaunch(
 		template: stored.templateName!,
 		templateSnapshotId: stored.templateSnapshotId!,
 		capabilityProfile: "isolated",
-		machineType: "small",
+		machineType: launch?.machineType ?? "small",
 		ttlSeconds: nativeLaunchTtlSeconds(launch?.ttlSeconds, approvedTtlSeconds),
 		launchPolicyKey,
 	};
