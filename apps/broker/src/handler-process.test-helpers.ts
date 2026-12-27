@@ -133,13 +133,13 @@ export async function startHandlers(deployment: Deployment) {
 			process.env.WORKERD_BIN ??
 			join(REPOSITORY, "apps/handler/node_modules/workerd/bin/workerd");
 		const preflightPort = await freePort();
-		// The image has one handler per container, so these ports are fixed.
-		const withOwnPorts = join(directory, name);
+		// The image has one handler per container, so this port is fixed.
+		const withOwnPort = join(directory, name);
 		writeFileSync(
-			withOwnPorts,
-			`#!/bin/sh\nexec "${workerd}" "$@" --socket-addr "http=${ip}:${String(publicPort)}" --socket-addr "preflight=${ip}:${String(preflightPort)}"\n`,
+			withOwnPort,
+			`#!/bin/sh\nexec "${workerd}" "$@" --socket-addr "preflight=${ip}:${String(preflightPort)}"\n`,
 		);
-		chmodSync(withOwnPorts, 0o755);
+		chmodSync(withOwnPort, 0o755);
 
 		let output = "";
 		const child = spawn(
@@ -150,7 +150,8 @@ export async function startHandlers(deployment: Deployment) {
 				env: {
 					PATH: process.env.PATH,
 					NODE_ENV: "production",
-					WORKERD_BIN: withOwnPorts,
+					WORKERD_BIN: withOwnPort,
+					HANDLER_HTTP_ADDR: `${ip}:${String(publicPort)}`,
 					HANDLER_INTERNAL_ADDR: `${ip}:${String(internalPort)}`,
 					PRIMARY_HANDLER_URL: `http://${ip}:${String(internalPort)}`,
 					BROKER_URL: brokerUrl,

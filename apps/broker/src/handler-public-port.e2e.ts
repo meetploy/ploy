@@ -113,6 +113,13 @@ async function msUntilRefused(port: number): Promise<number> {
 	return Infinity;
 }
 
+/** A running handler, without the requests that asked whether it runs. */
+async function startHandler() {
+	const handler = await handlers.start("old", IP, NO_BROKER);
+	handlers.effects.length = 0;
+	return handler;
+}
+
 async function until(check: () => boolean): Promise<void> {
 	const deadline = Date.now() + 10_000;
 	while (!check()) {
@@ -146,7 +153,7 @@ const onLinux = test.skipIf(process.platform !== "linux");
 onLinux(
 	"a stopping, busy handler refuses new public connections at once",
 	async () => {
-		const handler = await handlers.start("old", IP, NO_BROKER);
+		const handler = await startHandler();
 		const long = answer(
 			send(handler.publicPort, `/?id=long&ms=${String(LONG_WORK_MS)}`),
 		);
@@ -175,7 +182,7 @@ onLinux(
 onLinux(
 	"an answer, a stream and a WebSocket that are open go on to their end",
 	async () => {
-		const handler = await handlers.start("old", IP, NO_BROKER);
+		const handler = await startHandler();
 		const ms = String(LONG_WORK_MS);
 		const long = answer(
 			send(handler.publicPort, `/?id=long&ms=${ms}`, { body: "order" }),
@@ -213,12 +220,14 @@ onLinux(
 );
 
 onLinux("a handler without work stops at once", async () => {
-	const handler = await handlers.start("old", IP, NO_BROKER);
+	const handler = await startHandler();
 	const startedAt = performance.now();
 	handler.kill("SIGTERM");
 	expect(await handler.exited).toEqual({ code: 0, signal: null });
 	expect(performance.now() - startedAt).toBeLessThan(1_000);
-	expect(await tryToConnect(handler.publicPort)).toBe("ECONNREFUSED");
+	expect(await msUntilRefused(handler.publicPort)).toBeLessThan(
+		REFUSED_WITHIN_MS,
+	);
 });
 
 onLinux(
@@ -262,8 +271,7 @@ onLinux(
 	async () => {
 		const total = { answered: 0, refused: 0, reset: 0 };
 		for (let stop = 0; stop < 8; stop++) {
-			const handler = await handlers.start("old", IP, NO_BROKER);
-			handlers.effects.length = 0;
+			const handler = await startHandler();
 			const answered: string[] = [];
 			let stopping = false;
 			let next = 0;

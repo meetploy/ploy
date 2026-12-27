@@ -302,8 +302,10 @@ async function checkBusyPort(label: string, port: number) {
 }
 
 /**
- * The proxy still knows a handler that stops and is busy. Its configuration is
- * not in this repository; what counts here is `lb_retries 2` and no time limit.
+ * The proxy still knows a handler that stops and is busy. The configuration of
+ * the hosted proxy is not in this repository. What counts is `lb_retries` with no
+ * time limit, and `fail_duration`: without it, a policy that prefers one handler
+ * picks the refused one again each time, and the client gets a 502.
  */
 async function checkProxyRetry() {
 	const old = `${network}-retry-old`;
@@ -321,6 +323,7 @@ async function checkProxyRetry() {
 	reverse_proxy ${old}:8080 ${next}:8080 {
 		lb_policy first
 		lb_retries 2
+		fail_duration 1s
 	}
 }`,
 	);
