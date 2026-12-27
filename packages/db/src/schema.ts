@@ -26,6 +26,7 @@ import {
 	timestamp,
 	unique,
 	uniqueIndex,
+	uuid,
 	foreignKey,
 } from "drizzle-orm/pg-core";
 
@@ -45,6 +46,7 @@ import type {
 	ErrorMechanism,
 	RequestAttribution,
 	DiagnosticEvent,
+	WorkerInvocationKind,
 	WorkerJobKind,
 	SandboxCreationAttempt,
 } from "@meetploy/shared";
@@ -1115,9 +1117,9 @@ export const repository = snakeCase.table(
 		cloneUrl: text().notNull(), // Git clone URL (without credentials)
 		sshUrl: text(), // SSH clone URL (GitHub only)
 		pushedAt: timestamp(), // Last push time
-		userId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// The user who connected or created the repository. Null for a Ploy Git
+		// repository whose creator deleted their account.
+		userId: cText().references(() => user.id, { onDelete: "cascade" }),
 		githubInstallationId: cText().references(() => githubInstallation.id, {
 			onDelete: "set null",
 		}),
@@ -1699,6 +1701,59 @@ export const requestLogCorrelation = snakeCase.table(
 		requestLogId: cText().notNull(),
 		createdAt: timestamp().notNull().defaultNow(),
 	},
+);
+
+// Counted requests (docs/request-counters.md). These tables must not tell when
+// a single request happened, so they hold full hours only: no created_at, no
+// billed_at and no shortid, which contains the time of its creation.
+const requestCounts = () => ({
+	requests: bigint({ mode: "bigint" }).notNull(),
+	cpuTimeNs: bigint({ mode: "bigint" }).notNull(),
+	requestBytes: bigint({ mode: "bigint" }).notNull(),
+	responseBytes: bigint({ mode: "bigint" }).notNull(),
+	informationalResponses: bigint({ mode: "bigint" }).notNull(),
+	successResponses: bigint({ mode: "bigint" }).notNull(),
+	redirectResponses: bigint({ mode: "bigint" }).notNull(),
+	clientErrorResponses: bigint({ mode: "bigint" }).notNull(),
+	serverErrorResponses: bigint({ mode: "bigint" }).notNull(),
+	otherResponses: bigint({ mode: "bigint" }).notNull(),
+});
+
+// What still has to be billed. A row is written once, never added to, and
+// deleted in the transaction that bills it.
+export const requestCounterBatch = snakeCase.table("request_counter_batch", {
+	id: uuid().primaryKey().defaultRandom(),
+	// No FKs: the row has to outlive its deployment until it is billed.
+	deploymentId: cText().notNull(),
+	// Who pays if the deployment is gone by then.
+	organizationId: cText().notNull(),
+	periodStart: timestamp().notNull(),
+	kind: text().$type<WorkerInvocationKind>().notNull(),
+	...requestCounts(),
+});
+
+// Redis batches that are stored in request_counter_batch but may still exist
+// in Redis, so that a repeated one is recognised.
+export const requestCounterDrain = snakeCase.table("request_counter_drain", {
+	id: text().primaryKey(),
+});
+
+// Billed counts, for charts only. Nothing is ever billed from here.
+export const requestCounterHourly = snakeCase.table(
+	"request_counter_hourly",
+	{
+		deploymentId: cText()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		periodStart: timestamp().notNull(),
+		kind: text().$type<WorkerInvocationKind>().notNull(),
+		...requestCounts(),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.deploymentId, table.periodStart, table.kind],
+		}),
+	],
 );
 
 export const requestDiagnostic = snakeCase.table(
@@ -2861,6 +2916,59 @@ export const sandboxRecipeOperation = snakeCase.table(
 		index("sandbox_recipe_operation_project_idx").on(table.projectId),
 	],
 );
+
+/**
+ * What a recipe operation of a deleted project may still own at the sandbox
+ * provider. Written in the transaction that deletes the operation. It has no
+ * foreign keys on purpose: it must outlive the project and its organization.
+ */
+export const sandboxRecipeLeftover = snakeCase.table(
+	"sandbox_recipe_leftover",
+	{
+		operationId: cText().primaryKey(),
+		organizationId: cText().notNull(),
+		projectId: cText().notNull(),
+		/** Provider billing organization the resources were created under. */
+		providerOrg: text(),
+		templateName: text(),
+		templateSnapshotId: text(),
+		templateStatus: text().$type<"kept" | "none" | "unverified">().notNull(),
+		builderSandboxId: text(),
+		builderStatus: text().$type<"none" | "unverified">().notNull(),
+		operationCreatedAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		check(
+			"sandbox_recipe_leftover_status_check",
+			sql`${table.templateStatus} IN ('kept', 'none', 'unverified') AND ${table.builderStatus} IN ('none', 'unverified')`,
+		),
+	],
+);
+
+/**
+ * Progress of removing a deleted project, shared by every builder. It goes
+ * away with the project row.
+ */
+export const projectCleanup = snakeCase.table(
+	"project_cleanup",
+	{
+		projectId: cText()
+			.primaryKey()
+			.references(() => project.id, { onDelete: "cascade" }),
+		createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+		claimToken: text(),
+		waitingSince: timestamp({ withTimezone: true }),
+		storageDeletedAt: timestamp({ withTimezone: true }),
+		lastReason: text(),
+	},
+	(table) => [
+		index("project_cleanup_next_attempt_idx").on(table.nextAttemptAt),
+	],
+);
+
 export const privateProfileConnection = snakeCase.table(
 	"private_profile_connection",
 	{

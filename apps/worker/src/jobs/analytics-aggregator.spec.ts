@@ -34,6 +34,7 @@ interface LogInput {
 	visitorHash?: string;
 	statusCode?: number;
 	path?: string;
+	origin?: string;
 	wallTime?: number;
 	cpuTime?: number;
 	isBrowser?: boolean;
@@ -48,6 +49,7 @@ async function insertRequestLog(input: LogInput): Promise<void> {
 		method: "GET",
 		path: input.path ?? "/",
 		url: `https://example.test${input.path ?? "/"}`,
+		origin: input.origin,
 		headers: {},
 		statusCode: input.statusCode ?? 200,
 		timestamp: input.timestamp,
@@ -420,5 +422,73 @@ describe("analytics aggregator", () => {
 		`);
 
 		expect(duplicates.rows).toHaveLength(0);
+	});
+
+	// Rows stored before addresses were redacted, or by an older service.
+	test("counts no value of a sensitive parameter", async () => {
+		await setCursor(ingestAt(-1));
+		const paths = [
+			"//name?email=hunter2",
+			"//name?email=other-hunter2",
+			"/login?page=2&projectkey=hunter2",
+			"/login?page=2&projectkey=REDACTED",
+			"/list?page=2&sort=a%20b",
+			"/plain",
+			"/callback?code=hunter2&state=s1",
+			"/verify-email?email=hunter2&code=hunter2",
+		];
+		for (const [index, path] of paths.entries()) {
+			await insertRequestLog({
+				id: `agg-redact-${index}`,
+				timestamp: HOUR,
+				processedAt: ingestAt(0),
+				path,
+				origin:
+					index === 0
+						? "https://user:hunter2@a.example.test/?token=hunter2#hunter2"
+						: index === 1
+							? "https://b.example.test"
+							: index === 2
+								? "https://a.example.test/?utm_source=x"
+								: // The same text in both columns.
+									index === 6
+									? path
+									: undefined,
+			});
+		}
+
+		await processAnalyticsAggregationJob();
+
+		const rows = await db.query.analyticsBreakdown.findMany({
+			where: { dimension: { in: ["path", "origin"] } },
+			columns: { dimension: true, key: true, count: true },
+			orderBy: { dimension: "asc", key: "asc" },
+		});
+		expect(JSON.stringify(rows)).not.toContain("hunter2");
+		const counts = (dimension: string) =>
+			Object.fromEntries(
+				rows
+					.filter((row) => row.dimension === dimension)
+					.map((row) => [row.key, row.count]),
+			);
+		expect(counts("path")).toEqual({
+			"//name?email=REDACTED": 2,
+			"/login?page=2&projectkey=REDACTED": 2,
+			"/list?page=2&sort=a%20b": 1,
+			"/plain": 1,
+			"/callback?code=REDACTED&state=s1": 1,
+			"/verify-email?email=REDACTED&code=REDACTED": 1,
+		});
+		expect(counts("origin")).toEqual({
+			"https://a.example.test/": 2,
+			"https://b.example.test": 1,
+			"/callback": 1,
+			direct: 4,
+		});
+
+		const stored = await db.query.requestLog.findFirst({
+			where: { id: "agg-redact-0" },
+		});
+		expect(stored?.path).toBe("//name?email=hunter2");
 	});
 });

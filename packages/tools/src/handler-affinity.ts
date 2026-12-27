@@ -181,18 +181,21 @@ export async function resolveHandlerInternalUrl(host: string): Promise<string> {
  * A connection-level failure (refused, unreachable, connect timeout — anything
  * that rejects before a response) moves on to the next candidate; an HTTP
  * response of any status is returned as-is. The caller's own abort signal is
- * honoured and never retried.
+ * honoured and never retried. `onNextCandidate` is called before each move, as
+ * the candidate left behind may have received the request.
  */
 export async function handlerInternalFetch(
 	host: string,
 	path: string,
 	init: RequestInit = {},
+	onNextCandidate?: () => void,
 ): Promise<Response> {
 	const urls = await resolveHandlerInternalUrls(host);
 	let lastError: unknown;
 
 	for (let index = 0; index < urls.length; index++) {
 		const url = `${urls[index]}${path}`;
+		const startedAt = Date.now();
 		try {
 			return await fetch(url, init);
 		} catch (error) {
@@ -203,9 +206,12 @@ export async function handlerInternalFetch(
 			logger.warn("Handler pod unreachable, trying next candidate", {
 				host,
 				url,
+				code: (error as { cause?: { code?: string } }).cause?.code,
+				elapsedMs: Date.now() - startedAt,
 				next: urls[index + 1],
 				error: error instanceof Error ? error.message : String(error),
 			});
+			onNextCandidate?.();
 		}
 	}
 

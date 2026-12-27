@@ -205,11 +205,12 @@ async function findGitHubRepositoryAccess(
  */
 async function changesUser(
 	repository: Repository,
+	currentUserId: string,
 	userId: string,
 ): Promise<boolean> {
 	try {
 		const current = await findGitHubRepositoryAccess(
-			repository.userId,
+			currentUserId,
 			repository.githubId,
 		);
 		if (!current) {
@@ -233,9 +234,11 @@ export async function updateRepositoryUser(
 	repository: Repository,
 	userId: string,
 ): Promise<Repository> {
+	const currentUserId = repository.userId;
 	if (
-		repository.userId === userId ||
-		!(await changesUser(repository, userId))
+		!currentUserId ||
+		currentUserId === userId ||
+		!(await changesUser(repository, currentUserId, userId))
 	) {
 		return repository;
 	}
@@ -245,7 +248,7 @@ export async function updateRepositoryUser(
 		.where(
 			and(
 				eq(tables.repository.id, repository.id),
-				eq(tables.repository.userId, repository.userId),
+				eq(tables.repository.userId, currentUserId),
 			),
 		)
 		.returning();

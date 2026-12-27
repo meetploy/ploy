@@ -1,6 +1,7 @@
 import {
 	FORMAT_ERROR_FOR_STORAGE_JS,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
+	WORKFLOW_DISPATCH_HEADER,
 	WORKFLOW_STEP_RUNTIME_JS,
 } from "@meetploy/shared";
 
@@ -88,11 +89,14 @@ export function initializeWorkflow(service, endpoint, deploymentHost) {
 
 // Resolves with the workflow's output, or with a value carrying
 // Symbol.for("ploy.workflow.suspended") when the invocation stopped after a step.
-export async function executeWorkflow(executionId, workflowFn, input, env, service, endpoint, defaultRetries, onError, resume) {
+export async function executeWorkflow(executionId, workflowFn, input, env, service, endpoint, defaultRetries, onError, resume, dispatch) {
 	const runtime = createWorkflowRuntime({
 		post: (path, body) => fetchBoundService("broker", service, endpoint + path, {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: {
+				"Content-Type": "application/json",
+				...(dispatch ? { "${WORKFLOW_DISPATCH_HEADER}": dispatch } : {}),
+			},
 			body,
 		}, WORKFLOW_STEP_API_TIMEOUT_MS),
 		withLogContext: runWithWorkflowLogContext,

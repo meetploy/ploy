@@ -75,7 +75,9 @@ import {
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 	parseCidrList,
 	resolveTrustedClientIp,
+	UNHANDLED_REJECTION_LOG,
 	WEB_ANALYTICS_PREFIX,
+	WORKFLOW_DISPATCH_HEADER,
 	type WorkerInvocationKind,
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
@@ -115,6 +117,7 @@ import {
 	tenantThrottledResponse,
 	ThrottledTenants,
 } from "./tenant-cpu.js";
+import { announceScopedCall, workerUsageKey } from "./worker-usage.js";
 import {
 	FORMAT_ERROR_JS,
 	WORKFLOW_RUNTIME_CODE,
@@ -940,7 +943,7 @@ if (typeof process !== "undefined") {
 // (workerd also captures these as tail exceptions tagged source:"worker" via tail.ts)
 if (typeof addEventListener !== "undefined") {
   addEventListener("unhandledrejection", (event) => {
-    console.error("Unhandled rejection:", event.reason);
+    console.error(${JSON.stringify(UNHANDLED_REJECTION_LOG)}, event.reason);
   });
 }
 `;
@@ -1575,7 +1578,7 @@ function loadDeploymentWorker(
 			nextjsCache,
 		});
 		const scopedService = (props: ScopedServiceProps) =>
-			ctx.exports.PloyScopedService({ props });
+			ctx.exports.PloyScopedService({ props: { ...props, projectId } });
 
 		return {
 			compatibilityDate: "2025-09-15",
@@ -1699,7 +1702,7 @@ function loadDeploymentWorker(
 			// Outbound worker handles AI routing and internet access
 			globalOutbound: env.outbound,
 
-			tails: options.tail ? [env.tail] : [],
+			tails: options.tail ? [env.userTail] : [],
 		};
 	});
 }
@@ -1837,6 +1840,7 @@ interface Env extends DiagnosticEnv {
 	sandbox: Fetcher;
 	primary: Fetcher;
 	tail: any;
+	userTail: Fetcher;
 	memoryCache: {
 		read: <T>(
 			key: string,
@@ -2579,18 +2583,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 
 	if (config.assetsBinding) {
 		envInjections.push(
-			`userEnv.${config.assetsBinding} = { fetch: async (input, init) => {
-				const assetRequest = input instanceof Request
-					? new Request(input, init)
-					: new Request(new URL(input instanceof URL ? input.toString() : String(input), request.url), init);
-				const headers = new Headers(assetRequest.headers);
-				for (const name of Array.from(headers.keys())) {
-					if (name.toLowerCase().startsWith("x-ploy-")) headers.delete(name);
-				}
-				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
-				headers.set("X-Ploy-Host", runtimeHost);
-				return withDiagnosticContext(platformEnv.__ployPrimary, request).fetch(__ployInternalRequest(new Request(assetRequest, { headers })));
-			} };`,
+			`userEnv.${config.assetsBinding} = __ployAssets(withDiagnosticContext(platformEnv.__ployPrimary, request), request.url, runtimeHost, ${JSON.stringify(config.deploymentId)});`,
 		);
 	}
 
@@ -2639,6 +2632,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// the facade is exposed on the user env.
 	// The call is a request of its own, so only the caller's trace context is
 	// carried over, never its request or attempt ID.
+	// The facade gets the headers alone, see ployContext below.
 	const unavailableServiceBindings = config.unavailableServiceBindings ?? [];
 	if (
 		config.serviceBindings.length > 0 ||
@@ -2651,7 +2645,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			envInjections.push(
 				`userEnv.${b.bindingName} = initializeService(platformEnv.__ployService_${b.bindingName}, ${JSON.stringify(
 					`http://${b.targetHost}/`,
-				)}, { context: request });`,
+				)}, { context: { headers: request.headers } });`,
 			);
 		}
 		for (const bindingName of unavailableServiceBindings) {
@@ -2831,7 +2825,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				const input = body.input;
 				const workflowEndpoint = ${brokerEndpoint("workflow", "__runtime__", "__runtime__")}.replace("__runtime__/__runtime__", encodeURIComponent(request.headers.get("X-Ploy-Workflow-Id") || "") + "/" + encodeURIComponent(workflowName));
 				const resume = { suspendable: body.suspendable === true, completedSteps: body.completedSteps };
-				const output = await ${asDelivery("executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume)")};
+				const output = await ${asDelivery(`executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume, request.headers.get("${WORKFLOW_DISPATCH_HEADER}"))`)};
 				if (output && output[Symbol.for("ploy.workflow.suspended")]) {
 					return new Response(JSON.stringify({ success: true, suspended: true, resumeAt: output.resumeAt }), {
 						headers: { "Content-Type": "application/json" },
@@ -2953,6 +2947,23 @@ function __ployPublicRequest(request, headers) {
 // back to one (e.g. env.ASSETS.fetch(request)) must be downgraded again.
 function __ployInternalRequest(request) {
 	return __ployRequestWithProtocol(request, "http:");
+}
+
+// The assets facade. A function of its own, because one created inside the
+// fetch handler would keep the handler's request, see ployContext below.
+function __ployAssets(service, requestUrl, runtimeHost, deploymentId) {
+	return { fetch: async (input, init) => {
+		const assetRequest = input instanceof Request
+			? new Request(input, init)
+			: new Request(new URL(input instanceof URL ? input.toString() : String(input), requestUrl), init);
+		const headers = new Headers(assetRequest.headers);
+		for (const name of Array.from(headers.keys())) {
+			if (name.toLowerCase().startsWith("x-ploy-")) headers.delete(name);
+		}
+		headers.set("X-Ploy-Asset-Fetch", deploymentId);
+		headers.set("X-Ploy-Host", runtimeHost);
+		return service.fetch(__ployInternalRequest(new Request(assetRequest, { headers })));
+	} };
 }
 
 function createServiceUnavailableResponse(error, request) {
@@ -3141,7 +3152,15 @@ export default {
 				? "__ployPublicRequest(request, userHeaders)"
 				: "new Request(request, { headers: userHeaders })"
 		};
-		const ployContext = { env: userEnv, cf: userRequest.cf, ctx, request: userRequest };
+		// Nothing in this context, env included, may reach the request itself: a
+		// response keeps the context it was created in, so the two would keep each
+		// other in memory. The headers are the request's own, so changes to them show.
+		const ployContext = {
+			env: userEnv,
+			cf: userRequest.cf,
+			ctx,
+			request: { url: userRequest.url, method: userRequest.method, headers: userRequest.headers },
+		};
 		try {
 			return await runWithPloyContext(ployContext, async () => {
 				return ${userFetch};
@@ -3167,6 +3186,9 @@ export const PloyScopedService = {
 		ctx: HandlerContext,
 	): Promise<Response> {
 		const props = ctx.props && "service" in ctx.props ? ctx.props : undefined;
+		if (props?.projectId) {
+			announceScopedCall(props.projectId);
+		}
 		if (props?.service === "fs" && props.fs) {
 			return await handleFsScopedRequest(request, env, props.fs);
 		}
@@ -3979,7 +4001,9 @@ const handler = {
 					headers.set(TENANT_HEADER, projectId);
 					// Lets the tail join the user worker's CPU time onto this request.
 					// eslint-disable-next-line no-console
-					console.info({ __ployUserWorkerAttempt: attemptId });
+					console.info({
+						__ployUserWorkerAttempt: workerUsageKey(projectId, attemptId),
+					});
 					return attributeDependencyFailure(
 						await defaultEntrypoint.fetch(new Request(event, { headers })),
 					);

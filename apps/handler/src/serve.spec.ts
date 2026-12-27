@@ -922,6 +922,7 @@ function wrapperModuleExports(
 	modules: {
 		userWorkerModule: WorkerModuleLike;
 		ployHandlers?: WorkerModuleLike;
+		executeWorkflow?: (...args: unknown[]) => Promise<unknown>;
 	},
 ): Record<
 	string,
@@ -963,12 +964,17 @@ function wrapperModuleExports(
 		) => ({ deploymentHost, send: vi.fn(), sendBatch: vi.fn() }),
 		initializeWorkflow: () => ({ trigger: vi.fn() }),
 		initializeTimer: () => ({ set: vi.fn(), get: vi.fn(), delete: vi.fn() }),
-		executeWorkflow: async (
-			_executionId: string,
-			workflow: (context: { env: unknown; input: unknown }) => Promise<unknown>,
-			input: unknown,
-			env: unknown,
-		) => await workflow({ env, input }),
+		executeWorkflow:
+			modules.executeWorkflow ??
+			(async (
+				_executionId: string,
+				workflow: (context: {
+					env: unknown;
+					input: unknown;
+				}) => Promise<unknown>,
+				input: unknown,
+				env: unknown,
+			) => await workflow({ env, input })),
 		initializeAI: () => ({ run: vi.fn() }),
 		bindAiTokenService: () => undefined,
 		currentAiToken: async () => "scoped-ai-token",
@@ -1540,6 +1546,42 @@ describe("generateWrapperCode worker boundary", () => {
 			baseWrapperConfig({ fsBindings, fsStringBody: true }),
 		);
 		expect(legacy).toContain("{ stringBody: true,");
+	});
+
+	it("passes the dispatch of a workflow to its runtime", async () => {
+		const executeWorkflow = vi.fn().mockResolvedValue("done");
+		const wrapper = wrapperModuleExports(
+			baseWrapperConfig({
+				workflowBindings: [
+					{
+						bindingName: "WORKFLOW",
+						workflowId: "workflow-id",
+						workflowName: "orders",
+					},
+				],
+			}),
+			{
+				userWorkerModule: { workflows: { orders: { handler: vi.fn() } } },
+				executeWorkflow,
+			},
+		).handler;
+
+		await wrapper.fetch(
+			new Request("http://handler-internal/_ploy/workflow/execute", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Workflow-Execute": "execution-id",
+					"X-Ploy-Workflow-Id": "workflow-id",
+					"X-Ploy-Workflow-Name": "orders",
+					"X-Ploy-Workflow-Dispatch": "1700000000000",
+				},
+				body: JSON.stringify({ input: {} }),
+			}),
+			{ __ployBroker: { fetch: vi.fn() } },
+			{},
+		);
+
+		expect(executeWorkflow.mock.calls[0].at(-1)).toBe("1700000000000");
 	});
 
 	it("passes only scoped facades to workflow and timer handlers", async () => {
@@ -3466,6 +3508,7 @@ describe("Next.js ISR cache wiring", () => {
 			]);
 			expect(exports.PloyScopedService).toHaveBeenCalledWith({
 				props: {
+					projectId: "project",
 					service: "broker",
 					prefixes: [
 						"/runtime/org/project/deployment/nextjs-cache/project/isr/",

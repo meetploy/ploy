@@ -20,6 +20,7 @@ export * from "./domain-ownership.js";
 export * from "./request-failure.js";
 export * from "./system-settings.js";
 export * from "./deployment-access.js";
+export * from "./recipe-operation-release.js";
 
 export * from "drizzle-orm";
 

@@ -21,9 +21,11 @@ import {
 	usageLimitsEnforced,
 	type CronField,
 } from "@meetploy/shared";
-import { startPollingLoop, triggerCronBinding } from "@meetploy/tools";
+import { deliverCronRun, startPollingLoop } from "@meetploy/tools";
 
 import { jobConcurrency } from "./admission.js";
+import { InFlightWork, type StopPolling } from "./in-flight.js";
+import { PROCESS_STARTED_AT, type PollingOptions } from "./other-brokers.js";
 import { measureBrokerPoll } from "./poll-metrics.js";
 
 // A run whose broker stops mid-flight (deploy, crash) never records its outcome
@@ -54,10 +56,69 @@ let isShuttingDown = false;
 
 // Bindings with a run in flight, and how many runs each project has in flight.
 // A run that outlasts its schedule makes the next tick wait for it instead of
-// stacking a second run of the same binding on the project's handler pod. The
-// broker runs as a single replica, so in-process state is authoritative.
+// stacking a second run of the same binding on the project's handler pod. This
+// covers the runs of this process; findOtherBrokersRuns adds those of a second
+// broker while one takes over from another.
 const runningBindings = new Set<string>();
 const runningByProject = new Map<string, number>();
+const runs = new InFlightWork();
+
+/**
+ * How long a run that another broker started holds its binding here, counted
+ * from the later of its start and this process's start. It covers the time two
+ * brokers run side by side, up to the end of the old one's shutdown. It is
+ * bounded because a broker that died leaves its runs recorded as running, and
+ * those must not hold back the schedule until they are swept.
+ */
+const OTHER_BROKER_RUN_HOLD_MS = 2 * 60 * 1000;
+
+/**
+ * The bindings whose latest claimed tick is still recorded as running although
+ * this process does not run it, so another broker does. Runs triggered by hand
+ * are not for a claimed tick and never count.
+ */
+export async function findOtherBrokersRuns(
+	now = Date.now(),
+	processStartedAt = PROCESS_STARTED_AT,
+	tx: Pick<typeof db, "query"> = db,
+): Promise<{ id: string; projectId: string }[]> {
+	const holdStart = now - OTHER_BROKER_RUN_HOLD_MS;
+	const running = await tx.query.cronExecution.findMany({
+		where: {
+			status: CronExecutionStatus.RUNNING,
+			triggeredAt: {
+				gt: new Date(
+					processStartedAt > holdStart
+						? now - ABANDONED_CRON_RUN_MS
+						: holdStart,
+				),
+			},
+		},
+		columns: { projectCronBindingId: true, scheduledTime: true },
+	});
+	const runningTicks = new Set(
+		running.map(
+			(run) =>
+				`${run.projectCronBindingId ?? ""}@${String(run.scheduledTime.getTime())}`,
+		),
+	);
+	const bindingIds = new Set(
+		running.flatMap((run) => run.projectCronBindingId ?? []),
+	);
+	if (bindingIds.size === 0) {
+		return [];
+	}
+	const bindings = await tx.query.projectCronBinding.findMany({
+		where: { id: { in: [...bindingIds] } },
+		columns: { id: true, projectId: true, lastTriggeredTick: true },
+	});
+	return bindings.filter(
+		({ id, lastTriggeredTick }) =>
+			lastTriggeredTick !== null &&
+			!runningBindings.has(id) &&
+			runningTicks.has(`${id}@${String(lastTriggeredTick * 1000)}`),
+	);
+}
 
 /** Whether a due tick of `binding` may fire now, given the runs in flight. */
 export function admitCronRun(
@@ -110,6 +171,7 @@ export async function trackCronRun<T>(
  */
 export async function claimDueTicks(
 	due: { binding: { id: string }; tickSecond: number }[],
+	tx: Pick<typeof db, "execute"> = db,
 ): Promise<Set<string>> {
 	if (due.length === 0) {
 		return new Set();
@@ -123,7 +185,7 @@ export async function claimDueTicks(
 		sql`, `,
 	);
 
-	const claimed = await db.execute(sql`
+	const claimed = await tx.execute(sql`
 		update project_cron_binding as pcb
 		set last_triggered_tick = v.tick, updated_at = now()
 		from (values ${values}) as v(id, tick)
@@ -156,14 +218,103 @@ export async function findActiveCronBindings() {
 		},
 		with: {
 			project: {
-				columns: {},
+				columns: { deploymentUrl: true },
 				with: { organization: { columns: { plan: true } } },
 			},
 		},
 	});
 }
 
-async function pollCronBindings(): Promise<void> {
+interface DueCron {
+	binding: Awaited<ReturnType<typeof findActiveCronBindings>>[number];
+	tick: Date;
+	tickSecond: number;
+}
+
+/**
+ * Claims the due ticks that may fire now and records their runs. Both happen in
+ * one transaction, so another broker that sees a tick claimed also sees its run.
+ * With `otherBrokers` the brokers take turns, as each has to count the runs that
+ * the other one has just claimed.
+ */
+export async function claimCronRuns(
+	due: DueCron[],
+	otherBrokers: boolean,
+): Promise<
+	(DueCron & { execution: typeof tables.cronExecution.$inferSelect })[]
+> {
+	return await db.transaction(async (tx) => {
+		// Runs this claim is about to start, per project, so several bindings of
+		// one project that come due together still respect its cap.
+		const reservedByProject = new Map<string, number>();
+		const heldElsewhere = new Set<string>();
+		const reserve = (projectId: string) =>
+			reservedByProject.set(
+				projectId,
+				(reservedByProject.get(projectId) ?? 0) + 1,
+			);
+		if (otherBrokers) {
+			await tx.execute(
+				sql`select pg_advisory_xact_lock(hashtextextended('broker-cron-claim', 0))`,
+			);
+			for (const { id, projectId } of await findOtherBrokersRuns(
+				undefined,
+				undefined,
+				tx,
+			)) {
+				heldElsewhere.add(id);
+				reserve(projectId);
+			}
+		}
+		if (isShuttingDown) {
+			return [];
+		}
+
+		// A tick that is not admitted stays unclaimed, so it fires on a later poll
+		// if the run in flight finishes inside the lookback window; otherwise it is
+		// skipped.
+		const admitted = due.filter(({ binding }) => {
+			const cap = jobConcurrency("cron", binding.project?.organization?.plan);
+			if (
+				heldElsewhere.has(binding.id) ||
+				!admitCronRun(binding, cap, reservedByProject)
+			) {
+				return false;
+			}
+			reserve(binding.projectId);
+			return true;
+		});
+		const claimedIds = await claimDueTicks(admitted, tx);
+		const claimed = new Map(
+			admitted
+				.filter(({ binding }) => claimedIds.has(binding.id))
+				.map((run) => [run.binding.id, run]),
+		);
+		if (claimed.size === 0) {
+			return [];
+		}
+		const executions = await tx
+			.insert(tables.cronExecution)
+			.values(
+				[...claimed.values()].map(({ binding, tick }) => ({
+					projectCronBindingId: binding.id,
+					bindingName: binding.bindingName,
+					cronExpression: binding.cronExpression,
+					deploymentHost: binding.project?.deploymentUrl,
+					scheduledTime: tick,
+					triggeredAt: new Date(),
+					status: CronExecutionStatus.RUNNING,
+				})),
+			)
+			.returning();
+		return executions.flatMap((execution) => {
+			const run = claimed.get(execution.projectCronBindingId ?? "");
+			return run ? [{ ...run, execution }] : [];
+		});
+	});
+}
+
+async function pollCronBindings(otherBrokers: boolean): Promise<void> {
 	const now = new Date();
 
 	const bindings = await findActiveCronBindings();
@@ -171,14 +322,7 @@ async function pollCronBindings(): Promise<void> {
 	// Ticks that are due this cycle, claimed together below. Claiming them one
 	// statement at a time meant one transaction — and so one WAL flush — per
 	// binding per second, which dominated the poller's cost.
-	const due: {
-		binding: (typeof bindings)[number];
-		tick: Date;
-		tickSecond: number;
-	}[] = [];
-	// Runs this poll is about to start, per project, so several bindings of one
-	// project that come due together still respect its cap.
-	const reservedByProject = new Map<string, number>();
+	const due: DueCron[] = [];
 
 	for (const binding of bindings) {
 		if (isShuttingDown) {
@@ -219,17 +363,6 @@ async function pollCronBindings(): Promise<void> {
 			continue;
 		}
 
-		// The tick stays unclaimed, so it fires on a later poll if the run in
-		// flight finishes inside the lookback window; otherwise it is skipped.
-		const cap = jobConcurrency("cron", binding.project?.organization?.plan);
-		if (!admitCronRun(binding, cap, reservedByProject)) {
-			continue;
-		}
-		reservedByProject.set(
-			binding.projectId,
-			(reservedByProject.get(binding.projectId) ?? 0) + 1,
-		);
-
 		due.push({ binding, tick, tickSecond });
 	}
 
@@ -237,33 +370,44 @@ async function pollCronBindings(): Promise<void> {
 		return;
 	}
 
-	const claimedIds = await claimDueTicks(due);
+	// A claimed tick always fires, even when the shutdown starts during the
+	// claim: no broker fires it again.
+	const claimed = await claimCronRuns(due, otherBrokers);
 
-	for (const { binding, tick } of due) {
-		if (!claimedIds.has(binding.id)) {
-			continue;
-		}
-
-		const { project: _project, ...row } = binding;
-		trackCronRun(binding, () =>
-			triggerCronBinding(row, { scheduledTime: tick }),
-		).catch((err) => {
-			logger.error("Unexpected cron trigger error", {
-				bindingId: binding.id,
-				err: err instanceof Error ? err : new Error(String(err)),
-			});
-		});
+	for (const { binding, tick, execution } of claimed) {
+		const { project, ...row } = binding;
+		runs.track(
+			trackCronRun(binding, () =>
+				deliverCronRun(row, execution, {
+					deploymentHost: project?.deploymentUrl ?? "",
+					scheduledTime: tick,
+				}),
+			).catch((err) => {
+				logger.error("Unexpected cron trigger error", {
+					bindingId: binding.id,
+					err: err instanceof Error ? err : new Error(String(err)),
+				});
+			}),
+		);
 	}
 }
 
-export function startCronPolling(): () => Promise<void> {
+/**
+ * `otherBrokers` is set where a new broker starts before the old one stops: a
+ * run of either then also holds its binding, and its project's slot, in the
+ * other.
+ */
+export function startCronPolling({
+	otherBrokers = false,
+}: PollingOptions = {}): StopPolling {
 	const loop = startPollingLoop({
 		name: "cron-bindings",
 		intervalMs: CRON_POLL_INTERVAL_MS,
 		poll: () =>
 			runBackgroundTask(
 				{ serviceName: "ploy-broker", action: "poll-cron-bindings" },
-				() => measureBrokerPoll("cron_poll", pollCronBindings),
+				() =>
+					measureBrokerPoll("cron_poll", () => pollCronBindings(otherBrokers)),
 			),
 	});
 	const sweep = startPollingLoop({
@@ -279,9 +423,12 @@ export function startCronPolling(): () => Promise<void> {
 			),
 	});
 
-	return async () => {
+	return async ({ waitForWork = false } = {}) => {
 		isShuttingDown = true;
 		await Promise.all([loop.stop(), sweep.stop()]);
+		if (waitForWork) {
+			await runs.settled();
+		}
 	};
 }
 

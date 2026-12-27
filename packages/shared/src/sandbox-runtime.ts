@@ -45,6 +45,71 @@ async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, t
 	return response;
 }
 
+// Asks about the provider, not about one sandbox, so there is no id. The time
+// limit covers the whole question; the service has a shorter one for the provider.
+async function __ploySandboxCanStart(service, serviceUrl, scope, token) {
+	const headers = { "Content-Type": "application/json" };
+	if (token) {
+		headers["Authorization"] = "Bearer " + token;
+	}
+	const base = serviceUrl.endsWith("/") ? serviceUrl : serviceUrl + "/";
+	const signal = AbortSignal.timeout(1750);
+	try {
+		const response = await service.fetch(base + "v1/sandboxes/can-start", {
+			method: "POST",
+			headers: headers,
+			body: JSON.stringify({ scope: scope }),
+			signal: signal,
+		});
+		if (response.ok) {
+			return await response.json();
+		}
+		const text = await response.text();
+		const error = new Error(
+			"Sandbox can-start failed (status " + String(response.status) + "): " + (text || "no body"),
+		);
+		// Only a service without this route answers 404.
+		throw response.status === 404 ? Object.assign(error, { code: "unsupported" }) : error;
+	} catch (error) {
+		if (signal.aborted) {
+			throw Object.assign(new Error("Sandbox can-start failed: no answer within 1750 ms"), { code: "timeout" });
+		}
+		throw error;
+	}
+}
+
+// What the provider recorded about one sandbox. The time limit covers the whole
+// question; the service has a shorter one for the provider.
+async function __ploySandboxResourceRecord(service, serviceUrl, id, scope, token) {
+	const headers = { "Content-Type": "application/json" };
+	if (token) {
+		headers["Authorization"] = "Bearer " + token;
+	}
+	const signal = AbortSignal.timeout(5000);
+	try {
+		const response = await service.fetch(__ploySandboxEndpoint(serviceUrl, id, "resource-record"), {
+			method: "POST",
+			headers: headers,
+			body: JSON.stringify({ scope: scope }),
+			signal: signal,
+		});
+		if (response.ok) {
+			return await response.json();
+		}
+		const text = await response.text();
+		const error = new Error(
+			"Sandbox resource-record failed (status " + String(response.status) + "): " + (text || "no body"),
+		);
+		// Only a service without this route answers 404.
+		throw response.status === 404 ? Object.assign(error, { code: "unsupported" }) : error;
+	} catch (error) {
+		if (signal.aborted) {
+			throw Object.assign(new Error("Sandbox resource-record failed: no answer within 5000 ms"), { code: "timeout" });
+		}
+		throw error;
+	}
+}
+
 function __ploySandboxMethods(service, serviceUrl, id, scope, token, sessionId, launch) {
 	const withSession = (body) => (sessionId ? { ...body, sessionId: sessionId } : body);
 	// Every action that may launch or resume the sandbox (each route that reaches
@@ -134,6 +199,15 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 			: __ploySandboxInspectionCapabilities;
 	return {
 		get capabilities() { return capabilities(); },
+		async canStart() {
+			return await __ploySandboxCanStart(service, serviceUrl, {
+				organizationId: scopeBase.organizationId,
+				projectId: scopeBase.projectId,
+				deploymentId: scopeBase.deploymentId,
+				bindingName: bindingName,
+				externalId: "",
+			}, token);
+		},
 		get(id, options) {
 			// Sent whatever the capabilities say: the service enforces the TTL or
 			// refuses the call, so a caller's limit is never dropped silently.
@@ -154,6 +228,9 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 						markerPath: options?.markerPath,
 					}, scope, token);
 					return await r.json();
+				},
+				async resourceRecord() {
+					return await __ploySandboxResourceRecord(service, serviceUrl, id, scope, token);
 				},
 				...__ploySandboxMethods(service, serviceUrl, id, scope, token, undefined, launch),
 				async createSession(options) {
