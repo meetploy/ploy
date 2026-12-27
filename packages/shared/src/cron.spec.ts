@@ -2,9 +2,29 @@ import { describe, expect, test } from "vitest";
 
 import {
 	cronMatchesDate,
+	cronRunLimitMs,
 	mostRecentTick,
 	parseCronExpression,
 } from "./cron.js";
+
+test.each([
+	["hosted", "free", 15],
+	["hosted", "pro", 60],
+	["hosted", "enterprise", 60],
+	["hosted", "something new", 60],
+	["hosted", null, 60],
+	["hosted", undefined, 60],
+	["self-hosted", "free", 60],
+	["self-hosted", "pro", 60],
+	["self-hosted", undefined, 60],
+])(
+	"on %s Ploy, a cron run on the plan %s may take %i minutes",
+	(where, plan, minutes) => {
+		const HOSTED = where === "hosted" ? "true" : undefined;
+
+		expect(cronRunLimitMs(plan, { HOSTED })).toBe(minutes * 60_000);
+	},
+);
 
 describe("parseCronExpression", () => {
 	test("normalizes a 5-field expression to 6 fields pinned to second 0", () => {

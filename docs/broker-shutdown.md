@@ -34,14 +34,14 @@ With `BROKER_DRAIN_SECONDS` set, **a workflow step that still runs when the wait
 - If the step finishes after all, the next broker takes its result. The execution goes on with its next step once the recovery finds it: at least 5 minutes after it was dispatched, and at least 5 minutes after the next broker started. The workflow's own time limit (10 minutes by default) keeps running meanwhile, and a workflow whose limit ends first fails.
 - If the step is cut off, it fails at its time limit (2 minutes by default), and the workflow with it.
 
-| Work                                   | What happens to it                                                                                                                 |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Workflow step                          | Not started again, see above.                                                                                                      |
-| Workflow step, without the setting     | The execution and the step return to pending after 30 seconds, and the next broker starts the step again.                          |
-| Workflow whose handler was unavailable | Returns to pending, unless a step is running, and the next broker dispatches it about a second later.                              |
-| Queue message                          | Retried once it is past its visibility timeout and 15 minutes after it was claimed, or dead-lettered if that was its last attempt. |
-| Timer                                  | Fires again 60 seconds after it was claimed.                                                                                       |
-| Cron run                               | Not repeated. It is marked as failed after an hour.                                                                                |
+| Work                                   | What happens to it                                                                                                                                     |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Workflow step                          | Not started again, see above.                                                                                                                          |
+| Workflow step, without the setting     | The execution and the step return to pending after 30 seconds, and the next broker starts the step again.                                              |
+| Workflow whose handler was unavailable | Returns to pending, unless a step is running, and the next broker dispatches it about a second later.                                                  |
+| Queue message                          | Retried 15 minutes after it was claimed, or 2.5 minutes after its claim was last renewed if that is later. Dead-lettered if that was its last attempt. |
+| Timer                                  | Fires again 60 seconds after its claim was last renewed.                                                                                               |
+| Cron run                               | Never repeated. It is marked as failed after 65 minutes on every plan, and the trigger goes on at its next tick.                                       |
 
 ## Two brokers at once
 
@@ -53,7 +53,7 @@ This does not hold for a dispatch of its own that it knows to have ended, althou
 
 Each dispatch carries an id in `X-Ploy-Workflow-Dispatch`, which the handler sends back with every step and outcome call. The broker refuses the calls of a dispatch that another one has replaced with 409. The handler recognizes this refusal by its text, `Replaced by a later dispatch`, and ends the invocation quietly, like a suspension: neither the workflow's `onError` nor an agent's `onRunError` is called for it. A broker that predates the header sends no id and refuses nothing, so a newer handler works with it as before. A handler that predates the header sends no id, and its calls are accepted as before; only the output of a completed step is safe from them. A dispatch that the broker repeats itself, after a gateway error, keeps its id.
 
-**Cron.** The runs of a cron trigger are tracked in the broker's memory. With `BROKER_DRAIN_SECONDS` set, a broker also reads the runs that another one has recorded as running, and the brokers claim in turns. Such a run holds its trigger, and a slot of its project, for up to two minutes, counted from the later of its start and the start of the broker that reads it.
+**Cron.** The runs of a cron trigger are tracked in the broker's memory. With `BROKER_DRAIN_SECONDS` set, a broker also reads the runs that another one has recorded as running, and the brokers claim in turns. A broker renews the claim of a cron run every 20 seconds while the run goes on, for up to 60 minutes (15 on the Free plan of hosted Ploy, where `HOSTED` is `true`), so the run holds its trigger, and a slot of its project, in the other broker as well. After the broker has stopped, the run holds them for two more minutes. A broker that has just started respects every run recorded as running for its first two minutes, because an earlier version does not renew its claims.
 
 Metrics are kept per process. While two brokers run, add up counters, but take the maximum of the `ploy_nextjs_cache_*` gauges, which describe the shared Redis, and of the last operation timestamps, which stand still on a broker that is shutting down.
 

@@ -367,6 +367,9 @@ importers:
       typescript:
         specifier: 7.1.2
         version: 7.1.2
+      undici:
+        specifier: 8.12.4
+        version: 8.12.4
 
   apps/builder:
     dependencies:
@@ -2520,6 +2523,9 @@ importers:
       tldts:
         specifier: 7.4.9
         version: 7.4.9
+      undici:
+        specifier: 8.12.4
+        version: 8.12.4
       yaml:
         specifier: 2.9.1
         version: 2.9.1

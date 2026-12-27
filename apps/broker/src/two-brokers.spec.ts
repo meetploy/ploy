@@ -37,6 +37,7 @@ import {
 } from "./broker-process.test-helpers.js";
 import {
 	claimCronRuns,
+	deliverClaimedRun,
 	findActiveCronBindings,
 	findOtherBrokersRuns,
 } from "./cron-polling.js";
@@ -553,14 +554,64 @@ describe("runs of another broker", () => {
 		);
 
 	test.each([
-		["started before this process, which is new", 30, 1, true],
-		["started before this process, long ago", 30, 3, false],
-		["started a moment ago beside this process", 1, 60, true],
-		["started long ago beside this process", 3, 60, false],
-	])("%s", async (_name, triggeredMinutes, upMinutes, held) => {
+		["started before this process, which is new", 30, 30, 1, true],
+		["started before this process, whose broker is gone", 30, 30, 3, false],
+		["started before this process and still renewed", 30, 1, 3, true],
+		["started a moment ago beside this process", 1, 1, 60, true],
+		["runs for an hour beside this process", 60, 1, 60, true],
+		["started beside this process, whose broker is gone", 3, 3, 60, false],
+	])("%s", async (_name, triggeredMinutes, renewedMinutes, upMinutes, held) => {
 		await addRun(triggeredMinutes * MINUTE);
+		await db
+			.update(tables.projectCronBinding)
+			.set({
+				updatedAt: sql`NOW() - MAKE_INTERVAL(mins => ${renewedMinutes})`,
+			})
+			.where(eq(tables.projectCronBinding.id, binding.id));
 
 		expect(await find(upMinutes * MINUTE)).toMatchObject(held ? [binding] : []);
+	});
+
+	test("are renewed until they end", async () => {
+		const services = await startServices(scope.deploymentHost);
+		vi.stubEnv("HANDLER_URL", services.url);
+		let answer: () => void = () => undefined;
+		const answered = new Promise<void>((resolve) => (answer = resolve));
+		services.respond = async () => {
+			await answered;
+			return { success: true };
+		};
+		const due = (await findActiveCronBindings())
+			.filter(({ id }) => id === binding.id)
+			.map((row) => ({
+				binding: row,
+				tick: new Date(NOW),
+				tickSecond: Math.floor(NOW / 1000),
+			}));
+		const [claimed] = await claimCronRuns(due, true);
+		const renewedAt = async () =>
+			(await db.query.projectCronBinding.findFirst({
+				where: { id: binding.id },
+			}))!.updatedAt.getTime();
+		const claimedAt = await renewedAt();
+
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			const run = deliverClaimedRun(claimed);
+			await vi.waitFor(() => expect(services.calls).toHaveLength(1));
+			await vi.advanceTimersByTimeAsync(20_000);
+			await vi.waitFor(async () =>
+				expect(await renewedAt()).toBeGreaterThan(claimedAt),
+			);
+
+			answer();
+			await run;
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+			vi.unstubAllEnvs();
+			services.close();
+		}
 	});
 
 	test("are counted when both claim different crons at once", async () => {
@@ -788,7 +839,7 @@ describe("recovery beside another broker", () => {
 
 		test("waits when the call went on to another handler", async () => {
 			vi.stubEnv("HANDLER_HEADLESS_HOST", "handler.test");
-			vi.stubEnv("HANDLER_INTERNAL_PORT", "1");
+			vi.stubEnv("HANDLER_INTERNAL_PORT", "2");
 			vi.spyOn(dns.promises, "resolve4").mockResolvedValue(["127.0.0.1"]);
 			await dispatch(6, SUSPENDED);
 
