@@ -859,6 +859,7 @@ export function createSandboxRoutes(
 			scope: SandboxScope;
 			processId?: unknown;
 			markerPath?: unknown;
+			run?: unknown;
 		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -870,9 +871,13 @@ export function createSandboxRoutes(
 		if (body.markerPath !== undefined && typeof body.markerPath !== "string") {
 			return badRequest("markerPath must be an absolute string");
 		}
+		if (body.run !== undefined && typeof body.run !== "boolean") {
+			return badRequest("run must be a boolean");
+		}
 		const inspectionOptions: SandboxInspectOptions = {
 			processId: body.processId,
 			markerPath: body.markerPath,
+			run: body.run,
 		};
 		try {
 			validateInspectionOptions(inspectionOptions);
@@ -1101,6 +1106,24 @@ export function createSandboxRoutes(
 			return Response.json({ ok: true });
 		} catch (error) {
 			return serverError("stop", error, log);
+		}
+	});
+
+	// A route of its own: an older service would ignore the run on `/stop` and
+	// stop whatever runs now. Here it answers 404 and stops nothing.
+	routes.post("/:externalId/stop-run", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope; run?: unknown }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		if (typeof body.run !== "string" || body.run === "") {
+			return badRequest("run must be the string that inspect returned");
+		}
+		try {
+			return Response.json(await manager.stopRun(resolved.scope, body.run));
+		} catch (error) {
+			return serverError("stop-run", error, log);
 		}
 	});
 
