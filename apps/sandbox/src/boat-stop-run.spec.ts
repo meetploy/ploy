@@ -99,7 +99,7 @@ async function boat(stop: (state: string) => { status: number; next: string }) {
 	return {
 		logger,
 		requests,
-		stop: () => manager.stopRun(scope, run),
+		stop: () => manager.stopRun(scope, run!),
 		status: () => record.status,
 		archived: () => (state = "archived"),
 		inspect: () => manager.inspect(scope),
