@@ -16,6 +16,7 @@ import {
 	startPlatformMetrics,
 	stopPlatformMetrics,
 } from "./platform-metrics.js";
+import { RedactAddressSpanProcessor } from "./redact-address-attributes.js";
 import { getSamplerConfig } from "./samplers/config.js";
 
 const logger = createLogger({ name: "instrumentation" });
@@ -50,7 +51,7 @@ export function initializeInstrumentation(
 	});
 
 	const sdk = new NodeSDK({
-		spanProcessors: [spanProcessor],
+		spanProcessors: [new RedactAddressSpanProcessor(), spanProcessor],
 		sampler,
 		serviceName: config.serviceName,
 		textMapPropagator: propagator,
