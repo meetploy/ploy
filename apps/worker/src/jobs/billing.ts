@@ -109,7 +109,7 @@ export async function processBillingJob(): Promise<void> {
 
 			// No progress means the batch cannot drain; stop rather than re-reading
 			// the same rows for the rest of the run.
-			if (!internalStats.hasProgress) {
+			if (internalStats.internalUsageLogsProcessed === 0) {
 				break;
 			}
 
@@ -144,7 +144,7 @@ export async function processBillingJob(): Promise<void> {
 				BATCH_SIZE,
 			);
 
-			if (!dbStats.hasProgress) {
+			if (dbStats.dbUsageLogsProcessed === 0) {
 				break;
 			}
 

@@ -17,7 +17,6 @@ import { logsRoutes } from "@/routes/logs/ingest.js";
 import { resolveDeploymentRequestLogs } from "@/services/deployment-resolver.js";
 
 import {
-	ANONYMOUS_LIVE_LOG_STREAM,
 	LIVE_LOG_STREAM,
 	redisClient,
 	requestCounterRedisClient,
@@ -162,7 +161,6 @@ async function everythingInRedis(): Promise<string> {
 		seen,
 		await entries(REQUEST_LOG_STREAM),
 		await entries(LIVE_LOG_STREAM),
-		await entries(ANONYMOUS_LIVE_LOG_STREAM),
 		await streamsRedisClient.hgetall(REQUEST_COUNTER_OPEN_KEY),
 	]);
 }
@@ -171,7 +169,6 @@ async function clearRedis(): Promise<void> {
 	await streamsRedisClient.del(
 		REQUEST_LOG_STREAM,
 		LIVE_LOG_STREAM,
-		ANONYMOUS_LIVE_LOG_STREAM,
 		REQUEST_COUNTER_OPEN_KEY,
 		...(await streamsRedisClient.keys("request_counters:*")),
 	);
@@ -310,34 +307,6 @@ describe("a request of a project with request logs off", () => {
 		]);
 	});
 
-	it.each([
-		["application_exception", 200, "applicationExceptionFailures"],
-		["platform_runtime", 500, "platformRuntimeFailures"],
-		// A category of a newer handler, or none: the request is billed anyway.
-		["something_new", 500, "unknownFailures"],
-		[undefined, 503, "unknownFailures"],
-	])(
-		"is counted as failed for %s with status %i",
-		async (failure, statusCode, name) => {
-			const response = await post("/requests/count", {
-				deploymentId: off.deploymentId,
-				organizationId,
-				hour: new Date().toISOString(),
-				kind: "request",
-				statusCode,
-				failure,
-			});
-			expect(response.status).toBe(200);
-			expect(await counters()).toEqual({
-				[offGroup]: {
-					requests: 1,
-					[statusCode === 200 ? "successResponses" : "serverErrorResponses"]: 1,
-					[name]: 1,
-				},
-			});
-		},
-	);
-
 	it("refuses a count that says anything about the caller", async () => {
 		const response = await post("/requests/count", {
 			deploymentId: off.deploymentId,
@@ -365,54 +334,17 @@ describe("a request of a project with request logs off", () => {
 });
 
 describe("a console line of a project with request logs off", () => {
-	it("is kept without its request, its caller or an exact time", async () => {
-		expect((await post("/logs/ingest", consoleLog(off))).status).toBe(200);
-		const [line, ...others] = await entries(ANONYMOUS_LIVE_LOG_STREAM);
-		expect(await entries(LIVE_LOG_STREAM)).toEqual([]);
+	it("is kept with its exact time, without its request and its caller", async () => {
+		const sent = consoleLog(off);
+		expect((await post("/logs/ingest", sent)).status).toBe(200);
+		const [line, ...others] = await entries(LIVE_LOG_STREAM);
 		expect(others).toEqual([]);
 		expect(line).toContain("a line of the app");
-		for (const secret of [...SECRETS, "line-id", off.host]) {
+		for (const secret of [...SECRETS, off.host]) {
 			expect(line).not.toContain(secret);
 		}
-		for (const time of line.match(/\d{4}-\d\d-\d\dT[\d:.]+Z/g) ?? []) {
-			expect(Date.parse(time) % 3_600_000).toBe(0);
-		}
-		expect(line).toMatch(/\d{4}-\d\d-\d\dT/);
-	});
-});
-
-describe("a line of a workflow step", () => {
-	const run = `run-${randomUUID()}`;
-	const line = (of: Target) => {
-		const body = consoleLog(of);
-		return {
-			...body,
-			workflow: { workflowName: "sync", workflowExecutionId: run },
-			event: {
-				...body.event,
-				logs: body.event.logs.map((log) => ({
-					...log,
-					metadata: {
-						workflowStep: { stepName: "fetch", workflowExecutionId: run },
-					},
-				})),
-			},
-		};
-	};
-
-	it.each([
-		["does not name the run with request logs off", () => off, 0],
-		["names the run with request logs full", () => full, 2],
-	])("%s", async (_, target, mentions) => {
-		expect((await post("/logs/ingest", line(target()))).status).toBe(200);
-		const [stored] = await entries(
-			mentions === 0 ? ANONYMOUS_LIVE_LOG_STREAM : LIVE_LOG_STREAM,
-		);
-		expect(stored).toContain('"workflowName":"sync"');
-		expect(stored).toContain('"stepName":"fetch"');
-		expect(stored.split(run)).toHaveLength(mentions + 1);
-		// Tells the worker how to store it.
-		expect(stored.includes('"anonymous":true')).toBe(mentions === 0);
+		expect(line).toContain("line-id");
+		expect(line).toContain(sent.event.logs[0].createdAt);
 	});
 });
 

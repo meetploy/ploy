@@ -1,29 +1,12 @@
-import { context, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
-import { suppressTracing } from "@opentelemetry/core";
+import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 
 import { withQueryTags } from "@meetploy/db";
-import { withRequestLogContext } from "@meetploy/logger";
 
 import { recordPlatformOperation } from "./platform-metrics.js";
 
 export interface BackgroundTaskOptions {
 	serviceName: string;
 	action: string;
-}
-
-/**
- * Runs work that a background task found for a project. If the request logs
- * of that project are off, no line or span says what was done for whom.
- */
-export async function runProjectWork<T>(
-	requestLogsOff: boolean,
-	fn: () => Promise<T>,
-): Promise<T> {
-	return requestLogsOff
-		? await withRequestLogContext({ requestLogs: "off" }, () =>
-				context.with(suppressTracing(context.active()), fn),
-			)
-		: await fn();
 }
 
 export async function runBackgroundTask<T>(

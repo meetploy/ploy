@@ -151,7 +151,6 @@ describe("deployment auth runtime", () => {
 			id: "dep_1",
 			branch: "main",
 			project: {
-				requestLogs: "full",
 				organizationId: "org_1",
 				name: "Shop",
 				repository: { defaultBranch: "main" },
@@ -175,7 +174,6 @@ describe("deployment auth runtime", () => {
 				id: "dep_1",
 				branch,
 				project: {
-					requestLogs: "full",
 					organizationId: "org_1",
 					name: "Shop",
 					repository: defaultBranch ? { defaultBranch } : null,
@@ -246,7 +244,6 @@ describe("deployment auth runtime", () => {
 			id: "dep_1",
 			branch: "release",
 			project: {
-				requestLogs: "full",
 				organizationId: "org_1",
 				name: "Shop",
 				repository: { defaultBranch: "release" },
@@ -317,7 +314,6 @@ describe("deployment auth runtime", () => {
 			id: "dep_1",
 			branch: "main",
 			project: {
-				requestLogs: "full",
 				organizationId: "org_1",
 				name: "Shop",
 				repository: { defaultBranch: "main" },
@@ -394,7 +390,6 @@ describe("shared session domain", () => {
 			id: "dep_1",
 			branch: "main",
 			project: {
-				requestLogs: "full",
 				organizationId: "org_1",
 				name: "Shop",
 				repository: { defaultBranch: "main" },
@@ -546,7 +541,6 @@ describe("shared production auth in trusted previews", () => {
 				branch: "feature",
 				sourceVerified,
 				project: {
-					requestLogs: "full",
 					organizationId: "org_1",
 					name: "Shop",
 					repository: { defaultBranch: "main" },
@@ -564,7 +558,6 @@ it("a verified preview signs into the production account without changing its se
 	findDeployment.mockReset();
 	findBinding.mockReset();
 	const project = {
-		requestLogs: "full",
 		organizationId: "org_1",
 		name: "Shop",
 		repository: { defaultBranch: "main" },
@@ -619,7 +612,6 @@ describe("shared domain trust after removal", () => {
 				id: "dep_1",
 				branch: "main",
 				project: {
-					requestLogs: "full",
 					organizationId: "org_1",
 					name: "Shop",
 					repository: { defaultBranch: "main" },
@@ -693,7 +685,6 @@ describe("deployment auth sign-up email restrictions", () => {
 			id: "dep_1",
 			branch: "main",
 			project: {
-				requestLogs: "full",
 				organizationId: "org_1",
 				name: "Shop",
 				repository: { defaultBranch: "main" },
@@ -841,7 +832,6 @@ describe("deployment auth calls from the app's binding", () => {
 			id: "dep_1",
 			branch: "main",
 			project: {
-				requestLogs: "full",
 				organizationId: "org_1",
 				name: "Shop",
 				repository: { defaultBranch: "main" },

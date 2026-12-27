@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import {
 	db,
@@ -6,11 +6,19 @@ import {
 	tables,
 	WorkflowExecutionStatus,
 } from "@meetploy/db";
-import { storedTimeSql, timeSql } from "@meetploy/db/anonymous-rows";
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { recordProjectFailure } from "@meetploy/tools";
 
-import { settleExecutions } from "./workflow-rows.js";
+/** The columns a failed execution is logged with. */
+export function workflowFailureColumns() {
+	return {
+		id: tables.workflowExecution.id,
+		workflowId: tables.workflowExecution.workflowId,
+		workflowName: tables.workflowExecution.workflowName,
+		sourceProjectId: tables.workflowExecution.sourceProjectId,
+		traceId: tables.workflowExecution.traceId,
+	};
+}
 
 /**
  * Counts executions this caller moved to FAILED and logs each for its
@@ -40,8 +48,10 @@ export async function recordWorkflowFailures(
 			error,
 			requestUrl: `/_ploy/workflow/${encodeURIComponent(execution.workflowName)}`,
 			traceId: execution.traceId ?? execution.id,
-			metadata: { workflowId: execution.workflowId },
-			runMetadata: { workflowExecutionId: execution.id },
+			metadata: {
+				workflowId: execution.workflowId,
+				workflowExecutionId: execution.id,
+			},
 		});
 	}
 }
@@ -52,17 +62,26 @@ export async function recordWorkflowOutcome(
 	outcome: "success" | "failure",
 	values: Partial<typeof tables.workflowExecution.$inferInsert>,
 ): Promise<void> {
-	const changed = await settleExecutions(
-		{
+	const changed = await db
+		.update(tables.workflowExecution)
+		.set({
 			...values,
 			status:
 				outcome === "success"
 					? WorkflowExecutionStatus.COMPLETED
 					: WorkflowExecutionStatus.FAILED,
 			completedAt: new Date(),
-		},
-		eq(tables.workflowExecution.id, id),
-	);
+		})
+		.where(
+			and(
+				eq(tables.workflowExecution.id, id),
+				inArray(tables.workflowExecution.status, [
+					WorkflowExecutionStatus.PENDING,
+					WorkflowExecutionStatus.RUNNING,
+				]),
+			),
+		)
+		.returning(workflowFailureColumns());
 	if (outcome === "failure") {
 		await recordWorkflowFailures(changed, values.errorMessage ?? "");
 		return;
@@ -70,39 +89,6 @@ export async function recordWorkflowOutcome(
 	for (let i = 0; i < changed.length; i++) {
 		recordPlatformOperation("workflow", outcome);
 	}
-}
-
-/**
- * The times of a message that is no longer being delivered. With request logs
- * off they are full hours, except when the next attempt is due.
- */
-function settledQueueTimes(
-	values: Partial<typeof tables.queueMessage.$inferInsert>,
-) {
-	const { queueMessage } = tables;
-	const stored = (
-		name:
-			| "createdAt"
-			| "updatedAt"
-			| "visibleAt"
-			| "acknowledgedAt"
-			| "deadLetteredAt",
-		time = values[name],
-	) =>
-		storedTimeSql(
-			queueMessage.sourceProjectId,
-			time ? timeSql(time, queueMessage[name]) : queueMessage[name],
-		);
-	return {
-		createdAt: stored("createdAt"),
-		updatedAt: stored("updatedAt", new Date()),
-		visibleAt:
-			values.status === MessageStatus.PENDING
-				? values.visibleAt
-				: stored("visibleAt"),
-		acknowledgedAt: stored("acknowledgedAt"),
-		deadLetteredAt: stored("deadLetteredAt"),
-	};
 }
 
 /** Retry errors count as attempts, never as final queue failures. */
@@ -114,7 +100,7 @@ export async function recordQueueOutcome(
 ): Promise<void> {
 	const changed = await db
 		.update(tables.queueMessage)
-		.set({ ...values, ...settledQueueTimes(values) })
+		.set(values)
 		.where(
 			and(
 				eq(tables.queueMessage.id, id),
@@ -171,7 +157,6 @@ async function recordDeadLetter(
 		error,
 		requestUrl: `/_ploy/queue/${encodeURIComponent(name)}`,
 		traceId: message.id,
-		metadata: { queueId: message.queueId },
-		runMetadata: { queueMessageId: message.id },
+		metadata: { queueId: message.queueId, queueMessageId: message.id },
 	});
 }

@@ -100,15 +100,18 @@ describe("initializeInstrumentation", () => {
 
 	it("never starts the span of a request that must not be recorded", () => {
 		const configure = vi.mocked(getNodeAutoInstrumentations);
-		const start = (requestLogs?: { undecidedPaths: string[] }) => {
-			initializeInstrumentation({ serviceName: "test-service", requestLogs });
+		const start = (followRequestLogs?: boolean) => {
+			initializeInstrumentation({
+				serviceName: "test-service",
+				followRequestLogs,
+			});
 			const ignore =
 				configure.mock.lastCall?.[0]?.["@opentelemetry/instrumentation-http"]
 					?.ignoreIncomingRequestHook;
 			return (url: string, headers = {}) =>
 				ignore?.({ url, headers } as IncomingMessage);
 		};
-		const ignores = start({ undecidedPaths: ["/deployment-resolver/"] });
+		const ignores = start(true);
 		expect(ignores("/runtime/project")).toBe(false);
 		expect(ignores("/runtime/project", { "x-ploy-request-logs": "off" })).toBe(
 			true,

@@ -56,10 +56,12 @@ it.each([
 const consoleLine = (message: string) =>
 	JSON.stringify({ timestamp: 1798239324396, level: "log", message });
 
-it("drops the lines of a worker whose request logs are off", () => {
-	expect(filtered(consoleLine("[__hidden__] secret\nsecret"))).toBe("");
-	expect(filtered(consoleLine("stdout: [__hidden__] secret"))).toBe("");
-});
+it.each(["RequestScope", "UserWorkerAttempt", "ServiceCall"])(
+	"drops what the handler tells its tail with __ploy%s",
+	(marker) => {
+		expect(filtered(consoleLine(`{ __ploy${marker}: 'secret' }`))).toBe("");
+	},
+);
 
 it.each([
 	consoleLine("[__worker__] a line of an app"),
@@ -75,7 +77,7 @@ it.each([
 const SERVER = `
 	const line = (message) => console.log(JSON.stringify({ timestamp: 1, level: "log", message }));
 	let count = 0;
-	setInterval(() => { line("tick " + ++count); line("[__hidden__] secret"); }, 100);
+	setInterval(() => { line("tick " + ++count); line("{ __ployRequestScope: secret }"); }, 100);
 	process.on("SIGTERM", () => { line("stopped"); process.exit(7); });
 	console.error("a crash of the runtime");
 `;

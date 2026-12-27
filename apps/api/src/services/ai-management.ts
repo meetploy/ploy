@@ -3,7 +3,6 @@ import { HTTPException } from "hono/http-exception";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus, sql, tables } from "@meetploy/db";
-import { projectLogsOff } from "@meetploy/db/anonymous-rows";
 import { isPaidPlan, createAIToken } from "@meetploy/shared";
 import {
 	issueAIDelegation,
@@ -33,7 +32,7 @@ async function assertAIProjectManager(
 			organizationId: orgId,
 			status: { ne: ProjectStatus.DELETED },
 		},
-		columns: { id: true, ai: true, requestLogs: true },
+		columns: { id: true, ai: true },
 	});
 	if (!project) {
 		throw new HTTPException(404, {
@@ -85,7 +84,6 @@ export async function issueManagedAIDelegation(
 			exp: sessionExpiresAt,
 		},
 		{ ...input },
-		projectLogsOff(project),
 	);
 	if (result instanceof Response) {
 		throw new HTTPException(400, {

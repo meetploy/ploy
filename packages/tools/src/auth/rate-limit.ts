@@ -56,39 +56,25 @@ export const AUTH_RATE_LIMITS = {
 
 export type AuthRateLimitName = keyof typeof AUTH_RATE_LIMITS;
 
-/** Expired windows are dropped this often, and not on every request. */
-const MEMORY_SWEEP_MS = 60_000;
-
-/**
- * Fixed-window, in-process limiter: for projects with request logs off, whose
- * callers must not be stored, for local development and for tests. It holds
- * at most `maxWindows`; beyond that the oldest window is forgotten.
- */
-export function createMemoryRateLimiter(maxWindows = 100_000): RateLimiter {
+/** Fixed-window, in-process limiter for local development and tests. */
+export function createMemoryRateLimiter(): RateLimiter {
 	const windows = new Map<string, { count: number; resetAt: number }>();
-	let sweepAt = 0;
 	return {
 		hit(key, limit, windowSeconds) {
 			const now = Date.now();
-			if (now >= sweepAt) {
-				sweepAt = now + MEMORY_SWEEP_MS;
+			let entry = windows.get(key);
+			if (!entry || entry.resetAt <= now) {
+				entry = { count: 0, resetAt: now + windowSeconds * 1000 };
+				windows.set(key, entry);
+			}
+			entry.count += 1;
+			if (windows.size > 10_000) {
 				for (const [k, v] of windows) {
 					if (v.resetAt <= now) {
 						windows.delete(k);
 					}
 				}
 			}
-			let entry = windows.get(key);
-			if (!entry || entry.resetAt <= now) {
-				entry = { count: 0, resetAt: now + windowSeconds * 1000 };
-				windows.delete(key);
-				if (windows.size >= maxWindows) {
-					const [oldest] = windows.keys();
-					windows.delete(oldest);
-				}
-				windows.set(key, entry);
-			}
-			entry.count += 1;
 			return Promise.resolve({
 				allowed: entry.count <= limit,
 				retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),

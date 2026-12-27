@@ -1,4 +1,3 @@
-import { formatError } from "@/error.js";
 import {
 	assetObjectKey,
 	createS3Client,
@@ -232,8 +231,7 @@ export async function handleImageProxy(
 				},
 			});
 		} catch (error) {
-			const text = "Failed to fetch external image:";
-			report("error", text, [text, formatError(error)], error);
+			report("error", "Failed to fetch external image:", error);
 			return new Response("Failed to fetch external image", { status: 500 });
 		}
 	}
@@ -265,8 +263,7 @@ export async function handleImageProxy(
 			contentEncoding = response.headers.get("content-encoding");
 		}
 	} catch (error) {
-		const text = "Failed to fetch image from S3:";
-		report("error", text, [text, formatError(error)], error);
+		report("error", "Failed to fetch image from S3:", error);
 	}
 
 	if (!body) {

@@ -63,64 +63,21 @@ export function setDiagnosticOrganization(
 	diagnosticScopes.set(context, organizationId);
 }
 
-export interface DiagnosticMiddlewareOptions {
-	/**
-	 * Path prefixes of the routes that look up the project of a request. Their
-	 * lines wait until the route says whether the request may be named.
-	 */
-	undecidedPaths?: readonly string[];
-	/**
-	 * Others can call the service from outside, so the header does not count:
-	 * a caller could hide from its lines and traces with it.
-	 */
-	isPublic?: boolean;
-}
-
-/** How a service may log a request, going by its path and its header. */
+/**
+ * How a service may log a request, going by its path and its header. The
+ * project of a deployment lookup is only known once the route found it.
+ */
 export function initialRequestLogs(
 	path: string,
 	header: string | string[] | undefined,
-	{ undecidedPaths = [], isPublic = false }: DiagnosticMiddlewareOptions = {},
 ): RequestLogMode {
-	if (header !== undefined && !isPublic) {
+	if (header !== undefined) {
 		return "off";
 	}
-	return undecidedPaths.some((prefix) => path.startsWith(prefix))
-		? "undecided"
-		: "full";
+	return path.startsWith("/deployment-resolver/") ? "undecided" : "full";
 }
 
-/** Below 500 the lookup worked and found no project to protect. */
-function decideByStatus(status: number): void {
-	if (requestLogMode() === "undecided") {
-		decideRequestLogs(status < 500 ? "full" : "off");
-	}
-}
-
-/**
- * For a service that others can call: the lines of its `undecidedPaths` wait
- * until the route knows the project. All other requests are left alone.
- */
-export function createUndecidedRequestMiddleware(
-	options: DiagnosticMiddlewareOptions & { isPublic: true },
-) {
-	return createMiddleware(async (c, next) => {
-		const requestLogs = initialRequestLogs(c.req.path, undefined, options);
-		if (requestLogs === "full") {
-			await next();
-			return;
-		}
-		await withRequestLogContext({ requestLogs }, async () => {
-			await next();
-			decideByStatus(c.res.status);
-		});
-	});
-}
-
-export function createDiagnosticMiddleware(
-	service: DiagnosticService,
-	options: DiagnosticMiddlewareOptions = {},
-) {
+export function createDiagnosticMiddleware(service: DiagnosticService) {
 	return createMiddleware(async (c, next) => {
 		const started = performance.now();
 		const candidateId = c.req.header(REQUEST_ID_HEADER);
@@ -131,12 +88,13 @@ export function createDiagnosticMiddleware(
 				requestLogs: initialRequestLogs(
 					c.req.path,
 					c.req.header(REQUEST_LOGS_HEADER),
-					options,
 				),
 			},
 			async () => {
 				await next();
-				decideByStatus(c.res.status);
+				if (requestLogMode() === "undecided") {
+					decideRequestLogs("off");
+				}
 				return requestLogMode();
 			},
 		);

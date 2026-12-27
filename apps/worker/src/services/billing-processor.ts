@@ -11,11 +11,7 @@ import {
 
 import { db, inArray, sql, tables, type SQL } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import {
-	fullHour,
-	isFullHour,
-	resolveMonthlyCpuAllowanceMs,
-} from "@meetploy/shared";
+import { resolveMonthlyCpuAllowanceMs } from "@meetploy/shared";
 
 import type {
 	DBUsageStats,
@@ -66,19 +62,6 @@ async function deductCredits(
 	});
 }
 
-/** Deducts credits without a log line or an `updated_at` that tell when. */
-async function deductCreditsSilently(
-	tx: DbTransaction,
-	organizationId: string,
-	amount: Decimal,
-): Promise<void> {
-	await tx.execute(sql`
-		update organization
-		set credits = ${creditsAfter(amount)}
-		where id = ${organizationId}
-	`);
-}
-
 // Start of the current calendar month, in the UTC wall time timestamps are
 // stored in.
 const CURRENT_PERIOD_SQL = sql.raw(
@@ -100,12 +83,6 @@ const COUNT_COLUMNS = [
 	"client_error_responses",
 	"server_error_responses",
 	"other_responses",
-	"platform_dependency_failures",
-	"platform_runtime_failures",
-	"application_input_failures",
-	"application_exception_failures",
-	"application_response_failures",
-	"unknown_failures",
 ];
 
 /** SQL for the organization's monthly CPU allowance; null means none. */
@@ -203,17 +180,10 @@ export async function processLogBillingBatch(
 			where: {
 				billedAt: { isNull: true },
 			},
-			columns: { id: true, price: true, deploymentId: true, sequence: true },
+			columns: { id: true, price: true, deploymentId: true },
 			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
-		// Stored while request logs of the project were off. They leave no time
-		// behind that is more exact than the hour: see processCounterBillingBatch.
-		const anonymousCost = new Map<string, Decimal>();
-		const [anonymousLogs, fullLogs] = [
-			liveLogs.filter((log) => log.sequence !== null),
-			liveLogs.filter((log) => log.sequence === null),
-		];
 
 		const deploymentIds = [
 			...new Set([
@@ -268,14 +238,7 @@ export async function processLogBillingBatch(
 				const cost = log.price
 					? calculateLiveLogCost().plus(new Decimal(log.price))
 					: calculateLiveLogCost();
-				if (log.sequence === null) {
-					addCost(organizationId, cost);
-				} else {
-					anonymousCost.set(
-						organizationId,
-						cost.plus(anonymousCost.get(organizationId) ?? 0),
-					);
-				}
+				addCost(organizationId, cost);
 			}
 		}
 
@@ -291,21 +254,16 @@ export async function processLogBillingBatch(
 				);
 		}
 
-		for (const [logs, billedAt] of [
-			[fullLogs, now],
-			[anonymousLogs, fullHour(now)],
-		] as const) {
-			if (logs.length > 0) {
-				await tx
-					.update(tables.liveLog)
-					.set({ billedAt })
-					.where(
-						inArray(
-							tables.liveLog.id,
-							logs.map((log) => log.id),
-						),
-					);
-			}
+		if (liveLogs.length > 0) {
+			await tx
+				.update(tables.liveLog)
+				.set({ billedAt: now })
+				.where(
+					inArray(
+						tables.liveLog.id,
+						liveLogs.map((log) => log.id),
+					),
+				);
 		}
 
 		let totalCost = new Decimal(0);
@@ -313,16 +271,13 @@ export async function processLogBillingBatch(
 			await deductCredits(tx, organizationId, cost);
 			totalCost = totalCost.plus(cost);
 		}
-		for (const [organizationId, cost] of anonymousCost) {
-			await deductCreditsSilently(tx, organizationId, cost);
-		}
 		for (const [organizationId, cpuMs] of cpuByOrganization) {
 			await recordCpuUsage(tx, organizationId, cpuMs);
 		}
 
 		return {
 			requestLogsProcessed: requestLogs.length,
-			liveLogsProcessed: fullLogs.length,
+			liveLogsProcessed: liveLogs.length,
 			organizationsUpdated: costByOrganization.size,
 			creditsDeducted: totalCost.toString(),
 			// A full batch on either side means there is very likely more waiting.
@@ -420,7 +375,11 @@ export async function processCounterBillingBatch(
 		await tx.delete(tables.requestCounterBatch).where(billed);
 
 		for (const [organizationId, { cost, cpuTimeNs }] of totals) {
-			await deductCreditsSilently(tx, organizationId, cost);
+			await tx.execute(sql`
+				update organization
+				set credits = ${creditsAfter(cost)}
+				where id = ${organizationId}
+			`);
 			await recordCpuUsage(
 				tx,
 				organizationId,
@@ -433,77 +392,48 @@ export async function processCounterBillingBatch(
 	});
 }
 
-/**
- * Charges the usage of an organization and marks its rows as billed. A row
- * under a full hour was stored while request logs were off, see
- * processLogBillingBatch: it is billed without a trace of when.
- */
-async function billUsage(
-	tx: DbTransaction,
-	organizationId: string,
-	table: typeof tables.internalUsageLog | typeof tables.dbUsageLog,
-	usage: { id: string; createdAt: Date; cost: Decimal }[],
-) {
-	const now = new Date();
-	const sumOf = (rows: typeof usage) =>
-		rows.reduce((sum, row) => sum.plus(row.cost), new Decimal(0));
-	const anonymous = usage.filter((row) => isFullHour(row.createdAt));
-	const named = usage.filter((row) => !isFullHour(row.createdAt));
-	for (const [rows, billedAt] of [
-		[named, now],
-		[anonymous, fullHour(now)],
-	] as const) {
-		if (rows.length > 0) {
-			await tx
-				.update(table)
-				.set({ billedAt })
-				.where(
-					inArray(
-						table.id,
-						rows.map((row) => row.id),
-					),
-				);
-		}
-	}
-
-	const totalCost = sumOf(named);
-	await deductCredits(tx, organizationId, totalCost);
-	if (anonymous.length > 0) {
-		await deductCreditsSilently(tx, organizationId, sumOf(anonymous));
-	}
-	return {
-		processed: named.length,
-		hasProgress: usage.length > 0,
-		creditsDeducted: totalCost.toString(),
-		organizationUpdated: totalCost.greaterThan(0),
-	};
-}
-
 export async function processInternalUsageBilling(
 	organizationId: string,
 	batchSize: number,
 ): Promise<InternalUsageStats> {
 	return await db.transaction(async (tx) => {
 		await lockBillingBatch(tx);
+		const now = new Date();
+		let totalCost = new Decimal(0);
+
 		const internalUsageLogs = await tx.query.internalUsageLog.findMany({
 			where: {
 				organizationId: { eq: organizationId },
 				billedAt: { isNull: true },
 			},
-			columns: { id: true, createdAt: true, price: true },
+			columns: { id: true, price: true },
 			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
-		const { processed, ...stats } = await billUsage(
-			tx,
-			organizationId,
-			tables.internalUsageLog,
-			internalUsageLogs.map((log) => ({
-				...log,
-				cost: new Decimal(log.price || 0),
-			})),
-		);
-		return { internalUsageLogsProcessed: processed, ...stats };
+
+		const logIds: string[] = [];
+
+		for (const log of internalUsageLogs) {
+			if (log.price) {
+				totalCost = totalCost.plus(new Decimal(log.price));
+			}
+			logIds.push(log.id);
+		}
+
+		if (logIds.length > 0) {
+			await tx
+				.update(tables.internalUsageLog)
+				.set({ billedAt: now })
+				.where(inArray(tables.internalUsageLog.id, logIds));
+		}
+
+		await deductCredits(tx, organizationId, totalCost);
+
+		return {
+			internalUsageLogsProcessed: logIds.length,
+			creditsDeducted: totalCost.toString(),
+			organizationUpdated: totalCost.greaterThan(0),
+		};
 	});
 }
 
@@ -513,33 +443,43 @@ export async function processDBUsageBilling(
 ): Promise<DBUsageStats> {
 	return await db.transaction(async (tx) => {
 		await lockBillingBatch(tx);
+		const now = new Date();
+		let totalCost = new Decimal(0);
+
 		const dbUsageLogs = await tx.query.dbUsageLog.findMany({
 			where: {
 				organizationId: { eq: organizationId },
 				billedAt: { isNull: true },
 			},
-			columns: {
-				id: true,
-				createdAt: true,
-				price: true,
-				rowsRead: true,
-				rowsWritten: true,
-			},
+			columns: { id: true, price: true, rowsRead: true, rowsWritten: true },
 			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
-		const { processed, ...stats } = await billUsage(
-			tx,
-			organizationId,
-			tables.dbUsageLog,
-			dbUsageLogs.map((log) => ({
-				...log,
-				// Use the pre-calculated price when the producer set one.
-				cost: log.price
-					? new Decimal(log.price)
-					: calculateDBCost(log.rowsRead, log.rowsWritten),
-			})),
-		);
-		return { dbUsageLogsProcessed: processed, ...stats };
+
+		const logIds: string[] = [];
+
+		for (const log of dbUsageLogs) {
+			// Use the pre-calculated price when the producer set one.
+			const cost = log.price
+				? new Decimal(log.price)
+				: calculateDBCost(log.rowsRead, log.rowsWritten);
+			totalCost = totalCost.plus(cost);
+			logIds.push(log.id);
+		}
+
+		if (logIds.length > 0) {
+			await tx
+				.update(tables.dbUsageLog)
+				.set({ billedAt: now })
+				.where(inArray(tables.dbUsageLog.id, logIds));
+		}
+
+		await deductCredits(tx, organizationId, totalCost);
+
+		return {
+			dbUsageLogsProcessed: logIds.length,
+			creditsDeducted: totalCost.toString(),
+			organizationUpdated: totalCost.greaterThan(0),
+		};
 	});
 }

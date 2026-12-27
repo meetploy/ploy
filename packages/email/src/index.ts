@@ -1,5 +1,4 @@
 export * from "./addresses.js";
-export { endedInboundTimes } from "./anonymous-email.js";
 export * from "./config.js";
 export * from "./dmarc-report-analysis.js";
 export * from "./dmarc-report-parse.js";

@@ -7,14 +7,11 @@ import {
 	lte,
 	OrganizationStatus,
 	ProjectStatus,
-	RequestLogs,
 	sql,
 	tables,
 	LiveLogLevel,
 } from "@meetploy/db";
-import { projectLogsOff } from "@meetploy/db/anonymous-rows";
 import {
-	endedInboundTimes,
 	getInboundEmail,
 	inboundObjectExpiresAt,
 	InboundEmailTooLargeError,
@@ -26,10 +23,9 @@ import {
 	relayReply,
 	composeInboundEmail,
 } from "@meetploy/email";
-import { runProjectWork } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { EMAIL_TRIGGER_HEADER } from "@meetploy/shared";
-import { handlerInternalFetch, insertAnonymousLiveLogs } from "@meetploy/tools";
+import { handlerInternalFetch } from "@meetploy/tools";
 
 import type { EmailNotificationDatabase } from "@meetploy/email";
 
@@ -93,7 +89,7 @@ async function finish(
 	}
 	const updated = await database
 		.update(tables.emailInbound)
-		.set({ ...values, ...endedInboundTimes(values.deliveredAt) })
+		.set({ nextAttemptAt: null, ...values })
 		.where(
 			and(
 				eq(tables.emailInbound.id, row.id),
@@ -228,9 +224,8 @@ async function deferForLimit(
 		if (updated.length > 0) {
 			await recordInboundFailure(
 				row,
-				error,
+				`${error} Delivery is retried after ${resumeAt.toISOString()}.`,
 				tx,
-				` Delivery is retried after ${resumeAt.toISOString()}.`,
 			);
 		}
 	});
@@ -441,70 +436,46 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
  */
 export async function processEmailInboundJob(): Promise<void> {
 	const rows = await claimDueMessages();
-	const projects = await db.query.project.findMany({
-		where: { id: { in: rows.flatMap((row) => row.projectId ?? []) } },
-		columns: { id: true, requestLogs: true },
-	});
-	const projectsById = new Map(projects.map((item) => [item.id, item]));
 	await Promise.all(
-		rows.map((row) =>
-			runProjectWork(
-				row.projectId !== null &&
-					projectLogsOff(projectsById.get(row.projectId)),
-				async () => {
-					try {
-						await deliverInboundEmail(row);
-					} catch (error) {
-						logger.error("Inbound email delivery failed", {
-							inboundId: row.id,
-							err: error instanceof Error ? error : new Error(String(error)),
-						});
-					}
-				},
-			),
-		),
+		rows.map(async (row) => {
+			try {
+				await deliverInboundEmail(row);
+			} catch (error) {
+				logger.error("Inbound email delivery failed", {
+					inboundId: row.id,
+					err: error instanceof Error ? error : new Error(String(error)),
+				});
+			}
+		}),
 	);
 }
-
 async function recordInboundFailure(
 	row: InboundRow,
 	error: string,
-	tx: EmailNotificationDatabase,
-	/** Names a time, so it is left out while request logs are off. */
-	retryNote = "",
+	database: EmailNotificationDatabase,
 ): Promise<void> {
 	if (!row.projectId) {
 		return;
 	}
-	const project = await tx.query.project.findFirst({
+	const project = await database.query.project.findFirst({
 		where: { id: row.projectId, organizationId: row.organizationId },
-		columns: { latestDeploymentId: true, requestLogs: true },
+		columns: { latestDeploymentId: true },
 	});
 	if (!project?.latestDeploymentId) {
 		return;
 	}
-	const keepsRequestLogs = project.requestLogs !== RequestLogs.OFF;
-	const log = {
+	await database.insert(tables.liveLog).values({
 		deploymentId: project.latestDeploymentId,
+		requestUrl: "/_ploy/email/trigger",
 		level: LiveLogLevel.ERROR,
-		message: {
-			message: `EmailDeliveryError: ${`${error}${keepsRequestLogs ? retryNote : ""}`.slice(0, 1000)}`,
-		},
+		message: { message: `EmailDeliveryError: ${error.slice(0, 1000)}` },
 		metadata: {
 			source: "email",
 			projectId: row.projectId,
 			organizationId: row.organizationId,
+			inboundId: row.id,
 			attempt: row.attempts,
 		},
-	};
-	if (!keepsRequestLogs) {
-		await insertAnonymousLiveLogs(tx, [{ ...log, timestamp: new Date() }]);
-		return;
-	}
-	await tx.insert(tables.liveLog).values({
-		...log,
-		metadata: { ...log.metadata, inboundId: row.id },
-		requestUrl: "/_ploy/email/trigger",
 		traceId: row.id,
 		processedAt: new Date(),
 	});

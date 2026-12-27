@@ -39,7 +39,6 @@ const appProject = {
 	organizationId: "org",
 	status: "active",
 	ai: true,
-	requestLogs: "full",
 	organization,
 };
 const sandboxProject = {

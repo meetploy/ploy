@@ -1,14 +1,11 @@
-import { randomUUID } from "node:crypto";
-
 import { Decimal } from "decimal.js";
 import { eq, and } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { recordQueueOutcome } from "@/operation-outcomes.js";
 
-import { db, MessageStatus, RequestLogs, tables } from "@meetploy/db";
-import { logger, requestLogMode } from "@meetploy/logger";
-import { fullHour } from "@meetploy/shared";
+import { db, MessageStatus, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 // Queue pricing constants
 const QUEUE_MESSAGE_RATE = new Decimal("0.000001"); // $1 / 1M messages
@@ -61,7 +58,6 @@ async function logQueueUsage(
 	try {
 		const price = calculateQueuePrice(messageCount);
 		await db.insert(tables.queueUsageLog).values({
-			...rowIdentity(),
 			organizationId,
 			queueId,
 			messageCount,
@@ -75,20 +71,6 @@ async function logQueueUsage(
 			error: error instanceof Error ? error.message : String(error),
 		});
 	}
-}
-
-/**
- * What a new row says about its request. With request logs off that is the
- * full hour; the default id would be made of the exact time.
- */
-function rowIdentity(
-	anonymous = requestLogMode() !== "full",
-): { id: string; createdAt: Date; updatedAt: Date } | undefined {
-	if (!anonymous) {
-		return undefined;
-	}
-	const hour = fullHour(Date.now());
-	return { id: randomUUID(), createdAt: hour, updatedAt: hour };
 }
 
 export const queueRoutes = new Hono();
@@ -105,7 +87,6 @@ queueRoutes.post("/send", async (c) => {
 		const [message] = await db
 			.insert(tables.queueMessage)
 			.values({
-				...rowIdentity(),
 				queueId: req.queueId,
 				sourceProjectId: req.sourceProjectId,
 				sourceDeploymentId: req.sourceDeploymentId,
@@ -145,7 +126,6 @@ queueRoutes.post("/batch-send", async (c) => {
 		const req: BatchSendRequest = await c.req.json();
 
 		const messagesToInsert = req.messages.map((msg) => ({
-			...rowIdentity(),
 			queueId: req.queueId,
 			sourceProjectId: req.sourceProjectId,
 			sourceDeploymentId: req.sourceDeploymentId,
@@ -201,7 +181,6 @@ queueRoutes.post("/receive", async (c) => {
 			},
 			limit: maxMessages,
 			orderBy: (qm, { asc }) => asc(qm.createdAt),
-			with: { sourceProject: { columns: { requestLogs: true } } },
 		});
 
 		if (messages.length === 0) {
@@ -227,10 +206,6 @@ queueRoutes.post("/receive", async (c) => {
 			const [delivery] = await db
 				.insert(tables.queueMessageDelivery)
 				.values({
-					...rowIdentity(
-						message.sourceProjectId !== null &&
-							message.sourceProject?.requestLogs !== RequestLogs.FULL,
-					),
 					messageId: message.id,
 					deploymentId: req.deploymentId,
 					attempt: message.attempt + 1,

@@ -2,8 +2,6 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { runDurationMs, runsSince } from "@/lib/run-times.js";
-
 import {
 	db,
 	ProjectStatus,
@@ -329,7 +327,7 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 	const whereClause: {
 		workflowId: string;
 		status?: { eq: WorkflowExecutionStatus };
-		createdAt?: ReturnType<typeof runsSince>;
+		createdAt?: { gte: Date };
 	} = {
 		workflowId,
 	};
@@ -339,7 +337,7 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 	}
 
 	if (sinceDate) {
-		whereClause.createdAt = runsSince(sinceDate);
+		whereClause.createdAt = { gte: sinceDate };
 	}
 
 	// Get executions with step counts
@@ -352,7 +350,6 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 		offset,
 		orderBy: (workflowExecution, { desc }) => [
 			desc(workflowExecution.createdAt),
-			desc(workflowExecution.id),
 		],
 	});
 
@@ -370,7 +367,10 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 						(s) => s.status === WorkflowStepExecutionStatus.COMPLETED,
 					).length ?? 0;
 
-				const durationMs = runDurationMs(e.startedAt, e.completedAt);
+				let durationMs: number | null = null;
+				if (e.startedAt && e.completedAt) {
+					durationMs = e.completedAt.getTime() - e.startedAt.getTime();
+				}
 
 				return {
 					id: e.id,
@@ -515,7 +515,11 @@ workflowRoutes.openapi(getExecutionDetailsRoute, async (c) => {
 		});
 	}
 
-	const durationMs = runDurationMs(execution.startedAt, execution.completedAt);
+	let durationMs: number | null = null;
+	if (execution.startedAt && execution.completedAt) {
+		durationMs =
+			execution.completedAt.getTime() - execution.startedAt.getTime();
+	}
 
 	return c.json(
 		{

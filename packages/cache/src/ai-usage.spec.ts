@@ -18,8 +18,7 @@ const redis = vi.hoisted(() => ({
 	xdel: vi.fn(),
 	exec: vi.fn(),
 }));
-vi.mock("./redis.js", () => ({ aiUsageRedisClient: redis, NUMBERED: "0-*" }));
-const entry = { stream: AI_USAGE_STREAM, streamId: "1-0" } as const;
+vi.mock("./redis.js", () => ({ aiUsageRedisClient: redis }));
 beforeEach(() => {
 	vi.resetAllMocks();
 	redis.multi.mockReturnValue(redis);
@@ -47,17 +46,16 @@ it("propagates publish failures to the database fallback", async () => {
 	).rejects.toThrow("unavailable");
 });
 it("retains identity on pending redelivery", async () => {
-	redis.xautoclaim.mockResolvedValue(["0-0", []]);
-	redis.xautoclaim.mockResolvedValueOnce([
+	redis.xautoclaim.mockResolvedValue([
 		"0-0",
 		[["1-0", ["data", '{"id":"stable-request"}']]],
 	]);
 	expect(await consumeAIUsage(true)).toEqual([
-		{ ...entry, event: { id: "stable-request" } },
+		{ streamId: "1-0", event: { id: "stable-request" } },
 	]);
 });
 it("atomically acknowledges and deletes committed events", async () => {
-	await acknowledgeAIUsage(entry);
+	await acknowledgeAIUsage("1-0");
 	expect(redis.multi).toHaveBeenCalledOnce();
 	expect(redis.xack).toHaveBeenCalledWith(
 		AI_USAGE_STREAM,
@@ -69,13 +67,13 @@ it("atomically acknowledges and deletes committed events", async () => {
 });
 it("propagates acknowledgement transport failures", async () => {
 	redis.exec.mockRejectedValue(new Error("unavailable"));
-	await expect(acknowledgeAIUsage(entry)).rejects.toThrow();
+	await expect(acknowledgeAIUsage("1-0")).rejects.toThrow();
 });
 it.each([null, [[new Error("unavailable"), null]]])(
 	"propagates aborted or failed acknowledgement transactions",
 	async (result) => {
 		redis.exec.mockResolvedValue(result);
-		await expect(acknowledgeAIUsage(entry)).rejects.toThrow(
+		await expect(acknowledgeAIUsage("1-0")).rejects.toThrow(
 			"AI usage acknowledgement failed",
 		);
 	},

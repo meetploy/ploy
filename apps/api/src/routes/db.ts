@@ -2232,7 +2232,7 @@ dbRoutes.openapi(getQueryDetailRoute, async (c) => {
 			queryHash,
 			createdAt: { gte: cutoffDate },
 		},
-		orderBy: { createdAt: "desc", id: "desc" },
+		orderBy: (sample, { desc }) => [desc(sample.createdAt)],
 		limit: 50,
 	});
 

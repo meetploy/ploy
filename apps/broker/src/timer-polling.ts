@@ -1,20 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 
-import {
-	db,
-	OrganizationStatus,
-	ProjectStatus,
-	TimerEntryStatus,
-	tables,
-} from "@meetploy/db";
-import {
-	fullHourIfSql,
-	requestLogsOff,
-	requestLogsOffSql,
-	storedTimeSql,
-	timeSql,
-} from "@meetploy/db/anonymous-rows";
-import { runBackgroundTask, runProjectWork } from "@meetploy/instrumentation";
+import { db, TimerEntryStatus, tables } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
@@ -32,43 +19,12 @@ const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
  */
 const TIMER_CLAIM_LEASE_SECONDS = 60;
 
-/** How often timers of deleted projects are looked for. */
-const DELETED_PROJECTS_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
-const DELETED_PROJECTS_SWEEP_BATCH = 1000;
-
 let isShuttingDown = false;
 let dropsUnfiredClaims = false;
 const firings = new InFlightWork();
 
 /** Where the last batch ended, so that the next one starts after it. */
 let lastOwner = "";
-
-/**
- * The times of an entry that never fires again. With request logs off, nothing
- * may tell when that was, or when it was last taken.
- */
-function endedTimes() {
-	const { sourceProjectId, scheduledTime, claimedAt, createdAt } =
-		tables.timerEntry;
-	return {
-		scheduledTime: storedTimeSql(sourceProjectId, scheduledTime),
-		claimedAt: storedTimeSql(sourceProjectId, claimedAt),
-		createdAt: storedTimeSql(sourceProjectId, createdAt),
-	};
-}
-
-/**
- * When a repeating entry was last taken, if it is due again at `nextTime`. With
- * request logs off, it stays exact only if the lease still counts by then.
- */
-function claimedAtUntil(nextTime: Date) {
-	const { sourceProjectId, scheduledTime, claimedAt } = tables.timerEntry;
-	const leaseIsOver = sql`${timeSql(nextTime, scheduledTime)} >= ${claimedAt} + make_interval(secs => ${TIMER_CLAIM_LEASE_SECONDS})`;
-	return fullHourIfSql(
-		sql`(${requestLogsOffSql(sourceProjectId)} and ${leaseIsOver})`,
-		claimedAt,
-	);
-}
 
 async function processTimerEntry(
 	entry: typeof tables.timerEntry.$inferSelect & {
@@ -81,7 +37,7 @@ async function processTimerEntry(
 		});
 		await db
 			.update(tables.timerEntry)
-			.set({ status: TimerEntryStatus.CANCELLED, ...endedTimes() })
+			.set({ status: TimerEntryStatus.CANCELLED })
 			.where(
 				and(
 					eq(tables.timerEntry.id, entry.id),
@@ -135,10 +91,7 @@ async function processTimerEntry(
 			);
 			await db
 				.update(tables.timerEntry)
-				.set({
-					scheduledTime: nextTime,
-					claimedAt: claimedAtUntil(nextTime),
-				})
+				.set({ scheduledTime: nextTime })
 				.where(entryWhere);
 
 			logger.info("Recurring timer fired and rescheduled", {
@@ -150,7 +103,7 @@ async function processTimerEntry(
 			// One-shot timer: mark as fired
 			await db
 				.update(tables.timerEntry)
-				.set({ status: TimerEntryStatus.FIRED, ...endedTimes() })
+				.set({ status: TimerEntryStatus.FIRED })
 				.where(entryWhere);
 
 			logger.info("Timer fired", {
@@ -186,77 +139,6 @@ async function isOwnerIndexValid(): Promise<boolean> {
 		where indexrelid = to_regclass('timer_entry_pending_owner_idx') and indisvalid
 	`);
 	return rows.length > 0;
-}
-
-/** Assignments of a raw update that cancels entries, like `endedTimes`. */
-function cancelledEntrySql() {
-	const stored = (column: string) =>
-		storedTimeSql(
-			sql`timer_entry.source_project_id`,
-			sql.raw(`timer_entry.${column}`),
-		);
-	return sql`
-		status = ${TimerEntryStatus.CANCELLED},
-		scheduled_time = ${stored("scheduled_time")},
-		claimed_at = ${stored("claimed_at")},
-		created_at = ${stored("created_at")}`;
-}
-
-/**
- * Cancels the waiting entries of deleted projects whose request logs are off,
- * as they may not be due for years. Finds the projects through
- * `timer_entry_pending_owner_idx` with one step per project, however many
- * entries are waiting.
- */
-export async function cancelTimersOfDeletedProjects(): Promise<void> {
-	if (!(await isOwnerIndexValid())) {
-		return;
-	}
-	const isPending = sql`timer_entry.status = ${sql.raw(`'${TimerEntryStatus.PENDING}'`)}`;
-	const owner = sql`coalesce(timer_entry.source_project_id, timer_entry.timer_id)`;
-	let cancelled: number | null;
-	do {
-		({ rowCount: cancelled } = await db.execute(sql`
-			with recursive owners as (
-				(
-					select ${owner} as owner from timer_entry
-					where ${isPending} order by ${owner} limit 1
-				)
-				union all
-				select next_owner.owner
-				from owners
-				cross join lateral (
-					select ${owner} as owner from timer_entry
-					where ${isPending} and ${owner} > owners.owner
-					order by ${owner} limit 1
-				) next_owner
-			), entries as materialized (
-				select entry.id, entry.timer_id
-				from owners
-				cross join lateral (
-					select id, timer_id from timer_entry
-					where ${isPending} and ${owner} = owners.owner
-						and timer_entry.source_project_id is not null
-						and ${requestLogsOffSql(sql`owners.owner`)}
-						and not exists (
-							select 1 from project
-							join organization
-								on organization.id = project.organization_id
-							where project.id = owners.owner
-								and project.status <> ${ProjectStatus.DELETED}
-								and organization.status <> ${OrganizationStatus.DELETED}
-						)
-					limit ${DELETED_PROJECTS_SWEEP_BATCH}
-				) entry
-				limit ${DELETED_PROJECTS_SWEEP_BATCH}
-			)
-			update timer_entry set ${cancelledEntrySql()}
-			from entries
-			where timer_entry.id = entries.id
-				and timer_entry.timer_id = entries.timer_id
-				and ${isPending}
-		`));
-	} while (!isShuttingDown && cancelled === DELETED_PROJECTS_SWEEP_BATCH);
 }
 
 interface ClaimedTimerEntry {
@@ -381,7 +263,7 @@ export async function claimDueTimerEntries(
 			limit ${limit}
 		), cancelled as (
 			update timer_entry
-			set ${cancelledEntrySql()}
+			set status = ${TimerEntryStatus.CANCELLED}
 			from due_entries
 			where timer_entry.id = due_entries.id
 				and timer_entry.timer_id = due_entries.timer_id
@@ -426,7 +308,6 @@ export async function pollTimerEntries(): Promise<void> {
 		},
 		with: {
 			timer: true,
-			sourceProject: { columns: { requestLogs: true } },
 		},
 		orderBy: (t, { asc }) => asc(t.scheduledTime),
 	});
@@ -439,14 +320,12 @@ export async function pollTimerEntries(): Promise<void> {
 		}
 
 		firings.track(
-			runProjectWork(requestLogsOff(entry), () =>
-				processTimerEntry(entry).catch((error) => {
-					logger.error("Unexpected error processing timer entry", {
-						timerEntryId: entry.id,
-						error: error instanceof Error ? error.message : String(error),
-					});
-				}),
-			),
+			processTimerEntry(entry).catch((error) => {
+				logger.error("Unexpected error processing timer entry", {
+					timerEntryId: entry.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}),
 		);
 	}
 }
@@ -461,22 +340,12 @@ export function startTimerPolling(): StopPolling {
 				() => measureBrokerPoll("timer_poll", pollTimerEntries),
 			),
 	});
-	const sweep = startPollingLoop({
-		name: "timers-of-deleted-projects",
-		intervalMs: DELETED_PROJECTS_SWEEP_INTERVAL_MS,
-		runImmediately: true,
-		poll: () =>
-			runBackgroundTask(
-				{ serviceName: "ploy-broker", action: "cancel-deleted-timers" },
-				cancelTimersOfDeletedProjects,
-			),
-	});
 
 	// Return cleanup function for graceful shutdown
 	return async ({ waitForWork = false } = {}) => {
 		isShuttingDown = true;
 		dropsUnfiredClaims = !waitForWork;
-		await Promise.all([loop.stop(), sweep.stop()]);
+		await loop.stop();
 		if (waitForWork) {
 			await firings.settled();
 		}

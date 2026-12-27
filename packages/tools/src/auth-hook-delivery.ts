@@ -11,22 +11,15 @@ import {
 	sql,
 	tables,
 } from "@meetploy/db";
-import { projectLogsOff } from "@meetploy/db/anonymous-rows";
-import { runProjectWork } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	AUTH_AFTER_HOOKS,
 	AUTH_HOOK_HEADER,
 	AUTH_HOOK_PATH,
-	fullHour,
 	type AuthAfterHookName,
 } from "@meetploy/shared";
 
-import {
-	anonymousHookEvent,
-	callAuthAfterHook,
-	type AuthHookCall,
-} from "./auth/hooks.js";
+import { callAuthAfterHook, type AuthHookCall } from "./auth/hooks.js";
 import {
 	canonicalHandlerHost,
 	handlerInternalFetch,
@@ -40,8 +33,6 @@ export interface AuthHookTarget {
 	projectId: string;
 	deploymentId: string;
 	host: string;
-	/** The project's request logs are off. */
-	anonymous?: boolean;
 }
 
 /**
@@ -120,15 +111,8 @@ function isAfterHook(name: string): name is AuthAfterHookName {
 	return (AUTH_AFTER_HOOKS as readonly string[]).includes(name);
 }
 
-/**
- * Deletes a delivered event, or schedules the next attempt of a failed one.
- * With request logs off, only the time of that attempt is exact.
- */
-async function settle(
-	row: DeliveryRow,
-	failure: unknown,
-	anonymous: boolean,
-): Promise<void> {
+/** Deletes a delivered event, or schedules the next attempt of a failed one. */
+async function settle(row: DeliveryRow, failure: unknown): Promise<void> {
 	if (failure === null) {
 		await db
 			.delete(tables.authHookDelivery)
@@ -152,26 +136,15 @@ async function settle(
 	});
 	await db
 		.update(tables.authHookDelivery)
-		.set({
-			error,
-			...(delay === undefined
-				? {
-						nextAttemptAt: null,
-						failedAt: anonymous ? fullHour(Date.now()) : new Date(),
-					}
-				: { nextAttemptAt: new Date(Date.now() + delay) }),
-			...(anonymous
-				? { createdAt: fullHour(row.createdAt), event: row.event }
-				: {}),
-		})
+		.set(
+			delay === undefined
+				? { nextAttemptAt: null, failedAt: new Date(), error }
+				: { nextAttemptAt: new Date(Date.now() + delay), error },
+		)
 		.where(eq(tables.authHookDelivery.id, row.id));
 }
 
-async function deliver(stored: DeliveryRow, anonymous: boolean): Promise<void> {
-	// Request logs may have been turned off since the event was stored.
-	const row = anonymous
-		? { ...stored, event: anonymousHookEvent(stored.event) }
-		: stored;
+async function deliver(row: DeliveryRow): Promise<void> {
 	let failure: unknown = null;
 	try {
 		if (!isAfterHook(row.hook)) {
@@ -181,7 +154,7 @@ async function deliver(stored: DeliveryRow, anonymous: boolean): Promise<void> {
 	} catch (error) {
 		failure = error;
 	}
-	await settle(row, failure, anonymous);
+	await settle(row, failure);
 }
 
 /**
@@ -194,18 +167,6 @@ export async function sendAuthAfterHook(
 	name: AuthAfterHookName,
 	event: object,
 ): Promise<void> {
-	const { anonymous = false } = target;
-	await runProjectWork(anonymous, () =>
-		send(target, name, anonymous ? anonymousHookEvent(event) : event),
-	);
-}
-
-async function send(
-	target: AuthHookTarget,
-	name: AuthAfterHookName,
-	event: object,
-): Promise<void> {
-	const { anonymous = false } = target;
 	const id =
 		"id" in event && typeof event.id === "string" ? event.id : randomUUID();
 	let row: DeliveryRow | undefined;
@@ -221,7 +182,6 @@ async function send(
 				event,
 				attempts: 1,
 				nextAttemptAt: new Date(Date.now() + LEASE_MS),
-				...(anonymous ? { createdAt: fullHour(Date.now()) } : {}),
 			})
 			.returning();
 	} catch (error) {
@@ -252,7 +212,7 @@ async function send(
 		return;
 	}
 	try {
-		await deliver(row, anonymous);
+		await deliver(row);
 	} catch (error) {
 		// The lease runs out and the job retries it.
 		logger.error("Could not record an auth hook delivery", {
@@ -293,36 +253,32 @@ async function claimDueDeliveries(): Promise<DeliveryRow[]> {
 export async function processAuthHookDeliveries(): Promise<void> {
 	const rows = await claimDueDeliveries();
 	const projectIds = [...new Set(rows.map((row) => row.projectId))];
-	const bindings =
+	const enabled = new Set(
 		projectIds.length === 0
 			? []
-			: await db.query.projectAuthBinding.findMany({
-					where: { projectId: { in: projectIds }, hooksEnabled: true },
-					columns: { projectId: true },
-					with: { project: { columns: { requestLogs: true } } },
-				});
-	const projects = new Map(
-		bindings.map(({ projectId, project }) => [projectId, project]),
+			: (
+					await db.query.projectAuthBinding.findMany({
+						where: { projectId: { in: projectIds }, hooksEnabled: true },
+						columns: { projectId: true },
+					})
+				).map((binding) => binding.projectId),
 	);
 	await Promise.all(
 		rows.map(async (row) => {
-			const anonymous = projectLogsOff(projects.get(row.projectId));
-			await runProjectWork(anonymous, async () => {
-				try {
-					if (!projects.has(row.projectId)) {
-						await db
-							.delete(tables.authHookDelivery)
-							.where(eq(tables.authHookDelivery.id, row.id));
-						return;
-					}
-					await deliver(row, anonymous);
-				} catch (error) {
-					logger.error("Auth hook delivery failed", {
-						eventId: row.id,
-						err: error instanceof Error ? error : new Error(String(error)),
-					});
+			try {
+				if (!enabled.has(row.projectId)) {
+					await db
+						.delete(tables.authHookDelivery)
+						.where(eq(tables.authHookDelivery.id, row.id));
+					return;
 				}
-			});
+				await deliver(row);
+			} catch (error) {
+				logger.error("Auth hook delivery failed", {
+					eventId: row.id,
+					err: error instanceof Error ? error : new Error(String(error)),
+				});
+			}
 		}),
 	);
 	await db

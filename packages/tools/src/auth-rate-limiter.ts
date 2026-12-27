@@ -1,29 +1,34 @@
-import { consumeRateLimit } from "@meetploy/cache";
+import { createHmac } from "node:crypto";
 
-import { createMemoryRateLimiter } from "./auth/rate-limit.js";
+import { consumeRateLimit } from "@meetploy/cache";
 
 import type { RateLimiter } from "./auth/types.js";
 
-/** Email requests fail closed; ordinary sign-in remains available during outages. */
-export const redisAuthRateLimiter: RateLimiter = {
-	hit(key, limit, windowSeconds) {
-		return consumeRateLimit(
-			key,
-			limit,
-			windowSeconds,
-			1,
-			!key.includes(":email"),
-		);
-	},
-};
+function authRateLimiter(storedKey: (key: string) => string): RateLimiter {
+	return {
+		/** Email requests fail closed; ordinary sign-in remains available during outages. */
+		hit(key, limit, windowSeconds) {
+			return consumeRateLimit(
+				storedKey(key),
+				limit,
+				windowSeconds,
+				1,
+				!key.includes(":email"),
+			);
+		},
+	};
+}
+
+export const redisAuthRateLimiter = authRateLimiter((key) => key);
 
 /**
- * With request logs off, the limits of a project are counted in the memory of
- * this process: their keys hold the address of a caller. Each replica counts
- * for itself, and a restart starts over.
+ * The same limits for a project with request logs off. Their keys hold the
+ * address of a caller, so only a hash of them with the project's auth secret is
+ * stored, which expires with the limit.
  */
-const memoryAuthRateLimiter = createMemoryRateLimiter();
-
-export function authRateLimiter(anonymous: boolean): RateLimiter {
-	return anonymous ? memoryAuthRateLimiter : redisAuthRateLimiter;
+export function hashedAuthRateLimiter(secret: string): RateLimiter {
+	return authRateLimiter(
+		(key) =>
+			`ploy-auth:${createHmac("sha256", secret).update(key).digest("hex")}`,
+	);
 }

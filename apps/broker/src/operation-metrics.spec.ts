@@ -2,7 +2,6 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { failAbandonedCronRuns } from "./cron-polling.js";
-import { joinedUpdate } from "./joined-statements.test-helpers.js";
 import {
 	recordQueueOutcome,
 	recordWorkflowOutcome,
@@ -31,7 +30,6 @@ vi.mock("@meetploy/logger", () => ({
 vi.mock("@meetploy/tools", () => ({
 	handlerInternalFetch: mocks.fetch,
 	recordProjectFailure: mocks.failure,
-	settledCronTimes: () => ({ completedAt: new Date() }),
 	startPollingLoop: vi.fn(),
 }));
 vi.mock("@meetploy/db", async () => {
@@ -39,15 +37,11 @@ vi.mock("@meetploy/db", async () => {
 	const { pgTable, text, integer, timestamp } = await import(
 		"drizzle-orm/pg-core"
 	);
-	const { joinedStatements } = await import(
-		"./joined-statements.test-helpers.js"
-	);
 	return {
 		and,
 		eq,
 		lt,
 		db: {
-			...joinedStatements,
 			update: mocks.update,
 			query: {
 				workflowStepExecution: { findMany: async () => [] },
@@ -59,21 +53,10 @@ vi.mock("@meetploy/db", async () => {
 				id: text(),
 				status: text(),
 				attempt: integer(),
-				sourceProjectId: text(),
-				createdAt: timestamp(),
-				updatedAt: timestamp(),
-				visibleAt: timestamp(),
-				acknowledgedAt: timestamp(),
-				deadLetteredAt: timestamp(),
 			}),
 			workflowExecution: pgTable("workflow_execution", {
 				id: text(),
 				status: text(),
-				sourceProjectId: text(),
-				createdAt: timestamp(),
-				updatedAt: timestamp(),
-				startedAt: timestamp(),
-				completedAt: timestamp(),
 			}),
 			cronExecution: pgTable("cron_execution", {
 				id: text(),
@@ -83,7 +66,6 @@ vi.mock("@meetploy/db", async () => {
 			workflowStepExecution: {},
 			workflow: {},
 		},
-		RequestLogs: { FULL: "full", OFF: "off" },
 		MessageStatus: {
 			PROCESSING: "processing",
 			PENDING: "pending",
@@ -112,7 +94,7 @@ function registerOperationMetricsTests() {
 	beforeEach(() => {
 		vi.resetAllMocks();
 		mocks.update.mockReturnValue({ set: mocks.set });
-		mocks.set.mockReturnValue({ ...joinedUpdate, where: mocks.where });
+		mocks.set.mockReturnValue({ where: mocks.where });
 		mocks.where.mockReturnValue({ returning: mocks.returning });
 		mocks.returning.mockResolvedValue([{ id: "operation" }]);
 	});

@@ -1,8 +1,4 @@
-import {
-	fullHour,
-	REQUEST_LOGS_HEADER,
-	type RequestLogsSetting,
-} from "@meetploy/shared";
+import { REQUEST_LOGS_HEADER, type RequestLogsSetting } from "@meetploy/shared";
 
 import type { ResolvedDeployment } from "./api.js";
 
@@ -22,6 +18,25 @@ export function resolvedRequestLogs(
 	// An internal API without the setting belongs to a release in which no
 	// project could turn its request logs off.
 	return deployment.requestLogsOutdated ? "unknown" : "full";
+}
+
+const MAX_HOSTS_PER_PROJECT = 100;
+const MAX_PROJECTS = 10_000;
+const projectHosts = new Map<string, Set<string>>();
+
+/** Remembers a host a project with request logs "off" is served on. */
+export function rememberProjectHost(projectId: string, host: string): void {
+	let hosts = projectHosts.get(projectId);
+	if (!hosts) {
+		if (projectHosts.size >= MAX_PROJECTS) {
+			projectHosts.clear();
+		}
+		hosts = new Set();
+		projectHosts.set(projectId, hosts);
+	}
+	if (hosts.size < MAX_HOSTS_PER_PROJECT) {
+		hosts.add(host.toLowerCase());
+	}
 }
 
 const CORRELATION_HEADERS = [
@@ -52,33 +67,8 @@ export function serviceCallerHeaders(
 	return headers;
 }
 
-const MAX_HOSTS_PER_PROJECT = 100;
-const MAX_PROJECTS = 10_000;
-const projectHosts = new Map<string, Set<string>>();
-
-/** Remembers a host a project with request logs "off" is served on. */
-export function rememberProjectHost(projectId: string, host: string): void {
-	let hosts = projectHosts.get(projectId);
-	if (!hosts) {
-		if (projectHosts.size >= MAX_PROJECTS) {
-			projectHosts.clear();
-		}
-		hosts = new Set();
-		projectHosts.set(projectId, hosts);
-	}
-	if (hosts.size < MAX_HOSTS_PER_PROJECT) {
-		hosts.add(host.toLowerCase());
-	}
-}
-
 /** Headers in which Ploy hands a worker the ids and the address of a caller. */
-const PLATFORM_CALLER_HEADERS = [
-	"x-request-id",
-	"x-trace-id",
-	"traceparent",
-	"tracestate",
-	"x-real-ip",
-];
+const PLATFORM_CALLER_HEADERS = [...CORRELATION_HEADERS, "x-real-ip"];
 
 /**
  * The request a worker of a project with request logs "off" sends to the
@@ -107,20 +97,4 @@ export function anonymousOutboundRequest(
 		}
 	}
 	return new Request(request, { headers });
-}
-
-interface AnonymousLog {
-	id: string;
-	createdAt: string;
-	timestamp: number;
-}
-
-/** A log line that leads back to no request: a random id and the full hour. */
-export function anonymousLog<T extends AnonymousLog>(log: T): T {
-	return {
-		...log,
-		id: crypto.randomUUID(),
-		createdAt: fullHour(new Date(log.createdAt)).toISOString(),
-		timestamp: fullHour(log.timestamp).getTime(),
-	};
 }

@@ -20,8 +20,6 @@ export interface AIUsageEvent extends AIUsage {
 	grantId?: string;
 	route: string;
 	method: string;
-	/** Must tell neither the caller nor when it was, except for the full hour. */
-	anonymous?: boolean;
 	/** Validated app attribution from `x-llmgateway-*` request headers. */
 	attribution?: Record<string, string>;
 	/** Attribution headers dropped as invalid or over a limit. */

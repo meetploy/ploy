@@ -15,7 +15,6 @@ import {
 	sql,
 	tables,
 } from "@meetploy/db";
-import { latestTimeSql } from "@meetploy/db/anonymous-rows";
 import { logger } from "@meetploy/logger";
 
 import type { BlockedAddress } from "@/reputation.js";
@@ -437,9 +436,7 @@ export async function listSuppressionLifts(
  * Of the messages an event is about, the recipients whose block of the same
  * kind was lifted after the message was sent. Both times are database times,
  * and no message can be sent while the block is in place, so this separates
- * late events from new ones exactly. An email stored under its full hour counts
- * as sent after a lift in that hour: the address is rather blocked once more
- * than emailed for longer. Call it with the addresses locked.
+ * late events from new ones exactly. Call it with the addresses locked.
  */
 export async function liftedSinceSent(
 	tx: Transaction,
@@ -456,7 +453,7 @@ export async function liftedSinceSent(
 			lift,
 			and(
 				eq(lift.email, message.toAddress),
-				lte(latestTimeSql(message.createdAt), lift.createdAt),
+				lte(message.createdAt, lift.createdAt),
 			),
 		)
 		.where(

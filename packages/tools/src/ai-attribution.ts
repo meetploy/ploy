@@ -63,12 +63,12 @@ export interface AIAppAttribution {
 
 export interface AIPloyAttribution {
 	organizationId: string;
-	projectId?: string;
+	projectId: string;
 	deploymentId?: string;
 	tenantId?: string;
 	taskId?: string;
 	grantId?: string;
-	requestId?: string;
+	requestId: string;
 }
 
 export function appAttribution(incoming: Headers): AIAppAttribution {

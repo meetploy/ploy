@@ -62,7 +62,6 @@ import {
 import { logger } from "@meetploy/logger";
 import {
 	canManageOrganization,
-	consoleLinesSince,
 	getMaxBranchLength,
 	isReservedDeploymentSubdomain,
 	normalizeLogMessage,
@@ -76,7 +75,6 @@ import {
 	type ResolvedRef,
 } from "@meetploy/source";
 import { isSafePloyConfigPath } from "@meetploy/tools";
-import { ANALYTICS_KINDS } from "@meetploy/tools/analytics-request-logs";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
@@ -850,9 +848,9 @@ const requestLogSettingSchema = z.object({
 	available: z.boolean().openapi({
 		description: "Whether request logs can be turned off on this installation",
 	}),
-	analyticsInUse: z.array(z.enum(ANALYTICS_KINDS)).openapi({
+	retentionDays: z.number().openapi({
 		description:
-			"Analytics that collect data at the moment. They store the time of each visit, so they are turned off together with the request logs.",
+			"How many days the stored request logs of the project are kept, also after they are turned off",
 	}),
 	appliesAt: z.date().nullable().openapi({
 		description:
@@ -923,7 +921,7 @@ const updateRequestLogSetting = createRoute({
 	method: "patch",
 	path: "/{id}/request-log-setting",
 	description:
-		"Choose whether the project keeps request logs. With `off`, requests are only counted for billing. Turning them off deletes the request data stored so far, which must be confirmed with `deleteStoredRequestData`. Web and product analytics cannot be on at the same time; if one is, `turnOffAnalytics` must confirm that it is turned off too. Owners and admins only.",
+		"Choose whether the project keeps request logs. With `off`, requests are only counted for billing. Nothing stored is deleted: it is kept for `retentionDays` as before. Turning them off must be confirmed with `confirmRecordingStops`. Owners and admins only.",
 	request: {
 		params: z.object({ id: z.string() }),
 		body: {
@@ -933,23 +931,19 @@ const updateRequestLogSetting = createRoute({
 					schema: z
 						.strictObject({
 							requestLogs: z.enum(["full", "off"]),
-							deleteStoredRequestData: z.literal("DELETE").optional().openapi({
+							confirmRecordingStops: z.literal(true).optional().openapi({
 								description:
-									"Required to turn request logs off: confirms that the stored request data of the project is deleted for good.",
-							}),
-							turnOffAnalytics: z.literal(true).optional().openapi({
-								description:
-									"Required to turn request logs off while `analyticsInUse` is not empty.",
+									"Required to turn request logs off: confirms that requests are no longer recorded from then on. Nothing stored is deleted.",
 							}),
 						})
 						.refine(
 							(body) =>
 								body.requestLogs === "full" ||
-								body.deleteStoredRequestData === "DELETE",
+								body.confirmRecordingStops === true,
 							{
-								path: ["deleteStoredRequestData"],
+								path: ["confirmRecordingStops"],
 								message:
-									'Turning request logs off deletes the stored request data of the project. Confirm it with "DELETE".',
+									"With request logs off, requests are no longer recorded. Confirm it with true.",
 							},
 						),
 				},
@@ -962,8 +956,7 @@ const updateRequestLogSetting = createRoute({
 			content: {
 				"application/json": { schema: z.object({ message: z.string() }) },
 			},
-			description:
-				"Request logs cannot be turned off on this installation, or analytics are on and `turnOffAnalytics` is missing.",
+			description: "Request logs cannot be turned off on this installation.",
 		},
 	},
 });
@@ -976,12 +969,11 @@ projects.openapi(updateRequestLogSetting, async (c) => {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
 	const { id } = c.req.valid("param");
-	const { requestLogs, turnOffAnalytics } = c.req.valid("json");
+	const { requestLogs } = c.req.valid("json");
 	await changeRequestLogSetting({
 		projectId: id,
 		userId: user.id,
 		requestLogs: requestLogs as RequestLogs,
-		turnOffAnalytics: turnOffAnalytics ?? false,
 	});
 	return c.json(await readRequestLogSetting(id), 200);
 });
@@ -2327,12 +2319,7 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		conditions.push(inArray(tables.liveLog.deploymentId, deploymentIds));
 	}
 	if (timeThreshold) {
-		conditions.push(
-			gte(
-				tables.liveLog.timestamp,
-				consoleLinesSince(timeThreshold, project.requestLogs),
-			),
-		);
+		conditions.push(gte(tables.liveLog.timestamp, timeThreshold));
 	}
 	if (filterLevel) {
 		conditions.push(eq(tables.liveLog.level, filterLevel as LiveLogLevel));
@@ -2346,9 +2333,9 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		.from(tables.liveLog)
 		.where(and(...conditions))
 		.orderBy(
-			...[tables.liveLog.timestamp, tables.liveLog.sequence].map((column) =>
-				timeRange ? asc(column) : desc(column),
-			),
+			timeRange
+				? asc(tables.liveLog.timestamp)
+				: desc(tables.liveLog.timestamp),
 		)
 		.limit(limit);
 

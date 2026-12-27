@@ -6,25 +6,14 @@ import {
 	withStatementTimeout,
 	tables,
 } from "@meetploy/db";
-import { runProjectWork } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { fullHour } from "@meetploy/shared";
-
-import { insertAnonymousLiveLogs } from "./anonymous-live-log.js";
 
 import type { AIUsageEvent } from "@meetploy/shared";
 
-/**
- * Stores the usage of a request. With request logs off, its two rows have
- * nothing in common that leads from one to the other.
- */
 export async function persistAIUsage(event: AIUsageEvent): Promise<void> {
-	const { anonymous } = event;
-	const createdAt = new Date(event.createdAt);
-	const processedAt = anonymous ? fullHour(Date.now()) : new Date();
 	await withStatementTimeout(10_000, async (tx) => {
 		const metadata = {
-			requestId: anonymous ? undefined : event.id,
+			requestId: event.id,
 			deploymentId: event.deploymentId,
 			tenantId: event.tenantId,
 			taskId: event.taskId,
@@ -45,7 +34,7 @@ export async function persistAIUsage(event: AIUsageEvent): Promise<void> {
 			.insert(tables.internalUsageLog)
 			.values({
 				id: event.id,
-				createdAt,
+				createdAt: new Date(event.createdAt),
 				organizationId: event.organizationId,
 				projectId: event.projectId,
 				userId: null,
@@ -54,46 +43,39 @@ export async function persistAIUsage(event: AIUsageEvent): Promise<void> {
 				inputTokens: event.inputTokens,
 				outputTokens: event.outputTokens,
 				price: event.cost,
-				processedAt,
+				processedAt: new Date(),
 				metadata,
 			})
 			.onConflictDoNothing()
 			.returning({ id: tables.internalUsageLog.id });
 		if (inserted.length && event.deploymentId) {
-			const line = {
-				deploymentId: event.deploymentId,
-				level: LiveLogLevel.INFO,
-				kind: LiveLogKind.AI,
-				message: {
-					payload: {
-						type: "ai-request",
-						method: event.method,
-						path: event.route,
-						status: event.status,
-					},
-				},
-				metadata: {
-					...metadata,
-					organizationId: event.organizationId,
-					projectId: event.projectId,
-					model: event.model,
-					inputTokens: event.inputTokens,
-					outputTokens: event.outputTokens,
-				},
-				price: null,
-			};
-			if (anonymous) {
-				await insertAnonymousLiveLogs(tx, [{ ...line, timestamp: createdAt }]);
-				return;
-			}
 			await tx
 				.insert(tables.liveLog)
 				.values({
-					...line,
 					id: event.id,
-					createdAt,
+					createdAt: new Date(event.createdAt),
+					deploymentId: event.deploymentId,
 					requestUrl: `/ai${event.route}`,
-					processedAt,
+					level: LiveLogLevel.INFO,
+					kind: LiveLogKind.AI,
+					message: {
+						payload: {
+							type: "ai-request",
+							method: event.method,
+							path: event.route,
+							status: event.status,
+						},
+					},
+					metadata: {
+						...metadata,
+						organizationId: event.organizationId,
+						projectId: event.projectId,
+						model: event.model,
+						inputTokens: event.inputTokens,
+						outputTokens: event.outputTokens,
+					},
+					price: null,
+					processedAt: new Date(),
 				})
 				.onConflictDoNothing();
 		}
@@ -101,10 +83,6 @@ export async function persistAIUsage(event: AIUsageEvent): Promise<void> {
 }
 
 export async function recordAIUsage(event: AIUsageEvent): Promise<void> {
-	await runProjectWork(event.anonymous ?? false, () => record(event));
-}
-
-async function record(event: AIUsageEvent): Promise<void> {
 	if (event.meteringOutcome !== "priced" || event.finalUsageMissing) {
 		logger.warn("AI usage metering incomplete", {
 			requestId: event.id,
