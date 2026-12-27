@@ -520,7 +520,10 @@ export class SandboxManager {
 			}
 			const prep = await this.prepareLaunch(scope, launch);
 			let record: SandboxRecord;
-			if (existing) {
+			if (existing && launch?.resumeOnly) {
+				// If its machine is gone, the record stays as it is.
+				record = existing;
+			} else if (existing) {
 				const volumeName =
 					existing.volumeName && existing.volumeName !== "pending"
 						? existing.volumeName
@@ -564,6 +567,7 @@ export class SandboxManager {
 						image,
 						launchPolicyKey: launch?.launchPolicyKey ?? null,
 						creationAttempt,
+						...idleSettings(launch),
 					});
 					receiptPersisted = true;
 				} catch (cause) {
@@ -654,6 +658,7 @@ export class SandboxManager {
 						requireMachineType:
 							launch?.machineType !== undefined &&
 							!scope.externalId.startsWith(BUILD_SANDBOX_PREFIX),
+						resumeOnly: launch?.resumeOnly,
 						ttlSeconds: launch?.ttlSeconds,
 						absoluteExpiresAt: record.protectedLease?.expiresAt,
 						resources: launch?.resources,
