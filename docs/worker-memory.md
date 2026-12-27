@@ -45,15 +45,15 @@ The deployment's own logs get a line that says so. Its requests are stored with 
 
 The runtime writes these to the handler's log. `name` starts with `d-<project>-<deployment>`; sizes are bytes. They contain no address, header, body, console output or error text.
 
-| Line starts with                                             | Meaning                                                                                                               |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `dynamic Worker memory is high`                              | Half of the budget is in use, or half of the limit without a budget. At most once per copy and hour                   |
-| `dropped dynamic Worker over its memory budget`              | Replaced at the budget                                                                                                |
-| `kept dynamic Worker that is over its memory budget again`   | It needs that much, see above. Logged once per worker                                                                 |
-| `stopped dynamic Worker at its memory limit`                 | Stopped at the limit. `cause` is `heap`, `external` or `total`                                                        |
-| `paused dynamic Worker after repeated stops`                 | Stopped again, with the length of the pause                                                                           |
-| `evicted dynamic Worker from loader cache`                   | The whole cache was full. `droppedWorkers` and `droppedMemory` are the copies that were unloaded and are still in use |
-| `Worker reached the heap limit; the process cannot continue` | The process is about to end, and this worker is why                                                                   |
+| Line starts with                                           | Meaning                                                                                                               |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `dynamic Worker memory is high`                            | Half of the budget is in use, or half of the limit without a budget. At most once per copy and hour                   |
+| `dropped dynamic Worker over its memory budget`            | Replaced at the budget                                                                                                |
+| `kept dynamic Worker that is over its memory budget again` | It needs that much, see above. Logged once per worker                                                                 |
+| `stopped dynamic Worker at its memory limit`               | Stopped at the limit. `cause` is `heap`, `external` or `total`                                                        |
+| `paused dynamic Worker after repeated stops`               | Stopped again, with the length of the pause                                                                           |
+| `evicted dynamic Worker from loader cache`                 | The whole cache was full. `droppedWorkers` and `droppedMemory` are the copies that were unloaded and are still in use |
+| `Worker reached the heap limit`                            | The process is about to end, and this worker is why. Often logged twice                                               |
 
 `project_analytics_hourly.failed_memory_limit` counts failed requests per project. It misses a worker that is replaced at its budget, as no request fails, so infrastructure should also count the lines above with a log-based metric. This is the one exception to [event-based collection](platform-monitoring.md#event-based-collection-not-logs): the runtime itself has no metrics endpoint. The deployment is the label, as only affected deployments create a series:
 
