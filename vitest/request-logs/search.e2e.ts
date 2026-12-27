@@ -226,6 +226,18 @@ async function spent(): Promise<number> {
 	);
 }
 
+/** How often each kind of work ran, and how many lines it logged. */
+async function ran(): Promise<Record<string, number>> {
+	const { rows } = await db.execute<{ kind: string; count: number }>(
+		sql`select kind, sum(count)::int as count from (
+			select coalesce(trigger::text, 'request') as kind, 1 as count from request_log
+			union all select kind, requests from request_counter_hourly
+			union all select 'line', 1 from live_log
+		) work group by kind`,
+	);
+	return Object.fromEntries(rows.map(({ kind, count }) => [kind, count]));
+}
+
 const storedRows = async (): Promise<Entry[]> => [
 	...(await allRows()),
 	...(await allProjectRows(stack.dbUrl, await stack.databases())),
@@ -243,9 +255,9 @@ const find = (entries: Entry[], texts: string[]) =>
 		.map(({ place, text }) => ({ place, text, found: findTexts(text, texts) }))
 		.filter(({ found }) => found.length > 0);
 
-/** Rows that go on after the change: sums, balances and the state of a job. */
+/** Rows that go on after the change: sums, balances, locks and the state of a job. */
 const CHANGING =
-	/^public\.(organization|project|analytics_cursor|project_analytics_hourly|request_counter_hourly)$/;
+	/^public\.(organization|project|lock|analytics_cursor|project_analytics_hourly|request_counter_hourly)$/;
 
 let ids: string[];
 let laterIds: string[];
@@ -255,6 +267,8 @@ let rowsAfter: Entry[];
 let keysAfter: Entry[];
 let priceWithFull: number;
 let priceWithOff: number;
+let ranWithFull: Record<string, number>;
+let ranWithOff: Record<string, number>;
 
 beforeAll(async () => {
 	stack = await startStack({ worker: APP, cpuLimitMs: 100 });
@@ -291,6 +305,7 @@ beforeAll(async () => {
 	ids = await useEverything("full");
 	await waitForWork(1);
 	priceWithFull = (await spent()) - atStart;
+	ranWithFull = await ran();
 	const { ip } = callerOf("full");
 	await db.execute(sql`create table a_new_table (value jsonb)`);
 	await db.execute(
@@ -316,9 +331,16 @@ beforeAll(async () => {
 	await waitForWork(1);
 	rowsBefore = await storedRows();
 	const beforeOff = await spent();
+	const ranBefore = await ran();
 	laterIds = await useEverything("off");
 	await waitForWork(2);
 	priceWithOff = (await spent()) - beforeOff;
+	ranWithOff = Object.fromEntries(
+		Object.entries(await ran()).map(([kind, count]) => [
+			kind,
+			count - (ranBefore[kind] ?? 0),
+		]),
+	);
 	rowsAfter = await storedRows();
 	keysAfter = await allKeys();
 }, 400_000);
@@ -400,16 +422,21 @@ describe("once request logs are off", () => {
 	});
 
 	it("every earlier row is still there and unchanged", () => {
-		const after = new Set(rowsAfter.map(({ place, text }) => place + text));
+		// A job marks each query about a minute later that it has looked at it.
+		const contentOf = ({ place, text }: Entry) =>
+			place + text.replace(/"insights_processed_at": (null|"[^"]*")/, "");
+		const after = new Set(rowsAfter.map(contentOf));
 		expect(rowsBefore.length).toBeGreaterThan(50);
 		expect(
 			rowsBefore
 				.filter(({ place }) => !CHANGING.test(place))
-				.filter(({ place, text }) => !after.has(place + text)),
+				.filter((entry) => !after.has(contentOf(entry))),
 		).toEqual([]);
 	});
 
 	it("the same traffic costs the same", () => {
+		// If a job was repeated in one of the rounds, this says which.
+		expect(ranWithOff).toEqual(ranWithFull);
 		expect(priceWithFull).toBeGreaterThan(0);
 		expect(priceWithOff).toBeCloseTo(priceWithFull, 9);
 	});
