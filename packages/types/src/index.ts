@@ -104,6 +104,8 @@ export type {
 	SandboxProcessInfo,
 	SandboxProcessOptions,
 	SandboxResourceRecord,
+	SandboxStopOptions,
+	SandboxStopResult,
 	SandboxStartCheck,
 } from "./sandbox.js";
 
