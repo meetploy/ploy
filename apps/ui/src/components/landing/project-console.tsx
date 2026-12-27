@@ -214,7 +214,7 @@ export function ProjectConsole() {
 						value={part.id}
 						keepMounted
 						tabIndex={-1}
-						className="col-start-1 row-start-1 flex min-w-0 flex-col outline-none data-[hidden]:invisible [&[hidden]]:flex"
+						className="col-start-1 row-start-1 flex min-w-0 flex-col outline-none data-[ending-style]:invisible data-[hidden]:invisible [&[hidden]]:flex"
 					>
 						<div className="border-b border-border px-5 py-3 font-mono text-xs text-muted-foreground">
 							{part.file}
