@@ -65,12 +65,13 @@ fi
 # The image sets WORKERD_BIN to Ploy's workerd build, which enforces per-request
 # CPU limits; the npm binary is the fallback for other images.
 # handler-output.sh keeps requests that must not be recorded out of the output.
-# It becomes handler-listen.pl, which becomes workerd, and lets it refuse
-# internal calls while it stops. In this order, the filter of the output does
-# not get the sockets.
+# It becomes handler-listen.pl, which becomes workerd, and lets it refuse new
+# requests and calls while it stops. In this order, the filter of the output
+# does not get the sockets.
 directory=$(dirname "$0")
 exec sh "$directory/handler-output.sh" \
 	perl "$directory/handler-listen.pl" \
+	"${HANDLER_HTTP_ADDR:-*:8080}" \
 	"${HANDLER_INTERNAL_ADDR:-*:8081}" \
 	"${WORKERD_BIN:-/app/node_modules/workerd/bin/workerd}" serve --experimental workerd.capnp \
 	--external-addr "internal=$INTERNAL_ADDR" \

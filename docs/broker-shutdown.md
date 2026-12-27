@@ -59,8 +59,17 @@ Metrics are kept per process. While two brokers run, add up counters, but take t
 
 ## When a handler stops
 
-The broker finds the handlers through DNS, which can go on naming a handler for a while after it was told to stop. After `SIGTERM`, a handler refuses new calls on its internal port, 8081, within milliseconds, also while an earlier call still runs there. The broker then sends the call to the next handler, so the work runs there at once and no attempt is used up. Calls that a handler already runs go on to their end, and then it exits with 0. The public and the preflight port are not affected.
+The broker finds the handlers through DNS, which can go on naming a handler for a while after it was told to stop. After `SIGTERM`, a handler refuses new calls on its internal port, 8081, within milliseconds, also while an earlier call still runs there. The broker then sends the call to the next handler, so the work runs there at once and no attempt is used up. Calls that a handler already runs go on to their end, and then it exits with 0. The preflight port, 8082, is not affected.
 
-In the few milliseconds before the port is closed, a call can still get a connection. It is then reset at once, and the handler has not read it.
+The public port, 8080, refuses new requests in the same way. Open answers, streams and WebSockets go on to their end. The proxy in front of the handlers has to send a refused request to another handler. For Caddy this takes both of these in its `reverse_proxy`:
 
-`infra/handler-listen.pl` does this in the handler image. With a single handler, a refused call ends like any call while no handler can be reached.
+- `lb_retries`. Caddy repeats a refused request with any method, because nothing was sent.
+- `fail_duration`, unless the `lb_policy` itself avoids a handler that just refused. Without it, a policy that prefers one handler for a host picks the same one for every retry, and the client gets a 502 at once.
+
+`max_fails` says how often a handler has to refuse before such a policy picks another one, so `lb_retries` must be at least as high. With `max_fails 2` and `lb_retries 2`, the last try reaches the next handler. If that one refuses as well, the client gets a 502.
+
+In the few milliseconds before a port is closed, a call or a request can still get a connection. It is then reset at once, and the handler has not read it. Caddy repeats such a request only if it is a `GET`, unless `lb_retry_match` says otherwise.
+
+Both ports accept connections shortly before the handler can answer, while it starts. Such a connection waits and is then answered. So a readiness or startup check has to be an HTTP request, not a TCP connection.
+
+`infra/handler-listen.pl` does this in the handler image. With a single handler, a refused call or request ends like any while no handler can be reached.
