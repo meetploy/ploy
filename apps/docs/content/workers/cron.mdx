@@ -118,7 +118,7 @@ Ploy does not stop the code of a run that is cut off, so it can still be running
 
 Code that never ends also keeps using memory after the cut, and each further run that hangs adds to it.
 
-A run that a Ploy release interrupts still shows as running for a little over an hour after it started, and only then as failed. This is the same on every plan, so on Free it shows as running for longer than the 15 minutes a run may take. It does not hold back the next run for that long.
+A run that a Ploy release interrupts still shows as running for a little over an hour after it started, and only then as failed. This is the same on every plan, so on Free it shows as running for longer than the 15 minutes a run may take. It does not hold back the next run for that long. If [error alerts](/platform/error-alerts) are on for the project, each such run sends one, with the time of the next run.
 
 For work that takes longer than one run's CPU limit, trigger a [workflow](/workflows) from the cron handler and split the work into steps.
 

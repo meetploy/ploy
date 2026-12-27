@@ -4,6 +4,7 @@ import {
 	cronMatchesDate,
 	cronRunLimitMs,
 	mostRecentTick,
+	nextTick,
 	parseCronExpression,
 } from "./cron.js";
 
@@ -109,5 +110,28 @@ describe("mostRecentTick", () => {
 		expect(mostRecentTick(fields, now, 65)?.toISOString()).toBe(
 			"2026-01-01T00:00:00.000Z",
 		);
+	});
+});
+
+describe("nextTick", () => {
+	test.each([
+		["0 3 * * *", "2026-03-10T03:00:00Z", "2026-03-11T03:00:00Z"],
+		["0 3 * * *", "2026-03-10T02:59:59.999Z", "2026-03-10T03:00:00Z"],
+		["*/20 6 * * *", "2026-03-10T06:20:00Z", "2026-03-10T06:40:00Z"],
+		["*/10 * * * * *", "2026-03-10T23:59:51Z", "2026-03-11T00:00:00Z"],
+		["0 9 * * 1-5", "2026-03-13T09:00:00Z", "2026-03-16T09:00:00Z"],
+		["0 0 1 1 *", "2026-03-10T00:00:00Z", "2027-01-01T00:00:00Z"],
+		["0 0 29 2 *", "2026-03-10T00:00:00Z", "2028-02-29T00:00:00Z"],
+		["0 0 29 2 1", "2026-03-10T00:00:00Z", "2044-02-29T00:00:00Z"],
+	])("of %s after %s is %s", (expression, after, expected) => {
+		const fields = parseCronExpression(expression);
+		const next = nextTick(fields, new Date(after));
+
+		expect(next).toEqual(new Date(expected));
+		expect(next && cronMatchesDate(fields, next)).toBe(true);
+	});
+
+	test("is null for a date that never comes", () => {
+		expect(nextTick(parseCronExpression("0 0 30 2 *"), new Date())).toBeNull();
 	});
 });

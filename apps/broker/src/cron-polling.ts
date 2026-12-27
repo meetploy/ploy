@@ -18,11 +18,17 @@ import { logger } from "@meetploy/logger";
 import {
 	CRON_RUN_LIMIT_MS,
 	mostRecentTick,
+	nextTick,
 	parseCronExpression,
 	usageLimitsEnforced,
 	type CronField,
 } from "@meetploy/shared";
-import { deliverCronRun, startPollingLoop } from "@meetploy/tools";
+import {
+	cronFailure,
+	deliverCronRun,
+	insertProjectFailure,
+	startPollingLoop,
+} from "@meetploy/tools";
 
 import { jobConcurrency } from "./admission.js";
 import { withRenewedClaim } from "./claim-renewal.js";
@@ -34,6 +40,11 @@ import { measureBrokerPoll } from "./poll-metrics.js";
 // and would read as running forever. A live broker records a run that reaches
 // its limit itself, so the sweep starts a little later.
 export const ABANDONED_CRON_RUN_MS = CRON_RUN_LIMIT_MS + 5 * 60 * 1000;
+/**
+ * An older run is marked without a report: the first sweep after a long outage
+ * must not alert on runs that nobody can act on any more.
+ */
+const REPORTED_CRON_RUN_AGE_MS = 24 * 60 * 60 * 1000;
 const ABANDONED_CRON_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 const CRON_POLL_INTERVAL_MS = Number(process.env.CRON_POLL_INTERVAL) || 1_000;
@@ -467,34 +478,118 @@ export function startCronPolling({
 	};
 }
 
-/** Marks abandoned running executions as failed. Late completions cannot overwrite this terminal outcome or count it again. */
+/** The next time comes early, because an alert email shortens a long error. */
+function cutOffReport(
+	cronExpression: string,
+	scheduledTime: Date,
+	now: Date,
+): string {
+	let next: Date | null = null;
+	try {
+		next = nextTick(parseCronExpression(cronExpression), now);
+	} catch {
+		// An expression that cannot be parsed never comes due.
+	}
+	return [
+		"Cut off, most likely by a Ploy release or restart.",
+		next
+			? `The job runs again at its next scheduled time, ${utcTime(next)}.`
+			: "Its schedule has no next time.",
+		`The run of ${utcTime(scheduledTime)} is not started again, and whether it finished is not known.`,
+	].join(" ");
+}
+
+/** `2026-03-10 03:00 UTC`, with seconds only if there are any. */
+function utcTime(date: Date): string {
+	const [day, time] = date.toISOString().split("T");
+	return `${day} ${time.slice(0, date.getUTCSeconds() ? 8 : 5)} UTC`;
+}
+
+/**
+ * Marks abandoned running executions as failed, and logs the failure of those
+ * that are recent, which is what error alerts are sent from. Late completions
+ * cannot overwrite this terminal outcome or count it again.
+ */
 export async function failAbandonedCronRuns(now = new Date()): Promise<number> {
-	const abandoned = await db
+	const { status, triggeredAt } = tables.cronExecution;
+	const outcome = {
+		status: CronExecutionStatus.FAILED,
+		completedAt: now,
+		errorMessage:
+			"Cut off, most likely by a Ploy release or restart. Whether the run ended is not known. It is not started again; the trigger goes on at its next scheduled time.",
+	};
+	const unreportedBefore = new Date(now.getTime() - REPORTED_CRON_RUN_AGE_MS);
+	const unreported = await db
 		.update(tables.cronExecution)
-		.set({
-			status: CronExecutionStatus.FAILED,
-			completedAt: now,
-			errorMessage:
-				"Cut off, most likely by a Ploy release or restart. Whether the run ended is not known. It is not started again; the trigger goes on at its next scheduled time.",
-		})
+		.set(outcome)
 		.where(
 			and(
-				eq(tables.cronExecution.status, CronExecutionStatus.RUNNING),
-				lt(
-					tables.cronExecution.triggeredAt,
-					new Date(now.getTime() - ABANDONED_CRON_RUN_MS),
-				),
+				eq(status, CronExecutionStatus.RUNNING),
+				lt(triggeredAt, unreportedBefore),
 			),
 		)
 		.returning({ id: tables.cronExecution.id });
-	for (let i = 0; i < abandoned.length; i++) {
+	let abandoned = unreported.length;
+
+	const recent = await db.query.cronExecution.findMany({
+		where: {
+			status: CronExecutionStatus.RUNNING,
+			triggeredAt: {
+				gte: unreportedBefore,
+				lt: new Date(now.getTime() - ABANDONED_CRON_RUN_MS),
+			},
+		},
+		with: {
+			binding: {
+				with: {
+					project: {
+						columns: { status: true },
+						with: { organization: { columns: { status: true } } },
+					},
+				},
+			},
+		},
+	});
+	for (const { binding, ...run } of recent) {
+		// One transaction, so that neither a second broker nor a restart in
+		// between can report a run twice or not at all.
+		const isMarked = await db.transaction(async (tx) => {
+			const marked = await tx
+				.update(tables.cronExecution)
+				.set(outcome)
+				.where(
+					and(
+						eq(tables.cronExecution.id, run.id),
+						eq(status, CronExecutionStatus.RUNNING),
+					),
+				)
+				.returning({ id: tables.cronExecution.id });
+			if (
+				marked.length > 0 &&
+				binding?.project?.status === ProjectStatus.ACTIVE &&
+				binding.project.organization?.status === OrganizationStatus.ACTIVE
+			) {
+				const report = cutOffReport(
+					binding.cronExpression,
+					run.scheduledTime,
+					now,
+				);
+				await insertProjectFailure(
+					{ ...cronFailure(binding, run, report), occurrence: run.id },
+					tx,
+				);
+			}
+			return marked.length > 0;
+		});
+		abandoned += isMarked ? 1 : 0;
+	}
+
+	for (let i = 0; i < abandoned; i++) {
 		recordPlatformOperation("cron", "failure");
 		recordPlatformOperation("cron_attempt", "failure");
 	}
-	if (abandoned.length > 0) {
-		logger.warn("Marked abandoned cron runs as failed", {
-			count: abandoned.length,
-		});
+	if (abandoned > 0) {
+		logger.warn("Marked abandoned cron runs as failed", { count: abandoned });
 	}
-	return abandoned.length;
+	return abandoned;
 }
