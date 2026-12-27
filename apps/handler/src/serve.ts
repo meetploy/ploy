@@ -27,6 +27,7 @@ import {
 	isPrivateNextJsCachePath,
 	usesNextjsIsrCache,
 } from "@/load.js";
+import { OldCopies, replacedWorkerDropAfterMs } from "@/old-copies.js";
 import {
 	handlePreflightRequest,
 	PREFLIGHT_ENTRYPOINT,
@@ -1829,6 +1830,7 @@ interface Env extends DiagnosticEnv {
 	PLOY_CLIENT_IP_HEADER?: string;
 	loader: {
 		get: (id: string | null, factory: () => Promise<WorkerConfig>) => Worker;
+		drop?: (id: string) => boolean;
 	};
 	internal: Fetcher;
 	ai: Fetcher;
@@ -1868,11 +1870,23 @@ interface Env extends DiagnosticEnv {
 	RESPONSE_COMPRESSION?: string;
 	WORKER_STARTUP_CPU_LIMIT_MS?: string;
 	TENANT_CPU_SHARE_LIMIT?: string;
+	REPLACED_WORKER_DROP_AFTER_MS?: string;
 	/** Ingress proxy ranges allowed to set X-Real-IP for web analytics. */
 	WEB_ANALYTICS_TRUSTED_PROXY_CIDRS?: string;
 }
 
 const throttledTenants = new ThrottledTenants();
+const oldCopies = new OldCopies();
+
+function dropOldCopies(env: Env): void {
+	const dropAfterMs = replacedWorkerDropAfterMs(
+		env.REPLACED_WORKER_DROP_AFTER_MS,
+	);
+	if (dropAfterMs > 0) {
+		// Only Ploy's workerd build has drop(); others keep the workers as before.
+		oldCopies.sweep(dropAfterMs, (loaderId) => env.loader.drop?.(loaderId));
+	}
+}
 
 function createBuildingPageResponse(
 	buildUrl: string,
@@ -3503,6 +3517,13 @@ const handler = {
 				// map. Exact browser pins and trusted delivery scopes must fail closed.
 				if (canUseHostFallback) {
 					setDeploymentFallback(host, deployment, staleIfErrorMs);
+					if (deployment) {
+						oldCopies.resolved(
+							host,
+							deployment,
+							replacedWorkerDropAfterMs(env.REPLACED_WORKER_DROP_AFTER_MS),
+						);
+					}
 				}
 			} catch (error) {
 				const fallback = canUseHostFallback
@@ -3943,6 +3964,7 @@ const handler = {
 					}
 				}
 				phase = "load";
+				oldCopies.used(loaderId, deploymentId);
 				const worker = loadDeploymentWorker(
 					env,
 					ctx,
@@ -4095,6 +4117,9 @@ const handler = {
 				attribution: "unknown",
 			});
 			throw error;
+		} finally {
+			// Afterwards, so that a request for an old copy still finds it.
+			dropOldCopies(env);
 		}
 		observation.response_source = responseSource;
 		if (
