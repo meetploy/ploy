@@ -1,4 +1,7 @@
-import type { SandboxCapabilityProfile } from "./sandbox-policy.js";
+import type {
+	SandboxCapabilityProfile,
+	SandboxMachineType,
+} from "./sandbox-policy.js";
 
 export const BUILD_SANDBOX_PREFIX = "ploy-build:";
 // Same value as sandbox-core's PRIVATE_EXECUTION_SANDBOX_PREFIX.
@@ -252,6 +255,14 @@ export interface SandboxInspectionCapabilities {
 	 * cannot enforce it refuses the call.
 	 */
 	readonly launchTtlSeconds?: true;
+	/**
+	 * True only when the platform knows that the sandbox provider applies
+	 * `machineType` (Boat). Absent otherwise, for example on Docker or while the
+	 * platform does not know it yet. Read it again on each request instead of
+	 * storing it. `get(id, { machineType })` sends the size either way, and a
+	 * provider that cannot apply it refuses the call.
+	 */
+	readonly launchMachineType?: true;
 }
 /** Options of `get(id, options)`, applied when an action launches the sandbox. */
 export interface SandboxGetOptions {
@@ -265,6 +276,20 @@ export interface SandboxGetOptions {
 	 * 400; only local development ignores the option there.
 	 */
 	ttlSeconds?: number;
+	/**
+	 * Machine size if a call through this client launches or resumes the sandbox:
+	 * `small` (2 CPUs, 4 GB), `default` (4 CPUs, 8 GB) or `large` (8 CPUs, 16 GB).
+	 * It belongs to the call, like `ttlSeconds`, and is not remembered: send it
+	 * with every `get`. Without it, a project with a sandbox recipe gets `small`,
+	 * also when a bigger sandbox is resumed; any other project gets the
+	 * provider's default, and a resumed sandbox keeps its size. Does not change a
+	 * sandbox that is already running.
+	 *
+	 * If the provider refuses the size, the launch or resume fails; no other size
+	 * is used instead. A provider that cannot apply a size refuses every such
+	 * call with status 400; only local development ignores the option there.
+	 */
+	machineType?: SandboxMachineType;
 }
 /** Answer of `canStart()`, at most 60 seconds old. */
 export type SandboxStartCheck =

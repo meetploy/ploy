@@ -651,6 +651,9 @@ export class SandboxManager {
 						template: launch?.template,
 						templateSnapshotId: launch?.templateSnapshotId,
 						machineType: launch?.machineType,
+						requireMachineType:
+							launch?.machineType !== undefined &&
+							!scope.externalId.startsWith(BUILD_SANDBOX_PREFIX),
 						ttlSeconds: launch?.ttlSeconds,
 						absoluteExpiresAt: record.protectedLease?.expiresAt,
 						resources: launch?.resources,
@@ -745,6 +748,14 @@ export class SandboxManager {
 	 */
 	get launchTtlSeconds(): boolean {
 		return this.runtime.enforcesLaunchTtl === true;
+	}
+
+	/**
+	 * Whether this manager's runtime applies a per-launch machine size
+	 * (`launch.machineType`); workers see it as `launchMachineType`.
+	 */
+	get launchMachineType(): boolean {
+		return this.runtime.appliesLaunchMachineType === true;
 	}
 
 	/** Whether the provider could start a sandbox now; see {@link StartCheck}. */

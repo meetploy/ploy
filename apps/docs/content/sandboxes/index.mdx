@@ -72,6 +72,35 @@ the first request of a newly loaded worker and cron runs wait for it up to 2
 seconds, and later requests up to about half a second. An answer that comes
 after that still counts for the next request.
 
+### Machine size
+
+Choose the machine of a sandbox with `env.SANDBOX.get(id, { machineType })`:
+
+| `machineType` | CPUs | Memory |
+| ------------- | ---- | ------ |
+| `small`       | 2    | 4 GB   |
+| `default`     | 4    | 8 GB   |
+| `large`       | 8    | 16 GB  |
+
+The size belongs to the call, like `ttlSeconds`: Ploy does not remember it, so
+pass it with every `get`. It counts when a call through that client launches or
+resumes the sandbox, and never changes a sandbox that is already running.
+Without `machineType`, a project with a sandbox recipe gets `small`, also when it
+resumes a bigger sandbox. Any other project gets the provider's default size, and
+a resumed sandbox keeps the size it had.
+
+`env.SANDBOX.capabilities.launchMachineType` is `true` once Ploy knows that the
+sandbox provider applies the size, and absent otherwise. Read it again on each
+request.
+
+- **The provider refuses the size**, for example because the sandbox's files don't
+  fit on the smaller machine's disk: the launch or resume fails. Ploy never picks
+  another size for you.
+- **Any other value:** `get` throws a `TypeError`.
+- **Providers without machine sizes**, such as self-hosted Docker: every call
+  through the client fails with status 400, except `inspect`, `resourceRecord` and
+  `destroy`. `ploy dev` accepts the option and ignores it.
+
 ## Basic Example
 
 ```typescript title="src/index.ts"
