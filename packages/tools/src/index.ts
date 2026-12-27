@@ -11,6 +11,7 @@ export * from "./migrations.js";
 export * from "./package-manager.js";
 export * from "./ploy-config.js";
 export * from "./ploy-config-extends.js";
+export * from "./ploy-config-file.js";
 export * from "./polling.js";
 export * from "./project-failure-log.js";
 export * from "./ploy-workspace.js";
