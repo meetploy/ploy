@@ -48,7 +48,10 @@ export async function generateMetadata({
 	return {
 		title,
 		description: comparison.metaDescription,
-		alternates: { canonical: canonical(`/compare/${slug}`) },
+		alternates: {
+			canonical: canonical(`/compare/${slug}`),
+			types: { "text/markdown": canonical(`/compare/${slug}.md`) },
+		},
 		openGraph: {
 			title: ogTitle,
 			description: comparison.metaDescription,
@@ -130,7 +133,7 @@ export default async function ComparePage({ params }: ComparePageProps) {
 						badges: comparison.badges,
 						cta: {
 							primary: {
-								text: "Deploy for free",
+								text: "Start 7-day trial",
 								href: "/signup",
 							},
 							secondary: {

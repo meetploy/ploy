@@ -2,6 +2,7 @@ import { FEATURES_REVIEWED } from "@/app/features/[slug]/_data/feature-seo";
 import { featureData } from "@/app/features/[slug]/_data/features";
 import { alternatives, ALTERNATIVES_REVIEWED } from "@/lib/alternatives";
 import { comparisons, COMPARISONS_REVIEWED } from "@/lib/comparisons";
+import { getGuides, GUIDE_SECTION_KEYS, guidePath } from "@/lib/guides";
 import { PRICING_REVIEWED } from "@/lib/pricing";
 import { canonical } from "@/lib/seo";
 
@@ -124,6 +125,26 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 		}),
 	);
 
+	const allGuides = await getGuides();
+	const guides: MetadataRoute.Sitemap = [
+		...GUIDE_SECTION_KEYS.map((section) => ({
+			url: canonical(`/${section}`),
+			lastModified: latest(
+				allGuides
+					.filter((guide) => guide.section === section)
+					.map((guide) => guide.updated),
+			),
+			changeFrequency: "monthly" as const,
+			priority: 0.8,
+		})),
+		...allGuides.map((guide) => ({
+			url: canonical(guidePath(guide)),
+			lastModified: new Date(guide.updated),
+			changeFrequency: "monthly" as const,
+			priority: 0.8,
+		})),
+	];
+
 	const features: MetadataRoute.Sitemap = Object.keys(featureData).map(
 		(slug) => ({
 			url: canonical(`/features/${slug}`),
@@ -151,6 +172,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
 	return [
 		...staticRoutes,
+		...guides,
 		...features,
 		...compare,
 		...alternativesRoutes,

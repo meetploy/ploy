@@ -376,7 +376,7 @@ export async function drainDeploymentResolver(): Promise<void> {
 async function getProjectWithBindings(projectId: string) {
 	return await db.query.project.findFirst({
 		where: { id: { eq: projectId } },
-		columns: { id: true },
+		columns: { id: true, deploymentProtection: true },
 		with: {
 			organization: { columns: { plan: true, usageLimitedAt: true } },
 			repository: { columns: { defaultBranch: true } },
@@ -453,6 +453,8 @@ export function buildEnvVars(
 	rawEnvVars: Record<string, string>,
 	project: {
 		deploymentUrl: string;
+		deploymentProtection?: "none" | "previews" | "all";
+		defaultBranch?: string;
 	},
 	deployment: {
 		id: string;
@@ -469,6 +471,7 @@ export function buildEnvVars(
 		deployment.branch,
 		customDomainSuffix,
 		customDomain,
+		project,
 	);
 
 	const substitutedEnvVars = substituteEnvVars(rawEnvVars, ployUrls);
@@ -614,7 +617,11 @@ async function resolveProjectBindings(
 		deployment?.commitSha && deployment?.branch
 			? buildEnvVars(
 					rawEnvVars,
-					project,
+					{
+						deploymentUrl: project.deploymentUrl,
+						deploymentProtection: projectWithBindings?.deploymentProtection,
+						defaultBranch,
+					},
 					{
 						id: deployment.id,
 						commitSha: deployment.commitSha,

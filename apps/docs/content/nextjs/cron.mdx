@@ -16,9 +16,7 @@ Run recurring jobs — nightly reports, cleanup passes, billing ticks — alongs
 Add cron triggers in your `ploy.yaml`:
 
 ```yaml title="ploy.yaml"
-kind: dynamic
-build: pnpm build
-out: dist
+kind: nextjs
 db:
   DB: default
 cron:

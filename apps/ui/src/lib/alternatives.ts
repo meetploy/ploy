@@ -51,12 +51,12 @@ export const platforms: Record<PlatformId, Platform> = {
 		openSource: "Yes, AGPLv3",
 		selfHost: "Yes, free",
 		pricing:
-			"Free plan; Pro $10/month per organization; free to self-host with no usage limits",
+			"7-day free trial with a card, then Pro $10/month per organization; Free plan with limits after cancelling; free to self-host with no usage limits",
 		sourceUrl: "https://meetploy.com/pricing",
 		strengths:
 			"Git push deploys Next.js, Vite, and TanStack Start apps, static sites, and TypeScript workers, with SQLite databases, queues, cron, durable workflows, state, file storage, sandboxes, auth, and an AI gateway declared in one ploy.yaml. The whole platform is open source and runs on your own servers.",
 		tradeoffs:
-			"Ploy runs TypeScript and JavaScript, not arbitrary Docker containers, so Python, Go, or Rails services need another home. Databases are SQLite rather than Postgres, git sources are GitHub and Ploy Git, and the ecosystem is younger than the incumbents'.",
+			"Ploy runs TypeScript and JavaScript, not arbitrary Docker containers, so Python, Go, or Rails services need another home. Databases are SQLite rather than Postgres, git sources are GitHub and Ploy Git, and the ecosystem is younger than the incumbents'. The AI gateway is part of the Pro plan. A price for model usage is not published yet.",
 	},
 	vercel: {
 		id: "vercel",
@@ -111,7 +111,7 @@ export const platforms: Record<PlatformId, Platform> = {
 		openSource: "No",
 		selfHost: "No",
 		pricing:
-			"Free $0 with $1 of monthly credit after a 30-day, $5 trial; Hobby $5/month and Pro $20/month minimum usage, then per-second vCPU and memory billing",
+			"Free $0 with $5 of monthly credit after a 30-day trial; Hobby $5/month and Pro $20/month minimum usage, then per-second vCPU and memory billing",
 		sourceUrl: "https://railway.com/pricing",
 		strengths:
 			"Deploys any GitHub repository or Docker image in any language, with one-click Postgres, MySQL, Redis, and MongoDB, cron jobs, preview environments, and a visual project canvas.",
@@ -403,7 +403,7 @@ export const alternatives: AlternativesEntry[] = [
 				question:
 					"Is there a free alternative to Vercel for commercial projects?",
 				answer:
-					"Yes. Vercel's Hobby plan is restricted to personal or non-commercial use. Ploy's Free plan has no such restriction, and Ploy, Coolify, and Dokploy are free to self-host for any purpose their licences allow.",
+					"Yes. Vercel's Hobby plan is restricted to personal or non-commercial use. Ploy, Coolify, and Dokploy are free to self-host for any purpose their licences allow. Ploy's managed cloud starts with a 7-day Pro trial that needs a card; its Free plan, which an organization moves to after cancelling, has no non-commercial restriction.",
 			},
 			{
 				question: "Can I host Next.js without Vercel?",
@@ -499,7 +499,7 @@ export const alternatives: AlternativesEntry[] = [
 			{
 				question: "What is the best free alternative to Netlify?",
 				answer:
-					"For static sites, Cloudflare and Render both host them for free, and Ploy's Free plan covers up to 3 repositories with preview deployments. If you have a server, self-hosted Ploy and Coolify are free with no usage limits.",
+					"For static sites, Cloudflare and Render both host them for free. If you have a server, self-hosted Ploy and Coolify are free with no usage limits. Ploy's managed cloud starts with a 7-day trial of Pro and asks for a card at sign-up.",
 			},
 			{
 				question: "How do I move a site from Netlify?",
@@ -593,7 +593,7 @@ export const alternatives: AlternativesEntry[] = [
 			{
 				question: "Is there a free alternative to Heroku?",
 				answer:
-					"Yes. Render has free web services that spin down when idle, Railway has a Free plan with $1 of monthly credit, and Ploy has a Free plan for TypeScript apps with up to 3 repositories. Ploy, Coolify, and Dokploy are also free to self-host.",
+					"Yes. Render has free web services that spin down when idle, and Railway has a Free plan with $5 of monthly credit whose services sleep when idle. Ploy, Coolify, and Dokploy are free to self-host. Ploy's managed cloud asks for a card at sign-up and is free for the first 7 days.",
 			},
 			{
 				question: "Can Ploy run my Heroku app?",
@@ -629,7 +629,7 @@ export const alternatives: AlternativesEntry[] = [
 		whyLeave: [
 			{
 				title: "The free tier is small",
-				body: "After a 30-day trial with $5 of credit, the Free plan provides $1 of credit per month and caps each service at 1 vCPU and 0.5 GB of RAM.",
+				body: "After a 30-day trial, the Free plan provides $5 of credit per month, puts idle services to sleep, and caps each one at 1 vCPU and 0.5 GB of RAM.",
 			},
 			{
 				title: "Idle services still cost money",
@@ -856,7 +856,7 @@ export const alternatives: AlternativesEntry[] = [
 			{
 				platform: "ploy",
 				bestFor:
-					"Web apps that want hosting, server-side code, a SQL database, auth, and file storage on one open-source platform, with server code available on the free plan.",
+					"Web apps that want hosting, server-side code, a SQL database, auth, and file storage on one open-source platform, with server code on every plan.",
 			},
 		],
 		howToChoose: [

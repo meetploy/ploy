@@ -9,9 +9,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Next.js
 
-Ploy provides first-class support for Next.js applications with access to
-Cloudflare-compatible D1 and KV bindings, plus queues and workflows, through a
-simple integration package.
+To deploy a Next.js app on Ploy, add a `ploy.yaml` with `kind: nextjs` and push.
+The `@meetploy/nextjs` package gives your server code a SQLite database, queues,
+workflows, cron, and key-value state through `getPloyContext()`.
 
 ## Installation
 
@@ -36,27 +36,28 @@ Add a dev script to your `package.json`:
 Create a `ploy.yaml` file in your project root:
 
 ```yaml title="ploy.yaml"
-kind: dynamic
-build: pnpm build
-out: dist
+kind: nextjs
 ```
 
-Update your `next.config.ts` to initialize Ploy bindings in development:
+Update your `next.config.mjs` to initialize Ploy bindings in development:
 
-```typescript title="next.config.ts"
-import type { NextConfig } from "next";
+```js title="next.config.mjs"
 import { initPloyForDev } from "@meetploy/nextjs";
 
 if (process.env.NODE_ENV === "development") {
 	await initPloyForDev();
 }
 
-const nextConfig: NextConfig = {
+/** @type {import("next").NextConfig} */
+const nextConfig = {
 	output: "standalone",
 };
 
 export default nextConfig;
 ```
+
+Use the `.mjs` file name: Next.js loads `next.config.ts` as CommonJS, where the
+top-level `await` fails with `await is not defined`.
 
 <Callout type="info">
 	The `initPloyForDev()` function reads your `ploy.yaml` and sets up mock
@@ -68,7 +69,7 @@ export default nextConfig;
 Ploy builds Next.js 16 and later. Next.js 15 is past the Next.js team's
 support window and no longer receives security fixes, but it still builds:
 the build log shows a warning instead of failing. Builds of older majors fail
-with OpenNext's version check:
+with this version check:
 
 ```text
 ERROR Next.js version 14.2.30 is not supported by the Next.js team.
@@ -388,7 +389,7 @@ Now `getPloyContext()` returns properly typed bindings:
 ```typescript
 const { env } = getPloyContext();
 // env.DB is typed as Database
-// env.STATE is typed as StateBinding (Cloudflare KV-compatible)
+// env.STATE is typed as StateBinding
 ```
 
 ## Next Steps

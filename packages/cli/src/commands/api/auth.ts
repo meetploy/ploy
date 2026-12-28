@@ -73,6 +73,7 @@ export interface AuthUpdateOptions {
 	magicLink?: boolean;
 	emailCode?: boolean;
 	requireEmailVerification?: boolean;
+	verificationLinkSameBrowser?: boolean;
 	sessionExpiry?: number;
 	sessionUpdateAge?: number;
 	sessionMaxLifetime?: number | null;
@@ -212,6 +213,14 @@ export function createAuthCommand(): Command {
 		.option(
 			"--no-require-email-verification",
 			"Let unverified password users sign in",
+		)
+		.option(
+			"--verification-link-same-browser",
+			"Sign in from the verification link only in the browser that signed up",
+		)
+		.option(
+			"--no-verification-link-same-browser",
+			"Sign in the first browser that opens the verification link",
 		)
 		.option(
 			"--session-expiry <seconds>",
@@ -434,6 +443,9 @@ function printBinding(binding: AuthBinding): void {
 	console.log(
 		`  Email verification:   ${binding.requireEmailVerification ? "required" : "not required"}`,
 	);
+	console.log(
+		`  Verification link:    signs in ${binding.verificationLinkSameBrowser ? "only the browser that signed up" : "the first browser to open it"}`,
+	);
 	console.log(`  Session expiry:       ${String(binding.sessionExpiry)}s`);
 	console.log(
 		`  Session refresh:      ${binding.sessionUpdateAge > 0 ? `every ${String(binding.sessionUpdateAge)}s` : "off"}`,
@@ -643,6 +655,7 @@ export async function buildAuthBindingUpdate(
 		magicLinkEnabled: options.magicLink,
 		emailCodeEnabled: options.emailCode,
 		requireEmailVerification: options.requireEmailVerification,
+		verificationLinkSameBrowser: options.verificationLinkSameBrowser,
 		sessionExpiry: options.sessionExpiry,
 		sessionUpdateAge: options.sessionUpdateAge,
 		sessionMaxLifetime: options.sessionMaxLifetime,

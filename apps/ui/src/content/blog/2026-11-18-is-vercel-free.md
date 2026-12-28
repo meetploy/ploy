@@ -2,6 +2,7 @@
 id: "16"
 slug: "is-vercel-free"
 date: "2026-11-18"
+updated: "2026-12-25"
 title: "Is Vercel free? Hobby plan limits explained"
 summary: "Yes, Vercel has a free Hobby plan, but it is limited to personal, non-commercial use and has fixed monthly limits you cannot pay to extend. Here are the Vercel free tier limits, what happens when you hit them, and when you need Pro."
 categories: ["Pricing"]
@@ -67,9 +68,9 @@ You need Pro when the project is commercial, when more than one person deploys, 
 
 ## Is there a free option for commercial projects?
 
-Yes, on other platforms. [Ploy](/), an open-source serverless cloud for apps and AI agents, has a Free plan with up to 3 repositories, 1 concurrent deployment, and unlimited preview deployments, and its terms do not restrict the plan to non-commercial use. Cron triggers on the Free plan are not limited to once a day, and a SQLite database, queues, and durable workflows are included. The whole platform is also free to self-host.
+Yes, on other platforms. [Ploy](/), an open-source serverless cloud for apps and AI agents, is free to self-host, for commercial projects too. Its managed cloud is not free from the first day: you add a card at sign-up, get 7 days of the Pro plan free, and pay $10 per month per organization after that. If you cancel before the trial ends, nothing is charged and the organization moves to the Free plan, whose terms do not restrict it to non-commercial use. Cron triggers on the Free plan are not limited to once a day, and a SQLite database, queues, and durable workflows are included.
 
-The trade-offs are real: Ploy's free plan allows 1 second of CPU time per HTTP request, and custom domains are part of its $10 per month Pro plan. The [pricing page](/pricing) has every limit, and [Vercel alternatives](/alternatives/vercel) lists seven other options.
+The trade-offs are real: Ploy's Free plan covers up to 3 repositories and allows 1 second of CPU time per HTTP request, and custom domains are part of its $10 per month Pro plan. The [pricing page](/pricing) has every limit, and [Vercel alternatives](/alternatives/vercel) lists seven other options.
 
 ## Frequently Asked Questions
 

@@ -28,7 +28,7 @@ npm install -D @meetploy/cli
 | [`ploy init`](/cli/init)   | Create a new project from a template              |
 | [`ploy dev`](/cli/dev)     | Start local development server with hot reloading |
 | [`ploy types`](/cli/types) | Generate TypeScript types from `ploy.yaml`        |
-| [`ploy vite`](/cli/vite)   | Run Cloudflare Vite with `ploy.yaml` config       |
+| [`ploy vite`](/cli/vite)   | Run Vite with your `ploy.yaml` config             |
 | [`ploy push`](/cli/git)    | Push to the project's Ploy Git repository         |
 | [`ploy git`](/cli/git)     | Mint and configure Ploy Git remote URLs           |
 | `ploy build`               | Build your worker project                         |
@@ -100,4 +100,4 @@ To use the `ploy api` commands, authenticate first:
 ploy auth login
 ```
 
-This opens a browser window for OAuth login. Credentials are stored in `~/.ploy/config.json`. You can also set `PLOY_API_TOKEN` as an environment variable to skip interactive login.
+This opens a browser window for OAuth login. Credentials are stored in `~/.ploy/config.json`. On a machine without a browser, such as a CI runner, set `PLOY_API_TOKEN` to the `accessToken` from that file. The token is valid for 30 days; treat it as a password.

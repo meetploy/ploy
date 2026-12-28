@@ -15,6 +15,7 @@ import {
 	Clock,
 	Activity,
 	Loader2,
+	Lock,
 	Server,
 	Wrench,
 	ChevronRight,
@@ -832,6 +833,14 @@ export default function DeploymentDetailPage() {
 									/>
 								)}
 							</div>
+							{deployment.urls && deployment.urls.protection !== "none" && (
+								<p className="text-muted-foreground flex items-start gap-2 text-sm">
+									<Lock className="mt-0.5 size-4 shrink-0" />
+									{deployment.urls.protection === "all"
+										? "This project is private. Its links open only for members of this organization who are signed in to Ploy."
+										: "Previews are private. The SHA and branch links open only for members of this organization who are signed in to Ploy."}
+								</p>
+							)}
 						</div>
 					)}
 

@@ -742,6 +742,7 @@ githubWebhook.post("/webhook", async (c) => {
 									shaPreviewUrl,
 									deploymentPageUrl,
 									deploymentId,
+									isPrivate: project.deploymentProtection !== "none",
 								});
 							}
 
@@ -984,6 +985,7 @@ githubWebhook.post("/webhook", async (c) => {
 							shaPreviewUrl,
 							deploymentPageUrl,
 							deploymentId: existingDeployment.id,
+							isPrivate: project.deploymentProtection !== "none",
 						});
 
 						logger.info("Found deployment for PR opened/reopened/synchronize", {

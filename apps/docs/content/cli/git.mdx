@@ -43,6 +43,8 @@ ploy push main --project proj123
 ploy push feature/login --remote-branch preview
 ```
 
+A push to any branch other than the production branch starts a preview deployment. If the project has [private previews](/platform/deployment-protection), as new projects do, the command says so.
+
 ## `ploy git remote`
 
 Mints a git remote URL for the project. Use `--add` to configure a remote you can push to with plain git.

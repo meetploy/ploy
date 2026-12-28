@@ -16,7 +16,7 @@ auth:
   require_email_verification: true
 ```
 
-Both settings must be booleans. Signup is closed for a **new** production auth binding unless `allow_signups: true` is explicitly configured. Email verification defaults to true; set `require_email_verification: false` to opt out for a new binding, or change **Auth > Settings > Require email verification** for an existing one. Existing stored values, including false, are unchanged. These are insert-only seed values: subsequent deployments preserve dashboard settings and JWT secrets, even when configuration changes or the binding is renamed. Existing signup settings are not silently changed.
+Both settings must be booleans. `verification_link_same_browser` (default false) is a boolean too and is seeded the same way. Signup is closed for a **new** production auth binding unless `allow_signups: true` is explicitly configured. Email verification defaults to true; set `require_email_verification: false` to opt out for a new binding, or change **Auth > Settings > Require email verification** for an existing one. Existing stored values, including false, are unchanged. These are insert-only seed values: subsequent deployments preserve dashboard settings and JWT secrets, even when configuration changes or the binding is renamed. Existing signup settings are not silently changed.
 
 ## First-provisioning 404 diagnosis
 

@@ -1,7 +1,14 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { db, DeploymentStatus, eq, ProjectKind, tables } from "@meetploy/db";
+import {
+	db,
+	DeploymentProtection,
+	DeploymentStatus,
+	eq,
+	ProjectKind,
+	tables,
+} from "@meetploy/db";
 
 import { resolveRoutes } from "./resolve.js";
 
@@ -33,6 +40,7 @@ interface ResolveBody {
 	projectKind?: string;
 	redirect?: { url: string; statusCode: number };
 	environmentVariables?: Record<string, string>;
+	accessProtection?: { signInUrl: string };
 }
 
 async function resolveHost(host: string): Promise<Response> {
@@ -175,6 +183,40 @@ describe("deployment-resolver /resolve — custom domains (integration)", () => 
 		expect(body.deploymentId).toBe(DEPLOYMENT_ID);
 		expect(body.projectId).toBe(PROJECT_ID);
 		expect(body.redirect).toBeUndefined();
+	});
+
+	it("keeps the domain of a new project public, its branch URL private", async () => {
+		const access = async (host: string) =>
+			((await (await resolveHost(host)).json()) as ResolveBody)
+				.accessProtection;
+		expect(await access(SERVING_DOMAIN)).toBeUndefined();
+		expect(await access(`${BASE_URL}.ploy.localtest.me`)).toBeUndefined();
+		expect(await access(`${BASE_URL}---main.ploy.localtest.me`)).toBeDefined();
+	});
+
+	it("never points PLOY_URL of the live site at a private URL", async () => {
+		const setVerified = async (verified: boolean) => {
+			await db
+				.update(tables.customDomain)
+				.set({ verified })
+				.where(eq(tables.customDomain.domain, SERVING_DOMAIN));
+		};
+		await setVerified(false);
+		const ployUrl = async (deploymentProtection: DeploymentProtection) => {
+			await db
+				.update(tables.project)
+				.set({ deploymentProtection })
+				.where(eq(tables.project.id, PROJECT_ID));
+			const res = await resolveHost(`${BASE_URL}.ploy.localtest.me`);
+			return ((await res.json()) as ResolveBody).environmentVariables?.PLOY_URL;
+		};
+		expect(await ployUrl(DeploymentProtection.NONE)).toBe(
+			`http://${BASE_URL}---main.ploy.localtest.me`,
+		);
+		expect(await ployUrl(DeploymentProtection.PREVIEWS)).toBe(
+			`http://${BASE_URL}.ploy.localtest.me`,
+		);
+		await setVerified(true);
 	});
 
 	it("preserves the custom domain for exact runtime delivery", async () => {

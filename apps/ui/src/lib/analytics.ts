@@ -40,7 +40,7 @@ export type OutboundDestination =
 /** Authentication method used for signup/login. */
 export type AuthMethod = "email" | "github" | "passkey";
 
-export type BillingCycle = "monthly" | "annual";
+export type BillingCycle = "monthly";
 
 export interface AnalyticsEventMap {
 	// ---------------------------------------------------------------- marketing
@@ -67,9 +67,6 @@ export interface AnalyticsEventMap {
 		source: string;
 		billing_cycle: BillingCycle;
 	};
-	billing_cycle_toggled: {
-		billing_cycle: BillingCycle;
-	};
 	/** A pricing plan CTA was clicked, before any redirect to checkout/signup. */
 	plan_selected: {
 		plan_name: string;
@@ -86,6 +83,10 @@ export interface AnalyticsEventMap {
 	};
 	alternatives_viewed: {
 		competitor: string;
+	};
+	guide_viewed: {
+		section: string;
+		slug: string;
 	};
 	blog_post_viewed: {
 		slug: string;
@@ -281,12 +282,6 @@ export interface AnalyticsEventMap {
 		error_type: string;
 	};
 	billing_portal_opened: {
-		plan: string;
-	};
-	subscription_cancelled: {
-		plan: string;
-	};
-	subscription_resumed: {
 		plan: string;
 	};
 }

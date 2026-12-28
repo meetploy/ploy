@@ -375,6 +375,7 @@ export async function createProject(
 		console.log(
 			`  URL:          ${data.project.urls?.production ?? data.project.deploymentUrl}`,
 		);
+		printPreviewAccess(data.project);
 		console.log("");
 	} catch (error) {
 		if (error instanceof ApiClientError) {
@@ -388,6 +389,14 @@ export async function createProject(
 			throw error;
 		}
 		process.exit(1);
+	}
+}
+
+function printPreviewAccess(project: { deploymentProtection?: string }): void {
+	if (project.deploymentProtection === "previews") {
+		console.log(
+			"  Previews:     Private. Branch and commit URLs need a Ploy sign-in as a member of this organization.",
+		);
 	}
 }
 
@@ -456,6 +465,7 @@ export async function createPloyProject(
 		console.log(`  Name:         ${data.project.name}`);
 		console.log(`  Repository:   ${data.repository?.name ?? "-"} (Ploy Git)`);
 		console.log(`  Branch:       ${branch}`);
+		printPreviewAccess(data.project);
 		console.log("");
 		console.log("Next steps:");
 		console.log(`  ploy git remote --project ${data.project.id} --add`);
