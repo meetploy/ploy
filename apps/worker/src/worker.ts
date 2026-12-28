@@ -7,7 +7,11 @@ import { closeDatabase } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
-import { startDiagnostics, stopDiagnostics } from "./diagnostics.js";
+import {
+	startDiagnostics,
+	stopDiagnosticMessages,
+	stopDiagnostics,
+} from "./diagnostics.js";
 import { EDGE_TLS_JOBS, executeJob, JOBS } from "./jobs/registry.js";
 import { waitForJobRun } from "./jobs/wake.js";
 import {
@@ -230,8 +234,10 @@ export async function stopWorker(): Promise<void> {
 	isShuttingDown = true;
 	stopController.abort();
 
-	// While the jobs finish, so that it takes no time of its own.
+	// While the jobs finish, so that they take no time of their own.
 	const requestCountersStopped = stopRequestCounterProcessor();
+	const diagnosticMessagesStopped = stopDiagnosticMessages();
+	const aiUsageStopped = stopAIUsageQueueProcessor();
 
 	const pollInterval = 100;
 	// Below the pod's 15s terminationGracePeriodSeconds, leaving time to flush
@@ -259,8 +265,10 @@ export async function stopWorker(): Promise<void> {
 			await stopRequestLogQueueProcessor();
 			await requestCountersStopped;
 			await stopDbUsageLogQueueProcessor();
-			await stopDiagnostics();
-			await stopAIUsageQueueProcessor();
+			await Promise.all([
+				aiUsageStopped,
+				diagnosticMessagesStopped.then(stopDiagnostics),
+			]);
 		}
 	} catch (error) {
 		logger.error(
