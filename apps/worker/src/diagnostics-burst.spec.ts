@@ -2,28 +2,95 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { createServer } from "node:net";
 
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { db, inArray, pool, tables } from "@meetploy/db";
+import { db, inArray, pool, sql, tables } from "@meetploy/db";
 
 import { startDiagnostics, stopDiagnostics } from "./diagnostics.js";
 
+import type * as PubSubModule from "@google-cloud/pubsub";
+import type { SubscriberOptions } from "@google-cloud/pubsub";
 import type { AddressInfo } from "node:net";
 
+/** What the client does with a message: only the first answer counts. */
+class FakeMessage {
+	public answer: "ack" | "nack" | undefined;
+
+	public constructor(
+		public readonly id: string,
+		public readonly data: Buffer,
+	) {}
+
+	public ack(): void {
+		this.answer ??= "ack";
+	}
+
+	public nack(): void {
+		this.answer ??= "nack";
+	}
+}
+
+/** Closes like the client: gives everything back, or waits for the answers. */
+class FakeSubscription extends EventEmitter {
+	public options: SubscriberOptions = {};
+	private readonly delivered: FakeMessage[] = [];
+
+	public deliver(message: FakeMessage): void {
+		this.delivered.push(message);
+		this.emit("message", message);
+	}
+
+	public async close(): Promise<void> {
+		if (this.options.closeOptions?.behavior === "WAIT") {
+			await vi.waitFor(
+				() =>
+					expect(
+						this.delivered.filter((message) => !message.answer),
+					).toHaveLength(0),
+				{ timeout: 10_000, interval: 5 },
+			);
+			return;
+		}
+		for (const message of this.delivered) {
+			message.nack();
+		}
+	}
+}
+
 const pubsub = vi.hoisted(() => ({
-	subscription: undefined as EventEmitter | undefined,
+	subscription: undefined as FakeSubscription | undefined,
 }));
 
-vi.mock("@google-cloud/pubsub", () => ({
+vi.mock("@google-cloud/pubsub", async (importOriginal) => ({
+	...(await importOriginal<typeof PubSubModule>()),
 	PubSub: class {
-		public subscription() {
+		public subscription(_name: string, options: SubscriberOptions) {
+			pubsub.subscription!.options = options;
 			return pubsub.subscription;
 		}
 		public async close() {}
 	},
 }));
 
-const requestIds = Array.from({ length: 31 }, () => randomUUID());
+const requestIds: string[] = [];
+
+function createMessages(count: number): FakeMessage[] {
+	return Array.from({ length: count }, () => {
+		const requestId = randomUUID();
+		requestIds.push(requestId);
+		return new FakeMessage(requestId, accessLog(requestId));
+	});
+}
+
+function deliver(messages: FakeMessage[]): void {
+	for (const message of messages) {
+		pubsub.subscription?.deliver(message);
+	}
+}
+
+function answered(messages: FakeMessage[], answer: "ack" | "nack"): number {
+	return messages.filter((message) => message.answer === answer).length;
+}
 
 function accessLog(requestId: string): Buffer {
 	return Buffer.from(
@@ -59,10 +126,8 @@ async function freePort(): Promise<number> {
 	return port;
 }
 
-beforeAll(async () => {
-	pubsub.subscription = Object.assign(new EventEmitter(), {
-		close: async () => undefined,
-	});
+beforeEach(async () => {
+	pubsub.subscription = new FakeSubscription();
 	vi.stubEnv("PLOY_DIAGNOSTICS_ENABLED", "true");
 	vi.stubEnv("PLOY_DIAGNOSTICS_SUBSCRIPTION", "fixture");
 	vi.stubEnv("PLOY_DIAGNOSTICS_LISTEN_PORT", String(await freePort()));
@@ -70,8 +135,9 @@ beforeAll(async () => {
 	await startDiagnostics();
 });
 
+afterEach(stopDiagnostics);
+
 afterAll(async () => {
-	await stopDiagnostics();
 	await db
 		.delete(tables.requestDiagnosticEvent)
 		.where(inArray(tables.requestDiagnosticEvent.requestId, requestIds));
@@ -82,8 +148,7 @@ afterAll(async () => {
 });
 
 test("a burst of messages leaves database connections for everyone else", async () => {
-	const acked: string[] = [];
-	const nack = vi.fn();
+	const messages = createMessages(31);
 	let mostWaiting = 0;
 	let mostInUse = 0;
 	const watch = setInterval(() => {
@@ -91,15 +156,8 @@ test("a burst of messages leaves database connections for everyone else", async 
 		mostInUse = Math.max(mostInUse, pool.totalCount - pool.idleCount);
 	}, 1);
 	try {
-		for (const requestId of requestIds) {
-			pubsub.subscription?.emit("message", {
-				id: requestId,
-				data: accessLog(requestId),
-				ack: () => acked.push(requestId),
-				nack,
-			});
-		}
-		await vi.waitFor(() => expect(acked).toHaveLength(31), 20_000);
+		deliver(messages);
+		await vi.waitFor(() => expect(answered(messages, "ack")).toBe(31), 20_000);
 	} finally {
 		clearInterval(watch);
 	}
@@ -107,10 +165,60 @@ test("a burst of messages leaves database connections for everyone else", async 
 	expect(mostWaiting).toBe(0);
 	expect(mostInUse).toBeGreaterThan(1);
 	expect(mostInUse).toBeLessThanOrEqual(3);
-	expect(nack).not.toHaveBeenCalled();
 	const stored = await db.query.requestDiagnostic.findMany({
-		where: { requestId: { in: requestIds } },
+		where: { requestId: { in: messages.map((message) => message.id) } },
 		columns: { requestId: true },
 	});
 	expect(stored).toHaveLength(31);
+});
+
+test("a stop gives the waiting messages back at once and finishes the running ones", async () => {
+	const messages = createMessages(13);
+	const inUse = () => pool.totalCount - pool.idleCount;
+	let release: () => void = () => undefined;
+	const released = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let stopped: Promise<void> | undefined;
+	// Holds up whichever message the worker stores, like a slow database.
+	const slowDatabase = db.transaction(async (tx) => {
+		for (const { id } of messages) {
+			await tx.execute(
+				sql`select pg_advisory_xact_lock(hashtextextended(${id}, 0))`,
+			);
+		}
+		deliver(messages);
+		await vi.waitFor(() => expect(inUse()).toBe(4), 10_000);
+		stopped = stopDiagnostics();
+		await released;
+	});
+	try {
+		await vi.waitFor(() => expect(stopped).toBeDefined(), 10_000);
+		expect(answered(messages, "nack")).toBe(10);
+		expect(answered(messages, "ack")).toBe(0);
+		// The subscription may still hand out what it had received.
+		const [late] = createMessages(1);
+		deliver([late]);
+		expect(late.answer).toBe("nack");
+	} finally {
+		release();
+		await slowDatabase;
+	}
+	await stopped;
+
+	expect(answered(messages, "ack")).toBe(3);
+	expect(answered(messages, "nack")).toBe(10);
+	const stored = await db.query.requestDiagnostic.findMany({
+		where: { requestId: { in: messages.map((message) => message.id) } },
+		columns: { requestId: true },
+	});
+	expect(stored.map((row) => row.requestId).sort()).toEqual(
+		messages
+			.filter((message) => message.answer === "ack")
+			.map((message) => message.id)
+			.sort(),
+	);
+	// The worker has 15 seconds, and waits 10 of them for its jobs.
+	const timeout = pubsub.subscription?.options.closeOptions?.timeout;
+	expect(timeout?.milliseconds).toBeLessThan(10_000);
 });
