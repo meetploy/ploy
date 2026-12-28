@@ -12,11 +12,16 @@ import {
 import { buildJobSchema, logSchema, resultSchema } from "@/agent/protocol.js";
 import { buildProject } from "@/services/build-project.js";
 import { resolveCloneCredentials } from "@/services/clone-credentials.js";
+import { compactsWorkers } from "@/services/compact-worker.js";
 import {
 	deploymentDeadline,
 	DEPLOYMENT_TIMEOUT_MINUTES,
 } from "@/services/deployment-timeout.js";
 import { runningDeployments } from "@/services/lock-manager.js";
+import {
+	validateBuiltPloyConfig,
+	type PloyConfig,
+} from "@/services/ploy-config.js";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { killActiveProcess } from "@/utils/exec-stream.js";
 
@@ -29,7 +34,6 @@ import {
 	BuildLogLevel,
 	type BuildMachineType,
 } from "@meetploy/shared/build-enums";
-import { validatePloyConfig, type PloyConfig } from "@meetploy/tools/build";
 import {
 	requestSandbox,
 	SandboxControlError,
@@ -419,6 +423,7 @@ export async function executeBuild(
 		installBase,
 		buildCommandInInstallBase,
 		ployConfigPath,
+		compactWorkers: compactsWorkers(),
 	});
 	const scope: SandboxScope = {
 		organizationId: deployment.project.organizationId,
@@ -702,10 +707,27 @@ export async function executeBuild(
 					);
 				}
 				let launching = Date.now();
+				let waiting = false;
 				const launchSandbox = () =>
 					retryTransient(
 						() => call("launch", { launch: sandboxLaunch }, 240_000),
 						signal,
+						{
+							onRetry: (error) => {
+								if (
+									!waiting &&
+									error instanceof SandboxControlError &&
+									error.code === "capacity"
+								) {
+									waiting = true;
+									addLogEntry(
+										deploymentId,
+										BuildLogLevel.INFO,
+										"Waiting for a free build machine.",
+									);
+								}
+							},
+						},
 					);
 				try {
 					await launchSandbox();
@@ -914,7 +936,7 @@ export async function executeBuild(
 			JSON.parse(await readFile(manifestPath, "utf8")),
 		);
 		const ployConfig = result.ployConfig
-			? validatePloyConfig(result.ployConfig as PloyConfig)
+			? validateBuiltPloyConfig(result.ployConfig as PloyConfig)
 			: null;
 		built = true;
 		return {

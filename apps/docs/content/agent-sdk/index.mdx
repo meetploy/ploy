@@ -78,8 +78,8 @@ That's it. The SDK handles the durable workflow loop, AI calls, tool execution, 
 
 When a user sends a message:
 
-1. `handleMessage()` loads or creates the user's workspace
-2. If a run is already active, the message is queued
+1. `handleMessage()` loads or creates the user's workspace and queues the message
+2. If a run is already active, the message waits for it to end
 3. Otherwise, a durable workflow is triggered
 4. The workflow loops: call the AI, execute any tool calls, repeat
 5. When the AI responds without tool calls, the run completes

@@ -27,6 +27,7 @@ import {
 } from "./docker.js";
 import { ensureSandboxImage } from "./image.js";
 import { defaultLogger, type SandboxLogger } from "./log.js";
+import { START_CHECK_TIMEOUT_MS } from "./start-check.js";
 
 import type {
 	RuntimeExecOptions,
@@ -83,7 +84,7 @@ export class DockerRuntime implements SandboxRuntime {
 	}
 
 	isAvailable(): Promise<boolean> {
-		return dockerAvailable();
+		return dockerAvailable(START_CHECK_TIMEOUT_MS);
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {

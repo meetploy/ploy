@@ -14,6 +14,8 @@ import {
 import { renderPlatformMetrics } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
+import { startDbService } from "./start-db-service.js";
+
 /**
  * A database server that refuses an answer for lack of memory, driven over the
  * HTTP routes of the DB service. The stand-in server reports it the way libSQL
@@ -27,17 +29,16 @@ const BUDGET_MS = 3_000;
 const AFTER_PAUSE_MS = 700;
 const LATE_START = "late start";
 
-const { DB_SERVICE_URL, upstream } = vi.hoisted(() => {
-	const port = "41520";
-	process.env.PORT = port;
+const { upstream } = vi.hoisted(() => {
 	process.env.HOST = "127.0.0.1";
 	process.env.QUERY_PLAN_SAMPLE_RATE = "0";
 	process.env.DB_MAX_UNANSWERED_STATEMENTS = "3";
 	return {
-		DB_SERVICE_URL: `http://127.0.0.1:${port}`,
 		upstream: { url: "" },
 	};
 });
+
+let dbServiceUrl: string;
 
 vi.mock("@meetploy/cache", () => ({
 	publishDbUsageLogEntry: async () => undefined,
@@ -205,7 +206,7 @@ async function send(
 	}: { budgetMs?: number; signal?: AbortSignal } = {},
 ): Promise<Answer> {
 	const start = performance.now();
-	const response = await fetch(`${DB_SERVICE_URL}/`, {
+	const response = await fetch(`${dbServiceUrl}/`, {
 		method: "POST",
 		headers: { "X-Ploy-Db-Budget-Ms": String(budgetMs) },
 		body: JSON.stringify({ databaseId, ...body }),
@@ -296,10 +297,7 @@ describe("an answer that the server refuses for lack of memory", () => {
 			throw new Error("Missing upstream address");
 		}
 		upstream.url = `http://127.0.0.1:${String(address.port)}`;
-		await import("../src/serve.js");
-		await vi.waitFor(async () => {
-			expect((await fetch(DB_SERVICE_URL)).ok).toBe(true);
-		});
+		dbServiceUrl = await startDbService();
 	});
 
 	afterAll(() => {

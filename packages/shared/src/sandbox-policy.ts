@@ -26,6 +26,17 @@ export function isSandboxCapabilityProfile(
 	);
 }
 
+/** Machine sizes a sandbox launch may ask for, named after the Boat machine types. */
+export const SANDBOX_MACHINE_TYPES = ["small", "default", "large"] as const;
+
+export type SandboxMachineType = (typeof SANDBOX_MACHINE_TYPES)[number];
+
+export function isSandboxMachineType(
+	value: unknown,
+): value is SandboxMachineType {
+	return (SANDBOX_MACHINE_TYPES as readonly unknown[]).includes(value);
+}
+
 /** Approved TTL a native Boat recipe policy gets unless an org owner/admin changes it. */
 export const NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS = 600;
 

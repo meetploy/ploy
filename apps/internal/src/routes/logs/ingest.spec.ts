@@ -1,10 +1,19 @@
+import { HTTPException } from "hono/http-exception";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { logger } from "@meetploy/logger";
+
 const publishLiveLogEntry = vi.fn();
-const resolveDeploymentId = vi.fn();
+const resolveHostRequestLogs = vi.fn();
+const SCOPE = {
+	projectId: "project_1",
+	organizationId: "organization_1",
+	deploymentId: "deployment_123",
+	keepsRequestLogs: true,
+};
 
 vi.mock("@/services/deployment-resolver.js", () => ({
-	resolveDeploymentId,
+	resolveHostRequestLogs,
 }));
 
 vi.mock("@meetploy/cache", async (importOriginal) => {
@@ -29,7 +38,7 @@ vi.mock("@meetploy/logger", async (importOriginal) => {
 describe("logs ingestion workflow metadata", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		resolveDeploymentId.mockResolvedValue("deployment_123");
+		resolveHostRequestLogs.mockResolvedValue(SCOPE);
 		publishLiveLogEntry.mockResolvedValue(undefined);
 	});
 
@@ -154,5 +163,90 @@ describe("logs ingestion workflow metadata", () => {
 				},
 			}),
 		);
+	});
+});
+
+// What a handler sends that does not redact anything yet.
+describe("log ingestion from an older handler", () => {
+	const SECRET = "hunter2";
+	const url = `https://user:${SECRET}@example.ploy.dev//login?email=${SECRET}&page=2&projectkey=${SECRET}`;
+
+	const ingest = async () => {
+		const { logsRoutes } = await import("./ingest.js");
+		return await logsRoutes.request("/ingest", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				url,
+				event: {
+					event: {
+						request: { url, method: "GET", headers: { referer: url } },
+					},
+					logs: [
+						{
+							id: "log_1",
+							createdAt: "2026-10-29T00:00:00.000Z",
+							level: "log",
+							message: ["hello"],
+							timestamp: 1,
+						},
+						{
+							id: "log_2",
+							createdAt: "2026-10-29T00:00:00.000Z",
+							level: "error",
+							message: ["TypeError", `Invalid URL: /x?token=${SECRET}`],
+							metadata: {
+								exception: {
+									name: "TypeError",
+									message: `Invalid URL: /x?token=${SECRET}`,
+									hasStack: true,
+								},
+							},
+							timestamp: 1,
+						},
+					],
+				},
+			}),
+		});
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		publishLiveLogEntry.mockResolvedValue(undefined);
+	});
+
+	it("stores no value of a sensitive parameter", async () => {
+		resolveHostRequestLogs.mockResolvedValue(SCOPE);
+		expect((await ingest()).status).toBe(200);
+
+		expect(JSON.stringify(publishLiveLogEntry.mock.calls)).not.toContain(
+			SECRET,
+		);
+		expect(publishLiveLogEntry).toHaveBeenCalledWith(
+			expect.objectContaining({
+				deploymentId: "deployment_123",
+				requestUrl:
+					"https://example.ploy.dev//login?email=REDACTED&page=2&projectkey=REDACTED",
+			}),
+		);
+		expect(resolveHostRequestLogs).toHaveBeenCalledWith("example.ploy.dev");
+	});
+
+	it("does not log a value when the lines cannot be stored", async () => {
+		for (const error of [
+			new Error("db down"),
+			new HTTPException(503, { message: "unavailable" }),
+			new HTTPException(404, { message: "Deployment not found" }),
+		]) {
+			resolveHostRequestLogs.mockRejectedValueOnce(error);
+			expect((await ingest()).status).toBeGreaterThanOrEqual(400);
+		}
+
+		const calls = [
+			...vi.mocked(logger.error).mock.calls,
+			...vi.mocked(logger.warn).mock.calls,
+		];
+		expect(calls).toHaveLength(3);
+		expect(JSON.stringify(calls)).not.toContain(SECRET);
 	});
 });

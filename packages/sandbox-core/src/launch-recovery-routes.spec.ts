@@ -73,7 +73,7 @@ test("logs a provider's rejection without marking it as a timeout", async () => 
 	const { body, logger } = await failLaunch(
 		new SandboxProviderError("boat resume failed: HTTP 500 unknown_error"),
 	);
-	expect(body).not.toHaveProperty("code");
+	expect(body.code).toBe("sandbox_initialization_failed");
 	expect(logger.error).toHaveBeenCalledWith(
 		"Sandbox launch failed",
 		expect.objectContaining({

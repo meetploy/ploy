@@ -11,6 +11,7 @@
 import {
 	AI_TOKEN_TTL_MS,
 	REQUEST_ID_HEADER,
+	REQUEST_LOGS_HEADER,
 	createAIToken,
 	createSandboxToken,
 	SANDBOX_TOKEN_TTL_MS,
@@ -21,6 +22,7 @@ import {
 	type FsScope,
 	type FsStorageScope,
 } from "./file-storage.js";
+import { serviceCallerHeaders } from "./request-logs.js";
 
 export type ScopedServiceName =
 	| "db"
@@ -36,8 +38,12 @@ export interface ScopedServiceProps {
 	paths?: string[];
 	/** Path prefixes (ending in "/") the worker may call below. */
 	prefixes?: string[];
+	/** Set while request logs of the project are off. */
+	requestLogs?: "off";
 	/** Headers forced onto every forwarded request; other X-Ploy-* headers are removed. */
 	headers?: Record<string, string>;
+	/** Project whose worker holds this binding; pins the call's CPU time to it. */
+	projectId?: string;
 	/** Deployment whose worker holds this binding; pins failure evidence to it. */
 	deploymentId?: string;
 	/**
@@ -309,8 +315,8 @@ export async function fetchScopedService(
 ): Promise<Response> {
 	const target =
 		props && props.service !== "fs" ? targets[props.service] : undefined;
-	const scoped = props && target ? scopeServiceRequest(request, props) : null;
-	if (!scoped || !target) {
+	const allowed = props && target ? scopeServiceRequest(request, props) : null;
+	if (!allowed || !target) {
 		return new Response(
 			JSON.stringify({
 				success: false,
@@ -319,6 +325,15 @@ export async function fetchScopedService(
 			{ status: 403, headers: { "Content-Type": "application/json" } },
 		);
 	}
+	// The setting can also be unknown for a single request. Its wrapper passes
+	// that on, which can only hide the call further.
+	const hidden =
+		props?.requestLogs === "off" || request.headers.has(REQUEST_LOGS_HEADER);
+	const scoped = hidden
+		? new Request(allowed, {
+				headers: serviceCallerHeaders(allowed.headers, "off"),
+			})
+		: allowed;
 	if (props?.sandboxScope) {
 		const headers = new Headers(scoped.headers);
 		headers.set(
@@ -399,12 +414,21 @@ export interface AiTokenScope {
  */
 export const AI_TOKEN_ENTRYPOINT = "PloyAiTokenService";
 
+/**
+ * Entrypoint the internet requests of a worker pass through while request logs
+ * of its project are off. Tail events with it are not requests to a deployment.
+ */
+export const ANONYMOUS_OUTBOUND_ENTRYPOINT = "PloyAnonymousOutbound";
+
 /** AI token for a deployment; see {@link scopeTokenCache}. */
 export const aiScopeCredential = scopeTokenCache<AiTokenScope>(
 	AI_TOKEN_TTL_MS,
 	(scope) => `${scope.projectId}/${scope.deploymentId}`,
 	(scope) => createAIToken(scope.projectId, scope.deploymentId),
 );
+
+/** Handler entrypoint that serves a worker's calls to platform services. */
+export const SCOPED_SERVICE_ENTRYPOINT = "PloyScopedService";
 
 /** Handler entrypoint that serves service-binding calls. */
 export const SERVICE_ENTRYPOINT = "PloyDeploymentService";

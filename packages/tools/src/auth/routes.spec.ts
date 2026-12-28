@@ -323,6 +323,20 @@ describe("sign-in attempt reporting", () => {
 		]);
 	});
 
+	it("leaves the address out for a project without request logs", async () => {
+		const { app, attempts } = observed({}, { anonymous: true });
+		const body = { email: "a@example.com", password: PASSWORD };
+		await app.request(
+			"/signin",
+			json(body, { "X-Ploy-Auth-Transport": "browser" }),
+		);
+		await app.request("/signin", json({ ...body, clientIp: "198.51.100.7" }));
+		expect(attempts.map(({ result, clientIp }) => [result, clientIp])).toEqual([
+			["unknown_email", null],
+			["unknown_email", null],
+		]);
+	});
+
 	it("answers an attack exactly as without reporting", async () => {
 		// Retry-After counts down, so a slow run must not change it.
 		vi.useFakeTimers({ toFake: ["Date"] });
@@ -874,6 +888,200 @@ describe("required email verification", () => {
 			json({ email: "a@example.com", password: "password123" }),
 		);
 		expect(signin.status).toBe(200);
+	});
+});
+
+describe("signing in from the email verification link", () => {
+	const PENDING_REQUEST =
+		"/oauth/authorize?client_id=web&redirect_uri=https%3A%2F%2Fweb.example.com%2F&code_challenge=abc&state=s-1";
+	const RESUMED = `https://app.example.com${PENDING_REQUEST}`;
+	const VERIFIED = `${RESUMED}&ploy_auth_status=email_verified`;
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	/** A browser with its own cookie jar. */
+	function openBrowser(app: ReturnType<typeof setup>["app"]) {
+		const jar = new Map<string, string>();
+		const request = async (path: string, init: RequestInit = {}) => {
+			const headers = new Headers(init.headers);
+			headers.set(
+				"Cookie",
+				[...jar].map(([name, value]) => `${name}=${value}`).join("; "),
+			);
+			const response = await app.request(path, { ...init, headers });
+			for (const header of response.headers.getSetCookie()) {
+				const [name, value] = header.split(";")[0].split("=");
+				if (value && !/max-age=0(;|$)/i.test(header)) {
+					jar.set(name, value);
+				} else {
+					jar.delete(name);
+				}
+			}
+			return response;
+		};
+		return {
+			request,
+			session: () => jar.get(SESSION_COOKIE),
+			open: async (link: URL) =>
+				(await request(routeOf(link))).headers.get("Location"),
+		};
+	}
+
+	/** Sign up on the hosted page while an authorize request is pending. */
+	async function signUp() {
+		const events: { name: string; method?: string }[] = [];
+		const context = withInbox(
+			{ requireEmailVerification: true },
+			{
+				hooks: {
+					before: () => Promise.resolve({ allow: true, message: null }),
+					after: (name, event) => {
+						events.push({
+							name,
+							method: (event as { method?: string }).method,
+						});
+						return Promise.resolve();
+					},
+				},
+			},
+		);
+		const browser = openBrowser(context.app);
+		const page = await browser.request(
+			`/sign-up?redirectTo=${encodeURIComponent(PENDING_REQUEST)}`,
+		);
+		const config = /id="ploy-auth-config">(.*?)<\/script>/.exec(
+			await page.text(),
+		);
+		const { redirectTo } = JSON.parse(config?.[1] ?? "{}") as {
+			redirectTo: string;
+		};
+		const signup = await browser.request(
+			"/signup",
+			json({
+				email: "a@example.com",
+				password: "password123",
+				redirect: redirectTo,
+			}),
+		);
+		expect(await signup.json()).toMatchObject({
+			emailVerificationRequired: true,
+		});
+		expect(browser.session()).toBeUndefined();
+		return { ...context, browser, events, link: linkIn(context.inbox[0]) };
+	}
+
+	it("signs the sign-up browser in and resumes the pending request", async () => {
+		const { app, browser, events, link } = await signUp();
+
+		expect(await browser.open(link)).toBe(VERIFIED);
+		expect(await (await browser.request("/me")).json()).toMatchObject({
+			user: { email: "a@example.com", emailVerified: true },
+		});
+		expect(events).toEqual([
+			{ name: "afterSignUp", method: "password" },
+			{ name: "afterEmailVerified", method: undefined },
+			{ name: "afterSignIn", method: "password" },
+		]);
+
+		// The app's own authorize endpoint turns the browser session into a
+		// token pair and ends it.
+		const bearer = (token = "") => ({
+			headers: { Authorization: `Bearer ${token}` },
+		});
+		const token = browser.session();
+		const { user } = (await (
+			await app.request("/me", bearer(token))
+		).json()) as {
+			user: { id: string };
+		};
+		const issued = await app.request("/sessions", json({ userId: user.id }));
+		const { session } = (await issued.json()) as {
+			session: { accessToken: string };
+		};
+		await app.request("/token/revoke", json({ token }));
+		expect((await app.request("/me", bearer(token))).status).toBe(401);
+		expect((await app.request("/me", bearer(session.accessToken))).status).toBe(
+			200,
+		);
+	});
+
+	it("still signs the sign-up browser in after a mail scanner opened the link", async () => {
+		const { app, browser, events, link } = await signUp();
+		await app.request(routeOf(link));
+
+		expect(await browser.open(link)).toBe(VERIFIED);
+		expect((await browser.request("/me")).status).toBe(200);
+		expect(
+			events.filter(({ name }) => name === "afterEmailVerified"),
+		).toHaveLength(1);
+	});
+
+	it("starts no second session when the link is opened again", async () => {
+		const { browser, events, link } = await signUp();
+		await browser.open(link);
+		const session = browser.session();
+
+		expect(await browser.open(link)).toBe(VERIFIED);
+		expect(browser.session()).toBe(session);
+		expect(events.filter(({ name }) => name === "afterSignIn")).toHaveLength(1);
+	});
+
+	it("only reports the address as verified in another browser afterwards", async () => {
+		const { app, browser, link } = await signUp();
+		await browser.open(link);
+
+		const other = openBrowser(app);
+		expect(await other.open(link)).toBe(VERIFIED);
+		expect(other.session()).toBeUndefined();
+	});
+
+	it("keeps the pending request but signs nobody in from an expired link", async () => {
+		const { browser, link, store } = await signUp();
+		travel(25 * 60 * 60);
+
+		expect(await browser.open(link)).toBe(
+			`${RESUMED}&ploy_auth_error=invalid_token`,
+		);
+		expect(browser.session()).toBeUndefined();
+		expect(
+			store.db.prepare("SELECT email_verified FROM ploy_users").get(),
+		).toEqual({ email_verified: 0 });
+	});
+
+	it("never follows a tampered return address off the app origin", async () => {
+		for (const address of [
+			"https://evil.example/",
+			"//evil.example/",
+			"/\\evil.example/",
+			"https://app.example.com@evil.example/",
+		]) {
+			const { browser, link } = await signUp();
+			link.searchParams.set("redirect", address);
+			expect(await browser.open(link)).toBe(
+				"https://app.example.com/?ploy_auth_status=email_verified",
+			);
+		}
+	});
+
+	it("lets the waiting sign-up browser continue once verified elsewhere", async () => {
+		const { app, browser, link } = await signUp();
+		const resume = (from: typeof browser) =>
+			from.request("/email/verify/continue", json({}));
+
+		const early = await resume(browser);
+		expect(early.status).toBe(403);
+		expect(await early.json()).toMatchObject({ code: "email_not_verified" });
+
+		await app.request(routeOf(link));
+		const stranger = await resume(openBrowser(app));
+		expect(stranger.status).toBe(401);
+		expect(await stranger.json()).toMatchObject({
+			code: "no_pending_verification",
+		});
+		expect((await resume(browser)).status).toBe(200);
+		expect((await browser.request("/me")).status).toBe(200);
 	});
 });
 
@@ -1677,6 +1885,61 @@ describe("password change", () => {
 			json({ newPassword: "brand new password" }),
 		);
 		expect(disabled.status).toBe(403);
+	});
+});
+
+describe("hosted pages without their script", () => {
+	const pages = ["sign-in", "sign-up", "forgot-password", "reset-password"];
+
+	it("have no form that puts its fields into the address", async () => {
+		const context = withInbox({ emailCodeEnabled: true });
+		await context.app.request(
+			"/signup",
+			json({ email: "ann@example.com", password: "correct horse" }),
+		);
+		await context.app.request(
+			"/password/forgot",
+			json({ email: "ann@example.com" }),
+		);
+		const link = linkIn(
+			context.inbox.find((message) => message.subject.startsWith("Reset")),
+		);
+		const addresses = [
+			"/sign-in",
+			"/sign-up",
+			"/forgot-password",
+			routeOf(link),
+		];
+		for (const address of addresses) {
+			const html = await (await context.app.request(address)).text();
+			const forms = html.match(/<form\b[^>]*>/g) ?? [];
+			expect(forms.length, address).toBeGreaterThan(0);
+			for (const form of forms) {
+				expect(form, address).toContain('method="post"');
+			}
+		}
+	});
+
+	it.each(pages)("open again when the form is posted: %s", async (page) => {
+		const { app, store } = setup();
+		const query = "?redirectTo=%2Fa%3Fb%3D1&token=t";
+		for (const origin of ["https://app.example.com", "null", undefined]) {
+			const response = await app.request(`/${page}${query}`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/x-www-form-urlencoded",
+					...(origin ? { Origin: origin } : {}),
+				},
+				body: "email=ann%40example.com&password=correct+horse&confirm=x",
+			});
+			expect(response.status).toBe(303);
+			expect(response.headers.get("location")).toBe(`${page}${query}`);
+			expect(response.headers.get("cache-control")).toBe("no-store");
+			expect(await response.text()).toBe("");
+		}
+		expect(
+			store.db.prepare("select count(*) as n from ploy_users").get(),
+		).toEqual({ n: 0 });
 	});
 });
 

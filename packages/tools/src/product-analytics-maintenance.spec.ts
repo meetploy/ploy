@@ -6,6 +6,7 @@ import {
 	db,
 	productAnalyticsBudget,
 	productAnalyticsConfig,
+	productAnalyticsDeletedEvent,
 	productAnalyticsEvent,
 	sql,
 	tables,
@@ -96,6 +97,19 @@ export const cleanupStorageTests =
 					})
 				).map((event) => event.eventId),
 			).toEqual(["kept"]);
+		});
+		it("reports rows left in any table, not only events", async () => {
+			await db.insert(productAnalyticsDeletedEvent).values(
+				["gone-a", "gone-b"].map((eventId) => ({
+					projectId,
+					scope: "product" as const,
+					eventId,
+					expiresAt: now,
+				})),
+			);
+			expect(await cleanupExpiredProductAnalytics(1, now)).toBe(1);
+			expect(await cleanupExpiredProductAnalytics(1, now)).toBe(1);
+			expect(await cleanupExpiredProductAnalytics(1, now)).toBe(0);
 		});
 		it("preserves the monthly budget when analytics is deleted and recreated", async () => {
 			await db

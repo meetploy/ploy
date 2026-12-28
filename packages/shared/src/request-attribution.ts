@@ -27,6 +27,8 @@ const ATTRIBUTION_VALUES = {
 		"application_response",
 		"worker_invocation_failed",
 		"cpu_limit_exceeded",
+		"memory_limit_exceeded",
+		"memory_limit_paused",
 		"platform_request_failed",
 		"unknown",
 	],
@@ -36,6 +38,30 @@ const ATTRIBUTION_VALUES = {
 export type ResponseAttribution = {
 	-readonly [Key in keyof typeof ATTRIBUTION_VALUES]: (typeof ATTRIBUTION_VALUES)[Key][number];
 };
+
+/**
+ * How soon a job is tried again whose worker is paused. The runtime pauses a
+ * worker for 5 seconds to a minute.
+ */
+export const PAUSED_WORKER_RETRY_MS = 5000;
+
+/**
+ * What a worker's memory limit did to a job delivery, from the handler's own
+ * attribution, which the worker cannot set. `stopped`: the worker is gone, and
+ * nothing of the job runs any more. `paused`: the job was not started.
+ */
+export function memoryLimitAnswer(
+	response: Response,
+): "stopped" | "paused" | undefined {
+	switch (response.headers.get(ATTRIBUTION_HEADERS.error_code)) {
+		case "memory_limit_exceeded":
+			return "stopped";
+		case "memory_limit_paused":
+			return "paused";
+		default:
+			return undefined;
+	}
+}
 
 // Only use on responses from another trusted dispatcher, never customer code.
 export function trustedResponseAttribution(

@@ -52,6 +52,10 @@ vi.mock("@meetploy/logger", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+vi.mock("./deletion-refusals.js", () => ({
+	refusedHandles: async () => new Set(),
+}));
+
 vi.mock("./boat-runtime.js", () => {
 	class BoatRuntime {
 		listPloySandboxes = listPloySandboxes;

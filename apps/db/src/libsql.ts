@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { subscribe } from "node:diagnostics_channel";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import {
@@ -154,14 +156,56 @@ export class LibsqlNotSentError extends LibsqlTimeoutError {
 	}
 }
 
+/** The connection was given up before the request went out on it. */
+export class LibsqlConnectTimeoutError extends Error {
+	/** The code of undici for the same thing. */
+	public readonly code = "UND_ERR_CONNECT_TIMEOUT";
+
+	public constructor(waitedMs: number) {
+		super(
+			`No connection to libSQL after ${Math.round(waitedMs)}ms, so nothing was sent`,
+		);
+		this.name = "LibsqlConnectTimeoutError";
+	}
+}
+
+interface Transmission {
+	created?: boolean;
+	sent?: boolean;
+}
+
+// Node reports when `fetch` has created a request, and right before it writes
+// the first byte of it to a connection. A request that is aborted in between is
+// never written, also when its connection still comes about.
+const transmission = new AsyncLocalStorage<Transmission>();
+const transmissions = new WeakMap<object, Transmission>();
+/** A runtime that never reports the second event would make all look unsent. */
+let reportsWhatIsSent = false;
+subscribe("undici:request:create", (message) => {
+	const current = transmission.getStore();
+	if (current) {
+		current.created = true;
+		transmissions.set((message as { request: object }).request, current);
+	}
+});
+subscribe("undici:client:sendHeaders", (message) => {
+	reportsWhatIsSent = true;
+	const current = transmissions.get((message as { request: object }).request);
+	if (current) {
+		current.sent = true;
+	}
+});
+
 export function createTimeoutFetch(
 	timeoutMs: number,
 	baseFetch: typeof fetch = fetch,
 	cancel?: AbortSignal,
+	connectTimeoutMs = Number.POSITIVE_INFINITY,
 ): typeof fetch {
 	return async (input, init) => {
 		const timeout = AbortSignal.timeout(timeoutMs);
-		const signals = [timeout];
+		const connectTimeout = new AbortController();
+		const signals = [timeout, connectTimeout.signal];
 		if (cancel) {
 			signals.push(cancel);
 		}
@@ -172,16 +216,38 @@ export function createTimeoutFetch(
 			signals.push(init.signal);
 		}
 
+		const startedAt = performance.now();
+		const request: Transmission = {};
+		const isConnecting = () =>
+			reportsWhatIsSent && request.created && !request.sent;
+		const connectTimer =
+			connectTimeoutMs < timeoutMs
+				? setTimeout(() => {
+						// After a pause of the process, a connection may be ready by now.
+						setImmediate(() => {
+							if (isConnecting()) {
+								connectTimeout.abort();
+							}
+						});
+					}, connectTimeoutMs)
+				: undefined;
 		try {
-			return await baseFetch(input, {
-				...init,
-				signal: AbortSignal.any(signals),
-			});
+			return await transmission.run(request, () =>
+				baseFetch(input, { ...init, signal: AbortSignal.any(signals) }),
+			);
 		} catch (error) {
+			if (
+				connectTimeout.signal.aborted ||
+				(timeout.aborted && isConnecting())
+			) {
+				throw new LibsqlConnectTimeoutError(performance.now() - startedAt);
+			}
 			if (timeout.aborted) {
 				throw new LibsqlTimeoutError(timeoutMs, error);
 			}
 			throw error;
+		} finally {
+			clearTimeout(connectTimer);
 		}
 	};
 }
@@ -366,9 +432,21 @@ function normalizeLibsqlError(error: unknown, timeoutMs: number): unknown {
 	return timedOut ? new LibsqlTimeoutError(timeoutMs, error) : error;
 }
 
+/**
+ * Whether the connection was given up. It says as much about the database as
+ * silence does, so it counts as no answer: else a stall in which every
+ * connection hangs would open more and more of them.
+ */
+function isConnectTimeoutError(error: unknown): boolean {
+	return errorChain(error).some(
+		(entry) => entry instanceof LibsqlConnectTimeoutError,
+	);
+}
+
 function failedStatementOutcome(error: unknown): StatementOutcome {
 	if (
 		error instanceof LibsqlTimeoutError ||
+		isConnectTimeoutError(error) ||
 		extractHttpStatus(error) === 504 ||
 		errorCodes(error).some((code) => UNANSWERED_ERROR_CODES.has(code))
 	) {
@@ -380,7 +458,9 @@ function failedStatementOutcome(error: unknown): StatementOutcome {
 /** Whether a request failed before any of its statements was sent. */
 export function isNotSentError(error: unknown): boolean {
 	return (
-		error instanceof LibsqlNotSentError || error instanceof DatabaseBusyError
+		error instanceof LibsqlNotSentError ||
+		error instanceof DatabaseBusyError ||
+		isConnectTimeoutError(error)
 	);
 }
 
@@ -533,8 +613,9 @@ export async function runLibsqlRead<T>(
 			return settled;
 		};
 		const first = attempt((outcome) => {
-			// Before its answer releases what waits, the second copy included.
-			if (outcome !== "failed") {
+			// Before its answer releases what waits, the second copy included. A first
+			// copy that ended without one still leaves the second to be sent.
+			if (outcome === "answered") {
 				stopSecond.abort();
 			}
 			endFirst(outcome);
@@ -718,7 +799,12 @@ async function runQuery<T>(
 			url: placement.url,
 			authToken: placement.authToken,
 			fetch: createUsageCapturingFetch(
-				createTimeoutFetch(timeoutMs, fetch, cancel),
+				createTimeoutFetch(
+					timeoutMs,
+					fetch,
+					cancel,
+					planDbAttempts(deadline.budgetMs).connectTimeoutMs,
+				),
 				(entries) => usage.push(...entries),
 			),
 		});
@@ -861,25 +947,41 @@ export async function dumpNamespace(
 		headers.Authorization = `Bearer ${placement.authToken}`;
 	}
 
-	const end = await openStatement({
-		databaseId: placement.databaseId,
-		deadline,
-	});
-	const settled = await settleAttempt(deadline, end, async (timeoutMs) => {
-		const response = await createTimeoutFetch(timeoutMs)(`${httpUrl}/dump`, {
-			headers,
-		});
-		if (!response.ok) {
-			throw Object.assign(
-				new Error(
-					`libSQL dump failed (${response.status}): ${await response.text()}`,
-				),
-				{ status: response.status },
-			);
-		}
-		return new Uint8Array(await response.arrayBuffer());
-	});
-	return unwrap(settled);
+	const options = { databaseId: placement.databaseId, deadline };
+	const { connectTimeoutMs } = planDbAttempts(deadline.budgetMs);
+	const send = async () =>
+		await settleAttempt(
+			deadline,
+			await openStatement(options),
+			async (timeoutMs) => {
+				const response = await createTimeoutFetch(
+					timeoutMs,
+					fetch,
+					undefined,
+					connectTimeoutMs,
+				)(`${httpUrl}/dump`, { headers });
+				if (!response.ok) {
+					throw Object.assign(
+						new Error(
+							`libSQL dump failed (${response.status}): ${await response.text()}`,
+						),
+						{ status: response.status },
+					);
+				}
+				return new Uint8Array(await response.arrayBuffer());
+			},
+		);
+	const first = await send();
+	if (
+		first.ok ||
+		!isConnectTimeoutError(first.error) ||
+		remainingMs(deadline) <= DB_RETRY_DELAY_MAX_MS
+	) {
+		return unwrap(first);
+	}
+	logRetry(options, true, first.error);
+	await retryDelay();
+	return unwrap(await send());
 }
 
 /** libSQL migrate sends OFF, BEGIN, SQL, COMMIT/ROLLBACK, ON on one stream. */

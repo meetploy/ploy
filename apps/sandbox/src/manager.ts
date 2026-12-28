@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import {
 	acquireLock,
@@ -25,6 +25,7 @@ import { createAIToken, isSandboxCapabilityProfile } from "@meetploy/shared";
 
 import { resolveNativeProjectLaunch } from "./boat-project-policy.js";
 import { BoatRuntime, validateBoatEnv } from "./boat-runtime.js";
+import { deletionRefusals } from "./deletion-refusals.js";
 import {
 	ensureSandboxNetwork,
 	isolationEnabled,
@@ -56,7 +57,7 @@ function createRuntime(): SandboxRuntime {
 	const provider = (process.env.SANDBOX_PROVIDER ?? "docker").toLowerCase();
 	if (provider === "boat") {
 		logger.info("Sandbox provider: boat (hosted)");
-		return new BoatRuntime({ logger });
+		return new BoatRuntime({ logger, deletionRefusals });
 	}
 	if (provider !== "docker") {
 		logger.warn(
@@ -207,6 +208,35 @@ export const dbStore: SandboxStore = {
 			.update(tables.sandbox)
 			.set({ lastActiveAt: new Date() })
 			.where(eq(tables.sandbox.id, id));
+	},
+	runs: {
+		async touch(id) {
+			const rows = await db
+				.update(tables.sandbox)
+				.set({ lastActiveAt: new Date() })
+				.where(
+					and(
+						eq(tables.sandbox.id, id),
+						eq(tables.sandbox.status, SandboxStatus.RUNNING),
+					),
+				)
+				.returning({ id: tables.sandbox.id });
+			return rows.length > 0;
+		},
+		async moveStatus(id, from, to, only) {
+			const rows = await db
+				.update(tables.sandbox)
+				.set({ status: to as SandboxStatus })
+				.where(
+					and(
+						eq(tables.sandbox.id, id),
+						eq(tables.sandbox.status, from as SandboxStatus),
+						only && eq(tables.sandbox.lastActiveAt, only.lastActiveAt),
+					),
+				)
+				.returning({ id: tables.sandbox.id });
+			return rows.length > 0;
+		},
 	},
 	async listIdle() {
 		// The number of running sandboxes is bounded, so fetch them and apply the

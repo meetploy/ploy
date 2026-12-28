@@ -174,7 +174,10 @@ export type SignInResult =
 export interface SignInAttempt {
 	result: SignInResult;
 	email: string | null;
-	/** The visitor's address; app servers may pass any address they like. */
+	/**
+	 * The visitor's address; app servers may pass any address they like. Null
+	 * when the project keeps no request logs.
+	 */
 	clientIp: string | null;
 	/** Whether the platform's edge saw `clientIp` itself. */
 	seenByEdge: boolean;
@@ -207,6 +210,8 @@ export interface AuthRuntime {
 	 */
 	cookieDomain?: string | null;
 	clientIp: string | null;
+	/** Request logs of the project are off: only the limits use the address. */
+	anonymous?: boolean;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
 	/** Displayed on hosted pages, in passkey prompts and in auth emails. */

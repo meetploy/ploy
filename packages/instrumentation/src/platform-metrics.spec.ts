@@ -103,15 +103,21 @@ describe("platform metrics", () => {
 
 	it("serves only GET /metrics with heartbeat, uptime and memory", async () => {
 		const base = await enable();
+		const earliest = Math.floor(Date.now() / 1000);
 		const response = await fetch(`${base}/metrics`);
+		const body = await response.text();
+		const latest = Math.floor(Date.now() / 1000);
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toContain(
 			"text/plain; version=0.0.4",
 		);
-		const body = await response.text();
-		expect(body).toContain(
-			`ploy_platform_metrics_heartbeat ${Math.floor(Date.now() / 1000)}`,
-		);
+		const heartbeats = body.match(/^ploy_platform_metrics_heartbeat\b.*$/gm);
+		expect(heartbeats).toEqual([
+			expect.stringMatching(/^ploy_platform_metrics_heartbeat \d+$/),
+		]);
+		const heartbeat = Number(heartbeats![0].split(" ")[1]);
+		expect(heartbeat).toBeGreaterThanOrEqual(earliest);
+		expect(heartbeat).toBeLessThanOrEqual(latest);
 		expect(body).toMatch(/process_uptime_seconds \d/);
 		expect(body).toMatch(/process_resident_memory_bytes \d/);
 		expect(body).toMatch(/process_heap_bytes\{state="used"\} \d/);
