@@ -339,6 +339,14 @@ run on a pluggable backend, selected with `SANDBOX_PROVIDER`:
   `env.<binding>.get(id, { ttlSeconds })` fail with status 400. Earlier versions
   ignored `ttlSeconds` here; remove it from your workers when you upgrade, or
   use `boat`.
+  Sandboxes reach private addresses only where you allow it: `SANDBOX_AI_URL`
+  opens its path on its host (use an `http://` URL with a path for a private
+  address; a private `https://` address is refused), and `SANDBOX_EGRESS_ALLOW`
+  opens whole `host:port` entries. The egress proxy container keeps the version
+  and the settings it was created with. After an update or a change to these
+  settings, run `docker rm -f ploy-sandbox-egress ploy-sandbox-egress-build` on
+  the sandbox host and restart the sandbox service. Running sandboxes have no
+  egress until they are suspended and resumed.
 - `boat` runs sandboxes on the hosted [Boat](https://docs.boat.dev) provider
   instead. No local Docker daemon or network-isolation setup is needed — Boat
   manages the machines. Set `BOAT_API_KEY` (from the Boat dashboard; a paid
