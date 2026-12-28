@@ -11,6 +11,7 @@ import {
 	type LogEntry,
 	type SummaryField,
 } from "@/components/logs-viewer";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import {
 	useLogsQueryParams,
 	type LogSource,
@@ -172,6 +173,9 @@ export function ProjectLogs({ projectId }: { projectId: string }) {
 
 	return (
 		<div className="space-y-4">
+			<RequestLogsOffNotice>
+				Newer requests are not recorded.
+			</RequestLogsOffNotice>
 			<Tabs
 				value={source}
 				onValueChange={(value) => {
