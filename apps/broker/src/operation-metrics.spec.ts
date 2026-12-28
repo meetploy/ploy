@@ -46,8 +46,10 @@ vi.mock("@meetploy/db", async () => {
 		db: {
 			update: mocks.update,
 			query: {
+				workflow: { findFirst: async () => undefined },
 				workflowStepExecution: { findMany: async () => [] },
 				queue: { findFirst: mocks.queue },
+				cronExecution: { findMany: async () => [] },
 			},
 		},
 		tables: {
