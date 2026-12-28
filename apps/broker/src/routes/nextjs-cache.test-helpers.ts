@@ -75,7 +75,10 @@ export function createApp(
 		store?: NextjsCacheStore;
 		active?: (scope: NextjsCacheScope) => boolean | Promise<boolean>;
 	} & Partial<
-		Pick<NextjsCacheRouteOptions, "connect" | "breaker" | "memory" | "now">
+		Pick<
+			NextjsCacheRouteOptions,
+			"connect" | "breaker" | "memory" | "now" | "isDisabled"
+		>
 	> = {},
 ) {
 	const limits = options.limits ?? testLimits();
@@ -93,6 +96,7 @@ export function createApp(
 			breaker: options.breaker,
 			memory: options.memory,
 			now: options.now,
+			isDisabled: options.isDisabled,
 			verifyScope: createScopeVerifier(check, limits.scopeMemoMs),
 		}),
 	);

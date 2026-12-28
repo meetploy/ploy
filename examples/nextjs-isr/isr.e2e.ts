@@ -4,10 +4,12 @@ import {
 	connectPageRenderer,
 	expectCached,
 	getPage,
+	ISR_WINDOW_SECONDS,
 	isrEnvironment,
 	revalidatePrices,
 	revalidatePricesWithAction,
 	type PageRenderer,
+	sleep,
 } from "./e2e/helpers.js";
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
@@ -165,6 +167,38 @@ describe("nextjs-isr isolation", () => {
 		expectCached(otherSettled);
 		expect(otherSettled.nonce).toBe(otherFresh.nonce);
 	}, 90_000);
+
+	test("labels every cache state with x-ploy-cache, and age only on cached answers", async () => {
+		const url = `${base()}/time/states-${run}`;
+		const miss = await pages.render(url, ctx.testConfig);
+		expect(miss.next).toBe("MISS");
+		expect(miss.age).toBeNull();
+
+		const hit = await getPage(url);
+		expectCached(hit);
+		expect([hit.opennext, hit.next]).toContain("HIT");
+		expect(hit.age).toBeLessThan(ISR_WINDOW_SECONDS);
+
+		await sleep((ISR_WINDOW_SECONDS + 1) * 1000);
+		const stale = await getPage(url);
+		expectCached(stale, "stale");
+		expect([stale.opennext, stale.next]).toContain("STALE");
+		expect(stale.nonce).toBe(miss.nonce);
+		expect(stale.age).toBeGreaterThanOrEqual(ISR_WINDOW_SECONDS);
+
+		const draft = await getPage(url, {
+			headers: { cookie: "__prerender_bypass=e2e" },
+		});
+		expect(draft.status).toBe(200);
+		expect(draft.ploy).toBe("bypass");
+		expect(draft.age).toBeNull();
+
+		const posted = await fetch(`${base()}/api/revalidate`, { method: "POST" });
+		expect(posted.status).toBe(401);
+		expect(posted.headers.get("x-ploy-cache")).toBe("bypass");
+		expect(posted.headers.get("age")).toBeNull();
+		await posted.body?.cancel();
+	}, 60_000);
 
 	test("a server action's revalidateTag makes /prices fresh", async () => {
 		const prices = await getPage(`${base()}/prices`);

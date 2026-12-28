@@ -218,6 +218,25 @@ export function resolveNextjsCacheLimits(
 }
 
 /**
+ * Whether an off-switch value (`NEXTJS_CACHE_DISABLED` or the switch file)
+ * means "disabled": only `true` or `1`, case and whitespace ignored.
+ */
+export function parseNextjsCacheDisabled(value: string | undefined): boolean {
+	const normalized = value?.trim().toLowerCase();
+	return normalized === "true" || normalized === "1";
+}
+
+/**
+ * `NEXTJS_CACHE_DISABLED=true` (or `1`): the off switch's startup default,
+ * used until the switch file says otherwise (see `nextjs-cache-switch.ts`).
+ */
+export function nextjsCacheDisabled(
+	env: Record<string, string | undefined> = process.env,
+): boolean {
+	return parseNextjsCacheDisabled(env.NEXTJS_CACHE_DISABLED);
+}
+
+/**
  * A configuration the cache must not start with, or undefined. DB 0 holds the
  * platform's streams and queues, so the cache refuses it rather than mixing
  * its keys (and an emergency FLUSHDB) with them.
@@ -787,11 +806,16 @@ return mark_stale(project(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3]), tonumb
 `;
 
 /**
- * KEYS: global stale marker. ARGV: atMs, ttlMs. Raises the platform-wide
- * staleBefore marker (set when ISR is re-enabled after an off switch).
+ * KEYS: global stale marker. ARGV: atMs ('' for Redis TIME), ttlMs. Raises
+ * the platform-wide staleBefore marker (set when ISR is re-enabled after an
+ * off switch). Returns the marker.
  */
 export const MARK_GLOBAL_STALE_SCRIPT = `
 local at = tonumber(ARGV[1])
+if not at then
+  local t = redis.call('TIME')
+  at = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+end
 local current = tonumber(redis.call('GET', KEYS[1]) or '0') or 0
 if current > at then at = current end
 redis.call('SET', KEYS[1], at, 'PX', tonumber(ARGV[2]))

@@ -142,6 +142,7 @@ export const NEXTJS_CACHE_OUTCOMES = [
 	"error",
 	"degraded",
 	"circuit_open",
+	"disabled",
 ] as const;
 export type NextjsCacheOutcome = (typeof NEXTJS_CACHE_OUTCOMES)[number];
 

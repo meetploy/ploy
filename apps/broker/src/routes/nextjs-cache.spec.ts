@@ -34,6 +34,7 @@ import {
 	SET_ENTRY_SCRIPT,
 	staleKey,
 	tagKey,
+	nextjsCacheDisabled,
 } from "./nextjs-cache-scripts.js";
 import {
 	connectOnFirstUse,
@@ -1269,6 +1270,50 @@ describe("nextjs-cache routes", () => {
 			});
 			expect(breaker.state).toBe("closed");
 		});
+	});
+});
+
+describe("emergency off switch", () => {
+	it("reads NEXTJS_CACHE_DISABLED as true or 1 only", () => {
+		expect(nextjsCacheDisabled({})).toBe(false);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: "true" })).toBe(true);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: " TRUE " })).toBe(true);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: "1" })).toBe(true);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: "false" })).toBe(false);
+		expect(nextjsCacheDisabled({ NEXTJS_CACHE_DISABLED: "0" })).toBe(false);
+	});
+
+	it("answers every call with the fail-open shape and never touches Redis or Postgres", async () => {
+		const seeded = createApp();
+		expect(
+			(await seeded.call(scopeA, "set", { key: "/a", value: "x" })).json,
+		).toEqual({ success: true, stored: true });
+		const tracked = await trackedKeys(PROJECT_A);
+		const keys = await redis.dbsize();
+
+		const connect = vi.fn(async () => undefined);
+		const { call, check } = createApp({ isDisabled: () => true, connect });
+		const cases: [string, Record<string, unknown>, Record<string, unknown>][] =
+			[
+				["get", { key: "/a" }, { value: null }],
+				["set", { key: "/b", value: "y" }, { stored: false }],
+				["delete", { key: "/a" }, {}],
+				["tags/get", { tags: ["t"] }, { tags: {} }],
+				["tags/revalidate", { tags: ["t"] }, { stored: false }],
+				["lock", { url: "/a" }, { acquired: false }],
+				["unlock", { url: "/a", token: "t" }, { released: false }],
+			];
+		for (const [action, body, shape] of cases) {
+			expect(await call(scopeA, action, body)).toEqual({
+				status: 200,
+				json: { success: false, error: "disabled", ...shape },
+			});
+		}
+		expect(check).not.toHaveBeenCalled();
+		expect(connect).not.toHaveBeenCalled();
+		expect(await trackedKeys(PROJECT_A)).toEqual(tracked);
+		expect(await redis.dbsize()).toBe(keys);
+		expect(await redis.exists(tagKey(PROJECT_A, "t"))).toBe(0);
 	});
 });
 

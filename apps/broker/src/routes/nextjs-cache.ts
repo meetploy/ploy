@@ -383,12 +383,13 @@ export type NextjsCacheStore = ReturnType<typeof createNextjsCacheStore>;
 
 /**
  * Raises the platform-wide staleBefore marker, so every entry of every
- * project written before `at` reads as stale. The runtime off switch calls it
- * when ISR is re-enabled (M4).
+ * project written before `at` (Redis `TIME` when omitted, the clock every
+ * other marker uses) reads as stale. The runtime off switch calls it when ISR
+ * is re-enabled. The marker never moves backwards; returns its value.
  */
 export async function markNextjsCacheGloballyStale(
 	redis: Pick<Redis, "eval" | "evalsha">,
-	at: number,
+	at: number | undefined,
 	limits: Pick<NextjsCacheLimits, "tagTtlMs">,
 ): Promise<number> {
 	return toNumber(
@@ -397,7 +398,7 @@ export async function markNextjsCacheGloballyStale(
 			MARK_GLOBAL_STALE_SCRIPT,
 			1,
 			GLOBAL_STALE_KEY,
-			at,
+			at ?? "",
 			limits.tagTtlMs,
 		),
 	);
@@ -448,7 +449,10 @@ class OperationTimeoutError extends Error {
 	}
 }
 
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+export async function withTimeout<T>(
+	promise: Promise<T>,
+	ms: number,
+): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
@@ -582,6 +586,18 @@ export interface NextjsCacheRouteOptions {
 	breaker?: NextjsCacheCircuitBreaker;
 	/** Real-memory valve for writes; none means writes are never refused. */
 	memory?: NextjsCacheMemoryGuard;
+	/**
+	 * Emergency off switch, asked on every call (`NextjsCacheSwitch.disabled`):
+	 * while it answers true, every call answers the fail-open shape without
+	 * touching Postgres or Redis, so apps render.
+	 */
+	isDisabled?: () => boolean;
+	/**
+	 * While disabled: true once every stored entry already reads as stale
+	 * (`NextjsCacheSwitch.revalidationsCovered`), so `tags/revalidate` can
+	 * acknowledge without a write instead of failing the caller with a 503.
+	 */
+	revalidationCovered?: () => boolean;
 }
 
 function logRejection(
@@ -652,7 +668,7 @@ export function createDisabledNextjsCacheHandler() {
 			);
 		}
 		await c.req.raw.body?.cancel().catch(() => undefined);
-		recordNextjsCacheOperation(route.operation, "error");
+		recordNextjsCacheOperation(route.operation, "disabled");
 		return c.json(failOpenBody(route.action, "disabled"));
 	};
 }
@@ -680,6 +696,23 @@ export function createNextjsCacheRuntimeHandler(
 		const { action, operation, scope } = route;
 		const record = (outcome: NextjsCacheOutcome) =>
 			recordNextjsCacheOperation(operation, outcome);
+
+		if (options.isDisabled?.()) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			record("disabled");
+			if (action === "tags/revalidate" && options.revalidationCovered?.()) {
+				// The global marker was raised after the cache went off and nothing
+				// was written since, so this project's entries are all stale already:
+				// the invalidation holds, the same contract as a project-stale degrade.
+				return c.json({
+					success: true,
+					stored: false,
+					degraded: "project-stale",
+					reason: "disabled",
+				});
+			}
+			return c.json(failOpenBody(action, "disabled"));
+		}
 
 		const body = await readBoundedJson(c.req.raw, maxBodyBytes).catch(
 			(): BodyResult => ({ ok: false, reason: "invalid", bytes: 0 }),
