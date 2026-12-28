@@ -902,7 +902,7 @@ describe("Ploy handlers bundle", () => {
 			);
 			const esbuild = vi
 				.mocked(execStream)
-				.mock.calls.find(([command]) => String(command).includes("esbuild"));
+				.mock.calls.find(([command]) => String(command).includes("--bundle"));
 			return { result, command: String(esbuild?.[0]) };
 		} finally {
 			const { execStream } = await import("@/utils/exec-stream.js");

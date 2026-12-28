@@ -364,6 +364,40 @@ Exceeding a limit rejects the request before it reaches SQLite — a `batch()` t
 
 Self-hosted deployments can raise or lower each cap with the `DB_MAX_SQL_LENGTH_BYTES`, `DB_MAX_SQL_BOUND_PARAMS`, `DB_MAX_BATCH_STATEMENTS`, `DB_MAX_EXEC_LENGTH_BYTES`, and `DB_MAX_EXEC_STATEMENTS` environment variables. Set the same values for the emulator to mirror a tuned deployment during development.
 
+With `DB_STORAGE_MODE=turso-cloud`, `DB_MAX_UNANSWERED_STATEMENTS` controls when the DB service stops sending statements to a database that no longer answers: after `100` in a row without a single answer. Any answer starts the count again. `off` removes the limit. Each instance of the service counts for itself.
+
+## Timeouts and retries
+
+A database call from your worker is answered within 10 seconds. If the database does not respond in that time, the call throws an error with `status` `503`; left uncaught, your worker answers with `503`.
+
+- **Reads** (a single `SELECT`) that get no response are sent a second time within those 10 seconds, so a short stall usually shows up only as a slower query. If the database answers nothing at all, the second attempt may have to wait for its next answer, and is left out when none comes in time.
+- **Everything else** counts as a write and is sent once. If a write times out, treat it as possibly applied unless the error has `notSent` set to `true`. Ploy never repeats it for you, because that could apply it twice.
+
+When many statements in a row get no answer at all, Ploy holds further ones back and sends only one from time to time until the database answers again. A statement whose 10 seconds end before it was sent fails with `status` `503` and `notSent` `true`, and nothing was applied.
+
+To repeat a write safely, make it idempotent, for example with an ID you create before the first attempt. Wait a moment before the repeat, so that a busy database can catch up:
+
+```typescript
+const id = crypto.randomUUID();
+const insert = env.DB.prepare(
+	"INSERT INTO orders (id, total) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
+).bind(id, total);
+
+try {
+	await insert.run();
+} catch (error) {
+	if ((error as { status?: number }).status !== 503) {
+		throw error;
+	}
+	await new Promise((resolve) =>
+		setTimeout(resolve, 1000 + Math.random() * 1000),
+	);
+	await insert.run();
+}
+```
+
+Migrations that run during a deployment have their own limit of 5 minutes per file.
+
 ## Next Steps
 
 - [Next.js database guide](/nextjs/database) - Query the database from server components and route handlers

@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { resolveGitHubToken } from "./github.js";
+import {
+	getGitHubConnectionStatus,
+	getGitHubToken,
+	resolveGitHubToken,
+} from "./github.js";
 
 interface Row {
 	id: string;
@@ -108,4 +112,16 @@ test("requires reconnecting when no concurrent refresh lands", async () => {
 		token: null,
 		status: "reconnect_required",
 	});
+});
+
+test("a repository without a user has no GitHub connection", async () => {
+	state.current = {
+		...expired,
+		accessToken: "someone-elses",
+		accessTokenExpiresAt: new Date(Date.now() + 3_600_000),
+	};
+
+	await expect(getGitHubToken(null)).resolves.toBeNull();
+	await expect(getGitHubConnectionStatus(null)).resolves.toBe("not_connected");
+	expect(fetchMock).not.toHaveBeenCalled();
 });

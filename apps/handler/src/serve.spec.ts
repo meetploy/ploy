@@ -1,13 +1,21 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { Console } from "node:console";
+import { createRequire } from "node:module";
+import { posix } from "node:path";
+import { Writable } from "node:stream";
 import { runInContext, runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 
+import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
 	DB_RUNTIME_CODE_PRODUCTION,
 	MAX_LOG_FIELD_CHARS,
+	memoryLimitAnswer,
 	NEXTJS_CACHE_FACADE_NAME,
 	NEXTJS_CACHE_RUNTIME_CODE,
+	withRequestAttribution,
 } from "@meetploy/shared";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
@@ -20,11 +28,16 @@ import {
 	cpuLimitExceededLogMessage,
 	cpuLimitExceededResponse,
 	isCpuLimitExceededError,
+	isMemoryLimitExceededError,
+	memoryLimitExceededAttribution,
+	memoryLimitExceededLogMessage,
+	memoryLimitExceededResponse,
 	entrypointOptions,
 	invocationCpuLimitMs,
 	invocationKind,
 	generateWrapperCode,
 	resolvePublicProtocol,
+	shouldRunWorkerFirst,
 	shouldUseLegacyAssetFallback,
 	tryServeDynamicAsset,
 	workerStartupLimits,
@@ -32,6 +45,7 @@ import {
 } from "./serve.js";
 
 import type { BuildManifest } from "./load.js";
+import type { ScopedServiceProps } from "./scoped-service.js";
 
 const nextRequestContextSymbol = Symbol.for("@next/request-context");
 
@@ -127,6 +141,41 @@ function loadPloyContextRuntimeWithGlobals(
 
 afterEach(() => {
 	vi.restoreAllMocks();
+});
+
+describe("shouldRunWorkerFirst", () => {
+	it.each<[string, string[], boolean]>([
+		["/api/users", ["/api/*"], true],
+		["/api/", ["/api/*"], true],
+		["/api", ["/api/*"], false],
+		["/v1/api/users", ["/api/*"], false],
+		["/api/docs/intro", ["/api/*", "!/api/docs/*"], false],
+		["/api/users", ["/api/*", "!/api/docs/*"], true],
+		["/anything/else", ["*"], true],
+		["/exact", ["/exact"], true],
+		["/exact/more", ["/exact"], false],
+		["/a.json", ["/*.json"], true],
+		["/axjson", ["/*.json"], false],
+		["/a.json/b", ["/*.json"], false],
+		["/en/blog/post/edit", ["/*/blog/*/edit"], true],
+		["/en/blog/edit", ["/*/blog/*/edit"], false],
+		["/abab", ["/*ab*ab"], true],
+		["/ab", ["/*ab*ab"], false],
+		["/aba", ["/aba*aba"], false],
+		["/abcabc", ["/**abc"], true],
+		["/a", ["/a**"], true],
+		["/a", [""], false],
+	])("%s with %j is %s", (pathname, patterns, expected) => {
+		expect(shouldRunWorkerFirst(pathname, patterns)).toBe(expected);
+	});
+
+	it("matches long paths against several wildcards", () => {
+		const start = performance.now();
+		expect(shouldRunWorkerFirst(`/${"a".repeat(180)}`, ["/*a*a*a*a*b"])).toBe(
+			false,
+		);
+		expect(performance.now() - start).toBeLessThan(500);
+	});
 });
 
 describe("shouldUseLegacyAssetFallback", () => {
@@ -726,6 +775,61 @@ describe("CPU limit errors", () => {
 	});
 });
 
+describe("memory limit errors", () => {
+	const stopped = new Error("Worker exceeded memory limit.");
+	const paused = new Error(
+		"Worker exceeded memory limit repeatedly and is paused.",
+	);
+
+	it.each([stopped, paused, new Error("Worker has exceeded memory limit.")])(
+		"recognizes %j",
+		(error) => {
+			expect(isMemoryLimitExceededError(error)).toBe(true);
+		},
+	);
+
+	it.each([
+		new Error("boom"),
+		new Error("Worker exceeded CPU time limit."),
+		"Worker exceeded memory limit.",
+		undefined,
+	])("ignores %j", (error) => {
+		expect(isMemoryLimitExceededError(error)).toBe(false);
+	});
+
+	it("answers 503 and says whether the worker is paused", async () => {
+		const response = memoryLimitExceededResponse(stopped);
+		expect(response.status).toBe(503);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+		expect(await response.text()).toBe("Worker exceeded its memory limit.\n");
+		expect(await memoryLimitExceededResponse(paused).text()).toBe(
+			"Worker exceeded its memory limit repeatedly and is paused for a moment.\n",
+		);
+	});
+
+	it.each([
+		["stopped", stopped],
+		["paused", paused],
+	])("lets platform job delivery retry a %s worker", (answer, error) => {
+		const response = withRequestAttribution(
+			memoryLimitExceededResponse(error),
+			"request",
+			memoryLimitExceededAttribution(error),
+		);
+		expect(response.status).toBe(503);
+		expect(memoryLimitAnswer(response)).toBe(answer);
+	});
+
+	it("logs what happened to the invocation", () => {
+		expect(memoryLimitExceededLogMessage(stopped, "cron")).toBe(
+			"Cron run was stopped because the worker exceeded its memory limit.",
+		);
+		expect(memoryLimitExceededLogMessage(paused, "request")).toBe(
+			"Request was not run: the worker exceeded its memory limit repeatedly and is paused for a moment.",
+		);
+	});
+});
+
 describe("compressHandlerResponse", () => {
 	const body = `<!doctype html>${"Ploy response compression ".repeat(100)}`;
 	const request = () =>
@@ -871,11 +975,15 @@ function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
 	};
 }
 
+/** Stands in for the mark that the cache runtime puts on deliveries. */
+const cacheCaller = new AsyncLocalStorage<true>();
+
 function wrapperModuleExports(
 	config: WrapperConfig,
 	modules: {
 		userWorkerModule: WorkerModuleLike;
 		ployHandlers?: WorkerModuleLike;
+		executeWorkflow?: (...args: unknown[]) => Promise<unknown>;
 	},
 ): Record<
 	string,
@@ -917,15 +1025,29 @@ function wrapperModuleExports(
 		) => ({ deploymentHost, send: vi.fn(), sendBatch: vi.fn() }),
 		initializeWorkflow: () => ({ trigger: vi.fn() }),
 		initializeTimer: () => ({ set: vi.fn(), get: vi.fn(), delete: vi.fn() }),
-		executeWorkflow: async (
-			_executionId: string,
-			workflow: (context: { env: unknown; input: unknown }) => Promise<unknown>,
-			input: unknown,
-			env: unknown,
-		) => await workflow({ env, input }),
+		executeWorkflow:
+			modules.executeWorkflow ??
+			(async (
+				_executionId: string,
+				workflow: (context: {
+					env: unknown;
+					input: unknown;
+				}) => Promise<unknown>,
+				input: unknown,
+				env: unknown,
+			) => await workflow({ env, input })),
 		initializeAI: () => ({ run: vi.fn() }),
 		bindAiTokenService: () => undefined,
 		currentAiToken: async () => "scoped-ai-token",
+		initializeCache: () => ({}),
+		runAsDelivery: (handler: () => unknown) => cacheCaller.run(true, handler),
+		initializeEmail: () => ({}),
+		initializeAuth: (
+			_service: unknown,
+			_endpoint: string,
+			publicOrigin: string,
+		) => ({ publicOrigin }),
+		createInboundEmail: async () => ({ message: {}, result: () => ({}) }),
 	};
 	runInNewContext(source, sandbox);
 	return sandbox.moduleExports as never;
@@ -942,6 +1064,49 @@ function cronTriggerRequest(headers: Record<string, string> = {}): Request {
 		},
 	});
 }
+
+describe("generateWrapperCode auth binding", () => {
+	it.each([
+		["https", "http://app.example.com/account", {}, "https://app.example.com"],
+		["http", "http://app.test:8080/account", {}, "http://app.test:8080"],
+		[
+			"https",
+			"http://127.0.0.1:4000/account",
+			{
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Host": "app.example.com",
+			},
+			"https://app.example.com",
+		],
+		[
+			"https",
+			"http://app.example.com/account",
+			{ "X-Ploy-Host": "other.example.com", "X-Forwarded-Host": "x.test" },
+			"https://app.example.com",
+		],
+	] as const)(
+		"names the origin the worker is served on (%s, %s)",
+		async (publicProtocol, url, headers, publicOrigin) => {
+			let seen: unknown;
+			const wrapper = instantiateWrapper(
+				baseWrapperConfig({
+					authBinding: { databaseId: "auth-db" },
+					publicProtocol,
+				}),
+				{
+					userWorkerModule: {
+						fetch: async (_request: unknown, env: unknown) => {
+							seen = (env as { PLOY_AUTH: unknown }).PLOY_AUTH;
+							return new Response(null, { status: 204 });
+						},
+					},
+				},
+			);
+			await wrapper.fetch(new Request(url, { headers }), {}, {});
+			expect(seen).toEqual({ publicOrigin });
+		},
+	);
+});
 
 describe("generateWrapperCode cron trigger delivery", () => {
 	it("invokes the scheduled handler of a pure worker module", async () => {
@@ -1064,6 +1229,157 @@ describe("generateWrapperCode cron trigger delivery", () => {
 		const body = (await response.json()) as { success: boolean; error: string };
 		expect(body.success).toBe(false);
 		expect(body.error).toContain("tick failed");
+	});
+});
+
+describe("generateWrapperCode cache calls", () => {
+	const deliveries: [string, Record<string, string>][] = [
+		[
+			"message",
+			{ "X-Ploy-Queue-Message": "message-id", "X-Ploy-Queue-Name": "orders" },
+		],
+		[
+			"workflow",
+			{
+				"X-Ploy-Workflow-Execute": "execution-id",
+				"X-Ploy-Workflow-Id": "workflow-id",
+				"X-Ploy-Workflow-Name": "flow",
+			},
+		],
+		["timer", { "X-Ploy-Timer-Fire": "true", "X-Ploy-Timer-Id": "timer-id" }],
+		[
+			"scheduled",
+			{
+				"X-Ploy-Cron-Trigger": "true",
+				"X-Ploy-Cron-Expression": "* * * * *",
+				"X-Ploy-Cron-Scheduled-Time": "1700000000000",
+			},
+		],
+		["email", { "X-Ploy-Email-Trigger": "true" }],
+		["afterSignUp", { "X-Ploy-Auth-Hook": "afterSignUp" }],
+	];
+
+	/** Which handler ran, and whether its cache calls count as a delivery's. */
+	async function call(headers: Record<string, string>, withHandlers = false) {
+		const calls: [string, boolean][] = [];
+		const background: Promise<unknown>[] = [];
+		const record =
+			(name: string, result?: unknown) =>
+			async (_event: unknown, _env: unknown, ctx: unknown) => {
+				await Promise.resolve();
+				calls.push([name, cacheCaller.getStore() === true]);
+				(
+					ctx as { waitUntil?: (work: unknown) => void } | undefined
+				)?.waitUntil?.(
+					Promise.resolve().then(() =>
+						calls.push([`${name} waitUntil`, cacheCaller.getStore() === true]),
+					),
+				);
+				return result;
+			};
+		const handlers = {
+			message: record("message"),
+			timer: record("timer"),
+			scheduled: record("scheduled"),
+			email: record("email"),
+			workflows: {
+				flow: { handler: async () => await record("workflow")(0, 0, ctx) },
+			},
+			auth: {
+				beforeSignUp: record("beforeSignUp"),
+				afterSignUp: record("afterSignUp"),
+			},
+		} as unknown as WorkerModuleLike;
+		const app = {
+			fetch: record("fetch", new Response("page")),
+		} as unknown as WorkerModuleLike;
+		const ctx = {
+			waitUntil: (work: Promise<unknown>) => background.push(work),
+		};
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				cacheBindings: [
+					{ bindingName: "CACHE", cacheId: "cache-id", cacheName: "cache" },
+				],
+				queueBindings: [
+					{ bindingName: "QUEUE", queueId: "queue-id", queueName: "orders" },
+				],
+				workflowBindings: [
+					{
+						bindingName: "FLOW",
+						workflowId: "workflow-id",
+						workflowName: "flow",
+					},
+				],
+				timerBindings: [
+					{ bindingName: "TIMER", timerId: "timer-id", timerName: "timer" },
+				],
+				emailBinding: { bindingName: "EMAIL" },
+				authBinding: { databaseId: "database-id" },
+				...(withHandlers
+					? { handlersKey: "sites/project/deployment/handlers.js" }
+					: {}),
+			}),
+			withHandlers
+				? { userWorkerModule: app, ployHandlers: handlers }
+				: { userWorkerModule: { ...app, ...handlers } },
+		);
+		const response = await wrapper.fetch(
+			new Request("https://example.com/", {
+				method: "POST",
+				headers,
+				body: JSON.stringify({ payload: {}, input: {}, event: {} }),
+			}),
+			{ vars: {} },
+			ctx,
+		);
+		expect(response.status).toBe(200);
+		await Promise.all(background);
+		return calls;
+	}
+
+	it.each(
+		deliveries.flatMap(([name, headers]) =>
+			[false, true].map((withHandlers) => ({ name, headers, withHandlers })),
+		),
+	)(
+		"mark $name as a delivery (handlers module: $withHandlers)",
+		async ({ name, headers, withHandlers }) => {
+			expect(
+				await call(
+					{ ...headers, "X-Ploy-Trusted-Internal": "true" },
+					withHandlers,
+				),
+			).toEqual([
+				[name, true],
+				[`${name} waitUntil`, true],
+			]);
+		},
+	);
+
+	it.each(deliveries)(
+		"never mark a call with the headers of %s that did not come from the platform",
+		async (_name, headers) => {
+			const calls = await call(headers);
+			expect(calls).toHaveLength(2);
+			expect(calls.filter(([, isDelivery]) => isDelivery)).toEqual([]);
+		},
+	);
+
+	it("leave requests, their waitUntil work and hooks a user waits for as they are", async () => {
+		const trusted = { "X-Ploy-Trusted-Internal": "true" };
+		for (const headers of [{}, trusted]) {
+			expect(await call(headers)).toEqual([
+				["fetch", false],
+				["fetch waitUntil", false],
+			]);
+		}
+		expect(
+			await call({ ...trusted, "X-Ploy-Auth-Hook": "beforeSignUp" }),
+		).toEqual([
+			["beforeSignUp", false],
+			["beforeSignUp waitUntil", false],
+		]);
 	});
 });
 
@@ -1291,6 +1607,42 @@ describe("generateWrapperCode worker boundary", () => {
 			baseWrapperConfig({ fsBindings, fsStringBody: true }),
 		);
 		expect(legacy).toContain("{ stringBody: true,");
+	});
+
+	it("passes the dispatch of a workflow to its runtime", async () => {
+		const executeWorkflow = vi.fn().mockResolvedValue("done");
+		const wrapper = wrapperModuleExports(
+			baseWrapperConfig({
+				workflowBindings: [
+					{
+						bindingName: "WORKFLOW",
+						workflowId: "workflow-id",
+						workflowName: "orders",
+					},
+				],
+			}),
+			{
+				userWorkerModule: { workflows: { orders: { handler: vi.fn() } } },
+				executeWorkflow,
+			},
+		).handler;
+
+		await wrapper.fetch(
+			new Request("http://handler-internal/_ploy/workflow/execute", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Workflow-Execute": "execution-id",
+					"X-Ploy-Workflow-Id": "workflow-id",
+					"X-Ploy-Workflow-Name": "orders",
+					"X-Ploy-Workflow-Dispatch": "1700000000000",
+				},
+				body: JSON.stringify({ input: {} }),
+			}),
+			{ __ployBroker: { fetch: vi.fn() } },
+			{},
+		);
+
+		expect(executeWorkflow.mock.calls[0].at(-1)).toBe("1700000000000");
 	});
 
 	it("passes only scoped facades to workflow and timer handlers", async () => {
@@ -2709,6 +3061,23 @@ describe("build preflight", () => {
 			"startup CPU time limit of 750 ms",
 		);
 	});
+
+	it("names the memory limit a worker ran into while starting", async () => {
+		const preflight = preflightEnv(() => {
+			throw new Error("Worker exceeded memory limit.");
+		});
+
+		const response = await serveModule.PloyPreflightService.fetch(
+			preflightRequest(),
+			preflight.env,
+			preflight.ctx,
+		);
+
+		expect(response.status).toBe(422);
+		expect(((await response.json()) as { error: string }).error).toBe(
+			"Worker used more memory than its limit running top-level code and was stopped. Defer heavy initialization until a request needs it.",
+		);
+	});
 });
 
 describe("Next.js ISR cache wiring", () => {
@@ -3348,7 +3717,7 @@ describe("Next.js ISR cache wiring", () => {
 	});
 
 	describe("worker loading", () => {
-		function loaderEnv(manifest: BuildManifest) {
+		function loaderEnv(manifest: BuildManifest, requestLogs?: "off") {
 			let factory: () => Promise<unknown> = async () => undefined;
 			const loader = {
 				get: vi.fn((_id: string | null, load: () => Promise<unknown>) => {
@@ -3377,6 +3746,7 @@ describe("Next.js ISR cache wiring", () => {
 			const exports = {
 				PloyScopedService: vi.fn((options: unknown) => ({ scoped: options })),
 				PloyAiTokenService: vi.fn(),
+				PloyAnonymousOutbound: vi.fn(() => ({})),
 				PloyDeploymentService: vi.fn((options: unknown) => ({
 					deployment: options,
 				})),
@@ -3393,6 +3763,7 @@ describe("Next.js ISR cache wiring", () => {
 								deploymentId: "deployment",
 								projectKind: "dynamic",
 								organizationId: "org",
+								requestLogs,
 							}),
 						),
 					},
@@ -3410,8 +3781,8 @@ describe("Next.js ISR cache wiring", () => {
 			};
 		}
 
-		async function loadWorker(manifest: BuildManifest) {
-			const setup = loaderEnv(manifest);
+		async function loadWorker(manifest: BuildManifest, requestLogs?: "off") {
+			const setup = loaderEnv(manifest, requestLogs);
 			const response = await serveModule.PloyPreflightService.fetch(
 				new Request("http://handler-preflight/preflight", {
 					method: "POST",
@@ -3444,6 +3815,7 @@ describe("Next.js ISR cache wiring", () => {
 			]);
 			expect(exports.PloyScopedService).toHaveBeenCalledWith({
 				props: {
+					projectId: "project",
 					service: "broker",
 					prefixes: [
 						"/runtime/org/project/deployment/nextjs-cache/project/isr/",
@@ -3471,6 +3843,16 @@ describe("Next.js ISR cache wiring", () => {
 			);
 		});
 
+		it("pins request logs that are off to the bindings of the worker", async () => {
+			const { exports } = await loadWorker(
+				{ version: 1, mainModule: "index.js", nextjs: { cache: "isr" } },
+				"off",
+			);
+			expect(exports.PloyScopedService).toHaveBeenCalledWith({
+				props: expect.objectContaining({ requestLogs: "off" }) as unknown,
+			});
+		});
+
 		it.each([
 			["no nextjs options", { version: 1, mainModule: "index.js" }],
 			[
@@ -3496,5 +3878,383 @@ describe("Next.js ISR cache wiring", () => {
 				expect(modules["__ploy_wrapper.js"]?.js).not.toContain("__ployNext");
 			},
 		);
+	});
+});
+
+describe("sandbox launch TTL of a loaded worker", () => {
+	const TASK_TTL_SECONDS = 3600;
+	// Starts a long task only where the platform reports that it enforces the
+	// task's time limit.
+	const WORKER = `
+		function start(env) {
+			if (env.SANDBOX.capabilities.launchTtlSeconds !== true) return false;
+			return env.SANDBOX.get("task", { ttlSeconds: ${String(TASK_TTL_SECONDS)} })
+				.startProcess("agent")
+				.then(() => true);
+		}
+		export default {
+			async fetch(request, env) {
+				if (new URL(request.url).pathname === "/plain") return new Response("plain");
+				if (new URL(request.url).pathname === "/size") {
+					if (env.SANDBOX.capabilities.launchMachineType !== true) return new Response("no sizes");
+					await env.SANDBOX.get("task", { machineType: "large" }).startProcess("agent");
+					return new Response("large");
+				}
+				if (new URL(request.url).pathname === "/unchecked") {
+					await env.SANDBOX.get("task", { ttlSeconds: ${String(TASK_TTL_SECONDS)} }).exec("true");
+					return new Response("ran");
+				}
+				return (await start(env))
+					? new Response("started")
+					: new Response("refused", { status: 503 });
+			},
+			async scheduled(_event, env) {
+				if (!(await start(env))) throw new Error("refused");
+			},
+		};`;
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	/** The sandbox service, which can go away and come back. */
+	function sandboxService() {
+		const calls: { path: string; launch?: unknown }[] = [];
+		const service = {
+			state: "away" as "away" | "hanging" | "docker" | "enforcing",
+			/** Whether the provider applies a size; a service from before has no answer. */
+			sizes: true as true | undefined,
+			calls,
+			questions: () =>
+				calls.filter(({ path }) => path.endsWith("/capabilities")).length,
+			fetch: async (request: Request | string) => {
+				const { pathname } = new URL(
+					typeof request === "string" ? request : request.url,
+				);
+				const body =
+					typeof request !== "string" && request.method === "POST"
+						? ((await request.json()) as { launch?: unknown })
+						: undefined;
+				calls.push({ path: pathname, launch: body?.launch });
+				if (service.state === "away") {
+					throw new Error("Network connection lost.");
+				}
+				if (service.state === "hanging") {
+					const { signal } = request as Request;
+					return await new Promise<Response>((_resolve, reject) => {
+						signal.addEventListener("abort", () =>
+							reject(signal.reason as Error),
+						);
+					});
+				}
+				const enforces = service.state === "enforcing";
+				if (pathname === "/v1/sandboxes/capabilities") {
+					return Response.json({
+						launchTtlSeconds: enforces,
+						launchMachineType: enforces && service.sizes,
+					});
+				}
+				return body?.launch && !enforces
+					? new Response(
+							"launch.ttlSeconds is not supported by this sandbox provider",
+							{ status: 400 },
+						)
+					: Response.json({ id: "process", status: "running" });
+			},
+		};
+		return service;
+	}
+
+	/**
+	 * Loads the worker through the handler and runs the modules it generated,
+	 * bound to the handler's own scoped sandbox service. Returns one loaded
+	 * copy, so what the copy keeps lasts from call to call.
+	 */
+	async function loadCopy(sandbox: ReturnType<typeof sandboxService>) {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		let load: () => Promise<unknown> = async () => undefined;
+		const env = {
+			loader: {
+				get: (_id: string | null, factory: () => Promise<unknown>) => {
+					load = factory;
+					return {
+						getEntrypoint: () => ({
+							fetch: async () => new Response(null, { status: 204 }),
+						}),
+					};
+				},
+			},
+			internal: {
+				fetch: async () =>
+					Response.json({
+						projectId: "project",
+						deploymentId: "deployment",
+						projectKind: "dynamic",
+						organizationId: "org",
+						sandboxBindings: [{ bindingName: "SANDBOX" }],
+					}),
+			},
+			s3: {
+				fetch: async (url: string | Request) =>
+					String(url).endsWith("/sites/project/deployment/index.js")
+						? new Response(WORKER)
+						: new Response("<Error><Code>NoSuchKey</Code></Error>", {
+								status: 404,
+							}),
+			},
+			sandbox,
+			memoryCache: { read: vi.fn() },
+			S3_BUCKET: "ploy",
+			S3_ENDPOINT: "http://s3.local",
+			S3_REGION: "us-east-1",
+			S3_ACCESS_KEY_ID: "key",
+			S3_SECRET_ACCESS_KEY: "secret",
+		} as never;
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const loaded = await serveModule.PloyPreflightService.fetch(
+			new Request("http://handler-preflight/preflight", {
+				method: "POST",
+				body: JSON.stringify({
+					projectId: "project",
+					deploymentId: "deployment",
+				}),
+			}),
+			env,
+			{
+				exports: {
+					PloyScopedService: ({ props }: { props: ScopedServiceProps }) => ({
+						fetch: async (url: string, init?: RequestInit) =>
+							await serveModule.PloyScopedService.fetch(
+								new Request(url, init),
+								env,
+								{ props } as never,
+							),
+					}),
+				},
+			} as never,
+		);
+		expect(loaded.status).toBe(200);
+		const config = (await load()) as {
+			mainModule: string;
+			modules: Record<string, { js: string }>;
+			env: Record<string, unknown>;
+		};
+		const bundle = await build({
+			entryPoints: [config.mainModule],
+			bundle: true,
+			write: false,
+			format: "cjs",
+			platform: "node",
+			logLevel: "silent",
+			plugins: [
+				{
+					name: "loaded-modules",
+					setup: (plugin) => {
+						plugin.onResolve({ filter: /.*/ }, ({ path, importer }) =>
+							path.startsWith("node:")
+								? { path, external: true }
+								: {
+										path: posix.join(posix.dirname(importer), path),
+										namespace: "loaded",
+									},
+						);
+						plugin.onLoad({ filter: /.*/, namespace: "loaded" }, (args) => ({
+							contents: config.modules[args.path].js,
+							loader: "js",
+						}));
+					},
+				},
+			],
+		});
+		vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+		const module = { exports: {} as { default?: unknown } };
+		runInNewContext(bundle.outputFiles[0].text, {
+			module,
+			exports: module.exports,
+			require: createRequire(import.meta.url),
+			AbortSignal: {
+				timeout: (ms: number) => {
+					const controller = new AbortController();
+					setTimeout(() => controller.abort(), ms);
+					return controller.signal;
+				},
+			},
+			Date,
+			Headers,
+			Request,
+			Response,
+			TextEncoder,
+			URL,
+			console: new Console(
+				new Writable({ write: (_chunk, _encoding, done) => done() }),
+			),
+			crypto,
+			setTimeout,
+			clearTimeout,
+		});
+		const worker = module.exports.default as {
+			fetch: (
+				request: Request,
+				env: unknown,
+				ctx: unknown,
+			) => Promise<Response>;
+		};
+		const ctx = { waitUntil: (_promise: Promise<unknown>) => undefined };
+		const call = async (request: Request) => {
+			const response = await worker.fetch(request, config.env, ctx);
+			return { status: response.status, text: await response.text() };
+		};
+		/** Lets time pass until the call is over; returns how much it took. */
+		const elapsedMs = async (pending: Promise<unknown>) => {
+			const startedAt = Date.now();
+			let endedAt: number | undefined;
+			void pending.then(() => {
+				endedAt = Date.now();
+			});
+			while (endedAt === undefined) {
+				// Signing a scope token takes real turns of the event loop.
+				await new Promise((resolve) => setImmediate(resolve));
+				await vi.advanceTimersByTimeAsync(10);
+			}
+			return endedAt - startedAt;
+		};
+		return {
+			get: async (path: string) =>
+				await call(new Request(`https://app.example.com${path}`)),
+			cron: async () => await call(cronTriggerRequest()),
+			passSeconds: async (seconds: number) =>
+				await vi.advanceTimersByTimeAsync(seconds * 1000),
+			elapsedMs,
+		};
+	}
+
+	const STARTED = {
+		path: "/v1/sandboxes/task/processes/start",
+		launch: { ttlSeconds: TASK_TTL_SECONDS },
+	};
+	const starts = (sandbox: ReturnType<typeof sandboxService>) =>
+		sandbox.calls.filter(({ path }) => path === STARTED.path);
+
+	it("a worker first used while the sandbox service is away advertises the TTL after it is back, without a reload (request)", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/task")).toEqual({ status: 503, text: "refused" });
+		expect(starts(sandbox)).toEqual([]);
+
+		sandbox.state = "enforcing";
+		await copy.passSeconds(5);
+		expect(await copy.get("/task")).toEqual({ status: 200, text: "started" });
+		expect(starts(sandbox)).toEqual([STARTED]);
+	});
+
+	it("a worker first used while the sandbox service is away advertises the TTL after it is back, without a reload (cron run)", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		expect(await copy.cron()).toMatchObject({ status: 500 });
+
+		sandbox.state = "enforcing";
+		await copy.passSeconds(60);
+		expect(await copy.cron()).toMatchObject({ status: 200 });
+		expect(starts(sandbox)).toEqual([STARTED]);
+	});
+
+	it("however often the question fails, a start refused meanwhile works on the next try once the service is back", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		for (let pass = 0; pass < 20; pass++) {
+			expect(await copy.get("/task")).toMatchObject({ status: 503 });
+			await copy.passSeconds(5);
+		}
+		expect(sandbox.questions()).toBe(20);
+		expect(starts(sandbox)).toEqual([]);
+
+		sandbox.state = "enforcing";
+		expect(await copy.get("/task")).toMatchObject({ status: 200 });
+		await copy.passSeconds(3600);
+		expect(await copy.get("/task")).toMatchObject({ status: 200 });
+		// A yes is not asked again.
+		expect(sandbox.questions()).toBe(21);
+	});
+
+	it("a loaded worker that asked a service from before the machine size learns it without a reload", async () => {
+		const sandbox = sandboxService();
+		sandbox.state = "enforcing";
+		sandbox.sizes = undefined;
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/size")).toMatchObject({ text: "no sizes" });
+
+		sandbox.sizes = true;
+		await copy.passSeconds(5);
+		// This request asks and does not wait for the answer.
+		expect(await copy.get("/plain")).toMatchObject({ text: "plain" });
+		await vi.waitFor(async () => {
+			expect(await copy.get("/size")).toMatchObject({ text: "large" });
+		});
+		await copy.passSeconds(3600);
+		expect(await copy.get("/size")).toMatchObject({ text: "large" });
+		expect(sandbox.questions()).toBe(2);
+		expect(starts(sandbox).at(-1)).toEqual({
+			path: STARTED.path,
+			launch: { machineType: "large" },
+		});
+	});
+
+	it("every cron pass asks again until there is a yes, also right after a failed question", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/task")).toMatchObject({ status: 503 });
+		expect(await copy.cron()).toMatchObject({ status: 500 });
+		expect(sandbox.questions()).toBe(2);
+
+		sandbox.state = "enforcing";
+		expect(await copy.cron()).toMatchObject({ status: 200 });
+		expect(await copy.get("/task")).toMatchObject({ status: 200 });
+		expect(sandbox.questions()).toBe(3);
+	});
+
+	it("a request that does not use the sandbox is answered while the service is away", async () => {
+		const sandbox = sandboxService();
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/plain")).toEqual({ status: 200, text: "plain" });
+		expect(sandbox.questions()).toBe(1);
+	});
+
+	it("while the service hangs, pages wait 2 s once and then at most about 500 ms, cron runs 2 s, and a refused start works once it is back", async () => {
+		const sandbox = sandboxService();
+		sandbox.state = "hanging";
+		const copy = await loadCopy(sandbox);
+		const expectAbout = async (pending: Promise<unknown>, ms: number) => {
+			const elapsed = await copy.elapsedMs(pending);
+			expect(elapsed).toBeGreaterThanOrEqual(ms);
+			expect(elapsed).toBeLessThanOrEqual(ms + 150);
+		};
+		await expectAbout(copy.get("/plain"), 2000);
+		await copy.passSeconds(5);
+		await expectAbout(copy.get("/plain"), 500);
+		// The open question is over before the cron run asks its own.
+		await copy.passSeconds(2);
+		await expectAbout(copy.cron(), 2000);
+		expect(sandbox.questions()).toBe(3);
+		expect(await copy.get("/task")).toMatchObject({ status: 503 });
+
+		sandbox.state = "enforcing";
+		await copy.passSeconds(5);
+		expect(await copy.get("/task")).toMatchObject({ status: 200 });
+		expect(starts(sandbox)).toEqual([STARTED]);
+	});
+
+	it("a TTL the provider cannot enforce is refused, not dropped", async () => {
+		const sandbox = sandboxService();
+		sandbox.state = "docker";
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/task")).toMatchObject({ status: 503 });
+		await expect(copy.get("/unchecked")).rejects.toThrow(
+			"Sandbox exec failed (status 400): launch.ttlSeconds is not supported",
+		);
+		expect(sandbox.calls.at(-1)).toEqual({
+			path: "/v1/sandboxes/task/exec",
+			launch: { ttlSeconds: TASK_TTL_SECONDS },
+		});
 	});
 });

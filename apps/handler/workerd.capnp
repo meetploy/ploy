@@ -57,7 +57,11 @@ const config :Workerd.Config = (
     # onto the trusted 8081 path (ASSETS fetches, region forwarding), so the
     # preflight gets its own socket, which no binding or outbound route reaches.
     (name = "preflight", address = "*:8082", http = (),
-      service = (name = "main", entrypoint = "PloyPreflightService"))
+      service = (name = "main", entrypoint = "PloyPreflightService")),
+    # Shows infra/handler-listen.pl when workerd stops. It replaces the address
+    # with a local socket that nobody uses; elsewhere this is a public route.
+    # Keep it last: workerd stops its sockets in this order.
+    (name = "stop", address = "127.0.0.1:0", http = (), service = "publicIngress")
   ],
   logging = (
     structuredLogging = true
@@ -116,6 +120,8 @@ const worker :Workerd.Worker = (
     (name = "broker", service = "broker"),
     (name = "sandbox", service = "sandbox"),
     (name = "tail", service = "log"),
+    # Events of customer code arrive apart from the handler's own.
+    (name = "userTail", service = (name = "log", entrypoint = "UserWorkerTail")),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",
       limits = (
@@ -141,7 +147,10 @@ const worker :Workerd.Worker = (
     (name = "RESPONSE_COMPRESSION", fromEnvironment = "RESPONSE_COMPRESSION"),
     (name = "WORKER_STARTUP_CPU_LIMIT_MS", fromEnvironment = "WORKER_STARTUP_CPU_LIMIT_MS"),
     (name = "TENANT_CPU_SHARE_LIMIT", fromEnvironment = "TENANT_CPU_SHARE_LIMIT"),
-    (name = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS", fromEnvironment = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS")
+    (name = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS", fromEnvironment = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS"),
+    # Must match publicIngressWorker: it overwrites X-Real-IP with the
+    # edge-observed client only when set, and auth trusts X-Real-IP only then.
+    (name = "PLOY_CLIENT_IP_HEADER", fromEnvironment = "PLOY_CLIENT_IP_HEADER")
   ],
   tails = ["log"]
 );

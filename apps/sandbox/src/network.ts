@@ -9,8 +9,8 @@ import {
 	containerState,
 	createInternalNetwork,
 	getContainerIpOnNetwork,
+	resumeEgressProxy,
 	runEgressProxy,
-	startContainer,
 } from "@meetploy/sandbox-core";
 
 import type { SandboxScope } from "@meetploy/shared";
@@ -62,25 +62,29 @@ function networkName(scope: SandboxScope): string {
 		: `${SANDBOX_NETWORK_PREFIX}-${safe}`;
 }
 
-/** Ensure the singleton egress proxy is running (on the bridge, for internet). */
+/**
+ * Ensure the singleton egress proxy (on the bridge, for internet) is ready:
+ * it accepts connections, also right after a start or a restart by Docker.
+ */
 export async function ensureEgressProxy(build = false): Promise<void> {
 	const proxyName = build ? `${PROXY_NAME}-build` : PROXY_NAME;
-	const state = await containerState(proxyName);
-	if (state === "missing") {
-		ensureProxyScript();
-		await runEgressProxy({
-			name: proxyName,
-			image: PROXY_IMAGE,
-			network: "bridge",
-			scriptHostPath: PROXY_SCRIPT_PATH,
-			port: PROXY_PORT,
-			allow: build ? "" : process.env.SANDBOX_EGRESS_ALLOW,
-			aiUrl: build ? "" : process.env.SANDBOX_AI_URL,
-		});
-		logger.info("Started sandbox egress proxy");
-	} else if (state === "exited") {
-		await startContainer(proxyName);
+	if (
+		(await containerState(proxyName)) !== "missing" &&
+		(await resumeEgressProxy({ name: proxyName, port: PROXY_PORT }))
+	) {
+		return;
 	}
+	ensureProxyScript();
+	await runEgressProxy({
+		name: proxyName,
+		image: PROXY_IMAGE,
+		network: "bridge",
+		scriptHostPath: PROXY_SCRIPT_PATH,
+		port: PROXY_PORT,
+		allow: build ? "" : process.env.SANDBOX_EGRESS_ALLOW,
+		aiUrl: build ? "" : process.env.SANDBOX_AI_URL,
+	});
+	logger.info("Started sandbox egress proxy");
 }
 
 export interface SandboxNetwork {

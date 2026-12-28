@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertSessionActive } from "@/auth/session-check.js";
 import { sendEmail } from "@/utils/email.js";
 
 import { and, db, eq, gt, tables } from "@meetploy/db";
@@ -19,6 +20,7 @@ function tokenId(token: string) {
 export async function requestEmailChange(
 	user: { id: string; email: string },
 	newEmail: string,
+	sessionId: string,
 ) {
 	const canonicalEmail = newEmail.trim().toLowerCase();
 	const existingUser = await db.query.user.findFirst({
@@ -46,6 +48,8 @@ export async function requestEmailChange(
 			expiresAt: new Date(Date.now() + 60 * 60 * 1000),
 		});
 	});
+
+	await assertSessionActive(sessionId);
 
 	const url = new URL(
 		"/user/me/email/verify",

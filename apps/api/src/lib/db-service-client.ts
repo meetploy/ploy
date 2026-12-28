@@ -1,4 +1,5 @@
 import { logger } from "@meetploy/logger";
+import { DB_BUDGET_HEADER, DB_BUDGETS_MS } from "@meetploy/shared";
 
 import { httpClient, type HttpClientOptions } from "./http-client.js";
 
@@ -202,11 +203,16 @@ export async function fetchOldestRestorePoint(
 	return null;
 }
 
+/**
+ * Sends one request to the DB service. The timeout is also the budget the
+ * service gets, so it answers (or fails) before this side gives up.
+ */
 export async function postToDbService(
 	payload: DbServicePayload,
 	context: DbServiceContext,
 	options: Pick<HttpClientOptions, "timeout"> = {},
 ): Promise<Response> {
+	const timeout = options.timeout ?? DB_BUDGETS_MS.console;
 	const dbServiceBaseUrls = getDbServiceBaseUrls();
 	const attempts: DbServiceAttemptError[] = [];
 	let lastError: unknown;
@@ -219,9 +225,10 @@ export async function postToDbService(
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
+					[DB_BUDGET_HEADER]: String(timeout),
 				},
 				body: JSON.stringify(payload),
-				timeout: options.timeout,
+				timeout,
 			});
 		} catch (error) {
 			lastError = error;
@@ -232,6 +239,11 @@ export async function postToDbService(
 				cause: details.cause,
 				code: details.code,
 			});
+			// The service got the request and may still run it: sending it to the
+			// next URL could apply a write twice.
+			if (error instanceof Error && error.name === "TimeoutError") {
+				break;
+			}
 		}
 	}
 

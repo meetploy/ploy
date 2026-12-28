@@ -150,13 +150,13 @@ export async function handleAIDelegation(
 		) {
 			return failure(400, "grantId is required");
 		}
-		const revoked = await revokeAIDelegation(
+		const settled = await revokeAIDelegation(
 			parent.projectId,
 			input.grantId,
 			parent.deploymentId,
 		);
-		return revoked
-			? Response.json({ revoked: true })
+		return settled
+			? Response.json({ revoked: true, requestCount: settled.requestCount })
 			: failure(404, "AI delegation not found");
 	}
 	const result = await issueAIDelegation(parent, input);
@@ -209,20 +209,32 @@ export async function consumeAIDelegation(
 	}
 	return undefined;
 }
+
+/**
+ * Revokes a grant and returns how many requests it admitted. The count is final
+ * only because the revoking statement itself returns it: its row lock orders it
+ * against every admission, and `revoked_at` refuses the later ones, including
+ * those that began before the expiry. A separate read would not be final.
+ *
+ * With `deploymentId`, a live grant can be revoked only by its own deployment,
+ * an expired one by any deployment of the project.
+ */
 export async function revokeAIDelegation(
 	projectId: string,
 	grantId: string,
 	deploymentId?: string,
-): Promise<boolean> {
-	const revoked = await db
-		.update(tables.aiDelegation)
-		.set({ revokedAt: new Date() })
+): Promise<{ requestCount: number } | undefined> {
+	const table = tables.aiDelegation;
+	const [settled] = await db
+		.update(table)
+		.set({ revokedAt: sql`COALESCE(${table.revokedAt}, now())` })
 		.where(
-			sql`${tables.aiDelegation.id} = ${grantId} AND ${tables.aiDelegation.projectId} = ${projectId} AND ${deploymentId ? sql`${tables.aiDelegation.deploymentId} = ${deploymentId}` : sql`true`}`,
+			sql`${table.id} = ${grantId} AND ${table.projectId} = ${projectId} AND ${deploymentId ? sql`(${table.deploymentId} = ${deploymentId} OR ${table.expiresAt} <= now())` : sql`true`}`,
 		)
-		.returning({ id: tables.aiDelegation.id });
-	return revoked.length > 0;
+		.returning({ requestCount: table.requestCount });
+	return settled;
 }
+
 export async function issueAIDelegation(
 	parent: AITokenPayload,
 	input: Record<string, unknown>,

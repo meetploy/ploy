@@ -35,6 +35,7 @@ export type {
 	PartialMessage,
 	PloyEnv,
 	QueuedMessage,
+	RunClaim,
 	RunPartial,
 	ScheduledTask,
 	StreamingConfig,

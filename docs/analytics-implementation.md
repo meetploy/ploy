@@ -69,3 +69,19 @@ Redis rate/cardinality controls and project budgets are shared by browser and se
 Apply generated migrations through the normal deployment workflow before enabling API/worker support. New analytics configuration defaults disabled and verified identity defaults disabled. There is no backfill of historical customer request logs into product events. Roll out the API, worker maintenance/projection and trusted Auth transport together before enabling identity. Do not advertise the deferred capabilities above. The new SDK is publication-ready source, not an already published npm release: configure npm trusted publishing and register/run its release job through the normal release workflow before telling customers to install it. No registry publication or publishing-workflow change is performed here.
 
 Run root formatting/build, generated API clients, migration conflict checks, scoped unit/integration tests, permission/privacy/consent/deduplication tests and relevant split-image/runtime smoke checks. Screenshot evidence uses only the isolated local synthetic stack, with matching existing-screen before/after captures in light and dark themes. Final verification results and any environmental blockers belong in the PR body, not inferred from this ledger.
+
+## Expiry cleanup without an index
+
+The hourly cleanup reads `product_analytics_alias` and `product_analytics_budget` in full, up to 100 times in a run with a large backlog. Neither has an index on its expiry, on purpose:
+
+- **`product_analytics_budget`** keeps three months, so three rows per project. It stays small.
+- **`product_analytics_alias`** has at most one row per stored event of an identified visitor. With the limits above that is at most 100,000 rows per project (two monthly budgets of 50,000), or 20,000 with the default limit. A full read took 15 ms at 100,000 rows, 130 ms at 1 million and 600 ms at 5 million (local database, warm cache).
+- **An index has a price:** every event of an identified visitor updates `expires_at`. With an index on it, Postgres can no longer update the row in place, and these writes were about 20% slower.
+
+Look at it again when the table comes near 1 million rows (`SELECT reltuples FROM pg_class WHERE relname = 'product_analytics_alias'`). The cleanup has 2.5 seconds for each statement; a full read that takes longer stops the cleanup of all product analytics tables.
+
+Migrations run in a transaction and cannot create an index without blocking writes. It takes a step by hand before the release:
+
+1. Add `index("product_analytics_alias_expiry_idx").on(t.expiresAt)` to the schema and generate the migration.
+2. In production, outside a transaction: `CREATE INDEX CONCURRENTLY "product_analytics_alias_expiry_idx" ON "product_analytics_alias" ("expires_at");`, then check that it is valid.
+3. Use `CREATE INDEX IF NOT EXISTS` in the migration, with the check for an invalid index from `20261223212108_timer_entry_pending_owner_idx`.

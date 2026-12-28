@@ -5,6 +5,7 @@
  * and sets up DB clients that proxy to it for development with `next dev`.
  */
 
+import { devRequestOrigin, serveDevAuth } from "@meetploy/nextjs/dev-auth";
 import { createDevCache } from "@meetploy/nextjs/dev-cache";
 import { installFetchRuntimeParity } from "@meetploy/nextjs/dev-fetch";
 import { encodeDbParams, initializeFileStorage } from "@meetploy/shared";
@@ -31,9 +32,11 @@ import type {
 	DBResult,
 	FileStorageBinding,
 	PloyAuth,
+	PloyAuthPasswordSignInResult,
 	PloyAuthProvider,
 	PloyAuthSession,
 	PloyAuthSignInResult,
+	PloyAuthSignUpResult,
 	PloyProviderToken,
 	PloyUser,
 	PloyUserSignInMethods,
@@ -49,7 +52,7 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
 export interface PloyDevConfig {
 	/**
 	 * Path to ploy.yaml configuration.
-	 * @default "./ploy.yaml"
+	 * @default the file `ploy dev -c` names, else "./ploy.yaml"
 	 */
 	configPath?: string;
 	/**
@@ -582,7 +585,71 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
  * Proxies token verification to the emulator's mock server.
  */
 function createDevPloyAuth(apiUrl: string): PloyAuth {
+	// Emails link to the address the current request came in on, like in
+	// production, or to the emulator's own auth pages outside of a request.
+	const publicOrigin = () => devRequestOrigin() ?? new URL(apiUrl).origin;
 	return {
+		async signup(email, password, metadata, options) {
+			const account = { email, password, metadata };
+			// Like in production, the call without options sends no email.
+			if (!options) {
+				return await devAuthPost<PloyAuthSignUpResult>(
+					apiUrl,
+					"/signup",
+					account,
+				);
+			}
+			const { ip, redirect, transport } = options;
+			return await devAuthPost<PloyAuthSignUpResult>(
+				apiUrl,
+				"/signup",
+				{ ...account, redirect, transport, clientIp: ip },
+				publicOrigin(),
+			);
+		},
+		async signin(email, password, options) {
+			return await devAuthPost<PloyAuthPasswordSignInResult>(
+				apiUrl,
+				"/signin",
+				{
+					email,
+					password,
+					transport: options?.transport,
+					clientIp: options?.ip,
+				},
+			);
+		},
+		async requestEmailCode(email, options) {
+			const { ip, metadata, redirect } = options ?? {};
+			await devAuthPost(
+				apiUrl,
+				"/email-code",
+				{ email, metadata, redirect, clientIp: ip },
+				publicOrigin(),
+			);
+		},
+		async verifyEmailCode(email, code, options) {
+			return await devAuthPost<{ user: PloyUser; session: PloyAuthSession }>(
+				apiUrl,
+				"/email-code/verify",
+				{ email, code, transport: "token", clientIp: options?.ip },
+			);
+		},
+		async requestPasswordReset(email, options) {
+			await devAuthPost(
+				apiUrl,
+				"/password/forgot",
+				{ email, redirect: options?.redirect, clientIp: options?.ip },
+				publicOrigin(),
+			);
+		},
+		async resetPassword(token, password, options) {
+			await devAuthPost(apiUrl, "/password/reset", {
+				token,
+				password,
+				clientIp: options?.ip,
+			});
+		},
 		async getUser(token: string): Promise<PloyUser | null> {
 			try {
 				const response = await fetch(`${apiUrl}/auth/me`, {
@@ -682,15 +749,23 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 	};
 }
 
-/** POST to the emulator's auth routes, throwing its error like the binding. */
+/**
+ * POST to the emulator's auth routes, throwing its error like the binding. A
+ * call that sends an email names the origin its links point to.
+ */
 async function devAuthPost<T = unknown>(
 	apiUrl: string,
 	path: string,
 	body: Record<string, unknown>,
+	publicOrigin?: string,
 ): Promise<T> {
 	const response = await fetch(`${apiUrl}/auth${path}`, {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: {
+			"Content-Type": "application/json",
+			"X-Ploy-Auth-Transport": "binding",
+			...(publicOrigin ? { "X-Ploy-Public-Origin": publicOrigin } : {}),
+		},
 		body: JSON.stringify(body),
 	});
 	const data = (await response.json().catch(() => ({}))) as T & {
@@ -770,12 +845,11 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		if (cliMockServerUrl) {
 			// When running under `ploy dev`, the CLI already started the mock server.
 			// We just need to set up the DB clients to point to it.
-			const configPath = config?.configPath ?? "./ploy.yaml";
 			const projectDir = process.cwd();
 
 			let ployConfig: PloyConfig;
 			try {
-				ployConfig = readPloyConfig(projectDir, configPath);
+				ployConfig = readPloyConfig(projectDir, config?.configPath);
 			} catch {
 				if (
 					config?.bindings?.db ||
@@ -859,6 +933,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 			// Add PLOY_AUTH binding if auth is configured
 			if (hasAuthConfig) {
+				serveDevAuth(cliMockServerUrl);
 				env.PLOY_AUTH = createDevPloyAuth(cliMockServerUrl);
 			}
 			if (hasAiConfig) {
@@ -900,13 +975,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			return;
 		}
 
-		const configPath = config?.configPath ?? "./ploy.yaml";
 		const projectDir = process.cwd();
 
 		// Read ploy.yaml config or use manual bindings
 		let ployConfig: PloyConfig;
 		try {
-			ployConfig = readPloyConfig(projectDir, configPath);
+			ployConfig = readPloyConfig(projectDir, config?.configPath);
 		} catch {
 			if (
 				config?.bindings?.db ||
@@ -1003,6 +1077,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 		// Add PLOY_AUTH binding if auth is configured
 		if (hasAuthConfig) {
+			serveDevAuth(apiUrl);
 			env.PLOY_AUTH = createDevPloyAuth(apiUrl);
 			// Also set auth URL for client-side auth provider in development
 			process.env.NEXT_PUBLIC_PLOY_AUTH_URL = `${apiUrl}/auth`;

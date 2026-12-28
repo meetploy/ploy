@@ -4,6 +4,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
+import { assertSessionActive } from "@/auth/session-check.js";
 
 import { db, tables, sql } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -154,6 +155,8 @@ oauth.openapi(authorize, async (c) => {
 		expiresAt,
 		state: state || null,
 	});
+
+	await assertSessionActive(session.session.id);
 
 	logger.info("OAuth authorization code generated", {
 		userId: session.user.id,

@@ -22,6 +22,7 @@ import {
 	openPrivateProfile,
 	SandboxLaunchError,
 } from "@meetploy/sandbox-core";
+import { isPrivateProfilePolicyTtl } from "@meetploy/shared";
 
 import { PRIVATE_PROFILE_HELPER_SOURCE } from "./private-profile-install.js";
 import { PRIVATE_PROFILE_SOURCE_SHA256 } from "./private-profile-source.js";
@@ -120,10 +121,7 @@ export function createPrivateProfileExecution(
 			!policy ||
 			policy.disabledAt ||
 			policy.provider !== "boat" ||
-			typeof ttl !== "number" ||
-			!Number.isInteger(ttl) ||
-			ttl < 1 ||
-			ttl > 600
+			!isPrivateProfilePolicyTtl(ttl)
 		) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
@@ -138,7 +136,7 @@ export function createPrivateProfileExecution(
 			initialize: async (lease, profile, payload) => {
 				try {
 					await initContext.run({ lease, profile, payload }, async () => {
-						await getManager().ensureRunning(scopeFor(lease));
+						await getManager().ensureRunning(scopeFor(lease), undefined);
 					});
 				} catch (error) {
 					if (

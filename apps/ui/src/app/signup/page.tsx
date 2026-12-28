@@ -197,6 +197,7 @@ export default function Signup() {
 
 				<Form {...signupForm}>
 					<form
+						method="post"
 						onSubmit={signupForm.handleSubmit(handleEmailSignUp)}
 						className="space-y-4"
 					>

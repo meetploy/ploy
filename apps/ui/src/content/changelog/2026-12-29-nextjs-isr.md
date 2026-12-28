@@ -1,7 +1,7 @@
 ---
-id: "9"
+id: "12"
 slug: "nextjs-isr"
-date: "2026-12-20"
+date: "2026-12-29"
 title: "Incremental Static Regeneration for Next.js"
 summary: "Next.js apps on Ploy can now cache pages with export const revalidate and refresh them on demand with revalidateTag and revalidatePath, including from cron, queue and workflow handlers. Opt in with nextjs.cache: isr in ploy.yaml."
 image:

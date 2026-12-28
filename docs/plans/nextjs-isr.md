@@ -396,7 +396,7 @@ M4 review fixes (round 2).
 
 The metrics only appear once the broker has served an ISR request (a broker without `isr` deployments exports none), and only after the infra keep-regex PR is applied.
 
-Cloud Logging queries (project `polar-lights-llc`, namespace `default`):
+Log queries:
 
 ```text
 resource.type="k8s_container"

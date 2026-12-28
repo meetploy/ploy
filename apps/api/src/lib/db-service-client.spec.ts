@@ -89,6 +89,27 @@ describe("db-service-client", () => {
 		expect(fetchMock.mock.calls[1]?.[0]).toBe("http://db:80/");
 	});
 
+	test("sends its timeout as the budget and never repeats a timed-out request", async () => {
+		delete process.env.DB_URL;
+		const fetchMock = vi
+			.fn<typeof fetch>()
+			.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await expect(
+			postToDbService(
+				{ databaseId: "db_123", method: "prepare", query: "DELETE FROM t" },
+				{ databaseId: "db_123", method: "prepare", operation: "test write" },
+			),
+		).rejects.toThrow("timed out");
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(
+			new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get(
+				"X-Ploy-Db-Budget-Ms",
+			),
+		).toBe("30000");
+	});
+
 	test("deletes database storage through the DB service", async () => {
 		process.env.DB_URL = "http://custom-db:8080/";
 		const fetchMock = vi

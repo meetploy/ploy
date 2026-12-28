@@ -232,6 +232,7 @@ services:
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       # AI gateway injected into sandboxes; points at the internal AI proxy.
       - SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://internal:80/ai}
+      - SANDBOX_EGRESS_ALLOW=${SANDBOX_EGRESS_ALLOW:-}
       - SANDBOX_DEFAULT_IMAGE=${SANDBOX_DEFAULT_IMAGE:-ghcr.io/meetploy/ploy-sandbox-runtime:latest}
       - SANDBOX_EGRESS_SCRIPT=${SANDBOX_EGRESS_SCRIPT:-/opt/ploy-sandbox/egress-proxy.cjs}
       # Sandbox execution backend: "docker" (default, shipped) or "boat" (hosted).
@@ -310,6 +311,8 @@ services:
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - DB_URL=${DB_URL:-http://db:80}
       - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
+      - CACHE_ORGANIZATION_LIMIT_BYTES=${CACHE_ORGANIZATION_LIMIT_BYTES:-}
+      - CACHE_TOTAL_LIMIT_BYTES=${CACHE_TOTAL_LIMIT_BYTES:-}
 
   # DB Service
   db:
@@ -344,6 +347,7 @@ services:
       - PORT=80
       - DB_STORAGE_MODE=${DB_STORAGE_MODE:-basic}
       - DB_STORAGE_DIR=/data/db-storage
+      - DB_MAX_UNANSWERED_STATEMENTS=${DB_MAX_UNANSWERED_STATEMENTS:-}
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - REDIS_HOST=redis
       - REDIS_PORT=6379

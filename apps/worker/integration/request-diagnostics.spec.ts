@@ -330,9 +330,14 @@ describe("durable request diagnostics", () => {
 			.returning();
 		const linked = crypto.randomUUID();
 		const orphaned = crypto.randomUUID();
+		const expired = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
 		await db.insert(tables.requestLogCorrelation).values([
-			{ requestId: linked, requestLogId: live.id },
-			{ requestId: orphaned, requestLogId: "missing-request-log" },
+			{ requestId: linked, requestLogId: live.id, createdAt: expired },
+			{
+				requestId: orphaned,
+				requestLogId: "missing-request-log",
+				createdAt: expired,
+			},
 		]);
 		try {
 			await redisClient.del(CORRELATION_CURSOR_KEY);

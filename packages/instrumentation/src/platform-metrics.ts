@@ -116,7 +116,7 @@ export function renderPlatformMetrics(): string {
 		`process_heap_bytes{state="used"} ${memory.heapUsed}`,
 		`process_heap_bytes{state="total"} ${memory.heapTotal}`,
 	);
-	lines.push(...renderNextjsCacheMetrics());
+	lines.push(...renderNextjsCacheMetrics(), ...renderDbStatementMetrics());
 	return `${lines.join("\n")}\n`;
 }
 
@@ -214,6 +214,92 @@ function renderNextjsCacheMetrics(): string[] {
 		`ploy_nextjs_cache_redis_maxmemory_bytes ${nextjsCacheUsage.redisMaxMemory}`,
 	);
 	return lines;
+}
+
+// Statements of the DB service, over all databases. The database that refuses is
+// logged, never a label.
+export const DB_STATEMENT_OUTCOMES = ["sent", "refused"] as const;
+export type DbStatementOutcome = (typeof DB_STATEMENT_OUTCOMES)[number];
+
+export interface DbStatementCounts {
+	/** Statements sent since their database last answered. */
+	unanswered: number;
+	/** Statements held back until their database answers. */
+	waiting: number;
+	/** The most unanswered statements of one database. */
+	mostUnanswered: number;
+}
+
+const dbStatements = new Map<DbStatementOutcome, number>(
+	DB_STATEMENT_OUTCOMES.map((outcome) => [outcome, 0]),
+);
+let readDbStatementCounts: (() => DbStatementCounts) | undefined;
+
+/** Exports the statement series, reading the gauges at every scrape. */
+export function observeDbStatements(counts: () => DbStatementCounts): void {
+	readDbStatementCounts = counts;
+}
+
+export function recordDbStatement(outcome: DbStatementOutcome): void {
+	const total = dbStatements.get(outcome);
+	if (total !== undefined) {
+		dbStatements.set(outcome, total + 1);
+	}
+}
+
+/**
+ * Requests to the DB service that a database server refused to answer for lack
+ * of memory. `not_retried` means that the statement was sent once; otherwise a
+ * read was sent twice and got an answer, or did not.
+ */
+export const DB_RESPONSE_MEMORY_ERROR_OUTCOMES = [
+	"retried_answered",
+	"retried_failed",
+	"not_retried",
+] as const;
+export type DbResponseMemoryErrorOutcome =
+	(typeof DB_RESPONSE_MEMORY_ERROR_OUTCOMES)[number];
+
+const dbResponseMemoryErrors = new Map<DbResponseMemoryErrorOutcome, number>(
+	DB_RESPONSE_MEMORY_ERROR_OUTCOMES.map((outcome) => [outcome, 0]),
+);
+
+export function recordDbResponseMemoryError(
+	outcome: DbResponseMemoryErrorOutcome,
+): void {
+	const total = dbResponseMemoryErrors.get(outcome);
+	if (total !== undefined) {
+		dbResponseMemoryErrors.set(outcome, total + 1);
+	}
+}
+
+/** Only the DB service exports these series. */
+function renderDbStatementMetrics(): string[] {
+	if (!readDbStatementCounts) {
+		return [];
+	}
+	const { unanswered, waiting, mostUnanswered } = readDbStatementCounts();
+	return [
+		"# HELP ploy_db_statements_total Statements sent to a database, or refused because it did not answer.",
+		"# TYPE ploy_db_statements_total counter",
+		...[...dbStatements].map(
+			([outcome, total]) =>
+				`ploy_db_statements_total{outcome="${outcome}"} ${total}`,
+		),
+		"# HELP ploy_db_statements_open Statements sent since the last answer of their database, and those held back.",
+		"# TYPE ploy_db_statements_open gauge",
+		`ploy_db_statements_open{state="unanswered"} ${unanswered}`,
+		`ploy_db_statements_open{state="waiting"} ${waiting}`,
+		"# HELP ploy_db_statements_most_unanswered Most statements one database has left without an answer since its last one.",
+		"# TYPE ploy_db_statements_most_unanswered gauge",
+		`ploy_db_statements_most_unanswered ${mostUnanswered}`,
+		"# HELP ploy_db_response_memory_errors_total Statements whose answer the database server refused for lack of memory.",
+		"# TYPE ploy_db_response_memory_errors_total counter",
+		...[...dbResponseMemoryErrors].map(
+			([outcome, total]) =>
+				`ploy_db_response_memory_errors_total{outcome="${outcome}"} ${total}`,
+		),
+	];
 }
 
 let server: Server | undefined;

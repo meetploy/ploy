@@ -52,6 +52,10 @@ vi.mock("@meetploy/logger", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+vi.mock("./deletion-refusals.js", () => ({
+	refusedHandles: async () => new Set(),
+}));
+
 vi.mock("./boat-runtime.js", () => {
 	class BoatRuntime {
 		listPloySandboxes = listPloySandboxes;
@@ -191,6 +195,23 @@ describe("abandoned build reconciliation", () => {
 			"deployment:branch:p1:hash",
 			"reconciler-owner",
 		);
+	});
+	test("destroys a build whose creation was never answered, once it can't be repeated", async () => {
+		const open = (ageMs: number) => ({
+			...row("build"),
+			externalId: "ploy-build:p1:hash",
+			creationAttempt: {
+				allocatedHandle: null,
+				createdAt: Date.now() - ageMs,
+				named: true,
+			},
+		});
+		findSandboxes.mockResolvedValue([open(9 * 60_000)]);
+		expect(await sweepAbandonedBuilds()).toBe(0);
+		expect(destroy).not.toHaveBeenCalled();
+		findSandboxes.mockResolvedValue([open(11 * 60_000)]);
+		expect(await sweepAbandonedBuilds()).toBe(1);
+		expect(releaseLock).toHaveBeenCalledTimes(2);
 	});
 	test("leaves a finished build's kept-warm sandbox to the idle sweeper", async () => {
 		findSandboxes.mockResolvedValue([

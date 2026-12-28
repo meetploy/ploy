@@ -25,6 +25,7 @@ export const buildJobSchema = z.object({
 	installBase: z.string().optional(),
 	buildCommandInInstallBase: z.boolean().optional(),
 	ployConfigPath: z.string().optional(),
+	compactWorkers: z.boolean().optional(),
 });
 export type BuildJob = z.infer<typeof buildJobSchema>;
 export const resultSchema = z.object({

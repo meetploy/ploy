@@ -1,0 +1,55 @@
+name: release-images
+
+on:
+  release:
+    types: [published]
+  push:
+    branches:
+      - main
+      - hotfix
+
+jobs:
+  # A change that touches only documentation goes live with the next code
+  # release: this job lets a push to main build nothing if no image needs it.
+  # Releases, hotfix and "Re-run all jobs" skip this job and always build.
+  decide:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .tool-versions
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/image-paths.mts decide >> "$GITHUB_OUTPUT"
+
+  images:
+    needs: decide
+    # Only a clear "false" skips: a decision that failed or did not run builds.
+    if: ${{ !cancelled() && needs.decide.outputs.build != 'false' }}
+    # A running build is never cancelled. A newer one only replaces the one
+    # still waiting, so the latest commit ships next. A run that skips has a
+    # group of its own and can never take the place of a waiting one.
+    concurrency:
+      group: ${{ needs.decide.outputs.build == 'false' && format('images-skipped-{0}', github.run_id) || format('images-{0}', github.ref) }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/images.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write

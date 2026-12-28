@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { logger } from "@meetploy/logger";
+import { DB_BUDGETS_MS, dbRequestBudget } from "@meetploy/shared";
 
 const DEFAULT_DB_SERVICE_URL = "http://localhost:4004";
 
@@ -60,11 +61,9 @@ export async function waitForDatabaseReady(
 			await postToDbService(
 				{ databaseId, method: "prepare", query: "SELECT 1" },
 				dbServiceUrl,
-				AbortSignal.timeout(
-					Math.max(
-						1_000,
-						Math.min(DATABASE_READY_PROBE_TIMEOUT_MS, deadline - Date.now()),
-					),
+				Math.max(
+					1_000,
+					Math.min(DATABASE_READY_PROBE_TIMEOUT_MS, deadline - Date.now()),
 				),
 			);
 			return;
@@ -110,16 +109,19 @@ function getDbServiceUrl(configuredDbUrl = process.env.DB_URL): string {
 async function postToDbService<T>(
 	payload: DbServicePayload,
 	dbServiceUrl = getDbServiceUrl(),
-	signal?: AbortSignal,
+	// Migrations rebuild whole tables, so deploy work is never held to the
+	// limits of a worker's query.
+	budgetMs: number = DB_BUDGETS_MS.longRunning,
 ): Promise<T> {
 	const url = `${dbServiceUrl}/`;
+	const budget = dbRequestBudget(budgetMs);
 	let response: Response;
 	try {
 		response = await fetch(url, {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: { "Content-Type": "application/json", ...budget.headers },
 			body: JSON.stringify(payload),
-			signal,
+			signal: budget.signal,
 		});
 	} catch (error) {
 		const cause = error instanceof Error ? error : new Error(String(error));

@@ -62,10 +62,13 @@ it.each([
 	"info",
 	"exec",
 	"inspect",
+	"resource-record",
+	"deletion-state",
 	"files/read",
 	"files/write",
 	"env",
 	"stop",
+	"stop-run",
 	"destroy",
 ])(
 	"generic %s cannot operate on a private execution namespace even with platform transport auth",

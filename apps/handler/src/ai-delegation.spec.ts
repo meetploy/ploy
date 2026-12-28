@@ -42,7 +42,9 @@ describe("trusted worker AI delegation binding", () => {
 						expiresAt: Date.now() + 60_000,
 					}),
 				)
-				.mockResolvedValueOnce(Response.json({ revoked: true })),
+				.mockResolvedValueOnce(
+					Response.json({ revoked: true, requestCount: 1 }),
+				),
 		};
 		const service = {
 			fetch: async (url: string, init: RequestInit) =>
@@ -66,7 +68,10 @@ describe("trusted worker AI delegation binding", () => {
 			token: "task",
 			grantId: "grant",
 		});
-		expect(await ai.revoke("grant")).toEqual({ revoked: true });
+		expect(await ai.revoke("grant")).toEqual({
+			revoked: true,
+			requestCount: 1,
+		});
 		expect(internal.fetch).toHaveBeenNthCalledWith(
 			1,
 			"http://internal/ai/delegate",
@@ -82,6 +87,21 @@ describe("trusted worker AI delegation binding", () => {
 			expect.any(Object),
 		);
 		expect(internal.fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		[{ revoked: true, requestCount: 0 }, ["revoked", "requestCount"]],
+		[{ revoked: true, requestCount: -1 }, ["revoked"]],
+		[{ revoked: true }, ["revoked"]],
+	])("keeps only a usable final count of %j", async (answer, fields) => {
+		for (const runtime of [initializeAI, initializeSharedAI]) {
+			const ai = runtime(
+				{ fetch: async () => Response.json(answer) },
+				"http://ai/v1",
+				"token",
+			);
+			expect(Object.keys(await ai.revoke("grant"))).toEqual(fields);
+		}
 	});
 
 	it.each([

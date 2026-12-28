@@ -24,6 +24,57 @@ const initializeDB = runInNewContext(
 	traceId?: string,
 ) => Binding;
 
+describe("a failed DB request", () => {
+	const failWith = (headers: Record<string, string>) =>
+		initializeDB(
+			{
+				fetch: async () =>
+					Response.json({ error: "reason" }, { status: 500, headers }),
+			},
+			"http://db/runtime/org/db1",
+			"request-1",
+		);
+
+	it("is an unavailable service when the DB service reports a timeout", async () => {
+		const db = failWith({ "X-Ploy-Error-Code": "timeout" });
+		for (const call of [
+			db.prepare("SELECT 1").run(),
+			db.exec("SELECT 1"),
+			db.batch([]),
+			db.dump(),
+		]) {
+			await expect(call).rejects.toMatchObject({
+				name: "PloyServiceUnavailableError",
+				status: 503,
+			});
+		}
+	});
+
+	it("says whether the statement was sent", async () => {
+		await expect(
+			failWith({ "X-Ploy-Error-Code": "timeout", "X-Ploy-Db-Not-Sent": "true" })
+				.prepare("INSERT INTO t VALUES (1)")
+				.run(),
+		).rejects.toMatchObject({ status: 503, notSent: true });
+		await expect(
+			failWith({ "X-Ploy-Error-Code": "timeout" })
+				.prepare("INSERT INTO t VALUES (1)")
+				.run(),
+		).rejects.toMatchObject({ status: 503, notSent: false });
+	});
+
+	it("stays a plain error for anything else", async () => {
+		await expect(
+			failWith({ "X-Ploy-Error-Code": "invalid_input" })
+				.prepare("SELEC 1")
+				.run(),
+		).rejects.toMatchObject({
+			name: "Error",
+			message: "DB query failed: reason",
+		});
+	});
+});
+
 describe("private DB request correlation", () => {
 	it("keeps concurrent facades and all DB operations correlated without changing resource scope", async () => {
 		const seen: Array<{

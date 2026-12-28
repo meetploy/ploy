@@ -367,3 +367,140 @@ function policyApiTests() {
 }
 
 describe("project sandbox policy API", policyApiTests);
+
+function nativePolicy(
+	executionLimits: unknown = { machineType: "small", ttlSeconds: 600 },
+): Policy {
+	return {
+		...baseline(),
+		provider: "boat",
+		sourceKind: "boat-setup",
+		image: null,
+		templateName: "owned-template",
+		templateSnapshotId: "snapshot",
+		revision: 7,
+		provenance: { operationId: "operation", executionLimits },
+	};
+}
+async function setTtl(body: unknown) {
+	return await app.request(
+		"/projects/project/sandbox-policy/execution-limits",
+		{
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		},
+	);
+}
+const ttlInput = { ttlSeconds: 1800, confirmation: "project" };
+
+function approvedTtlTests() {
+	test("existing native policies report the unchanged 600s default", async () => {
+		state.row = nativePolicy();
+		const response = await request();
+		expect((await response.json()).policy).toMatchObject({
+			executionLimits: { machineType: "small", ttlSeconds: 600 },
+			revision: 7,
+		});
+		expect(state.update).not.toHaveBeenCalled();
+	});
+	test("Docker policies have no native execution limits", async () => {
+		state.row = baseline();
+		expect((await (await request()).json()).policy.executionLimits).toBeNull();
+	});
+	test.each(["owner", "admin"])(
+		"%s can raise the approved TTL; the generation advances and other provenance is kept",
+		async (role) => {
+			state.membership.mockResolvedValue({
+				role,
+				organization: { status: "active" },
+			});
+			state.row = nativePolicy();
+			const response = await setTtl(ttlInput);
+			expect(response.status).toBe(200);
+			expect((await response.json()).policy).toMatchObject({
+				executionLimits: { machineType: "small", ttlSeconds: 1800 },
+				revision: 8,
+				verifiedImageIsolation: false,
+			});
+			expect(state.row.provenance).toEqual({
+				operationId: "operation",
+				executionLimits: { machineType: "small", ttlSeconds: 1800 },
+			});
+		},
+	);
+	test.each([3600, 3601, 9120, 10800])(
+		"an approved TTL of %is, up to the bound of 10800s, is stored and reported",
+		async (ttlSeconds) => {
+			state.row = nativePolicy();
+			const executionLimits = { machineType: "small", ttlSeconds };
+			expect((await setTtl({ ...ttlInput, ttlSeconds })).status).toBe(200);
+			expect(state.row.provenance?.executionLimits).toEqual(executionLimits);
+			expect((await (await request()).json()).policy).toMatchObject({
+				executionLimits,
+				revision: 8,
+			});
+		},
+	);
+	test("a project at the upper bound can be lowered again", async () => {
+		state.row = nativePolicy({ machineType: "small", ttlSeconds: 10800 });
+		expect((await setTtl({ ...ttlInput, ttlSeconds: 3600 })).status).toBe(200);
+		expect(state.row.provenance?.executionLimits).toEqual({
+			machineType: "small",
+			ttlSeconds: 3600,
+		});
+	});
+	test("an unchanged TTL is idempotent", async () => {
+		state.row = nativePolicy({ machineType: "small", ttlSeconds: 1800 });
+		expect((await setTtl(ttlInput)).status).toBe(200);
+		expect(state.update).not.toHaveBeenCalled();
+		expect(state.row.revision).toBe(7);
+	});
+	test.each([
+		{ ...ttlInput, ttlSeconds: 10801 },
+		{ ...ttlInput, ttlSeconds: 86400 },
+		{ ...ttlInput, ttlSeconds: 0 },
+		{ ...ttlInput, ttlSeconds: 1.5 },
+		{ ...ttlInput, ttlSeconds: "1800" },
+		{ ...ttlInput, confirmation: "other" },
+		{ ...ttlInput, machineType: "large" },
+		{ confirmation: "project" },
+	])("rejects out-of-bound or unconfirmed TTL %j", async (body) => {
+		state.row = nativePolicy();
+		expect((await setTtl(body)).status).toBe(400);
+		expect(state.update).not.toHaveBeenCalled();
+	});
+	test.each(["developer", "viewer"])(
+		"role %s cannot raise the approved TTL",
+		async (role) => {
+			state.membership.mockResolvedValue({
+				role,
+				organization: { status: "active" },
+			});
+			state.row = nativePolicy();
+			expect((await setTtl(ttlInput)).status).toBe(403);
+			expect(state.update).not.toHaveBeenCalled();
+		},
+	);
+	test("unauthenticated and nonmember callers cannot raise it", async () => {
+		state.row = nativePolicy();
+		state.membership.mockResolvedValue(undefined);
+		expect((await setTtl(ttlInput)).status).toBe(404);
+		state.user = false;
+		expect((await setTtl(ttlInput)).status).toBe(401);
+		expect(state.update).not.toHaveBeenCalled();
+	});
+	test.each([
+		["no policy", null],
+		["a Docker policy", baseline()],
+		["a disabled native policy", { ...nativePolicy(), disabledAt: new Date() }],
+		["invalid stored bounds", nativePolicy({ machineType: "large" })],
+		["another organization", { ...nativePolicy(), organizationId: "old-org" }],
+	])("refuses %s", async (_label, row) => {
+		state.row = row;
+		expect([404, 409]).toContain((await setTtl(ttlInput)).status);
+		expect(state.update).not.toHaveBeenCalled();
+	});
+}
+
+describe("per-project approved native Boat TTL", approvedTtlTests);

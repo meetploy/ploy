@@ -1,5 +1,22 @@
 export const MODULE_PACK_OBJECT_NAME = "ploy-modules.pack.gz";
 
+/** Whether a key has a `.` or `..` segment. */
+export function hasDotSegment(key: string): boolean {
+	return key.split("/").some((segment) => segment === "." || segment === "..");
+}
+
+/**
+ * The entrypoint a build manifest names, relative to the deployment's files.
+ * A path with a `.` or `..` segment is ignored, as if none was named.
+ */
+export function manifestMainModule(mainModule: unknown): string | undefined {
+	if (typeof mainModule !== "string") {
+		return undefined;
+	}
+	const path = mainModule.replace(/^\.\//, "");
+	return path && !hasDotSegment(path) ? path : undefined;
+}
+
 // The runtime refuses to load a dynamic worker whose combined module size
 // exceeds this, so builds check against it before a deployment goes live.
 export const MAX_DYNAMIC_WORKER_CODE_BYTES = 64 * 1024 * 1024;

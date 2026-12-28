@@ -83,12 +83,20 @@ app.use(
 
 app.onError((error, c) => {
 	if (error instanceof EmailError) {
-		const status = error.status as 400 | 403 | 409 | 422 | 429 | 502;
+		const status = error.status as 400 | 403 | 404 | 409 | 422 | 429 | 502;
 		if (status >= 500) {
 			logger.error("EmailError", error);
 		}
 		return c.json(
-			{ error: true, status, code: error.code, message: error.message },
+			{
+				error: true,
+				status,
+				code: error.code,
+				message: error.message,
+				...(error.availableAt
+					? { availableAt: error.availableAt.toISOString() }
+					: {}),
+			},
 			status,
 		);
 	}

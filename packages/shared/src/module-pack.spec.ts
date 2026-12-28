@@ -6,6 +6,7 @@ import {
 	dynamicWorkerModuleCodeBytes,
 	encodeModulePack,
 	isWorkerJavaScriptModulePath,
+	manifestMainModule,
 } from "./module-pack.js";
 
 describe("module pack", () => {
@@ -120,6 +121,31 @@ describe("dynamicWorkerModuleCodeBytes", () => {
 				content: new Uint8Array([0x61, 0xff, 0xfe]),
 			}),
 		).toBe(7);
+	});
+});
+
+describe("manifestMainModule", () => {
+	it.each([
+		["index.js", "index.js"],
+		["./index.js", "index.js"],
+		["server/index.js", "server/index.js"],
+		["server/..name.js", "server/..name.js"],
+	])("reads %s", (mainModule, path) => {
+		expect(manifestMainModule(mainModule)).toBe(path);
+	});
+
+	it.each([
+		"../index.js",
+		"./../index.js",
+		"server/../index.js",
+		"server/./index.js",
+		"..",
+		"./",
+		"",
+		undefined,
+		1,
+	])("ignores %s", (mainModule) => {
+		expect(manifestMainModule(mainModule)).toBeUndefined();
 	});
 });
 
