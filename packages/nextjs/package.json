@@ -25,6 +25,10 @@
 			"import": "./dist/config.js",
 			"require": "./dist/config.js"
 		},
+		"./dev-auth": {
+			"types": "./dist/dev-auth.d.ts",
+			"import": "./dist/dev-auth.js"
+		},
 		"./dev-cache": {
 			"types": "./dist/dev-cache.d.ts",
 			"import": "./dist/dev-cache.js"
@@ -48,13 +52,14 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "cp ../shared/src/workflow-step-runtime.ts src/workflow-step-runtime.ts && cp ../shared/src/db-params.ts src/db-params.ts && cp ../shared/src/fs-binding-runtime.ts src/fs-binding-runtime.ts && cp ../shared/src/email-inbound-runtime.ts src/email-inbound-runtime.ts && cp ../shared/src/auth-hook-runtime.ts src/auth-hook-runtime.ts && cp ../shared/src/queue-delivery.ts src/queue-delivery.ts && tsc && resolve-tspaths",
+		"build": "cp ../shared/src/workflow-step-runtime.ts src/workflow-step-runtime.ts && cp ../shared/src/db-params.ts src/db-params.ts && cp ../shared/src/fs-binding-runtime.ts src/fs-binding-runtime.ts && cp ../shared/src/email-inbound-runtime.ts src/email-inbound-runtime.ts && cp ../shared/src/auth-hook-runtime.ts src/auth-hook-runtime.ts && cp ../shared/src/queue-delivery.ts src/queue-delivery.ts && cp ../tools/src/ploy-config-file.ts src/ploy-config-file.ts && cp ../tools/src/ploy-config-extends.ts src/ploy-config-extends.ts && tsc && resolve-tspaths",
 		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
-		"@meetploy/types": "workspace:*"
+		"@meetploy/types": "workspace:*",
+		"yaml": "2.9.1"
 	},
 	"devDependencies": {
 		"@meetploy/shared": "workspace:*",

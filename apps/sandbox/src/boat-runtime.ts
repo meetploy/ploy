@@ -51,6 +51,7 @@ import {
 } from "@meetploy/sandbox-core";
 import {
 	isPrivateIpAddress,
+	isSandboxMachineType,
 	type SandboxResourceRecord,
 } from "@meetploy/shared";
 
@@ -484,6 +485,8 @@ export class BoatRuntime implements SandboxRuntime {
 	readonly name = "boat";
 	// `launch` and `resumeArchived` send spec.ttlSeconds as Boat's absolute TTL.
 	readonly enforcesLaunchTtl = true;
+	// Both send spec.machineType as Boat's machine type too.
+	readonly appliesLaunchMachineType = true;
 	// Boat command cwd + file paths are relative to the sandbox work directory.
 	readonly workdir = ".";
 	// Boat runs commands as a non-root user, so /var/run isn't writable; keep
@@ -737,6 +740,11 @@ export class BoatRuntime implements SandboxRuntime {
 			}
 			return prev;
 		}
+		if (spec.resumeOnly) {
+			throw new SandboxProviderError(
+				"Boat has no disk left for this sandbox, and it must not be replaced by an empty one",
+			);
+		}
 		if (prev && spec.absoluteExpiresAt !== undefined) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
@@ -878,6 +886,7 @@ export class BoatRuntime implements SandboxRuntime {
 			sandboxId,
 			id: spec.id,
 			template: spec.template ?? this.template,
+			machineType: created.sandbox.type,
 		});
 		return sandboxId;
 	}
@@ -1554,7 +1563,7 @@ export class BoatRuntime implements SandboxRuntime {
 	/**
 	 * Bring back the sandbox's previous Boat instance. False means it is gone
 	 * for good (deleted, or stopped with its snapshots expired), so the caller
-	 * provisions a fresh one; the retention sweeper reaps the old record.
+	 * provisions a fresh one, or fails if the sandbox may only go on.
 	 */
 	private async reusePrevious(
 		prev: string,
@@ -1598,8 +1607,20 @@ export class BoatRuntime implements SandboxRuntime {
 		spec: RuntimeLaunchSpec,
 		ttlSeconds: number | null | undefined,
 	): Promise<boolean> {
-		if (!(await this.canResume(handle))) {
+		const archived = await this.resumable(handle);
+		if (!archived) {
 			return false;
+		}
+		// A size this Ploy does not know cannot be compared; it is kept as well.
+		if (
+			spec.resumeOnly &&
+			spec.machineType &&
+			isSandboxMachineType(archived.type) &&
+			archived.type !== spec.machineType
+		) {
+			throw new SandboxProviderError(
+				`Boat sandbox ${handle} goes on only in its own size ${archived.type}, not in ${spec.machineType}`,
+			);
 		}
 		const resume = async (type?: string) => {
 			try {
@@ -1622,12 +1643,16 @@ export class BoatRuntime implements SandboxRuntime {
 			}
 		};
 		try {
+			let resumed: Awaited<ReturnType<typeof resume>>;
 			try {
-				await resume(spec.machineType);
+				// Without a size Boat keeps the one the sandbox has.
+				resumed = await resume(spec.resumeOnly ? undefined : spec.machineType);
 			} catch (error) {
 				// Boat refuses to shrink a sandbox whose data won't fit the smaller
-				// disk; keep its current size rather than losing the filesystem.
+				// disk; keep its current size rather than losing the filesystem. Never
+				// when the caller asked for the size: another one is not its choice.
 				if (
+					spec.requireMachineType ||
 					spec.image?.startsWith("boat-template:") ||
 					!spec.machineType ||
 					!(error instanceof Error) ||
@@ -1639,14 +1664,19 @@ export class BoatRuntime implements SandboxRuntime {
 					sandboxId: handle,
 					machineType: spec.machineType,
 				});
-				await resume();
+				resumed = await resume();
 			}
 			await this.waitFor(handle, RUNNING_STATES);
+			this.logger.info("Boat sandbox resumed", {
+				sandboxId: handle,
+				id: spec.id,
+				machineType: resumed.sandbox?.type,
+			});
 			return true;
 		} catch (error) {
 			if (
 				spec.image?.startsWith("boat-template:") ||
-				(await this.canResume(handle).catch(() => true))
+				(await this.resumable(handle).catch(() => true))
 			) {
 				throw error;
 			}
@@ -1654,28 +1684,28 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 	}
 
-	/** Whether Boat still holds a snapshot of the sandbox to resume from. */
-	private async canResume(handle: string): Promise<boolean> {
+	/** The sandbox, if Boat still holds a snapshot of it to resume from. */
+	private async resumable(handle: string): Promise<Sandbox | null> {
 		let sandbox: Sandbox;
 		try {
 			({ sandbox } = await this.api.get({ sandboxId: handle }));
 		} catch (error) {
 			if (isNotFound(error)) {
-				this.logger.warn("Boat sandbox is gone; provisioning a new one", {
+				this.logger.warn("Boat sandbox is gone", {
 					sandboxId: handle,
 				});
-				return false;
+				return null;
 			}
 			throw error;
 		}
 		if (!sandbox.snapshotAvailable) {
 			this.logger.warn(
-				"Boat sandbox has no snapshot to resume (expired or deleted); provisioning a new one",
+				"Boat sandbox has no snapshot to resume (expired or deleted)",
 				{ sandboxId: handle, state: sandbox.state },
 			);
-			return false;
+			return null;
 		}
-		return true;
+		return sandbox;
 	}
 
 	private readonly leaseRequests = new Map<
@@ -1900,10 +1930,17 @@ function withSandboxName(name: string): InitOverrideFunction {
 	return ({ init }) =>
 		Promise.resolve({ body: { ...(init.body as object), name } as never });
 }
-/** Boat's limits and "no machine ready" answers: nothing was created. */
+/**
+ * Boat's limits, "no machine ready" and "this account may not use that machine
+ * type" answers: nothing was created.
+ */
 function isRefusal(error: ResponseError, message: string): boolean {
 	return (
 		error.response.status === 429 ||
+		(error.response.status === 403 &&
+			/machine_class_plan_required|trial_machine_class_not_allowed/.test(
+				message,
+			)) ||
 		(error.response.status === 503 &&
 			/limit_reached|no_ready_machine/.test(message))
 	);
@@ -2004,6 +2041,8 @@ function captureBoatErrorFacts(error: ResponseError): Promise<BoatErrorFacts> {
 				"limit_reached",
 				"no_ready_machine",
 				"type_too_small",
+				"machine_class_plan_required",
+				"trial_machine_class_not_allowed",
 				"idempotency_in_progress",
 				"idempotency_key_reused",
 				"unknown_error",

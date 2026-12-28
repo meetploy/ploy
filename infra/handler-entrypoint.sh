@@ -39,8 +39,10 @@ echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY
 # WORKER_CACHE_MEMORY_PERCENT (default 60) of the container's memory request,
 # which the manifest passes as HANDLER_MEMORY_REQUEST_BYTES through the Downward
 # API. The rest covers workerd itself, the platform workers, the deployment
-# cache, and workers evicted while a request still holds them. Without either,
-# the budget the image was built with stays.
+# cache, and workers evicted while a request still holds them. The script also
+# reads WORKER_MEMORY_BUDGET_BYTES and WORKER_MEMORY_LIMIT_BYTES, which limit each
+# single worker. With none of these set, what the image was built with stays, and
+# the file may be read-only.
 cache_bytes=${WORKER_CACHE_MEMORY_BYTES:-}
 if [ -z "$cache_bytes" ] && [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
 	percent=${WORKER_CACHE_MEMORY_PERCENT:-60}
@@ -56,17 +58,23 @@ if [ -z "$cache_bytes" ] && [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
 	fi
 	cache_bytes=$((HANDLER_MEMORY_REQUEST_BYTES / 100 * percent))
 fi
-if [ -n "$cache_bytes" ]; then
-	sh /app/configure-workerd-loader.sh workerd.capnp "$cache_bytes"
-	echo "Worker cache budget: $cache_bytes bytes"
+own_values=$cache_bytes${WORKER_MEMORY_BUDGET_BYTES:-}${WORKER_MEMORY_LIMIT_BYTES:-}
+# The npm binary, the fallback below, has none of these settings.
+if [ -n "${WORKERD_BIN:-}" ] && [ -n "$own_values" ]; then
+	sh /app/configure-workerd-loader.sh workerd.capnp "$WORKERD_BIN" "$cache_bytes"
 fi
 
 # Bypass pnpm's shell launcher so tini delivers SIGTERM to the draining server.
 # The image sets WORKERD_BIN to Ploy's workerd build, which enforces per-request
 # CPU limits; the npm binary is the fallback for other images.
-# handler-listen.pl becomes workerd, and lets it refuse internal calls while it
-# stops.
-exec perl "$(dirname "$0")/handler-listen.pl" \
+# handler-output.sh keeps requests that must not be recorded out of the output.
+# It becomes handler-listen.pl, which becomes workerd, and lets it refuse new
+# requests and calls while it stops. In this order, the filter of the output
+# does not get the sockets.
+directory=$(dirname "$0")
+exec sh "$directory/handler-output.sh" \
+	perl "$directory/handler-listen.pl" \
+	"${HANDLER_HTTP_ADDR:-*:8080}" \
 	"${HANDLER_INTERNAL_ADDR:-*:8081}" \
 	"${WORKERD_BIN:-/app/node_modules/workerd/bin/workerd}" serve --experimental workerd.capnp \
 	--external-addr "internal=$INTERNAL_ADDR" \

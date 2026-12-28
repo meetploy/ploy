@@ -1,6 +1,6 @@
 # Request counters
 
-Every request is billed from its row in `request_log`. Request counters bill the same requests without such a row: they hold numbers only and nothing about a caller. **Nothing counts requests yet.** `countRequest()` in `packages/cache/src/request-counters.ts` has no caller, so all tables and Redis keys below stay empty.
+Every request is billed from its row in `request_log`. Request counters bill the same requests without such a row: they hold numbers only and nothing about a caller. They are used for projects whose [request logs are off](request-logs-setting.md). As long as no project turned them off, all tables and Redis keys below stay empty.
 
 ## What is kept
 
@@ -10,11 +10,31 @@ No table has a column with a finer time than the full hour, and no id contains a
 
 ## Way of a request
 
-1. `countRequest()` takes a random id. One Redis script remembers the id and adds to the open counters, so that a repeated delivery is counted once. The id expires on a full hour, after one to two hours.
-2. Every second the worker closes the open counters under a new name and stores them in `request_counter_batch`. A closed batch stays in Redis until it is stored, and its id stays in `request_counter_drain` until it is gone from Redis. A worker can stop at any point without losing or doubling a request. The kill switch is the one of the request log queue.
+1. `countRequest()` adds to the open counters in Redis. No id of the request is kept. A value that cannot be added counts as 0, so that the request itself is still counted.
+2. Every second the worker closes the open counters under a new name and stores them in `request_counter_batch`. A closed batch stays in Redis until it is stored, and its id stays in `request_counter_drain` until it is gone from Redis. A worker can stop at any point without losing or doubling a request. The kill switch is the one of the request log queue. When the worker stops, its last drain runs while the jobs finish and takes 5 seconds at most; what is left waits in Redis.
 3. The billing job takes each batch once, under the lock that all billing shares. In one transaction it charges the organization, adds the CPU time to the monthly usage, adds the batch to `request_counter_hourly` and deletes it.
 
 A batch is never added to after it was stored. `request_counter_hourly` is for charts, and nothing is billed from it.
+
+## Never charged twice
+
+A request is sent to its counter **at most once**. Nothing could recognise a second delivery, because no trace of a single request is kept, so every sender must not repeat one:
+
+- The handler sends each request once and does not try again after an error. The runtime does not repeat it either.
+- The Redis client repeats a command by default when the connection broke before the answer came. `requestCounterRedisClient` has this turned off. Never count through another client, and never retry `countRequest()` after an error: Redis may have counted the request before the error.
+
+So a lost answer costs at most that request, in the customer's favour. This does not depend on what Redis still knows, and holds when Redis is full or was restarted.
+
+From the first batch on, repeating is safe, because the id of the batch is stored in the same transaction as its counts.
+
+## Memory in Redis
+
+Redis is shared with the caches. The counters are one hash with up to ten fields per deployment, hour and kind of call, however many requests there are.
+
+- At most 100,000 counters are open (`MAX_OPEN_REQUEST_COUNTERS`). A request that needs another one is then not counted, and the internal API logs an error.
+- At most one closed batch waits, also while Postgres is down.
+- Both together stay below 50 MB.
+- No key expires, so the policy `volatile-lru` never drops a counter to make room. If nothing can be dropped, a request is counted whole or not at all.
 
 ## Same bill
 
@@ -29,4 +49,4 @@ The hourly rows are deleted with the deployment. No foreign key holds up a delet
 ## Limits
 
 - Counters that are not stored yet live in Redis only. If Redis loses its data, up to about a second of them is lost, as with the request log stream; more if the worker is down.
-- Each counted request leaves an id of about 100 bytes in Redis for one to two hours.
+- Whatever is counted while the internal API cannot reach Redis is not billed.

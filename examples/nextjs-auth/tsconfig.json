@@ -39,6 +39,7 @@
   ],
   "exclude": [
     "node_modules",
-    "build.e2e.ts"
+    "build.e2e.ts",
+    "emulator.e2e.ts"
   ]
 }
