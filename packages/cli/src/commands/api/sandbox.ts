@@ -108,6 +108,12 @@ export function sandboxOperatorOutput(
 			reveal ? pick(data, ["stdout", "stderr"]) : {},
 		);
 	}
+	if (
+		action === "destroy" &&
+		["accepted", "refused", "none"].includes(String(data.deletion))
+	) {
+		result.deletion = data.deletion;
+	}
 	if (action === "files-write") {
 		Object.assign(result, pick(data, ["path", "bytes"]));
 	}
@@ -313,6 +319,11 @@ export function createSandboxCommand(): Command {
 					process.stdout.write(Buffer.from(result.chunk, "base64"));
 				} else {
 					console.log(JSON.stringify(result, null, 2));
+				}
+				if (result.deletion === "refused") {
+					console.error(
+						"The sandbox is stopped, but the sandbox provider refused to delete its machine and files. Ploy keeps trying.",
+					);
 				}
 				if (action === "exec" && result.success === false) {
 					process.exitCode = 1;

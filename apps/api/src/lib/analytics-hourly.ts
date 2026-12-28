@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { db, readCountedHours, RequestLogs } from "@meetploy/db";
+
 import type { tables } from "@meetploy/db";
 
 type AnalyticsHour = Pick<
@@ -14,7 +16,48 @@ type AnalyticsHour = Pick<
 	| "timedRequests"
 	| "sumWallTime"
 	| "sumCpuTime"
->;
+> & {
+	/** Requests that were only counted; they have a CPU time but no wall time. */
+	countedRequests?: number;
+};
+
+export const requestLogsSchema = z
+	.enum(RequestLogs)
+	.describe(
+		"With `off`, new requests are only counted: they are in the numbers of requests, errors, bandwidth and CPU time, but not in visitors, pageviews, wall time, paths, origins or any list of requests.",
+	);
+
+/** Every hour of these projects since a time, from the logs and the counters. */
+export async function readAnalyticsHours(projectIds: string[], since: Date) {
+	const [logged, counted] = await Promise.all([
+		db.query.projectAnalyticsHourly.findMany({
+			where: {
+				projectId: { in: projectIds },
+				periodStart: { gte: since },
+				processedAt: { isNotNull: true },
+			},
+			orderBy: { periodStart: "asc" },
+		}),
+		readCountedHours(db, projectIds, since),
+	]);
+	return [
+		...logged,
+		...counted.map((hour) => ({
+			projectId: hour.projectId,
+			periodStart: hour.periodStart,
+			totalRequests: hour.requests,
+			countedRequests: hour.requests,
+			uniqueVisitors: 0,
+			pageviews: 0,
+			errors: hour.statusClasses["5xx"],
+			totalRequestSize: hour.requestBytes,
+			totalResponseSize: hour.responseBytes,
+			timedRequests: 0,
+			sumWallTime: 0,
+			sumCpuTime: hour.cpuTimeMs,
+		})),
+	];
+}
 
 export const analyticsTimeRangeSchema = z
 	.enum(["6h", "24h", "7d", "30d"])
@@ -92,6 +135,7 @@ export function summarizeAnalyticsHours(
 	let totalRequestBytes = BigInt(0);
 	let totalResponseBytes = BigInt(0);
 	let timedRequests = 0;
+	let countedRequests = 0;
 	let sumWallTime = 0;
 	let sumCpuTime = 0;
 	const summary = { ...EMPTY_ANALYTICS_SUMMARY };
@@ -105,17 +149,19 @@ export function summarizeAnalyticsHours(
 		totalRequestBytes += BigInt(hour.totalRequestSize || 0);
 		totalResponseBytes += BigInt(hour.totalResponseSize || 0);
 		timedRequests += hour.timedRequests;
+		countedRequests += hour.countedRequests ?? 0;
 		sumWallTime += hour.sumWallTime;
 		sumCpuTime += hour.sumCpuTime;
 	}
 
+	const cpuTimed = timedRequests + countedRequests;
 	return {
 		...summary,
 		totalBandwidth: (totalRequestBytes + totalResponseBytes).toString(),
 		totalRequestBytes: totalRequestBytes.toString(),
 		totalResponseBytes: totalResponseBytes.toString(),
 		avgResponseTime: timedRequests > 0 ? sumWallTime / timedRequests : null,
-		avgCpuTime: timedRequests > 0 ? sumCpuTime / timedRequests : null,
+		avgCpuTime: cpuTimed > 0 ? sumCpuTime / cpuTimed : null,
 		totalCpuTime: sumCpuTime,
 		totalWallTime: sumWallTime,
 	};

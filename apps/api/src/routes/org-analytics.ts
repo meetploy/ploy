@@ -2,12 +2,14 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { sumBreakdown } from "@/lib/analytics-breakdown.js";
+import { sumBreakdown, sumStatusCodes } from "@/lib/analytics-breakdown.js";
 import {
 	analyticsMetricSchema,
 	analyticsSummarySchema,
 	analyticsTimeSeries,
 	EMPTY_ANALYTICS_SUMMARY,
+	readAnalyticsHours,
+	requestLogsSchema,
 	summarizeAnalyticsHours,
 } from "@/lib/analytics-hourly.js";
 import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
@@ -16,6 +18,7 @@ import { AnalyticsDimension, db, ProjectStatus } from "@meetploy/db";
 
 import type { AnalyticsMetric } from "@/lib/analytics-hourly.js";
 import type { ServerTypes } from "@/vars.js";
+import type { RequestLogs } from "@meetploy/db";
 
 export const orgAnalyticsRoutes = new OpenAPIHono<ServerTypes>();
 
@@ -56,7 +59,7 @@ async function verifyOrgAccessAndGetProjects(
 async function verifyOrgAccessAndListProjects(
 	userId: string,
 	orgId: string,
-): Promise<{ id: string; name: string }[]> {
+): Promise<{ id: string; name: string; requestLogs: RequestLogs }[]> {
 	const userOrg = await db.query.userOrganization.findFirst({
 		where: {
 			userId,
@@ -75,7 +78,7 @@ async function verifyOrgAccessAndListProjects(
 			organizationId: orgId,
 			status: { ne: ProjectStatus.DELETED },
 		},
-		columns: { id: true, name: true },
+		columns: { id: true, name: true, requestLogs: true },
 		orderBy: { name: "asc" },
 	});
 }
@@ -160,13 +163,7 @@ orgAnalyticsRoutes.openapi(getOrgSummaryRoute, async (c) => {
 	}
 
 	// Aggregate from hourly buckets across all projects
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: { in: projectIds },
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-	});
+	const hourlyData = await readAnalyticsHours(projectIds, threshold);
 
 	return c.json({ summary: summarizeAnalyticsHours(hourlyData) });
 });
@@ -227,14 +224,7 @@ orgAnalyticsRoutes.openapi(getOrgTimeSeriesRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: { in: projectIds },
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-		orderBy: { periodStart: "asc" },
-	});
+	const hourlyData = await readAnalyticsHours(projectIds, threshold);
 
 	const data = analyticsTimeSeries(buckets, hourlyData, metric);
 
@@ -414,17 +404,9 @@ orgAnalyticsRoutes.openapi(getOrgStatusCodesRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const rows = await sumBreakdown(
-		projectIds,
-		AnalyticsDimension.STATUS_CODE,
-		threshold,
-	);
-
-	const statusCodes = rows
-		.map((row) => ({ statusCode: row.key, count: row.count }))
-		.sort((a, b) => a.statusCode.localeCompare(b.statusCode));
-
-	return c.json({ statusCodes });
+	return c.json({
+		statusCodes: await sumStatusCodes(projectIds, threshold),
+	});
 });
 
 // ============================================================================
@@ -444,6 +426,7 @@ const PROJECT_BREAKDOWN_METRICS = [
 const projectBreakdownSchema = z.object({
 	id: z.string(),
 	name: z.string(),
+	requestLogs: requestLogsSchema,
 	summary: analyticsSummarySchema,
 	// One value per entry of `buckets`, per metric.
 	series: z.object({
@@ -503,14 +486,10 @@ orgAnalyticsRoutes.openapi(getOrgProjectsBreakdownRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: { in: projects.map((p) => p.id) },
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-		orderBy: { periodStart: "asc" },
-	});
+	const hourlyData = await readAnalyticsHours(
+		projects.map((p) => p.id),
+		threshold,
+	);
 
 	const hoursByProject = new Map<string, typeof hourlyData>();
 	for (const hour of hourlyData) {
@@ -533,6 +512,7 @@ orgAnalyticsRoutes.openapi(getOrgProjectsBreakdownRoute, async (c) => {
 		return {
 			id: project.id,
 			name: project.name,
+			requestLogs: project.requestLogs,
 			summary: summarizeAnalyticsHours(hours),
 			series,
 		};

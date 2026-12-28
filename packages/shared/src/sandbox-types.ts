@@ -143,6 +143,16 @@ export interface SandboxClient {
 	 * sandbox service is older; then nothing was stopped.
 	 */
 	stop?: (options: SandboxStopOptions) => Promise<SandboxStopResult>;
+	/**
+	 * What became of the deletion that `destroy()` asked for, also days later:
+	 * `destroy()` resolves even if the sandbox provider refuses to delete the
+	 * machine. Answers from Ploy's own data; launches, resumes and touches nothing,
+	 * and no other call waits for it. Absent on a Ploy that does not know the
+	 * question. Rejects if there is no answer: with `code` "unsupported" when the
+	 * sandbox service is older, and "timeout" when it did not answer within 5
+	 * seconds.
+	 */
+	deletionState?: () => Promise<SandboxDeletionState>;
 }
 
 export interface SandboxSessionOptions {
@@ -274,7 +284,7 @@ export interface SandboxGetOptions {
 	/**
 	 * Absolute lifetime of the sandbox VM in seconds if a call through this
 	 * client launches or resumes it (any call except `inspect`,
-	 * `resourceRecord`, `stop` and `destroy`).
+	 * `resourceRecord`, `deletionState`, `stop` and `destroy`).
 	 * Can only shorten the default: project recipe policies refuse values above
 	 * their approved TTL. Does not change a sandbox that is already running.
 	 * A provider that cannot enforce a TTL refuses every such call with status
@@ -359,6 +369,25 @@ export interface SandboxStopResult {
 	 * or keep running, and then the idle time applies as always.
 	 */
 	outcome: "accepted" | "already_stopped" | "not_found" | "refused" | "unclear";
+}
+/**
+ * "accepted": the provider took the deletion, or no longer has the machine. It
+ * erases in the background, and Ploy does not record when that ends, so this
+ * never says that the files are gone. "refused": a machine of this sandbox is
+ * stopped, but the provider refused to delete it and its files; Ploy keeps
+ * trying. "none": there was nothing to delete, or a private lease deals with it.
+ */
+export type SandboxDeletion = "accepted" | "refused" | "none";
+/** Answer of `deletionState()`. */
+export interface SandboxDeletionState {
+	/**
+	 * "refused" also if the sandbox was started again since. "accepted" only for a
+	 * sandbox that was destroyed on request and is not in use again, also if it
+	 * never had a machine. Only refusals that Ploy recorded are known.
+	 */
+	state: SandboxDeletion;
+	/** With "refused": when the first refusal came, in milliseconds since the epoch. */
+	refusedSince?: number;
 }
 export type SandboxInspectionState =
 	| "running"
