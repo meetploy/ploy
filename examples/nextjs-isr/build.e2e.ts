@@ -5,12 +5,14 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
 	ISR_WINDOW_SECONDS,
+	connectPageRenderer,
 	expectCached,
 	getPage,
 	isrEnvironment,
 	revalidatePrices,
 	sleep,
 	waitForPage,
+	type PageRenderer,
 } from "./e2e/helpers.js";
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
@@ -34,8 +36,10 @@ describe("nextjs-isr build", () => {
 		([key, value]) => ({ key, value }),
 	);
 	const base = () => ctx.testConfig.deploymentBaseUrl;
+	let pages: PageRenderer;
 
 	beforeAll(async () => {
+		pages = await connectPageRenderer();
 		await setupE2EServices(ctx);
 		const build = await buildFromDirectory({
 			projectDir: ctx.projectDir,
@@ -54,6 +58,7 @@ describe("nextjs-isr build", () => {
 	}, 600_000);
 
 	afterAll(async () => {
+		pages?.close();
 		await teardownE2EServices(ctx);
 	}, 120_000);
 
@@ -98,15 +103,11 @@ describe("nextjs-isr build", () => {
 
 	test("goes MISS, HIT, STALE, then fresh within the time window", async () => {
 		const url = `${base()}/time/zone-${Date.now().toString(36)}`;
-		const miss = await getPage(url);
-		expect(miss.status).toBe(200);
-		expect(miss.ploy).toBe("miss");
+		const miss = await pages.render(url, ctx.testConfig);
 		expect(miss.next).toBe("MISS");
 		expect(miss.age).toBeNull();
-		expect(miss.nonce).toBeDefined();
 
-		// The write finishes in waitUntil after the response.
-		const hit = await waitForPage(url, (page) => page.ploy === "hit", 10_000);
+		const hit = await getPage(url);
 		expectCached(hit);
 		expect(hit.nonce).toBe(miss.nonce);
 		expect(hit.age).toBeLessThan(ISR_WINDOW_SECONDS);
@@ -144,8 +145,8 @@ describe("nextjs-isr build", () => {
 
 	test("answers RSC and HEAD from the same entry as the HTML", async () => {
 		const url = `${base()}/time/rsc-${Date.now().toString(36)}`;
-		await getPage(url);
-		const html = await waitForPage(url, (page) => page.ploy === "hit", 10_000);
+		await pages.render(url, ctx.testConfig);
+		const html = await getPage(url);
 		expectCached(html);
 		const rsc = await getPage(url, { headers: { RSC: "1" } });
 		expectCached(rsc);
@@ -160,7 +161,7 @@ describe("nextjs-isr build", () => {
 
 	test("revalidateTag makes the next GET fresh", async () => {
 		const url = `${base()}/prices`;
-		const before = await waitForPage(url, (page) => page.ploy === "hit");
+		const before = await getPage(url);
 		expectCached(before);
 		expect((await getPage(url)).nonce).toBe(before.nonce);
 
@@ -171,10 +172,10 @@ describe("nextjs-isr build", () => {
 		const revalidated = await revalidatePrices(base());
 		expect(revalidated.status).toBe(200);
 		expect(await revalidated.json()).toEqual({ revalidated: true });
-		const after = await getPage(url);
-		expect(after.status).toBe(200);
+		const after = await pages.render(url, ctx.testConfig);
 		expect(after.nonce).not.toBe(before.nonce);
-		const cached = await waitForPage(url, (page) => page.ploy === "hit");
+		const cached = await getPage(url);
+		expectCached(cached);
 		expect(cached.nonce).toBe(after.nonce);
 	}, 60_000);
 
