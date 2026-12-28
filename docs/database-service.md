@@ -46,6 +46,7 @@ A stall cannot always be told from slowness. In these cases statements of a work
 - More than 100 statements that all take longer than about 4.5 s are started, and nothing at all is answered before the first of them is done.
 - After a stall, the database needs longer than about 3.5 s for each statement. The first ones may then have waited too long.
 - More than 100 queries in a row time out while nothing else runs. The next query waits up to 2 s for its turn, or longer when the text of the slow ones is different every time.
+- As many statements of any kind as the limit got no answer, and nothing follows them. Nothing finds out that the database is back, so a read among them that was lost gets no second copy. It fails once with a 503 after about 9.5 seconds, and the next query works at once.
 
 What databases still share is the `ploy-db` process itself: its CPU, its memory (a waiting request keeps its body), and DNS lookups for new connections. Connections are pooled per database host without a common limit.
 
