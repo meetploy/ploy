@@ -47,7 +47,7 @@ No worker is unloaded or stopped because of this line. `processMemory` cannot be
 
 ### Which worker holds it
 
-`WORKER_NATIVE_MEMORY_REPORT=1` (default `0`) adds an estimate for each worker while that line is due. It takes a random sample of the native objects of each worker, and an exact count of what `tee()` and `clone()` keep because one half has not been read. It works for up to 5 milliseconds every 5 seconds, and starts again after 10 minutes. A worker that looks too large is garbage collected first.
+`WORKER_NATIVE_MEMORY_REPORT=1` (default `0`) adds an estimate for each worker while that line is due. It takes a random sample of the native objects of each worker, and an exact count of what `tee()` and `clone()` keep because one half has not been read. It works for up to 5 milliseconds every 5 seconds, and starts again after 5 minutes. A worker that looks too large is garbage collected first.
 
 The estimate decides nothing yet: no worker is unloaded or stopped, and it counts towards no limit. It is there to be compared with real traffic, with two lines:
 
