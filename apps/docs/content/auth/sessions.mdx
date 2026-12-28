@@ -46,7 +46,7 @@ Turn **Extend active sessions** off to stop further extensions. New sessions end
 
 Ploy Auth sets a `ploy_session_fresh` cookie next to `ploy_session` that expires when the session is next due for a refresh. Middleware uses it to avoid repeated `/_ploy/auth/me` checks until refresh is due. If older host-only cookies overlap a shared session, middleware synchronizes them even while a freshness marker is present.
 
-Renewing an existing session, serving `/me` from the signed cache, or refreshing provider credentials does not create a session and invokes neither `beforeSignIn` nor `afterSignIn`. Use [auth lifecycle hooks](/auth/hooks) to observe actual sign-ins and new sessions, including the initial session after sign-up.
+Renewing an existing session, serving `/me` from the signed cache, or refreshing provider credentials does not create a session and invokes neither `beforeSignIn` nor `afterSignIn`. Use [auth lifecycle hooks](/auth/hooks) to observe actual sign-ins and new sessions, including the initial session after sign-up. A hook therefore cannot tell you that a returning visitor is back: to identify users in product analytics, [call `identify()` in the browser](/platform/product-analytics#identify-a-user-after-sign-in) on each page load.
 
 ## Maximum session age
 
