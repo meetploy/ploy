@@ -776,6 +776,12 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.projectCronBinding.id,
 		}),
 	},
+	requestCounterHourly: {
+		deployment: r.one.deployment({
+			from: r.requestCounterHourly.deploymentId,
+			to: r.deployment.id,
+		}),
+	},
 	webAnalyticsSite: {
 		project: r.one.project({
 			from: r.webAnalyticsSite.projectId,

@@ -12,6 +12,7 @@ import {
 	sql,
 	withStatementTimeout,
 	ProjectStatus,
+	RequestLogs,
 	productAnalyticsPerson,
 	productAnalyticsAlias,
 	analyticsWebLink,
@@ -228,7 +229,12 @@ export async function ingestProductAnalytics(
 		const project = await tx.query.project.findFirst({
 			where: { id: key.projectId, status: { ne: ProjectStatus.DELETED } },
 		});
-		if (!validKey || !config?.enabled || !project) {
+		if (
+			!validKey ||
+			!config?.enabled ||
+			!project ||
+			project.requestLogs === RequestLogs.OFF
+		) {
 			throw new HTTPException(403, {
 				message: "Analytics collection is disabled",
 			});

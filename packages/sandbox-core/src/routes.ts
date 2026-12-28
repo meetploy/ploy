@@ -940,6 +940,20 @@ export function createSandboxRoutes(
 		}
 	});
 
+	// Answers from Ploy's own data; an older service answers 404 here as well.
+	routes.post("/:externalId/deletion-state", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		try {
+			return Response.json(await manager.deletionState(resolved.scope));
+		} catch (error) {
+			return serverError("deletion-state", error, log);
+		}
+	});
+
 	routes.post("/:externalId/processes/list", async (c: Context) => {
 		const body = await c.req.json<{
 			scope: SandboxScope;
@@ -1207,8 +1221,8 @@ export function createSandboxRoutes(
 		}
 		const { scope } = resolved;
 		try {
-			await manager.destroy(scope);
-			return Response.json({ ok: true });
+			const { deletion } = await manager.requestDeletion(scope);
+			return Response.json({ ok: true, deletion });
 		} catch (error) {
 			return serverError(
 				"destroy",

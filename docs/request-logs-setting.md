@@ -2,7 +2,7 @@
 
 Each project has a setting `request_logs`: `full` (default) or `off`. With `full`, nothing differs from before. With `off`, a request is only [counted for billing](request-counters.md), and nothing about its caller is stored: no address, URL, browser or visitor hash, and no time finer than the full hour.
 
-**The setting is not finished.** The handler and the ingest routes follow it, but other places do not yet; see [Not covered yet](#not-covered-yet). No project can turn its request logs off until an operator allows it.
+No project can turn its request logs off until an operator allows it.
 
 ## For operators
 
@@ -18,7 +18,7 @@ on conflict (id) do update set enabled = true, updated_at = now();
 Before it is set:
 
 1. Every running handler, internal API and worker must be of a release that has this setting, and the next release must be out.
-2. Everything under [Not covered yet](#not-covered-yet) must be done.
+2. The proxy in front of the handler must leave out every response with `X-Ploy-Request-Logs: off` from its own logs and metrics.
 3. The Redis that holds the counters must not drop keys without an expiry. `CONFIG GET maxmemory-policy` must answer `noeviction` or one of the `volatile-` policies.
 
 Setting it to `false` later only stops further projects. Those that are off stay off, and can always go back to `full`.
@@ -88,7 +88,34 @@ The runtime replaces the shell, so it gets the signals itself. If the filter die
 
 **A deployment that starts the runtime with a command of its own bypasses the filter.** The command must go through `/app/handler-output.sh`, which needs a writable `/tmp`.
 
-## Not covered yet
+### Ploy Auth
 
-- Sign-in limits and addresses in Ploy Auth, and the path in error reports and alerts.
-- Web and product analytics are ignored by the handler but not refused where they are turned on.
+- **Sign-in limits** count in Redis as for every project, but under a hash of the address or email with the project's auth secret. The hash expires with the limit.
+- **Hooks** get `ip: null`, also in the events that wait for delivery in `auth_hook_delivery`.
+- The address is not sent to the reputation service, so "block abusive IPs" has no effect, and Turnstile is asked without it.
+
+Sign-ups, sessions and their times are stored as before, because the app needs them.
+
+### Web and product analytics
+
+Both collect nothing while the setting is `off`: visits, events and identities are refused with "disabled", also those a server sends with a publish key. Their settings and what they stored stay, so both continue once the setting is `full` again.
+
+### What is shown
+
+The API, the MCP tools and the CLI add the counters to what is read from the logs, so the numbers of requests, errors, bandwidth and CPU time go on, per full hour. `requestLogs` in an answer says that the setting is `off`.
+
+- Visitors, pageviews, wall time, paths, origins and lists of requests only have what was stored before.
+- Status codes are known by class, such as `2xx`.
+- Failed requests are the 5xx responses, with the cause `unknown`.
+
+The dashboard says "Request logs are off for this project since …" on the pages for analytics, errors, logs and deployments. The setting itself is at Settings → Preferences → Request Logs, visible once projects may turn it off, and in `ploy api project request-logs get` and `set`. Both show the text of `packages/shared/src/request-logs-off.ts` before they ask for the confirmation.
+
+## The search test
+
+`vitest/request-logs/search.e2e.ts` runs the real services and sends the same traffic to a project twice, with `full` and after it was turned off. Then it searches every table, every Redis key, every database of the project and the output of every service. It takes the tables from the database, so a new one is included.
+
+- **If it fails with "nothing about a caller is stored or written"**, something new stores what a caller brought. `requestLogMode()` from `@meetploy/logger` says in a service whether it may.
+- **If it fails with "the same traffic costs the same"**, a project that is off pays more or less than one with `full`.
+- It looks at the end, so it does not see what is stored for a moment only. Email, passkeys, sign-in with a provider, web and product analytics, the cache of Next.js, sandboxes and vector databases are not part of its traffic.
+
+Run it with `E2E_TEST=true WORKERD_BIN=<path> pnpm vitest run -c vitest/vitest.e2e.config.mts vitest/request-logs/search.e2e.ts`. `infra/install-workerd.sh` installs the runtime; without `WORKERD_BIN`, the request over the CPU limit is left out.

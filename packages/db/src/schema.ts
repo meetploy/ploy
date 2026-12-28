@@ -2469,6 +2469,40 @@ export const sandbox = snakeCase.table(
 	],
 );
 
+// Machines the sandbox provider refused to delete: Ploy stopped them and asks
+// again until the provider accepts. Deliberately without a foreign key, so a row
+// outlives its sandbox and project. Holds no names and no content.
+export const sandboxDeletionRefusal = snakeCase.table(
+	"sandbox_deletion_refusal",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		provider: text().notNull(),
+		// The provider's id of the machine (sandbox.containerId while it was used)
+		handle: text().notNull(),
+		// sandbox.id of the record the machine belonged to
+		sandboxId: cText().notNull(),
+		// First refusal; never changes
+		refusedAt: timestamp().notNull(),
+		// Last time Ploy took the row up, also if it then left the machine alone
+		lastTriedAt: timestamp().notNull(),
+		// Last alarm that counted this row
+		reportedAt: timestamp(),
+		// Null while the provider still refuses
+		resolvedAt: timestamp(),
+		resolution: text().$type<"accepted" | "not_found">(),
+	},
+	(table) => [
+		uniqueIndex("sandbox_deletion_refusal_provider_handle_idx").on(
+			table.provider,
+			table.handle,
+		),
+		index("sandbox_deletion_refusal_sandbox_id_idx").on(table.sandboxId),
+		index("sandbox_deletion_refusal_open_idx")
+			.on(table.lastTriedAt)
+			.where(sql`${table.resolvedAt} is null`),
+	],
+);
+
 // Project sandbox binding - exposes a sandbox namespace as env.<bindingName>
 export const projectSandboxBinding = snakeCase.table(
 	"project_sandbox_binding",
