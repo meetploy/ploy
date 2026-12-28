@@ -206,6 +206,35 @@ function authorizationTests() {
 		);
 	});
 }
+function deletionTests() {
+	const answer = async (body: object) => {
+		mocks.request.mockResolvedValueOnce(Response.json(body));
+		const response = await request("destroy", {
+			cleanupConfirmation: "DELETE",
+		});
+		return { status: response.status, body: await response.json() };
+	};
+	test.each(["accepted", "refused", "none"])(
+		"destroy passes on that the deletion is %s",
+		async (deletion) => {
+			expect(
+				await answer({ ok: true, deletion, provider: "private-provider-text" }),
+			).toEqual({
+				status: 200,
+				body: { ok: true, action: "destroy", deletion },
+			});
+		},
+	);
+	test.each([{}, { deletion: "private-provider-text" }])(
+		"destroy leaves out what the sandbox service did not say: %j",
+		async (extra) => {
+			expect(await answer({ ok: true, ...extra })).toEqual({
+				status: 200,
+				body: { ok: true, action: "destroy" },
+			});
+		},
+	);
+}
 function machineTypeTests() {
 	test.each(
 		["launch", "resume"].flatMap((action) =>
@@ -488,6 +517,7 @@ function confidentialityTests() {
 	});
 }
 describe("sandbox operator authorization", authorizationTests);
+describe("sandbox operator deletion answer", deletionTests);
 describe("sandbox operator machine size", machineTypeTests);
 describe("sandbox operator confidentiality", confidentialityTests);
 async function sharedMock(original: () => Promise<unknown>) {

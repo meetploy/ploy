@@ -100,6 +100,8 @@ export type {
 	SandboxExecResult,
 	SandboxExecOptions,
 	SandboxFileEntry,
+	SandboxDeletion,
+	SandboxDeletionState,
 	SandboxGitCheckoutOptions,
 	SandboxProcessInfo,
 	SandboxProcessOptions,

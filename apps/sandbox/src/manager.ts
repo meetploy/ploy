@@ -25,6 +25,7 @@ import { createAIToken, isSandboxCapabilityProfile } from "@meetploy/shared";
 
 import { resolveNativeProjectLaunch } from "./boat-project-policy.js";
 import { BoatRuntime, validateBoatEnv } from "./boat-runtime.js";
+import { deletionRefusals } from "./deletion-refusals.js";
 import {
 	ensureSandboxNetwork,
 	isolationEnabled,
@@ -56,7 +57,7 @@ function createRuntime(): SandboxRuntime {
 	const provider = (process.env.SANDBOX_PROVIDER ?? "docker").toLowerCase();
 	if (provider === "boat") {
 		logger.info("Sandbox provider: boat (hosted)");
-		return new BoatRuntime({ logger });
+		return new BoatRuntime({ logger, deletionRefusals });
 	}
 	if (provider !== "docker") {
 		logger.warn(
