@@ -11,9 +11,9 @@
 # goes for every project. Kept are the kind of a runtime error and its place in
 # the runtime's code, or else the words up to the first other character.
 /^\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"/!b
-# Lines about the memory of a worker name only its deployment, and log metrics
-# read them, so they stay whole.
-/^\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"workerd\/server\/[^"]*","message":"(([a-z ]+ )?dynamic Worker|Worker reached the heap limit;)( [a-z ]+)?; name(space)? = /b
+# Lines about the memory of a worker name only its deployment, those about the
+# memory of the process only sizes, and log metrics read them, so they stay whole.
+/^\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"workerd\/server\/[^"]*","message":"(([a-z ]+ )?dynamic Worker|Worker reached the heap limit;|process memory is high)( [a-z ]+)?; name(space)? = /b
 s/^(\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"[^"]*","message":"([A-Za-z0-9 ,_-]+: )?[A-Za-z0-9_.+-]+(\/[A-Za-z0-9_.+-]+)*:[0-9]+: (failed|overloaded|disconnected|unimplemented)(: ([a-z]+\.)*jsg\.[A-Za-z]+)?).*$/\1"}/
 t
 s/^(\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"[^"]*","message":"[A-Za-z0-9 ,_-]+)[;:"].*$/\1"}/

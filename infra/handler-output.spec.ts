@@ -56,8 +56,9 @@ it.each([
 const WORKER =
 	"namespace = loader; name = d-project-deployment-bindings:v1:0f3a-sv:TARGET:deployment2-logs:off";
 
-// The first one is what v1.20261012.1-ploy.11 writes. The others come from
-// steebchen/workerd#7. Log metrics read the name and the numbers.
+// The first one is what v1.20261012.1-ploy.11 writes. The one about the process
+// comes from steebchen/workerd#12, the others from steebchen/workerd#7. Log
+// metrics read the name and the numbers.
 it.each([
 	`evicted dynamic Worker from loader cache; ${WORKER}; memoryUsage = 786487; totalCachedMemory = 0; maxCachedMemory = 1`,
 	`evicted dynamic Worker from loader cache; ${WORKER}; memoryUsage = 786487; totalCachedMemory = 0; maxCachedMemory = 1; droppedWorkers = 2; droppedMemory = 1572974`,
@@ -70,20 +71,18 @@ it.each([
 	`canceled background work of a dynamic Worker that nothing uses any more; ${WORKER}`,
 	`Worker reached the heap limit; the process ends if it cannot free memory; ${WORKER}; memoryUsage = 4294967296; heapLimit = 4345298944`,
 	"Worker reached the heap limit; the process ends if it cannot free memory; name = handler; memoryUsage = 4294967296; heapLimit = 4345298944",
+	"process memory is high and not accounted for; namespace = loader; processMemory = 374583296; processMemoryTarget = 167772160; unaccountedMemory = 259119226; dynamicWorkerMemory = 112102030; staticWorkerMemory = 1310720; freeMemory = 2051320; releasedMemory = 6684672; longestReleaseMicros = 34",
 	'evicted dynamic Worker from loader cache; namespace = loader; name = a "quoted" name; memoryUsage = 1; totalCachedMemory = 0; maxCachedMemory = 1',
-])(
-	"keeps what the runtime says about the memory of a worker: %s",
-	(message) => {
-		const line = JSON.stringify({
-			timestamp: "1798410108792",
-			level: "warn",
-			source: "workerd/server/server.c++:5632",
-			message,
-			context_depth: 0,
-		});
-		expect(filtered(line)).toBe(line);
-	},
-);
+])("keeps what the runtime says about memory: %s", (message) => {
+	const line = JSON.stringify({
+		timestamp: "1798410108792",
+		level: "warn",
+		source: "workerd/server/server.c++:5632",
+		message,
+		context_depth: 0,
+	});
+	expect(filtered(line)).toBe(line);
+});
 
 it("cuts the error from a line that names no worker", () => {
 	const line = runtimeLine(

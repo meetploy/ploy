@@ -22,9 +22,12 @@ describe("memory settings of handler-entrypoint.sh", () => {
 		dir = mkdtempSync(join(tmpdir(), "handler-entrypoint-"));
 		const stubs = {
 			getent: "echo 127.0.0.1 STREAM localhost",
-			perl: "echo started",
-			// Runs instead of configure-workerd-loader.sh, with the same arguments.
-			sh: `echo "cache=$4 target=\${HANDLER_MEMORY_TARGET_BYTES:-}" >"${join(dir, "configured")}"`,
+			// Runs instead of configure-workerd-loader.sh and handler-output.sh, with
+			// the same arguments.
+			sh: `case "$1" in
+	*/configure-workerd-loader.sh) echo "cache=$4 target=\${HANDLER_MEMORY_TARGET_BYTES:-}" >"${join(dir, "configured")}" ;;
+	*/handler-output.sh) echo started ;;
+esac`,
 		};
 		for (const [name, script] of Object.entries(stubs)) {
 			writeFileSync(join(dir, name), `#!/bin/sh\n${script}\n`);
