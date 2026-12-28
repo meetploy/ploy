@@ -178,7 +178,9 @@ function serverError(
 			error: isProduction() ? `Sandbox ${action} failed` : message,
 			...(action === "launch" && isStartTimeout(error)
 				? { code: "start_timeout" }
-				: {}),
+				: error instanceof SandboxLaunchError
+					? { code: error.code }
+					: {}),
 			requestId,
 		},
 		{ status: 500 },
