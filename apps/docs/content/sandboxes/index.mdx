@@ -357,6 +357,21 @@ error has the `code` `timeout` if the sandbox service did not answer in time, an
 `unsupported` if the service is older than this method. On an older Ploy the
 method itself can be missing, which is why the example uses `?.()`.
 
+## When a Sandbox Does Not Start
+
+A call starts the sandbox if it isn't running. If that start fails, the error can
+have one of the codes below. With each of them the call ran no command, so you can
+send the same call again later. Keep the same sandbox id.
+
+| `error.code`                    | What it means                                                                                              | What to do                                                                                                                                                                       |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandbox_initialization_failed` | The sandbox isn't ready.                                                                                   | Wait a few seconds between the tries, and stop after a few.                                                                                                                      |
+| `capacity`                      | The provider has no room for another start right now, for example because its limit per minute is used up. | Wait longer between the tries, up to a minute, and stop after a few.                                                                                                             |
+| `start_limit`                   | The provider's hourly or daily limit on sandbox starts is used up.                                         | Don't retry in a loop: every try fails until the limit resets. Give up for now and try again later. [`canStart()`](#check-whether-a-sandbox-can-start) tells you whether it has. |
+
+Don't assume this for any other error. `unavailable`, for example, means that the
+provider could not be reached, and the command may have run.
+
 ## Read What Was Recorded About a Sandbox
 
 `resourceRecord()` returns a few numbers that the sandbox provider recorded about

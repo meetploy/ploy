@@ -73,13 +73,32 @@ export function isProviderUnavailable(error: unknown): boolean {
 	return false;
 }
 
+interface StartRefusal {
+	code: "start_limit" | "capacity";
+	startLimit?: { window: string; limit: number; used: number };
+}
+
+/**
+ * The provider's refusal to start a machine that a caller can act on. The
+ * manager wraps every failed start, so the refusal is its cause.
+ */
+function startRefusal(error: unknown): StartRefusal | undefined {
+	const failure = error instanceof SandboxLaunchError ? error.cause : error;
+	if (!(failure instanceof Error) || !("code" in failure)) {
+		return undefined;
+	}
+	return failure.code === "start_limit" || failure.code === "capacity"
+		? (failure as Error & StartRefusal)
+		: undefined;
+}
+
+/** Invalid caller launch options: a 400, never a provider error. */
+export class SandboxLaunchOptionsError extends Error {}
+
 /**
  * Log the failure with a request id and, in production, return only that id:
  * error text can carry paths, provider responses or command output.
  */
-/** Invalid caller launch options: a 400, never a provider error. */
-export class SandboxLaunchOptionsError extends Error {}
-
 function serverError(
 	action: string,
 	error: unknown,
@@ -111,24 +130,25 @@ function serverError(
 			{ status },
 		);
 	}
+	const refusal = startRefusal(error);
 	if (
 		(action === "launch" || action === "resume") &&
-		error instanceof Error &&
-		"code" in error &&
-		error.code === "start_limit"
+		refusal?.code === "start_limit"
 	) {
-		const startLimit = (
-			error as { startLimit?: { window: string; limit: number; used: number } }
-		).startLimit;
+		const { startLimit } = refusal;
 		const subject = isBuild ? "Build sandbox" : "Sandbox";
-		const window = startLimit
-			? ` (${String(startLimit.used)}/${String(startLimit.limit)} starts this ${startLimit.window})`
-			: "";
+		// The numbers are those of Ploy's own account with the provider, and this
+		// text reaches build logs and the dashboard.
+		const window =
+			startLimit && !isProduction()
+				? ` (${String(startLimit.used)}/${String(startLimit.limit)} starts this ${startLimit.window})`
+				: "";
 		// Logged as an error so operators are notified: every launch fails until
 		// the provider's start window resets or the plan is raised.
 		logger.error(`${subject} start limit reached`, {
 			action,
 			...startLimit,
+			...launchContext,
 		});
 		return Response.json(
 			{
@@ -138,12 +158,8 @@ function serverError(
 			{ status: 429 },
 		);
 	}
-	if (
-		action === "launch" &&
-		error instanceof Error &&
-		"code" in error &&
-		error.code === "capacity"
-	) {
+	if (action === "launch" && refusal?.code === "capacity") {
+		logger.warn("Sandbox launch failed: no capacity", launchContext);
 		return Response.json(
 			{ error: "Build capacity temporarily unavailable", code: "capacity" },
 			{ status: 503 },
@@ -172,7 +188,20 @@ function serverError(
 		error: message,
 		requestId,
 		...launchContext,
+		...(refusal ? { code: refusal.code } : {}),
 	});
+	// On every other call that starts the sandbox, status and text stay those of
+	// any failed call; the code tells the caller to wait, not to try again at once.
+	if (error instanceof SandboxLaunchError && refusal) {
+		return Response.json(
+			{
+				error: isProduction() ? `Sandbox ${action} failed` : message,
+				code: refusal.code,
+				requestId,
+			},
+			{ status: 500 },
+		);
+	}
 	return Response.json(
 		{
 			error: isProduction() ? `Sandbox ${action} failed` : message,

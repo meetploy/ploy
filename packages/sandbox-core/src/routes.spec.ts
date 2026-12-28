@@ -926,3 +926,154 @@ describe("launch TTL on every route that can wake the sandbox", () => {
 		},
 	);
 });
+
+describe("a start that the provider refuses, in production", () => {
+	const PRIVATE = "private-provider-text";
+	const refuse = async (
+		action: string,
+		method: string,
+		body: Record<string, unknown>,
+		fields: Record<string, unknown>,
+		status = 429,
+	) => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+		const failure = new SandboxLaunchError(
+			Object.assign(
+				new SandboxProviderError(PRIVATE, {
+					cause: Object.assign(new Error(PRIVATE), { response: { status } }),
+				}),
+				fields,
+			),
+			{
+				sandboxId: "private-sandbox",
+				projectId: "private-project",
+				containerId: "private-container",
+				provider: "private-provider",
+				phase: "creation",
+			},
+		);
+		const response = await createSandboxRoutes(
+			{
+				[method]: () => Promise.reject(failure),
+			} as unknown as SandboxManager,
+			{ logger },
+		).request(`/demo/${action}`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${await createSandboxToken("org", "proj")}`,
+			},
+			body: JSON.stringify({ scope, ...body }),
+		});
+		return { status: response.status, body: await response.json(), logger };
+	};
+	const startLimit = { window: "day", limit: 200, used: 199 };
+
+	test.each(["launch", "resume"])(
+		"%s answers 429 start_limit, with the account's numbers only in the log",
+		async (action) => {
+			const { status, body, logger } = await refuse(
+				action,
+				"launch",
+				{},
+				{ code: "start_limit", startLimit },
+			);
+			expect({ status, body }).toEqual({
+				status: 429,
+				body: {
+					error:
+						"Sandbox start limit reached. The sandbox provider's plan limit on sandbox starts is exhausted; retry after it resets.",
+					code: "start_limit",
+				},
+			});
+			expect(logger.error).toHaveBeenCalledWith(
+				"Sandbox start limit reached",
+				expect.objectContaining({
+					action,
+					...startLimit,
+					sandboxId: "private-sandbox",
+				}),
+			);
+		},
+	);
+
+	test.each([429, 503])(
+		"launch answers 503 capacity when the provider said %i",
+		async (providerStatus) => {
+			const { status, body, logger } = await refuse(
+				"launch",
+				"launch",
+				{},
+				{ code: "capacity" },
+				providerStatus,
+			);
+			expect({ status, body }).toEqual({
+				status: 503,
+				body: {
+					error: "Build capacity temporarily unavailable",
+					code: "capacity",
+				},
+			});
+			expect(logger.warn).toHaveBeenCalledWith(
+				"Sandbox launch failed: no capacity",
+				expect.objectContaining({ sandboxId: "private-sandbox" }),
+			);
+		},
+	);
+
+	test.each(
+		WAKING_ROUTES.filter(([, method]) => method !== "launch").flatMap(
+			([action, method, body]) =>
+				["start_limit", "capacity"].map(
+					(code) => [action, code, method, body] as const,
+				),
+		),
+	)(
+		"%s keeps status and text and names %s",
+		async (action, code, method, body) => {
+			const answer = await refuse(action, method, body, { code, startLimit });
+			expect({ status: answer.status, body: answer.body }).toEqual({
+				status: 500,
+				body: {
+					error: `Sandbox ${action} failed`,
+					code,
+					requestId: expect.any(String),
+				},
+			});
+			expect(answer.logger.error).toHaveBeenCalledWith(
+				`Sandbox ${action} failed`,
+				expect.objectContaining({ code, sandboxId: "private-sandbox" }),
+			);
+		},
+	);
+
+	test("an answer that already had a code keeps it", async () => {
+		const { status, body } = await refuse(
+			"exec",
+			"exec",
+			{ command: "true" },
+			{ code: "capacity" },
+			503,
+		);
+		expect({ status, body }).toEqual({
+			status: 503,
+			body: {
+				error: "Sandbox provider temporarily unavailable",
+				code: "unavailable",
+				requestId: expect.any(String),
+			},
+		});
+	});
+
+	test("a code of the cause that Ploy does not know stays inside", async () => {
+		const { body } = await refuse(
+			"exec",
+			"exec",
+			{ command: "true" },
+			{ code: PRIVATE },
+		);
+		expect(JSON.stringify(body)).not.toContain("private");
+	});
+});

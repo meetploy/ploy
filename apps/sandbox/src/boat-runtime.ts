@@ -1497,17 +1497,19 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 	}
 
-	/** Run a Boat API call, turning failures into errors with status and code. */
 	/**
-	 * Classify a start rejected by Boat's plan start limits. A full per-minute
-	 * window clears quickly and is retried like capacity; a full hourly or daily
-	 * window is reported as `start_limit` with the exhausted window.
+	 * Classify a start rejected by Boat's plan start limits. Only an hour or a day
+	 * that shows nothing left is `start_limit`, because callers give up on it.
+	 * Everything else is retried like capacity: a full minute, which may have
+	 * passed by the time Boat is asked, and numbers that Boat does not give.
 	 */
 	private async startLimitFailure(): Promise<{
 		code: "capacity" | "start_limit";
 		startLimit?: { window: string; limit: number; used: number };
 	}> {
-		const limits = (await this.api.limits().catch(() => null)) as {
+		const limits = (await this.api
+			.limits({ org: this.org })
+			.catch(() => null)) as {
 			starts?: Record<
 				string,
 				{ limit?: number; used?: number; remaining?: number } | undefined
@@ -1516,7 +1518,7 @@ export class BoatRuntime implements SandboxRuntime {
 		const starts = limits?.starts;
 		for (const window of ["day", "hour"]) {
 			const usage = starts?.[window];
-			if (usage && usage.remaining === 0) {
+			if (typeof usage?.remaining === "number" && usage.remaining <= 0) {
 				return {
 					code: "start_limit",
 					startLimit: {
@@ -1527,12 +1529,10 @@ export class BoatRuntime implements SandboxRuntime {
 				};
 			}
 		}
-		if (starts?.minute?.remaining === 0) {
-			return { code: "capacity" };
-		}
-		return { code: "start_limit" };
+		return { code: "capacity" };
 	}
 
+	/** Run a Boat API call, turning failures into errors with status and code. */
 	private async call<T>(operation: string, fn: () => Promise<T>): Promise<T> {
 		try {
 			return await fn();

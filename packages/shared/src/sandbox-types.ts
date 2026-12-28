@@ -426,6 +426,13 @@ export interface SandboxNamespace {
 	 * not answer within 1750 ms.
 	 */
 	canStart?: () => Promise<SandboxStartCheck>;
+	/**
+	 * A call on the client starts the sandbox if needed. If the provider refuses
+	 * that start, the call ran no command and can reject with `code` "capacity"
+	 * (no room right now: wait up to a minute, then send the same call again) or
+	 * "start_limit" (the hourly or daily limit is used up: give up for now, every
+	 * try fails until it resets).
+	 */
 	get: (id: string, options?: SandboxGetOptions) => SandboxClient;
 }
 
