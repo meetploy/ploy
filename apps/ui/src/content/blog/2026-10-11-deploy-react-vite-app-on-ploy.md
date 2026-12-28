@@ -2,7 +2,7 @@
 id: "3"
 slug: "deploy-react-vite-app-on-ploy"
 date: "2026-10-11"
-updated: "2026-12-25"
+updated: "2026-12-28"
 title: "Deploy a React (Vite) app on Ploy, with or without a backend"
 summary: "Deploy a Vite React app on Ploy in two ways: as a static site with three lines of ploy.yaml, or as a SPA plus a serverless worker with API routes and a SQLite database using @meetploy/vite."
 categories: ["Guides"]
@@ -145,7 +145,7 @@ Static builds from any framework deploy with `kind: static`. The `@meetploy/vite
 
 ### How do preview deployments work for a Vite app?
 
-Each branch gets its own URL on every push, and branch deletions clean up their previews. Migrations only run on production deploys from the default branch, so a preview cannot change your schema.
+Each branch gets its own URL on every push. Its previews stay online when you delete the branch; they are removed with the project. Migrations only run on production deploys from the default branch, so a preview cannot change your schema.
 
 ### Is a Vite worker the same as a Ploy Start backend?
 
