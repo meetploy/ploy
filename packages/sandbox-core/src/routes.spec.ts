@@ -649,6 +649,78 @@ test("every sandbox route is classified as waking (carries the TTL) or not", () 
 	expect([...new Set(registered)].sort()).toEqual([...classified].sort());
 });
 
+describe("a failed start in production", () => {
+	const PRIVATE = "private-provider-text";
+	const call = async (
+		action: string,
+		method: string,
+		body: Record<string, unknown>,
+		failure: Error,
+	) => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const response = await createSandboxRoutes(
+			{
+				[method]: () => Promise.reject(failure),
+			} as unknown as SandboxManager,
+			{ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
+		).request(`/demo/${action}`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${await createSandboxToken("org", "proj")}`,
+			},
+			body: JSON.stringify({ scope, ...body }),
+		});
+		return { status: response.status, body: await response.json() };
+	};
+
+	test.each(WAKING_ROUTES)(
+		"%s names it by code and gives away nothing of the cause",
+		async (action, method, body) => {
+			const failure = new SandboxLaunchError(
+				new SandboxProviderError(PRIVATE, { cause: new Error(PRIVATE) }),
+				{
+					sandboxId: "private-sandbox",
+					projectId: "private-project",
+					containerId: "private-container",
+					provider: "private-provider",
+					phase: "readiness",
+				},
+			);
+			expect(await call(action, method, body, failure)).toEqual({
+				status: 500,
+				body: {
+					error: `Sandbox ${action} failed`,
+					code: "sandbox_initialization_failed",
+					requestId: expect.any(String),
+				},
+			});
+		},
+	);
+
+	test.each(
+		WAKING_ROUTES.flatMap(([action, method, body]) => [
+			[action, "a plain error", method, body, new Error(PRIVATE)] as const,
+			[
+				action,
+				"a provider error with a code",
+				method,
+				body,
+				Object.assign(new SandboxProviderError(PRIVATE), { code: PRIVATE }),
+			] as const,
+		]),
+	)("%s has no code for %s", async (action, _name, method, body, failure) => {
+		expect(await call(action, method, body, failure)).toEqual({
+			status: 500,
+			body: {
+				error: `Sandbox ${action} failed`,
+				requestId: expect.any(String),
+			},
+		});
+	});
+});
+
 describe("launch TTL on every route that can wake the sandbox", () => {
 	const calls: { method: string; args: unknown[] }[] = [];
 	/** A manager whose every method records its arguments. */
