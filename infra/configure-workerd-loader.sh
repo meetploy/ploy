@@ -12,9 +12,11 @@
 #   limit below without a budget.
 # - WORKER_MEMORY_LIMIT_BYTES (default 1 GiB): one worker that reaches it is
 #   stopped; its running requests fail. Must not be lower than the budget.
+# - WORKER_MEMORY_REPORT_SECONDS (default 0): how often one line with the size
+#   of each loaded worker is logged.
 #
-# 0 turns a limit off. The last two are left out, with a message, for a workerd
-# build that does not know them yet and would refuse to start.
+# 0 turns a setting off. All but the first are left out, with a message, for a
+# workerd build that does not know them yet and would refuse to start.
 #
 # Images run this at build time for the defaults, and handler-entrypoint.sh runs
 # it again at start-up to apply the pod's own values, so it replaces existing
@@ -26,6 +28,7 @@ workerd=$2
 cache=${3:-1073741824}
 budget=${WORKER_MEMORY_BUDGET_BYTES:-536870912}
 limit=${WORKER_MEMORY_LIMIT_BYTES:-1073741824}
+report=${WORKER_MEMORY_REPORT_SECONDS:-0}
 
 for bytes in "$cache" "$budget" "$limit"; do
 	case "$bytes" in
@@ -35,6 +38,13 @@ for bytes in "$cache" "$budget" "$limit"; do
 			;;
 	esac
 done
+# The runtime reads a 32-bit number and does not start with a larger one.
+case "$report" in
+	*[!0-9]* | ??????????*)
+		echo "invalid WORKER_MEMORY_REPORT_SECONDS: $report" >&2
+		exit 1
+		;;
+esac
 if [ "$limit" -ne 0 ] && [ "$limit" -lt "$budget" ]; then
 	echo "WORKER_MEMORY_LIMIT_BYTES must not be lower than WORKER_MEMORY_BUDGET_BYTES" >&2
 	exit 1
@@ -50,6 +60,11 @@ if grep -q workerMemoryLimitBytes "$workerd"; then
 	settings="$settings, workerMemoryBudgetBytes = $budget, workerMemoryLimitBytes = $limit"
 else
 	echo "This workerd build has no memory limit per worker"
+fi
+if grep -q workerMemoryReportSeconds "$workerd"; then
+	settings="$settings, workerMemoryReportSeconds = $report"
+elif [ "$report" -ne 0 ]; then
+	echo "This workerd build cannot log the memory of all workers"
 fi
 
 sed -i "s/(name = \"loader\", workerLoader = ([^)]*))/(name = \"loader\", workerLoader = ($settings))/" "$config"

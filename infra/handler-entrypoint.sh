@@ -41,8 +41,9 @@ echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY
 # API. The rest covers workerd itself, the platform workers, the deployment
 # cache, and workers evicted while a request still holds them. The script also
 # reads WORKER_MEMORY_BUDGET_BYTES and WORKER_MEMORY_LIMIT_BYTES, which limit each
-# single worker. With none of these set, what the image was built with stays, and
-# the file may be read-only.
+# single worker, and WORKER_MEMORY_REPORT_SECONDS, which logs the size of all of
+# them. With none of these set, what the image was built with stays, and the file
+# may be read-only.
 cache_bytes=${WORKER_CACHE_MEMORY_BYTES:-}
 if [ -z "$cache_bytes" ] && [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
 	percent=${WORKER_CACHE_MEMORY_PERCENT:-60}
@@ -58,7 +59,7 @@ if [ -z "$cache_bytes" ] && [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
 	fi
 	cache_bytes=$((HANDLER_MEMORY_REQUEST_BYTES / 100 * percent))
 fi
-own_values=$cache_bytes${WORKER_MEMORY_BUDGET_BYTES:-}${WORKER_MEMORY_LIMIT_BYTES:-}
+own_values=$cache_bytes${WORKER_MEMORY_BUDGET_BYTES:-}${WORKER_MEMORY_LIMIT_BYTES:-}${WORKER_MEMORY_REPORT_SECONDS:-}
 # The npm binary, the fallback below, has none of these settings.
 if [ -n "${WORKERD_BIN:-}" ] && [ -n "$own_values" ]; then
 	sh /app/configure-workerd-loader.sh workerd.capnp "$WORKERD_BIN" "$cache_bytes"
