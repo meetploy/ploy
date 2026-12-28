@@ -219,7 +219,7 @@ export function EngagementSection() {
 							Enterprise plan
 						</p>
 						<p className="mt-4 text-4xl font-bold tracking-tight">
-							{enterprisePlan.price.monthly}
+							{enterprisePlan.price}
 						</p>
 						<p className="mt-2 text-sm text-muted-foreground">
 							{enterprisePlan.description}. Quoted per organization.

@@ -43,9 +43,9 @@ export default function CallToAction() {
 							className="w-full sm:w-auto"
 							render={
 								<TrackedLink
-									href={config.githubUrl ?? ""}
+									href={`${config.docsUrl}/self-host`}
 									location="cta_section"
-									destination="github"
+									destination="docs"
 									linkText="Self-host Ploy"
 									target="_blank"
 								/>

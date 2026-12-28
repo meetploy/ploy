@@ -5,9 +5,12 @@ import { featureList } from "@/app/features/[slug]/_data/features";
 import { alternatives } from "@/lib/alternatives";
 import { comparisons } from "@/lib/comparisons";
 import { getConfig } from "@/lib/config-server";
+import { getGuides, guidePath } from "@/lib/guides";
 import Discord from "@/lib/icons/Discord";
 import Logo from "@/lib/icons/Logo";
 import { SITE_ENTITY } from "@/lib/seo";
+
+import type { GuideSection } from "@/lib/guides";
 
 interface FooterLink {
 	label: string;
@@ -15,8 +18,8 @@ interface FooterLink {
 	external?: boolean;
 }
 
-/** Guides worth a sitewide link; everything else is reachable from /blog. */
-const guideLinks: FooterLink[] = [
+/** Blog tutorials worth a sitewide link; the rest are reachable from /blog. */
+const tutorialLinks: FooterLink[] = [
 	{ label: "Deploy Next.js", href: "/blog/deploy-nextjs-on-ploy" },
 	{
 		label: "Deploy React and Vite",
@@ -55,8 +58,18 @@ const guideLinks: FooterLink[] = [
  * no marketing page is more than two clicks from the homepage, and it renders
  * on the server so those links are in the HTML without any client JavaScript.
  */
-export default function Footer() {
+export default async function Footer({
+	hideSource = false,
+}: {
+	/** Leaves out the links to the source repository. */
+	hideSource?: boolean;
+}) {
 	const config = getConfig();
+	const guides = await getGuides();
+	const guideLinks = (section: GuideSection): FooterLink[] =>
+		guides
+			.filter((guide) => guide.section === section)
+			.map((guide) => ({ label: guide.label, href: guidePath(guide) }));
 
 	const columns: { heading: string; links: FooterLink[] }[] = [
 		{
@@ -74,7 +87,9 @@ export default function Footer() {
 					href: `${config.docsUrl}/self-host`,
 					external: true,
 				},
-				{ label: "GitHub", href: config.githubUrl, external: true },
+				...(hideSource
+					? []
+					: [{ label: "GitHub", href: config.githubUrl, external: true }]),
 			],
 		},
 		{
@@ -104,7 +119,23 @@ export default function Footer() {
 				})),
 			],
 		},
-		{ heading: "Guides", links: guideLinks },
+		{
+			heading: "Use cases",
+			links: [
+				{ label: "All use cases", href: "/use-cases" },
+				...guideLinks("use-cases"),
+				{ label: "All hosting guides", href: "/deploy" },
+				...guideLinks("deploy"),
+			],
+		},
+		{
+			heading: "Guides",
+			links: [
+				{ label: "All explanations", href: "/learn" },
+				...guideLinks("learn"),
+				...tutorialLinks,
+			],
+		},
 		{
 			heading: "Company",
 			links: [
@@ -135,15 +166,17 @@ export default function Footer() {
 							© {new Date().getFullYear()} Ploy. All rights reserved.
 						</p>
 						<div className="mt-4 flex items-center space-x-4">
-							<a
-								href={config.githubUrl}
-								target="_blank"
-								rel="noopener noreferrer"
-								className="text-muted-foreground transition-colors hover:text-foreground"
-								aria-label="GitHub"
-							>
-								<GithubIcon className="h-5 w-5" />
-							</a>
+							{!hideSource && (
+								<a
+									href={config.githubUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									className="text-muted-foreground transition-colors hover:text-foreground"
+									aria-label="GitHub"
+								>
+									<GithubIcon className="h-5 w-5" />
+								</a>
+							)}
 							<a
 								href={config.twitterUrl}
 								target="_blank"
@@ -167,7 +200,7 @@ export default function Footer() {
 
 					<nav
 						aria-label="Footer"
-						className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:grid-cols-6"
+						className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:grid-cols-4"
 					>
 						{columns.map((column) => (
 							<div key={column.heading}>

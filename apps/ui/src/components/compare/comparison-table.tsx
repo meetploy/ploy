@@ -208,7 +208,7 @@ export function ComparisonTable({
 				<div className="text-center mt-16">
 					<div className="flex flex-col sm:flex-row gap-4 justify-center">
 						<Button size="lg" render={<AuthLink href="/signup" />}>
-							Deploy for free
+							Start 7-day trial
 						</Button>
 						<Button
 							size="lg"
@@ -228,8 +228,8 @@ export function ComparisonTable({
 						)}
 					</div>
 					<p className="text-sm text-muted-foreground mt-3">
-						No credit card required • Self-host option available • Open source
-						under AGPLv3
+						A card is needed at sign-up; cancel within 7 days and nothing is
+						charged • Self-host option available • Open source under AGPLv3
 					</p>
 				</div>
 			</div>

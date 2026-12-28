@@ -1,4 +1,5 @@
 import { createMDX } from "fumadocs-mdx/next";
+import { readFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 
@@ -24,6 +25,8 @@ const config = {
 	env: {
 		POSTHOG_KEY: process.env.POSTHOG_KEY ?? "",
 		POSTHOG_HOST: process.env.POSTHOG_HOST ?? "",
+		// Route handlers run on every request on Ploy, where this file is missing.
+		PLOY_SKILL: readFileSync(join(__dirname, "skills/ploy/SKILL.md"), "utf8"),
 	},
 
 	// Docs were segmented by product; keep the old flat `/features/*` slugs and
@@ -31,6 +34,7 @@ const config = {
 	async redirects() {
 		const moved = {
 			"/configuration": "/platform/configuration",
+			"/quick-start": "/cli/init",
 			"/features": "/",
 			"/features/workers": "/workers",
 			"/features/cron": "/workers/cron",
@@ -53,11 +57,11 @@ const config = {
 		};
 		return Object.entries(moved).flatMap(([source, destination]) => [
 			{ source, destination, permanent: true },
-			{
-				source: `${source}.mdx`,
-				destination: `${destination === "/" ? "/index" : destination}.mdx`,
+			...[".md", ".mdx"].map((extension) => ({
+				source: `${source}${extension}`,
+				destination: `${destination === "/" ? "/index" : destination}${extension}`,
 				permanent: true,
-			},
+			})),
 		]);
 	},
 
@@ -66,6 +70,10 @@ const config = {
 			{
 				source: "/:path*.mdx",
 				destination: "/llms.mdx/:path*",
+			},
+			{
+				source: "/:path((?!agent-setup/|\\.well-known/).*).md",
+				destination: "/llms.mdx/:path",
 			},
 		];
 	},

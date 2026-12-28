@@ -59,7 +59,6 @@ Databases, queues, workflows, AI, auth, and sandboxes are bindings too, but each
 Workers are JavaScript/TypeScript functions that run in response to HTTP requests. They execute in a V8 isolate environment, providing:
 
 - **Fast cold starts** - Workers start in milliseconds
-- **Global distribution** - Run close to your users
 - **Auto-scaling** - Handle any amount of traffic
 - **Cost-effective** - Scale to zero when not in use
 
@@ -215,8 +214,7 @@ new Response("OK", {
 ## Background Tasks with `ctx.waitUntil()`
 
 Workers on Ploy support `ctx.waitUntil()` with the same execution model as
-Cloudflare Workers. Ploy uses `workerd`'s native execution context, so you can
-return a response immediately while background work continues until the promise
+Cloudflare Workers, so you can return a response immediately while background work continues until the promise
 settles.
 
 Use this for non-blocking work such as analytics, cache warming, or webhook
@@ -280,8 +278,8 @@ export default {
 
 ## Cloudflare Compatibility
 
-Ploy workers run on `workerd`, and Ploy's storage bindings now follow the
-Cloudflare shapes for the most common migration targets:
+To make moving an existing worker easy, Ploy's storage bindings follow the
+Cloudflare API shapes for the most common migration targets:
 
 - `db` bindings generate `Database` types, which stay compatible with the
   Cloudflare `D1Database` API and support `prepare`, `batch`, `exec`, and

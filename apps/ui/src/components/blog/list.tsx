@@ -41,13 +41,7 @@ export function BlogList({
 	subheading = "Latest news and updates from Ploy",
 }: BlogListProps = {}) {
 	const blogEntries = entries ?? [];
-	const categoryList = [
-		"Announcements",
-		"Guides",
-		"Comparisons",
-		"Engineering",
-		"Changelog",
-	];
+	const categoryList = ["Guides", "Comparisons", "Changelog"];
 
 	return (
 		<div className="bg-background text-foreground min-h-screen font-sans pt-30">
