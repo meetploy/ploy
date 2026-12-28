@@ -19,6 +19,7 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { jobConcurrencySql, usageHeldSql } from "./admission.js";
+import { withRenewedClaim } from "./claim-renewal.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 import { InFlightWork, type StopPolling } from "./in-flight.js";
 import { recordQueueOutcome } from "./operation-outcomes.js";
@@ -59,6 +60,34 @@ interface ClaimedQueueMessage {
 // handler invocation can outlast a short visibility timeout. A message whose
 // broker died mid-delivery stops holding a slot after this.
 const QUEUE_IN_FLIGHT_GRACE_SECONDS = 15 * 60;
+
+/**
+ * How long a delivery may take before it counts as failed. A handler that hangs
+ * holds one of its project's slots until then, on every attempt.
+ */
+const QUEUE_DELIVERY_LIMIT_MS = 30 * 60 * 1000;
+
+const QUEUE_CLAIM_RENEWAL_MS = 60 * 1000;
+/** Long enough that the claim holds when one renewal fails. */
+const QUEUE_RENEWED_CLAIM_SECONDS = 150;
+
+/**
+ * Extends the claim of a delivery that is still running. Only `visible_at`
+ * moves: it alone keeps a message from counting as abandoned, also for a broker
+ * that does not renew, and `updated_at` stays the time of the claim.
+ */
+async function renewQueueClaim(message: ClaimedQueueMessage): Promise<void> {
+	await db.execute(sql`
+		UPDATE ${tables.queueMessage}
+		SET visible_at = GREATEST(
+			visible_at,
+			NOW() + MAKE_INTERVAL(secs => ${QUEUE_RENEWED_CLAIM_SECONDS})
+		)
+		WHERE id = ${message.id}
+			AND status = ${MessageStatus.PROCESSING}
+			AND attempt = ${message.attempt}
+	`);
+}
 
 /**
  * Claims the next batch of visible messages. Messages of a deleted project or
@@ -227,12 +256,13 @@ export async function claimPendingQueueMessages(): Promise<
 export async function processQueueMessage(
 	message: ClaimedQueueMessage,
 ): Promise<void> {
+	const { deploymentHost } = message;
 	const createdAt =
 		message.createdAt instanceof Date
 			? message.createdAt
 			: new Date(message.createdAt);
 
-	if (!message.deploymentHost) {
+	if (!deploymentHost) {
 		logger.warn("Queue message missing deploymentHost, skipping", {
 			messageId: message.id,
 		});
@@ -250,47 +280,62 @@ export async function processQueueMessage(
 		return;
 	}
 
-	let failure: QueueDeliveryFailure | null;
+	let delivery: { failure: QueueDeliveryFailure | null; pausedError?: string };
 	try {
-		const response = await handlerInternalFetch(
-			message.deploymentHost,
-			"/_ploy/queue/message",
-			{
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"X-Ploy-Queue-Message": message.id,
-					"X-Ploy-Queue-Name": message.queueName,
-					"X-Ploy-Host": message.deploymentHost,
-					...buildTrustedDeploymentHeaders(message),
-				},
-				body: JSON.stringify({
-					payload: message.payload,
-					attempt: message.attempt,
-					timestamp: createdAt.toISOString(),
-				}),
+		delivery = await withRenewedClaim(
+			QUEUE_CLAIM_RENEWAL_MS,
+			() => renewQueueClaim(message),
+			async () => {
+				const response = await handlerInternalFetch(
+					deploymentHost,
+					"/_ploy/queue/message",
+					{
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							"X-Ploy-Queue-Message": message.id,
+							"X-Ploy-Queue-Name": message.queueName,
+							"X-Ploy-Host": deploymentHost,
+							...buildTrustedDeploymentHeaders(message),
+						},
+						body: JSON.stringify({
+							payload: message.payload,
+							attempt: message.attempt,
+							timestamp: createdAt.toISOString(),
+						}),
+						signal: AbortSignal.timeout(QUEUE_DELIVERY_LIMIT_MS),
+					},
+				);
+
+				if (memoryLimitAnswer(response) === "paused") {
+					return { failure: null, pausedError: await response.text() };
+				}
+				return { failure: await readQueueDelivery(response) };
 			},
 		);
-
-		if (memoryLimitAnswer(response) === "paused") {
-			// The worker was not started, so this was no attempt.
-			await recordQueueOutcome(
-				message.id,
-				"failure",
-				{
-					status: MessageStatus.PENDING,
-					attempt: message.attempt - 1,
-					visibleAt: new Date(Date.now() + PAUSED_WORKER_RETRY_MS),
-					lastError: await response.text(),
-				},
-				message.attempt,
-			);
-			return;
-		}
-
-		failure = await readQueueDelivery(response);
 	} catch (error) {
-		failure = { error: error instanceof Error ? error.message : String(error) };
+		delivery = {
+			failure: {
+				error: error instanceof Error ? error.message : String(error),
+			},
+		};
+	}
+	const { failure, pausedError } = delivery;
+
+	if (pausedError !== undefined) {
+		// The worker was not started, so this was no attempt.
+		await recordQueueOutcome(
+			message.id,
+			"failure",
+			{
+				status: MessageStatus.PENDING,
+				attempt: message.attempt - 1,
+				visibleAt: new Date(Date.now() + PAUSED_WORKER_RETRY_MS),
+				lastError: pausedError,
+			},
+			message.attempt,
+		);
+		return;
 	}
 
 	if (failure === null) {

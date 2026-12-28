@@ -201,6 +201,38 @@ function unfinishedStep(idempotencyKey: string) {
 }
 
 /**
+ * Records what the handler reports about a step that is still open. A result
+ * that comes later changes nothing: the step may have failed at its limit, and
+ * its workflow with it, while its code went on.
+ */
+async function recordStepReport(
+	{ executionId, stepName }: { executionId: string; stepName: string },
+	idempotencyKey: string,
+	values: Partial<typeof tables.workflowStepExecution.$inferInsert>,
+): Promise<void> {
+	const recorded = await db
+		.update(tables.workflowStepExecution)
+		.set(values)
+		.where(
+			and(
+				eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
+				inArray(tables.workflowStepExecution.status, [
+					WorkflowStepExecutionStatus.PENDING,
+					WorkflowStepExecutionStatus.RUNNING,
+				]),
+			),
+		)
+		.returning({ id: tables.workflowStepExecution.id });
+	if (recorded.length === 0) {
+		logger.warn("Ignored a report for a workflow step that has ended", {
+			executionId,
+			stepName,
+			reported: values.status,
+		});
+	}
+}
+
+/**
  * Refuses the calls of an invocation that another dispatch has replaced, so that
  * it cannot change what the current one records. An invocation whose execution
  * waits for its next dispatch may still record an outcome, but starts no step.
@@ -380,20 +412,35 @@ workflowRoutes.post("/step/start", async (c) => {
 			// Step exists but was not completed (e.g. worker crashed mid-step).
 			// Reset it to RUNNING so the handler re-executes it.
 			// Guard against race: only reset if not yet COMPLETED.
-			await db
-				.update(tables.workflowStepExecution)
-				.set({
-					status: WorkflowStepExecutionStatus.RUNNING,
-					errorMessage: null,
-					output: buildStoredStepIoPayload({
-						input: req.input ?? extractStepInput(existingStep.output),
-						output: extractStepOutput(existingStep.output) ?? undefined,
-						retryAttempts: extractStepRetryAttempts(existingStep.output),
-					}),
-					// Bump timestamp so timeout enforcement treats resumed steps as freshly started
-					createdAt: new Date(),
-				})
-				.where(unfinishedStep(idempotencyKey));
+			// A workflow that has ended keeps its failed steps as they are. The lock
+			// comes first, as at the limits, so that they cannot end it meanwhile.
+			await db.transaction(async (tx) => {
+				const [execution] = await tx
+					.select({ status: tables.workflowExecution.status })
+					.from(tables.workflowExecution)
+					.where(eq(tables.workflowExecution.id, req.executionId))
+					.for("share");
+				if (
+					execution?.status !== WorkflowExecutionStatus.PENDING &&
+					execution?.status !== WorkflowExecutionStatus.RUNNING
+				) {
+					return;
+				}
+				await tx
+					.update(tables.workflowStepExecution)
+					.set({
+						status: WorkflowStepExecutionStatus.RUNNING,
+						errorMessage: null,
+						output: buildStoredStepIoPayload({
+							input: req.input ?? extractStepInput(existingStep.output),
+							output: extractStepOutput(existingStep.output) ?? undefined,
+							retryAttempts: extractStepRetryAttempts(existingStep.output),
+						}),
+						// Bump timestamp so timeout enforcement treats resumed steps as freshly started
+						createdAt: new Date(),
+					})
+					.where(unfinishedStep(idempotencyKey));
+			});
 
 			return c.json({
 				success: true,
@@ -473,21 +520,17 @@ workflowRoutes.post("/step/retry", async (c) => {
 			},
 		];
 
-		await db
-			.update(tables.workflowStepExecution)
-			.set({
-				status: WorkflowStepExecutionStatus.RUNNING,
-				output: buildStoredStepIoPayload({
-					input: req.input ?? extractStepInput(existingStep?.output),
-					output: extractStepOutput(existingStep?.output) ?? undefined,
-					retryAttempts,
-				}),
-				errorMessage: null,
-				durationMs: req.durationMs,
-				attempt: req.attempt,
-				maxRetries: req.maxRetries,
-			})
-			.where(unfinishedStep(idempotencyKey));
+		await recordStepReport(req, idempotencyKey, {
+			status: WorkflowStepExecutionStatus.RUNNING,
+			output: buildStoredStepIoPayload({
+				input: req.input ?? extractStepInput(existingStep?.output),
+				output: extractStepOutput(existingStep?.output) ?? undefined,
+				retryAttempts,
+			}),
+			durationMs: req.durationMs,
+			attempt: req.attempt,
+			maxRetries: req.maxRetries,
+		});
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -518,21 +561,18 @@ workflowRoutes.post("/step/complete", async (c) => {
 			where: { idempotencyKey },
 		});
 
-		await db
-			.update(tables.workflowStepExecution)
-			.set({
-				status: WorkflowStepExecutionStatus.COMPLETED,
-				output: buildStoredStepIoPayload({
-					input: req.input ?? extractStepInput(existingStep?.output),
-					output: req.output,
-					retryAttempts: extractStepRetryAttempts(existingStep?.output),
-				}),
-				errorMessage: null,
-				durationMs: req.durationMs,
-				attempt: req.attempt,
-				maxRetries: req.maxRetries,
-			})
-			.where(unfinishedStep(idempotencyKey));
+		await recordStepReport(req, idempotencyKey, {
+			status: WorkflowStepExecutionStatus.COMPLETED,
+			output: buildStoredStepIoPayload({
+				input: req.input ?? extractStepInput(existingStep?.output),
+				output: req.output,
+				retryAttempts: extractStepRetryAttempts(existingStep?.output),
+			}),
+			errorMessage: null,
+			durationMs: req.durationMs,
+			attempt: req.attempt,
+			maxRetries: req.maxRetries,
+		});
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -563,20 +603,17 @@ workflowRoutes.post("/step/fail", async (c) => {
 			where: { idempotencyKey },
 		});
 
-		await db
-			.update(tables.workflowStepExecution)
-			.set({
-				status: WorkflowStepExecutionStatus.FAILED,
-				output: buildStoredStepIoPayload({
-					input: req.input ?? extractStepInput(existingStep?.output),
-					retryAttempts: extractStepRetryAttempts(existingStep?.output),
-				}),
-				errorMessage: req.error,
-				durationMs: req.durationMs,
-				attempt: req.attempt,
-				maxRetries: req.maxRetries,
-			})
-			.where(unfinishedStep(idempotencyKey));
+		await recordStepReport(req, idempotencyKey, {
+			status: WorkflowStepExecutionStatus.FAILED,
+			output: buildStoredStepIoPayload({
+				input: req.input ?? extractStepInput(existingStep?.output),
+				retryAttempts: extractStepRetryAttempts(existingStep?.output),
+			}),
+			errorMessage: req.error,
+			durationMs: req.durationMs,
+			attempt: req.attempt,
+			maxRetries: req.maxRetries,
+		});
 
 		return c.json({ success: true });
 	} catch (error) {

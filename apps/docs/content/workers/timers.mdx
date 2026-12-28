@@ -135,6 +135,14 @@ async timer(event, env, ctx) {
 	Make your timer handler idempotent to handle duplicate deliveries.
 </Callout>
 
+## Delivery
+
+A timer fires at least once, so make your handler safe to run more than once:
+
+- If your handler throws, the timer fires again, about a minute after it last fired or a few seconds after a longer run. This has no maximum number of attempts.
+- A handler can take up to 30 minutes. After that, the timer fires again, although your handler may still be running.
+- If a run is interrupted before its result is recorded, for example by a platform restart, the timer fires again about a minute later.
+
 ## Recurring Timers
 
 Set `intervalMs` to create a recurring timer that automatically reschedules after each fire. The next fire time is calculated as `previousFireTime + intervalMs`, ensuring consistent intervals regardless of handler execution time.

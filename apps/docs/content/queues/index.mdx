@@ -108,7 +108,8 @@ Delivery is at least once, so make your handler idempotent:
 
 - A message whose handler throws is retried with exponential backoff: 1 s after the first failure, then 2 s, 4 s and so on, up to 60 s between attempts.
 - Each queue delivers a message at most 3 times, shown as **Max attempts** on the queue's dashboard page. After its last failed attempt the message is dead-lettered: it is not delivered again, its last error is kept, and Ploy raises an [error alert](/platform/error-alerts).
-- If a delivery is interrupted before its result is recorded, for example by a platform restart, the message is delivered again about 15 minutes after that delivery started, or dead-lettered if that was its last attempt. The interrupted delivery counts as an attempt, and a result it reports later is ignored.
+- A delivery can take up to 30 minutes. After that it counts as failed and is retried, although your handler may still be running. Until then it counts towards the number of messages your project processes at once.
+- If a delivery is interrupted before its result is recorded, for example by a platform restart, the message is delivered again about 15 minutes after that delivery started, or within about 3 minutes if it was running for longer than that. It is dead-lettered instead if that was its last attempt. The interrupted delivery counts as an attempt, and a result it reports later is ignored.
 
 A handler can also choose what happens to a message by returning a result instead of throwing:
 
