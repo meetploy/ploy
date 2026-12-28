@@ -121,6 +121,6 @@ Capability reasons include `HOSTED_BOAT_BACKEND_REQUIRED`, `HOSTED_KERNEL_AND_AB
 
 ## Storage and verification
 
-In the offline combined integration candidate, generated additive migration `20261031204649_private_profile_execution_leases` descends from preserved broker `20261031180716_repository_broker`, after applied `20261031141528_cloud_foundations` and `20261031164526_sandbox_creation_attempts`. Only the unapplied private `1748` folder was regenerated in this new integration branch; frozen PR heads and applied/broker folders remain unchanged. No snapshot was hand-edited. See `docs/custody-integration.md`; this is not combined production approval. It adds four private platform tables and nullable `sandbox.protected_lease`; no snapshot hand edits, organization limits or unrelated admin changes.
+The migration is `20261031204649_private_profile_execution_leases`. It adds four private platform tables and nullable `sandbox.protected_lease`; no snapshot hand edits, organization limits or unrelated admin changes.
 
 Deterministic suites cover authenticated bindings, scope/deadline idempotency, lost initialization, canonical slot admission, all-lease revoke with lost API rows, retained partial-cleanup fences, read-only status and manager actor boundaries. Opt-in local kernel fixtures: `RUN_PRIVATE_PROFILE_KERNEL_TESTS=1`; actual isolated PostgreSQL fixtures: `PLOY_PRIVATE_PROFILE_PG_TEST=1` with an explicitly owned loopback `ploytest` database. Neither calls a paid model or production provider.
