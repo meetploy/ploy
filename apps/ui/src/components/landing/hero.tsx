@@ -82,8 +82,9 @@ export function Hero({
 									</span>
 								</h1>
 								<p className="mt-8 max-w-2xl text-pretty text-lg leading-relaxed text-muted-foreground">
-									{SITE_ENTITY} Crons, email, queues, and durable workflows come
-									with every project, on our cloud or on your own servers.
+									{SITE_ENTITY} Crons, queues, and durable workflows come with
+									every project, on our cloud or on your own servers. On our
+									cloud, email is built in too.
 								</p>
 							</AnimatedGroup>
 

@@ -23,7 +23,7 @@ export const SITE_ENTITY =
 export const SITE_LEGAL_NAME = "Ploy, Inc.";
 
 export const SITE_DESCRIPTION =
-	"Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents. Crons, email, queues, durable workflows, databases, and sandboxes are built in, on our cloud or your own servers.";
+	"Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents. Crons, queues, durable workflows, databases, and sandboxes are built in, on our cloud or your own servers.";
 
 export function canonical(path = "/") {
 	return new URL(path, SITE_URL).toString();
