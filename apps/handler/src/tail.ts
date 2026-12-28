@@ -563,8 +563,10 @@ const tailWorker = {
 			// other job, so its CPU time is metered.
 			// A framework worker reading its own files through ASSETS is part of
 			// the request that invoked it; logging it would count every page view
-			// twice. Only the internal ingress sets the trusted marker.
+			// twice. Only the internal ingress sets the trusted marker. A fetch
+			// that ran a worker is logged, so its CPU time is metered.
 			const isAssetFetch =
+				invokedUsageKey === undefined &&
 				getHeader(requestHeaders, "X-Ploy-Trusted-Internal") === "true" &&
 				getHeader(requestHeaders, "X-Ploy-Asset-Fetch") !== undefined;
 			const shouldIngestRequestLog =
