@@ -112,7 +112,7 @@ export function DeleteProjectSettings({
 							<AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
 							<AlertDialogDescription>
 								This will permanently delete "{projectName}". This action is
-								irreversible. Files in its sandboxes are gone after about a
+								irreversible. Files in its sandboxes can be gone within a
 								minute.
 							</AlertDialogDescription>
 						</AlertDialogHeader>
