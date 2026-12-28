@@ -32,6 +32,7 @@ import {
 	type PackageManagerName,
 } from "@meetploy/tools/build";
 
+import { compactWorkerFile } from "./compact-worker.js";
 import { writeFrameworkAssetManifest } from "./framework-assets.js";
 import { resolveOpenNextCli } from "./next-prerender-layout.js";
 import { populateImmutableImageCache } from "./next-prerender.js";
@@ -375,6 +376,11 @@ async function bundlePloyHandlers({
 					`Ploy handlers bundled in ${String(duration)}ms`,
 				);
 			}
+			await compactWorkerFile({
+				file: join(outputDir, "handlers.js"),
+				workingDir,
+				deploymentId,
+			});
 			return true;
 		}
 		failure = String(result.stderr);
@@ -888,6 +894,12 @@ export async function buildNextJsProject(
 	}
 
 	const outputDir = join(workingDir, "dist");
+	await compactWorkerFile({
+		file: join(outputDir, "worker.js"),
+		workingDir,
+		sourceMap: true,
+		deploymentId,
+	});
 
 	// Copy WASM and binary module files from .open-next to dist
 	// Wrangler doesn't automatically copy these files when bundling.

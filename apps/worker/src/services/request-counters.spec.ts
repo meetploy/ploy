@@ -1,23 +1,37 @@
 import { randomUUID } from "node:crypto";
 
 import { Decimal } from "decimal.js";
-import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	test,
+	vi,
+} from "vitest";
 
 import { processBillingJob } from "@/jobs/billing.js";
+import {
+	startRequestCounterProcessor,
+	stopRequestCounterProcessor,
+} from "@/processors/request-counter-processor.js";
 import { processRequestLogQueue } from "@/processors/request-log-queue-processor.js";
 
 import {
 	closeRedisClient,
 	closeRequestCounters,
+	countableRequest,
 	countRequest,
 	discardRequestCounterBatch,
 	initRequestLogStreamConsumerGroup,
 	publishRequestLogEntry,
+	MAX_OPEN_REQUEST_COUNTERS,
+	redisClient,
 	REQUEST_COUNTER_OPEN_KEY,
 	REQUEST_COUNTER_PENDING_KEY,
 	REQUEST_LOG_STREAM,
 	requestCounterBatchKey,
-	requestCounterSeenKey,
 	streamsRedisClient,
 } from "@meetploy/cache";
 import { closeDatabase, db, eq, sql, tables } from "@meetploy/db";
@@ -42,6 +56,56 @@ const database = await vi.hoisted(async () => {
 		"@meetploy/db/testing/throwaway-database"
 	);
 	return await createThrowawayDatabase();
+});
+
+/** The Redis of the counters, behind a connection that a test can cut. */
+const connection = await vi.hoisted(async () => {
+	const { connect, createServer } = await import("node:net");
+	let whenCut: (() => Promise<void>) | undefined;
+	let reconnect: Promise<void> | undefined;
+	const server = createServer((client) => {
+		void (async () => {
+			await reconnect;
+			const redis = connect(
+				Number(process.env.REDIS_PORT) || 6380,
+				process.env.REDIS_HOST ?? "localhost",
+			);
+			let cutting = false;
+			client.on("data", (data) => {
+				cutting ||=
+					whenCut !== undefined && /hincrby|incr\r/i.test(String(data));
+				redis.write(data);
+			});
+			redis.on("data", (data) => {
+				if (cutting && whenCut) {
+					// Redis has run the command, but its answer never arrives.
+					const done = whenCut;
+					whenCut = undefined;
+					reconnect = done();
+					client.destroy();
+					redis.destroy();
+					return;
+				}
+				client.write(data);
+			});
+			client.on("error", () => redis.destroy());
+			redis.on("error", () => client.destroy());
+			client.on("close", () => redis.destroy());
+			redis.on("close", () => client.destroy());
+		})();
+	});
+	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+	process.env.REDIS_STREAMS_HOST = "127.0.0.1";
+	process.env.REDIS_STREAMS_PORT = String(
+		(server.address() as { port: number }).port,
+	);
+	return {
+		server,
+		/** Loses the answer to the next count, then runs `then`. */
+		cutAfterNextCount(then: () => Promise<void> = async () => undefined) {
+			whenCut = then;
+		},
+	};
 });
 
 const HOUR_MS = 3_600_000;
@@ -91,7 +155,6 @@ async function createProject(
 
 function request(overrides: Partial<Request> = {}): Request {
 	return {
-		id: randomUUID(),
 		kind: "request",
 		startedAt: new Date(),
 		statusCode: 200,
@@ -160,6 +223,7 @@ afterAll(async () => {
 		await streamsRedisClient.del(keys);
 	}
 	closeRedisClient();
+	connection.server.close();
 	await closeDatabase();
 	await database.drop();
 });
@@ -273,16 +337,11 @@ describe("the bill", () => {
 					traffic.slice(start, start + 500).map(async (entry) => {
 						await publishLogged(logged, entry);
 						const { deployment, ...rest } = entry;
-						const call = {
+						await countRequest({
 							...rest,
 							organizationId: counted.organizationId,
 							deploymentId: counted.deployments[deployment],
-						};
-						const results = await Promise.all([
-							countRequest(call),
-							...(deployment === 1 ? [countRequest(call)] : []),
-						]);
-						expect(results.filter(Boolean)).toHaveLength(1);
+						});
 					}),
 				);
 				while ((await processRequestLogQueue()) > 0) {
@@ -498,20 +557,6 @@ describe("counting", () => {
 		return (await hourly()).reduce((sum, row) => sum + Number(row.requests), 0);
 	}
 
-	test("takes a repeated delivery once, also after its batch was billed", async () => {
-		const project = await createProject();
-		const id = randomUUID();
-		const results = await Promise.all(
-			Array.from({ length: 20 }, () => count(project, { id })),
-		);
-		expect(results.filter(Boolean)).toHaveLength(1);
-		await drainRequestCounters();
-		expect(await counted()).toBe(1);
-		expect(await count(project, { id })).toBe(false);
-		await drainRequestCounters();
-		expect(await counted()).toBe(1);
-	});
-
 	test("loses and doubles nothing while several workers drain and bill", async () => {
 		const project = await createProject();
 		let counting = true;
@@ -598,18 +643,346 @@ describe("counting", () => {
 
 	test("refuses what cannot be added, before anything is counted", async () => {
 		const project = await createProject();
-		const id = randomUUID();
 		for (const overrides of [
 			{ cpuTimeMs: Number.NaN },
 			{ cpuTimeMs: -1 },
 			{ requestBytes: 1.5 },
 			{ startedAt: new Date(Number.NaN) },
 		]) {
-			await expect(count(project, { id, ...overrides })).rejects.toThrow(
-				RangeError,
+			await expect(count(project, overrides)).rejects.toThrow(RangeError);
+		}
+		expect(await streamsRedisClient.exists(REQUEST_COUNTER_OPEN_KEY)).toBe(0);
+	});
+
+	test("counts what cannot be added as 0", async () => {
+		const project = await createProject();
+		const received = {
+			...request({
+				cpuTimeMs: Number.NaN,
+				requestBytes: 1.5,
+				responseBytes: -1,
+				startedAt: new Date(Number.NaN),
+			}),
+			organizationId: project.organizationId,
+			deploymentId: project.deployments[0],
+		};
+		const { request: countable, invalid } = countableRequest(received);
+		expect(invalid).toEqual([
+			"cpuTimeMs",
+			"requestBytes",
+			"responseBytes",
+			"startedAt",
+		]);
+		await countRequest(countable);
+		await drainRequestCounters();
+		expect(await openBatches()).toMatchObject([
+			{ requests: 1n, cpuTimeNs: 0n, requestBytes: 0n, responseBytes: 0n },
+		]);
+
+		const usable = { ...received, ...request() };
+		expect(countableRequest(usable)).toEqual({ request: usable, invalid: [] });
+	});
+});
+
+describe("a count whose answer is lost", () => {
+	const stored = async () =>
+		(await openBatches()).reduce((sum, row) => sum + Number(row.requests), 0);
+	/** Long enough for the client to connect again and repeat what it would. */
+	const reconnected = async () => {
+		await vi.waitFor(
+			async () => expect(await streamsRedisClient.ping()).toBe("PONG"),
+			{ timeout: 5000 },
+		);
+		await new Promise((done) => setTimeout(done, 1000));
+	};
+
+	test("is sent a second time by an ordinary client", async () => {
+		connection.cutAfterNextCount();
+		expect(await streamsRedisClient.incr("fill:control")).toBe(2);
+		await streamsRedisClient.del("fill:control");
+	});
+
+	test("is charged once", async () => {
+		const project = await createProject();
+		connection.cutAfterNextCount();
+		await expect(count(project)).rejects.toThrow();
+		await reconnected();
+		await drainRequestCounters();
+		expect(await stored()).toBe(1);
+
+		await count(project);
+		await drainRequestCounters();
+		expect(await stored()).toBe(2);
+	});
+
+	test("is charged once when it was stored before the connection is back", async () => {
+		const project = await createProject();
+		let batches = 0;
+		connection.cutAfterNextCount(async () => {
+			// Another worker drains the counters meanwhile.
+			const fields = await redisClient.hgetall(REQUEST_COUNTER_OPEN_KEY);
+			batches = Object.keys(fields).length;
+			await redisClient.rename(
+				REQUEST_COUNTER_OPEN_KEY,
+				requestCounterBatchKey("other"),
+			);
+			await redisClient.sadd(REQUEST_COUNTER_PENDING_KEY, "other");
+		});
+		await expect(count(project)).rejects.toThrow();
+		expect(batches).toBeGreaterThan(0);
+		await reconnected();
+		await drainRequestCounters();
+		await drainRequestCounters();
+		expect(await stored()).toBe(1);
+	});
+
+	test("is not charged when Redis restarted and lost everything", async () => {
+		const project = await createProject();
+		await count(project);
+		await drainRequestCounters();
+		connection.cutAfterNextCount(async () => {
+			await redisClient.del(await redisClient.keys("request_counters:*"));
+		});
+		await expect(count(project)).rejects.toThrow();
+		await reconnected();
+		expect(await redisClient.exists(REQUEST_COUNTER_OPEN_KEY)).toBe(0);
+		await drainRequestCounters();
+		expect(await stored()).toBe(1);
+	});
+});
+
+describe("a full Redis", () => {
+	const ROOM = 3 * 1024 * 1024;
+	const KB = "x".repeat(1024);
+	let settings: [string, string][];
+
+	beforeEach(async () => {
+		settings = await Promise.all(
+			["maxmemory", "maxmemory-policy", "maxmemory-eviction-tenacity"].map(
+				async (name): Promise<[string, string]> => [
+					name,
+					((await streamsRedisClient.config("GET", name)) as string[])[1],
+				],
+			),
+		);
+		const used = /^used_memory:(\d+)/m.exec(
+			await streamsRedisClient.info("memory"),
+		)?.[1];
+		await streamsRedisClient.config(
+			"SET",
+			"maxmemory-policy",
+			"volatile-lru",
+			// Otherwise it lets a command through when dropping keys takes too long.
+			"maxmemory-eviction-tenacity",
+			100,
+			"maxmemory",
+			Number(used) + ROOM,
+		);
+	});
+
+	afterEach(async () => {
+		for (const setting of settings) {
+			await streamsRedisClient.config("SET", ...setting);
+		}
+		const fill = await streamsRedisClient.keys("fill:*");
+		if (fill.length > 0) {
+			await streamsRedisClient.del(fill);
+		}
+	});
+
+	/** How many keys Redis dropped to make room. */
+	const dropped = async () =>
+		Number(
+			/^evicted_keys:(\d+)/m.exec(await streamsRedisClient.info("stats"))?.[1],
+		);
+
+	test("drops cached values, never the counters", async () => {
+		const project = await createProject();
+		const droppedBefore = await dropped();
+		let counted = 0;
+		for (let round = 0; round < 60; round++) {
+			await Promise.all([
+				...Array.from({ length: 100 }, () => count(project)),
+				...Array.from({ length: 100 }, (_, index) =>
+					streamsRedisClient.set(
+						`fill:cache:${round}:${index}`,
+						KB,
+						"EX",
+						3600,
+					),
+				),
+			]);
+			counted += 100;
+			if (round % 20 === 10) {
+				await closeBatch();
+			} else if (round % 20 === 15) {
+				await drainRequestCounters();
+			}
+		}
+		expect((await dropped()) - droppedBefore).toBeGreaterThan(1000);
+		// Nothing is kept per request.
+		expect(
+			(await streamsRedisClient.keys("request_counters:*")).length,
+		).toBeLessThan(4);
+
+		await drainRequestCounters();
+		const batches = await openBatches();
+		expect(batches.reduce((sum, row) => sum + Number(row.requests), 0)).toBe(
+			counted,
+		);
+	});
+
+	test("counts a request whole or not at all when nothing can be dropped", async () => {
+		const project = await createProject();
+		await count(project);
+		const [, limit] = (await streamsRedisClient.config(
+			"GET",
+			"maxmemory",
+		)) as string[];
+		// Far below what Redis needs, so nothing it drops is enough.
+		await streamsRedisClient.config("SET", "maxmemory", 1);
+
+		await expect(count(project)).rejects.toThrow("OOM");
+		// The counters cannot be closed either, and stay as they are.
+		await expect(drainRequestCounters()).rejects.toThrow("OOM");
+		expect(await streamsRedisClient.hvals(REQUEST_COUNTER_OPEN_KEY)).toContain(
+			"1",
+		);
+
+		await streamsRedisClient.config("SET", "maxmemory", limit);
+		await count(project);
+		await drainRequestCounters();
+		expect(await openBatches()).toMatchObject([{ requests: 2n }]);
+	});
+});
+
+describe("counters nobody stores", () => {
+	const bytes = async (key: string) =>
+		(await streamsRedisClient.memory("USAGE", key, "SAMPLES", 0)) ?? 0;
+
+	test("wait in one batch and one open set, however often storing fails", async () => {
+		const project = await createProject();
+		await db.execute(sql`alter table request_counter_batch rename to away`);
+		try {
+			for (let round = 0; round < 5; round++) {
+				await count(project);
+				await expect(drainRequestCounters()).rejects.toThrow();
+			}
+		} finally {
+			await db.execute(sql`alter table away rename to request_counter_batch`);
+		}
+		expect(
+			await streamsRedisClient.keys(requestCounterBatchKey("*")),
+		).toHaveLength(1);
+		await drainRequestCounters();
+		await drainRequestCounters();
+		const batches = await openBatches();
+		expect(batches.map((batch) => Number(batch.requests)).sort()).toEqual([
+			1, 4,
+		]);
+	});
+
+	test("cannot take more than 50 MB of Redis", async () => {
+		const project = await createProject();
+		// Ids and hours as long as real ones.
+		const field = (index: number) =>
+			JSON.stringify([
+				randomUUID(),
+				randomUUID(),
+				Math.floor(Date.now() / HOUR_MS),
+				"workflow",
+				`informationalResponses${index}`,
+			]);
+		for (let start = 0; start < MAX_OPEN_REQUEST_COUNTERS; start += 1000) {
+			await streamsRedisClient.hset(
+				REQUEST_COUNTER_OPEN_KEY,
+				Object.fromEntries(
+					Array.from({ length: 1000 }, (_, index) => [
+						field(start + index),
+						"123456789",
+					]),
+				),
 			);
 		}
-		expect(await count(project, { id })).toBe(true);
+		expect(2 * (await bytes(REQUEST_COUNTER_OPEN_KEY))).toBeLessThan(
+			50_000_000,
+		);
+		await expect(count(project)).rejects.toThrow("Too many request counters");
+		expect(await streamsRedisClient.hlen(REQUEST_COUNTER_OPEN_KEY)).toBe(
+			MAX_OPEN_REQUEST_COUNTERS,
+		);
+
+		// A request that needs no new counter is still counted.
+		await streamsRedisClient.del(REQUEST_COUNTER_OPEN_KEY);
+		await count(project);
+		const known = await streamsRedisClient.hgetall(REQUEST_COUNTER_OPEN_KEY);
+		await streamsRedisClient.hset(
+			REQUEST_COUNTER_OPEN_KEY,
+			Object.fromEntries(
+				Array.from({ length: MAX_OPEN_REQUEST_COUNTERS }, (_, index) => [
+					String(index),
+					"1",
+				]),
+			),
+		);
+		await count(project);
+		for (const name of Object.keys(known)) {
+			expect(
+				Number(await streamsRedisClient.hget(REQUEST_COUNTER_OPEN_KEY, name)),
+			).toBe(2 * Number(known[name]));
+		}
+	});
+});
+
+describe("stopping the worker", () => {
+	/** Well below the 15 seconds a pod has to stop. */
+	const LIMIT_MS = 6_000;
+
+	async function stop(): Promise<number> {
+		const start = performance.now();
+		await stopRequestCounterProcessor();
+		return performance.now() - start;
+	}
+
+	test("stores what was counted until then", async () => {
+		const project = await createProject();
+		startRequestCounterProcessor();
+		await count(project);
+		expect(await stop()).toBeLessThan(LIMIT_MS);
+		expect(await openBatches()).toMatchObject([{ requests: 1n }]);
+	});
+
+	test("does not wait for a Redis that does not answer", async () => {
+		const project = await createProject();
+		await count(project);
+		startRequestCounterProcessor();
+		await streamsRedisClient.client("PAUSE", 8000);
+		const duration = await stop();
+		expect(duration).toBeGreaterThan(4000);
+		expect(duration).toBeLessThan(LIMIT_MS);
+
+		// Every command waits for the end of the pause.
+		await drainRequestCounters();
+		await vi.waitFor(
+			async () => expect(await openBatches()).toMatchObject([{ requests: 1n }]),
+			{ timeout: 5000 },
+		);
+	});
+
+	// Last, because the processor waits after an error before it drains again.
+	test("does not wait for a drain that is held up in Postgres", async () => {
+		const project = await createProject();
+		await count(project);
+		startRequestCounterProcessor();
+		await db.transaction(async (tx) => {
+			await tx.execute(sql`select pg_advisory_xact_lock(1819242088)`);
+			expect(await stop()).toBeLessThan(LIMIT_MS);
+		});
+		expect(await openBatches()).toEqual([]);
+
+		// The next worker finds the closed batch.
+		await drainRequestCounters();
+		expect(await openBatches()).toMatchObject([{ requests: 1n }]);
 	});
 });
 
@@ -619,17 +992,12 @@ describe("what is stored", () => {
 		const info = vi.spyOn(logger, "info");
 		const project = await createProject();
 		const before = await organization(project.organizationId);
-		const id = randomUUID();
-		await count(project, { id });
-
-		const seenUntil = await streamsRedisClient.expiretime(
-			requestCounterSeenKey(id),
-		);
-		const secondsLeft = seenUntil - Date.now() / 1000;
-		expect(seenUntil % 3600).toBe(0);
-		expect(secondsLeft).toBeGreaterThan(3590);
-		expect(secondsLeft).toBeLessThan(7210);
-		expect(await streamsRedisClient.get(requestCounterSeenKey(id))).toBe("1");
+		await count(project);
+		// The open counters are all there is: no id, no expiry, no time.
+		expect(await streamsRedisClient.keys("request_counters:*")).toEqual([
+			REQUEST_COUNTER_OPEN_KEY,
+		]);
+		expect(await streamsRedisClient.ttl(REQUEST_COUNTER_OPEN_KEY)).toBe(-1);
 
 		const batchId = await closeBatch();
 		const fields = await streamsRedisClient.hkeys(

@@ -47,6 +47,8 @@ import type {
 	ProcessOptions,
 	SandboxCreationAttempt,
 	SandboxCreationBinding,
+	SandboxDeletion,
+	SandboxDeletionState,
 	SandboxInfo,
 	SandboxInspection,
 	SandboxInspectOptions,
@@ -520,7 +522,10 @@ export class SandboxManager {
 			}
 			const prep = await this.prepareLaunch(scope, launch);
 			let record: SandboxRecord;
-			if (existing) {
+			if (existing && launch?.resumeOnly) {
+				// If its machine is gone, the record stays as it is.
+				record = existing;
+			} else if (existing) {
 				const volumeName =
 					existing.volumeName && existing.volumeName !== "pending"
 						? existing.volumeName
@@ -564,6 +569,7 @@ export class SandboxManager {
 						image,
 						launchPolicyKey: launch?.launchPolicyKey ?? null,
 						creationAttempt,
+						...idleSettings(launch),
 					});
 					receiptPersisted = true;
 				} catch (cause) {
@@ -651,6 +657,10 @@ export class SandboxManager {
 						template: launch?.template,
 						templateSnapshotId: launch?.templateSnapshotId,
 						machineType: launch?.machineType,
+						requireMachineType:
+							launch?.machineType !== undefined &&
+							!scope.externalId.startsWith(BUILD_SANDBOX_PREFIX),
+						resumeOnly: launch?.resumeOnly,
 						ttlSeconds: launch?.ttlSeconds,
 						absoluteExpiresAt: record.protectedLease?.expiresAt,
 						resources: launch?.resources,
@@ -745,6 +755,14 @@ export class SandboxManager {
 	 */
 	get launchTtlSeconds(): boolean {
 		return this.runtime.enforcesLaunchTtl === true;
+	}
+
+	/**
+	 * Whether this manager's runtime applies a per-launch machine size
+	 * (`launch.machineType`); workers see it as `launchMachineType`.
+	 */
+	get launchMachineType(): boolean {
+		return this.runtime.appliesLaunchMachineType === true;
 	}
 
 	/** Whether the provider could start a sandbox now; see {@link StartCheck}. */
@@ -1814,7 +1832,19 @@ export class SandboxManager {
 		});
 	}
 
+	/** Whether this call destroyed it; false also if the provider refused. */
 	async destroy(scope: SandboxScope, idleBefore?: Date): Promise<boolean> {
+		return (await this.requestDeletion(scope, idleBefore)).destroyed;
+	}
+
+	/**
+	 * `destroy` for callers that tell a refused deletion apart. `deletion` is left
+	 * out if it could not be read; the deletion itself then went through.
+	 */
+	async requestDeletion(
+		scope: SandboxScope,
+		idleBefore?: Date,
+	): Promise<{ destroyed: boolean; deletion?: SandboxDeletion }> {
 		assertGenericExecutionScope(scope);
 		const protectedRecord = await this.store.find(scope);
 		if (protectedRecord?.protectedLease) {
@@ -1826,18 +1856,24 @@ export class SandboxManager {
 					protectedRecord.lastActiveAt >= idleBefore ||
 					this.isBusy(protectedRecord.id))
 			) {
-				return false;
+				return { destroyed: false, deletion: "none" };
 			}
 			if (!this.protectedOperations) {
 				throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 			}
 			await this.protectedOperations.cleanup(scope, protectedRecord, "destroy");
-			return true;
+			return { destroyed: true, deletion: "none" };
 		}
 		return await this.withLifecycleLock(scope, async () => {
 			let existing = await this.store.find(scope);
-			if (!existing || existing.status === "destroyed") {
-				return false;
+			if (!existing) {
+				return { destroyed: false, deletion: "none" };
+			}
+			if (existing.status === "destroyed") {
+				return {
+					destroyed: false,
+					deletion: await this.deletionOf(existing.id, "none"),
+				};
 			}
 			if (
 				idleBefore &&
@@ -1845,7 +1881,7 @@ export class SandboxManager {
 					existing.lastActiveAt >= idleBefore ||
 					this.isBusy(existing.id))
 			) {
-				return false;
+				return { destroyed: false, deletion: "none" };
 			}
 			existing =
 				(await this.settleExpiredCreation(scope, existing)) ?? existing;
@@ -1855,16 +1891,78 @@ export class SandboxManager {
 			) {
 				throw new SandboxCreationPendingError();
 			}
-			await this.runtime.destroy(existing.containerId, existing.volumeName);
+			const outcome = await this.runtime.destroy(
+				existing.containerId,
+				existing.volumeName,
+				existing.id,
+			);
 			this.runtimeEnv.delete(existing.id);
 			await this.store.update(existing.id, {
 				status: "destroyed",
 				containerId: null,
 				creationAttempt: null,
 			});
+			// Also a refusal of an earlier machine of this sandbox.
+			const deletion =
+				outcome ??
+				(await this.deletionOf(
+					existing.id,
+					existing.containerId ? "accepted" : "none",
+				));
+			// Without a machine of its own, the refusal is all that happened here.
+			if (
+				outcome === "refused" ||
+				(!existing.containerId && deletion === "refused")
+			) {
+				this.logger.info("Sandbox stopped, deletion refused", {
+					sandboxId: existing.id,
+				});
+				return { destroyed: false, deletion };
+			}
 			this.logger.info("Sandbox destroyed", { sandboxId: existing.id });
-			return true;
+			return { destroyed: true, deletion };
 		});
+	}
+
+	/** "refused" while a refusal is open, else `settled`; undefined if unknown. */
+	private async deletionOf(
+		id: string,
+		settled: "accepted" | "none",
+	): Promise<SandboxDeletion | undefined> {
+		try {
+			return (await this.runtime.deletionRefusedSince?.(id))
+				? "refused"
+				: settled;
+		} catch (error) {
+			// The deletion went through; a failed look must not undo the answer.
+			this.logger.warn("Could not read whether a deletion was refused", {
+				sandboxId: id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return undefined;
+		}
+	}
+
+	/**
+	 * What became of the deletion, from Ploy's own data and also days later. Like
+	 * `resourceRecord`: no lock, no write, and the idle time does not move.
+	 */
+	async deletionState(scope: SandboxScope): Promise<SandboxDeletionState> {
+		assertGenericExecutionScope(scope);
+		const record = await this.store.find(scope);
+		if (!record) {
+			return { state: "none" };
+		}
+		const refusedAt = await this.runtime.deletionRefusedSince?.(record.id);
+		if (refusedAt) {
+			return { state: "refused", refusedSince: refusedAt.getTime() };
+		}
+		// A record with a reason was retired without a request.
+		const isRequested =
+			record.status === "destroyed" &&
+			!record.destroyedReason &&
+			!record.protectedLease;
+		return { state: isRequested ? "accepted" : "none" };
 	}
 
 	/**

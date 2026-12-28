@@ -6,7 +6,6 @@ import {
 	stripAccessIdentity,
 	type DeploymentAccessResult,
 } from "@/deployment-access.js";
-import { formatError } from "@/error.js";
 import {
 	fsRuntimePath,
 	handleAppSignedFileRequest,
@@ -90,6 +89,7 @@ import {
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
+	REQUEST_LOGS_HEADER,
 	withRequestId,
 	withRequestAttribution,
 	trustedResponseAttribution,
@@ -104,6 +104,14 @@ import {
 import { CACHE_RUNTIME_CODE } from "./cache-runtime-code.js";
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import { decideReports, report, withReports } from "./report.js";
+import {
+	anonymousOutboundRequest,
+	rememberProjectHost,
+	resolvedRequestLogs,
+	serviceCallerHeaders,
+	type RequestLogsState,
+} from "./request-logs.js";
 import {
 	createRequestTimer,
 	shouldRecordTiming,
@@ -1341,6 +1349,8 @@ function deploymentLoaderId(deployment: LoadableDeployment): string {
 		userWorkerId(deployment.projectId, deployment.deploymentId),
 		`bindings:${workerBindingIdentity(deployment)}`,
 		serviceTargets ? `sv:${serviceTargets}` : null,
+		// A cached worker also keeps its outbound service.
+		deployment.requestLogs === "off" ? "logs:off" : null,
 	]
 		.filter((part) => part !== null)
 		.join("-");
@@ -1630,7 +1640,13 @@ function loadDeploymentWorker(
 			nextjsCache,
 		});
 		const scopedService = (props: ScopedServiceProps) =>
-			ctx.exports.PloyScopedService({ props: { ...props, projectId } });
+			ctx.exports.PloyScopedService({
+				props: {
+					...props,
+					projectId,
+					...(deployment.requestLogs === "off" && { requestLogs: "off" }),
+				},
+			});
 
 		return {
 			compatibilityDate: "2025-09-15",
@@ -1752,7 +1768,12 @@ function loadDeploymentWorker(
 			},
 
 			// Outbound worker handles AI routing and internet access
-			globalOutbound: env.outbound,
+			globalOutbound:
+				deployment.requestLogs === "off"
+					? ctx.exports.PloyAnonymousOutbound({
+							props: { outboundProjectId: projectId },
+						})
+					: env.outbound,
 
 			tails: options.tail ? [env.userTail] : [],
 		};
@@ -2179,11 +2200,18 @@ interface HandlerContext {
 	exports: {
 		PloyScopedService: (options: { props: ScopedServiceProps }) => Fetcher;
 		PloyAiTokenService: (options: { props: AiTokenServiceProps }) => Fetcher;
+		PloyAnonymousOutbound: (options: {
+			props: AnonymousOutboundProps;
+		}) => Fetcher;
 		PloyDeploymentService: (options: {
 			props: DeploymentServiceProps;
 		}) => Fetcher;
 	};
-	props?: ScopedServiceProps | DeploymentServiceProps | AiTokenServiceProps;
+	props?:
+		| ScopedServiceProps
+		| DeploymentServiceProps
+		| AiTokenServiceProps
+		| AnonymousOutboundProps;
 	waitUntil?: (promise: Promise<void>) => void;
 }
 
@@ -2224,9 +2252,7 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
-		const formattedError = formatError(error);
-		// eslint-disable-next-line no-console
-		console.error("[handler] fetchAssetFromS3 error:", formattedError);
+		report("error", "[handler] fetchAssetFromS3 error:", error);
 		return null;
 	}
 }
@@ -3287,6 +3313,30 @@ export const PloyAiTokenService = {
 	},
 };
 
+interface AnonymousOutboundProps {
+	outboundProjectId: string;
+}
+
+// noinspection JSUnusedGlobalSymbols
+// Loopback entrypoint for the internet requests of a worker whose project has
+// request logs "off". It removes what names the project or its caller.
+export const PloyAnonymousOutbound = {
+	async fetch(
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> {
+		if (!ctx.props || !("outboundProjectId" in ctx.props)) {
+			return new Response("Outbound service is not configured", {
+				status: 403,
+			});
+		}
+		return await env.outbound.fetch(
+			anonymousOutboundRequest(request, ctx.props.outboundProjectId),
+		);
+	},
+};
+
 // noinspection JSUnusedGlobalSymbols
 // Loopback entrypoint backing a service binding: it re-enters this handler's
 // own request pipeline as the bound target deployment, so the call is a
@@ -3342,6 +3392,15 @@ export const PloyDeploymentService = {
 };
 
 const handler = {
+	fetch: async (
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> =>
+		await withReports(async () => await dispatcher.fetch(request, env, ctx)),
+};
+
+const dispatcher = {
 	async fetch(
 		request: Request,
 		env: Env,
@@ -3374,6 +3433,13 @@ const handler = {
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
 		> = {};
+		// A request that reaches no deployment is not recorded either: its host
+		// can still belong to a project whose request logs are off.
+		let requestLogs = "unknown" as RequestLogsState;
+		const decideRequestLogs = (state: RequestLogsState) => {
+			requestLogs = state;
+			decideReports(state);
+		};
 		const emit = (
 			kind: DiagnosticEvent["kind"],
 			code: DiagnosticEvent["code"],
@@ -3381,6 +3447,9 @@ const handler = {
 			dependency?: DiagnosticEvent["service"],
 		) => {
 			const eventId = crypto.randomUUID();
+			if (requestLogs !== "full") {
+				return eventId;
+			}
 			const task = sendDiagnostic(env, {
 				version: 1,
 				eventId,
@@ -3429,7 +3498,14 @@ const handler = {
 		};
 		const handleRequest = async (): Promise<Response> => {
 			const url = new URL(event.url);
-			const pathname = decodeURIComponent(url.pathname);
+			let pathname = url.pathname;
+			let malformedPath: unknown;
+			try {
+				pathname = decodeURIComponent(pathname);
+			} catch (error) {
+				// Thrown below, once it is known whether the request may be logged.
+				malformedPath = error;
+			}
 			const trustedInternal =
 				event.headers.get("X-Ploy-Trusted-Internal") === "true";
 			// For internal routing (e.g., workflow execution), use X-Ploy-Host header
@@ -3548,35 +3624,39 @@ const handler = {
 						// cache write and is never served.
 						const ttl = isNegative ? (pin ? 0 : negativeTtlMs) : positiveTtlMs;
 						return {
-							value: { deployment: resolved },
+							value: {
+								deployment: resolved,
+							},
 							expiration: Date.now() + ttl,
 						};
 					},
 				);
 				deployment = cached.deployment;
+				decideRequestLogs(
+					deployment ? resolvedRequestLogs(deployment) : "unknown",
+				);
 				// Only ordinary host resolutions seed the bounded stale-if-error fallback
 				// map. Exact browser pins and trusted delivery scopes must fail closed.
 				if (canUseHostFallback) {
 					setDeploymentFallback(host, deployment, staleIfErrorMs);
 				}
 			} catch (error) {
+				decideRequestLogs("unknown");
 				const fallback = canUseHostFallback
 					? getDeploymentFallback(host)
 					: { hit: false as const, deployment: null };
 				if (fallback.hit) {
-					// eslint-disable-next-line no-console
-					console.warn("[handler] Serving stale deployment fallback", {
+					report("warn", "[handler] Serving stale deployment fallback", error, {
 						hostname: host,
 						hasDeployment: fallback.deployment !== null,
-						error: formatError(error),
 					});
 					deployment = fallback.deployment;
+					if (deployment?.requestLogs === "off") {
+						decideRequestLogs("off");
+					}
 				} else {
-					const formattedError = formatError(error);
-					// eslint-disable-next-line no-console
-					console.error("[handler] Failed to resolve deployment", {
+					report("error", "[handler] Failed to resolve deployment", error, {
 						hostname: host,
-						error: formattedError,
 					});
 					Object.assign(observation, platformDependencyFailure);
 					emit("platform_failure", "unavailable", resolveFailure);
@@ -3585,6 +3665,10 @@ const handler = {
 						event,
 					);
 				}
+			}
+
+			if (malformedPath) {
+				throw malformedPath;
 			}
 
 			if (!deployment) {
@@ -3608,6 +3692,13 @@ const handler = {
 				});
 			}
 
+			const internal: Fetcher = {
+				fetch: async (input, init) =>
+					await env.internal.fetch(input, {
+						...init,
+						headers: serviceCallerHeaders(init?.headers, requestLogs),
+					}),
+			};
 			const signedFile = await handleAppSignedFileRequest(
 				event,
 				env,
@@ -3627,7 +3718,7 @@ const handler = {
 				let access: DeploymentAccessResult;
 				try {
 					access = await enforceDeploymentAccess(event, {
-						internal: env.internal,
+						internal,
 						memoryCache: env.memoryCache,
 						projectId: deployment.projectId,
 						host,
@@ -3718,21 +3809,35 @@ const handler = {
 			emit("scope", "none");
 			// Native dispatcher identity lets the tail distinguish this from customer logs.
 			// eslint-disable-next-line no-console
-			console.info({ __ployRequestScope: { requestId, deploymentId } });
+			console.info({
+				__ployRequestScope: {
+					requestId,
+					deploymentId,
+					projectId,
+					organizationId: deployment.organizationId,
+					requestLogs,
+				},
+			});
+			if (requestLogs === "off") {
+				rememberProjectHost(projectId, host);
+			}
+			// Web analytics stores each visit with its time.
+			const webAnalytics =
+				requestLogs === "full" ? deployment.webAnalytics : undefined;
 			phase = "assets";
 			timer?.enter("assets");
 			const fsDir = `sites/${projectId}/${deploymentId}/`;
 
 			const publicOrigin = `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`;
 			const webAnalyticsPrepared = prepareWebAnalyticsRequest(event, {
-				config: deployment.webAnalytics,
+				config: webAnalytics,
 				pathname,
 				trustedInternal,
 			});
 			const response = await (async (): Promise<Response> => {
 				if (pathname.startsWith(WEB_ANALYTICS_PREFIX)) {
 					return await handleWebAnalyticsRequest(event, pathname, {
-						config: deployment.webAnalytics,
+						config: webAnalytics,
 						trustedInternal,
 						publicOrigin,
 						host,
@@ -3763,7 +3868,7 @@ const handler = {
 					const authPath = url.pathname.replace(/^\/_ploy\/auth/, "/auth");
 					let response: Response;
 					try {
-						response = await env.internal.fetch(
+						response = await internal.fetch(
 							`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 							{
 								method: event.method,
@@ -4054,6 +4159,11 @@ const handler = {
 					const headers = new Headers(event.headers);
 					headers.set("X-Ploy-Attempt-Id", attemptId);
 					headers.set(TENANT_HEADER, projectId);
+					// Tells the tail how to treat what the user worker logs.
+					headers.delete(REQUEST_LOGS_HEADER);
+					if (requestLogs !== "full") {
+						headers.set(REQUEST_LOGS_HEADER, requestLogs);
+					}
 					// Lets the tail join the user worker's CPU time onto this request.
 					// eslint-disable-next-line no-console
 					console.info({
@@ -4105,11 +4215,7 @@ const handler = {
 				}
 			})().catch((error: unknown) => {
 				if (phase !== "invoke") {
-					// eslint-disable-next-line no-console
-					console.error(
-						"[handler] Platform request failed",
-						formatError(error),
-					);
+					report("error", "[handler] Platform request failed", error);
 					emit("platform_failure", "internal");
 					return new Response("Internal Server Error", { status: 500 });
 				}
@@ -4117,7 +4223,7 @@ const handler = {
 			});
 			const observedResponse = withTraceHeaders(
 				await injectWebAnalytics(event, response, {
-					config: deployment.webAnalytics,
+					config: webAnalytics,
 					prepared: webAnalyticsPrepared,
 					publicOrigin,
 				}),
@@ -4149,7 +4255,7 @@ const handler = {
 		} catch (error) {
 			// eslint-disable-next-line no-console
 			console.error("[handler] Request failed", {
-				request_id: requestId,
+				...(requestLogs === "full" ? { request_id: requestId } : {}),
 				response_source: responseSource,
 				failure_domain: "unknown",
 				error_code:
@@ -4158,7 +4264,22 @@ const handler = {
 						: "platform_request_failed",
 				attribution: "unknown",
 			});
-			throw error;
+			// An uncaught error reaches the edge without the header that keeps the
+			// request out of its records. A calling worker is told of the error.
+			if (
+				requestLogs === "full" ||
+				(ctx.props && "targetDeploymentId" in ctx.props)
+			) {
+				throw error;
+			}
+			// In place of the line that the runtime reports for an uncaught error,
+			// so that the request costs the same.
+			// eslint-disable-next-line no-console
+			console.error("[handler] Uncaught error");
+			return new Response("Internal Server Error", {
+				status: 500,
+				headers: { [REQUEST_LOGS_HEADER]: "off" },
+			});
 		}
 		observation.response_source = responseSource;
 		if (
@@ -4175,6 +4296,9 @@ const handler = {
 			observation.error_code = "unknown";
 		}
 		response = withRequestAttribution(response, requestId, observation);
+		if (requestLogs !== "full") {
+			response.headers.set(REQUEST_LOGS_HEADER, "off");
+		}
 		if (timer) {
 			response.headers.append("Server-Timing", timer.serverTiming());
 		}

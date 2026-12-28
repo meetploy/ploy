@@ -24,7 +24,7 @@ import {
 	startPlatformMetrics,
 	stopPlatformMetrics,
 } from "@meetploy/instrumentation";
-import { logger } from "@meetploy/logger";
+import { logger, requestLogMode } from "@meetploy/logger";
 import {
 	DB_BUDGET_HEADER,
 	DB_BUDGETS_MS,
@@ -908,8 +908,10 @@ async function handleDbRequest(
 
 		// User-facing line surfaced in the worker's dashboard logs (the
 		// [__worker__] prefix routes it there and is stripped before display).
-		// eslint-disable-next-line no-console
-		console.log("[__worker__] DB error", message);
+		if (requestLogMode() === "full") {
+			// eslint-disable-next-line no-console
+			console.log("[__worker__] DB error", message);
+		}
 
 		// Server-side log with full context for operators diagnosing the DB
 		// service itself (e.g. it cannot reach libSQL/Turso). `errorCode`,

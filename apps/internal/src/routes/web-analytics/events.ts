@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { redisClient } from "@/redis.js";
+import { resolveDeploymentRequestLogs } from "@/services/deployment-resolver.js";
 
 import { WEB_ANALYTICS_MAX_BODY_BYTES } from "@meetploy/shared";
 import { boundedAnalyticsBody } from "@meetploy/tools/product-analytics-body";
@@ -45,6 +46,11 @@ webAnalyticsRoutes.post("/events", async (c) => {
 	if (!parsed.success) {
 		throw new HTTPException(400, { message: "Invalid web analytics event" });
 	}
-	const outcome = await ingestWebAnalyticsBeacon(redisClient, parsed.data);
+	const { keepsRequestLogs } = await resolveDeploymentRequestLogs(
+		parsed.data.deploymentId,
+	);
+	const outcome = keepsRequestLogs
+		? await ingestWebAnalyticsBeacon(redisClient, parsed.data)
+		: "disabled";
 	return c.json({ outcome });
 });

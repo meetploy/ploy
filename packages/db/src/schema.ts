@@ -385,6 +385,13 @@ export enum DeploymentProtection {
 	ALL = "all",
 }
 
+export enum RequestLogs {
+	/** Every request is stored with its details. */
+	FULL = "full",
+	/** Requests are only counted per hour; nothing about a caller is stored. */
+	OFF = "off",
+}
+
 export enum DeploymentAccessTokenKind {
 	/** Single-use code handed to the deployment host after sign-in. */
 	CODE = "code",
@@ -682,6 +689,10 @@ export const projectKindEnum = pgEnum(
 export const deploymentProtectionEnum = pgEnum(
 	"deployment_protection",
 	enumToPgEnum(DeploymentProtection),
+);
+export const requestLogsEnum = pgEnum(
+	"request_logs",
+	enumToPgEnum(RequestLogs),
 );
 export const deploymentAccessTokenKindEnum = pgEnum(
 	"deployment_access_token_kind",
@@ -1056,6 +1067,7 @@ export const project = snakeCase.table(
 		deploymentProtection: deploymentProtectionEnum()
 			.notNull()
 			.default(DeploymentProtection.NONE),
+		requestLogs: requestLogsEnum().notNull().default(RequestLogs.FULL),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -1064,6 +1076,29 @@ export const project = snakeCase.table(
 		index("project_latest_deployment_id_idx").on(table.latestDeploymentId),
 		// The builder scans for soft-deleted projects once a second.
 		index("project_status_idx").on(table.status),
+	],
+);
+
+/** Every change of a project's request logs setting. Rows are never updated. */
+export const projectRequestLogsChange = snakeCase.table(
+	"project_request_logs_change",
+	{
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Null once the account that made the change is deleted.
+		userId: cText().references(() => user.id, { onDelete: "set null" }),
+		oldValue: requestLogsEnum().notNull(),
+		newValue: requestLogsEnum().notNull(),
+	},
+	(table) => [
+		index("project_request_logs_change_project_id_created_at_idx").on(
+			table.projectId,
+			table.createdAt,
+		),
+		index("project_request_logs_change_user_id_idx").on(table.userId),
 	],
 );
 
@@ -2431,6 +2466,40 @@ export const sandbox = snakeCase.table(
 			table.projectId,
 			table.externalId,
 		),
+	],
+);
+
+// Machines the sandbox provider refused to delete: Ploy stopped them and asks
+// again until the provider accepts. Deliberately without a foreign key, so a row
+// outlives its sandbox and project. Holds no names and no content.
+export const sandboxDeletionRefusal = snakeCase.table(
+	"sandbox_deletion_refusal",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		provider: text().notNull(),
+		// The provider's id of the machine (sandbox.containerId while it was used)
+		handle: text().notNull(),
+		// sandbox.id of the record the machine belonged to
+		sandboxId: cText().notNull(),
+		// First refusal; never changes
+		refusedAt: timestamp().notNull(),
+		// Last time Ploy took the row up, also if it then left the machine alone
+		lastTriedAt: timestamp().notNull(),
+		// Last alarm that counted this row
+		reportedAt: timestamp(),
+		// Null while the provider still refuses
+		resolvedAt: timestamp(),
+		resolution: text().$type<"accepted" | "not_found">(),
+	},
+	(table) => [
+		uniqueIndex("sandbox_deletion_refusal_provider_handle_idx").on(
+			table.provider,
+			table.handle,
+		),
+		index("sandbox_deletion_refusal_sandbox_id_idx").on(table.sandboxId),
+		index("sandbox_deletion_refusal_open_idx")
+			.on(table.lastTriedAt)
+			.where(sql`${table.resolvedAt} is null`),
 	],
 );
 

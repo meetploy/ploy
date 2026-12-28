@@ -441,7 +441,10 @@ export function groupErrorEvents(events: ErrorEventInput[]): ErrorIssueGroups {
 			parsed,
 			metadataString(event.metadata, "issueKey"),
 		);
-		allPaths.add(path);
+		// Empty for a log stored while request logs of the project were off.
+		if (path) {
+			allPaths.add(path);
+		}
 
 		let issue = issues.get(fingerprint);
 		if (!issue) {
@@ -474,7 +477,9 @@ export function groupErrorEvents(events: ErrorEventInput[]): ErrorIssueGroups {
 		issue.timestamps.push(event.timestamp);
 		deployments.get(fingerprint)?.add(event.deploymentId);
 		const counts = pathCounts.get(fingerprint);
-		counts?.set(path, (counts.get(path) ?? 0) + 1);
+		if (path) {
+			counts?.set(path, (counts.get(path) ?? 0) + 1);
+		}
 		if (issue.events.length < MAX_ISSUE_EVENTS) {
 			issue.events.push({
 				id: event.id,

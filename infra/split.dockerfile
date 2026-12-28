@@ -310,6 +310,7 @@ EXPOSE 8080
 COPY --chmod=755 infra/handler-entrypoint.sh /app/handler-entrypoint.sh
 COPY --chmod=755 infra/handler-listen.pl /app/handler-listen.pl
 COPY --chmod=755 infra/configure-workerd-loader.sh /app/configure-workerd-loader.sh
+COPY infra/handler-output.sh infra/handler-output.sed /app/
 CMD ["/app/handler-entrypoint.sh"]
 
 # Internal preparation stage
