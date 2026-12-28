@@ -70,12 +70,16 @@ const hookEvents = () =>
 		({ body }) => (JSON.parse(body) as { event: { ip: unknown } }).event,
 	);
 
+const hashed = (value: string) =>
+	createHmac("sha256", "secret").update(value).digest("hex");
 /** The keys under which the limits of the current address are counted. */
 const hashedKeys = () =>
 	["credentialPerIp"].map(
-		(name) =>
-			`ploy-auth:${createHmac("sha256", "secret").update(`ploy-auth:${OFF}:${name}:${ip}`).digest("hex")}`,
+		(name) => `ploy-auth:${hashed(`ploy-auth:${OFF}:${name}:${hashed(ip)}`)}`,
 	);
+/** Sign-ins are counted per project in the background, without the address. */
+const isSignInCount = (key: string) =>
+	key.startsWith("ploy-auth:sign-in-counts:");
 
 async function redisKeys(): Promise<string[]> {
 	return await redisClient.keys(`*${suffix}*`);
@@ -239,7 +243,7 @@ test("the address of a caller is neither stored nor sent with request logs off",
 		hookEvents().map(() => null),
 	);
 	expect(await redisClient.keys(`*${ip}*`)).toEqual([]);
-	expect(await redisKeys()).toEqual([
+	expect((await redisKeys()).filter((key) => !isSignInCount(key))).toEqual([
 		`ploy-auth:turnstile-active:${deploymentOf(OFF)}`,
 	]);
 });
@@ -253,7 +257,7 @@ test("both stay as they were for another project", async () => {
 	expect(sentTo("abuseipdb")[0].url).toContain(ip);
 	expect(hookEvents().map((event) => event.ip)).toContain(ip);
 	expect(await redisKeys()).toContain(
-		`ploy-auth:${FULL}:credentialPerIp:${ip}`,
+		`ploy-auth:${FULL}:credentialPerIp:${hashed(ip)}`,
 	);
 });
 
@@ -271,6 +275,14 @@ test("a caller is still limited with request logs off", async () => {
 	const [key] = hashedKeys();
 	expect(await redisClient.get(key)).toBe("31");
 	expect(await redisClient.pttl(key)).toBeGreaterThan(0);
+	const counts = await vi.waitFor(async () => {
+		const keys = (await redisKeys()).filter(isSignInCount);
+		expect(keys.some((name) => name.endsWith(":failed-emails"))).toBe(true);
+		return keys;
+	});
+	expect(counts.filter((name) => name.endsWith(":failed-addresses"))).toEqual(
+		[],
+	);
 
 	ip = publicAddress();
 	expect(
