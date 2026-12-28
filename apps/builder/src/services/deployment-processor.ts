@@ -397,6 +397,10 @@ async function performDeployment(
 		deployment.branch,
 		customDomainSuffix,
 		customDomainRecord?.domain,
+		{
+			deploymentProtection: project.deploymentProtection,
+			defaultBranch: repository.defaultBranch,
+		},
 	);
 
 	// Substitute $PLOY_* variables in user environment variables and add PLOY URLs

@@ -2241,6 +2241,74 @@ describe("trusted deployment resolution", () => {
 		expect(api.status).toBe(401);
 	});
 
+	it.each([
+		[
+			"a cron run",
+			{
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Cron-Trigger": "true",
+				"X-Ploy-Cron-Expression": "* * * * *",
+			},
+			{},
+		],
+		[
+			"a queue message",
+			{
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Queue-Message": "true",
+			},
+			{},
+		],
+		[
+			"a service binding call",
+			{},
+			{
+				props: {
+					targetDeploymentId: "deployment",
+					callerOrganizationId: "org",
+				},
+			},
+		],
+	])(
+		"never asks %s to sign in on a protected host",
+		async (_, headers, ctx) => {
+			const env = {
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							deploymentId: "deployment",
+							projectKind: "dynamic",
+							accessProtection: {
+								signInUrl: "https://ui.example/deployment-access",
+							},
+						},
+					}),
+				},
+			};
+			// This path answers without a worker, so a 404 from it proves that the
+			// request came past the sign-in.
+			const url = "https://private.example/_ploy/auth/me";
+			const visitor = await serveModule.default.fetch(
+				new Request(url),
+				env as never,
+				{} as never,
+			);
+			expect(visitor.status).toBe(401);
+
+			const internal = await serveModule.default.fetch(
+				new Request(url, { headers: headers as HeadersInit }),
+				env as never,
+				ctx as never,
+			);
+			expect(internal.status).toBe(404);
+			expect(await internal.json()).toEqual({
+				error: "Auth is not configured for this project",
+			});
+		},
+	);
+
 	it("serves a refreshing build page for HTML navigation", async () => {
 		const response = await serveModule.default.fetch(
 			new Request("https://preview.example/path?mode=preview", {

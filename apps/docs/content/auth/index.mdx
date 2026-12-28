@@ -64,12 +64,13 @@ you changed in the dashboard. Requiring email verification also needs
 	Preview deployments use the project's production auth database, users,
 	sessions, and sign-in settings by default. Only trusted repository branches
 	may deploy; opening a pull request from a fork does not deploy its code.
-	Owners and admins can turn off **Enable on previews** under **Auth →
-	Settings**. Auth endpoints enforce the setting on each request; redeploy
-	previews to update their database bindings. Preview deployments never
-	provision auth or apply database migrations. Deploy production first to
-	initialize auth. OAuth providers still need callback URLs registered for each
-	preview origin.
+	Previews of new projects open only for [members of your
+	organization](/platform/deployment-protection). Owners and admins can turn off
+	**Enable on previews** under **Auth → Settings**. Auth endpoints enforce the
+	setting on each request; redeploy previews to update their database bindings.
+	Preview deployments never provision auth or apply database migrations. Deploy
+	production first to initialize auth. OAuth providers still need callback URLs
+	registered for each preview origin.
 </Callout>
 
 ## Configure sign-in methods
