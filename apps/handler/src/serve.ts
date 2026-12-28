@@ -6,7 +6,6 @@ import {
 	stripAccessIdentity,
 	type DeploymentAccessResult,
 } from "@/deployment-access.js";
-import { formatError } from "@/error.js";
 import {
 	fsRuntimePath,
 	handleAppSignedFileRequest,
@@ -75,10 +74,13 @@ import {
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 	parseCidrList,
 	resolveTrustedClientIp,
+	UNHANDLED_REJECTION_LOG,
 	WEB_ANALYTICS_PREFIX,
+	WORKFLOW_DISPATCH_HEADER,
 	type WorkerInvocationKind,
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
+	AUTH_BEFORE_HOOKS,
 	AUTH_HOOK_HEADER,
 	queueMessageFailureBody,
 	runAuthHook,
@@ -87,6 +89,7 @@ import {
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
+	REQUEST_LOGS_HEADER,
 	withRequestId,
 	withRequestAttribution,
 	trustedResponseAttribution,
@@ -98,20 +101,31 @@ import {
 	normalizeClientIp,
 } from "@meetploy/shared";
 
+import { CACHE_RUNTIME_CODE } from "./cache-runtime-code.js";
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import { decideReports, report, withReports } from "./report.js";
+import {
+	anonymousOutboundRequest,
+	rememberProjectHost,
+	resolvedRequestLogs,
+	serviceCallerHeaders,
+	type RequestLogsState,
+} from "./request-logs.js";
 import {
 	createRequestTimer,
 	shouldRecordTiming,
 	timeWorkerLoad,
 	timingSampleRate,
 } from "./request-timing.js";
+import { SANDBOX_CAPABILITIES_RUNTIME_CODE } from "./sandbox-capabilities-runtime-code.js";
 import {
 	parseTenantCpuShareLimit,
 	TENANT_HEADER,
 	tenantThrottledResponse,
 	ThrottledTenants,
 } from "./tenant-cpu.js";
+import { announceScopedCall, workerUsageKey } from "./worker-usage.js";
 import {
 	FORMAT_ERROR_JS,
 	WORKFLOW_RUNTIME_CODE,
@@ -181,14 +195,17 @@ export function initializeQueue(service, endpoint, deploymentHost) {
 
 // Auth runtime code - provides auth methods for server-side use
 const AUTH_RUNTIME_CODE = `
-var AUTH_FETCH_TIMEOUT_MS = 10000;
+var AUTH_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS)};
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
-export function initializeAuth(service, endpoint) {
-	async function makeAuthRequest(path, method, body, authToken) {
+export function initializeAuth(service, endpoint, publicOrigin) {
+	async function makeAuthRequest(path, method, body, authToken, origin) {
 		const headers = {
 			"Content-Type": "application/json",
 		};
+		if (origin) {
+			headers["X-Ploy-Public-Origin"] = origin;
+		}
 		if (authToken) {
 			headers["Authorization"] = "Bearer " + authToken;
 		}
@@ -199,6 +216,9 @@ export function initializeAuth(service, endpoint) {
 		}, AUTH_FETCH_TIMEOUT_MS);
 		const data = await response.json();
 		if (!response.ok) {
+			if (response.headers?.get("X-Ploy-Error-Code") === "timeout") {
+				throw createServiceUnavailableError("internal", new Error("the auth database did not respond in time"));
+			}
 			const error = new Error(data.message || data.error || "Auth request failed");
 			error.status = response.status;
 			error.code = data.code;
@@ -207,9 +227,19 @@ export function initializeAuth(service, endpoint) {
 		return data;
 	}
 
+	// The links in an email point to the origin the worker is served on. Without
+	// one, Ploy Auth sends no email with a link.
+	async function makeEmailRequest(path, body, options) {
+		return await makeAuthRequest(path, "POST", { ...body, redirect: options?.redirect, clientIp: options?.ip }, undefined, publicOrigin);
+	}
+
 	return {
-		async signup(email, password, metadata) {
-			return await makeAuthRequest("/signup", "POST", { email, password, metadata });
+		async signup(email, password, metadata, options) {
+			const body = { email, password, metadata };
+			// The call without options sends no verification email and must stay so.
+			if (!options) return await makeAuthRequest("/signup", "POST", body);
+			if (options.transport === "token") body.transport = "token";
+			return await makeEmailRequest("/signup", body, options);
 		},
 		async signin(email, password, options) {
 			// Server code signing a visitor in passes the IP of the request it is
@@ -218,6 +248,18 @@ export function initializeAuth(service, endpoint) {
 			if (typeof options?.ip === "string" && options.ip) body.clientIp = options.ip;
 			if (options?.transport === "token") body.transport = "token";
 			return await makeAuthRequest("/signin", "POST", body);
+		},
+		async requestEmailCode(email, options) {
+			await makeEmailRequest("/email-code", { email, metadata: options?.metadata }, options);
+		},
+		async verifyEmailCode(email, code, options) {
+			return await makeAuthRequest("/email-code/verify", "POST", { email, code, transport: "token", clientIp: options?.ip });
+		},
+		async requestPasswordReset(email, options) {
+			await makeEmailRequest("/password/forgot", { email }, options);
+		},
+		async resetPassword(token, password, options) {
+			await makeAuthRequest("/password/reset", "POST", { token, password, clientIp: options?.ip });
 		},
 		async signout(sessionToken) {
 			return await makeAuthRequest("/signout", "POST", {}, sessionToken);
@@ -277,9 +319,10 @@ export function initializeAuth(service, endpoint) {
 }
 `;
 
-// Shared retry helper for all broker-backed runtimes (state, cache, fs)
+// Retry helper for the state runtime. The cache has a shorter limit of its own
+// (cache-runtime-code.ts).
 const BROKER_RETRY_CODE = `
-var BROKER_FETCH_TIMEOUT_MS = 10000;
+var BROKER_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS)};
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 export async function fetchWithRetry(service, url, options, maxRetries) {
@@ -529,41 +572,6 @@ export function initializeState(service, endpoint) {
 
 		async update(key, update) {
 			await requestState(service, endpoint, "update", { key, update });
-		},
-	};
-}`;
-
-// Cache runtime code - Redis-backed ephemeral key-value store via broker.
-// Mirrors the documented/emulator API (packages/shared/src/cache-runtime.ts):
-// get/set with optional TTL (seconds).
-const CACHE_RUNTIME_CODE = `
-import { fetchWithRetry } from "./broker-retry.js";
-
-export function initializeCache(service, endpoint) {
-	return {
-		async get(key) {
-			const response = await fetchWithRetry(service, endpoint + "get", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache get failed (status " + response.status + "): " + errorText);
-			}
-			const result = await response.json();
-			return result.value ?? null;
-		},
-		async set(key, value, options) {
-			const response = await fetchWithRetry(service, endpoint + "set", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ key, value, ttl: options?.ttl ?? null }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache set failed (status " + response.status + "): " + errorText);
-			}
 		},
 	};
 }`;
@@ -943,7 +951,7 @@ if (typeof process !== "undefined") {
 // (workerd also captures these as tail exceptions tagged source:"worker" via tail.ts)
 if (typeof addEventListener !== "undefined") {
   addEventListener("unhandledrejection", (event) => {
-    console.error("Unhandled rejection:", event.reason);
+    console.error(${JSON.stringify(UNHANDLED_REJECTION_LOG)}, event.reason);
   });
 }
 `;
@@ -1005,6 +1013,49 @@ export function cpuLimitExceededResponse(
 	);
 }
 
+/**
+ * The runtime stopped the deployment's worker at its memory limit, or refuses
+ * to load it for a moment because that happened repeatedly.
+ */
+export function isMemoryLimitExceededError(error: unknown): error is Error {
+	return error instanceof Error && /exceeded memory limit/.test(error.message);
+}
+
+function isWorkerPaused(error: Error): boolean {
+	return /is paused/.test(error.message);
+}
+
+export function memoryLimitExceededAttribution(
+	error: Error,
+): ResponseAttribution {
+	return {
+		...CPU_LIMIT_EXCEEDED_ATTRIBUTION,
+		error_code: isWorkerPaused(error)
+			? "memory_limit_paused"
+			: "memory_limit_exceeded",
+	};
+}
+
+/**
+ * Unlike a job over its CPU limit, one that ends with its worker may only have
+ * run beside the request that filled the memory. So platform callers get a
+ * status they retry, too.
+ */
+export function memoryLimitExceededResponse(error: Error): Response {
+	return new Response(
+		isWorkerPaused(error)
+			? "Worker exceeded its memory limit repeatedly and is paused for a moment.\n"
+			: "Worker exceeded its memory limit.\n",
+		{
+			status: 503,
+			headers: {
+				"Content-Type": "text/plain; charset=utf-8",
+				"Cache-Control": "no-store",
+			},
+		},
+	);
+}
+
 const INVOCATION_LABELS: Record<WorkerInvocationKind, string> = {
 	request: "Request",
 	cron: "Cron run",
@@ -1030,6 +1081,15 @@ export function cpuLimitExceededLogMessage(
 	}
 	const limit = limitsMs.invocation ? ` of ${limitsMs.invocation} ms` : "";
 	return `${INVOCATION_LABELS[kind]} used more than its CPU time limit${limit} and was stopped.`;
+}
+
+export function memoryLimitExceededLogMessage(
+	error: Error,
+	kind: WorkerInvocationKind,
+): string {
+	return isWorkerPaused(error)
+		? `${INVOCATION_LABELS[kind]} was not run: the worker exceeded its memory limit repeatedly and is paused for a moment.`
+		: `${INVOCATION_LABELS[kind]} was stopped because the worker exceeded its memory limit.`;
 }
 
 function createServiceUnavailableError(
@@ -1289,6 +1349,8 @@ function deploymentLoaderId(deployment: LoadableDeployment): string {
 		userWorkerId(deployment.projectId, deployment.deploymentId),
 		`bindings:${workerBindingIdentity(deployment)}`,
 		serviceTargets ? `sv:${serviceTargets}` : null,
+		// A cached worker also keeps its outbound service.
+		deployment.requestLogs === "off" ? "logs:off" : null,
 	]
 		.filter((part) => part !== null)
 		.join("-");
@@ -1424,7 +1486,7 @@ function loadDeploymentWorker(
 					js: QUEUE_RUNTIME_CODE,
 				};
 			}
-			if (hasCacheBindings || hasStateBindings) {
+			if (hasStateBindings) {
 				modules["__ploy_runtime/broker-retry.js"] = {
 					js: BROKER_RETRY_CODE,
 				};
@@ -1465,6 +1527,9 @@ function loadDeploymentWorker(
 			if (hasSandboxBindings) {
 				modules["__ploy_runtime/sandbox-runtime.js"] = {
 					js: SANDBOX_RUNTIME_CODE,
+				};
+				modules["__ploy_runtime/sandbox-capabilities.js"] = {
+					js: SANDBOX_CAPABILITIES_RUNTIME_CODE,
 				};
 			}
 			if (hasServiceBindings) {
@@ -1575,7 +1640,13 @@ function loadDeploymentWorker(
 			nextjsCache,
 		});
 		const scopedService = (props: ScopedServiceProps) =>
-			ctx.exports.PloyScopedService({ props });
+			ctx.exports.PloyScopedService({
+				props: {
+					...props,
+					projectId,
+					...(deployment.requestLogs === "off" && { requestLogs: "off" }),
+				},
+			});
 
 		return {
 			compatibilityDate: "2025-09-15",
@@ -1697,9 +1768,14 @@ function loadDeploymentWorker(
 			},
 
 			// Outbound worker handles AI routing and internet access
-			globalOutbound: env.outbound,
+			globalOutbound:
+				deployment.requestLogs === "off"
+					? ctx.exports.PloyAnonymousOutbound({
+							props: { outboundProjectId: projectId },
+						})
+					: env.outbound,
 
-			tails: options.tail ? [env.tail] : [],
+			tails: options.tail ? [env.userTail] : [],
 		};
 	});
 }
@@ -1744,6 +1820,9 @@ function preflightFailureMessage(env: Env, error: unknown): string {
 		return cpuLimitExceededLogMessage(error, "request", {
 			startup: "limits" in startup ? startup.limits.startupCpuMs : undefined,
 		});
+	}
+	if (isMemoryLimitExceededError(error)) {
+		return "Worker used more memory than its limit running top-level code and was stopped. Defer heavy initialization until a request needs it.";
 	}
 	return error instanceof Error ? error.message : String(error);
 }
@@ -1837,6 +1916,7 @@ interface Env extends DiagnosticEnv {
 	sandbox: Fetcher;
 	primary: Fetcher;
 	tail: any;
+	userTail: Fetcher;
 	memoryCache: {
 		read: <T>(
 			key: string,
@@ -2120,11 +2200,18 @@ interface HandlerContext {
 	exports: {
 		PloyScopedService: (options: { props: ScopedServiceProps }) => Fetcher;
 		PloyAiTokenService: (options: { props: AiTokenServiceProps }) => Fetcher;
+		PloyAnonymousOutbound: (options: {
+			props: AnonymousOutboundProps;
+		}) => Fetcher;
 		PloyDeploymentService: (options: {
 			props: DeploymentServiceProps;
 		}) => Fetcher;
 	};
-	props?: ScopedServiceProps | DeploymentServiceProps | AiTokenServiceProps;
+	props?:
+		| ScopedServiceProps
+		| DeploymentServiceProps
+		| AiTokenServiceProps
+		| AnonymousOutboundProps;
 	waitUntil?: (promise: Promise<void>) => void;
 }
 
@@ -2165,9 +2252,7 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
-		const formattedError = formatError(error);
-		// eslint-disable-next-line no-console
-		console.error("[handler] fetchAssetFromS3 error:", formattedError);
+		report("error", "[handler] fetchAssetFromS3 error:", error);
 		return null;
 	}
 }
@@ -2230,12 +2315,26 @@ function shouldTreatAsNavigationRequest(
 }
 
 function matchWorkerFirstPattern(pathname: string, pattern: string): boolean {
-	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-	const regex = new RegExp(`^${escaped.replace(/\*/g, ".*")}$`);
-	return regex.test(pathname);
+	const [prefix = "", ...rest] = pattern.split("*");
+	const suffix = rest.pop();
+	if (suffix === undefined) {
+		return pathname === pattern;
+	}
+	if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) {
+		return false;
+	}
+	let position = prefix.length;
+	for (const part of rest) {
+		const index = pathname.indexOf(part, position);
+		if (index === -1) {
+			return false;
+		}
+		position = index + part.length;
+	}
+	return position <= pathname.length - suffix.length;
 }
 
-function shouldRunWorkerFirst(
+export function shouldRunWorkerFirst(
 	pathname: string,
 	runWorkerFirst: boolean | string[] | undefined,
 ): boolean {
@@ -2463,7 +2562,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// Cache bindings
 	if (config.cacheBindings.length > 0) {
 		imports.push(
-			'import { initializeCache } from "./__ploy_runtime/cache-runtime.js";',
+			'import { initializeCache, runAsDelivery } from "./__ploy_runtime/cache-runtime.js";',
 		);
 		for (const b of config.cacheBindings) {
 			initializations.push(
@@ -2542,7 +2641,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAuth } from "./__ploy_runtime/auth-runtime.js";',
 		);
 		initializations.push(
-			`const __PLOY_AUTH = initializeAuth(withDiagnosticContext(platformEnv.__ployInternal, request), ${JSON.stringify(`http://internal${authRuntimePath(config.projectId, config.deploymentId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
+			`const __PLOY_AUTH = initializeAuth(withDiagnosticContext(platformEnv.__ployInternal, request), ${JSON.stringify(`http://internal${authRuntimePath(config.projectId, config.deploymentId)}`)}, ${JSON.stringify(`${config.publicProtocol ?? "https"}://`)} + runtimeHost);`,
 		);
 		envInjections.push("userEnv.PLOY_AUTH = __PLOY_AUTH;");
 	}
@@ -2565,18 +2664,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 
 	if (config.assetsBinding) {
 		envInjections.push(
-			`userEnv.${config.assetsBinding} = { fetch: async (input, init) => {
-				const assetRequest = input instanceof Request
-					? new Request(input, init)
-					: new Request(new URL(input instanceof URL ? input.toString() : String(input), request.url), init);
-				const headers = new Headers(assetRequest.headers);
-				for (const name of Array.from(headers.keys())) {
-					if (name.toLowerCase().startsWith("x-ploy-")) headers.delete(name);
-				}
-				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
-				headers.set("X-Ploy-Host", runtimeHost);
-				return withDiagnosticContext(platformEnv.__ployPrimary, request).fetch(__ployInternalRequest(new Request(assetRequest, { headers })));
-			} };`,
+			`userEnv.${config.assetsBinding} = __ployAssets(withDiagnosticContext(platformEnv.__ployPrimary, request), request.url, runtimeHost, ${JSON.stringify(config.deploymentId)});`,
 		);
 	}
 
@@ -2601,17 +2689,21 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	if (config.sandboxBindings.length > 0) {
 		imports.push(
 			'import { initializeSandbox } from "./__ploy_runtime/sandbox-runtime.js";',
+			'import { sandboxCapabilities } from "./__ploy_runtime/sandbox-capabilities.js";',
 		);
 		const scopeLiteral = JSON.stringify({
 			organizationId: config.organizationId,
 			projectId: config.projectId,
 			deploymentId: config.deploymentId,
 		});
+		envInjections.push(
+			'const __ploySandboxCapabilities = await sandboxCapabilities(withDiagnosticContext(platformEnv.__ploySandbox, request), ctx, request.headers.get("X-Ploy-Cron-Trigger") === "true");',
+		);
 		for (const b of config.sandboxBindings) {
 			envInjections.push(
 				`userEnv.${b.bindingName} = initializeSandbox(${JSON.stringify(
 					b.bindingName,
-				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", ${scopeLiteral});`,
+				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", { ...${scopeLiteral}, capabilities: __ploySandboxCapabilities });`,
 			);
 		}
 	}
@@ -2621,6 +2713,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// the facade is exposed on the user env.
 	// The call is a request of its own, so only the caller's trace context is
 	// carried over, never its request or attempt ID.
+	// The facade gets the headers alone, see ployContext below.
 	const unavailableServiceBindings = config.unavailableServiceBindings ?? [];
 	if (
 		config.serviceBindings.length > 0 ||
@@ -2633,7 +2726,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			envInjections.push(
 				`userEnv.${b.bindingName} = initializeService(platformEnv.__ployService_${b.bindingName}, ${JSON.stringify(
 					`http://${b.targetHost}/`,
-				)}, { context: request });`,
+				)}, { context: { headers: request.headers } });`,
 			);
 		}
 		for (const bindingName of unavailableServiceBindings) {
@@ -2677,6 +2770,14 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			? `runWithPloyContext(__ployNextCacheHandlerContext, () => ${call})`
 			: call;
 
+	// Cache calls of a delivery wait longer than those of a request (see
+	// cache-runtime-code.ts). Only the platform's own dispatchers reach the
+	// trusted internal path, so no outside request can ask for it.
+	const asDelivery = (call: string) =>
+		config.cacheBindings.length > 0
+			? `(trustedInternal ? runAsDelivery(() => ${call}) : ${call})`
+			: call;
+
 	// Determine which module has queue/workflow handlers
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
 	const handlerSource = config.handlersKey
@@ -2711,7 +2812,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			}
 			const inbound = await createInboundEmail(request, withDiagnosticContext(platformEnv.__ployInternal, request), ${emailEndpoint});
 			try {
-				await emailHandlerModule.email(inbound.message, userEnv, ctx);
+				await ${asDelivery("emailHandlerModule.email(inbound.message, userEnv, ctx)")};
 				return new Response(JSON.stringify(inbound.result()), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2730,16 +2831,21 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		}`;
 
 	// Ploy Auth hooks, called by the internal service on the trusted internal
-	// path while it serves an auth request for this deployment.
+	// path while it serves an auth request for this deployment. A user waits for
+	// a before hook, so its cache calls are those of a request.
+	const authHookCall = `__ployRunAuthHook(${
+		config.handlersKey
+			? "(ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)"
+			: "userWorkerModule"
+	}, request, userEnv, ctx)`;
 	const authHookHandler = config.authBinding
 		? `
 		if (trustedInternal && request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)})) {
 			const __ployRunAuthHook = ${runAuthHook.toString()};
-			return await __ployRunAuthHook(${
-				config.handlersKey
-					? "(ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)"
-					: "userWorkerModule"
-			}, request, userEnv, ctx);
+			if (${JSON.stringify(AUTH_BEFORE_HOOKS)}.includes(request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)}))) {
+				return await ${authHookCall};
+			}
+			return await ${asDelivery(authHookCall)};
 		}`
 		: "";
 
@@ -2761,7 +2867,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				const __ployQueueResult = await ${inPloyContext(`${handlerSource}.message(event, userEnv, ctx)`)};
+				const __ployQueueResult = await ${asDelivery(inPloyContext(`${handlerSource}.message(event, userEnv, ctx)`))};
 				const __ployQueueFailure = __ployQueueMessageFailureBody(__ployQueueResult, false);
 				if (__ployQueueFailure) {
 					return new Response(JSON.stringify(__ployQueueFailure), {
@@ -2809,7 +2915,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				const input = body.input;
 				const workflowEndpoint = ${brokerEndpoint("workflow", "__runtime__", "__runtime__")}.replace("__runtime__/__runtime__", encodeURIComponent(request.headers.get("X-Ploy-Workflow-Id") || "") + "/" + encodeURIComponent(workflowName));
 				const resume = { suspendable: body.suspendable === true, completedSteps: body.completedSteps };
-				const output = await ${inPloyContext("executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume)")};
+				const output = await ${asDelivery(inPloyContext(`executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume, request.headers.get("${WORKFLOW_DISPATCH_HEADER}"))`))};
 				if (output && output[Symbol.for("ploy.workflow.suspended")]) {
 					return new Response(JSON.stringify({ success: true, suspended: true, resumeAt: output.resumeAt }), {
 						headers: { "Content-Type": "application/json" },
@@ -2852,7 +2958,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					payload: body.payload,
 					intervalMs: body.intervalMs,
 				};
-				await ${inPloyContext(`${handlerSource}.timer(event, userEnv, ctx)`)};
+				await ${asDelivery(inPloyContext(`${handlerSource}.timer(event, userEnv, ctx)`))};
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2931,6 +3037,23 @@ function __ployPublicRequest(request, headers) {
 // back to one (e.g. env.ASSETS.fetch(request)) must be downgraded again.
 function __ployInternalRequest(request) {
 	return __ployRequestWithProtocol(request, "http:");
+}
+
+// The assets facade. A function of its own, because one created inside the
+// fetch handler would keep the handler's request, see ployContext below.
+function __ployAssets(service, requestUrl, runtimeHost, deploymentId) {
+	return { fetch: async (input, init) => {
+		const assetRequest = input instanceof Request
+			? new Request(input, init)
+			: new Request(new URL(input instanceof URL ? input.toString() : String(input), requestUrl), init);
+		const headers = new Headers(assetRequest.headers);
+		for (const name of Array.from(headers.keys())) {
+			if (name.toLowerCase().startsWith("x-ploy-")) headers.delete(name);
+		}
+		headers.set("X-Ploy-Asset-Fetch", deploymentId);
+		headers.set("X-Ploy-Host", runtimeHost);
+		return service.fetch(__ployInternalRequest(new Request(assetRequest, { headers })));
+	} };
 }
 
 function createServiceUnavailableResponse(error, request) {
@@ -3087,7 +3210,7 @@ export default {
 				};
 			}
 			try {
-				await ${inPloyContext("cronHandlerModule.scheduled(event, userEnv, ctx)")};
+				await ${asDelivery(inPloyContext("cronHandlerModule.scheduled(event, userEnv, ctx)"))};
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -3119,7 +3242,15 @@ export default {
 				? "__ployPublicRequest(request, userHeaders)"
 				: "new Request(request, { headers: userHeaders })"
 		};
-		const ployContext = { env: userEnv, cf: userRequest.cf, ctx, request: userRequest };
+		// Nothing in this context, env included, may reach the request itself: a
+		// response keeps the context it was created in, so the two would keep each
+		// other in memory. The headers are the request's own, so changes to them show.
+		const ployContext = {
+			env: userEnv,
+			cf: userRequest.cf,
+			ctx,
+			request: { url: userRequest.url, method: userRequest.method, headers: userRequest.headers },
+		};
 		try {
 			return await runWithPloyContext(ployContext, async () => {
 				return ${userFetch};
@@ -3145,6 +3276,9 @@ export const PloyScopedService = {
 		ctx: HandlerContext,
 	): Promise<Response> {
 		const props = ctx.props && "service" in ctx.props ? ctx.props : undefined;
+		if (props?.projectId) {
+			announceScopedCall(props.projectId);
+		}
 		if (props?.service === "fs" && props.fs) {
 			return await handleFsScopedRequest(request, env, props.fs);
 		}
@@ -3185,6 +3319,30 @@ export const PloyAiTokenService = {
 			});
 		}
 		return Response.json(await aiScopeCredential(scope));
+	},
+};
+
+interface AnonymousOutboundProps {
+	outboundProjectId: string;
+}
+
+// noinspection JSUnusedGlobalSymbols
+// Loopback entrypoint for the internet requests of a worker whose project has
+// request logs "off". It removes what names the project or its caller.
+export const PloyAnonymousOutbound = {
+	async fetch(
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> {
+		if (!ctx.props || !("outboundProjectId" in ctx.props)) {
+			return new Response("Outbound service is not configured", {
+				status: 403,
+			});
+		}
+		return await env.outbound.fetch(
+			anonymousOutboundRequest(request, ctx.props.outboundProjectId),
+		);
 	},
 };
 
@@ -3243,6 +3401,15 @@ export const PloyDeploymentService = {
 };
 
 const handler = {
+	fetch: async (
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> =>
+		await withReports(async () => await dispatcher.fetch(request, env, ctx)),
+};
+
+const dispatcher = {
 	async fetch(
 		request: Request,
 		env: Env,
@@ -3275,6 +3442,13 @@ const handler = {
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
 		> = {};
+		// A request that reaches no deployment is not recorded either: its host
+		// can still belong to a project whose request logs are off.
+		let requestLogs = "unknown" as RequestLogsState;
+		const decideRequestLogs = (state: RequestLogsState) => {
+			requestLogs = state;
+			decideReports(state);
+		};
 		const emit = (
 			kind: DiagnosticEvent["kind"],
 			code: DiagnosticEvent["code"],
@@ -3282,6 +3456,9 @@ const handler = {
 			dependency?: DiagnosticEvent["service"],
 		) => {
 			const eventId = crypto.randomUUID();
+			if (requestLogs !== "full") {
+				return eventId;
+			}
 			const task = sendDiagnostic(env, {
 				version: 1,
 				eventId,
@@ -3330,7 +3507,14 @@ const handler = {
 		};
 		const handleRequest = async (): Promise<Response> => {
 			const url = new URL(event.url);
-			const pathname = decodeURIComponent(url.pathname);
+			let pathname = url.pathname;
+			let malformedPath: unknown;
+			try {
+				pathname = decodeURIComponent(pathname);
+			} catch (error) {
+				// Thrown below, once it is known whether the request may be logged.
+				malformedPath = error;
+			}
 			const trustedInternal =
 				event.headers.get("X-Ploy-Trusted-Internal") === "true";
 			// For internal routing (e.g., workflow execution), use X-Ploy-Host header
@@ -3449,35 +3633,39 @@ const handler = {
 						// cache write and is never served.
 						const ttl = isNegative ? (pin ? 0 : negativeTtlMs) : positiveTtlMs;
 						return {
-							value: { deployment: resolved },
+							value: {
+								deployment: resolved,
+							},
 							expiration: Date.now() + ttl,
 						};
 					},
 				);
 				deployment = cached.deployment;
+				decideRequestLogs(
+					deployment ? resolvedRequestLogs(deployment) : "unknown",
+				);
 				// Only ordinary host resolutions seed the bounded stale-if-error fallback
 				// map. Exact browser pins and trusted delivery scopes must fail closed.
 				if (canUseHostFallback) {
 					setDeploymentFallback(host, deployment, staleIfErrorMs);
 				}
 			} catch (error) {
+				decideRequestLogs("unknown");
 				const fallback = canUseHostFallback
 					? getDeploymentFallback(host)
 					: { hit: false as const, deployment: null };
 				if (fallback.hit) {
-					// eslint-disable-next-line no-console
-					console.warn("[handler] Serving stale deployment fallback", {
+					report("warn", "[handler] Serving stale deployment fallback", error, {
 						hostname: host,
 						hasDeployment: fallback.deployment !== null,
-						error: formatError(error),
 					});
 					deployment = fallback.deployment;
+					if (deployment?.requestLogs === "off") {
+						decideRequestLogs("off");
+					}
 				} else {
-					const formattedError = formatError(error);
-					// eslint-disable-next-line no-console
-					console.error("[handler] Failed to resolve deployment", {
+					report("error", "[handler] Failed to resolve deployment", error, {
 						hostname: host,
-						error: formattedError,
 					});
 					Object.assign(observation, platformDependencyFailure);
 					emit("platform_failure", "unavailable", resolveFailure);
@@ -3486,6 +3674,10 @@ const handler = {
 						event,
 					);
 				}
+			}
+
+			if (malformedPath) {
+				throw malformedPath;
 			}
 
 			if (!deployment) {
@@ -3509,6 +3701,13 @@ const handler = {
 				});
 			}
 
+			const internal: Fetcher = {
+				fetch: async (input, init) =>
+					await env.internal.fetch(input, {
+						...init,
+						headers: serviceCallerHeaders(init?.headers, requestLogs),
+					}),
+			};
 			const signedFile = await handleAppSignedFileRequest(
 				event,
 				env,
@@ -3528,7 +3727,7 @@ const handler = {
 				let access: DeploymentAccessResult;
 				try {
 					access = await enforceDeploymentAccess(event, {
-						internal: env.internal,
+						internal,
 						memoryCache: env.memoryCache,
 						projectId: deployment.projectId,
 						host,
@@ -3619,21 +3818,35 @@ const handler = {
 			emit("scope", "none");
 			// Native dispatcher identity lets the tail distinguish this from customer logs.
 			// eslint-disable-next-line no-console
-			console.info({ __ployRequestScope: { requestId, deploymentId } });
+			console.info({
+				__ployRequestScope: {
+					requestId,
+					deploymentId,
+					projectId,
+					organizationId: deployment.organizationId,
+					requestLogs,
+				},
+			});
+			if (requestLogs === "off") {
+				rememberProjectHost(projectId, host);
+			}
+			// Web analytics stores each visit with its time.
+			const webAnalytics =
+				requestLogs === "full" ? deployment.webAnalytics : undefined;
 			phase = "assets";
 			timer?.enter("assets");
 			const fsDir = `sites/${projectId}/${deploymentId}/`;
 
 			const publicOrigin = `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`;
 			const webAnalyticsPrepared = prepareWebAnalyticsRequest(event, {
-				config: deployment.webAnalytics,
+				config: webAnalytics,
 				pathname,
 				trustedInternal,
 			});
 			const response = await (async (): Promise<Response> => {
 				if (pathname.startsWith(WEB_ANALYTICS_PREFIX)) {
 					return await handleWebAnalyticsRequest(event, pathname, {
-						config: deployment.webAnalytics,
+						config: webAnalytics,
 						trustedInternal,
 						publicOrigin,
 						host,
@@ -3664,7 +3877,7 @@ const handler = {
 					const authPath = url.pathname.replace(/^\/_ploy\/auth/, "/auth");
 					let response: Response;
 					try {
-						response = await env.internal.fetch(
+						response = await internal.fetch(
 							`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 							{
 								method: event.method,
@@ -3858,6 +4071,7 @@ const handler = {
 
 					return await handleImageProxy({
 						imageUrl,
+						method: event.method,
 						fsDir,
 						env,
 					});
@@ -3954,9 +4168,16 @@ const handler = {
 					const headers = new Headers(event.headers);
 					headers.set("X-Ploy-Attempt-Id", attemptId);
 					headers.set(TENANT_HEADER, projectId);
+					// Tells the tail how to treat what the user worker logs.
+					headers.delete(REQUEST_LOGS_HEADER);
+					if (requestLogs !== "full") {
+						headers.set(REQUEST_LOGS_HEADER, requestLogs);
+					}
 					// Lets the tail join the user worker's CPU time onto this request.
 					// eslint-disable-next-line no-console
-					console.info({ __ployUserWorkerAttempt: attemptId });
+					console.info({
+						__ployUserWorkerAttempt: workerUsageKey(projectId, attemptId),
+					});
 					return attributeDependencyFailure(
 						await defaultEntrypoint.fetch(new Request(event, { headers })),
 					);
@@ -3988,17 +4209,22 @@ const handler = {
 							event.headers.get("X-Ploy-Trusted-Internal") === "true",
 						);
 					}
+					if (isMemoryLimitExceededError(error)) {
+						// eslint-disable-next-line no-console
+						console.error(
+							memoryLimitExceededLogMessage(error, invocationKind(event)),
+						);
+						Object.assign(observation, memoryLimitExceededAttribution(error));
+						emit("application_exception", "resource_limit");
+						return memoryLimitExceededResponse(error);
+					}
 					throw error;
 				} finally {
 					dependencyFailures.close(attemptId);
 				}
 			})().catch((error: unknown) => {
 				if (phase !== "invoke") {
-					// eslint-disable-next-line no-console
-					console.error(
-						"[handler] Platform request failed",
-						formatError(error),
-					);
+					report("error", "[handler] Platform request failed", error);
 					emit("platform_failure", "internal");
 					return new Response("Internal Server Error", { status: 500 });
 				}
@@ -4006,7 +4232,7 @@ const handler = {
 			});
 			const observedResponse = withTraceHeaders(
 				await injectWebAnalytics(event, response, {
-					config: deployment.webAnalytics,
+					config: webAnalytics,
 					prepared: webAnalyticsPrepared,
 					publicOrigin,
 				}),
@@ -4038,7 +4264,7 @@ const handler = {
 		} catch (error) {
 			// eslint-disable-next-line no-console
 			console.error("[handler] Request failed", {
-				request_id: requestId,
+				...(requestLogs === "full" ? { request_id: requestId } : {}),
 				response_source: responseSource,
 				failure_domain: "unknown",
 				error_code:
@@ -4047,7 +4273,22 @@ const handler = {
 						: "platform_request_failed",
 				attribution: "unknown",
 			});
-			throw error;
+			// An uncaught error reaches the edge without the header that keeps the
+			// request out of its records. A calling worker is told of the error.
+			if (
+				requestLogs === "full" ||
+				(ctx.props && "targetDeploymentId" in ctx.props)
+			) {
+				throw error;
+			}
+			// In place of the line that the runtime reports for an uncaught error,
+			// so that the request costs the same.
+			// eslint-disable-next-line no-console
+			console.error("[handler] Uncaught error");
+			return new Response("Internal Server Error", {
+				status: 500,
+				headers: { [REQUEST_LOGS_HEADER]: "off" },
+			});
 		}
 		observation.response_source = responseSource;
 		if (
@@ -4064,6 +4305,9 @@ const handler = {
 			observation.error_code = "unknown";
 		}
 		response = withRequestAttribution(response, requestId, observation);
+		if (requestLogs !== "full") {
+			response.headers.set(REQUEST_LOGS_HEADER, "off");
+		}
 		if (timer) {
 			response.headers.append("Server-Timing", timer.serverTiming());
 		}

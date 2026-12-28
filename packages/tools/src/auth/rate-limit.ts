@@ -35,6 +35,17 @@ export const AUTH_RATE_LIMITS = {
 	tokenPerIp: { limit: 120, windowSeconds: 5 * 60 },
 	/** Session reads and sign-outs. */
 	sessionPerIp: { limit: 600, windowSeconds: 60 },
+	/**
+	 * Session reads by the app's server code, counted per session. An open page
+	 * that streams can need about one a second, so this leaves room for a
+	 * hundred such pages in one session.
+	 */
+	checkPerSession: { limit: 6000, windowSeconds: 60 },
+	/**
+	 * Sign-outs by the app's server code, counted per session and apart from
+	 * its checks, so a session over its limit of checks can still sign out.
+	 */
+	signOutPerSession: { limit: 600, windowSeconds: 60 },
 	/** Verification, password reset and sign-in link emails requested from one IP. */
 	emailPerIp: { limit: 10, windowSeconds: 60 * 60 },
 	/** Short burst shared by every auth email endpoint, including sign-up. */

@@ -17,11 +17,11 @@ When `handleMessage()` triggers a workflow, the `ploy_agent_run` workflow execut
 
 ### 1. Load Workspace
 
-Loads the user's workspace from state (or creates a default one). Appends the user's message to the conversation history and trims to the last 50 messages.
+Takes the oldest message from the user's queue, appends it to the conversation history and trims the history to the last 50 messages. This happens in one update, so a repeated step does not add the message twice.
 
 ### 2. Build System Prompt
 
-Resolves the system prompt (static string or async function) and appends the user's memory entries.
+Resolves the system prompt (static string or async function). The user's current memory entries are appended before each AI call.
 
 ### 3. AI Call + Tool Execution Loop
 
@@ -39,7 +39,7 @@ Only the final assistant message is written into workspace history. Streamed par
 
 ### 4. Check Queue
 
-After the run completes, the workflow checks for queued messages. If any exist, the first is dequeued and a new workflow is triggered to process it.
+After the run completes, the workflow checks for queued messages. If any exist, a new workflow is triggered for the first one. The message leaves the queue when that workflow loads the workspace, so it is not lost if the workflow cannot start.
 
 ## Durability
 
@@ -48,23 +48,36 @@ Every step in the workflow is persisted by Ploy's workflow engine:
 - **AI calls** -- `ai_call_1`, `ai_call_2`, etc.
 - **Tool executions** -- `tools_1`, `tools_2`, etc.
 - **State saves** -- `save_step_1`, `save_final_2`, etc.
+- **Context compression** -- `compress_1`, `compress_2`, etc., when `contextCompression` is enabled
+- **Completion hook** -- `run_complete_1`, `run_complete_2`, etc., when `onRunComplete` is set
 
 If a step fails, it's automatically retried. Completed steps are skipped on re-execution.
 
+## When a Run Fails
+
+If a step still fails after its retries, the run is closed as failed:
+
+1. `onRunError` is called once
+2. The next queued message starts
+
+The failed message is not tried again. It stays in the conversation history, so the next AI call sees it, but it gets no answer of its own. Use `onRunError` to tell the user, for example that they should send it again. Without that hook, the failure only shows in the logs and in the workflow execution.
+
+There are two exceptions to one answer and one report per run. If the process stops while a hook runs, the SDK cannot know how far the hook got and calls it again, so an answer you send in `onRunComplete` can go out twice. And if a run fails before it took its message from the queue, the message stays queued and is answered after the user's next message.
+
 ## Message Queuing
 
-When a user sends a message while a run is active, the message is queued in the workspace:
+Every message, including one from a timer, is first added to the queue in the workspace:
 
 ```typescript
 // This happens automatically inside handleMessage()
-if (workspace.activeRunId) {
-	workspace.queue.push({ text, timestamp: Date.now() });
-	await saveWorkspace(state, workspace);
-	return; // Don't trigger a new workflow
-}
+await updateWorkspace(state, userId, {
+	$push: { queue: { id, text, timestamp: Date.now(), chatId, platform } },
+});
 ```
 
-After the current run completes, the workflow dequeues and processes the next message. This ensures messages are processed in order without concurrent runs.
+If no run is active, the SDK then starts one. Otherwise the message waits, and the active run starts the next one when it ends. Messages are answered in the order in which they were queued, each in the chat it was sent to.
+
+An active run holds a lock on the workspace and renews it before each AI call, before each round of tool calls and each time it saves. If a run stops without releasing the lock, another run can start 10 minutes after the last renewal. If a workflow cannot be started, the message stays queued until the user's next message.
 
 ## Configuration
 
@@ -95,8 +108,8 @@ This prevents runaway tool loops from consuming resources.
 Scheduled tasks use Ploy's timer binding. When a timer fires, the SDK's `timer` handler:
 
 1. Reads the task payload (userId, chatId, platform, description)
-2. Injects `[Scheduled task]: {description}` as a user message
-3. Triggers a new `ploy_agent_run` workflow
+2. Queues `[Scheduled task]: {description}` as a user message
+3. Triggers a new `ploy_agent_run` workflow, or waits for the active run to end
 
 This means scheduled tasks are processed through the same durable loop as regular messages.
 

@@ -14,6 +14,8 @@ The in-process collector has no metrics SDK/exporter dependency. `startPlatformM
 
 Register `createPlatformMetricsMiddleware()` before every route and other middleware in each Hono application, including API's early product-analytics ingestion route. It awaits downstream handling, including Hono's error handler, and records only the final HTTP status. It does not read logs or request bodies. The exact paths `/`, `/livez`, `/readyz`, `/health`, `/healthz` and `/metrics` are excluded, independent of query strings and status, so dependency probes cannot dilute application failure ratios. Only GET and HEAD health probes are excluded; POST business requests, including legacy DB requests to `/`, are measured. Prefixes such as `/health/details` are not excluded.
 
+For the DB service's time limits, retries and stall log lines, see [database-service.md](database-service.md).
+
 DB starts its collector after the application listener boots. On SIGTERM or SIGINT it stops accepting requests, drains active HTTP requests and stops the collector before exiting; repeated signals do not interrupt that drain. Other services attach collection to their existing boot/shutdown lifecycle.
 
 ## Metric contract and cardinality
@@ -24,6 +26,13 @@ Only finite, reviewed label values are allowed:
 - `ploy_platform_operations_total{kind,outcome}`: the fixed kinds listed below and outcomes `success` or `failure`.
 - `ploy_platform_last_operation_timestamp_seconds{kind}`: Unix time of the last completed operation, or zero before the first completion. This is a progress gauge, not an event counter.
 - `ploy_platform_metrics_heartbeat`: scrape-time Unix time, plus `process_uptime_seconds`, `process_resident_memory_bytes`, `process_external_memory_bytes` and `process_heap_bytes{state="used"|"total"}`.
+
+Only the DB service adds these eight series, summed over all databases:
+
+- `ploy_db_statements_total{outcome}`: statements `sent`, or `refused` because their database did not answer for as long as the caller could wait.
+- `ploy_db_statements_open{state}`: statements that are `unanswered` since the last answer of their database, and those `waiting` for one.
+- `ploy_db_statements_most_unanswered`: the most unanswered statements of one database. At the limit, its next statement waits.
+- `ploy_db_response_memory_errors_total{outcome}`: statements, batches and migrations whose answer the server refused for lack of memory. A read that was sent twice counts once, as `retried_answered` or `retried_failed`; anything that was sent once counts as `not_retried`. See [database-service.md](database-service.md#what-is-sent-again).
 
 Fixed operation kinds are `deployment`, `sandbox_create`, `sandbox_restore`, `sandbox_restore_attempt`, `cron`, `workflow`, `queue`, `cron_attempt`, `workflow_attempt`, `queue_attempt`, `background_task`, `cron_poll`, `workflow_poll`, `queue_poll` and `timer_poll`.
 

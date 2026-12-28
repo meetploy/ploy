@@ -3,6 +3,8 @@ import { Command } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
+import { isSandboxMachineType, SANDBOX_MACHINE_TYPES } from "@meetploy/shared";
+
 export type SandboxOperatorAction =
 	| "list"
 	| "launch"
@@ -34,6 +36,7 @@ export interface SandboxOperatorOptions {
 	json?: boolean;
 	status?: string;
 	includeDestroyed?: boolean;
+	machineType?: string;
 }
 interface Result {
 	data?: unknown;
@@ -105,6 +108,12 @@ export function sandboxOperatorOutput(
 			reveal ? pick(data, ["stdout", "stderr"]) : {},
 		);
 	}
+	if (
+		action === "destroy" &&
+		["accepted", "refused", "none"].includes(String(data.deletion))
+	) {
+		result.deletion = data.deletion;
+	}
 	if (action === "files-write") {
 		Object.assign(result, pick(data, ["path", "bytes"]));
 	}
@@ -160,6 +169,20 @@ export async function runSandboxOperator(
 	if (action === "destroy" && options.confirmation !== "DELETE") {
 		throw new ApiClientError("Destroy requires --confirmation DELETE", 400);
 	}
+	if (options.machineType !== undefined) {
+		if (action !== "launch" && action !== "resume") {
+			throw new ApiClientError(
+				"--machine-type is only for launch and resume",
+				400,
+			);
+		}
+		if (!isSandboxMachineType(options.machineType)) {
+			throw new ApiClientError(
+				`--machine-type must be one of: ${SANDBOX_MACHINE_TYPES.join(", ")}`,
+				400,
+			);
+		}
+	}
 	const body: Record<string, unknown> = {
 		organizationId: options.org,
 		confirmation: projectId,
@@ -167,6 +190,9 @@ export async function runSandboxOperator(
 	};
 	if (action === "destroy") {
 		body.cleanupConfirmation = "DELETE";
+	}
+	if (options.machineType !== undefined) {
+		body.machineType = options.machineType;
 	}
 	if (action === "exec" || action === "process-start") {
 		if (Boolean(options.command) === Boolean(options.commandStdin)) {
@@ -294,6 +320,11 @@ export function createSandboxCommand(): Command {
 				} else {
 					console.log(JSON.stringify(result, null, 2));
 				}
+				if (result.deletion === "refused") {
+					console.error(
+						"The sandbox is stopped, but the sandbox provider refused to delete its machine and files. Ploy keeps trying.",
+					);
+				}
 				if (action === "exec" && result.success === false) {
 					process.exitCode = 1;
 				}
@@ -341,6 +372,12 @@ export function createSandboxCommand(): Command {
 				"--json",
 				"Metadata JSON; sensitive output only with explicit opt-in",
 			);
+		if (action === "launch" || action === "resume") {
+			command.option(
+				"--machine-type <size>",
+				`Machine size if this starts the sandbox (${SANDBOX_MACHINE_TYPES.join(", ")}); a running sandbox keeps its size`,
+			);
+		}
 		if (action === "destroy") {
 			command.requiredOption(
 				"--confirmation <text>",

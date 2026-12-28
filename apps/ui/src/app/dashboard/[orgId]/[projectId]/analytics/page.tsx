@@ -23,6 +23,7 @@ import {
 	type AnalyticsTimeRange,
 } from "@/components/analytics/time-range-select";
 import { WebAnalyticsPanel } from "@/components/analytics/web-analytics";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import {
 	parseProjectAnalyticsView,
@@ -162,6 +163,11 @@ export default function AnalyticsPage({
 					</div>
 				)}
 			</div>
+
+			<RequestLogsOffNotice>
+				Newer requests are only counted, per hour. Visitors, paths, response
+				times, web analytics and product analytics have no newer data.
+			</RequestLogsOffNotice>
 
 			<Tabs value={view} onValueChange={setView}>
 				<TabsList className="max-w-full overflow-x-auto">

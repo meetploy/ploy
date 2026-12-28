@@ -8,11 +8,21 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { Redis } from "ioredis";
 
 import {
+	checkLinkedAccount,
+	checkNewPasskey,
+	checkNewSession,
+	checkPasswordChange,
+	keepCurrentSession,
+	rememberAccount,
+	rememberPasskey,
+} from "@/auth/session-check.js";
+import {
 	checkSignupAllowed,
 	hasPendingOrganizationInvitation,
 } from "@/auth/signup-guard.js";
 import { authSecret } from "@/lib/secrets.js";
 import { hasAdminFullAccess } from "@/middleware/admin.js";
+import { endSessionsAfterPasswordReset } from "@/services/password-reset.js";
 import { ensureDefaultOrganization } from "@/utils/default-organization.js";
 import { sendPasswordReset, sendVerificationEmail } from "@/utils/email.js";
 import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
@@ -580,10 +590,6 @@ const authConfig = {
 		},
 	},
 	session: {
-		cookieCache: {
-			enabled: true,
-			maxAge: 5 * 60,
-		},
 		expiresIn: 60 * 60 * 24 * 30, // 30 days
 		updateAge: 60 * 60 * 24, // 1 day (every 1 day the session expiration is updated)
 	},
@@ -626,6 +632,10 @@ const authConfig = {
 		}) => {
 			await sendPasswordReset({ email: user.email, token });
 		},
+		revokeSessionsOnPasswordReset: true,
+		onPasswordReset: async ({ user }: { user: { id: string } }) => {
+			await endSessionsAfterPasswordReset(user.id);
+		},
 	},
 	baseURL: normalizedApiUrl,
 };
@@ -647,6 +657,24 @@ export const apiAuth = betterAuth({
 		},
 	}),
 	databaseHooks: {
+		account: {
+			create: {
+				after: async (account, ctx) => {
+					await checkLinkedAccount(account, ctx);
+					rememberAccount(account, ctx);
+				},
+			},
+			update: {
+				before: async (_account, ctx) => {
+					await checkPasswordChange(ctx);
+				},
+				// There is no account when it was removed meanwhile.
+				after: async (account: { id: string; userId: string } | null, ctx) => {
+					await checkPasswordChange(ctx, account);
+					rememberAccount(account, ctx);
+				},
+			},
+		},
 		user: {
 			create: {
 				before: async (user) => ({
@@ -741,11 +769,15 @@ export const apiAuth = betterAuth({
 					}
 				}
 			}
-			// eslint-disable-next-line no-useless-return
-			return;
+			await rememberPasskey(ctx);
+			return keepCurrentSession(ctx);
 		}),
 		after: createAuthMiddleware(async (ctx) => {
 			const newSession = ctx.context.newSession;
+			if (newSession) {
+				await checkNewSession(ctx, newSession.session);
+			}
+			await checkNewPasskey(ctx);
 
 			// If we have a new session with a user
 			if (newSession?.user) {

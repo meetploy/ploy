@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { Redis } from "ioredis";
 
+import { createCacheStore } from "@/cache-store.js";
+
 import { logger } from "@meetploy/logger";
 
 // Cache pricing constants
@@ -18,7 +20,8 @@ interface CacheSetRequest {
 	cacheName: string;
 	organizationId: string;
 	key: string;
-	value: string;
+	/** Text, but the runtime passes on what the worker gave. */
+	value?: unknown;
 	ttl?: number | null;
 }
 
@@ -50,6 +53,10 @@ redis.on("error", (err) =>
 	),
 );
 
+const store = createCacheStore(redis);
+
+export const startCacheSweeper = store.startSweeper;
+
 export const cacheRoutes = new Hono();
 
 cacheRoutes.post("/get", async (c) => {
@@ -76,10 +83,20 @@ cacheRoutes.post("/set", async (c) => {
 	try {
 		const req: CacheSetRequest = await c.req.json();
 		const redisKey = makeRedisKey(req.organizationId, req.cacheName, req.key);
-		if (req.ttl && req.ttl > 0) {
-			await redis.setex(redisKey, req.ttl, req.value);
-		} else {
-			await redis.set(redisKey, req.value);
+		const stored = await store.set(
+			req.organizationId,
+			redisKey,
+			String(req.value ?? ""),
+			req.ttl && req.ttl > 0 ? req.ttl : undefined,
+		);
+		if (!stored) {
+			return c.json(
+				{
+					success: false,
+					error: "The value is larger than the organization's cache limit",
+				},
+				413,
+			);
 		}
 		return c.json({ success: true });
 	} catch (error) {
@@ -100,7 +117,7 @@ cacheRoutes.post("/delete", async (c) => {
 	try {
 		const req: CacheDeleteRequest = await c.req.json();
 		const redisKey = makeRedisKey(req.organizationId, req.cacheName, req.key);
-		await redis.del(redisKey);
+		await store.delete(req.organizationId, redisKey);
 		return c.json({ success: true });
 	} catch (error) {
 		logger.error("Cache delete failed", {

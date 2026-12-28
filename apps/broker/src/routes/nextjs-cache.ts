@@ -716,8 +716,9 @@ export function createNextjsCacheRuntimeHandler(
 						);
 					}
 					// While another request waits for the first connect, answer
-					// without queueing behind it; a probe counts it as a failure.
-					if (options.connect?.pending?.()) {
+					// without queueing behind it; a probe counts it as a failure. A
+					// revalidation waits instead: refusing it fails the caller's request.
+					if (options.connect?.pending?.() && action !== "tags/revalidate") {
 						if (ticket === "probe") {
 							call.verdict = "failure";
 						}

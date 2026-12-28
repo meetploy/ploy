@@ -113,7 +113,11 @@ function fixture() {
 				if (action === "stop") {
 					await runtime.stop(record.containerId!);
 				} else {
-					await runtime.destroy(record.containerId, record.volumeName);
+					await runtime.destroy(
+						record.containerId,
+						record.volumeName,
+						record.id,
+					);
 				}
 			},
 		},
@@ -152,7 +156,7 @@ function protectedManagerTests() {
 	});
 	test("absolute deadline is passed as trusted runtime metadata, not public env", async () => {
 		const f = fixture();
-		await f.manager.ensureRunning(scope);
+		await f.manager.ensureRunning(scope, undefined);
 		expect(f.runtime.launch).toHaveBeenCalledWith(
 			expect.objectContaining({
 				absoluteExpiresAt: f.lease.expiresAt,
@@ -190,7 +194,7 @@ function protectedManagerTests() {
 	});
 	test("cleanup remains possible after expiry/revocation", async () => {
 		const f = fixture();
-		await f.manager.ensureRunning(scope);
+		await f.manager.ensureRunning(scope, undefined);
 		f.lease.revokedAt = Date.now();
 		await f.manager.stop(scope);
 		expect(f.runtime.stop).toHaveBeenCalledWith("handle");
@@ -207,7 +211,7 @@ function protectedManagerTests() {
 	});
 	test("retention cannot turn a stale idle candidate into revocation of a live protected lease", async () => {
 		const f = fixture();
-		await f.manager.ensureRunning(scope);
+		await f.manager.ensureRunning(scope, undefined);
 		expect(await f.manager.destroy(scope, new Date(Date.now() + 1000))).toBe(
 			false,
 		);

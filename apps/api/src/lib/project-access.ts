@@ -39,5 +39,6 @@ export async function verifyProjectAccess(userId: string, projectId: string) {
 		organizationId: project.organizationId,
 		organizationPlan: organization?.plan ?? null,
 		latestDeploymentId: project.latestDeploymentId,
+		requestLogs: project.requestLogs,
 	};
 }

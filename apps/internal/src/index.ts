@@ -14,6 +14,7 @@ import {
 	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
 	createPlatformMetricsMiddleware,
+	diagnosticCauseCode,
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { HealthChecker } from "@meetploy/shared";
@@ -100,6 +101,10 @@ app.onError((error, c) => {
 		request_id: c.get("requestId"),
 		err: error instanceof Error ? error : new Error(String(error)),
 	});
+	// Lets the worker's auth binding report a stalled database as unavailable.
+	if (diagnosticCauseCode(error) === "timeout") {
+		c.header("X-Ploy-Error-Code", "timeout");
+	}
 	return c.json(
 		{
 			error: true,

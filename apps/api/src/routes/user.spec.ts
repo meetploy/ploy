@@ -32,6 +32,10 @@ app.use("*", async (c, next) => {
 		? await db.query.user.findFirst({ where: { id: signedInUserId } })
 		: undefined;
 	c.set("user", record ? { ...record, name: record.name ?? "" } : null);
+	const session = signedInUserId
+		? await db.query.session.findFirst({ where: { userId: signedInUserId } })
+		: undefined;
+	c.set("session", session ?? null);
 	await next();
 });
 app.route("/user", user);
@@ -89,6 +93,13 @@ describe("profile email security", () => {
 				emailVerified: true,
 			},
 		]);
+		await db.insert(tables.session).values(
+			[attackerId, adminId].map((userId) => ({
+				userId,
+				token: userId,
+				expiresAt: new Date(Date.now() + 3_600_000),
+			})),
+		);
 	});
 	afterEach(() => vi.unstubAllEnvs());
 	afterAll(cleanup);

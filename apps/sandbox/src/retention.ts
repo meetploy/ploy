@@ -17,9 +17,13 @@ import {
 	SandboxStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "@meetploy/sandbox-core";
+import {
+	isCreationAbandonable,
+	PRIVATE_EXECUTION_SANDBOX_PREFIX,
+} from "@meetploy/sandbox-core";
 
 import { BoatRuntime } from "./boat-runtime.js";
+import { refusedHandles } from "./deletion-refusals.js";
 import { manager, runtime } from "./manager.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -117,6 +121,10 @@ async function reconcileBoat(boat: BoatRuntime): Promise<number> {
 		columns: { id: true, status: true, containerId: true },
 	});
 	const tracked = new Map(rows.map((row) => [row.id, row]));
+	// These have a retry of their own.
+	const refused = await refusedHandles(
+		sandboxes.map((sandbox) => sandbox.sandboxId),
+	);
 	let deleted = 0;
 	for (const sandbox of sandboxes) {
 		if (Date.now() - sandbox.createdAt.getTime() < ORPHAN_MIN_AGE_MS) {
@@ -127,11 +135,22 @@ async function reconcileBoat(boat: BoatRuntime): Promise<number> {
 			!row ||
 			row.status === SandboxStatus.DESTROYED ||
 			(row.containerId !== null && row.containerId !== sandbox.sandboxId);
-		if (!orphan) {
+		if (!orphan || refused.has(sandbox.sandboxId)) {
 			continue;
 		}
 		try {
-			await boat.destroy(sandbox.sandboxId);
+			const outcome = await boat.destroy(
+				sandbox.sandboxId,
+				"",
+				sandbox.recordId,
+			);
+			if (outcome === "refused") {
+				logger.info("Orphaned Boat sandbox stopped, deletion refused", {
+					sandboxId: sandbox.sandboxId,
+					recordId: sandbox.recordId,
+				});
+				continue;
+			}
 			deleted++;
 			logger.info("Deleted orphaned Boat sandbox", {
 				sandboxId: sandbox.sandboxId,
@@ -245,6 +264,10 @@ export async function sweepAbandonedBuilds(): Promise<number> {
 				bindingName: "__ploy_build",
 				externalId: row.externalId,
 			};
+			if (isCreationAbandonable(row.creationAttempt)) {
+				destroyed += Number(await destroyRow(row, "unanswered-creation"));
+				continue;
+			}
 			// A finished build keeps its sandbox running for the next push on the
 			// branch (keepAlive off, idle sweeper on). With no build process left
 			// it is idle, not abandoned: the idle sweeper suspends it later.

@@ -12,6 +12,7 @@ import type { BoatApi } from "@boatdev/sdk";
 import type { db, tables } from "@meetploy/db";
 import type * as DatabaseModule from "@meetploy/db";
 import type { SandboxRecord } from "@meetploy/sandbox-core";
+import type { SandboxLaunchOptions } from "@meetploy/shared";
 
 const findOperation = vi.hoisted(() => vi.fn());
 vi.mock("@meetploy/db", async (original) => ({
@@ -141,22 +142,96 @@ describe("native project-owned recipe selection", () => {
 			),
 		).rejects.toThrow("missing or not ready");
 	});
-	test("cannot reuse an old sandbox policy generation", async () => {
-		const existing = {
-			status: "running",
-			containerId: "bx_previous",
-			image: "boat-template:snapshot-fixture",
-			launchPolicyKey: "db:project-fixture:6",
-		} as SandboxRecord;
+	/** A machine from revision 5, when the project had another image. */
+	const EARLIER_KEY = "db:project-fixture:5:boat:small:1800";
+	const earlier = {
+		status: "running",
+		containerId: "bx_previous",
+		organizationId: scope.organizationId,
+		projectId: scope.projectId,
+		image: "boat-template:snapshot-earlier",
+		launchPolicyKey: EARLIER_KEY,
+		creationAttempt: {
+			version: 1,
+			key: "creation",
+			requestHash: sha256("request"),
+			createdAt: 1,
+			provider: "boat",
+			binding: { snapshotId: "snapshot-earlier", profile: "isolated" },
+			policyKey: EARLIER_KEY,
+			allocatedHandle: "bx_previous",
+		},
+	} as SandboxRecord;
+
+	test("a sandbox of an earlier policy generation goes on as what it is", async () => {
+		const launch = { ttlSeconds: 120, envVars: { A: "1" } };
+		expect(
+			await resolveNativeProjectLaunch(
+				scope,
+				launch,
+				earlier,
+				"boat",
+				fixture().policy,
+			),
+		).toEqual({
+			...launch,
+			image: "boat-template:snapshot-earlier",
+			template: undefined,
+			templateSnapshotId: undefined,
+			capabilityProfile: "isolated",
+			launchPolicyKey: EARLIER_KEY,
+			resumeOnly: true,
+		});
+	});
+	test.each([
+		"db:project-fixture:6",
+		"db:another-project:6:boat:small:600",
+		"env:image:isolated",
+	])("cannot reuse a sandbox of a foreign policy (%s)", async (key) => {
 		await expect(
 			resolveNativeProjectLaunch(
 				scope,
 				undefined,
-				existing,
+				{
+					...earlier,
+					launchPolicyKey: key,
+					creationAttempt: { ...earlier.creationAttempt!, policyKey: key },
+				},
 				"boat",
 				fixture().policy,
 			),
 		).rejects.toThrow("generation");
+	});
+	test.each([
+		{ organizationId: "another-org" },
+		{ projectId: "another-project" },
+	])("cannot reuse an earlier sandbox of %j", async (owner) => {
+		await expect(
+			resolveNativeProjectLaunch(
+				scope,
+				undefined,
+				{ ...earlier, ...owner },
+				"boat",
+				fixture().policy,
+			),
+		).rejects.toThrow("generation");
+	});
+	test.each([
+		{ image: "boat-template:snapshot-fixture" },
+		{ template: fixture().policy.templateName },
+		{ templateSnapshotId: "snapshot-fixture" },
+		{ aiToken: "broad-project-token" },
+		{ capabilityProfile: "task-supervisor" as const },
+	])("refuses %j for a sandbox of an earlier generation", async (launch) => {
+		await expect(
+			resolveNativeProjectLaunch(
+				scope,
+				launch,
+				earlier,
+				"boat",
+				fixture().policy,
+			),
+		).rejects.toThrow();
 	});
 	test.each([
 		{ template: "global-default" },
@@ -202,7 +277,8 @@ describe("approved native execution budget", () => {
 		{ machineType: "large", ttlSeconds: 600 },
 		{ machineType: "small", ttlSeconds: 0 },
 		{ machineType: "small", ttlSeconds: -1 },
-		{ machineType: "small", ttlSeconds: 601 },
+		{ machineType: "small", ttlSeconds: 10801 },
+		{ machineType: "small", ttlSeconds: 86400 },
 		{ machineType: "small", ttlSeconds: 1.5 },
 		{ machineType: "small", ttlSeconds: "600" },
 	])(
@@ -218,9 +294,11 @@ describe("approved native execution budget", () => {
 		},
 	);
 	test.each([
-		{ machineType: "large" },
-		{ machineType: "default" },
+		{ machineType: "xlarge" },
 		{ machineType: "" },
+		{ machineType: 4 },
+		{ machineType: null },
+		{ machineType: ["large"] },
 		{ ttlSeconds: 601 },
 		{ ttlSeconds: 86400 },
 		{ ttlSeconds: 0 },
@@ -230,9 +308,142 @@ describe("approved native execution budget", () => {
 		{ ttlSeconds: Number.POSITIVE_INFINITY },
 	])("rejects requests outside the approved budget %j", async (launch) => {
 		await expect(
-			resolveNativeProjectLaunch(scope, launch, null, "boat", fixture().policy),
+			resolveNativeProjectLaunch(
+				scope,
+				launch as SandboxLaunchOptions,
+				null,
+				"boat",
+				fixture().policy,
+			),
 		).rejects.toThrow("execution limits");
 	});
+	test.each(["small", "default", "large"])(
+		"a launch and a resume get the size they ask for (%s) under the same key",
+		async (machineType) => {
+			const { policy } = fixture();
+			const stopped = {
+				status: "sleeping",
+				containerId: "bx_previous",
+				image: "boat-template:snapshot-fixture",
+				launchPolicyKey: "db:project-fixture:7:boat:small:600",
+			} as SandboxRecord;
+			for (const existing of [null, stopped]) {
+				expect(
+					await resolveNativeProjectLaunch(
+						scope,
+						{ machineType },
+						existing,
+						"boat",
+						policy,
+					),
+				).toMatchObject({
+					machineType,
+					ttlSeconds: 600,
+					launchPolicyKey: "db:project-fixture:7:boat:small:600",
+				});
+			}
+		},
+	);
+	test.each([1800, 3600, 3601, 10800])(
+		"honours a project's raised approved TTL of %is only when explicitly requested",
+		async (ttlSeconds) => {
+			const policy = {
+				...fixture().policy,
+				provenance: {
+					...fixture().policy.provenance,
+					executionLimits: { machineType: "small", ttlSeconds },
+				},
+			};
+			// Without an explicit TTL a launch/wake/resume gets the native default,
+			// never the raised approved ceiling (ploy#789).
+			for (const launch of [undefined, {}]) {
+				expect(
+					await resolveNativeProjectLaunch(scope, launch, null, "boat", policy),
+				).toMatchObject({
+					machineType: "small",
+					ttlSeconds: 600,
+					launchPolicyKey: `db:project-fixture:7:boat:small:${ttlSeconds}`,
+				});
+			}
+			// An explicit TTL at the approved ceiling is honoured as is.
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds },
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({
+				machineType: "small",
+				ttlSeconds,
+				launchPolicyKey: `db:project-fixture:7:boat:small:${ttlSeconds}`,
+			});
+			// So is an explicit TTL below it but above the native default.
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds: ttlSeconds - 1 },
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({ ttlSeconds: ttlSeconds - 1 });
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds: 600 },
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({ ttlSeconds: 600 });
+			await expect(
+				resolveNativeProjectLaunch(
+					scope,
+					{ ttlSeconds: ttlSeconds + 1 },
+					null,
+					"boat",
+					policy,
+				),
+			).rejects.toThrow("execution limits");
+		},
+	);
+	test.each([600, 1800, 3600])(
+		"a project approved for %is gets no more time from a higher ceiling",
+		async (approved) => {
+			const policy = {
+				...fixture().policy,
+				provenance: {
+					...fixture().policy.provenance,
+					executionLimits: { machineType: "small", ttlSeconds: approved },
+				},
+			};
+			expect(
+				await resolveNativeProjectLaunch(
+					scope,
+					undefined,
+					null,
+					"boat",
+					policy,
+				),
+			).toMatchObject({
+				ttlSeconds: 600,
+				launchPolicyKey: `db:project-fixture:7:boat:small:${approved}`,
+			});
+			for (const ttlSeconds of [approved + 1, 9120, 10800]) {
+				await expect(
+					resolveNativeProjectLaunch(
+						scope,
+						{ ttlSeconds },
+						null,
+						"boat",
+						policy,
+					),
+				).rejects.toThrow("execution limits");
+			}
+		},
+	);
 	test("allows a shorter caller TTL without losing the explicit machine bound", async () => {
 		const resolved = await resolveNativeProjectLaunch(
 			scope,
@@ -334,5 +545,6 @@ test("the Boat SDK receives bounded native fields despite larger global defaults
 				noEnv: true,
 			}),
 		}),
+		expect.any(Function),
 	);
 });

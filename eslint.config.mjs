@@ -44,6 +44,8 @@ export default [
 			"@typescript-eslint/no-floating-promises": "off",
 			"@typescript-eslint/require-await": "off",
 			"@typescript-eslint/no-unnecessary-type-assertion": "warn",
+			// Strips arguments inference cannot recover, e.g. useState<Set<string>>(new Set()).
+			"@typescript-eslint/no-unnecessary-type-arguments": "off",
 			"@typescript-eslint/no-unnecessary-type-parameters": "off",
 			"@typescript-eslint/no-unnecessary-type-conversion": "off",
 			"@typescript-eslint/use-unknown-in-catch-callback-variable": "off",

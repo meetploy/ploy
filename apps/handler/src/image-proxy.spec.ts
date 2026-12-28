@@ -108,6 +108,7 @@ describe("handleImageProxy", () => {
 		const { env, s3Fetch } = createEnv();
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "/images/logo.png",
 			fsDir,
 			env,
@@ -129,7 +130,12 @@ describe("handleImageProxy", () => {
 			"/x%2F..%2F..%2F..%2Fother-project%2Fdeployment%2Fworker.js",
 			"/cdn-cgi/_next_cache/__fetch/build/key",
 		]) {
-			const response = await handleImageProxy({ imageUrl, fsDir, env });
+			const response = await handleImageProxy({
+				method: "GET",
+				imageUrl,
+				fsDir,
+				env,
+			});
 			expect(response.status, imageUrl).toBe(400);
 		}
 		expect(s3Fetch).not.toHaveBeenCalled();
@@ -143,6 +149,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://images.example/logo.svg",
 			fsDir,
 			env,
@@ -157,6 +164,100 @@ describe("handleImageProxy", () => {
 			"sandbox",
 		);
 		expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	});
+
+	it("streams external images", async () => {
+		const chunk = new Uint8Array(64 * 1024);
+		chunk.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		const chunks = 20;
+		const createImage = () => {
+			const image = { pulls: 0, cancel: vi.fn() };
+			const { env } = createEnv(
+				new Response(
+					new ReadableStream<Uint8Array>(
+						{
+							pull(controller) {
+								if (image.pulls === chunks) {
+									controller.close();
+									return;
+								}
+								image.pulls++;
+								controller.enqueue(chunk);
+							},
+							cancel: image.cancel,
+						},
+						{ highWaterMark: 0 },
+					),
+				),
+			);
+			return { image, env };
+		};
+		const imageUrl = "https://images.example/photo.png";
+
+		const read = createImage();
+		const response = await handleImageProxy({
+			method: "GET",
+			imageUrl,
+			fsDir,
+			env: read.env,
+		});
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe("image/png");
+		expect(read.image.pulls).toBe(1);
+		const content = new Uint8Array(await response.arrayBuffer());
+		expect(content.byteLength).toBe(chunks * chunk.byteLength);
+		expect(content.subarray(0, 8)).toEqual(chunk.subarray(0, 8));
+
+		const left = createImage();
+		const unread = await handleImageProxy({
+			method: "GET",
+			imageUrl,
+			fsDir,
+			env: left.env,
+		});
+		await unread.body?.cancel();
+		expect(left.image.pulls).toBe(1);
+		expect(left.image.cancel).toHaveBeenCalledOnce();
+
+		const head = createImage();
+		const answer = await handleImageProxy({
+			method: "HEAD",
+			imageUrl,
+			fsDir,
+			env: head.env,
+		});
+		expect(answer.status).toBe(200);
+		expect(answer.body).toBeNull();
+		expect(head.image.pulls).toBe(1);
+		expect(head.image.cancel).toHaveBeenCalledOnce();
+	});
+
+	it("recognizes external images whose first bytes arrive separately", async () => {
+		const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00];
+		const { env } = createEnv(
+			new Response(
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						for (const byte of png) {
+							controller.enqueue(new Uint8Array([byte]));
+						}
+						controller.close();
+					},
+				}),
+			),
+		);
+
+		const response = await handleImageProxy({
+			method: "GET",
+			imageUrl: "https://images.example/photo",
+			fsDir,
+			env,
+		});
+
+		expect(response.headers.get("Content-Type")).toBe("image/png");
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+			new Uint8Array(png),
+		);
 	});
 
 	it("serves external images by their bytes when the content type is generic", async () => {
@@ -197,6 +298,7 @@ describe("handleImageProxy", () => {
 			const { env } = createEnv(new Response(body, { headers }));
 
 			const response = await handleImageProxy({
+				method: "GET",
 				imageUrl: "https://bucket.example/photo",
 				fsDir,
 				env,
@@ -216,6 +318,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://attacker.example/page",
 			fsDir,
 			env,
@@ -233,6 +336,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://attacker.example/page.png",
 			fsDir,
 			env,
@@ -246,6 +350,7 @@ describe("handleImageProxy", () => {
 		const { env, s3Fetch } = createEnv();
 
 		await handleImageProxy({
+			method: "GET",
 			imageUrl: "/x%252F..%252Fworker.png",
 			fsDir,
 			env,
@@ -264,6 +369,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://attacker.example/page.html",
 			fsDir,
 			env,
@@ -291,6 +397,7 @@ describe("handleImageProxy", () => {
 		);
 
 		const response = await handleImageProxy({
+			method: "GET",
 			imageUrl: "https://attacker.example/page",
 			fsDir,
 			env,

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { PRIVATE_PROFILE_MAX_TTL_SECONDS } from "@meetploy/shared";
+
 import {
 	assertLeaseStopReceipt,
 	executionLeaseScopeHash,
@@ -184,7 +186,7 @@ export class PrivateProfileService {
 		const now = this.clock();
 		if (
 			input.expiresAt <= now + PROFILE_EXPIRY_BUFFER_MS ||
-			input.expiresAt > now + 3_600_000
+			input.expiresAt > now + PRIVATE_PROFILE_MAX_TTL_SECONDS * 1000
 		) {
 			throw new PrivateProfileError("PROFILE_EXPIRED");
 		}

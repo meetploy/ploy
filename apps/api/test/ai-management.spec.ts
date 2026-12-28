@@ -253,10 +253,14 @@ describe("platform-login AI management", () => {
 			...membership,
 			organization: { status: "active", plan: "free" },
 		});
-		expect(
-			(await request("/delegations/grant/revoke", { confirmation: "REVOKE" }))
-				.status,
-		).toBe(200);
+		for (const requestCount of [0, 2]) {
+			mocks.returning.mockResolvedValue([{ requestCount }]);
+			const response = await request("/delegations/grant/revoke", {
+				confirmation: "REVOKE",
+			});
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ revoked: true });
+		}
 		mocks.returning.mockResolvedValue([]);
 		expect(
 			(await request("/delegations/foreign/revoke", { confirmation: "REVOKE" }))

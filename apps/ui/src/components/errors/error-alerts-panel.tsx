@@ -17,6 +17,7 @@ import {
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { errorMessage } from "@/lib/error-message";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -164,16 +165,6 @@ const STATUS: Record<
 function toConfig(settings: Settings): Config {
 	const { active: _active, ...config } = settings.config;
 	return config;
-}
-
-function errorMessage(error: unknown, fallback: string): string {
-	if (error && typeof error === "object" && "message" in error) {
-		const { message } = error as { message?: unknown };
-		if (typeof message === "string" && message) {
-			return message;
-		}
-	}
-	return fallback;
 }
 
 function issueTitle(issue: HistoryItem): string {

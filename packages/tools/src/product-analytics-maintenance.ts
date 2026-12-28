@@ -17,6 +17,10 @@ export function analyticsCleanupLimit(limit: number): number {
 	return Math.min(10000, Math.floor(limit));
 }
 
+/**
+ * Deletes up to `limit` expired rows from each table. Returns the most rows it
+ * deleted from one of them, so more are left while that is the limit.
+ */
 export async function cleanupExpiredProductAnalytics(
 	limit = 1000,
 	now = new Date(),
@@ -32,12 +36,13 @@ export async function cleanupExpiredProductAnalytics(
 		.toISOString()
 		.slice(0, 7);
 	return await withStatementTimeout(2500, async (tx) => {
-		const result = await tx.execute(
+		const events = await tx.execute(
 			sql`DELETE FROM ${productAnalyticsEvent} WHERE ctid IN (SELECT ctid FROM ${productAnalyticsEvent} WHERE expires_at <= ${cutoff}::timestamp ORDER BY expires_at LIMIT ${bounded} FOR UPDATE SKIP LOCKED)`,
 		);
-		await tx.execute(
+		const budgets = await tx.execute(
 			sql`DELETE FROM ${productAnalyticsBudget} WHERE ctid IN (SELECT ctid FROM ${productAnalyticsBudget} WHERE month < ${oldestBudgetMonth} LIMIT ${bounded} FOR UPDATE SKIP LOCKED)`,
 		);
+		let most = Math.max(events.rowCount ?? 0, budgets.rowCount ?? 0);
 		for (const table of [
 			productAnalyticsDeletedEvent,
 			productAnalyticsAlias,
@@ -45,10 +50,11 @@ export async function cleanupExpiredProductAnalytics(
 			analyticsRequestLink,
 			productAnalyticsPerson,
 		]) {
-			await tx.execute(
+			const result = await tx.execute(
 				sql`DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM ${table} WHERE expires_at <= ${cutoff}::timestamp LIMIT ${bounded} FOR UPDATE SKIP LOCKED)`,
 			);
+			most = Math.max(most, result.rowCount ?? 0);
 		}
-		return result.rowCount ?? 0;
+		return most;
 	});
 }

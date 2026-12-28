@@ -52,6 +52,18 @@ function parseSseChunk(buffer: string): { events: SseEvent[]; rest: string } {
 	return { events, rest };
 }
 
+/** The reason the API gives, such as when to ask again. */
+export async function responseErrorMessage(
+	response: Response,
+): Promise<string> {
+	const body = (await response.json().catch(() => null)) as {
+		message?: unknown;
+	} | null;
+	return typeof body?.message === "string"
+		? body.message
+		: `HTTP error: ${response.status}`;
+}
+
 export function useAiChat({
 	apiUrl,
 	organizationId,
@@ -110,7 +122,7 @@ export function useAiChat({
 				});
 
 				if (!response.ok) {
-					throw new Error(`HTTP error: ${response.status}`);
+					throw new Error(await responseErrorMessage(response));
 				}
 				const reader = response.body?.getReader();
 				if (!reader) {

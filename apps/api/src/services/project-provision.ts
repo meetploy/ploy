@@ -8,6 +8,7 @@ import {
 	generateUniqueProjectName,
 } from "@/services/deployment.js";
 import { reconcileGitHubInstallation } from "@/services/github-installation.js";
+import { updateRepositoryUser } from "@/services/repository-access.js";
 
 import {
 	db,
@@ -107,7 +108,8 @@ export async function assertProjectLimit(
 
 /**
  * Inserts (or refreshes) the repository row backing a project. GitHub ids are
- * unique, so a repo already connected by this user is updated in place.
+ * unique, so a repo that is already connected is updated in place and keeps its
+ * user, see `updateRepositoryUser`.
  */
 export async function upsertRepositoryFromGitHub(
 	userId: string,
@@ -128,13 +130,12 @@ export async function upsertRepositoryFromGitHub(
 		cloneUrl: githubRepo.clone_url ?? `${githubRepo.html_url}.git`,
 		sshUrl: githubRepo.ssh_url ?? `git@github.com:${githubRepo.full_name}.git`,
 		pushedAt: githubRepo.pushed_at ? new Date(githubRepo.pushed_at) : null,
-		userId,
 		lastSyncAt: new Date(),
 	};
 
-	const [repository] = await db
+	const [stored] = await db
 		.insert(tables.repository)
-		.values(repositoryData)
+		.values({ ...repositoryData, userId })
 		.onConflictDoUpdate({
 			target: tables.repository.githubId,
 			set: {
@@ -143,6 +144,7 @@ export async function upsertRepositoryFromGitHub(
 			},
 		})
 		.returning();
+	const repository = await updateRepositoryUser(stored, userId);
 
 	const installation = await reconcileGitHubInstallation(repository);
 	return installation

@@ -42,9 +42,10 @@ async function issueToken(
 	userId: string,
 	scope: DeploymentAccessScope,
 	ttlMs: number,
+	writer: Pick<typeof db, "insert"> = db,
 ): Promise<string> {
 	const token = randomBytes(32).toString("base64url");
-	await db.insert(deploymentAccessToken).values({
+	await writer.insert(deploymentAccessToken).values({
 		tokenHash: hashToken(token),
 		kind,
 		projectId: scope.projectId,
@@ -73,38 +74,46 @@ export async function issueDeploymentAccessCode(
 
 /**
  * Trade a code for a session on the host it was issued for. The code is
- * deleted whatever the outcome, so it can be presented once.
+ * deleted whatever the outcome, so it can be presented once. Both happen in one
+ * transaction, so signing the user out covers an exchange in progress.
  */
 export async function exchangeDeploymentAccessCode(
 	code: string,
 	scope: DeploymentAccessScope,
 ): Promise<{ token: string; user: DeploymentAccessUser } | null> {
-	const [row] = await db
-		.delete(deploymentAccessToken)
-		.where(
-			and(
-				eq(deploymentAccessToken.tokenHash, hashToken(code)),
-				eq(deploymentAccessToken.kind, DeploymentAccessTokenKind.CODE),
-			),
-		)
-		.returning();
+	return await db.transaction(async (tx) => {
+		const [row] = await tx
+			.delete(deploymentAccessToken)
+			.where(
+				and(
+					eq(deploymentAccessToken.tokenHash, hashToken(code)),
+					eq(deploymentAccessToken.kind, DeploymentAccessTokenKind.CODE),
+				),
+			)
+			.returning();
 
-	if (!row || !matchesScope(row, scope)) {
-		return null;
-	}
+		if (!row || !matchesScope(row, scope)) {
+			return null;
+		}
 
-	const user = await findDeploymentAccessUser(row.userId, scope.projectId);
-	if (!user) {
-		return null;
-	}
+		const user = await findDeploymentAccessUser(
+			row.userId,
+			scope.projectId,
+			tx,
+		);
+		if (!user) {
+			return null;
+		}
 
-	const token = await issueToken(
-		DeploymentAccessTokenKind.SESSION,
-		row.userId,
-		scope,
-		DEPLOYMENT_ACCESS_SESSION_TTL_MS,
-	);
-	return { token, user };
+		const token = await issueToken(
+			DeploymentAccessTokenKind.SESSION,
+			row.userId,
+			scope,
+			DEPLOYMENT_ACCESS_SESSION_TTL_MS,
+			tx,
+		);
+		return { token, user };
+	});
 }
 
 /**
@@ -160,8 +169,9 @@ function matchesScope(
 export async function findDeploymentAccessUser(
 	userId: string,
 	projectId: string,
+	reader: Pick<typeof db, "query"> = db,
 ): Promise<DeploymentAccessUser | null> {
-	const project = await db.query.project.findFirst({
+	const project = await reader.query.project.findFirst({
 		where: {
 			id: projectId,
 			status: { ne: ProjectStatus.DELETED },
@@ -173,7 +183,7 @@ export async function findDeploymentAccessUser(
 		return null;
 	}
 
-	const membership = await db.query.userOrganization.findFirst({
+	const membership = await reader.query.userOrganization.findFirst({
 		where: { userId, organizationId: project.organizationId },
 		columns: { id: true },
 		with: { user: { columns: { email: true } } },

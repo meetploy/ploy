@@ -1,14 +1,16 @@
+import { channel } from "node:diagnostics_channel";
+
 /**
  * Joins a user worker's resource usage onto the dispatcher request that
  * invoked it.
  *
  * A request served by a user worker produces two tail events: one for the
- * dispatcher and one for the user worker. workerd reports neither with a
- * script name, so they can only be told apart by the attempt ID the dispatcher
- * passes to the user worker in `X-Ploy-Attempt-Id` and announces in its own
- * logs. The user worker's event carries the customer's CPU time; the
- * dispatcher's event carries the request as the client saw it. Both events are
- * delivered to the same tail worker isolate, in either order.
+ * dispatcher and one for the user worker, which arrive at different entrypoints
+ * of the tail worker. They are joined by the attempt ID the dispatcher passes
+ * to the user worker in `X-Ploy-Attempt-Id` and announces in its own logs. The
+ * user worker's event carries the customer's CPU time; the dispatcher's event
+ * carries the request as the client saw it. Both events are delivered to the
+ * same tail worker isolate, in either order.
  */
 
 export interface WorkerUsage {
@@ -17,14 +19,32 @@ export interface WorkerUsage {
 	outcome?: string;
 }
 
+/**
+ * Usage is reported under the project as well as the attempt: the project
+ * always comes from the handler, while a worker can put any attempt ID into
+ * the headers of a call to a platform service.
+ */
+export function workerUsageKey(projectId: string, attemptId: string): string {
+	return `${projectId}/${attemptId}`;
+}
+
 interface Entry {
 	usage: WorkerUsage;
 	recordedAt: number;
 }
 
 // Logged by the dispatcher right before it invokes a user worker, with the
-// attempt ID it passes along in X-Ploy-Attempt-Id.
+// key under which that worker's usage is reported.
 export const USER_WORKER_ATTEMPT_MARKER = "__ployUserWorkerAttempt";
+// On this channel the handler tells the tail which project a call to a platform
+// service came from. Unlike a console line, it is not printed.
+export const SCOPED_CALL_CHANNEL = "ploy:scoped-call";
+const scopedCalls = channel(SCOPED_CALL_CHANNEL);
+
+export function announceScopedCall(projectId: string): void {
+	scopedCalls.publish({ projectId });
+}
+
 // How long a dispatcher event waits for its user worker's event. The user
 // worker's event normally arrives first; it can trail the dispatcher's while
 // the user worker's waitUntil() tasks finish.

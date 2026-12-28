@@ -63,7 +63,7 @@ workflow:
   },
   "devDependencies": {
     "drizzle-kit": "^0.28.0",
-    "typescript": "^5.0.0"
+    "typescript": "^7.1.2"
   }
 }
 ```

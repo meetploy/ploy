@@ -1,7 +1,7 @@
 ---
 id: "2"
 slug: "privacy"
-date: "2026-08-23"
+date: "2026-12-25"
 title: "Privacy Policy"
 description: "How Ploy collects, uses, shares, retains, and protects personal information and customer data."
 ---
@@ -9,7 +9,7 @@ description: "How Ploy collects, uses, shares, retains, and protects personal in
 # Privacy Policy
 
 **Effective Date:** August 23, 2026<br />
-**Last Updated:** August 23, 2026
+**Last Updated:** December 25, 2026
 
 **Ploy, Inc.** (“Ploy,” “we,” “our,” or “us”) provides a hosted deployment and cloud platform for building, deploying, and running applications, including AI agents and serverless workloads. This Privacy Policy explains how we collect, use, share, retain, and protect personal information when you use our websites, dashboard, APIs, command-line tools, software development kits, deployment infrastructure, and related services (collectively, the “Service”).
 
@@ -48,6 +48,8 @@ The Customer Data we process depends on the features you use and may include:
 ### c. Usage and Technical Information
 
 We automatically collect information about how the Service is accessed and used, such as IP address, browser and device type, operating system, referring page, pages viewed, clicks, timestamps, session identifiers, API activity, feature usage, resource consumption, errors, performance, and security events.
+
+We also count page views on our website and dashboard with Ploy Web Analytics, our own service. It sets no cookies and stores the page path, referring host, device type, and browser family. To estimate visitor numbers, it uses a hash of the IP address and browser user agent with a random key that changes every day; it does not store the IP address or user agent itself.
 
 ### d. Billing Information
 

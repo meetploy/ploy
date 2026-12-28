@@ -27,6 +27,9 @@ test("migration requests use a dedicated operation, never ordinary transactional
 		"http://db.test",
 	);
 	expect(JSON.parse(fetch.mock.calls[1][1].body).method).toBe("exec");
+	for (const [, init] of fetch.mock.calls) {
+		expect(init.headers["X-Ploy-Db-Budget-Ms"]).toBe("300000");
+	}
 });
 
 test("fails closed against older DB services instead of falling back to exec", async () => {

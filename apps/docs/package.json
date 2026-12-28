@@ -17,6 +17,7 @@
 		"start": "next start -H 0.0.0.0"
 	},
 	"dependencies": {
+		"@meetploy/shared": "workspace:*",
 		"babel-plugin-react-compiler": "1.0.0",
 		"class-variance-authority": "^0.7.1",
 		"fumadocs-core": "15.8.3",
@@ -39,6 +40,7 @@
 		"@types/react-dom": "^19.2.3",
 		"postcss": "^8.5.32",
 		"rimraf": "6.1.4",
-		"tailwindcss": "^4.1.18"
+		"tailwindcss": "^4.1.18",
+		"typescript": "7.1.2"
 	}
 }

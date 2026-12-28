@@ -763,9 +763,9 @@ cron:
 		title: "Auth",
 		tagline: "Managed user authentication",
 		summary:
-			"Email and password, passkeys, and Google, Apple, or GitHub sign-in, with sessions and React components, stored in your own database.",
+			"Email and password, passkeys, and Google, Apple, or GitHub sign-in, with sessions and React components, stored in a database attached to your project.",
 		description:
-			"Add user authentication with a single configuration option. Ploy Auth creates the user tables in a database you own, serves sign-in with email and password, passkeys, Google, Apple, and GitHub, each toggled per project from the dashboard, and ships React components for the forms, so your app can act on behalf of a signed-in user from the first deploy.",
+			"Add user authentication with a single configuration option. Ploy Auth creates the user tables in a database attached to your project, serves sign-in with email and password, passkeys, Google, Apple, and GitHub, each toggled per project from the dashboard, and ships React components for the forms, so your app can act on behalf of a signed-in user from the first deploy.",
 		demoTitle: "Authentication Dashboard",
 		icon: Lock,
 		color: "text-rose-500",

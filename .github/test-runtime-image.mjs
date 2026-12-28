@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 
 const [image, app] = process.argv.slice(2);
@@ -6,9 +7,10 @@ if (!image || !app) {
 	throw new Error("Usage: node .github/test-runtime-image.mjs IMAGE APP");
 }
 
-function docker(args, allowFailure = false) {
+function docker(args, allowFailure = false, input = undefined) {
 	const result = spawnSync("docker", args, {
 		encoding: "utf8",
+		input,
 		timeout: 30_000,
 	});
 	if (!allowFailure && (result.error || result.status !== 0)) {
@@ -43,7 +45,29 @@ if (nodeCommand) {
 }
 console.log(`${app}: final image default command exists (${entry})`);
 
-if (app === "sandbox") {
+// The unused packages of these are removed from the image after the install.
+const services = {
+	sandbox: {
+		answer: "Sandbox Service OK",
+		env: [
+			"SANDBOX_PROVIDER=docker",
+			"SANDBOX_NETWORK_ISOLATION=false",
+			"SANDBOX_SWEEP_INTERVAL_S=0",
+			"PLOY_DIAGNOSTICS_ENABLED=false",
+		],
+		// The provider is created when its module is loaded.
+		loadModulesWith: [
+			["SANDBOX_PROVIDER=docker"],
+			["SANDBOX_PROVIDER=boat", "BOAT_API_KEY=smoke"],
+		],
+	},
+	broker: { answer: "Broker Service OK", env: [] },
+};
+const service = Object.hasOwn(services, app) ? services[app] : undefined;
+
+const DATABASE_URL = "DATABASE_URL=postgres://smoke:smoke@127.0.0.1:5432/smoke";
+
+if (service) {
 	// No production credentials, Docker socket, or provider calls. The normal
 	// startup still loads every runtime import and mounts the private APIs.
 	const container = docker([
@@ -52,15 +76,8 @@ if (app === "sandbox") {
 		"--network",
 		"none",
 		"--env",
-		"DATABASE_URL=postgres://smoke:smoke@127.0.0.1:5432/smoke",
-		"--env",
-		"SANDBOX_PROVIDER=docker",
-		"--env",
-		"SANDBOX_NETWORK_ISOLATION=false",
-		"--env",
-		"SANDBOX_SWEEP_INTERVAL_S=0",
-		"--env",
-		"PLOY_DIAGNOSTICS_ENABLED=false",
+		DATABASE_URL,
+		...service.env.flatMap((variable) => ["--env", variable]),
 		image,
 	]).stdout.trim();
 	try {
@@ -68,7 +85,7 @@ if (app === "sandbox") {
 		for (let attempt = 0; attempt < 30; attempt++) {
 			const state = JSON.parse(docker(["inspect", container]).stdout)[0].State;
 			if (!state.Running) {
-				throw new Error(`Sandbox default command exited (${state.ExitCode})`);
+				throw new Error(`${app}: default command exited (${state.ExitCode})`);
 			}
 			const probe = docker(
 				[
@@ -76,7 +93,8 @@ if (app === "sandbox") {
 					container,
 					"node",
 					"-e",
-					"fetch('http://127.0.0.1:'+(process.env.PORT||4006)+'/',{signal:AbortSignal.timeout(1000)}).then(async r=>{if(!r.ok||await r.text()!=='Sandbox Service OK')process.exit(1)}).catch(()=>process.exit(1))",
+					"fetch('http://127.0.0.1:'+process.env.PORT+'/',{signal:AbortSignal.timeout(1000)}).then(async r=>{if(!r.ok||await r.text()!==process.argv[1])process.exit(1)}).catch(()=>process.exit(1))",
+					service.answer,
 				],
 				true,
 			);
@@ -87,10 +105,10 @@ if (app === "sandbox") {
 			await setTimeout(1000);
 		}
 		if (!ready) {
-			throw new Error("Sandbox default command did not become ready");
+			throw new Error(`${app}: default command did not become ready`);
 		}
 		console.log(
-			"sandbox: production ENTRYPOINT/CMD loaded runtime imports and served readiness",
+			`${app}: production ENTRYPOINT/CMD loaded runtime imports and served readiness`,
 		);
 	} catch (error) {
 		console.error(docker(["logs", container], true).stdout);
@@ -98,5 +116,28 @@ if (app === "sandbox") {
 		throw error;
 	} finally {
 		docker(["rm", "--force", container], true);
+	}
+
+	for (const variables of service.loadModulesWith ?? []) {
+		const { stdout } = docker(
+			[
+				"run",
+				"--rm",
+				"--interactive",
+				"--network",
+				"none",
+				...[DATABASE_URL, ...variables].flatMap((value) => ["--env", value]),
+				image,
+				"node",
+				"--no-warnings",
+				// To resolve a package from the file that needs it.
+				"--experimental-import-meta-resolve",
+				"--input-type=module",
+				"-",
+			],
+			false,
+			readFileSync(new URL("./load-image-modules.mjs", import.meta.url)),
+		);
+		console.log(`${app} (${variables[0]}): ${stdout.trim()}`);
 	}
 }

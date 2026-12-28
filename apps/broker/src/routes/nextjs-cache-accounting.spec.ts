@@ -60,9 +60,25 @@ async function sampleUsedMemory(): Promise<number> {
 	);
 }
 
+// From Redis 7.4 on, used_memory includes the heap of the Lua VM (7.2 allocates
+// it outside the counted allocator). The write scripts leave copies of the
+// values there until Lua's incremental collector runs, and the larger the live
+// heap (every cached script adds to it), the more may pile up. That is not
+// cache data, so collect it before measuring. One pass only halves Lua's
+// string table, so repeat until the heap stops shrinking.
+const COLLECT_LUA_GARBAGE = `
+local size
+repeat
+  size = collectgarbage('count')
+  collectgarbage('collect')
+until collectgarbage('count') >= size
+return 1
+`;
+
 // Redis 8 releases some memory in the background after a burst of writes, so
 // wait until used_memory holds still before reading it.
 async function usedMemory(): Promise<number> {
+	await redis.eval(COLLECT_LUA_GARBAGE, 0);
 	let last = await sampleUsedMemory();
 	for (let stable = 0, step = 0; stable < 3 && step < 50; step++) {
 		await new Promise((resolve) => setTimeout(resolve, 100));

@@ -1,6 +1,9 @@
 import dns from "node:dns";
+import { createServer } from "node:http";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { logger } from "@meetploy/logger";
 
 import {
 	canonicalHandlerHost,
@@ -33,10 +36,15 @@ function stubEnv(overrides: Record<string, string | undefined>): void {
 	}
 }
 
-function connectionError(code: string): TypeError {
+function failedFetch(code: string, syscall?: string): TypeError {
 	return new TypeError("fetch failed", {
-		cause: Object.assign(new Error(code), { code }),
+		cause: Object.assign(new Error(code), { code, syscall }),
 	});
+}
+
+/** A failure before the request was sent. */
+function connectionError(code: string): TypeError {
+	return failedFetch(code, "connect");
 }
 
 describe("canonicalHandlerHost", () => {
@@ -210,7 +218,7 @@ describe("handlerInternalFetch", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("dials the winning pod with the caller's init untouched", async () => {
+	it("dials the winning pod with the caller's init", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response("ok"));
 		vi.stubGlobal("fetch", fetchMock);
 
@@ -224,7 +232,7 @@ describe("handlerInternalFetch", () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(fetchMock).toHaveBeenCalledWith(
 			"http://10.0.1.6:8081/_ploy/cron/trigger",
-			init,
+			expect.objectContaining(init),
 		);
 	});
 
@@ -232,7 +240,7 @@ describe("handlerInternalFetch", () => {
 		const fetchMock = vi
 			.fn()
 			.mockRejectedValueOnce(connectionError("ECONNREFUSED"))
-			.mockRejectedValueOnce(connectionError("UND_ERR_CONNECT_TIMEOUT"))
+			.mockRejectedValueOnce(failedFetch("UND_ERR_CONNECT_TIMEOUT"))
 			.mockResolvedValueOnce(new Response("ok"));
 		vi.stubGlobal("fetch", fetchMock);
 
@@ -246,6 +254,46 @@ describe("handlerInternalFetch", () => {
 		]);
 	});
 
+	it("tells the caller about each candidate it leaves behind", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockRejectedValueOnce(connectionError("ECONNREFUSED"))
+			.mockRejectedValueOnce(connectionError("ECONNRESET"))
+			.mockResolvedValue(new Response("ok"));
+		vi.stubGlobal("fetch", fetchMock);
+		const onNextCandidate = vi.fn();
+
+		await handlerInternalFetch("myapp", "/_ploy/x", init, onNextCandidate);
+		expect(onNextCandidate).toHaveBeenCalledTimes(2);
+
+		await handlerInternalFetch("myapp", "/_ploy/x", init, onNextCandidate);
+		expect(onNextCandidate).toHaveBeenCalledTimes(2);
+	});
+
+	it("logs why and after how long it leaves a candidate behind", async () => {
+		const warn = vi.mocked(logger.warn);
+		warn.mockClear();
+		const fetchMock = vi
+			.fn()
+			.mockRejectedValueOnce(connectionError("ECONNREFUSED"))
+			.mockImplementationOnce(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				throw connectionError("ECONNRESET");
+			})
+			.mockResolvedValue(new Response("ok"));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await handlerInternalFetch("myapp", "/_ploy/x", init);
+
+		const [refused, reset] = warn.mock.calls.map(
+			([, details]) => details as { code: string; elapsedMs: number },
+		);
+		expect(refused.code).toBe("ECONNREFUSED");
+		expect(refused.elapsedMs).toBeLessThan(40);
+		expect(reset.code).toBe("ECONNRESET");
+		expect(reset.elapsedMs).toBeGreaterThanOrEqual(45);
+	});
+
 	it("throws the last error once every candidate failed", async () => {
 		const fetchMock = vi
 			.fn()
@@ -256,6 +304,80 @@ describe("handlerInternalFetch", () => {
 			handlerInternalFetch("myapp", "/_ploy/x", init),
 		).rejects.toThrow("fetch failed");
 		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	it.each([
+		["UND_ERR_HEADERS_TIMEOUT", undefined],
+		["UND_ERR_SOCKET", undefined],
+		["ECONNRESET", "read"],
+		["EPIPE", "write"],
+		["EHOSTUNREACH", "read"],
+	])(
+		"does not send a request again that a pod may have received (%s)",
+		async (code, syscall) => {
+			const fetchMock = vi.fn().mockRejectedValue(failedFetch(code, syscall));
+			vi.stubGlobal("fetch", fetchMock);
+
+			await expect(
+				handlerInternalFetch("myapp", "/_ploy/x", init),
+			).rejects.toThrow("fetch failed");
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it("logs the code and duration of every failed call", async () => {
+		const warn = vi.mocked(logger.warn);
+		warn.mockClear();
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockRejectedValueOnce(connectionError("ECONNREFUSED"))
+				.mockRejectedValueOnce(failedFetch("UND_ERR_SOCKET")),
+		);
+
+		await expect(
+			handlerInternalFetch("myapp", "/_ploy/x", init),
+		).rejects.toThrow("fetch failed");
+
+		expect(warn.mock.calls).toEqual([
+			[
+				"Handler pod unreachable, trying next candidate",
+				expect.objectContaining({
+					url: "http://10.0.1.6:8081/_ploy/x",
+					next: "http://10.0.1.7:8081",
+					code: "ECONNREFUSED",
+					elapsedMs: expect.any(Number),
+				}),
+			],
+			[
+				"Handler call failed",
+				expect.objectContaining({
+					url: "http://10.0.1.7:8081/_ploy/x",
+					code: "UND_ERR_SOCKET",
+					elapsedMs: expect.any(Number),
+				}),
+			],
+		]);
+	});
+
+	it("gives a real response and leaves Node's other connections alone", async () => {
+		const server = createServer((request, response) => request.pipe(response));
+		await new Promise<void>((resolve) =>
+			server.listen(0, "127.0.0.1", resolve),
+		);
+		const { port } = server.address() as { port: number };
+		stubEnv({ HANDLER_URL: `http://127.0.0.1:${String(port)}` });
+
+		const response = await handlerInternalFetch("myapp", "/_ploy/x", init);
+
+		expect(response).toBeInstanceOf(Response);
+		expect(await response.json()).toEqual({ hello: "world" });
+		expect(
+			Reflect.get(globalThis, Symbol.for("undici.globalDispatcher.2")),
+		).toBeUndefined();
+		server.closeAllConnections();
+		server.close();
 	});
 
 	it("returns non-2xx responses without retrying", async () => {
@@ -285,5 +407,9 @@ describe("handlerInternalFetch", () => {
 			}),
 		).rejects.toThrow("aborted");
 		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(logger.warn).toHaveBeenLastCalledWith(
+			"Handler call failed",
+			expect.objectContaining({ code: "AbortError" }),
+		);
 	});
 });

@@ -258,7 +258,7 @@ export function createGitHubFileReader(
  */
 export async function resolveGitHubCloneToken(repository: {
 	id: string;
-	userId: string;
+	userId: string | null;
 }): Promise<string | null> {
 	try {
 		const appToken = await getGitHubAppInstallationToken(repository.id, {

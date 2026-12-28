@@ -1052,8 +1052,8 @@ describe("platform provisioning outcomes", () => {
 			undefined,
 			recordOperation,
 		);
-		await manager.ensureRunning(scope);
-		await manager.ensureRunning(scope);
+		await manager.ensureRunning(scope, undefined);
+		await manager.ensureRunning(scope, undefined);
 		await manager.exec(scope, "exit 23");
 		expect(recordOperation.mock.calls).toEqual([["sandbox_create", "success"]]);
 	});
@@ -1072,9 +1072,9 @@ describe("platform provisioning outcomes", () => {
 			undefined,
 			recordOperation,
 		);
-		await expect(manager.ensureRunning(scope)).rejects.toThrow();
-		await expect(manager.ensureRunning(scope)).rejects.toThrow();
-		await manager.ensureRunning(scope);
+		await expect(manager.ensureRunning(scope, undefined)).rejects.toThrow();
+		await expect(manager.ensureRunning(scope, undefined)).rejects.toThrow();
+		await manager.ensureRunning(scope, undefined);
 		expect(recordOperation.mock.calls).toEqual([
 			["sandbox_create", "failure"],
 			["sandbox_restore", "failure"],
@@ -1105,8 +1105,8 @@ describe("platform provisioning outcomes", () => {
 				undefined,
 				recordOperation,
 			);
-			await expect(manager.ensureRunning(scope)).rejects.toThrow();
-			await manager.ensureRunning(scope);
+			await expect(manager.ensureRunning(scope, undefined)).rejects.toThrow();
+			await manager.ensureRunning(scope, undefined);
 			expect(recordOperation.mock.calls).toEqual([
 				["sandbox_restore", "failure"],
 				["sandbox_restore", "success"],
@@ -1126,7 +1126,7 @@ describe("platform provisioning outcomes", () => {
 			},
 			recordOperation,
 		);
-		await expect(manager.ensureRunning(scope)).rejects.toBe(error);
+		await expect(manager.ensureRunning(scope, undefined)).rejects.toBe(error);
 		expect(recordOperation).toHaveBeenCalledWith("sandbox_create", "failure");
 	});
 
@@ -1135,7 +1135,9 @@ describe("platform provisioning outcomes", () => {
 		const manager = managerWith(runtime, null, false, undefined, () => {
 			throw new Error("metrics");
 		});
-		await expect(manager.ensureRunning(scope)).resolves.toMatchObject({
+		await expect(
+			manager.ensureRunning(scope, undefined),
+		).resolves.toMatchObject({
 			status: "running",
 		});
 	});
