@@ -307,6 +307,7 @@ export async function updateConsolidatedPrCommentForCommit(
 					shaPreviewUrl,
 					deploymentPageUrl,
 					deploymentId: d.id,
+					isPrivate: project.deploymentProtection !== "none",
 				};
 			});
 

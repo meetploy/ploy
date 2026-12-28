@@ -63,6 +63,33 @@ const legal = defineCollection({
 	}),
 });
 
+const link = z.object({ label: z.string(), href: z.string() });
+
+const guides = defineCollection({
+	name: "guides",
+	directory: "src/content/guides",
+	include: "**/*.md",
+	schema: z.object({
+		section: z.enum(["deploy", "use-cases", "learn"]),
+		slug: z.string(),
+		/** Position on the section's hub page. */
+		order: z.number(),
+		/** The h1. */
+		title: z.string(),
+		/** Short name used in link lists and breadcrumbs. */
+		label: z.string(),
+		metaTitle: z.string(),
+		description: z.string(),
+		/** First paragraph: answers the page's question on its own. */
+		answer: z.string(),
+		updated: z.string(),
+		/** Project name for the shared deploy section, see src/lib/guides.ts. */
+		project: z.string().optional(),
+		related: z.array(link),
+		docs: z.array(link),
+	}),
+});
+
 export default defineConfig({
-	collections: [changelog, blog, legal],
+	collections: [changelog, blog, legal, guides],
 });

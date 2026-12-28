@@ -74,7 +74,10 @@ export async function generateMetadata({
 	return {
 		title: `${title} | ${SITE_NAME}`,
 		description,
-		alternates: { canonical: canonical(`/features/${slug}`) },
+		alternates: {
+			canonical: canonical(`/features/${slug}`),
+			types: { "text/markdown": canonical(`/features/${slug}.md`) },
+		},
 		openGraph: {
 			title: `${title} | ${SITE_NAME}`,
 			description,
@@ -422,7 +425,7 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 								size="lg"
 								render={<Link prefetch={true} href="/signup" />}
 							>
-								Start for Free
+								Start 7-day trial
 								<ArrowRight className="ml-2 h-4 w-4" />
 							</Button>
 						</div>

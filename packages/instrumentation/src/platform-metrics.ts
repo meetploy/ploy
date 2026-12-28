@@ -128,6 +128,7 @@ export const NEXTJS_CACHE_OPERATIONS = [
 	"tags_get",
 	"tags_revalidate",
 	"lock",
+	"unlock",
 ] as const;
 export type NextjsCacheOperation = (typeof NEXTJS_CACHE_OPERATIONS)[number];
 export const NEXTJS_CACHE_OUTCOMES = [
@@ -141,6 +142,7 @@ export const NEXTJS_CACHE_OUTCOMES = [
 	"error",
 	"degraded",
 	"circuit_open",
+	"disabled",
 ] as const;
 export type NextjsCacheOutcome = (typeof NEXTJS_CACHE_OUTCOMES)[number];
 

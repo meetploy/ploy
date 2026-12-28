@@ -2,7 +2,7 @@
 id: "6"
 slug: "ploy-vs-vercel"
 date: "2026-10-14"
-updated: "2026-11-18"
+updated: "2026-12-25"
 title: "Moving from Vercel to Ploy: a migration guide"
 summary: "How to move a Next.js or Vite app from Vercel to Ploy: import the project and its environment variables, add a ploy.yaml, replace Vercel-specific products with built-in bindings, and repoint the domain. Includes where Vercel is still the better fit."
 categories: ["Guides", "Comparisons"]
@@ -28,12 +28,12 @@ This guide covers the move itself: what maps one to one, what changes, and the s
 | Deploy from GitHub  | Yes, plus Ploy Git for GitHub-free pushes                  | Yes                                  |
 | Preview deployments | Every branch                                               | Every branch                         |
 | Frameworks          | Next.js, Vite, TanStack Start, static sites, plain workers | Next.js and most frontend frameworks |
-| Database            | SQLite per project, included, migrations on deploy         | Marketplace integrations             |
+| Database            | SQLite, included, migrations on deploy                     | Marketplace integrations             |
 | Queues              | Included                                                   | Vercel Queues (beta)                 |
 | Cron                | Included, down to per-second schedules                     | Cron Jobs                            |
 | Durable workflows   | Included, step retries and resume                          | Vercel Workflows                     |
 | Sandboxes           | Included                                                   | Vercel Sandbox                       |
-| AI gateway          | Included, OpenAI-compatible, AI SDK default provider       | AI Gateway                           |
+| AI gateway          | Part of Pro, OpenAI-compatible, AI SDK default provider    | AI Gateway                           |
 | Authentication      | Included (`auth:` in `ploy.yaml`)                          | Marketplace integrations             |
 | Skew protection     | On by default                                              | Available                            |
 | Hosted entry price  | Free; Pro $10/month per organization                       | Hobby free; Pro $20/month plus seats |
@@ -71,7 +71,7 @@ Vercel covers several of these too: Cron Jobs, Vercel Queues, Vercel Workflows, 
 
 ### Predictable cost
 
-The hosted Free plan includes up to 3 repositories and 1 concurrent deployment. Pro is $10 per month (or $100 per year) with unlimited repositories, custom domains, and higher concurrency. Self-hosting is free forever. There are no per-seat charges.
+The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with unlimited repositories, custom domains, and higher concurrency. Self-hosting is free forever. There are no per-seat charges. The AI gateway is part of the Pro plan. A price for model usage is not published yet.
 
 ## Where Vercel is the better fit
 
@@ -113,7 +113,7 @@ Both platforms have an AI gateway. On Ploy, `ai: true` in `ploy.yaml` gives work
 
 ### Which is cheaper?
 
-It depends on usage. Ploy's hosted plans are flat ($0 and $10 per month per organization) and self-hosting is free. Vercel Pro is a $20 monthly platform fee plus $20 per additional seat plus metered usage. See [Vercel pricing explained](/blog/vercel-pricing-explained) and [Ploy pricing](/pricing) for the numbers.
+It depends on usage. Ploy Pro is a flat $10 per month per organization after a 7-day trial, and self-hosting is free. Vercel Pro is a $20 monthly platform fee plus $20 per additional seat plus metered usage. See [Vercel pricing explained](/blog/vercel-pricing-explained) and [Ploy pricing](/pricing) for the numbers.
 
 ## Get started
 

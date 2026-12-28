@@ -10,6 +10,7 @@ import { Navbar } from "@/components/landing/navbar";
 import { FactTable } from "@/components/marketing/fact-table";
 import { JsonLd } from "@/components/seo/json-ld";
 import { getConfig } from "@/lib/config-server";
+import { AI_USAGE_TERMS } from "@/lib/pricing";
 import {
 	breadcrumbList,
 	canonical,
@@ -24,7 +25,7 @@ import type { Metadata } from "next";
 
 const title = "About Ploy: the open-source serverless cloud";
 const description =
-	"What Ploy is, what it includes, how it is licensed, and who builds it. Ploy is an open-source serverless cloud for apps and AI agents, built by Ploy, Inc.";
+	"What Ploy is, what it includes, how it is licensed, and who builds it. Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents, built by Ploy, Inc.";
 
 export const metadata: Metadata = {
 	title: `${title} | ${SITE_NAME}`,
@@ -111,7 +112,7 @@ export default function AboutPage() {
 							],
 							[
 								"Pricing",
-								"Free to self-host; managed Free plan; Pro at $10 per month per organization",
+								`Free to self-host; managed cloud from $10 per month per organization after a 7-day free trial. ${AI_USAGE_TERMS}`,
 							],
 							["Deploys from", "GitHub, or Ploy Git with any git client"],
 							["Company", SITE_LEGAL_NAME],

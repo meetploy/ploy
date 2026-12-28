@@ -73,6 +73,7 @@ export interface AuthUpdateOptions {
 	magicLink?: boolean;
 	emailCode?: boolean;
 	requireEmailVerification?: boolean;
+	verificationLinkSameBrowser?: boolean;
 	signInRecords?: boolean;
 	yes?: boolean;
 	sessionExpiry?: number;
@@ -214,6 +215,14 @@ export function createAuthCommand(): Command {
 		.option(
 			"--no-require-email-verification",
 			"Let unverified password users sign in",
+		)
+		.option(
+			"--verification-link-same-browser",
+			"Sign in from the verification link only in the browser that signed up",
+		)
+		.option(
+			"--no-verification-link-same-browser",
+			"Sign in the first browser that opens the verification link",
 		)
 		.option(
 			"--sign-in-records",
@@ -446,6 +455,9 @@ function printBinding(binding: AuthBinding): void {
 		`  Email verification:   ${binding.requireEmailVerification ? "required" : "not required"}`,
 	);
 	console.log(
+		`  Verification link:    signs in ${binding.verificationLinkSameBrowser ? "only the browser that signed up" : "the first browser to open it"}`,
+	);
+	console.log(
 		`  Sign-in records:      ${binding.signInRecordsEnabled ? "kept for 90 days" : "off"}`,
 	);
 	console.log(`  Session expiry:       ${String(binding.sessionExpiry)}s`);
@@ -657,6 +669,7 @@ export async function buildAuthBindingUpdate(
 		magicLinkEnabled: options.magicLink,
 		emailCodeEnabled: options.emailCode,
 		requireEmailVerification: options.requireEmailVerification,
+		verificationLinkSameBrowser: options.verificationLinkSameBrowser,
 		signInRecordsEnabled: options.signInRecords,
 		signInRecordsConfirmation:
 			options.signInRecords === false && options.yes ? "DELETE" : undefined,

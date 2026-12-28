@@ -1,3 +1,5 @@
+import { SITE_URL } from "@/lib/seo";
+
 import type { FaqItem } from "@/lib/faq";
 
 /** Helpers for the plain-markdown mirrors of marketing pages that AI agents read. */
@@ -19,6 +21,11 @@ export function markdownFaq(items: FaqItem[], heading = "FAQ") {
 		`## ${heading}`,
 		...items.map((item) => `### ${item.question}\n\n${item.answer}`),
 	].join("\n\n");
+}
+
+/** Site-relative links made absolute, for readers outside the site. */
+export function absoluteLinks(markdown: string) {
+	return markdown.replace(/\]\(\//g, `](${SITE_URL}/`);
 }
 
 export function markdownResponse(body: string, canonicalUrl: string) {

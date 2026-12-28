@@ -273,6 +273,42 @@ it("exports Next.js ISR cache aggregates with fixed labels only once used", () =
 	}
 });
 
+it("registers every Next.js ISR cache series with HELP, TYPE and bounded labels", () => {
+	for (const operation of NEXTJS_CACHE_OPERATIONS) {
+		for (const outcome of NEXTJS_CACHE_OUTCOMES) {
+			recordNextjsCacheOperation(operation, outcome);
+		}
+	}
+	recordNextjsCacheOperation("unlock", "disabled");
+	setNextjsCacheUsage(268435456, 12);
+
+	const body = renderPlatformMetrics();
+	for (const [name, type] of [
+		["ploy_nextjs_cache_operations_total", "counter"],
+		["ploy_nextjs_cache_bytes", "gauge"],
+		["ploy_nextjs_cache_projects", "gauge"],
+	] as const) {
+		expect(body).toContain(`# HELP ${name} `);
+		expect(body).toContain(`# TYPE ${name} ${type}`);
+	}
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="unlock",outcome="disabled"} 2',
+	);
+	expect(body).toContain("ploy_nextjs_cache_bytes 268435456");
+	expect(body).toContain("ploy_nextjs_cache_projects 12");
+	const series = body
+		.split("\n")
+		.filter((line) => line.startsWith("ploy_nextjs_cache_operations_total{"));
+	expect(series).toHaveLength(
+		NEXTJS_CACHE_OPERATIONS.length * NEXTJS_CACHE_OUTCOMES.length,
+	);
+	expect(
+		body
+			.split("\n")
+			.filter((line) => /^ploy_nextjs_cache_(bytes|projects) /.test(line)),
+	).toHaveLength(2);
+});
+
 it("exports DB statement aggregates only for the service that observes them", () => {
 	expect(renderPlatformMetrics()).not.toContain("ploy_db_");
 

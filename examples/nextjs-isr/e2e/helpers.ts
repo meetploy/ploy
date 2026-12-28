@@ -151,6 +151,38 @@ export async function revalidatePrices(
 	});
 }
 
+/** Replaces the model list the cron in worker/index.ts watches. */
+export async function setModels(baseUrl: string, models: string) {
+	const response = await fetch(`${baseUrl}/api/models`, {
+		method: "PUT",
+		headers: { "x-revalidate-secret": REVALIDATE_SECRET },
+		body: models,
+	});
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ updated: true });
+}
+
+/**
+ * Delivers a cron tick to the deployment behind `baseUrl` through the
+ * handler's private ingress, the way the platform does (and the way
+ * examples/nextjs-cron's e2e does).
+ */
+export async function triggerCron(baseUrl: string) {
+	const response = await fetch("http://localhost:8081/_ploy/cron/trigger", {
+		method: "POST",
+		headers: {
+			"X-Ploy-Cron-Trigger": "true",
+			"X-Ploy-Cron-Name": "REFRESH_PRICES",
+			"X-Ploy-Cron-Expression": "* * * * *",
+			"X-Ploy-Cron-Scheduled-Time": String(Date.now()),
+			"X-Ploy-Host": new URL(baseUrl).hostname,
+		},
+	});
+	expect(response.headers.get("content-type")).toContain("application/json");
+	expect(await response.json()).toEqual({ success: true, noRetry: false });
+	expect(response.status).toBe(200);
+}
+
 /**
  * Submits the /actions form the way a browser without JavaScript does: a
  * multipart POST carrying the server action's id field.

@@ -132,6 +132,12 @@ export interface AuthSettings {
 	 * enforced while an email sender is configured.
 	 */
 	requireEmailVerification: boolean;
+	/**
+	 * Sign in from the email verification link only in the browser that signed
+	 * up; elsewhere the link asks for a click and only verifies the address. Off,
+	 * the first browser to open the link is signed in.
+	 */
+	verificationLinkSameBrowser?: boolean;
 	/** Enabled social providers with their credentials. */
 	providers: Partial<Record<AuthProviderId, OAuthCredentials>>;
 	/** Per-email wording overrides. */
@@ -164,6 +170,27 @@ export interface RateLimiter {
 		limit: number,
 		windowSeconds: number,
 	) => Promise<RateLimitResult>;
+}
+
+export type SignInResult =
+	| "success"
+	| "wrong_password"
+	/** No account with a password has this email address. */
+	| "unknown_email"
+	/** A rate limit, an unverified address or the app's hook said no. */
+	| "refused";
+
+/** How one password sign-in ended, for counting. */
+export interface SignInAttempt {
+	result: SignInResult;
+	email: string | null;
+	/**
+	 * The visitor's address; app servers may pass any address they like. Null
+	 * when the project keeps no request logs.
+	 */
+	clientIp: string | null;
+	/** Whether the platform's edge saw `clientIp` itself. */
+	seenByEdge: boolean;
 }
 
 /**
@@ -203,6 +230,11 @@ export interface AuthRuntime {
 	rpName: string;
 	/** Sends auth emails. Null or missing when email is not configured. */
 	email?: AuthEmailSender | null;
+	/**
+	 * Told how each password sign-in ended. Must return at once and never
+	 * decides anything: the response is the same with and without it.
+	 */
+	onSignInAttempt?: (attempt: SignInAttempt) => void;
 	/** Reports a failed send; auth requests never fail because of one. */
 	onEmailError?: (error: unknown, kind: string) => void;
 	fetch?: typeof fetch;

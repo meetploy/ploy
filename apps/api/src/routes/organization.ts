@@ -2548,6 +2548,8 @@ const authBindingSchema = z.object({
 	/** Verified custom domains of the project and their parents. */
 	cookieDomainOptions: z.array(z.string()),
 	requireEmailVerification: z.boolean(),
+	/** Sign in from the email verification link only in the sign-up browser. */
+	verificationLinkSameBrowser: z.boolean(),
 	/** Call the deployment's `auth` hooks on sign-up, sign-in and other events. */
 	hooksEnabled: z.boolean(),
 	signInRecordsEnabled: z
@@ -2604,6 +2606,7 @@ function serializeAuthBinding(
 		cookieDomain: binding.cookieDomain,
 		cookieDomainOptions,
 		requireEmailVerification: binding.requireEmailVerification,
+		verificationLinkSameBrowser: binding.verificationLinkSameBrowser,
 		hooksEnabled: binding.hooksEnabled,
 		signInRecordsEnabled: binding.signInRecordsSince !== null,
 		emailDomainId: binding.emailDomainId,
@@ -2857,6 +2860,7 @@ const updateAuthBindingSettingsSchema = z.object({
 	/** Share the session across this domain's subdomains; null is host-only. */
 	cookieDomain: z.string().trim().max(253).nullable().optional(),
 	requireEmailVerification: z.boolean().optional(),
+	verificationLinkSameBrowser: z.boolean().optional(),
 	hooksEnabled: z.boolean().optional(),
 	signInRecordsEnabled: z
 		.boolean()

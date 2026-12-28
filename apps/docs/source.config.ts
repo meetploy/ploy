@@ -5,6 +5,8 @@ import {
 	metaSchema,
 } from "fumadocs-mdx/config";
 
+import { remarkStripPageTitle } from "./lib/remark-strip-page-title";
+
 // You can customise Zod schemas for frontmatter and `meta.json` here
 // see https://fumadocs.vercel.app/docs/mdx/collections#define-docs
 export const docs = defineDocs({
@@ -28,6 +30,6 @@ export default defineConfig({
 	// build context), which the page then omits rather than faking a date.
 	lastModifiedTime: "git",
 	mdxOptions: {
-		// MDX options
+		remarkPlugins: [remarkStripPageTitle],
 	},
 });

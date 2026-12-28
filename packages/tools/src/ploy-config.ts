@@ -76,6 +76,8 @@ export interface PloyAuthConfig {
 	allow_signups?: boolean;
 	/** Seeds a new auth binding only; the dashboard decides afterwards. Defaults to true. */
 	require_email_verification?: boolean;
+	/** Seed new production auth bindings only; defaults false. Dashboard settings win on redeploy. */
+	verification_link_same_browser?: boolean;
 }
 
 /**
@@ -1145,7 +1147,11 @@ export function validatePloyConfig(
 		}
 	}
 
-	for (const key of ["allow_signups", "require_email_verification"] as const) {
+	for (const key of [
+		"allow_signups",
+		"require_email_verification",
+		"verification_link_same_browser",
+	] as const) {
 		if (
 			config.auth?.[key] !== undefined &&
 			typeof config.auth[key] !== "boolean"

@@ -9,9 +9,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Next.js
 
-Ploy provides first-class support for Next.js applications with access to
-Cloudflare-compatible D1 and KV bindings, plus queues and workflows, through a
-simple integration package.
+To deploy a Next.js app on Ploy, add a `ploy.yaml` with `kind: nextjs` and push.
+The `@meetploy/nextjs` package gives your server code a SQLite database, queues,
+workflows, cron, and key-value state through `getPloyContext()`.
 
 ## Installation
 
@@ -36,27 +36,28 @@ Add a dev script to your `package.json`:
 Create a `ploy.yaml` file in your project root:
 
 ```yaml title="ploy.yaml"
-kind: dynamic
-build: pnpm build
-out: dist
+kind: nextjs
 ```
 
-Update your `next.config.ts` to initialize Ploy bindings in development:
+Update your `next.config.mjs` to initialize Ploy bindings in development:
 
-```typescript title="next.config.ts"
-import type { NextConfig } from "next";
+```js title="next.config.mjs"
 import { initPloyForDev } from "@meetploy/nextjs";
 
 if (process.env.NODE_ENV === "development") {
 	await initPloyForDev();
 }
 
-const nextConfig: NextConfig = {
+/** @type {import("next").NextConfig} */
+const nextConfig = {
 	output: "standalone",
 };
 
 export default nextConfig;
 ```
+
+Use the `.mjs` file name: Next.js loads `next.config.ts` as CommonJS, where the
+top-level `await` fails with `await is not defined`.
 
 <Callout type="info">
 	The `initPloyForDev()` function reads your `ploy.yaml` and sets up mock
@@ -68,7 +69,7 @@ export default nextConfig;
 Ploy builds Next.js 16 and later. Next.js 15 is past the Next.js team's
 support window and no longer receives security fixes, but it still builds:
 the build log shows a warning instead of failing. Builds of older majors fail
-with OpenNext's version check:
+with this version check:
 
 ```text
 ERROR Next.js version 14.2.30 is not supported by the Next.js team.
@@ -76,9 +77,19 @@ ERROR Next.js version 14.2.30 is not supported by the Next.js team.
 
 Upgrade to a supported major when you can.
 
-## Build-time page cache
+## Page cache
 
 By default, Ploy's generated Next.js adapter disables persistent page caching.
+`nextjs.cache` in `ploy.yaml` selects one of three modes:
+
+| Value                | Behavior                                                                                        |
+| -------------------- | ----------------------------------------------------------------------------------------------- |
+| `disabled` (default) | No persistent page cache.                                                                       |
+| `static`             | Read-only build-time prerenders. Builds reject `revalidate`.                                    |
+| `isr`                | Incremental static regeneration: time-based `revalidate`, `revalidateTag` and `revalidatePath`. |
+
+### Build-time page cache
+
 For apps that only need build-time prerenders, opt into a read-only cache:
 
 ```yaml title="ploy.yaml"
@@ -95,9 +106,158 @@ Ploy's response instrumentation still applies.
 
 The cache is **read-only until the next deployment**. Do not enable it for apps
 that need ISR, on-demand revalidation (`revalidatePath` / `revalidateTag`), mutable
-cached fetches, or runtime cache writes. Builds reject timed page revalidation;
-other runtime revalidation APIs are not supported by this cache. No writable
-cache, queue, or additional bindings are provisioned.
+cached fetches, or runtime cache writes; use `cache: isr` for those. Builds reject
+timed page revalidation; other runtime revalidation APIs are not supported by this
+cache. No writable cache, queue, or additional bindings are provisioned.
+
+### Incremental static regeneration
+
+`cache: isr` adds a writable cache to the build-time prerenders, so pages with
+`revalidate` are cached and regenerated in the background, and on-demand
+revalidation works:
+
+```yaml title="ploy.yaml"
+kind: nextjs
+nextjs:
+  cache: isr
+```
+
+```typescript title="app/pricing/page.tsx"
+export const revalidate = 60;
+
+export default async function Page() {
+	const prices = await fetch("https://api.example.com/prices", {
+		next: { tags: ["prices"] },
+	}).then((response) => response.json());
+	return <PriceTable prices={prices} />;
+}
+```
+
+```typescript title="app/api/revalidate/route.ts"
+import { revalidateTag } from "next/cache";
+
+export async function POST() {
+	revalidateTag("prices", { expire: 0 });
+	return Response.json({ revalidated: true });
+}
+```
+
+- A new deployment starts from its build-time prerenders, then caches what it
+  renders. Each deployment keeps its own entries, so it never serves another
+  build's HTML.
+- Once a page is older than its `revalidate`, the next request gets the cached
+  page (`stale`) while it regenerates in the background; later requests get the
+  new page.
+- `revalidateTag` and `revalidatePath` from `next/cache` work in route handlers
+  and server actions. Tags are per project, so a revalidation also covers that
+  project's preview and rollback deployments.
+- If a revalidation in a route handler or server action could not be recorded,
+  for example because the cache is unavailable, the response is replaced with a
+  `503 Service Unavailable` (`retry-after: 1`, `cache-control: no-store`) and the
+  reason is logged to your deployment's logs. Retry the request: a revalidation
+  never silently fails, so cached pages are not left stale.
+- Cached data from `fetch` with `next.revalidate` or `next.tags`, and from
+  `unstable_cache`, is stored in the same cache.
+- Pages Router `res.revalidate()` in an API route works only with `cache: isr`.
+  In the other modes it is not supported.
+- Pages are served from and stored in the cache only for `GET` and `HEAD`
+  requests. Other methods, such as server actions, and draft mode always render.
+
+If the cache is unavailable, requests render as if it were disabled: they do
+not fail. The only exception is a revalidation that could not be recorded, which
+answers `503` as described above.
+
+#### Revalidating from cron, queue and workflow handlers
+
+`revalidateTag` from `next/cache` only works inside a Next.js request. In your
+[background handlers](#background-handlers), use the helpers from
+`@meetploy/nextjs`:
+
+```typescript title="worker/index.ts"
+import { revalidatePath, revalidateTag } from "@meetploy/nextjs";
+
+export default {
+	async scheduled(event, env, ctx) {
+		if (await pricesChanged(env)) {
+			await revalidateTag("prices");
+			await revalidatePath("/pricing");
+		}
+	},
+} satisfies Ploy;
+```
+
+| Helper                        | Revalidates                                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `revalidateTag(tag)`          | Every cached page and fetch with that tag                                                              |
+| `revalidatePath(path, type?)` | The page at `path`, with the same tags as Next.js's `revalidatePath`; `type` is `"page"` or `"layout"` |
+
+Both work in `scheduled`, `message`, workflow and `timer` handlers and resolve to
+`true` once the revalidation took effect. The next request to an affected page
+renders fresh. They resolve to `false` instead of throwing when the revalidation
+could not be recorded (the cache is unavailable) and log the reason as an error
+to your deployment's logs, and also when the deployment was not built with
+`cache: isr`. Retry on `false`, for example by running the same check again on
+the next cron tick. They throw only for an empty tag, a tag longer than 256
+characters, or an unknown `type`. In `ploy dev`, they log and do nothing:
+`next dev` keeps its own cache.
+
+#### Cache headers
+
+Responses of pages that go through the cache carry these headers:
+
+| Header                                | Meaning                                                                                                                       |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `x-ploy-cache: hit`                   | Served from the cache                                                                                                         |
+| `x-ploy-cache: stale`                 | Served from the cache past its `revalidate`; a new version is rendering in the background                                     |
+| `x-ploy-cache: miss`                  | Rendered now, and cached for the next request                                                                                 |
+| `x-ploy-cache: bypass`                | Rendered without the cache: a non-`GET`/`HEAD` request, draft mode, an entry too large to cache, or the cache was unavailable |
+| `age`                                 | Seconds since the served entry was rendered, on `hit` and `stale`                                                             |
+| `x-nextjs-cache` / `x-opennext-cache` | Next.js's own view: `HIT`, `STALE`, `MISS` or `REVALIDATED`                                                                   |
+
+Dynamic routes and static assets never touch the cache and carry no
+`x-ploy-cache` header.
+
+To confirm a page is cached, request it twice against a deployment:
+
+```bash
+curl -s -o /dev/null -D - https://<your-deployment>/pricing | grep -iE 'x-ploy-cache|^age'
+# x-ploy-cache: miss
+curl -s -o /dev/null -D - https://<your-deployment>/pricing | grep -iE 'x-ploy-cache|^age'
+# x-ploy-cache: hit
+# age: 3
+```
+
+The first request after a deployment can already be a `hit` when the page was
+prerendered at build time.
+
+#### Limits
+
+| Limit                  | Value                                                             |
+| ---------------------- | ----------------------------------------------------------------- |
+| Entry size             | 1 MiB per page or fetch result                                    |
+| Cache size per project | 64 MiB, entries and tags together                                 |
+| Tags per project       | 10,000, each up to 256 characters                                 |
+| Entry lifetime         | Twice the page's `revalidate`, at least 1 hour and at most 7 days |
+| Tag lifetime           | 30 days                                                           |
+
+An entry larger than 1 MiB is never stored, so that page renders on every
+request (`x-ploy-cache: miss` or `bypass`). When a project reaches its quota,
+its own entries are dropped to make room: those of its other deployments first,
+oldest first, then those closest to expiry; a page that still does not fit
+renders on every request. Entries of a deployment that a newer deployment of the
+same project has replaced are removed after 24 hours without writes. Entries of
+pages without a `revalidate`, which only change on demand, also expire after 7
+days, and the page then renders once more.
+
+When a revalidated tag cannot be stored, because the project already has 10,000
+tags or is at its quota, the revalidation still takes effect: every page and
+fetch result the project cached before it is treated as stale and regenerated.
+The cache is shared by all projects, so when it is under pressure overall, new
+entries are not stored for a while and pages render normally
+(`x-ploy-cache: bypass`) until it recovers; a project using much more than its
+share is trimmed first.
+
+### Custom adapter configuration
 
 Ploy generates adapter configuration only when your app does not supply its own.
 Project-owned `open-next.config.ts` files, including edits to generated files,
@@ -229,7 +389,7 @@ Now `getPloyContext()` returns properly typed bindings:
 ```typescript
 const { env } = getPloyContext();
 // env.DB is typed as Database
-// env.STATE is typed as StateBinding (Cloudflare KV-compatible)
+// env.STATE is typed as StateBinding
 ```
 
 ## Next Steps

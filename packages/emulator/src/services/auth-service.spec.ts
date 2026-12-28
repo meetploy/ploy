@@ -429,6 +429,35 @@ it("normalizes an omitted interval when updating the emulator idle lifetime", as
 	expect((await update({ sessionUpdateAge: 300 })).status).toBe(400);
 });
 
+it("applies the verification link setting saved in the dev dashboard", async () => {
+	const dashboard = new Hono();
+	createDashboardRoutes(dashboard, manager, { auth: { binding: "AUTH_DB" } });
+	const saved = await dashboard.request("/api/auth/settings", {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ verificationLinkSameBrowser: true }),
+	});
+	expect(await saved.json()).toMatchObject({
+		verificationLinkSameBrowser: true,
+	});
+
+	const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+	await app.request("http://localhost:4003/signup", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ email: "a@example.com", password: "password123" }),
+	});
+	const [summary] = listEmulatorEmails(manager.emulatorDb);
+	const email = getEmulatorEmail(manager.emulatorDb, summary.id);
+	const query = /email\/verify(\?\S+)/.exec(email?.text ?? "")?.[1];
+	const opened = await app.request(
+		`http://localhost:4003/email/verify${query}`,
+	);
+	expect(opened.status).toBe(200);
+	expect(opened.headers.get("Set-Cookie")).toBeNull();
+	expect(await opened.text()).toContain("Verify a@example.com");
+});
+
 describe("shared emulator origin policy", () => {
 	it("uses the serving host rather than Origin to scope cookies", async () => {
 		manager.emulatorDb

@@ -8,6 +8,7 @@ import {
 	Link2,
 	Mail,
 	MailCheck,
+	MonitorCheck,
 	Database,
 } from "lucide-react";
 import Link from "next/link";
@@ -534,7 +535,21 @@ function EmailSettings({
 						onChange({ ...draft, requireVerification });
 					}}
 					disabled={disabled}
-					icon={<MailCheck className="mt-0.5 h-4 w-4 text-muted-foreground" />}
+					icon={
+						<MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+					}
+				/>
+				<SettingRow
+					title="Sign in only in the browser that signed up"
+					description="Elsewhere, the verification link asks for a click before it verifies the address, and users sign in normally. When off, the link signs in the first browser that opens it, on any device."
+					checked={draft.verificationLinkSameBrowser}
+					onCheckedChange={(verificationLinkSameBrowser) => {
+						onChange({ ...draft, verificationLinkSameBrowser });
+					}}
+					disabled={disabled}
+					icon={
+						<MonitorCheck className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+					}
 				/>
 				<div className="grid gap-4 md:grid-cols-2">
 					<div className="space-y-2">
@@ -689,6 +704,7 @@ function SessionDomainSetting({
 
 interface EmailDraft {
 	requireVerification: boolean;
+	verificationLinkSameBrowser: boolean;
 	domainId: string;
 	localPart: string;
 	fromName: string;
@@ -697,6 +713,7 @@ interface EmailDraft {
 function emailDraft(authBinding: AuthBinding): EmailDraft {
 	return {
 		requireVerification: authBinding.requireEmailVerification,
+		verificationLinkSameBrowser: authBinding.verificationLinkSameBrowser,
 		domainId: authBinding.emailDomainId ?? PLATFORM_DOMAIN,
 		localPart: authBinding.emailFromLocalPart,
 		fromName: authBinding.emailFromName ?? "",
@@ -805,6 +822,8 @@ function AuthSettingsPanel({
 	const savedEmail = emailDraft(authBinding);
 	const emailChanged =
 		emailSettings.requireVerification !== savedEmail.requireVerification ||
+		emailSettings.verificationLinkSameBrowser !==
+			savedEmail.verificationLinkSameBrowser ||
 		emailSettings.domainId !== savedEmail.domainId ||
 		emailSettings.localPart !== savedEmail.localPart ||
 		emailSettings.fromName.trim() !== savedEmail.fromName;
@@ -904,6 +923,8 @@ function AuthSettingsPanel({
 				...(emailChanged
 					? {
 							requireEmailVerification: emailSettings.requireVerification,
+							verificationLinkSameBrowser:
+								emailSettings.verificationLinkSameBrowser,
 							emailDomainId:
 								emailSettings.domainId === PLATFORM_DOMAIN
 									? null

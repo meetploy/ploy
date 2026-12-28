@@ -174,6 +174,7 @@ interface EmulatorAuthSettingsRow {
 	session_cookie_cache_max_age: number;
 	allow_signups: number;
 	require_email_verification: number;
+	verification_link_same_browser: number;
 	require_name: number;
 	email_templates: string | null;
 	cookie_domain: string | null;
@@ -187,6 +188,7 @@ function serializeEmulatorAuthSettings(settings: EmulatorAuthSettingsRow) {
 		sessionCookieCacheMaxAge: settings.session_cookie_cache_max_age,
 		allowSignups: settings.allow_signups === 1,
 		requireEmailVerification: settings.require_email_verification === 1,
+		verificationLinkSameBrowser: settings.verification_link_same_browser === 1,
 		requireName: settings.require_name === 1,
 		emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
 		cookieDomain: settings.cookie_domain,
@@ -551,6 +553,7 @@ export function createDashboardRoutes(
 						sessionCookieCacheMaxAge: AUTH_SESSION_DEFAULTS.cookieCacheMaxAge,
 						allowSignups: true,
 						requireEmailVerification: true,
+						verificationLinkSameBrowser: false,
 						requireName: false,
 						emailTemplates: null,
 						cookieDomain: null,
@@ -575,6 +578,7 @@ export function createDashboardRoutes(
 					sessionCookieCacheMaxAge?: number;
 					allowSignups?: boolean;
 					requireEmailVerification?: boolean;
+					verificationLinkSameBrowser?: boolean;
 					requireName?: boolean;
 					emailTemplates?: unknown;
 					cookieDomain?: string | null;
@@ -642,6 +646,10 @@ export function createDashboardRoutes(
 				if (body.requireEmailVerification !== undefined) {
 					updates.push("require_email_verification = ?");
 					values.push(body.requireEmailVerification ? 1 : 0);
+				}
+				if (body.verificationLinkSameBrowser !== undefined) {
+					updates.push("verification_link_same_browser = ?");
+					values.push(body.verificationLinkSameBrowser ? 1 : 0);
 				}
 				if (body.requireName !== undefined) {
 					updates.push("require_name = ?");

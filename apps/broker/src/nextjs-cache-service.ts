@@ -2,7 +2,8 @@
 // its own lazy Redis client, the process-wide circuit breaker and memory
 // valve, the runtime route handler and the sweeper. A configuration the cache
 // must not run with (DB 0) disables it: the route then answers every call
-// with a miss, so ISR deployments render normally.
+// with a miss, so ISR deployments render normally. The runtime off switch
+// (nextjs-cache-switch.ts) does the same without a restart.
 
 import { logger } from "@meetploy/logger";
 
@@ -11,6 +12,10 @@ import {
 	recomputeNextjsCacheGlobal,
 	startNextjsCacheSweeper,
 } from "./nextjs-cache-sweeper.js";
+import {
+	createNextjsCacheSwitch,
+	type NextjsCacheSwitch,
+} from "./nextjs-cache-switch.js";
 import {
 	createRedisMemoryGuard,
 	NextjsCacheCircuitBreaker,
@@ -26,6 +31,8 @@ import {
 	createNextjsCacheRuntimeHandler,
 	createNextjsCacheStore,
 	createScopeVerifier,
+	markNextjsCacheGloballyStale,
+	withTimeout,
 	type NextjsCacheConnection,
 	type NextjsCacheScope,
 } from "./routes/nextjs-cache.js";
@@ -39,6 +46,8 @@ export interface NextjsCacheServiceOptions {
 	checkScope: (scope: NextjsCacheScope) => Promise<boolean>;
 	activeProjects?: ActiveProjectsCheck;
 	connection?: NextjsCacheConnection;
+	/** Reads the off-switch file; tests pass their own. */
+	readSwitch?: (path: string) => Promise<string>;
 }
 
 export interface NextjsCacheService {
@@ -46,7 +55,9 @@ export interface NextjsCacheService {
 	/** The cache's client; absent while the cache is disabled. */
 	redis?: Redis;
 	disabledReason?: string;
-	/** Starts the sweeper; returns its cleanup. */
+	/** The runtime off switch; absent while the cache is disabled. */
+	switch?: NextjsCacheSwitch;
+	/** Starts the sweeper and the off-switch poller; returns their cleanup. */
 	startSweeper: () => () => Promise<void>;
 }
 
@@ -67,18 +78,46 @@ export function createNextjsCacheService(
 		};
 	}
 	const redis = createNextjsCacheRedis(limits, options.connection);
+	const connect = connectOnFirstUse(redis, () =>
+		recomputeNextjsCacheGlobal(redis),
+	);
+	const cacheSwitch = createNextjsCacheSwitch(
+		options.env ?? process.env,
+		() =>
+			withTimeout(
+				(async () => {
+					await connect();
+					return await markNextjsCacheGloballyStale(redis, undefined, limits);
+				})(),
+				limits.operationTimeoutMs,
+			),
+		options.readSwitch,
+	);
 	const handler = createNextjsCacheRuntimeHandler({
 		store: createNextjsCacheStore(redis, limits),
 		limits,
-		connect: connectOnFirstUse(redis, () => recomputeNextjsCacheGlobal(redis)),
+		connect,
 		breaker: new NextjsCacheCircuitBreaker(limits),
 		memory: createRedisMemoryGuard(redis, limits),
 		verifyScope: createScopeVerifier(options.checkScope, limits.scopeMemoMs),
+		isDisabled: () => cacheSwitch.disabled(),
+		revalidationCovered: () => cacheSwitch.revalidationsCovered(),
 	});
 	return {
 		handler,
 		redis,
-		startSweeper: () =>
-			startNextjsCacheSweeper(redis, limits, options.activeProjects),
+		switch: cacheSwitch,
+		startSweeper: () => {
+			const stopSwitch = cacheSwitch.start();
+			const stopSweeper = startNextjsCacheSweeper(
+				redis,
+				limits,
+				options.activeProjects,
+				() => cacheSwitch.disabled(),
+			);
+			return async () => {
+				await Promise.all([stopSwitch(), stopSweeper()]);
+			};
+		},
 	};
 }

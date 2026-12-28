@@ -354,13 +354,15 @@ export function createPloyIsrOverrides({ getCloudflareContext, staticAssetsCache
 				revalidating.add(url);
 				const task = (async () => {
 					let response = null;
+					let revalidated = false;
 					try {
 						if (!(await facade.lock(url))) return;
 						response = await facade.revalidate(url, {
 							"x-prerender-revalidate": (globalThis.process && process.env.NEXT_PREVIEW_MODE_ID) || "",
 							"x-isr": "1",
 						});
-						if (!response || response.status !== 200 || response.headers.get("x-nextjs-cache") !== "REVALIDATED") {
+						revalidated = Boolean(response) && response.status === 200 && response.headers.get("x-nextjs-cache") === "REVALIDATED";
+						if (!revalidated) {
 							warn("background revalidation did not complete", url + (response ? " " + response.status : ""));
 						}
 					} catch (error) {
@@ -370,6 +372,16 @@ export function createPloyIsrOverrides({ getCloudflareContext, staticAssetsCache
 						try {
 							await (response && response.body ? response.body.cancel() : undefined);
 						} catch {}
+						// Release the cross-pod lock now rather than at its TTL, so a
+						// revalidate window shorter than the TTL is honoured. After a
+						// failure the lock stays, so the next try waits for its TTL.
+						if (revalidated && typeof facade.unlock === "function") {
+							try {
+								await facade.unlock(url);
+							} catch (error) {
+								warn("revalidation lock was not released", errorMessage(error));
+							}
+						}
 					}
 				})();
 				if (cloudflare.ctx && typeof cloudflare.ctx.waitUntil === "function") {

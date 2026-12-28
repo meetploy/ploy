@@ -1,9 +1,13 @@
+import { AgentOperations } from "@/components/landing/agent-operations";
+import { BackgroundTriggers } from "@/components/landing/background-triggers";
 import CallToAction from "@/components/landing/cta";
+import { DeployTargets } from "@/components/landing/deploy-targets";
 import { Faq } from "@/components/landing/faq";
 import Features from "@/components/landing/features";
 import Footer from "@/components/landing/footer";
 import { HeroRSC } from "@/components/landing/hero-rsc";
 import { PricingPlans } from "@/components/landing/pricing-plans";
+import { Reliability } from "@/components/landing/reliability";
 import { JsonLd } from "@/components/seo/json-ld";
 import { getConfig } from "@/lib/config-server";
 import { faqItems } from "@/lib/faq";
@@ -84,6 +88,10 @@ export default function Home() {
 			<JsonLd id="ld-faq" data={faqPage(faqItems)} />
 
 			<HeroRSC />
+			<DeployTargets />
+			<AgentOperations />
+			<BackgroundTriggers docsUrl={config.docsUrl} />
+			<Reliability />
 			<Features />
 			<PricingPlans />
 			<Faq />

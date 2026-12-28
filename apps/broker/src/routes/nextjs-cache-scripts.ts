@@ -6,8 +6,7 @@
 // a per-project tag count, and a global ceiling for all ISR bytes shared
 // fairly between the projects that use it. Entries, tag records, markers and
 // locks always carry a TTL; the accounting keys never do, so `volatile-lru`
-// cannot evict the counters admission depends on. See
-// docs/plans/nextjs-isr.md, "M0 findings" d and the M1 review notes.
+// cannot evict the counters admission depends on.
 //
 // Accounting follows real Redis memory: every write is charged the jemalloc
 // size class of each string it stores (value, key name, hash field and sorted
@@ -216,6 +215,25 @@ export function resolveNextjsCacheLimits(
 		limits.minEntryTtlMs = limits.maxEntryTtlMs;
 	}
 	return limits;
+}
+
+/**
+ * Whether an off-switch value (`NEXTJS_CACHE_DISABLED` or the switch file)
+ * means "disabled": only `true` or `1`, case and whitespace ignored.
+ */
+export function parseNextjsCacheDisabled(value: string | undefined): boolean {
+	const normalized = value?.trim().toLowerCase();
+	return normalized === "true" || normalized === "1";
+}
+
+/**
+ * `NEXTJS_CACHE_DISABLED=true` (or `1`): the off switch's startup default,
+ * used until the switch file says otherwise (see `nextjs-cache-switch.ts`).
+ */
+export function nextjsCacheDisabled(
+	env: Record<string, string | undefined> = process.env,
+): boolean {
+	return parseNextjsCacheDisabled(env.NEXTJS_CACHE_DISABLED);
 }
 
 /**
@@ -592,7 +610,7 @@ end
 -- project stale. Those are bounded per project by maxTags tag records of at
 -- most 512 charged bytes each (98-byte record, 36-character project id) and
 -- one 352-byte marker, so the retry bound grows by that much per over-share
--- project (see docs/plans/nextjs-isr.md, "Fair share at the ceiling").
+-- project.
 local function make_room(p, writer_bytes, delta, ceiling, headroom, budget, now, pending_ttl, pending_cap)
   local total = tonumber(redis.call('GET', GLOBAL) or '0') or 0
   if total + delta <= ceiling and (delta <= 0 or total + delta <= ceiling - headroom) then
@@ -788,11 +806,16 @@ return mark_stale(project(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3]), tonumb
 `;
 
 /**
- * KEYS: global stale marker. ARGV: atMs, ttlMs. Raises the platform-wide
- * staleBefore marker (set when ISR is re-enabled after an off switch).
+ * KEYS: global stale marker. ARGV: atMs ('' for Redis TIME), ttlMs. Raises
+ * the platform-wide staleBefore marker (set when ISR is re-enabled after an
+ * off switch). Returns the marker.
  */
 export const MARK_GLOBAL_STALE_SCRIPT = `
 local at = tonumber(ARGV[1])
+if not at then
+  local t = redis.call('TIME')
+  at = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+end
 local current = tonumber(redis.call('GET', KEYS[1]) or '0') or 0
 if current > at then at = current end
 redis.call('SET', KEYS[1], at, 'PX', tonumber(ARGV[2]))
@@ -811,8 +834,9 @@ return freed
 `;
 
 /**
- * KEYS: lock, lockWindow. ARGV: ttlMs, maxLocksPerWindow.
- * Returns 'acquired', 'busy' or 'rejected'.
+ * KEYS: lock, lockWindow. ARGV: ttlMs, maxLocksPerWindow, ownerToken.
+ * Returns 'acquired', 'busy' or 'rejected'. The lock holds the owner's token,
+ * so only that owner can release it early; the TTL frees it after a crash.
  */
 export const LOCK_SCRIPT = `
 local ttl = tonumber(ARGV[1])
@@ -823,10 +847,22 @@ end
 if taken > tonumber(ARGV[2]) then
   return 'rejected'
 end
-if redis.call('SET', KEYS[1], '1', 'NX', 'PX', ttl) then
+if redis.call('SET', KEYS[1], ARGV[3], 'NX', 'PX', ttl) then
   return 'acquired'
 end
 return 'busy'
+`;
+
+/**
+ * KEYS: lock. ARGV: ownerToken. Deletes the lock only while it still holds
+ * the caller's token, so a holder whose lock expired and was taken over can
+ * never release the new holder's. Returns 1 when released, else 0.
+ */
+export const UNLOCK_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
 `;
 
 /**

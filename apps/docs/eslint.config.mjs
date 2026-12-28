@@ -3,6 +3,7 @@ import { react } from "@abinnovision/eslint-config-react";
 
 /** @type {import("eslint").Linter.Config[]} */
 export default [
+	{ ignores: ["**/*.e2e.ts"] },
 	...lint,
 	...react,
 	{

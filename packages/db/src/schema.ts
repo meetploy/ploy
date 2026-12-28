@@ -240,6 +240,22 @@ export function validateEncryptionKey(): void {
 	getEncryptionKeys();
 }
 
+/**
+ * A 32-byte key derived from the newest `ENCRYPTION_KEY` for one purpose, named
+ * by `info`. For keyed hashes; rotating the key changes it.
+ */
+export function deriveSecretKey(info: string): Buffer {
+	return Buffer.from(
+		hkdfSync(
+			"sha256",
+			Buffer.from(getEncryptionKeys()[0], "utf8"),
+			Buffer.alloc(0),
+			Buffer.from(info, "utf8"),
+			SECRET_KEY_BYTES,
+		),
+	);
+}
+
 export function isEncryptedSecret(value: string): boolean {
 	return value.startsWith(SECRET_FORMAT_PREFIX);
 }
@@ -1064,9 +1080,11 @@ export const project = snakeCase.table(
 		// Commit message markers that skip a deployment, on top of the
 		// built-in [skip deploy], [skip ci] and [skip].
 		deploySkipMarkers: text().array().notNull().default([]),
+		// New projects start with private previews. The default lives on the
+		// column, so every insert that names no protection gets it.
 		deploymentProtection: deploymentProtectionEnum()
 			.notNull()
-			.default(DeploymentProtection.NONE),
+			.default(DeploymentProtection.PREVIEWS),
 		requestLogs: requestLogsEnum().notNull().default(RequestLogs.FULL),
 	},
 	(table) => [
@@ -2646,6 +2664,8 @@ export const projectAuthBinding = snakeCase.table(
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(true), // Require email verification
+		// Sign in from the email verification link only in the sign-up browser.
+		verificationLinkSameBrowser: boolean().notNull().default(false),
 		requireName: boolean().notNull().default(false), // Require name during signup
 		// Shown to the app's users instead of the project name; null shows that.
 		displayName: text(),
@@ -2919,6 +2939,24 @@ export const deploymentAccessToken = snakeCase.table(
 		index("deployment_access_token_project_id_idx").on(table.projectId),
 		index("deployment_access_token_user_id_idx").on(table.userId),
 		index("deployment_access_token_expires_at_idx").on(table.expiresAt),
+	],
+);
+
+// Managers who closed the dashboard notice about a project's public previews.
+export const previewNoticeDismissal = snakeCase.table(
+	"preview_notice_dismissal",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.projectId, table.userId] }),
+		index("preview_notice_dismissal_user_id_idx").on(table.userId),
 	],
 );
 

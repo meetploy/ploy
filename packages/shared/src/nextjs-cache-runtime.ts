@@ -138,6 +138,10 @@ export function initializeNextjsCache(cacheService, endpoint, selfService, optio
 		return { entry, staleBefore: staleBefore(result) };
 	};
 
+	// Owner tokens of the regeneration locks this facade took, so it can
+	// release them early; they never leave the facade.
+	const lockTokens = new Map();
+
 	const tags = Object.freeze({
 		async get(tagList) {
 			if (Array.isArray(tagList) && tagList.length === 0) return {};
@@ -190,7 +194,9 @@ export function initializeNextjsCache(cacheService, endpoint, selfService, optio
 		tags,
 		async lock(url) {
 			const result = await call("lock", { url }, timeouts.write);
-			return !!(result && result.success === true && result.acquired === true);
+			const acquired = !!(result && result.success === true && result.acquired === true);
+			if (acquired && typeof result.token === "string") lockTokens.set(url, result.token);
+			return acquired;
 		},
 		// A HEAD request to this same deployment, e.g. a background ISR
 		// revalidation. The target is pinned by the platform; only the path
@@ -227,6 +233,20 @@ export function initializeNextjsCache(cacheService, endpoint, selfService, optio
 			} else if (event.kind === "entry" && Number.isFinite(event.lastModified)) {
 				notify({ kind: "entry", lastModified: event.lastModified });
 			}
+		},
+		enumerable: false,
+	});
+	// Releases a lock this facade took once its revalidation is done, so a
+	// page whose revalidate window is shorter than the lock TTL can regenerate
+	// again. The broker deletes the lock only while it holds this facade's
+	// token; the lock TTL still frees it if the release never arrives.
+	Object.defineProperty(facade, "unlock", {
+		async value(url) {
+			const token = lockTokens.get(url);
+			if (token === undefined) return false;
+			lockTokens.delete(url);
+			const result = await call("unlock", { url, token }, timeouts.write);
+			return !!(result && result.success === true && result.released === true);
 		},
 		enumerable: false,
 	});

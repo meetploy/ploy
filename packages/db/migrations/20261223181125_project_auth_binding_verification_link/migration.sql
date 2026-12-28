@@ -1,0 +1,1 @@
+ALTER TABLE "project_auth_binding" ADD COLUMN "verification_link_same_browser" boolean DEFAULT false NOT NULL;

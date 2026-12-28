@@ -33,6 +33,7 @@ interface NextjsCacheFacade {
 		) => Promise<{ ok: boolean; degraded?: string; reason?: string }>;
 	};
 	lock: (url: string) => Promise<boolean>;
+	unlock: (url: string) => Promise<boolean>;
 	revalidate: (
 		path: string,
 		headers?: Record<string, string>,
@@ -226,6 +227,50 @@ describe("initializeNextjsCache", () => {
 		expect(await cache.tags.get("a" as unknown as string[])).toBeNull();
 		expect(await cache.tags.revalidate([])).toBe(false);
 		expect(service.fetch).not.toHaveBeenCalled();
+	});
+
+	it("releases only the locks it took, with the owner token it keeps", async () => {
+		const { service, calls } = jsonService((action, body) => {
+			const { url } = body as { url: string };
+			if (action === "lock") {
+				return url === "/busy"
+					? { success: true, acquired: false }
+					: { success: true, acquired: true, token: `token-${url}` };
+			}
+			return { success: true, released: true };
+		});
+		const cache = initialize(service, ENDPOINT, undefined);
+		// Not part of the facade's public shape.
+		expect(Object.keys(cache)).not.toContain("unlock");
+		expect(await cache.unlock("/a")).toBe(false);
+		expect(await cache.lock("/busy")).toBe(false);
+		expect(await cache.unlock("/busy")).toBe(false);
+		expect(calls).toHaveLength(1);
+
+		expect(await cache.lock("/a")).toBe(true);
+		expect(await cache.unlock("/a")).toBe(true);
+		expect(calls.at(-1)).toEqual({
+			url: `${ENDPOINT}unlock`,
+			body: { url: "/a", token: "token-/a" },
+		});
+		// The token is used once.
+		expect(await cache.unlock("/a")).toBe(false);
+		expect(calls).toHaveLength(3);
+
+		const failing = initialize(
+			{
+				fetch: vi.fn(async (request: Request) => {
+					if (request.url.endsWith("unlock")) {
+						throw new Error("broker down");
+					}
+					return Response.json({ success: true, acquired: true, token: "t" });
+				}),
+			},
+			ENDPOINT,
+			undefined,
+		);
+		expect(await failing.lock("/a")).toBe(true);
+		expect(await failing.unlock("/a")).toBe(false);
 	});
 
 	it("revalidates only through the self binding, with HEAD and the caller's path", async () => {

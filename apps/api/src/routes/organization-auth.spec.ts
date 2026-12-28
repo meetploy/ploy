@@ -881,6 +881,14 @@ describe("organization auth binding settings", () => {
 				.authBinding.requireEmailVerification,
 		).toBe(false);
 
+		const sameBrowser = await patch(adminId, {
+			verificationLinkSameBrowser: true,
+		});
+		expect(sameBrowser.status).toBe(200);
+		expect(
+			(await patch(adminId, { verificationLinkSameBrowser: "yes" })).status,
+		).toBe(400);
+
 		const reset = await patch(adminId, {
 			emailDomainId: null,
 			emailFromName: null,
@@ -893,6 +901,7 @@ describe("organization auth binding settings", () => {
 			emailDomainId: null,
 			emailFromName: null,
 			requireEmailVerification: false,
+			verificationLinkSameBrowser: true,
 		});
 	});
 
