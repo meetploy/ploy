@@ -1,6 +1,12 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, MailCheck, Send } from "lucide-react";
+import {
+	ChevronLeft,
+	ChevronRight,
+	History,
+	MailCheck,
+	Send,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -23,6 +29,8 @@ import {
 	TableHeader,
 	TableRow,
 } from "@meetploy/storybook";
+
+import { SignInRecordsDialog } from "./sign-in-records";
 
 const PAGE_SIZE = 25;
 
@@ -54,14 +62,20 @@ export function UsersPanel({
 	orgId,
 	authBindingId,
 	canManage,
+	signInRecordsEnabled,
 }: {
 	orgId: string;
 	authBindingId: string;
 	canManage: boolean;
+	signInRecordsEnabled: boolean;
 }) {
 	const api = useApi();
 	const [search, setSearch] = useState("");
 	const [offset, setOffset] = useState(0);
+	const [signInsOf, setSignInsOf] = useState<{
+		id: string;
+		email: string;
+	} | null>(null);
 	const debouncedSearch = useDebouncedValue(search.trim(), 300);
 
 	const { data, isLoading, isFetching, error, refetch } = api.useQuery(
@@ -194,37 +208,53 @@ export function UsersPanel({
 										</TableCell>
 										{canManage && (
 											<TableCell className="text-right">
-												{!user.emailVerified && (
-													<div className="flex justify-end gap-2">
+												<div className="flex justify-end gap-2">
+													{signInRecordsEnabled && (
 														<Button
 															variant="outline"
 															size="sm"
-															disabled={busy || Boolean(emailUnavailableReason)}
-															title={
-																emailUnavailableReason ??
-																"Email the verification link again; the user can open it from any network"
-															}
 															onClick={() => {
-																resend.mutate(userPath(user.id));
+																setSignInsOf(user);
 															}}
 														>
-															<Send className="mr-1.5 h-3.5 w-3.5" />
-															Resend verification
+															<History className="mr-1.5 h-3.5 w-3.5" />
+															Sign-ins
 														</Button>
-														<Button
-															variant="outline"
-															size="sm"
-															disabled={busy}
-															title="Mark the address verified without sending an email"
-															onClick={() => {
-																verify.mutate(userPath(user.id));
-															}}
-														>
-															<MailCheck className="mr-1.5 h-3.5 w-3.5" />
-															Mark verified
-														</Button>
-													</div>
-												)}
+													)}
+													{!user.emailVerified && (
+														<>
+															<Button
+																variant="outline"
+																size="sm"
+																disabled={
+																	busy || Boolean(emailUnavailableReason)
+																}
+																title={
+																	emailUnavailableReason ??
+																	"Email the verification link again; the user can open it from any network"
+																}
+																onClick={() => {
+																	resend.mutate(userPath(user.id));
+																}}
+															>
+																<Send className="mr-1.5 h-3.5 w-3.5" />
+																Resend verification
+															</Button>
+															<Button
+																variant="outline"
+																size="sm"
+																disabled={busy}
+																title="Mark the address verified without sending an email"
+																onClick={() => {
+																	verify.mutate(userPath(user.id));
+																}}
+															>
+																<MailCheck className="mr-1.5 h-3.5 w-3.5" />
+																Mark verified
+															</Button>
+														</>
+													)}
+												</div>
 											</TableCell>
 										)}
 									</TableRow>
@@ -258,6 +288,17 @@ export function UsersPanel({
 							<ChevronRight className="ml-1 h-4 w-4" />
 						</Button>
 					</div>
+				)}
+				{signInsOf && (
+					<SignInRecordsDialog
+						key={signInsOf.id}
+						orgId={orgId}
+						authBindingId={authBindingId}
+						user={signInsOf}
+						onClose={() => {
+							setSignInsOf(null);
+						}}
+					/>
 				)}
 			</CardContent>
 		</Card>

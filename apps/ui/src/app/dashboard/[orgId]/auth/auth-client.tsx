@@ -60,6 +60,7 @@ import {
 	SessionSettings,
 } from "./session-settings";
 import { SettingRow } from "./setting-row";
+import { SignInRecordsSetting } from "./sign-in-records";
 import { UsersPanel } from "./users-panel";
 
 import type { paths } from "@/lib/api/v1";
@@ -801,6 +802,9 @@ function AuthSettingsPanel({
 		authBinding.previewsEnabled,
 	);
 	const [hooksEnabled, setHooksEnabled] = useState(authBinding.hooksEnabled);
+	const [signInRecords, setSignInRecords] = useState(
+		authBinding.signInRecordsEnabled,
+	);
 	const [session, setSession] = useState(() => sessionDraft(authBinding));
 	const [cookieDomain, setCookieDomain] = useState(
 		authBinding.cookieDomain ?? HOST_ONLY,
@@ -845,6 +849,7 @@ function AuthSettingsPanel({
 		allowedEmailsChanged ||
 		previewsEnabled !== authBinding.previewsEnabled ||
 		hooksEnabled !== authBinding.hooksEnabled ||
+		signInRecords !== authBinding.signInRecordsEnabled ||
 		sessionChanged ||
 		cookieDomainChanged ||
 		emailChanged ||
@@ -909,6 +914,9 @@ function AuthSettingsPanel({
 					: {}),
 				previewsEnabled,
 				hooksEnabled,
+				...(signInRecords && !authBinding.signInRecordsEnabled
+					? { signInRecordsEnabled: true }
+					: {}),
 				...sessionFields(session),
 				...(cookieDomainChanged ? { cookieDomain: savedCookieDomain } : {}),
 				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
@@ -1159,6 +1167,18 @@ function AuthSettingsPanel({
 						description="Call the auth hooks your app exports, such as beforeSignUp and afterSignIn. A before hook that fails or takes over 5 seconds blocks the sign-in; after hooks never do."
 						checked={hooksEnabled}
 						onCheckedChange={setHooksEnabled}
+						disabled={disabled}
+					/>
+					<SignInRecordsSetting
+						enabled={authBinding.signInRecordsEnabled}
+						checked={signInRecords}
+						onCheckedChange={setSignInRecords}
+						onTurnOff={() =>
+							onUpdate({
+								signInRecordsEnabled: false,
+								signInRecordsConfirmation: "DELETE",
+							})
+						}
 						disabled={disabled}
 					/>
 					<SessionSettings
@@ -1557,6 +1577,7 @@ export function OrganizationAuthClient({
 							orgId={orgId}
 							authBindingId={currentAuthBinding.id}
 							canManage={canManage}
+							signInRecordsEnabled={currentAuthBinding.signInRecordsEnabled}
 						/>
 						<AuthSettingsPanel
 							key={`${currentAuthBinding.id}:${currentAuthBinding.updatedAt}`}

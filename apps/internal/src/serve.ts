@@ -14,6 +14,7 @@ import { logger } from "@meetploy/logger";
 import { app } from "./index.js";
 import { redisClient } from "./redis.js";
 import { drainDeploymentResolver } from "./services/deployment-resolver.js";
+import { startSignInRecordCleanup } from "./services/sign-in-record-cleanup.js";
 
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
@@ -28,7 +29,7 @@ async function startServer() {
 		framework: "drizzle",
 		db_driver: "pg",
 	});
-	console.log("Starting server on port", port);
+	logger.info("Starting server", { port });
 
 	try {
 		sdk = initializeInstrumentation({
@@ -39,6 +40,8 @@ async function startServer() {
 	} catch (error) {
 		logger.error("Failed to initialize instrumentation", error as Error);
 	}
+
+	startSignInRecordCleanup();
 
 	logger.info("Server listening", { hostname, port });
 

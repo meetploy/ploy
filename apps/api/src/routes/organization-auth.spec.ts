@@ -45,6 +45,7 @@ interface AuthBindingBody {
 		magicLinkEnabled: boolean;
 		emailCodeEnabled: boolean;
 		hooksEnabled: boolean;
+		signInRecordsEnabled: boolean;
 		blockAbusiveIps: boolean;
 		blockDisposableEmails: boolean;
 		blockedEmailDomains: string[];
@@ -563,6 +564,47 @@ describe("organization auth binding settings", () => {
 			blockedEmailDomains: [],
 			allowedSignupEmails: [],
 		});
+	});
+
+	test("keeps sign-in records only when turned on, and deletes them on confirmation", async () => {
+		const enabled = async (response: Response) =>
+			((await response.json()) as AuthBindingBody).authBinding
+				.signInRecordsEnabled;
+		const binding = await db.query.projectAuthBinding.findFirst({
+			where: { id: authBindingId },
+		});
+		const stores = () =>
+			db.query.authSignInRecordStore.findMany({
+				where: { projectId: binding!.projectId },
+			});
+		expect(await enabled(await patch(ownerId, {}))).toBe(false);
+		expect(await stores()).toEqual([]);
+		expect(
+			(await patch(developerId, { signInRecordsEnabled: true })).status,
+		).toBe(403);
+
+		expect(
+			await enabled(await patch(adminId, { signInRecordsEnabled: true })),
+		).toBe(true);
+		expect(await stores()).toHaveLength(1);
+		// Saving other settings changes nothing.
+		expect(await enabled(await patch(adminId, { requireName: false }))).toBe(
+			true,
+		);
+
+		expect((await patch(adminId, { signInRecordsEnabled: false })).status).toBe(
+			400,
+		);
+		expect(
+			await enabled(
+				await patch(adminId, {
+					signInRecordsEnabled: false,
+					signInRecordsConfirmation: "DELETE",
+				}),
+			),
+		).toBe(false);
+		const [store] = await stores();
+		expect(store.nextCleanupAt.getTime()).toBeLessThan(Date.now() + 61_000);
 	});
 
 	test("saves email templates, dropping empty fields, and resets them", async () => {

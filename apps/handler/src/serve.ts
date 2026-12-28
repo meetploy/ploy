@@ -2045,7 +2045,14 @@ export function authProxyHeaders(
 
 		"Content-Type": request.headers.get("Content-Type") ?? "application/json",
 	};
-	for (const name of ["Authorization", "Cookie", "Origin", "Accept"]) {
+	for (const name of [
+		"Authorization",
+		"Cookie",
+		"Origin",
+		"Accept",
+		// Named in a project's sign-in records, when it keeps them.
+		"User-Agent",
+	]) {
 		const value = request.headers.get(name);
 		if (value) {
 			headers[name] = value;

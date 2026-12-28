@@ -1,0 +1,80 @@
+---
+title: Sign-in records
+seoTitle: "Sign-in Records: IP Address and Browser per Sign-In"
+description: Keep each user's sign-ins with time, IP address, browser, method, and result for 90 days in Ploy Auth, and what your privacy policy has to say first.
+icon: History
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Sign-in records
+
+Sign-in records show when, from where, and how a user signed in, so you can answer "was this me?" or look into a taken-over account. They are **off by default**.
+
+<Callout type="warn">
+	An IP address linked to an account is personal data of your users. For that
+	data your app is the controller and Ploy processes it on your behalf. Describe
+	it in your app's privacy policy **before** you turn records on.
+</Callout>
+
+## What your privacy policy has to say
+
+Your app's own privacy policy has to name:
+
+- **What** you store: the time, IP address, browser, sign-in method, and result of each sign-in to an account, including failed ones.
+- **Why**: to protect accounts, for example to find and stop someone else's sign-ins.
+- **On what basis**, where the GDPR applies. Account security is usually a legitimate interest; check this for your app.
+- **How long**: 90 days.
+- **Who** can see it: the owners and admins of your Ploy organization, and Ploy as your hosting provider. Every other member of the organization can read which account signed in, when, how, and with what result, but not the IP address or browser. See [Who can read records](#who-can-read-records).
+
+You can start from this paragraph and adapt it. It is not legal advice:
+
+> When you sign in, we store the time, your IP address, your browser, the sign-in method, and whether the sign-in succeeded. We also store this for failed attempts to sign in to your account. We use it only to protect accounts against misuse, which is our legitimate interest, and delete it after 90 days or when your account is deleted. Only people who run our app can see it. It is stored with our hosting provider, Ploy.
+
+## Turn records on or off
+
+Organization owners and admins find **Keep sign-in records** under **Auth → Settings → Sign-ups and sessions**, or use the CLI:
+
+```bash
+ploy api auth update my-app --org <org-id> --sign-in-records
+ploy api auth update my-app --org <org-id> --no-sign-in-records --yes
+```
+
+Through the API, send `signInRecordsEnabled` to `PATCH /orgs/{id}/auth-bindings/{authBindingId}`. Turning records off also deletes the ones kept so far, usually within ten minutes, so it needs `signInRecordsConfirmation: "DELETE"`.
+
+Recording starts with the next sign-in. It adds nothing about earlier ones.
+
+## What is recorded
+
+| Field      | Content                                                                                                                            |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Time       | When the sign-in happened                                                                                                          |
+| IP address | The visitor's address. For sign-ins through `env.PLOY_AUTH`, the `ip` your code passes, or none                                    |
+| Browser    | Browser and system, such as `Chrome on macOS`, or the name an app sends, such as `MyApp/2.1`. None for calls from your server code |
+| Method     | Password, passkey, magic link, email code, social provider, or a session your server code created                                  |
+| Result     | **Signed in**; **Failed**: wrong password, code, or passkey; **Refused**: email not verified, or your `beforeSignIn` hook refused  |
+
+While [request logs](/platform/request-logs) are off for the project, records have no IP address and no browser.
+
+Attempts with an email that has no account, or a password for an account without one, are not recorded. Neither are requests stopped by a [rate limit](/auth#built-in-protection).
+
+A sign-in never waits for its record and never fails because of it, so a record can be missing, for example while the auth database is unavailable. To keep an attack from filling your database, at most 50 successful and 20 failed or refused sign-ins are recorded per user and day, and 20,000 and 2,000 per project.
+
+## Who can read records
+
+| Role in your Ploy organization | Time, method, and result of an account's sign-ins | IP address and browser |
+| ------------------------------ | ------------------------------------------------- | ---------------------- |
+| Owner or admin                 | Yes                                               | Yes                    |
+| Any other member               | Yes, by querying the auth database                | No, encrypted there    |
+
+As an owner or admin, open **Auth** in the dashboard and choose **Sign-ins** next to a user. Each read is logged by Ploy without the records themselves. Through the API, use `GET /orgs/{id}/auth-bindings/{authBindingId}/sign-in-records` with an optional `userId`.
+
+## Storage and deletion
+
+Records live in your project's own auth database, in `ploy_sign_in_records`. Ploy creates the table with the first record.
+
+- IP address and browser are encrypted with a key that is not in the database. Other members, your app's code, and other projects sharing an older auth database can query who signed in when, how, and with what result, but not the address or browser.
+- Records older than 90 days are deleted several times a day, even if nobody signs in.
+- Deleting a user deletes their records. Removing `auth` from the project's configuration, or deleting the project, deletes all of them, usually within six hours.
+- A backup of the database can still hold deleted records until the backup itself is deleted.
+- `ploy dev` keeps no records.

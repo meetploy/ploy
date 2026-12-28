@@ -45,6 +45,7 @@ const binding = {
 	blockAbusiveIps: true,
 	blockedEmailDomains: ["competitor.example"],
 	allowedSignupEmails: ["@corp.example"],
+	signInRecordsEnabled: true,
 	passwordEnabled: true,
 	passkeyEnabled: false,
 	magicLinkEnabled: false,
@@ -309,6 +310,33 @@ describe("auth command", () => {
 		const text = output.join("\n");
 		expect(text).toContain("Abusive IPs:          refused at sign-up");
 		expect(text).toContain("Blocked domains:      competitor.example");
+	});
+
+	it("turns sign-in records on, and off only with --yes", async () => {
+		const update = async (...flags: string[]) => {
+			mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
+			mockClient.PATCH.mockResolvedValueOnce(
+				ok({ message: "Updated", authBinding: binding }),
+			);
+			await runAuth(["update", "ab1", "--org", "org1", ...flags]);
+			return (mockClient.PATCH.mock.lastCall?.[1] as { body: unknown }).body;
+		};
+		expect(await update("--sign-in-records")).toEqual({
+			signInRecordsEnabled: true,
+		});
+		expect(output.join("\n")).toContain(
+			"Sign-in records:      kept for 90 days",
+		);
+		expect(await update("--no-sign-in-records", "--yes")).toEqual({
+			signInRecordsEnabled: false,
+			signInRecordsConfirmation: "DELETE",
+		});
+		mockClient.PATCH.mockClear();
+		await expect(
+			runAuth(["update", "ab1", "--org", "org1", "--no-sign-in-records"]),
+		).rejects.toThrow("process.exit(1)");
+		expect(errors.join("\n")).toContain("Re-run with --yes to confirm");
+		expect(mockClient.PATCH).not.toHaveBeenCalled();
 	});
 
 	it("clears the blocked domains with 'none' and refuses invalid ones", async () => {

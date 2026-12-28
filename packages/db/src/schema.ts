@@ -2686,6 +2686,8 @@ export const projectAuthBinding = snakeCase.table(
 		sessionExpiry: integer().notNull().default(604800),
 		// Call the deployment's `auth` hooks on sign-up, sign-in and other events.
 		hooksEnabled: boolean().notNull().default(false),
+		// Keep sign-in records in the auth database since then; null keeps none.
+		signInRecordsSince: timestamp(),
 		// Extend a used session once its expiry is this old; 0 never extends.
 		sessionUpdateAge: integer().notNull().default(86400),
 		// Absolute cap in seconds after sign-in; null allows the platform maximum.
@@ -2707,6 +2709,23 @@ export const projectAuthBinding = snakeCase.table(
 		index("project_auth_binding_project_id_idx").on(table.projectId),
 		index("project_auth_binding_database_id_idx").on(table.databaseId),
 		unique("project_auth_binding_project_unique").on(table.projectId),
+	],
+);
+
+// Auth databases that may hold sign-in records, and when they are next cleaned
+// up. Outlives the auth binding, so records also go when a project drops auth.
+export const authSignInRecordStore = snakeCase.table(
+	"auth_sign_in_record_store",
+	{
+		projectId: cText().notNull(),
+		databaseId: cText()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		nextCleanupAt: timestamp().notNull(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.projectId, table.databaseId] }),
+		index("auth_sign_in_record_store_next_cleanup_idx").on(table.nextCleanupAt),
 	],
 );
 
