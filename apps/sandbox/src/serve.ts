@@ -36,8 +36,9 @@ import { ensureEgressProxy, isolationEnabled } from "./network.js";
 import { createPrivateProfileControlRoutes } from "./private-profile-routes.js";
 import {
 	reconcileProviderState,
-	sweepRetention,
 	sweepAbandonedBuilds,
+	sweepDeletedProjects,
+	sweepRetention,
 } from "./retention.js";
 import { authorizeSandboxScope } from "./scope.js";
 
@@ -197,6 +198,7 @@ const stopTasks =
 				every("AI token refresh", 5 * 60_000, refreshAiTokens),
 				every("abandoned builds", 60_000, sweepAbandonedBuilds),
 				every("retention sweep", 60 * 60_000, () => sweepRetention()),
+				every("deleted projects", 60_000, sweepDeletedProjects),
 				every("deleted project recipes", 60_000, () =>
 					settleDeletedProjectRecipes(
 						runtime instanceof BoatRuntime ? createBoatApi() : null,

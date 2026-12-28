@@ -3,9 +3,9 @@
  * the provider indefinitely:
  *  - suspended or stopped sandboxes idle longer than SANDBOX_RETENTION_DAYS
  *    (default 30; 0 disables),
- *  - every sandbox of a deleted project (project cleanup waits for these),
  *  - with the boat provider, Boat sandboxes this control plane created whose
  *    record is gone or destroyed (e.g. a crash between create and save).
+ * sweepDeletedProjects destroys every sandbox of a deleted project, and
  * reconcileProviderState separately marks records destroyed when their Boat
  * machine is already gone.
  */
@@ -87,26 +87,35 @@ export async function sweepRetention(
 		}
 	}
 
-	const deletedProjects = await db.query.project.findMany({
-		where: { status: { eq: ProjectStatus.DELETED } },
-		columns: { id: true },
-	});
-	if (deletedProjects.length > 0) {
-		const orphaned = await db.query.sandbox.findMany({
-			where: {
-				projectId: { in: deletedProjects.map((project) => project.id) },
-				status: { ne: SandboxStatus.DESTROYED },
-			},
-		});
-		for (const row of orphaned) {
-			destroyed += Number(await destroyRow(row, "project-deleted"));
-		}
-	}
-
 	if (runtime instanceof BoatRuntime) {
 		destroyed += await reconcileBoat(runtime);
 	}
 
+	return destroyed;
+}
+
+/**
+ * Destroys the sandboxes of deleted projects. The builder's project cleanup
+ * waits for this, and until then the project's repository can't be deleted.
+ */
+export async function sweepDeletedProjects(): Promise<number> {
+	const projects = await db.query.project.findMany({
+		where: { status: { eq: ProjectStatus.DELETED } },
+		columns: { id: true },
+	});
+	if (projects.length === 0) {
+		return 0;
+	}
+	const sandboxes = await db.query.sandbox.findMany({
+		where: {
+			projectId: { in: projects.map((project) => project.id) },
+			status: { ne: SandboxStatus.DESTROYED },
+		},
+	});
+	let destroyed = 0;
+	for (const row of sandboxes) {
+		destroyed += Number(await destroyRow(row, "project-deleted"));
+	}
 	return destroyed;
 }
 
