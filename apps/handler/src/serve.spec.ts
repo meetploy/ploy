@@ -3490,7 +3490,7 @@ describe("Next.js ISR cache wiring", () => {
 	});
 
 	describe("worker loading", () => {
-		function loaderEnv(manifest: BuildManifest) {
+		function loaderEnv(manifest: BuildManifest, requestLogs?: "off") {
 			let factory: () => Promise<unknown> = async () => undefined;
 			const loader = {
 				get: vi.fn((_id: string | null, load: () => Promise<unknown>) => {
@@ -3519,6 +3519,7 @@ describe("Next.js ISR cache wiring", () => {
 			const exports = {
 				PloyScopedService: vi.fn((options: unknown) => ({ scoped: options })),
 				PloyAiTokenService: vi.fn(),
+				PloyAnonymousOutbound: vi.fn(() => ({})),
 				PloyDeploymentService: vi.fn((options: unknown) => ({
 					deployment: options,
 				})),
@@ -3535,6 +3536,7 @@ describe("Next.js ISR cache wiring", () => {
 								deploymentId: "deployment",
 								projectKind: "dynamic",
 								organizationId: "org",
+								requestLogs,
 							}),
 						),
 					},
@@ -3552,8 +3554,8 @@ describe("Next.js ISR cache wiring", () => {
 			};
 		}
 
-		async function loadWorker(manifest: BuildManifest) {
-			const setup = loaderEnv(manifest);
+		async function loadWorker(manifest: BuildManifest, requestLogs?: "off") {
+			const setup = loaderEnv(manifest, requestLogs);
 			const response = await serveModule.PloyPreflightService.fetch(
 				new Request("http://handler-preflight/preflight", {
 					method: "POST",
@@ -3612,6 +3614,16 @@ describe("Next.js ISR cache wiring", () => {
 			expect(modules["__ploy_wrapper.js"]?.js).toContain(
 				"initializeNextjsCache(",
 			);
+		});
+
+		it("pins request logs that are off to the bindings of the worker", async () => {
+			const { exports } = await loadWorker(
+				{ version: 1, mainModule: "index.js", nextjs: { cache: "isr" } },
+				"off",
+			);
+			expect(exports.PloyScopedService).toHaveBeenCalledWith({
+				props: expect.objectContaining({ requestLogs: "off" }) as unknown,
+			});
 		});
 
 		it.each([

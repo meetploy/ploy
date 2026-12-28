@@ -274,7 +274,9 @@ async function postInternal(
 		signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
 		headers: {
 			"Content-Type": "application/json",
-			...(requestId === undefined ? {} : { "X-Request-Id": requestId }),
+			...(requestId === undefined
+				? { [REQUEST_LOGS_HEADER]: "off" }
+				: { "X-Request-Id": requestId }),
 		},
 		body: JSON.stringify(body),
 	});
@@ -530,7 +532,11 @@ const tailWorker = {
 				(attemptHeader !== undefined &&
 					scopeMarker === undefined &&
 					invokedUsageKey === undefined);
-			if (isUserWorkerEvent && event.exceptions?.length) {
+			if (
+				isUserWorkerEvent &&
+				event.exceptions?.length &&
+				!getHeader(requestHeaders, REQUEST_LOGS_HEADER)
+			) {
 				await sendDiagnostic(env, {
 					version: 1,
 					eventId: crypto.randomUUID(),

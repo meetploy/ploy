@@ -10,7 +10,7 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
-import { logger } from "@meetploy/logger";
+import { logger, requestLogMode } from "@meetploy/logger";
 import { extractTraceId, WORKFLOW_DISPATCH_HEADER } from "@meetploy/shared";
 
 // Workflow pricing constants
@@ -276,9 +276,10 @@ workflowRoutes.post("/trigger", async (c) => {
 	try {
 		const req: TriggerWorkflowRequest = await c.req.json();
 		const traceId =
-			req.traceId ??
-			extractTraceId((name: string) => c.req.header(name) ?? null) ??
-			null;
+			requestLogMode() === "full"
+				? (req.traceId ??
+					extractTraceId((name: string) => c.req.header(name) ?? null))
+				: null;
 
 		const [execution] = await db
 			.insert(tables.workflowExecution)
