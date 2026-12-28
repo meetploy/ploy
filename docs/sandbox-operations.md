@@ -1,6 +1,6 @@
 # Project sandbox operator commands
 
-These commands are for a **Ploy platform user who is the current organization owner/admin**. They are not a Phantom task API, native public-user token API, or worker binding. Existing member-facing sandbox endpoints remain unchanged. No image, capability, environment or template override is accepted by this operator surface. The only launch option is the machine size of `launch` and `resume` ([below](#machine-sizes)).
+These commands are for a **Ploy platform user who is the current organization owner/admin**. They are not a native public-user token API or a worker binding. Existing member-facing sandbox endpoints remain unchanged. No image, capability, environment or template override is accepted by this operator surface. The only launch option is the machine size of `launch` and `resume` ([below](#machine-sizes)).
 
 All setup and inspection goes through `ploy api project sandbox`. The platform API resolves the current organization/project/binding and pins the external sandbox ID from the route. Every non-list command requires both exact confirmations. Platform build IDs beginning `ploy-build:` are rejected. Destroy also requires `DELETE`. It ends this sandbox and asks the provider to delete its machine and disk; the answer's `deletion` field says whether the provider took that (see [Refused deletions](#refused-deletions)).
 

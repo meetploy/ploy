@@ -131,40 +131,4 @@ During a stall:
 1. Group the lines by `databaseId`. One database points at that database or its load. Many point at Turso or the network.
 2. Many `Retrying libSQL request` lines without `DB request failed` mean the retries are working.
 3. For `mayHaveCommitted: true`, follow `request_id` to the caller and check the row before anyone repeats the write.
-4. Expect the service's 5xx rate to rise. Before December 2026 it stayed near zero during a stall, because callers left before the service answered.
-
-## Incident: 22/23 December 2026
-
-One customer database on Turso stalled from 23:50 to 00:04 UTC.
-
-|                                         |                                                                                                      |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Failed API requests                     | 69, answered 503 with `db service did not respond within 10000 ms` (23:50:53 to 00:04:10)            |
-| Failed cron runs                        | 6, same timeout                                                                                      |
-| Same error in the 2.5 days before       | 18                                                                                                   |
-| `ploy-db` retries                       | 13, all reads, all `ETIMEDOUT`, all for that database                                                |
-| The same retries in the 2.5 days before | 86, on 5 databases: single reads that stay silent for 30 s are routine, not limited to this incident |
-| `ploy-db` health                        | Both pods up, under 0.1 CPU core, almost no 5xx                                                      |
-
-**Cause of the stall:** most likely queued writes inside Turso. Turso's own analytics for that database, in 5-minute steps (UTC):
-
-| Time  | Rows written | Rows read | p50     | p95    | p99     |
-| ----- | ------------ | --------- | ------- | ------ | ------- |
-| 23:25 | 412          | 444,919   | 0.27 ms | 36 ms  | 0.14 s  |
-| 23:45 | 6,743        | 127,559   | 0.38 ms | 224 ms | 1.47 s  |
-| 23:55 | 12,005       | 143,823   | 0.66 ms | 695 ms | 4.33 s  |
-| 00:00 | 14,586       | 159,461   | 4.60 ms | 7.28 s | 21.03 s |
-| 00:05 | 7,954        | 136,483   | 3.86 ms | 4.27 s | 23.51 s |
-| 00:10 | 722          | 132,144   | 2.73 ms | 3.83 s | 22.60 s |
-| 00:25 | 1,542        | 149,431   | 0.39 ms | 52 ms  | 0.27 s  |
-
-- Latency rose with the rows written, not with the rows read. The slowness shows in Turso's own numbers, so it was not only on the way there.
-- SQLite runs one write at a time. The most frequent single-row `INSERT` took 195 ms on average on 22 December and about 640 ms on 23 December up to 09:00, which fits writes waiting for each other.
-- Turso shows no lock-wait metric, so the queue is a conclusion from these numbers, not a measurement.
-- Neither the time limits nor the limit on unanswered statements, which came later, removes this cause. A similar burst of writes can stall the database again.
-
-**Why callers were not protected:** the limits did not fit together. `ploy-db` waited 30 s for a read and 120 s for a write, while the handler gave up after 10 s. The retry started 20 s after the caller had left, and a write that stalled for less than 120 s left no log line.
-
-**Fixed by** the single budget above. A read is now repeated within the caller's 10 s, and every stalled or abandoned write is logged. If both attempts stall, or a write does, the caller still gets a 503.
-
-**Found on the way:** the check that tells reads from writes could block a `ploy-db` process for minutes on a statement with about 35 leading comments. It now runs in linear time. We know of no case in production.
+4. Expect the service's 5xx rate to rise.

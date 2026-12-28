@@ -102,14 +102,6 @@ Ordinary stop frees the canonical connection slot only after a confirmed receipt
 
 Use `--org` everywhere; `lease-launch`/`lease-stop` require `--confirm <projectId>` and `--sandbox-confirm <externalId>`. `revoke` additionally pins `--owner` and `--version`. Capability/proof metadata reads do not advance or resume anything.
 
-## Hosted proof (dummy data only)
-
-After deployment, the approved target is **new project `00028U2Li9kVGU1PNNny`**. Use only Ploy CLI/API, never fetch the production Boat key or mutate Boat directly. The fixed proof operation creates one small VM with at most a 90-second requested absolute lease, clipped further by the funded policy. This targets under $1, not a billing guarantee. It submits no real credentials or model inference.
-
-Run `ploy api private-profile proof <projectId> <proofUuid> --org <org> --confirm <projectId> --json` to advance the same durable proof ID; use `proof-metadata` to inspect without advancing. Phases prepare a fixed dummy `auth.json`, initialize and inspect real kernel protection, start a dummy actor, archive/resume with a clipped TTL, observe a resumed actor, then observe the protected watchdog's **deadline-bound** stop receipt and provider lifecycle state. Cleanup requires confirmed completed provider-storage erasure. Pending erasure leaves proof phase `cleanup` and availability false; later advancement is cleanup-only, including after lease expiry, with no new VM or prompt replay. Only these protected observations can produce source/template-bound availability evidence. They do not establish provider legal approval or native CLI auth compatibility, and the receipt explicitly does not claim a native prompt-replay test.
-
-Interrupted initializing/transitioning operations fail and clean up rather than replay. An incomplete cleanup must be retried with authoritative revoke for owner `ploy-platform-proof`, connection `proof-<proofUuid>`, version 1; do not abandon an owned VM. A failed proof never enables the feature. The local Docker kernel fixtures prove only local ACL/watchdog and separate Docker mount behavior, not hosted TTL behavior.
-
 ## Errors and inability reasons
 
 Private-operation error bodies are `{code}` only; upstream gateway authentication/role responses retain the standard platform status/message. Validation/body errors do not echo rejected input.

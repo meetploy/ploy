@@ -34,7 +34,6 @@ export const SKIPPED_PATTERNS = [
 	"apps/*/README.md",
 	"apps/builder/AUTH-PROVISIONING.md",
 	"docs/**/*.md",
-	"docs/seo/data/*.csv",
 	"ee/README.md",
 	"ee/apps/*/README.md",
 	"examples/*/README.md",
