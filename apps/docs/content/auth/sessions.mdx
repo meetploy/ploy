@@ -48,8 +48,6 @@ Ploy Auth sets a `ploy_session_fresh` cookie next to `ploy_session` that expires
 
 Renewing an existing session, serving `/me` from the signed cache, or refreshing provider credentials does not create a session and invokes neither `beforeSignIn` nor `afterSignIn`. Use [auth lifecycle hooks](/auth/hooks) to observe actual sign-ins and new sessions, including the initial session after sign-up.
 
-Because a restored session is not a sign-in, a hook cannot tell you that a returning visitor is back. If you identify users in [product analytics](/platform/product-analytics#ploy-auth-and-session-restoration), do it from the browser wherever the session becomes known, not from `afterSignIn`.
-
 ## Maximum session age
 
 The maximum session age caps how long extending can keep a session alive. A user who signs in on Monday with a maximum age of 30 days must sign in again 30 days later, even if they used the app every day. Without a maximum age, sessions can be extended for up to 400 days.

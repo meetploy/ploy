@@ -41,7 +41,7 @@ Both identity and correlation default off. They are independent of the optional 
 
 ## Identify a user after sign-in
 
-The SDK is published as `@meetploy/analytics`; `identify()` starting collection and cross-view linking, and the `requireExplicitConsent` option, need **1.2.0 or later**. The HTTP contract below is available without installing the SDK.
+The `@meetploy/analytics` SDK currently ships in the Ploy workspace; its first npm publication is a separate release prerequisite. The HTTP contract below is available without installing the SDK.
 
 ```typescript
 import { createAnalyticsClient } from "@meetploy/analytics/client";
@@ -87,32 +87,7 @@ Identity is never read automatically from the page, browser storage or authentic
 	signed authentication flow.
 </Callout>
 
-## Ploy Auth and session restoration
-
-Ploy Auth and product analytics meet at one point, and it is easy to get wrong: **`afterSignIn` fires when a session is created, never when one is read.** Renewing an existing session, serving `/_ploy/auth/me` from the signed cookie cache, and refreshing provider credentials all invoke neither `beforeSignIn` nor `afterSignIn` — see [Hooks](/auth/hooks#what-does-not-run-hooks) and [Sessions](/auth/sessions#extend-active-sessions).
-
-So the server hook is the right place for a `login` event and the wrong place for identity. A person who returns the next morning restores a session without a sign-in, and a server-only integration would never identify them. The browser has to do it:
-
-```typescript
-// Runs on every page load, not only after a sign-in form.
-const session = useSession(); // or your own session store
-useEffect(() => {
-	if (session.isPending || session.data == null) return;
-	analytics.identify(session.data.user.id, {
-		organizationId: activeOrganizationId,
-	});
-}, [session.isPending, session.data?.user.id, activeOrganizationId]);
-```
-
-Three consequences worth planning for:
-
-- **Identify on restore, not on submit.** Calling `identify()` only in the sign-in handler misses every returning visitor, which is most of them. Call it wherever the session becomes known, including the server-rendered session a page is seeded with.
-- **Reapply opt-outs before identifying.** Permission and opt-out state are memory-only, so a saved preference has to be restored on each page load before `identify()` runs. With `requireExplicitConsent: true`, an identification before consent returns `false` and collects nothing.
-- **Rotate on account and organization change.** A different user ID resets the anonymous context, but an organization switch does not: call `reset()` and identify again, or one journey spans two organizations.
-
-If you would rather not identify from the browser at all, keep the server as the source of truth: publish `login` from `afterSignIn`, and link consented browser contexts with `server.identify(anonymousId, userId, traits)` from your authenticated server. That path needs the browser to send its consented context on a same-origin request, and it does not cover a returning visitor who makes no such request.
-
-## HTTP integration without the SDK
+### HTTP integration without the SDK
 
 Send events to your configured API endpoint with a publish key, explicit consent and an opaque anonymous context. `$identify` is reserved for profile updates and does not require a custom event schema. Other event names and properties must be registered in your collection settings.
 

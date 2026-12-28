@@ -198,10 +198,6 @@ Before enabling hooks, configure the **internal auth service** with `HANDLER_URL
 
 For pod affinity, optionally set `HANDLER_HEADLESS_HOST` and `HANDLER_INTERNAL_PORT` on the internal service, and allow connections to the discovered handler pods. Set `CUSTOM_DOMAIN` consistently with the handler so server-side calls without a browser origin resolve the correct host. Missing connectivity makes before hooks fail closed with `hook_failed`; do not enable hooks until it is in place. See [self-hosting](/self-host#auth-hook-connectivity).
 
-## Hooks and product analytics
-
-`afterSignIn` is the only hook that reports a sign-in, and it fires when a session is created — not when one is read. That makes it the right source for a `login` event and the wrong place to identify a user: a returning visitor restores a session without a sign-in, so a server-only integration never sees them. Identify from the browser wherever the session becomes known, and keep the hook for the event. See [Ploy Auth and session restoration](/platform/product-analytics#ploy-auth-and-session-restoration).
-
 ## What does not run hooks
 
 - Users [imported](/auth/migrate) from another provider.
