@@ -130,6 +130,7 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery, spentMs = 0) {
 	let waitedMs = 0;
 	let measuredAt;
 	let meter;
+	let meterRefused = false;
 	let timer;
 	let late = false;
 	// A timer that fired still counts while its callback runs. Each callback here
@@ -160,19 +161,26 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery, spentMs = 0) {
 	};
 	const measure = () => {
 		const now = clock();
-		if (measuredAt !== undefined) waitedMs += Math.min(now - measuredAt, ${String(CACHE_WAIT_STEP_MS)});
+		if (measuredAt !== undefined) waitedMs += meterRefused ? now - measuredAt : Math.min(now - measuredAt, ${String(CACHE_WAIT_STEP_MS)});
 		measuredAt = now;
 	};
 	const measureOn = () => {
 		measure();
-		meter = setTimeout(measureOn, ${String(CACHE_WAIT_STEP_MS)});
+		clearTimeout(meter);
+		try {
+			meter = setTimeout(measureOn, ${String(CACHE_WAIT_STEP_MS)});
+		} catch {
+			// The call goes on without it. All time from here on counts as waiting,
+			// computing too, so that both sends still share one limit.
+			meterRefused = true;
+		}
 	};
 	const allow = (bytes) => {
 		if (sentAt === undefined) sentAt = clock();
 		clearTimeout(timer);
 		wait(expire, sentAt + limitFor(bytes) - clock());
 		// After the limit: the runtime refuses more than 10,000 timers of one
-		// request, and a call must end also when it refuses this one.
+		// request, and the limit needs the last one more than the measuring does.
 		if (measuredAt === undefined) measureOn();
 	};
 	// The request leaves when the worker is done computing, and so does this
@@ -199,10 +207,11 @@ function startTimeLimit(startedAt, payloadBytes, isDelivery, spentMs = 0) {
 }
 
 async function fetchAnswer(startedAt, service, url, body, isDelivery) {
-	let limit = startTimeLimit(startedAt, body.length, isDelivery);
+	let limit;
 	let resent = false;
 	let overloads = 0;
 	try {
+		limit = startTimeLimit(startedAt, body.length, isDelivery);
 		for (;;) {
 			let response;
 			try {
@@ -242,9 +251,9 @@ async function fetchAnswer(startedAt, service, url, body, isDelivery) {
 		}
 	} catch (error) {
 		if (!isDelivery && (resent || overloads > 0)) sendOnceUntil = clock() + ${String(CACHE_PAUSE_MS)};
-		throw { error, timedOut: limit.signal.aborted };
+		throw { error, timedOut: limit?.signal.aborted };
 	} finally {
-		limit.stop();
+		limit?.stop();
 	}
 }
 

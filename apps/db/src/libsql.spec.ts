@@ -302,6 +302,28 @@ describe("runLibsqlRead", () => {
 			expect(run).toHaveBeenCalledTimes(1);
 		});
 
+		it("still sends it again when a gateway gives up on the first one", async () => {
+			const end = almostExhaust("db_gateway");
+			const run = vi
+				.fn<() => Promise<string>>()
+				.mockImplementationOnce(async () => {
+					await sleep(readAttemptMs + 200);
+					throw serverError(504);
+				})
+				.mockResolvedValueOnce("ok");
+			const read = runLibsqlRead(
+				{ ...options(), databaseId: "db_gateway" },
+				run,
+			);
+			read.catch(() => undefined);
+
+			await sleep(readAttemptMs + 400);
+			expect(run).toHaveBeenCalledTimes(1);
+			end?.("answered");
+			await expect(read).resolves.toBe("ok");
+			expect(run).toHaveBeenCalledTimes(2);
+		});
+
 		it("falls back to the first attempt when no answer comes", async () => {
 			almostExhaust("db_silent");
 			const run = vi.fn(stall);
