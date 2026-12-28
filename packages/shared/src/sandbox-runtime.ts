@@ -43,6 +43,19 @@ function __ploySandboxEndpoint(serviceUrl, id, action) {
 	return base + "v1/sandboxes/" + encodeURIComponent(id) + "/" + action;
 }
 
+// The service names some failures with a code. It becomes a field of the error,
+// as text alone would have to be parsed.
+function __ploySandboxFailure(message, text) {
+	const error = new Error(message);
+	let code;
+	try {
+		code = JSON.parse(text)?.code;
+	} catch {
+		// Not an answer of the service, such as a gateway's error page.
+	}
+	return typeof code === "string" ? Object.assign(error, { code: code }) : error;
+}
+
 async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, token) {
 	const headers = { "Content-Type": "application/json" };
 	if (token) {
@@ -55,8 +68,9 @@ async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, t
 	});
 	if (!response.ok) {
 		const text = await response.text();
-		throw new Error(
+		throw __ploySandboxFailure(
 			"Sandbox " + action + " failed (status " + String(response.status) + "): " + (text || "no body"),
+			text,
 		);
 	}
 	return response;

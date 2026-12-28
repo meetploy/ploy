@@ -87,6 +87,10 @@ export interface SandboxProcessInfo {
 
 /**
  * Client handle for a single sandbox instance. Returned by env.<binding>.get(id).
+ *
+ * If the sandbox does not become ready, an operation can reject with `code`
+ * "sandbox_initialization_failed": the call ran no command, and the same call
+ * may be sent again for the same sandbox.
  */
 export interface SandboxClient {
 	/** The user-supplied sandbox identifier. */

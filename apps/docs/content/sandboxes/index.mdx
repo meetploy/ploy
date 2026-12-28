@@ -156,6 +156,11 @@ raise it). Longer-running work — installs, builds, long clones, agents — sho
 run in the background with [`startProcess`](#background-processes) and be
 observed via its logs, which is not bound by that limit.
 
+If this or any other call rejects with an error whose `code` is
+`sandbox_initialization_failed`, the sandbox isn't ready and the call ran no
+command, so you may send the same call again for the same sandbox. Don't assume
+this for any other error.
+
 ### execStream(command, options?) — Stream Command Output
 
 Returns a `ReadableStream` of the command's output as it runs. Like `exec`, it is

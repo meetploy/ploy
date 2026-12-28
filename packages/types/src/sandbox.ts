@@ -107,7 +107,10 @@ export interface SandboxSession {
 
 /**
  * Client for a single sandbox instance, returned by env.<binding>.get(id). The
- * container is launched lazily on the first operation.
+ * container is launched lazily on the first operation. If that fails, the
+ * operation can reject with `code` "sandbox_initialization_failed": the sandbox
+ * is not ready, the call ran no command, and the same call may be sent again for
+ * the same sandbox.
  */
 export interface SandboxClient {
 	readonly id: string;
