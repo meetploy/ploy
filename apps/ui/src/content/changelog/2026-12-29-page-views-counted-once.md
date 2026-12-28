@@ -11,11 +11,11 @@ image:
   height: 1260
 ---
 
-A Next.js or Nuxt app often reads one of its own files while it answers a page view. Until now Ploy recorded that as a request of its own, sometimes as an extra 404. **Ploy now counts the page view once.**
+A Next.js or Nuxt app often reads one of its own files while it answers a page view. Until now Ploy recorded that as a request of its own, sometimes as an extra 404. **Ploy no longer counts these reads as requests.**
 
 ## What changes in your numbers
 
-From the day of this release, projects with such an app show fewer requests, although their traffic is the same. The average response time and the bandwidth no longer include the second entry, and the request logs show one line for each page view. You are charged for fewer requests. The price of a request stays the same, and earlier numbers are not changed.
+From the day of this release, projects with such an app show fewer requests, although their traffic is the same. The average response time and the bandwidth no longer include the second entry, and the request logs no longer show an extra line for them. You are charged for fewer requests. The price of a request stays the same, and earlier numbers are not changed.
 
 ---
 
