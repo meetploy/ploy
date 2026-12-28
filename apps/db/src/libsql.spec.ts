@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -679,5 +680,25 @@ describe("Turso usage metering", () => {
 
 		expect(result.meta.rows_read).toBe(2);
 		expect(result.meta.rows_written).toBe(0);
+	});
+});
+
+describe("a fetch that does not report what it sends", () => {
+	it("is never taken for one that has sent nothing", async () => {
+		const created = channel("undici:request:create");
+		const silentFetch: typeof fetch = async (_input, init) => {
+			created.publish({ request: {} });
+			return await new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => {
+					reject(new Error("aborted"));
+				});
+			});
+		};
+		const error = await createTimeoutFetch(
+			50,
+			silentFetch,
+		)("https://db.example/v2/pipeline").catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(LibsqlTimeoutError);
+		expect(isNotSentError(error)).toBe(false);
 	});
 });
