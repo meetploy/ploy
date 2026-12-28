@@ -2,7 +2,7 @@
 id: "7"
 slug: "ploy-vs-netlify"
 date: "2026-10-12"
-updated: "2026-12-25"
+updated: "2026-12-28"
 title: "Moving from Netlify to Ploy: a migration guide"
 summary: "How to move a static site or app from Netlify to Ploy: what replaces netlify.toml, Netlify Functions, scheduled functions, and forms, what you gain with built-in databases, queues, and cron, and where Netlify is still the better fit."
 categories: ["Guides", "Comparisons"]
@@ -111,7 +111,7 @@ Move in this order: connect the repository and get a preview deployment working,
 
 ### Does Ploy have Deploy Previews like Netlify?
 
-Yes. Every push to a non-production branch gets its own preview URL, and deleted branches are cleaned up. Commits with `[skip deploy]` are skipped.
+Yes. Every push to a non-production branch gets its own preview URL. A preview stays online when its branch is deleted; it is removed with the project. Commits with `[skip deploy]` are skipped.
 
 ### Does Ploy run Netlify Functions?
 
