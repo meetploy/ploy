@@ -7,8 +7,7 @@
 // Connection: REDIS_HOST, REDIS_PORT, REDIS_PASSWORD; database:
 // NEXTJS_CACHE_REDIS_DB (default 1). DB 0 is refused. Options:
 // --batch=<n> (SCAN COUNT and UNLINK batch, default 500), --pause-ms=<n>
-// (pause between batches, default 10). See docs/plans/nextjs-isr.md,
-// "Operating the ISR cache".
+// (pause between batches, default 10).
 
 import { pathToFileURL } from "node:url";
 

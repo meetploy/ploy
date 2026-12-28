@@ -6,8 +6,7 @@
 // a per-project tag count, and a global ceiling for all ISR bytes shared
 // fairly between the projects that use it. Entries, tag records, markers and
 // locks always carry a TTL; the accounting keys never do, so `volatile-lru`
-// cannot evict the counters admission depends on. See
-// docs/plans/nextjs-isr.md, "M0 findings" d and the M1 review notes.
+// cannot evict the counters admission depends on.
 //
 // Accounting follows real Redis memory: every write is charged the jemalloc
 // size class of each string it stores (value, key name, hash field and sorted
@@ -611,7 +610,7 @@ end
 -- project stale. Those are bounded per project by maxTags tag records of at
 -- most 512 charged bytes each (98-byte record, 36-character project id) and
 -- one 352-byte marker, so the retry bound grows by that much per over-share
--- project (see docs/plans/nextjs-isr.md, "Fair share at the ceiling").
+-- project.
 local function make_room(p, writer_bytes, delta, ceiling, headroom, budget, now, pending_ttl, pending_cap)
   local total = tonumber(redis.call('GET', GLOBAL) or '0') or 0
   if total + delta <= ceiling and (delta <= 0 or total + delta <= ceiling - headroom) then
