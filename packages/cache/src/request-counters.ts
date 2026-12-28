@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { streamsRedisClient } from "./redis.js";
+import { requestCounterRedisClient, streamsRedisClient } from "./redis.js";
 
 import type { WorkerInvocationKind } from "@meetploy/shared";
 
@@ -11,8 +11,6 @@ export const REQUEST_COUNTER_OPEN_KEY = "request_counters:open";
 export const REQUEST_COUNTER_PENDING_KEY = "request_counters:pending";
 const SEQUENCE_KEY = "request_counters:sequence";
 
-export const requestCounterSeenKey = (id: string) =>
-	`request_counters:seen:${id}`;
 export const requestCounterBatchKey = (batchId: string) =>
 	`request_counters:batch:${batchId}`;
 
@@ -32,11 +30,6 @@ export const REQUEST_COUNTS = [
 export type RequestCount = (typeof REQUEST_COUNTS)[number];
 
 export interface CountedRequest {
-	/**
-	 * Random and unrelated to the caller or the time. The same id is counted
-	 * once, however often it is delivered.
-	 */
-	id: string;
 	deploymentId: string;
 	/** Who pays if the deployment is gone before the request is billed. */
 	organizationId: string;
@@ -56,23 +49,33 @@ export interface RequestCounterRow extends Record<RequestCount, bigint> {
 	kind: WorkerInvocationKind;
 }
 
-// The id is remembered and the request is counted in one step, so neither can
-// happen without the other. The id expires on the second full hour from now,
-// after one to two hours, so its expiry does not tell when it was seen.
+/**
+ * How many counters may be open at once, about 20 MB. Redis is shared, so they
+ * must not be able to fill it while nobody stores them. A deployment needs up
+ * to ten per hour and kind of call.
+ */
+export const MAX_OPEN_REQUEST_COUNTERS = 100_000;
+
+// Counts a request completely or not at all. The counters have no expiry, so a
+// full Redis with the policy volatile-lru never drops them.
 const COUNT_SCRIPT = `
-local hour = math.floor(tonumber(redis.call("TIME")[1]) / 3600)
-if not redis.call("SET", KEYS[1], "1", "NX", "EXAT", (hour + 2) * 3600) then
-	return 0
+if redis.call("HLEN", KEYS[1]) >= tonumber(ARGV[1]) then
+	for i = 2, #ARGV, 2 do
+		if redis.call("HEXISTS", KEYS[1], ARGV[i]) == 0 then
+			return 0
+		end
+	end
 end
-for i = 1, #ARGV, 2 do
-	redis.call("HINCRBY", KEYS[2], ARGV[i], ARGV[i + 1])
+for i = 2, #ARGV, 2 do
+	redis.call("HINCRBY", KEYS[1], ARGV[i], ARGV[i + 1])
 end
 return 1`;
 
-// The sequence makes a second run of the same call, after a lost answer, close
-// the counters under a new name.
+// One batch at a time, or they would pile up while Postgres is down. The
+// sequence makes a second run of the same call, after a lost answer, close the
+// counters under a new name.
 const CLOSE_SCRIPT = `
-if redis.call("EXISTS", KEYS[1]) == 1 then
+if redis.call("SCARD", KEYS[2]) == 0 and redis.call("EXISTS", KEYS[1]) == 1 then
 	local id = ARGV[1] .. ":" .. redis.call("INCR", KEYS[3])
 	redis.call("RENAME", KEYS[1], ARGV[2] .. id)
 	redis.call("SADD", KEYS[2], id)
@@ -96,21 +99,59 @@ function responseClass(statusCode: number | undefined): RequestCount {
 	}
 }
 
+const cpuTimeNs = (cpuTimeMs: number | undefined) =>
+	Math.round((cpuTimeMs ?? 0) * NS_PER_MS);
+
+const isCountable = (value: number) =>
+	Number.isSafeInteger(value) && value >= 0;
+
 /**
- * Counts a request for billing without storing anything about it. Returns false
- * if the id was counted before.
+ * The request with every value that cannot be added left out, which counts it
+ * as 0, and the names of those values. A start that is no time becomes now.
  */
-export async function countRequest(request: CountedRequest): Promise<boolean> {
+export function countableRequest(request: CountedRequest): {
+	request: CountedRequest;
+	invalid: string[];
+} {
+	const invalid = (
+		[
+			["cpuTimeMs", isCountable(cpuTimeNs(request.cpuTimeMs))],
+			["requestBytes", isCountable(request.requestBytes ?? 0)],
+			["responseBytes", isCountable(request.responseBytes ?? 0)],
+			["startedAt", !Number.isNaN(request.startedAt.getTime())],
+		] as const
+	)
+		.filter(([, valid]) => !valid)
+		.map(([name]) => name);
+	return {
+		request: {
+			...request,
+			...Object.fromEntries(invalid.map((name) => [name, undefined])),
+			startedAt: invalid.includes("startedAt") ? new Date() : request.startedAt,
+		},
+		invalid,
+	};
+}
+
+/**
+ * Counts a request for billing without storing anything about it. Throws a
+ * RangeError for a value it cannot add; see {@link countableRequest}.
+ *
+ * Must never be repeated for the same request, also not after an error: the
+ * request may have been counted before the error. Nothing can tell a repeat
+ * apart, because no trace of a single request is kept.
+ */
+export async function countRequest(request: CountedRequest): Promise<void> {
 	const counts: [RequestCount, number][] = [
 		["requests", 1],
-		["cpuTimeNs", Math.round((request.cpuTimeMs ?? 0) * NS_PER_MS)],
+		["cpuTimeNs", cpuTimeNs(request.cpuTimeMs)],
 		["requestBytes", request.requestBytes ?? 0],
 		["responseBytes", request.responseBytes ?? 0],
 		[responseClass(request.statusCode), 1],
 	];
 	// Redis would stop in the middle of the script at a value it cannot add.
 	for (const [name, value] of counts) {
-		if (!Number.isSafeInteger(value) || value < 0) {
+		if (!isCountable(value)) {
 			throw new RangeError(`Cannot count ${name} of ${value}`);
 		}
 	}
@@ -125,21 +166,24 @@ export async function countRequest(request: CountedRequest): Promise<boolean> {
 		hour,
 		request.kind,
 	];
-	const counted = await streamsRedisClient.eval(
+	const counted = await requestCounterRedisClient.eval(
 		COUNT_SCRIPT,
-		2,
-		requestCounterSeenKey(request.id),
+		1,
 		REQUEST_COUNTER_OPEN_KEY,
+		MAX_OPEN_REQUEST_COUNTERS,
 		...counts
 			.filter(([, value]) => value > 0)
 			.flatMap(([name, value]) => [JSON.stringify([...group, name]), value]),
 	);
-	return counted === 1;
+	if (counted !== 1) {
+		throw new Error("Too many request counters are waiting to be stored");
+	}
 }
 
 /**
- * Closes the open counters, so that nothing is added to them anymore, and
- * returns the ids of all closed batches that were not discarded yet.
+ * Closes the open counters, so that nothing is added to them anymore, unless a
+ * closed batch is still waiting. Returns the ids of the closed batches that
+ * were not discarded yet.
  */
 export async function closeRequestCounters(): Promise<string[]> {
 	return (await streamsRedisClient.eval(

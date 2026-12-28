@@ -13,6 +13,7 @@ import { initializeFileStorage } from "./fs-binding-runtime.js";
 import { ensurePloyHandlerRoute } from "./handler-route.js";
 import { registerHandlers } from "./handler.js";
 import { importPloyHandlers } from "./handlers-source.js";
+import { resourceNames, type PloyConfig } from "./ploy-config.js";
 import {
 	readQueueDelivery,
 	type QueueDeliveryFailure,
@@ -730,10 +731,13 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
  * Create a mock PloyAuth binding for local development.
  * Proxies token verification to the emulator's mock server.
  */
-function createDevPloyAuth(apiUrl: string): PloyAuth {
-	// Emails link to the emulator's own auth pages, which work without a
-	// rewrite in the app.
-	const origin = new URL(apiUrl).origin;
+function createDevPloyAuth(
+	apiUrl: string,
+	requestOrigin: () => string | undefined,
+): PloyAuth {
+	// Emails link to the address the current request came in on, like in
+	// production, or to the emulator's own auth pages outside of a request.
+	const publicOrigin = () => requestOrigin() ?? new URL(apiUrl).origin;
 	return {
 		async signup(email, password, metadata, options) {
 			const account = { email, password, metadata };
@@ -750,7 +754,7 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 				apiUrl,
 				"/signup",
 				{ ...account, redirect, transport, clientIp: ip },
-				origin,
+				publicOrigin(),
 			);
 		},
 		async signin(email, password, options) {
@@ -771,7 +775,7 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 				apiUrl,
 				"/email-code",
 				{ email, metadata, redirect, clientIp: ip },
-				origin,
+				publicOrigin(),
 			);
 		},
 		async verifyEmailCode(email, code, options) {
@@ -786,7 +790,7 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 				apiUrl,
 				"/password/forgot",
 				{ email, redirect: options?.redirect, clientIp: options?.ip },
-				origin,
+				publicOrigin(),
 			);
 		},
 		async resetPassword(token, password, options) {
@@ -1124,47 +1128,6 @@ function createDevWorkflow(
 }
 
 /**
- * Parse a YAML section to extract key-value bindings.
- */
-function parseYamlSection(
-	content: string,
-	sectionName: string,
-): Record<string, string> {
-	const regex = new RegExp(`^${sectionName}:\\s*\\n((?:\\s+\\S.*\\n?)+)`, "m");
-	const match = content.match(regex);
-	if (!match) {
-		return {};
-	}
-
-	const bindings: Record<string, string> = {};
-	const lines = match[1].split("\n");
-
-	let currentBinding: string | null = null;
-	for (const line of lines) {
-		// Top-level binding line (2-space or 1-tab indent): "  MY_BINDING: value" or "  MY_BINDING:"
-		const topLevel = line.match(/^(?:\t| {2})(\w+):\s*(.*)$/);
-		if (topLevel) {
-			currentBinding = topLevel[1].trim();
-			const value = topLevel[2].trim();
-			if (value) {
-				// Simple string value: "MY_BINDING: my-name"
-				bindings[currentBinding] = value;
-			}
-			continue;
-		}
-		// Nested line (4+ spaces or 2+ tabs): "    name: my-name"
-		if (currentBinding && !bindings[currentBinding]) {
-			const nested = line.match(/^\s{4,}name:\s*(.+)$/);
-			if (nested) {
-				bindings[currentBinding] = nested[1].trim();
-			}
-		}
-	}
-
-	return bindings;
-}
-
-/**
  * Strip a surrounding pair of quotes from a scalar value.
  */
 function unquote(value: string): string {
@@ -1228,83 +1191,36 @@ interface ParsedEmailConfig {
 	receives: boolean;
 }
 
-/**
- * Parse ploy.yaml to extract binding configuration.
- */
-async function parseBindingsFromConfig(configPath: string): Promise<
-	PloyDevConfig["bindings"] & {
-		auth?: boolean;
-		cron?: Record<string, string>;
-		email?: ParsedEmailConfig;
-	}
-> {
-	try {
-		// Dynamic imports to avoid bundling in production
-		const fs = await import("node:fs/promises");
-		const path = await import("node:path");
+interface ParsedBindings {
+	db?: Record<string, string>;
+	state?: Record<string, string>;
+	cache?: Record<string, string>;
+	queue?: Record<string, string>;
+	workflow?: Record<string, string>;
+	fs?: Record<string, string>;
+	cron?: Record<string, string>;
+	auth?: boolean;
+	email?: ParsedEmailConfig;
+}
 
-		const resolvedPath = path.resolve(process.cwd(), configPath);
-		const content = await fs.readFile(resolvedPath, "utf-8");
-
-		// Check for auth config
-		const hasAuth = /^auth:\s*\n/m.test(content);
-
-		// Parse all binding sections
-		const dbBindings = parseYamlSection(content, "db");
-		const stateBindings = parseYamlSection(content, "state");
-		const cacheBindings = parseYamlSection(content, "cache");
-		const queueBindings = parseYamlSection(content, "queue");
-		const workflowBindings = parseYamlSection(content, "workflow");
-		const fsBindings = parseYamlSection(content, "fs");
-		// Cron expressions are quoted scalars ("*/10 * * * * *"), not names.
-		const cronBindings = Object.fromEntries(
-			Object.entries(parseYamlSection(content, "cron")).map(([name, expr]) => [
-				name,
-				unquote(expr),
-			]),
-		);
-
-		const emailBlock = /^email:\s*\n((?:\s+\S.*\n?)+)/m.exec(content)?.[1];
-		const emailSection = emailBlock ? parseYamlSection(content, "email") : null;
-
-		return {
-			db: dbBindings,
-			state: stateBindings,
-			cache: cacheBindings,
-			queue: queueBindings,
-			workflow: workflowBindings,
-			fs: fsBindings,
-			cron: cronBindings,
-			auth: hasAuth,
-			email: emailSection
-				? {
-						binding: emailSection.binding
-							? unquote(emailSection.binding)
-							: undefined,
-						receives: /^\s+receive:/m.test(emailBlock ?? ""),
-					}
-				: undefined,
-		};
-	} catch (error) {
-		// File not found or parse error - return empty bindings
-		if (
-			error instanceof Error &&
-			"code" in error &&
-			(error as NodeJS.ErrnoException).code === "ENOENT"
-		) {
-			return {
-				db: {},
-				state: {},
-				cache: {},
-				queue: {},
-				workflow: {},
-				cron: {},
-			};
-		}
-		// eslint-disable-next-line no-console
-		console.warn("[Ploy] Failed to parse ploy.yaml:", error);
-		return { db: {}, state: {}, cache: {}, queue: {}, workflow: {}, cron: {} };
-	}
+/** The bindings in ploy.yaml; none when the project has no such file. */
+function toBindings(config: PloyConfig): ParsedBindings {
+	return {
+		db: resourceNames(config.db),
+		state: resourceNames(config.state),
+		cache: resourceNames(config.cache),
+		queue: resourceNames(config.queue),
+		workflow: resourceNames(config.workflow),
+		fs: resourceNames(config.fs),
+		cron: resourceNames(config.cron),
+		auth: Boolean(config.auth),
+		email: config.email
+			? {
+					binding: config.email.binding,
+					receives: Boolean(config.email.receive?.length),
+				}
+			: undefined,
+	};
 }
 
 /**
@@ -1357,21 +1273,25 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		config?.apiUrl ??
 		process.env.PLOY_MOCK_SERVER_URL ??
 		"http://localhost:4003";
-	const configPath = config?.configPath ?? "./ploy.yaml";
 
 	// Get bindings from config or ploy.yaml
-	let bindings: {
-		db?: Record<string, string>;
-		state?: Record<string, string>;
-		cache?: Record<string, string>;
-		queue?: Record<string, string>;
-		workflow?: Record<string, string>;
-		fs?: Record<string, string>;
-		cron?: Record<string, string>;
-		auth?: boolean;
-		email?: ParsedEmailConfig;
-	} = config?.bindings ?? {};
-	const parsedConfig = await parseBindingsFromConfig(configPath);
+	let bindings: ParsedBindings = config?.bindings ?? {};
+	let parsedConfig: ParsedBindings = {};
+	try {
+		// Repeats the check above around each import: bundlers drop the branch
+		// from a production build, but not everything behind an early return.
+		if (process.env.NODE_ENV === "development") {
+			const { readLocalPloyConfigFile } = await import("./ploy-config-file.js");
+			const loaded = await readLocalPloyConfigFile(
+				process.cwd(),
+				config?.configPath,
+			);
+			parsedConfig = toBindings(loaded?.config ?? {});
+		}
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.warn("[Ploy] Failed to parse ploy.yaml:", error);
+	}
 	if (!config?.bindings) {
 		bindings = parsedConfig;
 	} else {
@@ -1415,7 +1335,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		for (const [bindingName, fsName] of Object.entries(bindings.fs)) {
 			env[bindingName] = initializeFileStorage(
 				{ fetch: async (input, init) => await fetch(input, init) },
-				`${apiUrl}/fs/${encodeURIComponent(unquote(fsName))}/`,
+				`${apiUrl}/fs/${encodeURIComponent(fsName)}/`,
 			);
 		}
 	}
@@ -1435,8 +1355,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	}
 
 	// Add PLOY_AUTH binding if auth is configured
-	if (bindings.auth) {
-		env.PLOY_AUTH = createDevPloyAuth(apiUrl);
+	if (process.env.NODE_ENV === "development" && bindings.auth) {
+		const { devRequestOrigin, serveDevAuth } = await import("./dev-auth.js");
+		// Without `ploy dev`, there is no emulator to serve the pages from.
+		if (config?.apiUrl ?? process.env.PLOY_MOCK_SERVER_URL) {
+			serveDevAuth(apiUrl);
+		}
+		env.PLOY_AUTH = createDevPloyAuth(apiUrl, devRequestOrigin);
 	}
 
 	if (bindings.email?.binding) {

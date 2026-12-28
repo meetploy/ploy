@@ -224,6 +224,10 @@ const resolveDeploymentRoute = createRoute({
 						accessProtection: z
 							.object({ signInUrl: z.string().url() })
 							.optional(),
+						requestLogs: z.enum(["full", "off"]),
+						// The setting may have changed since it was read, so the caller
+						// must treat the request as "off".
+						requestLogsOutdated: z.literal(true).optional(),
 						// Enabled browser web analytics for the project.
 						webAnalytics: z
 							.object({ siteToken: z.string(), autoInject: z.boolean() })
@@ -272,6 +276,8 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		jobCpuLimitsMs: result.jobCpuLimitsMs,
 		usageLimited: result.usageLimited,
 		accessProtection: result.accessProtection,
+		requestLogs: result.requestLogs,
+		requestLogsOutdated: result.requestLogsOutdated,
 		webAnalytics,
 	});
 });

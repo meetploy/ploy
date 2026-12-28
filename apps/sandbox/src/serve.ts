@@ -19,6 +19,7 @@ import {
 import { settleDeletedProjectRecipes } from "./boat-recipe-retention.js";
 import { createBoatRecipeRoutes } from "./boat-recipe-routes.js";
 import { BoatRuntime, createBoatApi } from "./boat-runtime.js";
+import { retryRefusedDeletions } from "./deletion-refusals.js";
 import { trackInFlightRequests } from "./drain.js";
 import { createPrivateExecutionInitialRoutes } from "./execution-initial-lifecycle-routes.js";
 import { createPlatformExecutionRegistrationRoutes } from "./execution-registration.js";
@@ -202,6 +203,11 @@ const stopTasks =
 					),
 				),
 				every("provider reconcile", 5 * 60_000, () => reconcileProviderState()),
+				every("refused deletions", 10 * 60_000, async () =>
+					runtime instanceof BoatRuntime
+						? await retryRefusedDeletions(runtime)
+						: 0,
+				),
 			]
 		: [];
 

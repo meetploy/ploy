@@ -295,7 +295,7 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handler --prod deploy --legacy /app/handler-dist
 
 RUN sh infra/install-workerd.sh /app/workerd
-RUN sh infra/configure-workerd-loader.sh /app/handler-dist/workerd.capnp
+RUN sh infra/configure-workerd-loader.sh /app/handler-dist/workerd.capnp /app/workerd
 
 # Handler runtime stage
 FROM runtime AS handler
@@ -308,7 +308,9 @@ ENV NODE_ENV=production
 ENV WORKERD_BIN=/usr/local/bin/workerd
 EXPOSE 8080
 COPY --chmod=755 infra/handler-entrypoint.sh /app/handler-entrypoint.sh
+COPY --chmod=755 infra/handler-listen.pl /app/handler-listen.pl
 COPY --chmod=755 infra/configure-workerd-loader.sh /app/configure-workerd-loader.sh
+COPY infra/handler-output.sh infra/handler-output.sed /app/
 CMD ["/app/handler-entrypoint.sh"]
 
 # Internal preparation stage

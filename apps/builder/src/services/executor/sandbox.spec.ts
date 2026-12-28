@@ -177,6 +177,20 @@ test("gives the agent start a budget covering the sandbox's start sequence", asy
 	});
 	expect(PROCESS_START_TIMEOUT_MS).toBeGreaterThanOrEqual(4 * 30_000);
 });
+test.each([
+	["", true],
+	["false", false],
+])(
+	"tells the build agent the builder's BUILD_COMPACT_WORKER=%s",
+	async (value, compactWorkers) => {
+		vi.stubEnv("BUILD_COMPACT_WORKER", value);
+		await expect(build()).rejects.toThrow("disappeared");
+		const job = request.mock.calls
+			.map(([, , body]) => body as { path?: string; content: string })
+			.find((body) => body?.path === "job.json");
+		expect(JSON.parse(job!.content)).toMatchObject({ compactWorkers });
+	},
+);
 test("never retries starting the agent after it timed out", async () => {
 	const implementation = request.getMockImplementation()!;
 	request.mockImplementation((...args) =>
@@ -253,6 +267,32 @@ test("only retries recognized capacity failures before starting customer code", 
 		request.mock.calls.filter(([, action]) => action === "processes/start"),
 	).toHaveLength(1);
 });
+
+test.each([
+	["capacity", 1],
+	["unavailable", 0],
+])(
+	"while %s delays the launch, the build log says %i time(s) that it waits for a machine",
+	async (code, lines) => {
+		const implementation = request.getMockImplementation()!;
+		let launches = 0;
+		request.mockImplementation((...args) =>
+			args[1] === "launch" && ++launches <= 2
+				? Promise.reject(new SandboxControlError(503, code, "Unavailable"))
+				: implementation(...args),
+		);
+		await expect(build()).rejects.toThrow("disappeared");
+		expect(launches).toBe(3);
+		expect(
+			vi
+				.mocked(addLogEntry)
+				.mock.calls.filter(
+					([, , message]) => message === "Waiting for a free build machine.",
+				),
+		).toHaveLength(lines);
+	},
+	15_000,
+);
 
 test("rides out a provider outage on stop without dropping the branch cache", async () => {
 	const implementation = request.getMockImplementation()!;

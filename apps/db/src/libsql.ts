@@ -613,8 +613,9 @@ export async function runLibsqlRead<T>(
 			return settled;
 		};
 		const first = attempt((outcome) => {
-			// Before its answer releases what waits, the second copy included.
-			if (outcome !== "failed") {
+			// Before its answer releases what waits, the second copy included. A first
+			// copy that ended without one still leaves the second to be sent.
+			if (outcome === "answered") {
 				stopSecond.abort();
 			}
 			endFirst(outcome);

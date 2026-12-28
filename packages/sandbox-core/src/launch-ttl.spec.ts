@@ -16,7 +16,7 @@ const scope = {
 	externalId: "task",
 	bindingName: "Sandbox",
 };
-const launch = { ttlSeconds: 120 };
+const launch = { ttlSeconds: 120, machineType: "large" };
 
 /**
  * A sandbox that went idle (its record holds a stopped handle), or with
@@ -52,6 +52,7 @@ function sleeping(enforcesLaunchTtl = true, awake = false) {
 	const runtime: SandboxRuntime = {
 		name: "fake",
 		enforcesLaunchTtl,
+		appliesLaunchMachineType: enforcesLaunchTtl,
 		workdir: "/sandbox",
 		procDir: "/processes",
 		secretEnvFile: "/private.env",
@@ -117,7 +118,7 @@ const WAKES: [string, (m: SandboxManager) => Promise<unknown>][] = [
 
 describe("launch TTL on every manager path that wakes a sandbox", () => {
 	test.each(WAKES)(
-		"%s resumes a sleeping sandbox with the caller's ttlSeconds",
+		"%s resumes a sleeping sandbox with the caller's ttlSeconds and size",
 		async (_name, call) => {
 			const { manager, runtime } = sleeping();
 			await call(manager).catch(() => undefined);
@@ -125,12 +126,26 @@ describe("launch TTL on every manager path that wakes a sandbox", () => {
 			expect(vi.mocked(runtime.launch).mock.calls[0][0]).toMatchObject({
 				previousHandle: "slept",
 				ttlSeconds: 120,
+				machineType: "large",
+				requireMachineType: true,
 			});
 		},
 	);
 
+	test("a build keeps its own sizes, and may fall back to the one it had", async () => {
+		const { manager, runtime } = sleeping();
+		await manager.launch(
+			{ ...scope, externalId: "ploy-build:branch" },
+			{ machineType: "xlarge" },
+		);
+		expect(vi.mocked(runtime.launch).mock.calls[0][0]).toMatchObject({
+			machineType: "xlarge",
+			requireMachineType: false,
+		});
+	});
+
 	test.each(WAKES)(
-		"%s on an already-running sandbox does not relaunch or extend it",
+		"%s on an already-running sandbox does not relaunch, resize or extend it",
 		async (_name, call) => {
 			const { manager, runtime, store } = sleeping(true, true);
 			await call(manager).catch(() => undefined);
@@ -161,5 +176,13 @@ describe("launch TTL on every manager path that wakes a sandbox", () => {
 			(new DockerRuntime() as SandboxRuntime).enforcesLaunchTtl,
 		).toBeUndefined();
 		expect(docker.launchTtlSeconds).toBe(false);
+	});
+
+	test("the manager offers machine sizes only for a runtime that applies them", () => {
+		expect(sleeping(true).manager.launchMachineType).toBe(true);
+		expect(sleeping(false).manager.launchMachineType).toBe(false);
+		expect(
+			(new DockerRuntime() as SandboxRuntime).appliesLaunchMachineType,
+		).toBeUndefined();
 	});
 });

@@ -2,14 +2,21 @@ import { randomUUID } from "node:crypto";
 
 import { createMiddleware } from "hono/factory";
 
-import { logger, withRequestLogContext } from "@meetploy/logger";
+import {
+	decideRequestLogs,
+	logger,
+	requestLogMode,
+	withRequestLogContext,
+} from "@meetploy/logger";
 import {
 	diagnosticCodes,
 	isRequestId,
 	parseDiagnosticEvent,
 	REQUEST_ID_HEADER,
+	REQUEST_LOGS_HEADER,
 } from "@meetploy/shared";
 
+import type { RequestLogMode } from "@meetploy/logger";
 import type { DiagnosticService, DiagnosticEvent } from "@meetploy/shared";
 import type { Context } from "hono";
 
@@ -56,17 +63,44 @@ export function setDiagnosticOrganization(
 	diagnosticScopes.set(context, organizationId);
 }
 
+/**
+ * How a service may log a request, going by its path and its header. The
+ * project of a deployment lookup is only known once the route found it.
+ */
+export function initialRequestLogs(
+	path: string,
+	header: string | string[] | undefined,
+): RequestLogMode {
+	if (header !== undefined) {
+		return "off";
+	}
+	return path.startsWith("/deployment-resolver/") ? "undecided" : "full";
+}
+
 export function createDiagnosticMiddleware(service: DiagnosticService) {
 	return createMiddleware(async (c, next) => {
 		const started = performance.now();
 		const candidateId = c.req.header(REQUEST_ID_HEADER);
-		await withRequestLogContext(
+		const requestLogs = await withRequestLogContext(
 			{
 				requestId: isRequestId(candidateId) ? candidateId : undefined,
 				attemptId: c.req.header("X-Ploy-Attempt-Id"),
+				requestLogs: initialRequestLogs(
+					c.req.path,
+					c.req.header(REQUEST_LOGS_HEADER),
+				),
 			},
-			next,
+			async () => {
+				await next();
+				if (requestLogMode() === "undecided") {
+					decideRequestLogs("off");
+				}
+				return requestLogMode();
+			},
 		);
+		if (requestLogs !== "full") {
+			return;
+		}
 		if (process.env.PLOY_DIAGNOSTICS_ENABLED !== "true") {
 			return;
 		}

@@ -1,6 +1,7 @@
 import type {
 	SandboxLaunchOptions,
 	SandboxCreationBinding,
+	SandboxResourceRecord,
 	SandboxStartCheck,
 } from "@meetploy/shared";
 /**
@@ -61,6 +62,7 @@ export interface RuntimeLaunchSpec
 		| "ttlSeconds"
 		| "resources"
 		| "capabilityProfile"
+		| "resumeOnly"
 	> {
 	/** Stable ploy sandbox record id (Docker derives container/volume names). */
 	id: string;
@@ -72,6 +74,11 @@ export interface RuntimeLaunchSpec
 	controllerBootstrapOnly?: boolean;
 	/** Current signed admission + actual synchronous ALS lock fence at the provider use-site. */
 	assertCreateAuthorized?: () => void;
+	/**
+	 * Fail if the provider refuses `machineType`. Without it, a resume whose disk
+	 * does not fit the size keeps the current one, as builds rely on.
+	 */
+	requireMachineType?: boolean;
 	/** Container image (Docker); hosted providers with fixed machines ignore it. */
 	image: string;
 	/** Named persistent volume (Docker); ignored by hosted providers. */
@@ -121,6 +128,13 @@ export interface SandboxRuntime {
 	 * has no lifetime and leaves this unset.
 	 */
 	readonly enforcesLaunchTtl?: boolean;
+	/**
+	 * True only when the provider gives the instance the size
+	 * `RuntimeLaunchSpec.machineType` on every create and resume. Workers may ask
+	 * for a size only on such a runtime; Docker has no machine sizes and leaves
+	 * this unset.
+	 */
+	readonly appliesLaunchMachineType?: boolean;
 	/** Metadata about the actual latest absolute-TTL provider request (not evidence of kernel enforcement). */
 	absoluteLeaseReceipt?: (recordId: string) =>
 		| {
@@ -154,6 +168,15 @@ export interface SandboxRuntime {
 	 * `isAvailable` answers.
 	 */
 	checkStart?: (signal: AbortSignal) => Promise<RuntimeStartCheck>;
+	/**
+	 * What the provider recorded about an instance, for `resourceRecord()` of the
+	 * worker binding only. Must never create or wake it. What is not known is left
+	 * out; once `signal` aborts, it settles with what it has.
+	 */
+	resourceRecord?: (
+		handle: string,
+		signal: AbortSignal,
+	) => Promise<SandboxResourceRecord>;
 	/** Provision or resume a running instance; returns its opaque handle. */
 	launch: (spec: RuntimeLaunchSpec) => Promise<string>;
 	/** Current lifecycle state of a handle. */
@@ -198,8 +221,21 @@ export interface SandboxRuntime {
 	writeFile: (handle: string, path: string, content: string) => Promise<void>;
 	/** Stop (suspend) an instance; its filesystem survives for a later launch. */
 	stop: (handle: string) => Promise<void>;
-	/** Request permanent destruction; some backends return at acceptance. Custody requires a completed destroyTracked receipt. */
-	destroy: (handle: string | null, volumeName: string) => Promise<void>;
+	/**
+	 * Request permanent destruction; some backends return at acceptance. Custody requires a completed destroyTracked receipt.
+	 * "refused": the provider does not let Ploy delete it. The instance is stopped, and the refusal is recorded for `recordId`.
+	 */
+	destroy: (
+		handle: string | null,
+		volumeName: string,
+		recordId: string,
+		// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- most runtimes never refuse and return nothing
+	) => Promise<void | "refused">;
+	/**
+	 * When the provider first refused to delete an instance of this record, while
+	 * that is still so. Answers from Ploy's own data, never from the provider.
+	 */
+	deletionRefusedSince?: (recordId: string) => Promise<Date | undefined>;
 	/**
 	 * Delete whatever an unanswered create for this record has produced since
 	 * `since`. Implemented by providers that name machines on creation, so that

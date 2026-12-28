@@ -1,3 +1,5 @@
+import { SANDBOX_MACHINE_TYPES } from "./sandbox-policy.js";
+
 /**
  * Runtime injected as env.<binding> for sandbox namespace bindings. The binding
  * is a namespace handle exposing `.get(id)`, which returns a client for that
@@ -6,24 +8,52 @@
  * the behavior is identical regardless of how the worker is bundled.
  */
 export const SANDBOX_RUNTIME_CODE = `
-const __ploySandboxInspectionCapabilities = Object.freeze({ readOnlyInspection: true });
-// Only once the platform knows that the sandbox provider enforces a launch TTL
-// (scope.capabilities.launchTtlSeconds, from the service's /capabilities).
-const __ploySandboxLaunchTtlCapabilities = Object.freeze({ readOnlyInspection: true, launchTtlSeconds: true });
+const __ploySandboxMachineTypes = Object.freeze(${JSON.stringify(SANDBOX_MACHINE_TYPES)});
+
+// A launch option is reported only once the platform knows that the sandbox
+// provider applies it ("known", from the service's /capabilities).
+function __ploySandboxCapabilities(known) {
+	return Object.freeze({
+		readOnlyInspection: true,
+		...(known?.launchTtlSeconds === true ? { launchTtlSeconds: true } : {}),
+		...(known?.launchMachineType === true ? { launchMachineType: true } : {}),
+	});
+}
 
 function __ploySandboxLaunch(options) {
-	if (options === undefined || options === null || options.ttlSeconds === undefined) {
-		return undefined;
-	}
-	if (!Number.isSafeInteger(options.ttlSeconds) || options.ttlSeconds < 1) {
+	const ttlSeconds = options?.ttlSeconds;
+	const machineType = options?.machineType;
+	if (ttlSeconds !== undefined && (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1)) {
 		throw new TypeError("Sandbox ttlSeconds must be a positive integer");
 	}
-	return Object.freeze({ ttlSeconds: options.ttlSeconds });
+	if (machineType !== undefined && !__ploySandboxMachineTypes.includes(machineType)) {
+		throw new TypeError("Sandbox machineType must be one of: " + __ploySandboxMachineTypes.join(", "));
+	}
+	if (ttlSeconds === undefined && machineType === undefined) {
+		return undefined;
+	}
+	return Object.freeze({
+		...(ttlSeconds === undefined ? {} : { ttlSeconds: ttlSeconds }),
+		...(machineType === undefined ? {} : { machineType: machineType }),
+	});
 }
 
 function __ploySandboxEndpoint(serviceUrl, id, action) {
 	const base = serviceUrl.endsWith("/") ? serviceUrl : serviceUrl + "/";
 	return base + "v1/sandboxes/" + encodeURIComponent(id) + "/" + action;
+}
+
+// The service names some failures with a code. It becomes a field of the error,
+// as text alone would have to be parsed.
+function __ploySandboxFailure(message, text) {
+	const error = new Error(message);
+	let code;
+	try {
+		code = JSON.parse(text)?.code;
+	} catch {
+		// Not an answer of the service, such as a gateway's error page.
+	}
+	return typeof code === "string" ? Object.assign(error, { code: code }) : error;
 }
 
 async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, token) {
@@ -38,8 +68,9 @@ async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, t
 	});
 	if (!response.ok) {
 		const text = await response.text();
-		throw new Error(
+		throw __ploySandboxFailure(
 			"Sandbox " + action + " failed (status " + String(response.status) + "): " + (text || "no body"),
+			text,
 		);
 	}
 	return response;
@@ -76,6 +107,69 @@ async function __ploySandboxCanStart(service, serviceUrl, scope, token) {
 		}
 		throw error;
 	}
+}
+
+// A question about one sandbox that changes nothing. The time limit covers the
+// whole question; the service has a shorter one if it asks the provider.
+async function __ploySandboxAsk(service, serviceUrl, id, action, scope, token) {
+	const headers = { "Content-Type": "application/json" };
+	if (token) {
+		headers["Authorization"] = "Bearer " + token;
+	}
+	const signal = AbortSignal.timeout(5000);
+	try {
+		const response = await service.fetch(__ploySandboxEndpoint(serviceUrl, id, action), {
+			method: "POST",
+			headers: headers,
+			body: JSON.stringify({ scope: scope }),
+			signal: signal,
+		});
+		if (response.ok) {
+			return await response.json();
+		}
+		const text = await response.text();
+		const error = new Error(
+			"Sandbox " + action + " failed (status " + String(response.status) + "): " + (text || "no body"),
+		);
+		// Only a service without this route answers 404.
+		throw response.status === 404 ? Object.assign(error, { code: "unsupported" }) : error;
+	} catch (error) {
+		if (signal.aborted) {
+			throw Object.assign(new Error("Sandbox " + action + " failed: no answer within 5000 ms"), { code: "timeout" });
+		}
+		throw error;
+	}
+}
+
+// Stops the run that inspect() named. Once the request is out, only a clear
+// answer says what became of it; everything else is "unclear", not an error. The
+// status alone decides, so an answer whose text hangs cannot blur a clear no.
+async function __ploySandboxStop(service, serviceUrl, id, run, scope, token) {
+	const headers = { "Content-Type": "application/json" };
+	if (token) {
+		headers["Authorization"] = "Bearer " + token;
+	}
+	let status;
+	try {
+		// A path of its own: an older service answers 404 here and stops nothing.
+		const response = await service.fetch(__ploySandboxEndpoint(serviceUrl, id, "stop-run"), {
+			method: "POST",
+			headers: headers,
+			body: JSON.stringify({ scope: scope, run: run }),
+			signal: AbortSignal.timeout(30000),
+		});
+		status = response.status;
+		if (response.ok) {
+			return await response.json();
+		}
+	} catch {
+		return { outcome: "unclear" };
+	}
+	if (status >= 500) {
+		return { outcome: "unclear" };
+	}
+	const error = new Error("Sandbox stop failed (status " + String(status) + ")");
+	throw status === 404 ? Object.assign(error, { code: "unsupported" }) : error;
 }
 
 function __ploySandboxMethods(service, serviceUrl, id, scope, token, sessionId, launch) {
@@ -161,10 +255,7 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 	const scopeBase = hasServiceBinding ? scopeOrToken : serviceUrlOrScope;
 	const token = hasServiceBinding ? maybeToken : scopeOrToken;
 	// Read on every access: the platform may learn it after this binding was made.
-	const capabilities = () =>
-		scopeBase && scopeBase.capabilities && scopeBase.capabilities.launchTtlSeconds === true
-			? __ploySandboxLaunchTtlCapabilities
-			: __ploySandboxInspectionCapabilities;
+	const capabilities = () => __ploySandboxCapabilities(scopeBase?.capabilities);
 	return {
 		get capabilities() { return capabilities(); },
 		async canStart() {
@@ -177,8 +268,8 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 			}, token);
 		},
 		get(id, options) {
-			// Sent whatever the capabilities say: the service enforces the TTL or
-			// refuses the call, so a caller's limit is never dropped silently.
+			// Sent whatever the capabilities say: the service applies the TTL and the
+			// size or refuses the call, so neither is dropped silently.
 			const launch = __ploySandboxLaunch(options);
 			const scope = {
 				organizationId: scopeBase.organizationId,
@@ -194,8 +285,22 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 					const r = await __ploySandboxCall(service, serviceUrl, id, "inspect", {
 						processId: options?.processId,
 						markerPath: options?.markerPath,
+						run: options?.run,
 					}, scope, token);
 					return await r.json();
+				},
+				async resourceRecord() {
+					return await __ploySandboxAsk(service, serviceUrl, id, "resource-record", scope, token);
+				},
+				async deletionState() {
+					return await __ploySandboxAsk(service, serviceUrl, id, "deletion-state", scope, token);
+				},
+				async stop(options) {
+					const run = options && options.run;
+					if (typeof run !== "string" || run === "") {
+						throw new TypeError("Sandbox stop needs the run that inspect({ run: true }) returned");
+					}
+					return await __ploySandboxStop(service, serviceUrl, id, run, scope, token);
 				},
 				...__ploySandboxMethods(service, serviceUrl, id, scope, token, undefined, launch),
 				async createSession(options) {
