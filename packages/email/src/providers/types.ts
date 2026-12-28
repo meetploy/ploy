@@ -91,7 +91,11 @@ export interface EmailProvider {
 		options: { tenant: string | null; mailFromDomain: string },
 	) => Promise<DomainIdentity>;
 	getDomainIdentityStatus: (domain: string) => Promise<DomainIdentityStatus>;
-	deleteDomainIdentity: (domain: string) => Promise<void>;
+	/** `tenant` is the one the identity was created with. */
+	deleteDomainIdentity: (
+		domain: string,
+		options: { tenant: string | null },
+	) => Promise<void>;
 	/** The address's entry on the provider's suppression list, if it has one. */
 	getSuppression: (email: string) => Promise<ProviderSuppression | null>;
 	/** Takes the address off the list; one that is not on it is not an error. */

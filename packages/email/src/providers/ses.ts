@@ -5,6 +5,7 @@ import {
 	CreateTenantResourceAssociationCommand,
 	DeleteEmailIdentityCommand,
 	DeleteSuppressedDestinationCommand,
+	DeleteTenantResourceAssociationCommand,
 	GetEmailIdentityCommand,
 	GetSuppressedDestinationCommand,
 	PutEmailIdentityMailFromAttributesCommand,
@@ -107,6 +108,21 @@ export function createSesProvider(): EmailProvider {
 		await ignoring(["AlreadyExistsException"], () =>
 			client.send(
 				new CreateTenantResourceAssociationCommand({
+					TenantName: tenant,
+					ResourceArn: resourceArn,
+				}),
+			),
+		);
+	}
+
+	async function disassociate(tenant: string, resource: string): Promise<void> {
+		const resourceArn = arn(resource);
+		if (!resourceArn) {
+			return;
+		}
+		await ignoring(["NotFoundException"], () =>
+			client.send(
+				new DeleteTenantResourceAssociationCommand({
 					TenantName: tenant,
 					ResourceArn: resourceArn,
 				}),
@@ -275,7 +291,11 @@ export function createSesProvider(): EmailProvider {
 			return status;
 		},
 
-		async deleteDomainIdentity(domain) {
+		async deleteDomainIdentity(domain, { tenant }) {
+			// SES refuses to delete an identity a tenant is still associated with.
+			if (tenant) {
+				await disassociate(tenant, `identity/${domain}`);
+			}
 			await ignoring(["NotFoundException"], () =>
 				client.send(new DeleteEmailIdentityCommand({ EmailIdentity: domain })),
 			);

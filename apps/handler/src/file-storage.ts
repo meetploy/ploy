@@ -22,6 +22,7 @@ import {
 } from "@meetploy/shared";
 
 import { getS3Config, type S3EnvBindings } from "./load.js";
+import { report } from "./report.js";
 
 export interface FsStorageScope {
 	fsId: string;
@@ -194,8 +195,7 @@ function objectStore(
 }
 
 function failure(error: unknown): Response {
-	// eslint-disable-next-line no-console
-	console.error("File storage request failed", error);
+	report("error", "File storage request failed", error);
 	return new Response(
 		JSON.stringify({
 			success: false,

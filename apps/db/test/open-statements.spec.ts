@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { logger } from "@meetploy/logger";
 import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
 
+import { startDbService } from "./start-db-service.js";
+
 /**
  * The limit on unanswered statements with its default settings and the real
  * time limits, driven over the HTTP routes of the DB service. The stand-in
@@ -21,18 +23,17 @@ const ANSWER_WITHIN_MS = 9_500;
 /** When a read without an answer is due to be sent again. */
 const READ_AGAIN_AFTER_MS = 4_500;
 
-const { DB_SERVICE_URL, upstream } = vi.hoisted(() => {
-	const port = "41519";
-	process.env.PORT = port;
+const { upstream } = vi.hoisted(() => {
 	process.env.HOST = "127.0.0.1";
 	process.env.QUERY_PLAN_SAMPLE_RATE = "1";
 	// An unusable value falls back to the default.
 	process.env.DB_MAX_UNANSWERED_STATEMENTS = "0";
 	return {
-		DB_SERVICE_URL: `http://127.0.0.1:${port}`,
 		upstream: { url: "" },
 	};
 });
+
+let dbServiceUrl: string;
 
 vi.mock("@meetploy/cache", () => ({
 	publishDbUsageLogEntry: async () => undefined,
@@ -176,7 +177,7 @@ async function send(
 	}: { budgetMs?: number; signal?: AbortSignal } = {},
 ): Promise<Answer> {
 	const start = performance.now();
-	const response = await fetch(`${DB_SERVICE_URL}/`, {
+	const response = await fetch(`${dbServiceUrl}/`, {
 		method: "POST",
 		headers: { "X-Ploy-Db-Budget-Ms": String(budgetMs) },
 		body: JSON.stringify({ databaseId, ...body }),
@@ -226,7 +227,7 @@ function workerDatabase(databaseId: string, budgetMs: number): WorkerDatabase {
 			fetch: async (url, init) => {
 				const headers = new Headers(init.headers);
 				headers.set("X-Ploy-Db-Budget-Ms", String(budgetMs));
-				return await fetch(DB_SERVICE_URL + new URL(url).pathname, {
+				return await fetch(dbServiceUrl + new URL(url).pathname, {
 					...init,
 					headers,
 				});
@@ -290,10 +291,7 @@ describe.concurrent("the limit on unanswered statements", () => {
 			throw new Error("Missing upstream address");
 		}
 		upstream.url = `http://127.0.0.1:${String(address.port)}`;
-		await import("../src/serve.js");
-		await vi.waitFor(async () => {
-			expect((await fetch(DB_SERVICE_URL)).ok).toBe(true);
-		});
+		dbServiceUrl = await startDbService();
 	});
 
 	afterAll(() => {

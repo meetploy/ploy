@@ -205,6 +205,21 @@ describe("sign-in records", () => {
 		]);
 	});
 
+	it("leaves out address and browser for a project without request logs", async () => {
+		const { signup, signin, recorded } = setup({}, { anonymous: true });
+		await signup();
+		await recorded(1);
+		await signin("wrong-password");
+		const all = await recorded(2);
+		expect(all.map(({ result }) => result).sort()).toEqual([
+			"failed",
+			"success",
+		]);
+		for (const record of all) {
+			expect(record).toMatchObject({ address: null, browser: null });
+		}
+	});
+
 	it("shows a project only its own records in a shared database", async () => {
 		const first = setup();
 		const second = setup({}, {}, first.store);

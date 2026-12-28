@@ -34,8 +34,18 @@ import {
 	extractRuntimeAction,
 	resolveRuntimeDeploymentHost,
 } from "./runtime-scope.js";
+import {
+	createShutdown,
+	resolveDrainSeconds,
+	trackOpenCalls,
+} from "./shutdown.js";
 import { startTimerPolling } from "./timer-polling.js";
-import { startWorkflowPolling } from "./workflow-polling.js";
+import {
+	releaseWorkflowExecutions,
+	startWorkflowPolling,
+} from "./workflow-polling.js";
+
+import type { Server } from "node:http";
 
 const app = new Hono();
 
@@ -45,6 +55,7 @@ setQueryTags({ application: "broker", framework: "drizzle", db_driver: "pg" });
 const sdk = initializeInstrumentation({
 	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-broker",
 	projectId: process.env.GOOGLE_CLOUD_PROJECT,
+	followRequestLogs: true,
 });
 
 app.use(
@@ -260,10 +271,14 @@ app.route("/queue", queueRoutes);
 app.route("/workflow", workflowRoutes);
 app.route("/timer", timerRoutes);
 
+// Set where the next broker starts before this one stops.
+const drainSeconds = resolveDrainSeconds(process.env);
+const otherBrokers = drainSeconds > 0;
+
 // Start background polling and capture cleanup functions
-const cleanupWorkflowPolling = startWorkflowPolling();
+const cleanupWorkflowPolling = startWorkflowPolling({ otherBrokers });
 const cleanupQueuePolling = startQueuePolling();
-const cleanupCronPolling = startCronPolling();
+const cleanupCronPolling = startCronPolling({ otherBrokers });
 const cleanupTimerPolling = startTimerPolling();
 const cleanupNextjsCacheSweeper = nextjsCache.startSweeper();
 
@@ -281,27 +296,24 @@ const server = serve({
 	fetch: app.fetch,
 });
 
-// Graceful shutdown handling
-async function gracefulShutdown(signal: string) {
-	logger.info(`${signal} received, starting graceful shutdown`);
+const shutdown = createShutdown({
+	drainSeconds,
+	calls: trackOpenCalls(server as Server),
+	stopWork: (options) =>
+		Promise.all([
+			cleanupWorkflowPolling(),
+			cleanupQueuePolling(options),
+			cleanupCronPolling(options),
+			cleanupTimerPolling(options),
+			cleanupNextjsCacheSweeper(),
+		]),
+	releaseWork: () => releaseWorkflowExecutions({ otherBrokers }),
+	async finish() {
+		nextjsCache.redis?.disconnect();
+		await shutdownInstrumentation(sdk);
+	},
+	exit: (code) => process.exit(code),
+});
 
-	// Stop accepting new requests
-	server.close();
-
-	// Stop polling and wait for in-flight work to complete
-	await Promise.all([
-		cleanupWorkflowPolling(),
-		cleanupQueuePolling(),
-		cleanupCronPolling(),
-		cleanupTimerPolling(),
-		cleanupNextjsCacheSweeper(),
-	]);
-	nextjsCache.redis?.disconnect();
-	await shutdownInstrumentation(sdk);
-
-	logger.info("Graceful shutdown complete");
-	process.exit(0);
-}
-
-process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));
-process.on("SIGINT", () => void gracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

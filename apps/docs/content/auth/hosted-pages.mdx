@@ -50,6 +50,41 @@ https://<your-domain>/_ploy/auth/reset-password?token=...
 
 The first asks for the email address and sends a reset link; the second, opened from that link, sets the new password and returns to sign-in. When [email verification is required](/auth/emails#require-a-verified-email), sign-up tells the user to check their inbox and sign-in offers **Resend verification email**. See [Emails, sign-in links and passwords](/auth/emails).
 
+## Return to your own authorize endpoint
+
+Some apps have their own sign-in endpoint in front of Ploy Auth, for example an OAuth-style `/authorize` page that hands a code to a web app on another domain. Send the hosted pages back to that request with `redirectTo`:
+
+```typescript
+const back = `/authorize?${request}`;
+const signUpUrl = `/_ploy/auth/sign-up?redirectTo=${encodeURIComponent(back)}`;
+```
+
+The request survives [email verification](/auth/emails#email-verification): the link in the email returns to the same URL with `ploy_auth_status=email_verified`. Opened in the browser that signed up, it also starts a session, so check for the `ploy_session` cookie before you show a password form:
+
+```typescript title="src/authorize.ts"
+// Your own checks first: client, registered redirect URI, PKCE and state.
+const authorizeRequest = parseAuthorizeRequest(url);
+
+const token = request.headers
+	.get("Cookie")
+	?.match(/(?:^|;\s*)ploy_session=([^;]+)/)?.[1];
+const verified = url.searchParams.get("ploy_auth_status") === "email_verified";
+const user = token && verified ? await env.PLOY_AUTH.getUser(token) : null;
+
+if (token && user?.emailVerified) {
+	const { session } = await env.PLOY_AUTH.issueSession(user.id, { ip });
+	await env.PLOY_AUTH.revokeSession(token);
+	return redirectWithCode(authorizeRequest, session);
+}
+return signInForm(authorizeRequest);
+```
+
+- `ploy_auth_status` is only a hint for your page. The session decides who is signed in, so always check it with `getUser`.
+- Redirect only to an address registered for the client, never to one taken from the request unchecked.
+- The example skips the form only on the way back from the email. On any other visit with a live session, show who is signed in and let the user confirm before you continue.
+- [`issueSession`](/auth/native-sign-in#token-pairs-for-other-sign-in-methods) starts a separate token session. Ending the browser session with `revokeSession` keeps a later sign-out in your app from being undone by the cookie.
+- `issueSession` runs the sign-in [hooks](/auth/hooks) again with method `server`, after the ones for the link itself.
+
 ## Sign-in links
 
 When [sign-in links](/auth/emails#sign-in-links) are on and auth emails are enabled, the sign-in page offers **Email me a sign-in link** next to the password form; without password sign-in it is the form's main button. The user enters their email, gets a link valid for 15 minutes, and opening it shows a confirmation page:
@@ -85,4 +120,4 @@ Hosted forms invoke the same [auth lifecycle hooks](/auth/hooks) as custom UIs. 
 
 ## Local development
 
-`ploy dev` serves the same pages from the local emulator. With Next.js and `initPloyForDev()`, the helpers point at the emulator automatically. Verification, sign-in link and code, and reset emails land in the dev dashboard under **Auth → Emails**.
+`ploy dev` serves the same pages on your app's own address, such as `http://localhost:3000/_ploy/auth/sign-in`. A Next.js app needs `initPloyForDev()` in `next.config` for this, and no rewrite. Verification, sign-in link and code, and reset emails land in the dev dashboard under **Auth → Emails**.

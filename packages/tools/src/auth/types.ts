@@ -195,6 +195,8 @@ export interface AuthRuntime {
 	clientIp: string | null;
 	/** The visitor's browser, when the request came from it. */
 	userAgent?: string | null;
+	/** Request logs of the project are off: only the limits use the address. */
+	anonymous?: boolean;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
 	/** Displayed on hosted pages, in passkey prompts and in auth emails. */

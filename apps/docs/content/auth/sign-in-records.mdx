@@ -54,6 +54,8 @@ Recording starts with the next sign-in. It adds nothing about earlier ones.
 | Method     | Password, passkey, magic link, email code, social provider, or a session your server code created                                  |
 | Result     | **Signed in**; **Failed**: wrong password, code, or passkey; **Refused**: email not verified, or your `beforeSignIn` hook refused  |
 
+While [request logs](/platform/request-logs) are off for the project, records have no IP address and no browser.
+
 Attempts with an email that has no account, or a password for an account without one, are not recorded. Neither are requests stopped by a [rate limit](/auth#built-in-protection).
 
 A sign-in never waits for its record and never fails because of it, so a record can be missing, for example while the auth database is unavailable. To keep an attack from filling your database, at most 50 successful and 20 failed or refused sign-ins are recorded per user and day, and 20,000 and 2,000 per project.

@@ -111,10 +111,13 @@ async function store(rt: AuthRuntime, input: SignInRecordInput): Promise<void> {
 		return;
 	}
 	const id = randomUUID();
-	const client: RecordClient = {
-		address: canonicalIp(rt.clientIp),
-		browser: describeUserAgent(rt.userAgent),
-	};
+	// Without request logs, the address serves the rate limits only.
+	const client: RecordClient = rt.anonymous
+		? { address: null, browser: null }
+		: {
+				address: canonicalIp(rt.clientIp),
+				browser: describeUserAgent(rt.userAgent),
+			};
 	// Address and browser are sealed with the project's auth secret: whoever can
 	// query the database, and other projects sharing it, cannot read them.
 	const values = [

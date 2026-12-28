@@ -9,9 +9,14 @@ import {
 } from "@meetploy/db";
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import { CRON_RUN_LIMIT_MS, cronRunLimitMs } from "@meetploy/shared";
 
+import { wasNeverSent } from "./call-failure.js";
 import { handlerInternalFetch } from "./handler-affinity.js";
-import { recordProjectFailure } from "./project-failure-log.js";
+import {
+	recordProjectFailure,
+	type ProjectFailure,
+} from "./project-failure-log.js";
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
 
@@ -73,12 +78,13 @@ function responseError(status: number, body: string): string {
 	return body.trim() || `HTTP ${String(status)}`;
 }
 
-async function recordCronFailure(
+/** A failed cron run as the project's logs, issues and alerts show it. */
+export function cronFailure(
 	binding: typeof tables.projectCronBinding.$inferSelect,
-	execution: typeof tables.cronExecution.$inferSelect,
+	execution: Pick<typeof tables.cronExecution.$inferSelect, "id">,
 	error: string,
-): Promise<void> {
-	await recordProjectFailure({
+): ProjectFailure {
+	return {
 		projectId: binding.projectId,
 		source: "cron",
 		type: "CronExecutionError",
@@ -92,7 +98,7 @@ async function recordCronFailure(
 			cronExecutionId: execution.id,
 			cronExpression: binding.cronExpression,
 		},
-	});
+	};
 }
 
 export interface TriggerCronOptions {
@@ -105,7 +111,7 @@ export async function triggerCronBinding(
 ): Promise<typeof tables.cronExecution.$inferSelect> {
 	const project = await db.query.project.findFirst({
 		where: { id: { eq: binding.projectId } },
-		with: { organization: { columns: { status: true } } },
+		with: { organization: { columns: { status: true, plan: true } } },
 	});
 	if (!project) {
 		throw new Error(`Cron binding ${binding.id} has no project`);
@@ -138,7 +144,44 @@ export async function triggerCronBinding(
 		})
 		.returning();
 
+	return await deliverCronRun(binding, execution, {
+		deploymentHost,
+		scheduledTime,
+		plan: project.organization.plan,
+	});
+}
+
+/** What the project reads about a run whose call got no answer. */
+function cutOffReason(
+	error: unknown,
+	limitMs: number,
+	isPastLimit: boolean,
+): string {
+	const consequence =
+		"The run is not started again; the trigger goes on at its next scheduled time. The handler's code may still be running.";
+	if (isPastLimit) {
+		const onPlan = limitMs < CRON_RUN_LIMIT_MS ? " on the Free plan" : "";
+		return `Cut off after ${String(limitMs / 60_000)} minutes, the limit${onPlan} for one cron run. ${consequence}`;
+	}
+	return wasNeverSent(error)
+		? formatErrorChain(error)
+		: `Cut off: the connection to the handler broke before the run ended. ${consequence}\n${formatErrorChain(error)}`;
+}
+
+/** Sends a run that is already recorded as running, and records its outcome. */
+export async function deliverCronRun(
+	binding: typeof tables.projectCronBinding.$inferSelect,
+	execution: typeof tables.cronExecution.$inferSelect,
+	{
+		deploymentHost,
+		scheduledTime,
+		plan,
+	}: { deploymentHost: string; scheduledTime: Date; plan: string | undefined },
+): Promise<typeof tables.cronExecution.$inferSelect> {
 	const startedAt = Date.now();
+	const limitMs = cronRunLimitMs(plan, process.env);
+	const signal = AbortSignal.timeout(limitMs);
+	let answered = false;
 
 	try {
 		// All trigger metadata is carried in headers — sending no body keeps
@@ -160,8 +203,10 @@ export async function triggerCronBinding(
 					"X-Ploy-Host": deploymentHost,
 					"X-Trace-Id": execution.id,
 				},
+				signal,
 			},
 		);
+		answered = true;
 
 		const durationMs = Date.now() - startedAt;
 
@@ -218,10 +263,12 @@ export async function triggerCronBinding(
 		if (updated) {
 			recordPlatformOperation("cron", "failure");
 			recordPlatformOperation("cron_attempt", "failure");
-			await recordCronFailure(
-				binding,
-				execution,
-				responseError(response.status, errorText),
+			await recordProjectFailure(
+				cronFailure(
+					binding,
+					execution,
+					responseError(response.status, errorText),
+				),
 			);
 		}
 
@@ -240,7 +287,9 @@ export async function triggerCronBinding(
 		);
 	} catch (err) {
 		const durationMs = Date.now() - startedAt;
-		const errorMessage = formatErrorChain(err);
+		const errorMessage = answered
+			? formatErrorChain(err)
+			: cutOffReason(err, limitMs, signal.aborted);
 		const [updated] = await db
 			.update(tables.cronExecution)
 			.set({
@@ -259,7 +308,7 @@ export async function triggerCronBinding(
 		if (updated) {
 			recordPlatformOperation("cron", "failure");
 			recordPlatformOperation("cron_attempt", "failure");
-			await recordCronFailure(binding, execution, errorMessage);
+			await recordProjectFailure(cronFailure(binding, execution, errorMessage));
 		}
 
 		logger.warn("Cron execution error", {

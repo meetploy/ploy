@@ -1,7 +1,11 @@
 import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { DockerRuntime } from "./docker-runtime.js";
 import {
 	containerShell,
 	isMutableTag,
@@ -87,5 +91,32 @@ describe("redactCredentials", () => {
 				"fatal: could not read from https://x-access-token:ghs_abc@github.com/o/r.git",
 			),
 		).toBe("fatal: could not read from https://***@github.com/o/r.git");
+	});
+});
+
+describe("DockerRuntime.isAvailable", () => {
+	let bin: string | undefined;
+
+	afterEach(async () => {
+		vi.unstubAllEnvs();
+		if (bin) {
+			await rm(bin, { recursive: true });
+			bin = undefined;
+		}
+	});
+
+	test.each([
+		["answers", "echo 28.0.0", true],
+		["cannot reach its daemon", "exit 1", false],
+		["hangs", "exec sleep 20", false],
+	])("a docker command that %s", async (_name, script, expected) => {
+		bin = await mkdtemp(join(tmpdir(), "ploy-docker-"));
+		await writeFile(join(bin, "docker"), `#!/bin/sh\n${script}\n`, {
+			mode: 0o755,
+		});
+		vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+		const startedAt = performance.now();
+		expect(await new DockerRuntime().isAvailable()).toBe(expected);
+		expect(performance.now() - startedAt).toBeLessThan(5000);
 	});
 });

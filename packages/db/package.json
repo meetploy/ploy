@@ -16,6 +16,10 @@
 		"./seed-environment": {
 			"types": "./dist/seed-environment.d.ts",
 			"import": "./dist/seed-environment.js"
+		},
+		"./testing/throwaway-database": {
+			"types": "./dist/testing/throwaway-database.d.ts",
+			"import": "./dist/testing/throwaway-database.js"
 		}
 	},
 	"module": "./dist/index.js",

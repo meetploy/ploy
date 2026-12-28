@@ -18,6 +18,10 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      # What goes to npm is built from source in this job. This keeps turbo away
+      # from any remote cache, also if someone sets a cache token here.
+      TURBO_CACHE: local:rw
     steps:
       - name: Checkout
         uses: actions/checkout@v6

@@ -14,6 +14,7 @@ import {
 	DeploymentStatus,
 	EmailAccessStatus,
 	ProjectStatus,
+	RequestLogs,
 } from "@meetploy/db";
 import { EmailError } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
@@ -22,7 +23,11 @@ import {
 	canManageOrganization,
 	getClientIp,
 } from "@meetploy/shared";
-import { redisAuthRateLimiter, sendAuthAfterHook } from "@meetploy/tools";
+import {
+	hashedAuthRateLimiter,
+	redisAuthRateLimiter,
+	sendAuthAfterHook,
+} from "@meetploy/tools";
 import {
 	AuthHttpError,
 	listAuthUsersForAdmin,
@@ -308,7 +313,12 @@ async function adminAuthRuntime(
 					organizationId,
 					status: { ne: ProjectStatus.DELETED },
 				},
-				columns: { id: true, name: true, deploymentUrl: true },
+				columns: {
+					id: true,
+					name: true,
+					deploymentUrl: true,
+					requestLogs: true,
+				},
 				with: { repository: { columns: { defaultBranch: true } } },
 			})
 		: undefined;
@@ -319,6 +329,7 @@ async function adminAuthRuntime(
 		throw new HTTPException(409, { message: "Auth schema is not ready" });
 	}
 
+	const anonymous = project.requestLogs === RequestLogs.OFF;
 	const defaultBranch = project.repository?.defaultBranch ?? null;
 	const [customDomain] = defaultBranch
 		? await getVerifiedDomains(project.id, defaultBranch)
@@ -371,6 +382,7 @@ async function adminAuthRuntime(
 		signInRecordsSince: binding.signInRecordsSince,
 		rt: {
 			scope: project.id,
+			anonymous,
 			store: authDatabaseStore(binding.databaseId, organizationId),
 			schemaKey: binding.databaseId,
 			tables: PLOY_AUTH_TABLES,
@@ -392,7 +404,9 @@ async function adminAuthRuntime(
 			isAllowedAppOrigin: (candidate) => candidate === origin,
 			clientIp: getClientIp(c.req.raw.headers, process.env),
 			secureCookies: origin.startsWith("https:"),
-			rateLimiter: redisAuthRateLimiter,
+			rateLimiter: anonymous
+				? hashedAuthRateLimiter(binding.jwtSecret)
+				: redisAuthRateLimiter,
 			rpName: authAppName(binding.displayName, project.name),
 			email,
 			onEmailError: logAuthEmailError(project.id),

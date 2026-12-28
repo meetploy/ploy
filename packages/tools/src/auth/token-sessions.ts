@@ -104,10 +104,14 @@ async function mintTokens(
 	};
 }
 
-/** Start a native session for a user who just signed in. */
+/**
+ * Start a native session for a user who just signed in; `checkedHash` as in
+ * `insertForUser`.
+ */
 export async function issueNativeSession(
 	rt: AuthRuntime,
 	user: Pick<StoredUser, "id" | "email" | "email_verified">,
+	checkedHash?: string,
 ): Promise<NativeSessionTokens> {
 	const now = Date.now();
 	const sessionId = randomId();
@@ -124,14 +128,20 @@ export async function issueNativeSession(
 		sessionId,
 		ttl,
 	);
-	await insertForUser(rt, user, rt.tables.sessions, {
-		id: sessionId,
-		user_id: user.id,
-		token_hash: hashToken(access.token),
-		expires_at: iso(expiresAt),
-		created_at: iso(now),
-		transport: "token",
-	});
+	await insertForUser(
+		rt,
+		user,
+		rt.tables.sessions,
+		{
+			id: sessionId,
+			user_id: user.id,
+			token_hash: hashToken(access.token),
+			expires_at: iso(expiresAt),
+			created_at: iso(now),
+			transport: "token",
+		},
+		checkedHash,
+	);
 	const refreshToken = createRefreshToken();
 	await rt.store.execute(
 		`INSERT INTO ${rt.tables.refreshTokens} (id, session_id, token_hash, expires_at, created_at)

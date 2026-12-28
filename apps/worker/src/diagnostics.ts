@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 
-import { PubSub } from "@google-cloud/pubsub";
+import { Duration, PubSub } from "@google-cloud/pubsub";
 
 import { redisClient } from "@meetploy/cache";
 import { db, sql, tables, withStatementTimeout } from "@meetploy/db";
@@ -8,6 +8,7 @@ import { logger } from "@meetploy/logger";
 import { classifyRequest, parseDiagnosticEvent } from "@meetploy/shared";
 
 import { parseDiagnosticLog } from "./diagnostic-log.js";
+import { Semaphore } from "./utils/semaphore.js";
 
 import type { Message, Subscription } from "@google-cloud/pubsub";
 import type { DiagnosticEvent } from "@meetploy/shared";
@@ -31,7 +32,22 @@ export function diagnosticsListenPort(
 let subscription: Subscription | undefined;
 let pubsub: PubSub | undefined;
 let server: ReturnType<typeof createServer> | undefined;
-const pending = new Set<Promise<void>>();
+/**
+ * Messages stored at the same time. Each one holds a database connection for a
+ * whole transaction, and they arrive in bursts that Pub/Sub's flow control does
+ * not cap, so without a limit one burst takes every connection of the pool.
+ */
+const MAX_CONCURRENT_MESSAGES = 3;
+const messageSlots = new Semaphore(MAX_CONCURRENT_MESSAGES);
+/** Messages that wait for a slot. */
+const waiting = new Set<Message>();
+let stopping = false;
+/**
+ * What the messages in progress may take of the 15 seconds the worker has to
+ * stop. After that they are given back like the waiting ones; storing a message
+ * twice changes nothing.
+ */
+const STOP_TIMEOUT_MS = 8_000;
 
 export async function persistDiagnostic(event: DiagnosticEvent): Promise<void> {
 	await withStatementTimeout(10000, async (tx) => {
@@ -172,6 +188,24 @@ export async function consumeDiagnosticMessage(
 		logger.warn("Diagnostic persistence failed; delivery will retry");
 	}
 }
+
+async function consumeInTurn(message: Message): Promise<void> {
+	if (stopping) {
+		message.nack();
+		return;
+	}
+	waiting.add(message);
+	await messageSlots.acquire();
+	try {
+		// Not waiting any more: the worker stops and has given it back.
+		if (waiting.delete(message)) {
+			await consumeDiagnosticMessage(message);
+		}
+	} finally {
+		messageSlots.release();
+	}
+}
+
 export async function startDiagnostics(): Promise<void> {
 	if (process.env.PLOY_DIAGNOSTICS_ENABLED !== "true") {
 		return;
@@ -247,25 +281,51 @@ export async function startDiagnostics(): Promise<void> {
 		server!.listen(diagnosticsListenPort(), "0.0.0.0", resolve);
 	});
 	if (process.env.PLOY_DIAGNOSTICS_SUBSCRIPTION) {
+		stopping = false;
 		pubsub = new PubSub();
 		subscription = pubsub.subscription(
 			process.env.PLOY_DIAGNOSTICS_SUBSCRIPTION,
-			{ flowControl: { maxMessages: 20 } },
+			{
+				flowControl: { maxMessages: 20 },
+				// The default gives back the messages in progress too, and ignores
+				// that they are acknowledged a moment later.
+				closeOptions: {
+					behavior: "WAIT",
+					timeout: Duration.from({ milliseconds: STOP_TIMEOUT_MS }),
+				},
+			},
 		);
 		subscription.on("message", (message: Message) => {
-			const task = consumeDiagnosticMessage(message);
-			pending.add(task);
-			void task.finally(() => pending.delete(task));
+			void consumeInTurn(message);
 		});
 		subscription.on("error", () =>
 			logger.warn("Diagnostic subscription unavailable"),
 		);
 	}
 }
+
+/**
+ * Gives the waiting messages back at once, so that another worker gets them,
+ * and lets those in progress finish. Never throws.
+ */
+export async function stopDiagnosticMessages(): Promise<void> {
+	stopping = true;
+	for (const message of waiting) {
+		message.nack();
+	}
+	waiting.clear();
+	try {
+		await subscription?.close();
+		await pubsub?.close();
+	} catch {
+		logger.warn("Diagnostic subscription did not close cleanly");
+	}
+	subscription = undefined;
+	pubsub = undefined;
+}
+
 export async function stopDiagnostics(): Promise<void> {
-	await subscription?.close();
-	await Promise.allSettled([...pending]);
-	await pubsub?.close();
+	await stopDiagnosticMessages();
 	if (server) {
 		server.closeIdleConnections();
 		await new Promise<void>((resolve) => server!.close(() => resolve()));

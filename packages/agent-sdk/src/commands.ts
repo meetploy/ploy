@@ -1,5 +1,9 @@
 import { listAllToolNames } from "@/tools.js";
-import { deleteWorkspace, loadWorkspace, saveWorkspace } from "@/workspace.js";
+import {
+	deleteWorkspace,
+	loadWorkspace,
+	updateWorkspace,
+} from "@/workspace.js";
 
 import type {
 	AgentCommands,
@@ -35,7 +39,9 @@ export function createCommands(
 			}
 
 			workspace.debugMode = !workspace.debugMode;
-			await saveWorkspace(state, workspace);
+			await updateWorkspace(state, userId, {
+				$set: { debugMode: workspace.debugMode },
+			});
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "debug mode toggled", {
 				userId,
@@ -79,10 +85,7 @@ export function createCommands(
 					});
 					return `Failed to fetch MCP manifest: ${String(response.status)}`;
 				}
-				manifest = (await response.json()) as {
-					name: string;
-					tools: McpServerTool[];
-				};
+				manifest = await response.json();
 				// eslint-disable-next-line no-console
 				console.debug(TAG, "MCP manifest fetched", {
 					name: manifest.name,
@@ -97,30 +100,28 @@ export function createCommands(
 				return `Failed to connect to MCP server: ${err instanceof Error ? err.message : String(err)}`;
 			}
 
-			// Check if already installed
-			const existing = workspace.mcpServers.find(
-				(s) => s.name === manifest.name,
+			const server = { name: manifest.name, url, tools: manifest.tools };
+			const installed = (await loadWorkspace(state, userId))?.mcpServers ?? [];
+			const isUpdate = installed.some((s) => s.name === server.name);
+			// eslint-disable-next-line no-console
+			console.debug(
+				TAG,
+				isUpdate ? "updating existing MCP server" : "installing new MCP server",
+				{ name: server.name },
 			);
-			if (existing) {
-				// eslint-disable-next-line no-console
-				console.debug(TAG, "updating existing MCP server", {
-					name: manifest.name,
-				});
-				existing.url = url;
-				existing.tools = manifest.tools;
-			} else {
-				// eslint-disable-next-line no-console
-				console.debug(TAG, "installing new MCP server", {
-					name: manifest.name,
-				});
-				workspace.mcpServers.push({
-					name: manifest.name,
-					url,
-					tools: manifest.tools,
-				});
-			}
-
-			await saveWorkspace(state, workspace);
+			await updateWorkspace(
+				state,
+				userId,
+				isUpdate
+					? {
+							$set: {
+								mcpServers: installed.map((s) =>
+									s.name === server.name ? { ...s, ...server } : s,
+								),
+							},
+						}
+					: { $push: { mcpServers: server } },
+			);
 
 			const toolNames = manifest.tools.map((t) => t.name).join(", ");
 			return `Installed MCP server "${manifest.name}" with tools: ${toolNames}`;
@@ -148,7 +149,9 @@ export function createCommands(
 			}
 
 			workspace.mcpServers.splice(idx, 1);
-			await saveWorkspace(state, workspace);
+			await updateWorkspace(state, userId, {
+				$set: { mcpServers: workspace.mcpServers },
+			});
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "MCP server uninstalled", { name });
 

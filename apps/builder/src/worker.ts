@@ -18,7 +18,10 @@ import {
 	stopAcceptingDeployments,
 	type ShutdownCause,
 } from "./services/lock-manager.js";
-import { cleanupDeletedProjects } from "./services/project-cleanup.js";
+import {
+	cleanupDeletedProjects,
+	stopProjectCleanup,
+} from "./services/project-cleanup.js";
 import { processPendingSourceMigrations } from "./services/source-migration-processor.js";
 import { checkDeploymentTimeouts } from "./services/timeout-manager.js";
 import { setBuildLogSink } from "./utils/add-log-entry.js";
@@ -293,6 +296,8 @@ export async function stopWorker(
 
 	// Reset semaphore
 	deploymentSemaphore = null;
+
+	await stopProjectCleanup();
 
 	// Stop log queue processor and flush remaining logs
 	try {

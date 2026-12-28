@@ -92,9 +92,15 @@ async function cleanup(): Promise<void> {
 	await db
 		.delete(tables.analyticsBreakdown)
 		.where(inArray(tables.analyticsBreakdown.deploymentId, allDeploymentIds));
+	await db.execute(
+		sql`delete from live_log where deployment_id like 'rettest-many-%'`,
+	);
+	await db
+		.delete(tables.dbUsageLog)
+		.where(inArray(tables.dbUsageLog.organizationId, PLANS.map(orgId)));
 	await db
 		.delete(tables.deployment)
-		.where(inArray(tables.deployment.id, allDeploymentIds));
+		.where(inArray(tables.deployment.projectId, PLANS.map(projectId)));
 	await db
 		.delete(tables.project)
 		.where(inArray(tables.project.id, PLANS.map(projectId)));
@@ -343,12 +349,172 @@ describe("log retention", () => {
 				.mocked(withStatementTimeout)
 				.mock.results.map((result) => result.value),
 		)) as number[];
-		expect(results.filter((count) => count > 0)).toEqual([2000, 2000, 2]);
+		expect(results.filter((count) => count > 0)).toEqual([
+			...Array.from({ length: 8 }, () => 500),
+			2,
+		]);
 		const remaining = await db.query.liveLog.findMany({
 			where: { deploymentId: { in: allDeploymentIds } },
 			columns: { id: true },
 		});
 		expect(remaining).toEqual([]);
+	});
+
+	test("no statement looks at every deployment of a plan", async () => {
+		const project = projectId(OrganizationPlan.FREE);
+		await db.execute(sql`
+			insert into deployment (id, created_at, updated_at, project_id, commit_sha, commit_message, branch, sanitized_branch, url)
+			select 'rettest-many-' || lpad(n::text, 4, '0'), now(), now(), ${project}, 'abc', 'test', 'main', 'main', 'rettest-many.example.test'
+			from generate_series(1, 1200) as n`);
+		// The first, one in the middle and the last page each have one to delete.
+		await db.execute(sql`
+			insert into live_log (id, deployment_id, request_url, message, created_at)
+			select 'ret-many-' || n, 'rettest-many-' || lpad(n::text, 4, '0'), 'https://example.test/', '{}'::jsonb, now() - interval '5 days'
+			from unnest(array[1, 700, 1200]) as n`);
+		const actual = await vi.importActual<typeof MeetployDb>("@meetploy/db");
+		const probes: number[] = [];
+		vi.mocked(withStatementTimeout).mockImplementation((timeoutMs, fn) =>
+			actual.withStatementTimeout(timeoutMs, async (tx) => {
+				// Counts what the connection has not reported yet, so it is not
+				// zero at the start of a transaction.
+				const scans = async () => {
+					const { rows } = await tx.execute<{ count: number }>(sql`
+						select sum(pg_stat_get_xact_numscans(oid))::int as count from pg_class
+						where oid in (
+							select 'live_log'::regclass
+							union all select indexrelid from pg_index where indrelid = 'live_log'::regclass
+						)`);
+					return rows[0].count;
+				};
+				const before = await scans();
+				const result = await fn(tx);
+				probes.push((await scans()) - before);
+				return result;
+			}),
+		);
+		try {
+			await processLogRetentionJob();
+		} finally {
+			vi.mocked(withStatementTimeout).mockImplementation(
+				actual.withStatementTimeout,
+			);
+		}
+
+		// One probe for each of 500 deployments, and the lookup of the rows found.
+		expect(Math.max(...probes)).toBeGreaterThanOrEqual(500);
+		expect(Math.max(...probes)).toBeLessThan(600);
+		expect(
+			await db.query.liveLog.findMany({
+				where: { id: { like: "ret-many-%" } },
+				columns: { id: true },
+			}),
+		).toEqual([]);
+	});
+
+	test("a run that breaks off is continued by the next one", async () => {
+		await db.execute(sql`
+			insert into live_log (id, deployment_id, request_url, message, created_at)
+			select 'ret-broken-' || n, ${deploymentId(OrganizationPlan.FREE)}, 'https://example.test/', '{}'::jsonb, now() - interval '5 days'
+			from generate_series(1, 1200) as n`);
+		const left = async () =>
+			(
+				await db.query.liveLog.findMany({
+					where: { id: { like: "ret-broken-%" } },
+					columns: { id: true },
+				})
+			).length;
+		const actual = await vi.importActual<typeof MeetployDb>("@meetploy/db");
+		let batches = 0;
+		vi.mocked(withStatementTimeout).mockImplementation(
+			async (timeoutMs, fn) => {
+				if (batches === 2) {
+					throw new Error("Connection terminated unexpectedly");
+				}
+				const result = await actual.withStatementTimeout(timeoutMs, fn);
+				batches += result === 500 ? 1 : 0;
+				return result;
+			},
+		);
+		try {
+			await expect(processLogRetentionJob()).rejects.toThrow("live_log");
+		} finally {
+			vi.mocked(withStatementTimeout).mockImplementation(
+				actual.withStatementTimeout,
+			);
+		}
+		expect(await left()).toBe(200);
+
+		await processLogRetentionJob();
+		expect(await left()).toBe(0);
+	});
+
+	test("deletes orphaned logs of more deployments than one page", async () => {
+		await db.execute(sql`
+			insert into live_log (id, deployment_id, request_url, message, created_at)
+			select 'ret-orphan-' || n, 'rettest-gone-' || n, 'https://example.test/', '{}'::jsonb, now()
+			from generate_series(1, 1100) as n`);
+		await insertLiveLog("ret-orphan-kept", OrganizationPlan.ENTERPRISE, 1);
+
+		await processLogRetentionJob();
+
+		const remaining = await db.query.liveLog.findMany({
+			where: { id: { like: "ret-orphan-%" } },
+			columns: { id: true },
+		});
+		expect(remaining).toEqual([{ id: "ret-orphan-kept" }]);
+	});
+
+	test("expires database usage and received email by organization", async () => {
+		const organizationId = orgId(OrganizationPlan.FREE);
+		const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS);
+		const usage = (id: string, days: number, billed: boolean) => ({
+			id: `ret-usage-${id}`,
+			organizationId,
+			databaseId: "db",
+			createdAt: daysAgo(days),
+			billedAt: billed ? new Date() : null,
+			insightsProcessedAt: new Date(),
+		});
+		await db
+			.insert(tables.dbUsageLog)
+			.values([
+				usage("old", 5, true),
+				usage("unbilled", 5, false),
+				usage("recent", 1, true),
+			]);
+		await db.insert(tables.emailInbound).values(
+			[40, 20, 1].map((days) => ({
+				id: `ret-mail-${days}`,
+				organizationId,
+				sesMessageId: `ret-mail-${days}`,
+				recipient: "in@example.test",
+				envelopeFrom: "out@example.test",
+				s3Key: "key",
+				createdAt: daysAgo(days),
+			})),
+		);
+
+		await processLogRetentionJob();
+
+		const usageLeft = await db.query.dbUsageLog.findMany({
+			where: { organizationId },
+			columns: { id: true },
+			orderBy: { id: "asc" },
+		});
+		expect(usageLeft.map((row) => row.id)).toEqual([
+			"ret-usage-recent",
+			"ret-usage-unbilled",
+		]);
+		expect(
+			await db.query.emailInbound.findMany({
+				where: { organizationId },
+				columns: { id: true, s3Key: true },
+				orderBy: { createdAt: "asc" },
+			}),
+		).toEqual([
+			{ id: "ret-mail-20", s3Key: null },
+			{ id: "ret-mail-1", s3Key: "key" },
+		]);
 	});
 
 	test("deletes only expired analytics buckets of a deployment", async () => {

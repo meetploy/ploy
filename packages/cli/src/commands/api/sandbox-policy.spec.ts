@@ -117,24 +117,42 @@ function policyCliTests() {
 		await expect(run(["delete", "project"])).rejects.toThrow();
 		expect(mocks.remove).not.toHaveBeenCalled();
 	});
-	test("set-ttl sends the confirmed approved TTL for exactly the requested project", async () => {
-		await run([
-			"set-ttl",
-			"project",
-			"--ttl-seconds",
-			"1800",
-			"--confirm",
-			"project",
-		]);
-		expect(mocks.put).toHaveBeenCalledWith(
-			"/projects/{projectId}/sandbox-policy/execution-limits",
-			{
-				params: { path: { projectId: "project" } },
-				body: { ttlSeconds: 1800, confirmation: "project" },
-			},
+	test.each([1, 1800, 3600, 3601, 9120, 10800])(
+		"set-ttl sends the confirmed approved TTL %i for exactly the requested project",
+		async (ttlSeconds) => {
+			await run([
+				"set-ttl",
+				"project",
+				"--ttl-seconds",
+				String(ttlSeconds),
+				"--confirm",
+				"project",
+			]);
+			expect(mocks.put).toHaveBeenCalledExactlyOnceWith(
+				"/projects/{projectId}/sandbox-policy/execution-limits",
+				{
+					params: { path: { projectId: "project" } },
+					body: { ttlSeconds, confirmation: "project" },
+				},
+			);
+		},
+	);
+	test("set-ttl help and errors name the default and the bound", async () => {
+		const setTtl = createSandboxPolicyCommand()
+			.commands.find((command) => command.name() === "set-ttl")!
+			.exitOverride()
+			.configureOutput({ writeErr: () => {} });
+		expect(setTtl.helpInformation().replace(/\s+/g, " ")).toContain(
+			"(default 600, at most 10800)",
 		);
+		await expect(
+			setTtl.parseAsync(
+				["project", "--ttl-seconds", "10801", "--confirm", "project"],
+				{ from: "user" },
+			),
+		).rejects.toThrow("from 1 to 10800");
 	});
-	test.each(["0", "3601", "86400", "1.5", "-1", "10m", ""])(
+	test.each(["0", "10801", "86400", "1.5", "-1", "10m", ""])(
 		"set-ttl rejects %j before HTTP",
 		async (value) => {
 			await expect(

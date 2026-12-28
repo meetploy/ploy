@@ -35,6 +35,7 @@ async function startServer() {
 		sdk = initializeInstrumentation({
 			serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-internal",
 			projectId: process.env.GOOGLE_CLOUD_PROJECT,
+			followRequestLogs: true,
 		});
 	} catch (error) {
 		logger.error("Failed to initialize instrumentation", error as Error);
