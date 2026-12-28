@@ -1,6 +1,6 @@
 ---
 title: State & Workspaces
-description: Per-user workspace management and the StateManager API.
+description: Store per-user conversation history, memory, and settings in Ploy Agent SDK workspaces, and read or update them with the StateManager API.
 icon: Database
 ---
 
@@ -25,7 +25,9 @@ interface Workspace {
 	mcpServers: McpServer[]; // Installed MCP servers
 	debugMode: boolean; // Debug mode toggle
 	activeRunId: string | null; // Active workflow run ID (null if idle)
-	queue: QueuedMessage[]; // Messages queued during active runs
+	queue: QueuedMessage[]; // Messages waiting for a run
+	runs?: Record<string, RunClaim>; // Lock that allows one run at a time
+	// Excerpt: also contains scheduled tasks and the times of the active run
 }
 ```
 
@@ -39,7 +41,7 @@ The SDK handles these workspace operations automatically:
 - **Memory injection** -- Memory entries are appended to the system prompt (secrets are hidden)
 - **Summary injection** -- `conversationSummary` is appended to the system prompt when present
 - **Message queuing** -- Messages received during an active run are queued and processed in order
-- **Run tracking** -- `activeRunId` prevents concurrent runs for the same user
+- **Run tracking** -- `runs` prevents concurrent runs for the same user, and `activeRunId` shows the active one
 
 ## StateManager
 
@@ -110,21 +112,25 @@ import { updateWorkspace } from "@meetploy/agent-sdk";
 
 // Set a single field
 await updateWorkspace(state, userId, {
-	$set: { activeRunId: null },
+	$set: { debugMode: true },
 });
 
-// Append to the message queue
+// Set one memory entry and keep all others
 await updateWorkspace(state, userId, {
-	$push: { queue: { text: "hello", timestamp: Date.now() } },
+	$set: {
+		"memory.city": { value: "Paris", secret: false, createdAt: Date.now() },
+	},
 });
 
-// Multiple atomic operations
+// Remove one memory entry
 await updateWorkspace(state, userId, {
-	$set: { activeRunId: "run_123", chatId: newChatId, platform: "slack" },
+	$unset: { "memory.city": "" },
 });
 ```
 
-This is more efficient than `loadWorkspace` + modify + `saveWorkspace` and avoids race conditions when concurrent requests touch the same workspace.
+Use this instead of `loadWorkspace` + modify + `saveWorkspace`. `saveWorkspace` replaces the whole workspace, so everything written since it was loaded is lost, including messages that arrived in the meantime.
+
+The SDK manages `queue`, `runs`, `messages` and the `activeRun` fields itself. Change them only through `handleMessage()` and the built-in commands.
 
 ## Memory Entries
 

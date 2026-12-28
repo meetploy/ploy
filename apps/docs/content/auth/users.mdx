@@ -1,6 +1,6 @@
 ---
 title: Users and data
-description: How Ploy Auth stores users, hashes passwords, and how to reference users from your own data.
+description: How Ploy Auth stores users in a SQLite database and hashes passwords, and how to reference ploy_users.id from your own tables with foreign keys.
 icon: Database
 ---
 
@@ -146,4 +146,4 @@ When you delete a user, also delete or anonymize their rows in the separate appl
 - **Previews share production auth by default**, including its database and users. Owners and admins can disable **Enable on previews** under **Auth → Settings**; see [preview access](/auth#enable-auth). Preview deployments never provision auth or apply migrations.
 - **Settings apply instantly** to production auth. `auth.allow_signups` and `auth.require_email_verification` in `ploy.yaml` seed a new setup only; dashboard changes are preserved on redeploy. New setups default to sign-ups closed and email verification required. Existing settings, including verification opt-outs, stay unchanged.
 - **Your migrations** run on production deploys of the default branch, after Ploy has created the auth tables.
-- **Local development** with `ploy dev` stores users in the emulator's own SQLite database with `auth_*` table names, separate from application database bindings and production. The shared-database setup above does not currently reproduce that layout locally: a `db` alias alone does not expose `ploy_users` in the emulator. Read local users through `PLOY_AUTH` or `/_ploy/auth/me`, and validate migrations referencing `ploy_users` against a disposable SQLite database initialized with the production auth schema.
+- **Local development** with `ploy dev` keeps local users separate from production. Before applying migrations, it creates the production auth tables in each of the project's `db` databases and keeps their `ploy_users` rows in sync with local sign-ups, under the same IDs, so migrations and inserts referencing `ploy_users(id)` behave as in production. Like production, migrations run with foreign keys off and fail if they leave a violation. Read sessions through `PLOY_AUTH` or `/_ploy/auth/me`.

@@ -27,6 +27,7 @@ import {
 } from "./docker.js";
 import { ensureSandboxImage } from "./image.js";
 import { defaultLogger, type SandboxLogger } from "./log.js";
+import { START_CHECK_TIMEOUT_MS } from "./start-check.js";
 
 import type {
 	RuntimeExecOptions,
@@ -83,12 +84,11 @@ export class DockerRuntime implements SandboxRuntime {
 	}
 
 	isAvailable(): Promise<boolean> {
-		return dockerAvailable();
+		return dockerAvailable(START_CHECK_TIMEOUT_MS);
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
-		sandboxCapabilities(spec.capabilityProfile);
-		if (spec.capabilityProfile === "task-supervisor" && !spec.harden) {
+		if (sandboxCapabilities(spec.capabilityProfile).length && !spec.harden) {
 			throw new Error(
 				"Task supervisor capabilities require hardened sandbox execution",
 			);

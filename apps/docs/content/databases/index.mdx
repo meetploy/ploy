@@ -1,6 +1,7 @@
 ---
 title: Databases
-description: Add SQLite databases to your workers with Ploy.
+seoTitle: SQLite Databases for Serverless Workers
+description: Add a SQLite database binding to your Ploy worker in ploy.yaml, generate types with ploy types, and query it with prepare(), all(), first(), and run().
 icon: Database
 ---
 
@@ -137,6 +138,26 @@ console.log(result.meta.changes); // 1
 console.log(result.meta.last_row_id); // 1
 ```
 
+### RETURNING - Read Back Written Rows
+
+Add a `RETURNING` clause to an `INSERT`, `UPDATE` or `DELETE` to get the rows it
+wrote in `results`, with `meta.changes` still counting the affected rows. ORMs
+rely on this for calls such as Drizzle's `.returning()`.
+
+```typescript
+const { results, meta } = await env.DB.prepare(
+	"INSERT INTO users (name) VALUES (?) RETURNING id, name",
+)
+	.bind("Carol")
+	.all<{ id: number; name: string }>();
+
+console.log(results); // [{ id: 2, name: "Carol" }]
+console.log(meta.changes); // 1
+```
+
+Any statement that produces rows returns them, including `WITH … SELECT`
+queries and statements preceded by a comment.
+
 ### exec() - Run Raw SQL
 
 ```typescript
@@ -173,8 +194,8 @@ const result = await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?")
 result.meta;
 // {
 //   duration: 0.42,     // milliseconds spent executing the statement
-//   rows_read: 0,       // rows the statement read
-//   rows_written: 1,    // rows the statement wrote
+//   rows_read: 1,       // rows the statement scanned
+//   rows_written: 1,    // rows the statement wrote, including index entries
 //   changes: 1,         // rows the statement affected
 //   last_row_id: 1,     // rowid of the last inserted row, 0 if none
 //   changed_db: true    // whether the statement modified the database
@@ -198,7 +219,109 @@ if (meta.changes === 0) {
 ```
 
 `rows_read` and `rows_written` are usage counters that drive billing, so treat
-them as metering data rather than as an affected-row count.
+them as metering data rather than as an affected-row count. `rows_read` counts
+every row the database scans to answer a query, not only the rows it returns: a
+`SELECT` that filters on a column without an index reads the whole table even
+when it matches nothing. `rows_written` also counts each index entry a write
+updates. Query Insights shows the same counters per query, so sort it by rows
+read to find the scans worth an index.
+
+## Vector search
+
+Ploy databases store embeddings and run similarity search in SQL, so a retrieval-augmented (RAG) knowledge base can live next to the rest of your data. Search is exact: there is no approximate index, so every query returns the true nearest rows, scoped to whatever `WHERE` clause you add.
+
+### Store embeddings
+
+Declare the column as `F32_BLOB(<dimensions>)` and write vectors with `vector32()`. Add an ordinary index on the column you filter by, such as an agent or tenant ID:
+
+```sql title="migrations/20261115000000_chunks/migration.sql"
+CREATE TABLE chunks (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	agent_id TEXT NOT NULL,
+	content TEXT NOT NULL,
+	embedding F32_BLOB(1536) NOT NULL
+);
+
+CREATE INDEX chunks_agent_id ON chunks (agent_id);
+```
+
+`vector32()` accepts a `Float32Array` or the JSON text of an array, so both of these insert the same row:
+
+```typescript
+const embedding = await embed(content); // number[] with 1536 entries
+
+await env.DB.prepare(
+	"INSERT INTO chunks (agent_id, content, embedding) VALUES (?, ?, vector32(?))",
+)
+	.bind(agentId, content, new Float32Array(embedding))
+	.run();
+
+await env.DB.prepare(
+	"INSERT INTO chunks (agent_id, content, embedding) VALUES (?, ?, vector32(?))",
+)
+	.bind(agentId, content, JSON.stringify(embedding))
+	.run();
+```
+
+Migrations can insert vectors too, with the JSON form: `vector32('[0.12,-0.03,...]')`. Delete embeddings with an ordinary `DELETE`, for example `DELETE FROM chunks WHERE agent_id = ?`.
+
+### Search
+
+`vector_distance_cos(a, b)` returns the cosine distance, `1 - cosine similarity`: `0` for the same direction, `2` for opposite ones. Filter the partition, keep the rows within a similarity threshold, and take the top `k`:
+
+```typescript
+const { results } = await env.DB.prepare(
+	`SELECT id, content, distance FROM (
+		SELECT id, content, vector_distance_cos(embedding, vector32(?)) AS distance
+		FROM chunks
+		WHERE agent_id = ?
+	)
+	WHERE distance <= ?
+	ORDER BY distance
+	LIMIT ?`,
+)
+	.bind(new Float32Array(queryEmbedding), agentId, 1 - threshold, 10)
+	.all<{ id: number; content: string; distance: number }>();
+
+const matches = results.map((row) => ({
+	...row,
+	similarity: 1 - row.distance,
+}));
+```
+
+A similarity threshold of `0.3` becomes `distance <= 0.7`. Use plain `?` placeholders; the same query runs unchanged in `ploy dev` and in production.
+
+### Vector functions
+
+| Function                    | Returns                                                            |
+| --------------------------- | ------------------------------------------------------------------ |
+| `vector32(value)`           | A float32 vector from JSON text, a blob, or a bound `Float32Array` |
+| `vector64(value)`           | A float64 vector                                                   |
+| `vector_extract(vector)`    | The vector as JSON text, for example `[0.6,0.8,0]`                 |
+| `vector_distance_cos(a, b)` | Cosine distance, from `0` to `2`                                   |
+| `vector_distance_l2(a, b)`  | Euclidean distance                                                 |
+
+Selecting an embedding column directly returns its raw bytes as an array of numbers. Wrap it in `vector_extract()` to read the values back.
+
+### Vector limits
+
+- Vectors can have up to 65,536 dimensions. Both vectors passed to a distance function must have the same dimensions and type, or the query fails.
+- Search scans every row that matches the `WHERE` clause, so keep each partition small. In our benchmarks, scanning a partition of 10,000 rows with 1536 dimensions took about 35 ms on the production database engine and about 75 ms in `ploy dev`. Plan for up to 10,000 rows per partition. Filter on an indexed column so the scan stays inside one partition.
+- `libsql_vector_idx()` and `vector_top_k()` (approximate nearest-neighbor indexes) are not supported, and queries that use them are rejected.
+
+### Migrating from pgvector
+
+| pgvector                                   | Ploy                                                                    |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| `embedding vector(1536)`                   | `embedding F32_BLOB(1536)`                                              |
+| `'[0.1,0.2]'::vector`                      | `vector32('[0.1,0.2]')`, or bind a `Float32Array` to `vector32(?)`      |
+| `embedding <=> query` (cosine distance)    | `vector_distance_cos(embedding, vector32(?))`                           |
+| `embedding <-> query` (Euclidean distance) | `vector_distance_l2(embedding, vector32(?))`                            |
+| `1 - (embedding <=> query) > threshold`    | `distance <= 1 - threshold`                                             |
+| `ivfflat` or `hnsw` index                  | No vector index: exact search, with a B-tree index on the filter column |
+| `match_documents(...)` RPC function        | The search query above, run from your server code                       |
+
+To copy existing rows, read each embedding as text (`embedding::text` returns `[0.1,0.2,...]`) and insert it with `vector32(?)`. pgvector's inner product operator `<#>` has no counterpart; for normalized embeddings, such as OpenAI's, cosine distance returns the same order.
 
 ## TypeScript Support
 
@@ -240,6 +363,40 @@ Exceeding a limit rejects the request before it reaches SQLite — a `batch()` t
 `exec()` gets its own, roomier caps because migrations run as a single script holding many statements. Each statement inside the script is still held to the per-statement limits, and migrations are checked during `ploy dev` too, so an oversized migration fails locally rather than at deploy time.
 
 Self-hosted deployments can raise or lower each cap with the `DB_MAX_SQL_LENGTH_BYTES`, `DB_MAX_SQL_BOUND_PARAMS`, `DB_MAX_BATCH_STATEMENTS`, `DB_MAX_EXEC_LENGTH_BYTES`, and `DB_MAX_EXEC_STATEMENTS` environment variables. Set the same values for the emulator to mirror a tuned deployment during development.
+
+With `DB_STORAGE_MODE=turso-cloud`, `DB_MAX_UNANSWERED_STATEMENTS` controls when the DB service stops sending statements to a database that no longer answers: after `100` in a row without a single answer. Any answer starts the count again. `off` removes the limit. Each instance of the service counts for itself.
+
+## Timeouts and retries
+
+A database call from your worker is answered within 10 seconds. If the database does not respond in that time, the call throws an error with `status` `503`; left uncaught, your worker answers with `503`.
+
+- **Reads** (a single `SELECT`) that get no response are sent a second time within those 10 seconds, so a short stall usually shows up only as a slower query. If the database answers nothing at all, the second attempt may have to wait for its next answer, and is left out when none comes in time.
+- **Everything else** counts as a write and is sent once. If a write times out, treat it as possibly applied unless the error has `notSent` set to `true`. Ploy never repeats it for you, because that could apply it twice.
+
+When many statements in a row get no answer at all, Ploy holds further ones back and sends only one from time to time until the database answers again. A statement whose 10 seconds end before it was sent fails with `status` `503` and `notSent` `true`, and nothing was applied.
+
+To repeat a write safely, make it idempotent, for example with an ID you create before the first attempt. Wait a moment before the repeat, so that a busy database can catch up:
+
+```typescript
+const id = crypto.randomUUID();
+const insert = env.DB.prepare(
+	"INSERT INTO orders (id, total) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
+).bind(id, total);
+
+try {
+	await insert.run();
+} catch (error) {
+	if ((error as { status?: number }).status !== 503) {
+		throw error;
+	}
+	await new Promise((resolve) =>
+		setTimeout(resolve, 1000 + Math.random() * 1000),
+	);
+	await insert.run();
+}
+```
+
+Migrations that run during a deployment have their own limit of 5 minutes per file.
 
 ## Next Steps
 

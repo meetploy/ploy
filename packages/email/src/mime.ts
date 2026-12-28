@@ -21,34 +21,37 @@ const RELAYED_REPLY_HEADERS = new Set([
 	"content-language",
 ]);
 /**
- * Headers a forwarded message must not keep: they identify the original
- * sender or the original hop, and would break or spoof authentication when
- * the message leaves through Ploy.
+ * Headers a forwarded message keeps: its addressing, content, MIME structure
+ * and threading. Everything else is dropped: the original sender's identity
+ * and hops would break or spoof authentication when the message leaves through
+ * Ploy, and receivers score the trace and spam-filter headers the original
+ * provider added (`X-Proofpoint-*`, `X-Microsoft-Antispam`, …) as spam.
  */
-const FORWARD_REMOVED_HEADERS = new Set([
-	"from",
-	"sender",
-	"reply-to",
-	"return-path",
-	"bcc",
-	"received",
-	"received-spf",
-	"authentication-results",
-	"dkim-signature",
-	"domainkey-signature",
-	"arc-seal",
-	"arc-message-signature",
-	"arc-authentication-results",
-	"delivered-to",
+const FORWARDED_HEADERS = new Set([
+	"to",
+	"cc",
+	"subject",
+	"date",
+	"message-id",
+	"in-reply-to",
+	"references",
+	"mime-version",
+	"content-type",
+	"content-transfer-encoding",
+	"content-language",
+	"content-disposition",
+	"content-id",
+	"content-description",
+	"thread-topic",
+	"thread-index",
+	"importance",
+	"priority",
+	"x-priority",
+	"auto-submitted",
 ]);
 
-function isRemovedHeader(name: string): boolean {
-	const lower = name.toLowerCase();
-	return (
-		FORWARD_REMOVED_HEADERS.has(lower) ||
-		lower.startsWith("x-ses-") ||
-		lower.startsWith("x-ploy-")
-	);
+function isForwardedHeader(name: string): boolean {
+	return FORWARDED_HEADERS.has(name.toLowerCase());
 }
 
 /** Splits a raw message into its header block and body (with separator). */
@@ -86,10 +89,68 @@ function headerFields(header: string): { name: string; lines: string }[] {
 	return fields;
 }
 
+const ENCODED_WORD = /=\?([^?\s]+)\?([bq])\?([^?\s]*)\?=/gi;
+
 /**
- * Rewrites a received message for forwarding: identity and trace headers are
- * removed, then `From`, `Reply-To` and any extra headers are prepended. The
- * body is kept byte for byte.
+ * Decodes the MIME encoded-words (RFC 2047) in a header value read by
+ * {@link messageHeader}. Raw UTF-8 (RFC 6532) is decoded too.
+ */
+export function decodeHeaderWords(value: string): string {
+	const text = /[\x80-\xff]/.test(value)
+		? Buffer.from(value, "latin1").toString("utf8")
+		: value;
+	return text
+		.replace(/(\?=)\s+(?==\?[^?\s]+\?[bq]\?)/gi, "$1")
+		.replace(
+			ENCODED_WORD,
+			(word, charset: string, encoding: string, data: string) => {
+				const bytes =
+					encoding.toLowerCase() === "b"
+						? Buffer.from(data, "base64")
+						: Buffer.from(
+								data
+									.replace(/_/g, " ")
+									.replace(/=([0-9a-f]{2})/gi, (_, hex: string) =>
+										String.fromCharCode(parseInt(hex, 16)),
+									),
+								"latin1",
+							);
+				try {
+					return new TextDecoder(charset.split("*")[0]).decode(bytes);
+				} catch {
+					return word;
+				}
+			},
+		);
+}
+
+/** A header value, as MIME encoded-words when it is not plain ASCII. */
+export function encodeHeaderWords(value: string): string {
+	const text = value.replace(/[\r\n]+/g, " ");
+	if (/^[\x20-\x7e]*$/.test(text)) {
+		return text;
+	}
+	const chunks: string[] = [];
+	let chunk = "";
+	for (const char of text) {
+		if (Buffer.byteLength(chunk + char, "utf8") > 45) {
+			chunks.push(chunk);
+			chunk = "";
+		}
+		chunk += char;
+	}
+	chunks.push(chunk);
+	return chunks
+		.map(
+			(part) => `=?UTF-8?B?${Buffer.from(part, "utf8").toString("base64")}?=`,
+		)
+		.join("\r\n ");
+}
+
+/**
+ * Rewrites a received message for forwarding: only addressing, content and
+ * threading headers are kept, then `From`, `Reply-To` and any extra headers
+ * are prepended. The body is kept byte for byte.
  */
 export function rewriteForwardedMessage(
 	raw: Uint8Array,
@@ -101,13 +162,18 @@ export function rewriteForwardedMessage(
 		 * so neither Reply nor Reply All can bypass `replyTo`.
 		 */
 		to?: string;
+		/** Replaces the Subject, given decoded. */
+		subject?: string;
 		headers?: Record<string, string>;
 	},
 ): Uint8Array {
 	const { header, body } = splitMessage(raw);
 	const kept = headerFields(header).filter(
 		(field) =>
-			!isRemovedHeader(field.name) &&
+			isForwardedHeader(field.name) &&
+			!(
+				options.subject !== undefined && field.name.toLowerCase() === "subject"
+			) &&
 			!(
 				options.to !== undefined &&
 				REPLY_STEERING_HEADERS.has(field.name.toLowerCase())
@@ -117,6 +183,9 @@ export function rewriteForwardedMessage(
 		`From: ${options.from}`,
 		...(options.replyTo ? [`Reply-To: ${options.replyTo}`] : []),
 		...(options.to !== undefined ? [`To: ${options.to}`] : []),
+		...(options.subject !== undefined
+			? [`Subject: ${encodeHeaderWords(options.subject)}`]
+			: []),
 		...Object.entries(options.headers ?? {}).map(
 			([name, value]) => `${name}: ${value}`,
 		),
@@ -201,15 +270,24 @@ export function buildRelayedReply(
 		to: string;
 		inReplyTo: string | null;
 		references: string[];
+		/** Replaces the Subject, given decoded. */
+		subject?: string;
 	},
 ): Uint8Array {
 	const { header, body } = splitMessage(raw);
-	const kept = headerFields(header).filter((field) =>
-		RELAYED_REPLY_HEADERS.has(field.name.toLowerCase()),
-	);
+	const kept = headerFields(header).filter((field) => {
+		const name = field.name.toLowerCase();
+		return (
+			RELAYED_REPLY_HEADERS.has(name) &&
+			!(options.subject !== undefined && name === "subject")
+		);
+	});
 	const added = [
 		`From: ${options.from}`,
 		`To: ${options.to}`,
+		...(options.subject !== undefined
+			? [`Subject: ${encodeHeaderWords(options.subject)}`]
+			: []),
 		...(options.inReplyTo ? [`In-Reply-To: ${options.inReplyTo}`] : []),
 		...(options.references.length > 0
 			? [`References: ${options.references.join("\r\n ")}`]

@@ -4,7 +4,90 @@ import { join } from "path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { modifyNextConfigForStandalone } from "./build.js";
+import { modifyNextConfigForStandalone, resolveInstallDir } from "./build.js";
+
+describe("resolveInstallDir", () => {
+	let repoDir: string;
+	let workingDir: string;
+
+	beforeEach(async () => {
+		repoDir = join(tmpdir(), `build-install-dir-${String(Date.now())}`);
+		workingDir = join(repoDir, "apps", "web");
+		await mkdir(workingDir, { recursive: true });
+		await writeFile(join(repoDir, "pnpm-lock.yaml"), "");
+	});
+
+	afterEach(async () => {
+		await rm(repoDir, { recursive: true, force: true });
+	});
+
+	test("installs from the repo root for a detected workspace app without a lockfile", async () => {
+		await expect(
+			resolveInstallDir({
+				repoDir,
+				workingDir,
+				isMonorepo: false,
+				detectedMonorepo: true,
+			}),
+		).resolves.toBe(repoDir);
+	});
+
+	test("installs in place when the app directory has its own lockfile", async () => {
+		await writeFile(join(workingDir, "package-lock.json"), "");
+		await expect(
+			resolveInstallDir({
+				repoDir,
+				workingDir,
+				isMonorepo: false,
+				detectedMonorepo: true,
+			}),
+		).resolves.toBe(workingDir);
+	});
+
+	test("installs in place when no workspace is detected", async () => {
+		await expect(
+			resolveInstallDir({
+				repoDir,
+				workingDir,
+				isMonorepo: false,
+				detectedMonorepo: false,
+			}),
+		).resolves.toBe(workingDir);
+	});
+
+	test("installs in place when the repo root has no lockfile either", async () => {
+		await rm(join(repoDir, "pnpm-lock.yaml"));
+		await expect(
+			resolveInstallDir({
+				repoDir,
+				workingDir,
+				isMonorepo: false,
+				detectedMonorepo: true,
+			}),
+		).resolves.toBe(workingDir);
+	});
+
+	test("prefers the configured install base and monorepo setting", async () => {
+		await writeFile(join(workingDir, "package-lock.json"), "");
+		await expect(
+			resolveInstallDir({
+				repoDir,
+				workingDir,
+				installBase: "apps",
+				isMonorepo: true,
+				detectedMonorepo: true,
+			}),
+		).resolves.toBe(join(repoDir, "apps"));
+		await expect(
+			resolveInstallDir({
+				repoDir,
+				workingDir,
+				isMonorepo: true,
+				detectedMonorepo: false,
+			}),
+		).resolves.toBe(repoDir);
+	});
+});
 
 describe("modifyNextConfigForStandalone", () => {
 	let testDir: string;

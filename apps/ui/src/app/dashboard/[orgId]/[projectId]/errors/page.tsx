@@ -18,10 +18,12 @@ import {
 	AnalyticsTimeRangeSelect,
 	type AnalyticsTimeRange,
 } from "@/components/analytics/time-range-select";
+import { ErrorAlertsPanel } from "@/components/errors/error-alerts-panel";
 import { ErrorIssuesList } from "@/components/errors/error-issues-list";
 import { FailureCauseBreakdown } from "@/components/errors/failure-cause-breakdown";
 import { FailuresChart } from "@/components/errors/failures-chart";
 import { RecentFailuresTable } from "@/components/errors/recent-failures-table";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -32,7 +34,15 @@ import {
 	TabsTrigger,
 } from "@meetploy/storybook";
 
-type ErrorsTab = "requests" | "issues";
+type ErrorsTab = "requests" | "issues" | "alerts";
+
+const TABS: ErrorsTab[] = ["requests", "issues", "alerts"];
+
+const DESCRIPTIONS: Record<ErrorsTab, string> = {
+	requests: "Failed requests and why they failed",
+	issues: "Errors your code threw or logged, grouped by where they came from",
+	alerts: "Email alerts when your project hits a new error or failure",
+};
 
 const PLAN_LABELS: Record<string, string> = {
 	free: "Free",
@@ -63,11 +73,12 @@ export default function ErrorsPage({
 	const searchParams = useSearchParams();
 	const router = useRouter();
 	const pathname = usePathname();
+	const requestedTab = searchParams.get("tab");
 	const tab: ErrorsTab =
-		searchParams.get("tab") === "issues" ? "issues" : "requests";
+		TABS.find((candidate) => candidate === requestedTab) ?? "requests";
 	const setTab = (next: ErrorsTab) => {
 		const query = new URLSearchParams(searchParams.toString());
-		if (next === "issues") {
+		if (next !== "requests") {
 			query.set("tab", next);
 		} else {
 			query.delete("tab");
@@ -117,16 +128,14 @@ export default function ErrorsPage({
 
 	return (
 		<div className="space-y-6">
-			<div className="flex items-center justify-between">
+			<div className="flex flex-wrap items-center justify-between gap-4">
 				<div>
 					<h1 className="text-2xl font-bold">Errors</h1>
-					<p className="text-muted-foreground text-sm">
-						{tab === "issues"
-							? "Errors your code threw or logged, grouped by where they came from"
-							: "Failed requests and why they failed"}
-					</p>
+					<p className="text-muted-foreground text-sm">{DESCRIPTIONS[tab]}</p>
 				</div>
-				<div className="flex items-center gap-2">
+				<div
+					className={tab === "alerts" ? "hidden" : "flex items-center gap-2"}
+				>
 					<Button
 						variant="outline"
 						size="sm"
@@ -146,6 +155,11 @@ export default function ErrorsPage({
 				</div>
 			</div>
 
+			<RequestLogsOffNotice>
+				Newer failed requests are only counted, per hour and without a cause.
+				Newer issues have no path.
+			</RequestLogsOffNotice>
+
 			<Tabs
 				value={tab}
 				onValueChange={(value) => setTab(value as ErrorsTab)}
@@ -154,7 +168,12 @@ export default function ErrorsPage({
 				<TabsList>
 					<TabsTrigger value="requests">Failed requests</TabsTrigger>
 					<TabsTrigger value="issues">Issues</TabsTrigger>
+					<TabsTrigger value="alerts">Alerts</TabsTrigger>
 				</TabsList>
+
+				<TabsContent value="alerts">
+					{tab === "alerts" && <ErrorAlertsPanel projectId={projectId} />}
+				</TabsContent>
 
 				<TabsContent value="issues" className="space-y-6">
 					<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">

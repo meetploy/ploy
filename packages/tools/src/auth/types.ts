@@ -38,6 +38,8 @@ export interface AuthTables {
 	passkeys: string;
 	/** Single-use email credentials and short-lived provider-refresh leases. */
 	tokens: string;
+	/** Rotating refresh tokens of native (token transport) sessions. */
+	refreshTokens: string;
 }
 
 export interface OAuthCredentials {
@@ -50,6 +52,15 @@ export interface OAuthCredentials {
 	keyId?: string | null;
 	/** Scopes requested in addition to the ones identity needs. */
 	scopes?: string[] | null;
+	/**
+	 * Client IDs accepted as the `aud` of a native ID token besides
+	 * `clientId`, e.g. the iOS bundle ID for Apple.
+	 */
+	audiences?: string[] | null;
+	/** Google only: client IDs accepted as the `azp` of a native ID token. */
+	authorizedParties?: string[] | null;
+	/** Refuse native ID tokens sent without a nonce. */
+	requireNonce?: boolean | null;
 }
 
 export interface AuthSettings {
@@ -67,6 +78,31 @@ export interface AuthSettings {
 	emailCodeEnabled: boolean;
 	allowSignups: boolean;
 	requireName: boolean;
+	/**
+	 * Let new accounts register with sub-addresses like `name+tag@example.com`.
+	 * Missing allows them; existing accounts can always sign in.
+	 */
+	allowPlusAddresses?: boolean;
+	/**
+	 * Refuse new accounts on the domains `AuthRuntime.blockedEmailDomains`
+	 * returns, and their subdomains. Missing does not block.
+	 */
+	blockDisposableEmails?: boolean;
+	/**
+	 * The project's own blocked registration domains, refused with their
+	 * subdomains whatever `blockDisposableEmails` says.
+	 */
+	blockedEmailDomains?: readonly string[];
+	/**
+	 * Refuse sign-ups, and first email verifications, from client IPs
+	 * `AuthRuntime.isAbusiveIp` reports. Missing does not block.
+	 */
+	blockAbusiveIps?: boolean;
+	/**
+	 * Addresses (`jane@example.com`) and whole domains (`@example.com`) that
+	 * skip every sign-up screen and the verification IP check.
+	 */
+	allowedSignupEmails?: readonly string[];
 	/** Session lifetime in seconds. */
 	sessionExpiry: number;
 	/**
@@ -84,6 +120,11 @@ export interface AuthSettings {
 	 * database. Revocation elsewhere takes up to this long. 0 disables it.
 	 */
 	sessionCookieCacheMaxAge?: number;
+	/**
+	 * Seconds a native access token is valid before it must be refreshed.
+	 * Defaults to one hour.
+	 */
+	accessTokenTtl?: number;
 	/**
 	 * Refuse password sign-in until the email address is verified. Only
 	 * enforced while an email sender is configured.
@@ -148,9 +189,11 @@ export interface AuthRuntime {
 	 */
 	cookieDomain?: string | null;
 	clientIp: string | null;
+	/** Request logs of the project are off: only the limits use the address. */
+	anonymous?: boolean;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
-	/** Displayed in passkey prompts and auth emails. */
+	/** Displayed on hosted pages, in passkey prompts and in auth emails. */
 	rpName: string;
 	/** Sends auth emails. Null or missing when email is not configured. */
 	email?: AuthEmailSender | null;
@@ -162,6 +205,47 @@ export interface AuthRuntime {
 	hooks?: AuthHooksRuntime | null;
 	/** Validated configured domain, including for binding calls without a public host. */
 	validatedCookieDomain?: string | null;
+	/**
+	 * Platform-wide blocked registration domains, read only while a sign-up
+	 * checks `settings.blockDisposableEmails`.
+	 */
+	blockedEmailDomains?: () => Promise<readonly string[]>;
+	/**
+	 * Whether a new account's email domain is disposable beyond the blocked
+	 * domains, e.g. because its mail servers belong to a throwaway-inbox
+	 * service. Asked only while `settings.blockDisposableEmails` is on; must
+	 * not throw, and should answer false when it cannot tell.
+	 */
+	isDisposableEmailDomain?: (
+		domain: string,
+		blockedDomains: readonly string[],
+	) => Promise<boolean>;
+	/**
+	 * Whether a client IP has an abusive reputation. Asked only while
+	 * `settings.blockAbusiveIps` is on; must not throw, and should answer
+	 * false when it cannot tell.
+	 */
+	isAbusiveIp?: (ip: string) => Promise<boolean>;
+	/**
+	 * A human-verification challenge, e.g. Cloudflare Turnstile, that browser
+	 * requests sending email to a typed-in address must pass: sign-up,
+	 * verification resends and sign-in emails. Null or missing when off.
+	 */
+	humanChallenge?: {
+		/** Public key the browser renders the widget with. */
+		siteKey: string;
+		/** Whether a widget token is valid; must not throw. */
+		verify: (token: string, clientIp: string | null) => Promise<boolean>;
+		/**
+		 * Whether a request without a token is refused, e.g. only once the
+		 * app's pages render the widget; must not throw. Missing refuses.
+		 */
+		enforced?: () => Promise<boolean>;
+	} | null;
+	/** JWKS URLs replacing the providers' own, for the local emulator only. */
+	jwksUrls?: Partial<Record<"google" | "apple", string>>;
+	/** Reports a non-fatal problem, e.g. a failed provider code exchange. */
+	onWarning?: (message: string, details: Record<string, unknown>) => void;
 }
 
 export interface StoredUser {
@@ -172,6 +256,8 @@ export interface StoredUser {
 	created_at: string;
 	updated_at: string;
 	metadata: string | null;
+	/** 1 once an admin vouched for the account; missing on older rows. */
+	screening_exempt?: number;
 }
 
 export interface PublicUser {

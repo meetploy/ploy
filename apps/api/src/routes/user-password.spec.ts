@@ -20,7 +20,6 @@ app.route("/user", user);
 
 const email = `password-change-${Date.now()}@example.com`;
 const password = "Password123!";
-const inviteCode = `password-change-code-${Date.now()}`;
 let cookie: string;
 
 function changePassword(currentPassword: string, newPassword: string) {
@@ -33,14 +32,12 @@ function changePassword(currentPassword: string, newPassword: string) {
 
 describe("PUT /user/password", () => {
 	beforeAll(async () => {
-		await db.insert(tables.inviteCode).values({ code: inviteCode });
 		const response = await apiAuth.handler(
 			new Request("http://localhost:4002/auth/sign-up/email", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": `192.168.40.${Math.floor(Math.random() * 255)}`,
-					Cookie: `ploy_invite_code=${inviteCode}`,
 				},
 				body: JSON.stringify({ name: "Password", email, password }),
 			}),
@@ -57,9 +54,6 @@ describe("PUT /user/password", () => {
 
 	afterAll(async () => {
 		await db.delete(tables.user).where(eq(tables.user.email, email));
-		await db
-			.delete(tables.inviteCode)
-			.where(eq(tables.inviteCode.code, inviteCode));
 	});
 
 	it("rejects a wrong current password as a client error", async () => {

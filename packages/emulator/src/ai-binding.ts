@@ -79,8 +79,12 @@ function normalizeRunBody(
 
 	// Cloudflare's examples commonly pass `prompt`; translate that into the
 	// OpenAI-compatible payload shape expected by Ploy's upstream gateway.
-	if ("prompt" in body && !("messages" in body)) {
-		body.messages = [{ role: "user", content: body.prompt }];
+	// Ploy's AI proxy rejects a top-level prompt (a stored-prompt reference
+	// upstream), so messages take precedence when both are given.
+	if ("prompt" in body) {
+		if (!("messages" in body)) {
+			body.messages = [{ role: "user", content: body.prompt }];
+		}
 		delete body.prompt;
 	}
 

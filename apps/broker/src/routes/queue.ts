@@ -1,6 +1,8 @@
 import { Decimal } from "decimal.js";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { Hono } from "hono";
+
+import { recordQueueOutcome } from "@/operation-outcomes.js";
 
 import { db, MessageStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -242,22 +244,34 @@ queueRoutes.post("/ack", async (c) => {
 		const req: AckMessageRequest & { durationMs?: number } = await c.req.json();
 
 		// Update delivery record
-		await db
+		const [delivery] = await db
 			.update(tables.queueMessageDelivery)
 			.set({
 				success: true,
 				durationMs: req.durationMs,
 			})
-			.where(eq(tables.queueMessageDelivery.id, req.deliveryId));
+			.where(
+				and(
+					eq(tables.queueMessageDelivery.id, req.deliveryId),
+					eq(tables.queueMessageDelivery.messageId, req.messageId),
+				),
+			)
+			.returning({ attempt: tables.queueMessageDelivery.attempt });
+
+		if (!delivery) {
+			return c.json({ success: true });
+		}
 
 		// Mark message as acknowledged
-		await db
-			.update(tables.queueMessage)
-			.set({
+		await recordQueueOutcome(
+			req.messageId,
+			"success",
+			{
 				status: MessageStatus.ACKNOWLEDGED,
 				acknowledgedAt: new Date(),
-			})
-			.where(eq(tables.queueMessage.id, req.messageId));
+			},
+			delivery.attempt,
+		);
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -290,38 +304,52 @@ queueRoutes.post("/retry", async (c) => {
 		}
 
 		// Update delivery record
-		await db
+		const [delivery] = await db
 			.update(tables.queueMessageDelivery)
 			.set({
 				success: false,
 				errorMessage: req.error,
 				durationMs: req.durationMs,
 			})
-			.where(eq(tables.queueMessageDelivery.id, req.deliveryId));
+			.where(
+				and(
+					eq(tables.queueMessageDelivery.id, req.deliveryId),
+					eq(tables.queueMessageDelivery.messageId, req.messageId),
+				),
+			)
+			.returning({ attempt: tables.queueMessageDelivery.attempt });
+
+		if (!delivery) {
+			return c.json({ success: true });
+		}
 
 		const maxAttempts = message.queue?.maxAttempts || 3;
 
 		if (message.attempt >= maxAttempts) {
 			// Move to dead letter
-			await db
-				.update(tables.queueMessage)
-				.set({
+			await recordQueueOutcome(
+				req.messageId,
+				"failure",
+				{
 					status: MessageStatus.DEAD_LETTER,
 					lastError: req.error,
 					deadLetteredAt: new Date(),
-				})
-				.where(eq(tables.queueMessage.id, req.messageId));
+				},
+				delivery.attempt,
+			);
 		} else {
 			// Put back in queue with backoff delay
 			const backoffMs = Math.min(1000 * Math.pow(2, message.attempt), 300000);
-			await db
-				.update(tables.queueMessage)
-				.set({
+			await recordQueueOutcome(
+				req.messageId,
+				"failure",
+				{
 					status: MessageStatus.PENDING,
 					lastError: req.error,
 					visibleAt: new Date(Date.now() + backoffMs),
-				})
-				.where(eq(tables.queueMessage.id, req.messageId));
+				},
+				delivery.attempt,
+			);
 		}
 
 		return c.json({ success: true });

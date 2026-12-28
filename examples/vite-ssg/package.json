@@ -18,14 +18,14 @@
 	"devDependencies": {
 		"@meetploy/cli": "workspace:*",
 		"@meetploy/vite": "workspace:*",
-		"@tailwindcss/vite": "4.1.11",
+		"@tailwindcss/vite": "4.1.18",
 		"@types/node": "24.3.3",
 		"@types/react": "19.2.9",
 		"@types/react-dom": "19.2.3",
 		"@vitejs/plugin-react": "4.4.1",
-		"tailwindcss": "4.1.12",
-		"typescript": "5.8.3",
-		"vite": "6.3.5"
+		"tailwindcss": "4.1.18",
+		"typescript": "7.1.2",
+		"vite": "6.4.6"
 	},
 	"dependenciesMeta": {
 		"@meetploy/vite": {

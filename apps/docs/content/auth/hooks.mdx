@@ -1,5 +1,6 @@
 ---
 title: Hooks
+seoTitle: "Auth Hooks: Run Code on Sign-Up and Sign-In"
 description: Run your own code when users sign up, sign in, verify their email, or change their password. Refuse sign-ups, edit new accounts, and sync users to other systems.
 icon: Webhook
 ---
@@ -40,27 +41,35 @@ export default {
 
 Hooks run in your deployment, with the same `env` bindings as `fetch`. Ploy calls them over its internal network; they are not reachable from the internet.
 
+<Callout type="info">
+	You do not need hooks to refuse plus addresses, disposable email providers,
+	your own blocked domains, or sign-ups from abusive IP addresses. Ploy Auth
+	does this itself, for every sign-up method; see [Sign-up
+	screening](/auth#sign-up-screening).
+</Callout>
+
 ## Turn hooks on
 
 Turn on **Auth hooks** under **Auth → Settings → Sign-ups and sessions**. Only organization owners and admins can change it. While it is off, Ploy Auth never calls your worker for auth events. Each project's preview deployments call their own hooks.
 
-`ploy dev` always runs the hooks your local worker exports, so you can try them before turning them on.
+`ploy dev` always runs the hooks your local worker exports, so you can try them before turning them on. In a Next.js app, restart `ploy dev` after changing `ploy.ts`.
 
 ## Hooks
 
-| Hook                  | Runs                                                                     | Event fields                              |
-| --------------------- | ------------------------------------------------------------------------ | ----------------------------------------- |
-| `beforeSignUp`        | Before an account is created                                             | `email`, `metadata`, `method`, `provider` |
-| `beforeSignIn`        | Before an existing user gets a session                                   | `user`, `method`, `provider`              |
-| `afterSignUp`         | After an account is created                                              | `user`, `method`, `provider`              |
-| `afterSignIn`         | After a session is created, including the first one after sign-up        | `user`, `method`, `provider`, `newUser`   |
-| `afterSignOut`        | After a user signs out                                                   | `userId`                                  |
-| `afterEmailVerified`  | Once an address is verified, including accounts created already verified | `user`                                    |
-| `afterPasswordReset`  | After a password is reset through the email link                         | `user`                                    |
-| `afterPasswordChange` | After a signed-in user changes or adds a password                        | `user`, `kind` (`changed` or `set`)       |
-| `afterIdentityLinked` | After a Google, Apple, or GitHub account is linked, including on sign-up | `user`, `provider`, `email`               |
+| Hook                   | Runs                                                                                                                                                              | Event fields                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `beforeSignUp`         | Before an account is created                                                                                                                                      | `email`, `metadata`, `method`, `provider`                            |
+| `beforeSignIn`         | Before an existing user gets a session                                                                                                                            | `user`, `method`, `provider`                                         |
+| `afterSignUp`          | After an account is created                                                                                                                                       | `user`, `method`, `provider`                                         |
+| `afterSignIn`          | After a session is created, including the first one after sign-up                                                                                                 | `user`, `method`, `provider`, `newUser`                              |
+| `afterSignOut`         | After a user signs out                                                                                                                                            | `userId`                                                             |
+| `afterEmailVerified`   | Once an address is verified, including accounts created already verified                                                                                          | `user`                                                               |
+| `afterPasswordReset`   | After a password is reset through the email link                                                                                                                  | `user`                                                               |
+| `afterPasswordChange`  | After a signed-in user changes or adds a password                                                                                                                 | `user`, `kind` (`changed` or `set`)                                  |
+| `afterIdentityLinked`  | After a Google, Apple, or GitHub account is linked, including on sign-up                                                                                          | `user`, `provider`, `email`                                          |
+| `afterIdentityRevoked` | After Apple reports that the user revoked your app's access or deleted their Apple account ([details](/auth/native-sign-in#apple-server-to-server-notifications)) | `user`, `provider`, `reason` (`consent-revoked` or `account-delete`) |
 
-Every event also has an `id`, unique per event, an `occurredAt` timestamp, and the client's `ip` when it is known. `user` has the same shape as [`/me`](/auth#endpoints) returns. `method` is one of `password`, `oauth`, `magic_link`, `email_code`, or `passkey`; `provider` is `google`, `apple`, or `github` for `oauth` and `null` otherwise.
+Every event also has an `id`, unique per event, an `occurredAt` timestamp, and the client's `ip` when it is known. `user` has the same shape as [`/me`](/auth#endpoints) returns. `method` is one of `password`, `oauth`, `magic_link`, `email_code`, `passkey`, or `server` for sessions started with [`issueSession`](/auth/native-sign-in#token-pairs-for-other-sign-in-methods); `provider` is `google`, `apple`, or `github` for `oauth` and `null` otherwise.
 
 Hooks receive `(event, env, ctx)`, like the other handlers. Types for every event are exported from `@meetploy/types`.
 
@@ -142,9 +151,9 @@ beforeSignUp(event) {
 	broken would let in exactly the users it is meant to stop.
 </Callout>
 
-After hooks start in the background after the corresponding database operation; the auth response does not wait for delivery. Each attempt gets 10 seconds; a hook that throws, times out, or cannot be reached is retried twice, after 2 and 10 seconds. Retries carry the same event `id`. Errors your hooks throw appear in the deployment's logs.
+After hooks start in the background after the corresponding database operation; the auth response does not wait for delivery. Each attempt gets 10 seconds; a hook that throws, times out, or cannot be reached is retried after 10 seconds, 1, 5 and 15 minutes, and 1, 3, 6, 12 and 24 hours: ten attempts over about two days. Retries carry the same event `id` and are served by whichever deployment is live at the time. Errors your hooks throw appear in the deployment's logs.
 
-Delivery is **best effort, not durable**: events and retries are held in memory, not persisted in an outbox. A service restart can lose them, and delivery stops after the final failed attempt. Different events can run concurrently and arrive out of order. Do not use these notifications as the sole record for billing, access control, or required provisioning; reconcile against your auth database. For work you successfully receive, enqueue it in a [queue](/queues) for durable processing.
+Delivery is **durable**: each event is stored before its first attempt, so neither a Ploy restart nor an outage of your deployment or of a service your hook calls loses it. It still has limits: delivery stops after the final failed attempt, turning hooks off drops events that are still waiting, and different events can run concurrently and arrive out of order. Do not use these notifications as the sole record for billing, access control, or required provisioning; reconcile against your auth database.
 
 Use `event.id` as an idempotency key at the destination. A timeout cancels the HTTP call but cannot roll back work already performed by your hook, so a retry can overlap or repeat side effects. A before-hook timeout likewise does not undo its external side effects.
 

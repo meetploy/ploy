@@ -2,15 +2,23 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { sandboxListQuery, sandboxStatusWhere } from "@/lib/sandbox-listing.js";
 import {
 	fetchActiveSandboxIds,
 	getSandboxAuthToken,
 	postToSandboxService,
 } from "@/lib/sandbox-service-client.js";
-import { assertOrganizationManager } from "@/middleware/organization-role.js";
+import {
+	assertOrganizationManager,
+	assertOrganizationMember,
+} from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
-import { BUILD_SANDBOX_PREFIX, createSandboxToken } from "@meetploy/shared";
+import {
+	BUILD_SANDBOX_PREFIX,
+	createSandboxToken,
+	isPlatformSandboxId,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -25,6 +33,8 @@ const sandboxSchema = z.object({
 	image: z.string(),
 	createdAt: z.string(),
 	lastActiveAt: z.string(),
+	// Set when the sandbox was retired without an explicit destroy.
+	destroyedReason: z.string().nullable(),
 	// True iff a command is in flight right now (from the control plane).
 	active: z.boolean(),
 });
@@ -114,7 +124,10 @@ async function relaySandboxAction(
 const listSandboxesRoute = createRoute({
 	method: "get",
 	path: "/{id}/sandboxes",
-	request: { params: z.object({ id: z.string() }) },
+	request: {
+		params: z.object({ id: z.string() }),
+		query: z.object(sandboxListQuery),
+	},
 	responses: {
 		200: {
 			content: {
@@ -122,7 +135,8 @@ const listSandboxesRoute = createRoute({
 					schema: z.object({ sandboxes: z.array(sandboxSchema) }),
 				},
 			},
-			description: "Sandboxes for the project",
+			description:
+				"Sandboxes for the project; destroyed ones only when requested",
 		},
 		401: {
 			content: { "application/json": { schema: messageSchema } },
@@ -140,14 +154,14 @@ sandboxRoutes.openapi(listSandboxesRoute, async (c) => {
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
-	const { id } = c.req.param();
+	const { id } = c.req.valid("param");
 	await verifyProjectAccess(user.id, id);
 
 	const sandboxes = (
 		await db.query.sandbox.findMany({
-			where: { projectId: id },
+			where: { projectId: id, ...sandboxStatusWhere(c.req.valid("query")) },
 		})
-	).filter((sandbox) => !sandbox.externalId.startsWith(BUILD_SANDBOX_PREFIX));
+	).filter((sandbox) => !isPlatformSandboxId(sandbox.externalId));
 
 	// Merge in the live command-in-flight state from the control plane so the
 	// UI can show a true active/idle distinction (best-effort: idle if down).
@@ -162,6 +176,7 @@ sandboxRoutes.openapi(listSandboxesRoute, async (c) => {
 				image: s.image,
 				createdAt: s.createdAt.toISOString(),
 				lastActiveAt: s.lastActiveAt.toISOString(),
+				destroyedReason: s.destroyedReason,
 				active: activeIds.has(s.id),
 			})),
 		},
@@ -235,9 +250,10 @@ sandboxRoutes.openapi(launchRoute, async (c) => {
 	}
 	const { id, externalId } = c.req.param();
 	const { organizationId } = await verifyProjectAccess(user.id, id);
+	await assertOrganizationMember(user.id, organizationId);
 	const launch = c.req.valid("json");
 	// Choosing the image or keeping a sandbox alive changes what runs and what
-	// it costs; plain launches stay open to members.
+	// it costs; plain launches stay open to members other than viewers.
 	if (
 		launch?.image !== undefined ||
 		launch?.keepAlive !== undefined ||
@@ -276,6 +292,7 @@ function simpleActionRoute(action: "resume" | "stop") {
 		}
 		const { id, externalId } = c.req.param();
 		const { organizationId } = await verifyProjectAccess(user.id, id);
+		await assertOrganizationMember(user.id, organizationId);
 		const scope = await buildScope(organizationId, id, externalId);
 		const result = await relaySandboxAction(action, externalId, { scope });
 		return c.json(result as Record<string, unknown>, 200);

@@ -33,13 +33,6 @@ export interface WorkerProcess {
  */
 export const WORKER_PROCESSES = [
 	{
-		id: "product-analytics-revenue",
-		label: "Product revenue ledger",
-		description:
-			"Projects durable signed revenue facts and purges expired ledger data.",
-		kind: "job",
-	},
-	{
 		id: "diagnostic-aggregation",
 		label: "Request attribution metrics",
 		description: "Aggregates deduplicated request diagnostics.",
@@ -86,10 +79,37 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "auth-hooks",
+		label: "Auth hook delivery",
+		description:
+			"Retries Ploy Auth after hooks that could not be delivered, for up to about two days.",
+		kind: "job",
+	},
+	{
 		id: "email-inbound",
 		label: "Inbound email delivery",
 		description:
 			"Delivers received email to the email() handler of the project's production deployment, with retries.",
+		kind: "job",
+	},
+	{
+		id: "email-dmarc-reports",
+		label: "DMARC report processing",
+		description:
+			"Reads DMARC aggregate reports received at email domains' report addresses into the database.",
+		kind: "job",
+	},
+	{
+		id: "email-dmarc-retention",
+		label: "DMARC report retention",
+		description: "Deletes DMARC aggregate reports older than 90 days.",
+		kind: "job",
+	},
+	{
+		id: "error-alerts",
+		label: "Error alerts",
+		description:
+			"Detects new error issues in projects with alerts enabled and sends rate-limited alert emails.",
 		kind: "job",
 	},
 	{
@@ -124,6 +144,13 @@ export const WORKER_PROCESSES = [
 		label: "DNS delegation check",
 		description:
 			"Verifies managed-zone domains once their nameservers point at Ploy.",
+		kind: "job",
+	},
+	{
+		id: "dns-nameservers",
+		label: "Branded nameserver addresses",
+		description:
+			"Keeps the branded nameserver hosts pointed at the addresses of their Google Cloud DNS twins.",
 		kind: "job",
 	},
 	{

@@ -4,12 +4,16 @@ import {
 	MAX_BATCH_BYTES,
 	MAX_BATCH_EVENTS,
 	validateProperties,
+	validateRevenue,
 	normalizeCampaignValue,
+	PURCHASE_EVENT,
+	REFUND_EVENT,
 	normalizeAnalyticsIdentity,
 } from "./wire.js";
 
 import type {
 	AnalyticsEvent,
+	AnalyticsRevenue,
 	EventContext,
 	Properties,
 	AnalyticsIdentity,
@@ -132,12 +136,21 @@ export class AnalyticsTransport {
 		context?: EventContext,
 		version = 1,
 		identity?: AnalyticsIdentity,
+		revenue?: AnalyticsRevenue,
 	): boolean {
 		if (!this.consent) {
 			return false;
 		}
-		if (name !== "$identify" && !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(name)) {
+		if (
+			!["$identify", PURCHASE_EVENT, REFUND_EVENT].includes(name) &&
+			!/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(name)
+		) {
 			throw new Error("Invalid event name");
+		}
+		if (revenue) {
+			validateRevenue(name, revenue);
+		} else if (name === PURCHASE_EVENT || name === REFUND_EVENT) {
+			throw new Error(`${name} requires revenue`);
 		}
 		if (
 			typeof anonymousId !== "string" ||
@@ -171,6 +184,7 @@ export class AnalyticsTransport {
 			anonymousId,
 			...(identity ? { identity: normalizeAnalyticsIdentity(identity) } : {}),
 			...(properties ? { properties: { ...properties } } : {}),
+			...(revenue ? { revenue: { ...revenue } } : {}),
 			...(context ? { context: sanitizeContext(context) } : {}),
 		};
 		if (byteLength(batchBody([event])) > MAX_BATCH_BYTES) {
@@ -302,7 +316,10 @@ export class AnalyticsTransport {
 							signal: controller.signal,
 							credentials: "omit",
 							referrerPolicy: "no-referrer",
-							redirect: "error",
+							// Server workers reject redirect: "error". With "manual" a
+							// redirect is a 3xx status (or 0 in browsers), which drain()
+							// already treats as a failed delivery.
+							redirect: "manual",
 						});
 					})
 					.then((response) => {

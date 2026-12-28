@@ -13,6 +13,7 @@ describe("session settings form", () => {
 			sessionUpdateAge: 150,
 			sessionMaxLifetime: 3600,
 			sessionCookieCacheMaxAge: 60,
+			accessTokenTtl: 900,
 		};
 		const draft = sessionDraft(fields);
 		expect(sessionFields(draft)).toEqual(fields);
@@ -26,11 +27,25 @@ describe("session settings form", () => {
 					sessionUpdateAge: 86400,
 					sessionMaxLifetime: null,
 					sessionCookieCacheMaxAge: 0,
+					accessTokenTtl: 3600,
 				}),
 			),
 		).toBe(
 			"Session refresh interval must be shorter than the session lifetime.",
 		);
+	});
+	it("rejects a native access token lifetime out of range", () => {
+		expect(
+			sessionSettingsError(
+				sessionDraft({
+					sessionExpiry: 86400,
+					sessionUpdateAge: 3600,
+					sessionMaxLifetime: null,
+					sessionCookieCacheMaxAge: 0,
+					accessTokenTtl: 60,
+				}),
+			),
+		).toBe("Native access tokens must be valid between 5 minutes and 1 day.");
 	});
 });
 
@@ -46,6 +61,7 @@ it.each([
 			sessionUpdateAge: 0,
 			sessionMaxLifetime: null,
 			sessionCookieCacheMaxAge: 0,
+			accessTokenTtl: 3600,
 		});
 		draft.refresh = true;
 		expect(sessionFields(draft).sessionUpdateAge).toBe(interval);

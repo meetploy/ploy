@@ -5,6 +5,9 @@ export type EmailProviderName = "ses" | "smtp" | "log";
 /** SES SendBounce only accepts messages received within the preceding 24h. */
 export const SES_BOUNCE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/** The stored copy of a received email expires after this many days. */
+export const EMAIL_INBOUND_OBJECT_DAYS = 14;
+
 const PROVIDERS: readonly EmailProviderName[] = ["ses", "smtp", "log"];
 
 /** Which provider sends mail. `log` (the default) only logs messages. */

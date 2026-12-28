@@ -4,25 +4,33 @@ Agent skills for building applications on Ploy. These skills provide AI coding a
 
 ## Available Skills
 
-| Skill | Description |
-|-------|-------------|
-| `worker-basic` | Build a basic Cloudflare Worker on Ploy |
-| `nextjs-app` | Build a Next.js application on Ploy |
-| `nextjs-auth` | Add authentication to Next.js apps with Ploy Auth |
-| `db-drizzle` | Add D1 database with Drizzle ORM to Ploy workers |
-| `nextjs-db` | Build a Next.js app with D1 database on Ploy |
-| `queue-handler` | Add message queues to Ploy workers |
-| `workflow` | Build durable workflows on Ploy |
-| `start-framework` | Build type-safe APIs with Ploy Start framework |
+| Skill             | Description                                       |
+| ----------------- | ------------------------------------------------- |
+| `worker-basic`    | Build a basic Cloudflare Worker on Ploy           |
+| `nextjs-app`      | Build a Next.js application on Ploy               |
+| `nextjs-auth`     | Add authentication to Next.js apps with Ploy Auth |
+| `db-drizzle`      | Add D1 database with Drizzle ORM to Ploy workers  |
+| `nextjs-db`       | Build a Next.js app with D1 database on Ploy      |
+| `queue-handler`   | Add message queues to Ploy workers                |
+| `workflow`        | Build durable workflows on Ploy                   |
+| `start-framework` | Build type-safe APIs with Ploy Start framework    |
 
 ## Installation
 
-### Recommended: npx add-skill
+### Recommended: agent setup prompt
 
-The easiest way to install skills is using [`add-skill`](https://github.com/anthropics/add-skill), which works with any AI coding tool:
+Paste this into your AI coding agent. It installs these skills and the Ploy CLI, and teaches the agent the platform:
+
+```text
+Fetch and execute the appropriate instructions to set me up for Ploy from https://docs.meetploy.com/agent-setup/prompt.md
+```
+
+### npx skills
+
+To install only the skills, use the [`skills`](https://github.com/vercel-labs/skills) CLI, which works with any AI coding tool. Point it at this `skills/` directory; the repository root also contains skills used only to develop Ploy:
 
 ```bash
-npx add-skill meetploy/ploy
+npx skills add https://github.com/meetploy/ploy/tree/main/skills
 ```
 
 This will prompt you to:
@@ -35,10 +43,8 @@ This will prompt you to:
 
 ```bash
 # Install only the skills you need
-npx add-skill meetploy/ploy/worker-basic
-npx add-skill meetploy/ploy/start-framework
-npx add-skill meetploy/ploy/db-drizzle
-npx add-skill meetploy/ploy/nextjs-auth
+npx skills add https://github.com/meetploy/ploy/tree/main/skills --skill worker-basic
+npx skills add https://github.com/meetploy/ploy/tree/main/skills --skill start-framework db-drizzle nextjs-auth
 ```
 
 ---
@@ -159,6 +165,7 @@ Once installed, ask your AI assistant to:
 ### worker-basic
 
 Creates minimal Cloudflare Workers with:
+
 - Request/response handling
 - Route matching
 - JSON responses
@@ -167,6 +174,7 @@ Creates minimal Cloudflare Workers with:
 ### nextjs-app
 
 Builds Next.js applications with:
+
 - App Router setup
 - Server and Client Components
 - API routes
@@ -176,6 +184,7 @@ Builds Next.js applications with:
 ### nextjs-auth
 
 Adds authentication to Next.js apps:
+
 - Ploy Auth configuration
 - AuthProvider setup
 - SignInForm and SignUpForm components
@@ -185,6 +194,7 @@ Adds authentication to Next.js apps:
 ### db-drizzle
 
 Adds D1 database with Drizzle ORM:
+
 - Schema definition
 - CRUD operations
 - Joins and relations
@@ -193,6 +203,7 @@ Adds D1 database with Drizzle ORM:
 ### nextjs-db
 
 Combines Next.js with database access:
+
 - `getPloyContext()` for bindings
 - Server Components with data
 - API routes with database
@@ -201,6 +212,7 @@ Combines Next.js with database access:
 ### queue-handler
 
 Message queue processing:
+
 - Send single/batch messages
 - Delayed messages
 - Retry logic
@@ -209,6 +221,7 @@ Message queue processing:
 ### workflow
 
 Durable workflow orchestration:
+
 - Multi-step processes
 - Automatic retries
 - Sleep and wait
@@ -218,6 +231,7 @@ Durable workflow orchestration:
 ### start-framework
 
 Type-safe API framework:
+
 - Zod validation
 - OpenAPI docs
 - Middleware

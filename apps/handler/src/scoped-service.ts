@@ -11,17 +11,26 @@
 import {
 	AI_TOKEN_TTL_MS,
 	REQUEST_ID_HEADER,
+	REQUEST_LOGS_HEADER,
 	createAIToken,
 	createSandboxToken,
 	SANDBOX_TOKEN_TTL_MS,
 } from "@meetploy/shared";
+
+import {
+	fsRuntimePath,
+	type FsScope,
+	type FsStorageScope,
+} from "./file-storage.js";
+import { serviceCallerHeaders } from "./request-logs.js";
 
 export type ScopedServiceName =
 	| "db"
 	| "broker"
 	| "internal"
 	| "primary"
-	| "sandbox";
+	| "sandbox"
+	| "fs";
 
 export interface ScopedServiceProps {
 	service: ScopedServiceName;
@@ -29,8 +38,12 @@ export interface ScopedServiceProps {
 	paths?: string[];
 	/** Path prefixes (ending in "/") the worker may call below. */
 	prefixes?: string[];
+	/** Set while request logs of the project are off. */
+	requestLogs?: "off";
 	/** Headers forced onto every forwarded request; other X-Ploy-* headers are removed. */
 	headers?: Record<string, string>;
+	/** Project whose worker holds this binding; pins the call's CPU time to it. */
+	projectId?: string;
 	/** Deployment whose worker holds this binding; pins failure evidence to it. */
 	deploymentId?: string;
 	/**
@@ -38,6 +51,8 @@ export interface ScopedServiceProps {
 	 * so the loaded worker never holds a token that can expire.
 	 */
 	sandboxScope?: SandboxScope;
+	/** File storages the handler serves itself instead of forwarding. */
+	fs?: FsScope;
 }
 
 export interface SandboxScope {
@@ -72,7 +87,13 @@ export interface RuntimeScopeConfig {
 	hasEmailBinding: boolean;
 	hasAssetsBinding: boolean;
 	hasSandboxBindings?: boolean;
+	fileStorages?: FsStorageScope[];
+	/** The deployment opted into the Next.js ISR cache (`nextjs.cache: isr`). */
+	nextjsCache?: boolean;
 }
+
+/** The private loopbacks a worker's env may hold, keyed by scope. */
+export type RuntimeServiceScope = ScopedServiceName | "nextjsCache";
 
 const encode = encodeURIComponent;
 
@@ -94,6 +115,25 @@ export function brokerRuntimePath(
 	return `/runtime/${encode(organizationId)}/${encode(projectId)}/${encode(deploymentId)}/${resourceType}/${encode(resourceId)}/${encode(resourceName)}/`;
 }
 
+/**
+ * Broker prefix of a deployment's Next.js ISR cache. The project id doubles
+ * as the resource id, so the broker can check the path names one project.
+ */
+export function nextjsCacheRuntimePath(
+	organizationId: string,
+	projectId: string,
+	deploymentId: string,
+): string {
+	return brokerRuntimePath(
+		organizationId,
+		projectId,
+		deploymentId,
+		"nextjs-cache",
+		projectId,
+		"isr",
+	);
+}
+
 export function authRuntimePath(
 	projectId: string,
 	deploymentId: string,
@@ -110,8 +150,8 @@ export function emailRuntimePath(
 
 export function runtimeServiceScopes(
 	config: RuntimeScopeConfig,
-): Partial<Record<ScopedServiceName, ScopedServiceProps>> {
-	const scopes: Partial<Record<ScopedServiceName, ScopedServiceProps>> = {};
+): Partial<Record<RuntimeServiceScope, ScopedServiceProps>> {
+	const scopes: Partial<Record<RuntimeServiceScope, ScopedServiceProps>> = {};
 	if (config.databaseIds.length > 0) {
 		scopes.db = {
 			service: "db",
@@ -151,7 +191,24 @@ export function runtimeServiceScopes(
 		scopes.primary = {
 			service: "primary",
 			prefixes: ["/"],
-			headers: { "X-Ploy-Asset-Fetch": config.deploymentId },
+			// The worker chooses X-Ploy-Host, so the primary handler checks that
+			// the host it asks for belongs to this project.
+			headers: {
+				"X-Ploy-Asset-Fetch": config.deploymentId,
+				"X-Ploy-Asset-Project": config.projectId,
+			},
+		};
+	}
+	if (config.fileStorages && config.fileStorages.length > 0) {
+		scopes.fs = {
+			service: "fs",
+			prefixes: config.fileStorages.map((storage) =>
+				fsRuntimePath(storage.fsId),
+			),
+			fs: {
+				organizationId: config.organizationId,
+				storages: config.fileStorages,
+			},
 		};
 	}
 	if (config.hasSandboxBindings) {
@@ -163,6 +220,20 @@ export function runtimeServiceScopes(
 				projectId: config.projectId,
 				deploymentId: config.deploymentId,
 			},
+		};
+	}
+	// A loopback of its own rather than another broker prefix, so the ISR
+	// cache binding exists only for deployments that opted in.
+	if (config.nextjsCache) {
+		scopes.nextjsCache = {
+			service: "broker",
+			prefixes: [
+				nextjsCacheRuntimePath(
+					config.organizationId,
+					config.projectId,
+					config.deploymentId,
+				),
+			],
 		};
 	}
 	return scopes;
@@ -225,9 +296,10 @@ export async function fetchScopedService(
 	targets: ScopedServiceTargets,
 	props: ScopedServiceProps | undefined,
 ): Promise<Response> {
-	const target = props ? targets[props.service] : undefined;
-	const scoped = props && target ? scopeServiceRequest(request, props) : null;
-	if (!scoped || !target) {
+	const target =
+		props && props.service !== "fs" ? targets[props.service] : undefined;
+	const allowed = props && target ? scopeServiceRequest(request, props) : null;
+	if (!allowed || !target) {
 		return new Response(
 			JSON.stringify({
 				success: false,
@@ -236,6 +308,15 @@ export async function fetchScopedService(
 			{ status: 403, headers: { "Content-Type": "application/json" } },
 		);
 	}
+	// The setting can also be unknown for a single request. Its wrapper passes
+	// that on, which can only hide the call further.
+	const hidden =
+		props?.requestLogs === "off" || request.headers.has(REQUEST_LOGS_HEADER);
+	const scoped = hidden
+		? new Request(allowed, {
+				headers: serviceCallerHeaders(allowed.headers, "off"),
+			})
+		: allowed;
 	if (props?.sandboxScope) {
 		const headers = new Headers(scoped.headers);
 		headers.set(
@@ -316,12 +397,21 @@ export interface AiTokenScope {
  */
 export const AI_TOKEN_ENTRYPOINT = "PloyAiTokenService";
 
+/**
+ * Entrypoint the internet requests of a worker pass through while request logs
+ * of its project are off. Tail events with it are not requests to a deployment.
+ */
+export const ANONYMOUS_OUTBOUND_ENTRYPOINT = "PloyAnonymousOutbound";
+
 /** AI token for a deployment; see {@link scopeTokenCache}. */
 export const aiScopeCredential = scopeTokenCache<AiTokenScope>(
 	AI_TOKEN_TTL_MS,
 	(scope) => `${scope.projectId}/${scope.deploymentId}`,
 	(scope) => createAIToken(scope.projectId, scope.deploymentId),
 );
+
+/** Handler entrypoint that serves a worker's calls to platform services. */
+export const SCOPED_SERVICE_ENTRYPOINT = "PloyScopedService";
 
 /** Handler entrypoint that serves service-binding calls. */
 export const SERVICE_ENTRYPOINT = "PloyDeploymentService";
@@ -407,6 +497,33 @@ export interface DeploymentServiceProps {
 	 * project moving to another organization by more than a resolver refresh.
 	 */
 	callerOrganizationId: string;
+}
+
+/**
+ * Host the Next.js ISR self-binding addresses. It resolves to no project, so
+ * the runtime resolver serves the pinned deployment by its ids alone.
+ */
+export const NEXTJS_SELF_HOST = "nextjs-revalidate.ploy.internal";
+
+/**
+ * Props of a `nextjs.cache: isr` worker's private binding to its own
+ * deployment, used for background revalidation. Caller and target are the
+ * same deployment, so the binding grants nothing the worker does not have.
+ */
+export function nextjsSelfServiceProps(
+	organizationId: string,
+	projectId: string,
+	deploymentId: string,
+): DeploymentServiceProps {
+	return {
+		bindingName: "__ployNextSelf",
+		targetProjectId: projectId,
+		targetDeploymentId: deploymentId,
+		targetHost: NEXTJS_SELF_HOST,
+		callerProjectId: projectId,
+		callerDeploymentId: deploymentId,
+		callerOrganizationId: organizationId,
+	};
 }
 
 /**

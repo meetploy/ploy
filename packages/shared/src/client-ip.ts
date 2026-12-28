@@ -132,6 +132,32 @@ export function canonicalIp(value: string | null | undefined): string | null {
 }
 
 /**
+ * The rate-limit bucket of a client address: IPv4 (including IPv4-mapped
+ * IPv6) as the address itself, any other IPv6 address as its /64, e.g.
+ * `2001:db8:1:2::/64`. A subscriber is usually assigned a whole /64 and can
+ * rotate through it at will, so keying on the full address would hand out a
+ * fresh bucket per request. Null for anything that is not one address.
+ *
+ * Use it for every per-client-IP limiter key (Ploy Auth `*PerIp` rules and
+ * auth email limits, platform sign-up backoff). Keep the exact address where
+ * the address itself matters: human-challenge verification, abuse lookups,
+ * hook and audit `ip` fields, and web analytics visitor identity.
+ */
+export function clientIpRateLimitKey(
+	value: string | null | undefined,
+): string | null {
+	const parsed = typeof value === "string" ? parseIp(value.trim()) : null;
+	if (!parsed) {
+		return null;
+	}
+	if (parsed.version === 4) {
+		return formatIp(parsed);
+	}
+	const network = [...parsed.words.slice(0, 4), 0, 0, 0, 0];
+	return `${formatIp({ version: 6, words: network })}/64`;
+}
+
+/**
  * The runtime's socket peer (`cf.clientIp`), which may be `a.b.c.d:port`,
  * `[v6]:port` or a bare address, in canonical form. Anything else is null.
  */

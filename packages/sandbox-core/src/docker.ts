@@ -4,9 +4,14 @@
  * container plus a named volume that survives stop/resume.
  */
 import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 
-import { sandboxCapabilities } from "@meetploy/shared";
+import {
+	HARDENED_SANDBOX_PIDS_LIMIT,
+	sandboxCapabilities,
+} from "@meetploy/shared";
 
+import { redactCredentials } from "./log.js";
 import { SandboxOutputBuffer } from "./output.js";
 
 import type { SandboxInspectionState } from "./runtime.js";
@@ -20,6 +25,9 @@ export const SANDBOX_WORKDIR = "/sandbox";
  * cannot outlive its container, so its metadata need not survive suspend/resume.
  */
 export const SANDBOX_PROC_DIR = "/var/run/ploy-proc";
+
+/** Exit code reported for a docker command killed by its deadline. */
+const DOCKER_TIMEOUT_EXIT_CODE = 124;
 
 export interface DockerExecResult {
 	stdout: string;
@@ -85,7 +93,7 @@ function runDocker(
 					? `${stderr.toString()}\n[sandbox] command timed out after ${String(options.timeoutMs)}ms`
 					: stderr.toString(),
 				truncated: stdout.truncated || stderr.truncated,
-				exitCode: timedOut ? 124 : (code ?? -1),
+				exitCode: timedOut ? DOCKER_TIMEOUT_EXIT_CODE : (code ?? -1),
 			});
 		});
 
@@ -177,13 +185,12 @@ export function containerShell(command: string, timeoutMs?: number): string[] {
 	];
 }
 
-export async function dockerAvailable(): Promise<boolean> {
+export async function dockerAvailable(timeoutMs?: number): Promise<boolean> {
 	try {
-		const result = await runDocker([
-			"version",
-			"--format",
-			"{{.Server.Version}}",
-		]);
+		const result = await runDocker(
+			["version", "--format", "{{.Server.Version}}"],
+			{ timeoutMs },
+		);
 		return result.exitCode === 0;
 	} catch {
 		return false;
@@ -225,6 +232,11 @@ export async function containerState(
 	return result.stdout.trim() === "true" ? "running" : "exited";
 }
 
+/** Default memory bound (MiB) for hardened sandboxes created without `resources`. */
+export const HARDENED_SANDBOX_MEMORY_MB = 4096;
+/** Default CPU bound for hardened sandboxes created without `resources`. */
+export const HARDENED_SANDBOX_CPUS = 2;
+
 export interface RunContainerOptions {
 	resources?: { memoryMb: number; cpus: number; pids: number };
 	name: string;
@@ -242,7 +254,8 @@ export interface RunContainerOptions {
 /** Create + start a detached, idle container. Returns the container id. */
 export async function runContainer(opts: RunContainerOptions): Promise<string> {
 	const capabilities = sandboxCapabilities(opts.capabilityProfile);
-	if (opts.capabilityProfile === "task-supervisor" && !opts.harden) {
+	// Granted capabilities are only ever added on top of the hardened baseline.
+	if (capabilities.length && !opts.harden) {
 		throw new Error(
 			"Task supervisor capabilities require hardened sandbox execution",
 		);
@@ -267,19 +280,38 @@ export async function runContainer(opts: RunContainerOptions): Promise<string> {
 			"--security-opt",
 			"no-new-privileges",
 			"--pids-limit",
-			String(opts.resources?.pids ?? 512),
+			String(opts.resources?.pids ?? HARDENED_SANDBOX_PIDS_LIMIT),
+			// RLIMIT_NPROC is counted per kernel UID across every container on the
+			// host, so a daemon-inherited finite value is a cross-tenant budget. The
+			// per-container pids cgroup above is the process bound instead.
+			"--ulimit",
+			"nproc=-1:-1",
 		);
 	}
 	for (const capability of capabilities) {
 		args.push("--cap-add", capability);
 	}
-	if (opts.resources) {
+	// Hardened sandboxes are never unbounded: callers without explicit resources
+	// get the default memory and CPU limits.
+	const resources =
+		opts.resources ??
+		(opts.harden
+			? {
+					memoryMb: HARDENED_SANDBOX_MEMORY_MB,
+					cpus: HARDENED_SANDBOX_CPUS,
+				}
+			: undefined);
+	if (resources) {
 		args.push(
 			"--memory",
-			`${String(opts.resources.memoryMb)}m`,
+			`${String(resources.memoryMb)}m`,
 			"--cpus",
-			String(opts.resources.cpus),
+			String(resources.cpus),
 		);
+		if (opts.harden) {
+			// Equal swap limit: a hardened sandbox cannot spill past its memory bound.
+			args.push("--memory-swap", `${String(resources.memoryMb)}m`);
+		}
 	}
 	for (const [key, value] of Object.entries(opts.env)) {
 		args.push("-e", `${key}=${value}`);
@@ -433,20 +465,149 @@ export async function buildImage(opts: {
 	}
 }
 
-export interface RunEgressProxyOptions {
+export interface EgressProxyOptions {
 	name: string;
+	port: number;
+	/** How long to wait until the proxy is ready, in ms. */
+	readyTimeoutMs?: number;
+}
+
+export interface RunEgressProxyOptions extends EgressProxyOptions {
 	image: string;
 	network: string;
 	scriptHostPath: string;
-	port: number;
 	allow?: string;
 	aiUrl?: string;
+}
+
+const PROXY_READY_TIMEOUT_MS = 15_000;
+const PROXY_READY_POLL_MS = 50;
+const PROXY_LOG_LINES = 20;
+const PROXY_NOT_READY_EXIT_CODE = 3;
+/** Docker's answers when the container is being or was removed. */
+const CONTAINER_REMOVED = /is marked for removal|no such (container|object)/i;
+
+/**
+ * Runs inside the proxy container, so it needs no port on the host. Ready means
+ * a default route, and an accepted connection on the container's own address
+ * rather than on loopback, because sandboxes use the former.
+ */
+const PROXY_READY_CHECK = `
+const notReady = (reason) => {
+	console.log(reason);
+	process.exit(${String(PROXY_NOT_READY_EXIT_CODE)});
+};
+const routes = require("node:fs").readFileSync("/proc/net/route", "utf8");
+if (!/^\\S+\\t00000000\\t/m.test(routes)) notReady("no default route");
+const own = Object.values(require("node:os").networkInterfaces())
+	.flat()
+	.find((entry) => entry.family === "IPv4" && !entry.internal);
+if (!own) notReady("no network address");
+const socket = require("node:net").connect(Number(process.argv[1]), own.address);
+socket.setTimeout(1000, () => notReady("connection timed out"));
+socket.on("error", (error) => notReady(error.message));
+socket.on("connect", () => process.exit(0));
+`;
+
+/**
+ * Wait until the proxy accepts connections and has a route to the internet.
+ * Otherwise throw, and remove the container so that the next start begins
+ * clean. A container that was there before and still runs is only removed when
+ * the check itself said "not ready": other sandboxes may depend on it.
+ *
+ * Resolves to false if Docker does not know the container and there is time
+ * left: it was removed, or another caller is still creating it. The time counts
+ * from `startedAt`.
+ */
+async function waitForEgressProxy(
+	containerId: string,
+	opts: EgressProxyOptions,
+	created: boolean,
+	startedAt = Date.now(),
+): Promise<boolean> {
+	const deadline = startedAt + (opts.readyTimeoutMs ?? PROXY_READY_TIMEOUT_MS);
+	let reason = "";
+	let remove = created;
+	do {
+		const check = await runDocker(
+			["exec", containerId, "node", "-e", PROXY_READY_CHECK, String(opts.port)],
+			{ timeoutMs: Math.max(1000, deadline - Date.now()) },
+		);
+		if (check.exitCode === 0) {
+			return true;
+		}
+		if (check.exitCode === PROXY_NOT_READY_EXIT_CODE) {
+			reason = check.stdout.trim();
+			remove = true;
+		} else if (check.exitCode !== DOCKER_TIMEOUT_EXIT_CODE || !reason) {
+			// A check cut off by the deadline must not hide an earlier answer.
+			reason = check.stderr.trim() || check.stdout.trim();
+			const state = await inspectContainerState(containerId);
+			if (state === "missing") {
+				if (Date.now() < deadline) {
+					return false;
+				}
+				break;
+			}
+			remove = created || state === "stopped" || state === "transitioning";
+		}
+		await sleep(PROXY_READY_POLL_MS);
+	} while (Date.now() < deadline);
+
+	const waitedMs = Date.now() - startedAt;
+	const logs = await runDocker(
+		["logs", "--tail", String(PROXY_LOG_LINES), containerId],
+		{ timeoutMs: 5000 },
+	);
+	if (remove) {
+		await removeContainer(containerId);
+	}
+	const output = redactCredentials(`${logs.stdout}${logs.stderr}`).trim();
+	throw new Error(
+		`Egress proxy ${opts.name} is not ready after ${String(waitedMs)} ms: ${reason}\nLast log lines:\n${output || "(none)"}`,
+	);
+}
+
+/**
+ * Use a proxy container that exists already: start it if it is stopped, then
+ * wait until it is ready. Resolves to false if the container is gone, so that
+ * the caller creates a new one.
+ */
+export async function resumeEgressProxy(
+	opts: EgressProxyOptions,
+): Promise<boolean> {
+	const found = await runDocker([
+		"inspect",
+		"-f",
+		"{{.Id}} {{.State.Running}}",
+		opts.name,
+	]);
+	if (found.exitCode !== 0) {
+		if (CONTAINER_REMOVED.test(found.stderr)) {
+			return false;
+		}
+		throw new Error(`egress proxy inspect failed: ${found.stderr}`);
+	}
+	const [id, running] = found.stdout.trim().split(" ");
+	if (running !== "true") {
+		const started = await runDocker(["start", id]);
+		if (started.exitCode !== 0) {
+			await removeContainer(id);
+			if (CONTAINER_REMOVED.test(started.stderr)) {
+				return false;
+			}
+			throw new Error(`egress proxy start failed: ${started.stderr}`);
+		}
+	}
+	return await waitForEgressProxy(id, opts, false);
 }
 
 /**
  * Launch the filtering egress proxy: attached to the internal sandbox network
  * (so sandboxes can reach it) and the default bridge (so it has internet).
- * Returns the container id.
+ * Returns the container id once the proxy is ready. If another caller created
+ * the container first, waits for that one instead. If the container disappears
+ * meanwhile, creates a new one, all within the same time limit.
  */
 export async function runEgressProxy(
 	opts: RunEgressProxyOptions,
@@ -476,20 +637,30 @@ export async function runEgressProxy(
 	}
 	args.push(opts.image, "node", "/egress-proxy.cjs");
 
-	const result = await runDocker(args);
-	if (result.exitCode !== 0) {
-		throw new Error(`egress proxy run failed: ${result.stderr}`);
-	}
-	const id = result.stdout.trim();
-	// Give the proxy internet access via the default bridge.
-	await connectNetwork("bridge", opts.name);
-	return id;
-}
-
-export async function startContainer(containerId: string): Promise<void> {
-	const result = await runDocker(["start", containerId]);
-	if (result.exitCode !== 0) {
-		throw new Error(`docker start failed: ${result.stderr}`);
+	let startedAt: number | undefined;
+	for (;;) {
+		const result = await runDocker(args);
+		startedAt ??= Date.now();
+		// Docker reserves the name before it knows the container, so this id may
+		// belong to a container that nobody can find yet.
+		const existing = /is already in use by container "([0-9a-f]+)"/.exec(
+			result.stderr,
+		)?.[1];
+		// Docker also prints the id of a container it created but could not start.
+		const id = existing ?? result.stdout.trim();
+		if (result.exitCode === 0) {
+			// Give the proxy internet access via the default bridge.
+			await connectNetwork("bridge", id);
+		} else if (!existing && !(id && CONTAINER_REMOVED.test(result.stderr))) {
+			if (id) {
+				await removeContainer(id);
+			}
+			throw new Error(`egress proxy run failed: ${result.stderr}`);
+		}
+		if (await waitForEgressProxy(id, opts, !existing, startedAt)) {
+			return id;
+		}
+		await sleep(PROXY_READY_POLL_MS);
 	}
 }
 

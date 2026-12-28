@@ -1,6 +1,7 @@
 import {
 	access,
 	copyFile,
+	mkdir,
 	readdir,
 	readFile,
 	realpath,
@@ -8,12 +9,19 @@ import {
 	writeFile,
 	cp,
 } from "fs/promises";
-import { join } from "path";
+import { createRequire } from "module";
+import { dirname, join, resolve, sep } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
 import { logger } from "@meetploy/logger";
+import {
+	NEXTJS_ISR_OVERRIDES_CODE,
+	NEXTJS_ISR_OVERRIDES_FILE,
+	NEXTJS_ISR_OVERRIDES_TYPES,
+	NEXTJS_ISR_OVERRIDES_TYPES_FILE,
+} from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 import {
 	describeAiSdkProviderResult,
@@ -24,6 +32,10 @@ import {
 	type PackageManagerName,
 } from "@meetploy/tools/build";
 
+import { compactWorkerFile } from "./compact-worker.js";
+import { writeFrameworkAssetManifest } from "./framework-assets.js";
+import { resolveOpenNextCli } from "./next-prerender-layout.js";
+import { populateImmutableImageCache } from "./next-prerender.js";
 import {
 	getCompatibilityFlags,
 	getCompatibilityDate,
@@ -33,6 +45,7 @@ import {
 } from "./ploy-config.js";
 import { modifyNextConfigForStandalone } from "./project-detector.js";
 
+import type { FrameworkAssetConfig } from "./framework-assets.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 /**
@@ -115,6 +128,75 @@ export async function patchOpenNextPreviewProps(
 	return patched;
 }
 
+const CONFIG_HEADERS_RETURN = "return routesManifest.headers;";
+const CONFIG_HEADERS_WITH_ON_MATCH =
+	"return [...(routesManifest.headers ?? []), ...(routesManifest.onMatchHeaders ?? [])];";
+
+/**
+ * Next.js puts the `x-nextjs-deployment-id` header for RSC and `_next/data`
+ * responses in `onMatchHeaders` of `routes-manifest.json`, not `headers`,
+ * and sets it itself only when it renders the response. OpenNext (through at
+ * least `@opennextjs/aws` 4.1.15) reads only `headers`, so a page answered
+ * from the cache (`nextjs.cache: static`) carried no deployment id, and the
+ * client router threw away every prefetch as coming from another build:
+ * each click on a prefetched link fetched the page again. Apply
+ * `onMatchHeaders` together with `headers`, which OpenNext matches the same
+ * way (`has` conditions included) on every response.
+ *
+ * Returns the adapter files that were patched.
+ */
+export async function patchOpenNextOnMatchHeaders(
+	dirs: string[],
+): Promise<string[]> {
+	const patched: string[] = [];
+	const seen = new Set<string>();
+	for (const dir of dirs) {
+		let file: string;
+		try {
+			const cloudflare = await realpath(
+				join(dir, "node_modules", "@opennextjs", "cloudflare", "package.json"),
+			);
+			file = await realpath(
+				createRequire(cloudflare).resolve(
+					"@opennextjs/aws/adapters/config/util.js",
+				),
+			);
+		} catch {
+			continue;
+		}
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		const contents = await readFile(file, "utf-8");
+		const start = contents.indexOf("export function loadConfigHeaders(");
+		const end = contents.indexOf("\n}", start);
+		if (start === -1 || end === -1) {
+			continue;
+		}
+		const body = contents.slice(start, end);
+		if (
+			body.includes("onMatchHeaders") ||
+			!body.includes(CONFIG_HEADERS_RETURN)
+		) {
+			continue;
+		}
+		// Swap in a new file instead of writing in place: package managers
+		// hard-link node_modules files to their shared content store.
+		const staged = `${file}.ploy-${String(process.pid)}`;
+		await writeFile(
+			staged,
+			contents.slice(0, start) +
+				body.replace(CONFIG_HEADERS_RETURN, CONFIG_HEADERS_WITH_ON_MATCH) +
+				contents.slice(end),
+			"utf-8",
+		);
+		await rename(staged, file);
+		patched.push(file);
+	}
+	return patched;
+}
+
 /**
  * Paths to check for Ploy handlers file (queue/workflow/cron handlers).
  *
@@ -182,6 +264,148 @@ export async function findPloyHandlersFile(
 	return null;
 }
 
+const HANDLER_EXPORT_PATTERNS = [
+	/(?:^|[\s,{])(?:async\s+)?(?:scheduled|email|message)\s*\(/m,
+	/(?:^|[\s,{])(?:scheduled|email|message)\s*:\s*(?:async\b|function\b|\()/m,
+	/(?:^|[\s,{])(?:workflows|auth)\s*:\s*\{/m,
+];
+
+const MAX_HANDLERS_FAILURE_CHARS = 4000;
+
+function hasEntries(record: Record<string, unknown> | undefined): boolean {
+	return record !== undefined && Object.keys(record).length > 0;
+}
+
+/**
+ * Why the deployment cannot work without its handlers bundle, or null when
+ * the handlers file may be unrelated to Ploy. Cron, workflow, queue, timer
+ * and inbound email deliveries reach a Next.js app only through handlers.js,
+ * so a failed bundle there would ship a deployment that silently drops them.
+ */
+export function ployHandlersRequirement(
+	ployConfig: PloyConfig | null | undefined,
+	source: string,
+): string | null {
+	const declared = [
+		hasEntries(ployConfig?.cron) ? "cron" : null,
+		hasEntries(ployConfig?.workflow) ? "workflow" : null,
+		hasEntries(ployConfig?.queue) ? "queue" : null,
+		hasEntries(ployConfig?.timer) ? "timer" : null,
+		ployConfig?.email?.receive?.length || ployConfig?.email?.inbox
+			? "email receive"
+			: null,
+	].filter((name): name is string => name !== null);
+	if (declared.length > 0) {
+		return `ploy.yaml declares ${declared.join(", ")}`;
+	}
+	if (HANDLER_EXPORT_PATTERNS.some((pattern) => pattern.test(source))) {
+		return "it exports Ploy handlers (scheduled, email, message, workflows or auth)";
+	}
+	return null;
+}
+
+interface BundlePloyHandlersOptions {
+	workingDir: string;
+	outputDir: string;
+	handlersFile: string;
+	packageManager: PackageManagerConfig;
+	environmentVariables?: Record<string, string>;
+	deploymentId?: string;
+	ployConfig?: PloyConfig | null;
+}
+
+/**
+ * Bundles the Ploy handlers file as handlers.js. A failure fails the build
+ * when the deployment needs the handlers, and only warns otherwise.
+ */
+async function bundlePloyHandlers({
+	workingDir,
+	outputDir,
+	handlersFile,
+	packageManager,
+	environmentVariables,
+	deploymentId,
+	ployConfig,
+}: BundlePloyHandlersOptions): Promise<boolean> {
+	logger.info("Found Ploy handlers file", { handlersFile });
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			`Found Ploy handlers file: ${handlersFile}`,
+		);
+	}
+
+	const handlersEntryPoint = join(workingDir, handlersFile);
+	const requirement = ployHandlersRequirement(
+		ployConfig,
+		await readFile(handlersEntryPoint, "utf-8"),
+	);
+	const esbuildCommand = getRunCommand(
+		packageManager.name as PackageManagerName,
+		`esbuild ${handlersEntryPoint} --bundle --format=esm --platform=neutral --main-fields=module,main --target=es2022 --outfile=${join(outputDir, "handlers.js")} --external:cloudflare:* --external:node:*`,
+	);
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			"Bundling Ploy handlers...",
+		);
+	}
+
+	const startTime = Date.now();
+	let failure: string;
+	try {
+		const result = await execStream(esbuildCommand, {
+			cwd: workingDir,
+			env: {
+				...(environmentVariables ?? {}),
+				NODE_ENV: "production",
+			},
+			deploymentId,
+			command: esbuildCommand,
+		});
+		if (result.exitCode === 0) {
+			const duration = Date.now() - startTime;
+			logger.info("Ploy handlers bundled successfully", { duration });
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Ploy handlers bundled in ${String(duration)}ms`,
+				);
+			}
+			await compactWorkerFile({
+				file: join(outputDir, "handlers.js"),
+				workingDir,
+				deploymentId,
+			});
+			return true;
+		}
+		failure = String(result.stderr);
+	} catch (error) {
+		failure = error instanceof Error ? error.message : String(error);
+	}
+	failure = failure.trim().slice(-MAX_HANDLERS_FAILURE_CHARS);
+
+	if (requirement) {
+		throw new Error(
+			`Failed to bundle Ploy handlers from ${handlersFile}, which this deployment needs because ${requirement}. Deploying without them would drop its cron, queue, workflow, email and auth hook deliveries.\n${failure}`,
+		);
+	}
+
+	logger.warn("Failed to bundle Ploy handlers", { error: failure });
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			BuildLogLevel.WARNING,
+			`Failed to bundle Ploy handlers from ${handlersFile}; this deployment has no Ploy handlers: ${failure}`,
+		);
+	}
+	return false;
+}
+
 export interface BuildNextJsOptions {
 	workingDir: string;
 	buildCommandDir: string;
@@ -199,28 +423,109 @@ export async function setupNextJsProject(
 	const { workingDir, projectDir, packageManager, deploymentId, ployConfig } =
 		options;
 
-	const openNextConfig =
-		ployConfig?.nextjs?.cache === "static"
-			? `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+	// Only exact, unmodified Ploy templates are safe to regenerate.
+	const generatedHeader =
+		"// Generated by Ploy. Modified configurations are preserved.\n";
+	const cacheReader = `${generatedHeader}import { defineCloudflareConfig, getCloudflareContext } from "@opennextjs/cloudflare";
+import staticAssetsCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
+
+const readCache: typeof staticAssetsCache.get = async (key, cacheType) => {
+  if (cacheType !== undefined && cacheType !== "cache") return null;
+  const { ployRequestMethod } = getCloudflareContext() as { ployRequestMethod?: string };
+  if (ployRequestMethod !== "GET" && ployRequestMethod !== "HEAD") return null;
+  return staticAssetsCache.get(key, cacheType);
+};
+`;
+	const defaultOpenNextConfig = `${cacheReader}
+const prerenderedImages = {
+  name: "ploy-prerendered-images",
+  get: readCache,
+  async set() {},
+  async delete() {},
+};
+
+export default defineCloudflareConfig({ incrementalCache: prerenderedImages });
+`;
+	const staticOpenNextConfig = `${cacheReader}
+const readStaticCache: typeof staticAssetsCache.get = async (key, cacheType) => {
+  if (cacheType === undefined || cacheType === "cache") return readCache(key, cacheType);
+  return staticAssetsCache.get(key, cacheType);
+};
+const staticAssetsIncrementalCache = {
+  name: staticAssetsCache.name,
+  get: readStaticCache,
+  set: staticAssetsCache.set.bind(staticAssetsCache),
+  delete: staticAssetsCache.delete.bind(staticAssetsCache),
+};
+export default defineCloudflareConfig({
+  incrementalCache: staticAssetsIncrementalCache,
+  enableCacheInterception: true,
+});
+`;
+	const isrOpenNextConfig = `${generatedHeader}import { defineCloudflareConfig, getCloudflareContext } from "@opennextjs/cloudflare";
+import staticAssetsCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
+import { createPloyIsrOverrides } from "./${NEXTJS_ISR_OVERRIDES_FILE}";
+
+const { incrementalCache, tagCache, queue } = createPloyIsrOverrides({ getCloudflareContext, staticAssetsCache });
+
+export default defineCloudflareConfig({
+  incrementalCache,
+  tagCache,
+  queue,
+  enableCacheInterception: true,
+});
+`;
+	const openNextConfigPath = join(workingDir, "open-next.config.ts");
+	let existingConfig: string | undefined;
+	try {
+		existingConfig = await readFile(openNextConfigPath, "utf-8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			throw error;
+		}
+	}
+	const legacyDefaultConfig = `${generatedHeader}import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+
+export default defineCloudflareConfig({});
+`;
+	const legacyStaticConfig = `${generatedHeader}import { defineCloudflareConfig } from "@opennextjs/cloudflare";
 import staticAssetsIncrementalCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
 
 export default defineCloudflareConfig({
   incrementalCache: staticAssetsIncrementalCache,
   enableCacheInterception: true,
 });
-`
-			: `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
-
-export default defineCloudflareConfig({});
 `;
-
-	await writeFile(
-		join(workingDir, "open-next.config.ts"),
-		openNextConfig,
-		"utf-8",
-	);
-
-	logger.info("Created open-next.config.ts");
+	const generatedConfigs = [
+		defaultOpenNextConfig,
+		staticOpenNextConfig,
+		legacyDefaultConfig,
+		legacyStaticConfig,
+		isrOpenNextConfig,
+	];
+	const usesGeneratedConfig =
+		existingConfig === undefined || generatedConfigs.includes(existingConfig);
+	if (!usesGeneratedConfig) {
+		if (ployConfig?.nextjs?.cache !== undefined) {
+			throw new Error(
+				"Remove nextjs.cache from ploy.yaml to use your open-next.config.ts, or remove open-next.config.ts to use Ploy's cache policy. User OpenNext configuration is never overwritten.",
+			);
+		}
+		logger.info("Preserved project open-next.config.ts");
+	} else if (ployConfig?.nextjs?.cache === "isr") {
+		await writeNextJsIsrOverrides(workingDir);
+		await writeFile(openNextConfigPath, isrOpenNextConfig, "utf-8");
+		logger.info("Created open-next.config.ts with the ISR cache");
+	} else {
+		await writeFile(
+			openNextConfigPath,
+			ployConfig?.nextjs?.cache === "static"
+				? staticOpenNextConfig
+				: defaultOpenNextConfig,
+			"utf-8",
+		);
+		logger.info("Created open-next.config.ts");
+	}
 
 	// Get compatibility flags and date from config or use defaults
 	const compatibilityFlags = ployConfig
@@ -239,7 +544,8 @@ export default defineCloudflareConfig({});
 	"compatibility_date": "${compatibilityDate}",
 	"assets": {
 		"binding": "ASSETS",
-		"directory": ".open-next/assets"
+		"directory": ".open-next/assets",
+		"run_worker_first": ${JSON.stringify(ployConfig?.assets?.run_worker_first ?? true)}
 	}
 }
 `;
@@ -357,6 +663,22 @@ export default defineCloudflareConfig({});
 	}
 
 	const patched = await patchOpenNextPreviewProps([projectDir, workingDir]);
+	await patchOpenNextAssetResolver([projectDir, workingDir]);
+	const patchedHeaders = await patchOpenNextOnMatchHeaders([
+		projectDir,
+		workingDir,
+	]);
+	if (patchedHeaders.length > 0) {
+		const message =
+			"Patched @opennextjs/aws to send the deployment id on cached pages (routes-manifest onMatchHeaders)";
+		logger.info(message, { files: patchedHeaders });
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, message);
+		}
+	}
+	if (usesGeneratedConfig) {
+		await patchOpenNextRequestContext([projectDir, workingDir]);
+	}
 	if (patched.length > 0) {
 		const message =
 			"Patched @opennextjs/cloudflare to bundle Next.js 16.4 preview props (opennextjs/opennextjs-cloudflare#1356)";
@@ -370,7 +692,7 @@ export default defineCloudflareConfig({});
 export interface BuildNextJsResult {
 	outputDir: string;
 	hasHandlers: boolean;
-	assetConfig?: { binding: string };
+	assetConfig: FrameworkAssetConfig;
 }
 
 export async function buildNextJsProject(
@@ -459,12 +781,24 @@ export async function buildNextJsProject(
 		}
 	}
 
+	const nextMajor = await readNextMajorVersion(workingDir, options.projectDir);
+	const allowUnsupportedNext = allowsUnsupportedNextMajor(nextMajor);
+	if (allowUnsupportedNext) {
+		const warning = `Next.js ${String(nextMajor)} is past the Next.js support window and no longer receives security fixes. Building it anyway; upgrade to a supported Next.js major.`;
+		logger.warn(warning);
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.WARNING, warning);
+		}
+	}
+
 	// Only skip Next.js build if we already ran a custom build command
-	const skipNextBuild = customBuildCommand ? " --skipNextBuild" : "";
-	const buildCommand = getRunCommand(
-		packageManager.name as PackageManagerName,
-		`opennextjs-cloudflare build${skipNextBuild}`,
-	);
+	const buildCommand = [
+		process.execPath,
+		await resolveOpenNextCli(workingDir),
+		"build",
+		...(customBuildCommand ? ["--skipNextBuild"] : []),
+		...(allowUnsupportedNext ? ["--dangerouslyUseUnsupportedNextVersion"] : []),
+	];
 
 	if (deploymentId) {
 		await addLogEntry(
@@ -486,7 +820,7 @@ export async function buildNextJsProject(
 			NODE_ENV: "production",
 		},
 		deploymentId,
-		command: buildCommand,
+		command: "opennextjs-cloudflare build",
 	});
 
 	if (buildResult.exitCode !== 0) {
@@ -501,12 +835,16 @@ export async function buildNextJsProject(
 			deploymentId,
 			BuildLogLevel.INFO,
 			`Build completed in ${String(buildDuration)}ms`,
-			buildCommand,
+			"opennextjs-cloudflare build",
 		);
 	}
 
 	if (options.ployConfig?.nextjs?.cache === "static") {
 		await prepareNextJsStaticCache(workingDir);
+	} else if (options.ployConfig?.nextjs?.cache === "isr") {
+		await prepareNextJsStaticCache(workingDir, "isr");
+	} else {
+		await populateImmutableImageCache(workingDir);
 	}
 
 	const wranglerBuildCommand = getRunCommand(
@@ -556,6 +894,12 @@ export async function buildNextJsProject(
 	}
 
 	const outputDir = join(workingDir, "dist");
+	await compactWorkerFile({
+		file: join(outputDir, "worker.js"),
+		workingDir,
+		sourceMap: true,
+		deploymentId,
+	});
 
 	// Copy WASM and binary module files from .open-next to dist
 	// Wrangler doesn't automatically copy these files when bundling.
@@ -674,110 +1018,58 @@ export async function buildNextJsProject(
 		);
 	}
 
-	// Check for and bundle Ploy handlers file (queue/workflow handlers)
-	let hasHandlers = false;
 	const handlersFile = await findPloyHandlersFile(workingDir);
-
-	if (handlersFile) {
-		logger.info("Found Ploy handlers file", { handlersFile });
-
-		if (deploymentId) {
-			await addLogEntry(
+	const hasHandlers = handlersFile
+		? await bundlePloyHandlers({
+				workingDir,
+				outputDir,
+				handlersFile,
+				packageManager,
+				environmentVariables,
 				deploymentId,
-				BuildLogLevel.INFO,
-				`Found Ploy handlers file: ${handlersFile}`,
-			);
-		}
+				ployConfig: options.ployConfig,
+			})
+		: false;
 
-		try {
-			// Bundle handlers using esbuild via a simple shell command
-			// We use the same esbuild that wrangler uses
-			const handlersEntryPoint = join(workingDir, handlersFile);
-			const handlersOutputPath = join(outputDir, "handlers.js");
-
-			const esbuildCommand = getRunCommand(
-				packageManager.name as PackageManagerName,
-				`esbuild ${handlersEntryPoint} --bundle --format=esm --platform=neutral --target=es2022 --outfile=${handlersOutputPath} --external:cloudflare:* --external:node:*`,
-			);
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					BuildLogLevel.INFO,
-					"Bundling Ploy handlers...",
-				);
-			}
-
-			const handlersStartTime = Date.now();
-			const handlersResult = await execStream(esbuildCommand, {
-				cwd: workingDir,
-				env: {
-					...(environmentVariables ?? {}),
-					NODE_ENV: "production",
-				},
-				deploymentId,
-				command: esbuildCommand,
-			});
-
-			if (handlersResult.exitCode !== 0) {
-				logger.warn("Failed to bundle Ploy handlers", {
-					stderr: handlersResult.stderr,
-				});
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						BuildLogLevel.WARNING,
-						`Failed to bundle Ploy handlers: ${String(handlersResult.stderr)}`,
-					);
-				}
-			} else {
-				hasHandlers = true;
-				const handlersDuration = Date.now() - handlersStartTime;
-				logger.info("Ploy handlers bundled successfully", {
-					duration: handlersDuration,
-				});
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						BuildLogLevel.INFO,
-						`Ploy handlers bundled in ${String(handlersDuration)}ms`,
-					);
-				}
-			}
-		} catch (error) {
-			logger.warn("Error bundling Ploy handlers", {
-				error: error instanceof Error ? error.message : String(error),
-			});
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					BuildLogLevel.WARNING,
-					`Error bundling Ploy handlers: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
-		}
-	}
-
-	const assetConfig =
-		options.ployConfig?.nextjs?.cache === "static"
-			? { binding: "ASSETS" }
-			: undefined;
-	if (assetConfig) {
-		await writeFile(
-			join(outputDir, "ploy-manifest.json"),
-			JSON.stringify(
-				{ version: 1, mainModule: "worker.js", assets: assetConfig },
-				null,
-				"\t",
-			),
-			"utf-8",
-		);
-	}
+	const assetConfig = await writeFrameworkAssetManifest(
+		outputDir,
+		"worker.js",
+		options.ployConfig,
+		options.ployConfig?.nextjs?.cache === "isr" ? { nextjsCache: "isr" } : {},
+	);
 	return { outputDir, hasHandlers, assetConfig };
 }
+/**
+ * Writes the OpenNext overrides the `isr` config imports, next to it. They
+ * are a sibling file rather than an `@meetploy/nextjs` import because the
+ * config is compiled with the app's own dependencies.
+ */
+export async function writeNextJsIsrOverrides(
+	workingDir: string,
+): Promise<void> {
+	await mkdir(dirname(join(workingDir, NEXTJS_ISR_OVERRIDES_FILE)), {
+		recursive: true,
+	});
+	await writeFile(
+		join(workingDir, NEXTJS_ISR_OVERRIDES_FILE),
+		NEXTJS_ISR_OVERRIDES_CODE,
+		"utf-8",
+	);
+	await writeFile(
+		join(workingDir, NEXTJS_ISR_OVERRIDES_TYPES_FILE),
+		NEXTJS_ISR_OVERRIDES_TYPES,
+		"utf-8",
+	);
+}
+
+/**
+ * Stages the build-time prerenders as deployment assets: the read-only cache
+ * of `static`, and the seed `isr` falls back to on a miss. Only `static`
+ * refuses revalidating routes, which it would freeze.
+ */
 export async function prepareNextJsStaticCache(
 	workingDir: string,
+	cache: "static" | "isr" = "static",
 ): Promise<void> {
 	const manifest = JSON.parse(
 		await readFile(join(workingDir, ".next/prerender-manifest.json"), "utf-8"),
@@ -792,7 +1084,7 @@ export async function prepareNextJsStaticCache(
 		Object.entries(manifest.dynamicRoutes).find(
 			([, route]) => typeof route.fallbackRevalidate === "number",
 		);
-	if (revalidating) {
+	if (revalidating && cache === "static") {
 		throw new Error(
 			`nextjs.cache: static is read-only and does not support ISR (${revalidating[0]}). Remove revalidation or disable the static cache.`,
 		);
@@ -805,4 +1097,136 @@ export async function prepareNextJsStaticCache(
 		join(workingDir, ".open-next/assets/cdn-cgi/_next_cache"),
 		{ recursive: true },
 	);
+}
+export async function patchOpenNextAssetResolver(
+	dirs: string[],
+): Promise<void> {
+	const seen = new Set<string>();
+	for (const dir of dirs) {
+		let file: string;
+		try {
+			file = await realpath(
+				join(
+					dir,
+					"node_modules/@opennextjs/cloudflare/dist/api/overrides/asset-resolver/index.js",
+				),
+			);
+		} catch {
+			continue;
+		}
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		const contents = await readFile(file, "utf-8");
+		// OpenNext 1.20.10 creates a never-ending stream for a bodyless GET 304.
+		const guard = 'if (method === "HEAD") {';
+		if (!contents.includes(guard)) {
+			continue;
+		}
+		const staged = `${file}.ploy-${String(process.pid)}`;
+		await writeFile(
+			staged,
+			contents.replace(
+				guard,
+				'if (method === "HEAD" || response.status === 304) {',
+			),
+			"utf-8",
+		);
+		await rename(staged, file);
+	}
+}
+export async function patchOpenNextRequestContext(
+	dirs: string[],
+): Promise<void> {
+	const seen = new Set<string>();
+	for (const dir of dirs) {
+		let file: string;
+		try {
+			file = await realpath(
+				join(
+					dir,
+					"node_modules/@opennextjs/cloudflare/dist/cli/templates/init.js",
+				),
+			);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+				continue;
+			}
+			throw error;
+		}
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		const contents = await readFile(file, "utf-8");
+		const context =
+			"cloudflareContextALS.run({ env, ctx, cf: request.cf }, handler)";
+		const methodContext =
+			"cloudflareContextALS.run({ env, ctx, cf: request.cf, ployRequestMethod: request.method }, handler)";
+		if (contents.includes(methodContext)) {
+			continue;
+		}
+		if (!contents.includes(context)) {
+			throw new Error(
+				"Unsupported OpenNext request context: cannot safely read prerendered cache",
+			);
+		}
+		const staged = `${file}.ploy-${String(process.pid)}`;
+		await writeFile(staged, contents.replace(context, methodContext), "utf-8");
+		await rename(staged, file);
+	}
+}
+
+/**
+ * Next.js majors that OpenNext rejects as past the Next.js team's two-year
+ * support window but that Ploy still builds, with a warning in the build log.
+ * Next.js 15 left that window in October 2026 while most deployed apps still
+ * ran it; failing every one of their builds is worse than warning.
+ */
+export const ALLOWED_UNSUPPORTED_NEXT_MAJORS: readonly number[] = [15];
+
+export function allowsUnsupportedNextMajor(major: number | undefined): boolean {
+	return major !== undefined && ALLOWED_UNSUPPORTED_NEXT_MAJORS.includes(major);
+}
+
+/**
+ * Major version of the Next.js the app installs, or undefined when unknown.
+ * Looks in `workingDir` and its parents up to `projectDir` (the checkout
+ * root, where package managers hoist workspace dependencies), never above.
+ */
+export async function readNextMajorVersion(
+	workingDir: string,
+	projectDir: string,
+): Promise<number | undefined> {
+	// Walk node_modules by hand: require resolution also searches NODE_PATH,
+	// which can point at the builder's own Next.js rather than the app's.
+	const root = resolve(projectDir);
+	for (let dir = resolve(workingDir); ; dir = dirname(dir)) {
+		let manifest: string;
+		try {
+			manifest = await readFile(
+				join(dir, "node_modules/next/package.json"),
+				"utf-8",
+			);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (
+				(code !== "ENOENT" && code !== "ENOTDIR") ||
+				dir === root ||
+				!dir.startsWith(`${root}${sep}`)
+			) {
+				return undefined;
+			}
+			continue;
+		}
+		// A broken manifest is the app's own; never fall back to a parent's.
+		try {
+			const { version } = JSON.parse(manifest) as { version?: unknown };
+			const major = Number(/^(\d+)\./.exec(String(version))?.[1]);
+			return Number.isSafeInteger(major) ? major : undefined;
+		} catch {
+			return undefined;
+		}
+	}
 }

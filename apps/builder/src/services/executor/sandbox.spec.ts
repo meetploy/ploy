@@ -13,6 +13,16 @@ import { DEPLOYMENT_TIMEOUT_MINUTES } from "@/services/deployment-timeout.js";
 import { runningDeployments } from "@/services/lock-manager.js";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
+import { redisClient } from "@meetploy/cache";
+import { logger } from "@meetploy/logger";
+import {
+	createSandboxRoutes,
+	SandboxCreationRefusedError,
+	SandboxManager,
+	SandboxStartTimeoutError,
+	type SandboxRecord,
+	type SandboxRuntime,
+} from "@meetploy/sandbox-core";
 import { SandboxControlError } from "@meetploy/tools/sandbox-control";
 
 import {
@@ -25,6 +35,7 @@ import {
 	isPlatformInterruption,
 	isTransientSandboxError,
 	PROCESS_START_TIMEOUT_MS,
+	REPLACEMENT_LIMIT,
 	TransferStalledError,
 } from "./sandbox.js";
 
@@ -102,6 +113,7 @@ beforeEach(() => {
 	});
 	token.mockResolvedValue("synthetic-readonly-token");
 	renew.mockResolvedValue(true);
+	cacheSet.mockResolvedValue("OK");
 	runningDeployments.set("deployment", {
 		deploymentId: "deployment",
 		lockKey: "deployment",
@@ -165,6 +177,20 @@ test("gives the agent start a budget covering the sandbox's start sequence", asy
 	});
 	expect(PROCESS_START_TIMEOUT_MS).toBeGreaterThanOrEqual(4 * 30_000);
 });
+test.each([
+	["", true],
+	["false", false],
+])(
+	"tells the build agent the builder's BUILD_COMPACT_WORKER=%s",
+	async (value, compactWorkers) => {
+		vi.stubEnv("BUILD_COMPACT_WORKER", value);
+		await expect(build()).rejects.toThrow("disappeared");
+		const job = request.mock.calls
+			.map(([, , body]) => body as { path?: string; content: string })
+			.find((body) => body?.path === "job.json");
+		expect(JSON.parse(job!.content)).toMatchObject({ compactWorkers });
+	},
+);
 test("never retries starting the agent after it timed out", async () => {
 	const implementation = request.getMockImplementation()!;
 	request.mockImplementation((...args) =>
@@ -241,6 +267,32 @@ test("only retries recognized capacity failures before starting customer code", 
 		request.mock.calls.filter(([, action]) => action === "processes/start"),
 	).toHaveLength(1);
 });
+
+test.each([
+	["capacity", 1],
+	["unavailable", 0],
+])(
+	"while %s delays the launch, the build log says %i time(s) that it waits for a machine",
+	async (code, lines) => {
+		const implementation = request.getMockImplementation()!;
+		let launches = 0;
+		request.mockImplementation((...args) =>
+			args[1] === "launch" && ++launches <= 2
+				? Promise.reject(new SandboxControlError(503, code, "Unavailable"))
+				: implementation(...args),
+		);
+		await expect(build()).rejects.toThrow("disappeared");
+		expect(launches).toBe(3);
+		expect(
+			vi
+				.mocked(addLogEntry)
+				.mock.calls.filter(
+					([, , message]) => message === "Waiting for a free build machine.",
+				),
+		).toHaveLength(lines);
+	},
+	15_000,
+);
 
 test("rides out a provider outage on stop without dropping the branch cache", async () => {
 	const implementation = request.getMockImplementation()!;
@@ -854,5 +906,293 @@ describe("build failures in a cached environment", () => {
 		expect(
 			actions().filter((action) => action === "processes/start"),
 		).toHaveLength(1);
+	});
+});
+
+// Regression (25 Dec 2026): Boat needed over 120s to resume two branches' cached
+// machines. Every automatic retry resumed the same machine again, so eight
+// builds in a row failed with "Sandbox launch failed".
+describe("a cached environment that does not start in time", () => {
+	const startTimeout = () =>
+		new SandboxControlError(500, "start_timeout", "Sandbox launch failed");
+	/** Rejects the n-th launch with `errors[n]`, later ones succeed. */
+	function launchFails(...errors: Error[]) {
+		const implementation = request.getMockImplementation()!;
+		request.mockImplementation((...args) => {
+			const error = args[1] === "launch" ? errors.shift() : undefined;
+			return error ? Promise.reject(error) : implementation(...args);
+		});
+	}
+
+	test.each([
+		["the sandbox service reports the timeout", startTimeout()],
+		[
+			"the launch call itself times out",
+			new DOMException("The operation was aborted", "TimeoutError"),
+		],
+	])("is replaced by a fresh one when %s", async (_case, error) => {
+		cachedBranch(61 * 60_000);
+		launchFails(error);
+		await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+		expect(actions().slice(0, 5)).toEqual([
+			"stop",
+			"launch",
+			"destroy",
+			"launch",
+			"files/write",
+		]);
+		expect(redisClient.del).toHaveBeenCalledWith(
+			expect.stringMatching(/^build-profile:/),
+		);
+		expect(addLogEntry).toHaveBeenCalledWith(
+			"deployment",
+			"warning",
+			"This branch's cached build environment did not start in time; creating a fresh build environment...",
+		);
+	});
+
+	test("gives up when the fresh one does not start either", async () => {
+		cachedBranch(61 * 60_000);
+		launchFails(startTimeout(), startTimeout());
+		await expect(build()).rejects.toMatchObject({ code: "start_timeout" });
+		expect(actions().filter((action) => action === "launch")).toHaveLength(2);
+		expect(actions().filter((action) => action === "destroy")).toHaveLength(1);
+	});
+
+	test("keeps the cache when the start failed for another reason", async () => {
+		cachedBranch(61 * 60_000);
+		launchFails(new SandboxControlError(500, undefined, "failed"));
+		await expect(build()).rejects.toMatchObject({ status: 500 });
+		expect(actions()).not.toContain("destroy");
+		expect(redisClient.del).not.toHaveBeenCalled();
+	});
+
+	test("does not delete the machine after losing the branch", async () => {
+		cachedBranch(61 * 60_000);
+		launchFails(startTimeout());
+		renew.mockResolvedValueOnce(true).mockResolvedValue(false);
+		await expect(build()).rejects.toThrow("ownership lost");
+		expect(actions()).toEqual(["stop", "launch"]);
+	});
+
+	test("reports the start failure when the machine can't be deleted", async () => {
+		cachedBranch(61 * 60_000);
+		launchFails(startTimeout());
+		const implementation = request.getMockImplementation()!;
+		request.mockImplementation((...args) =>
+			args[1] === "destroy"
+				? Promise.reject(new Error("delete failed"))
+				: implementation(...args),
+		);
+		await expect(build()).rejects.toMatchObject({ code: "start_timeout" });
+		expect(actions().filter((action) => action === "launch")).toHaveLength(1);
+		expect(redisClient.del).not.toHaveBeenCalled();
+	});
+});
+
+/** Redis with working get, set (including NX) and del. */
+function statefulRedis() {
+	const values = new Map<string, string>();
+	cacheGet.mockImplementation((key: string) =>
+		Promise.resolve(values.get(key) ?? null),
+	);
+	cacheSet.mockImplementation(
+		(key: string, value: string, ...options: unknown[]) => {
+			if (options.includes("NX") && values.has(key)) {
+				return Promise.resolve(null);
+			}
+			values.set(key, value);
+			return Promise.resolve("OK");
+		},
+	);
+	vi.mocked(redisClient.del).mockImplementation(((key: string) =>
+		Promise.resolve(Number(values.delete(key)))) as never);
+	return values;
+}
+
+describe("replacements across branches", () => {
+	test("stop at the shared limit, keeping the cache and failing as before", async () => {
+		const values = statefulRedis();
+		const deployment = await findDeployment();
+		const implementation = request.getMockImplementation()!;
+		let late = true;
+		request.mockImplementation((...args) => {
+			if (args[1] === "launch" && late) {
+				late = false;
+				return Promise.reject(
+					new SandboxControlError(500, "start_timeout", "late"),
+				);
+			}
+			return implementation(...args);
+		});
+		const warn = vi.spyOn(logger, "warn");
+		const buildLate = async (branch: string) => {
+			findDeployment.mockResolvedValue({ ...deployment, branch });
+			for (const key of values.keys()) {
+				if (key.startsWith("build-profile:")) {
+					values.delete(key);
+				}
+			}
+			late = false;
+			await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+			for (const key of values.keys()) {
+				if (key.startsWith("build-launched:")) {
+					values.delete(key);
+				}
+			}
+			request.mockClear();
+			late = true;
+			return await build().catch((error: unknown) => error);
+		};
+		for (let n = 0; n < REPLACEMENT_LIMIT; n++) {
+			await expect(buildLate(`branch-${String(n)}`)).resolves.toBeInstanceOf(
+				BuildRuntimeLostError,
+			);
+			expect(actions()).toContain("destroy");
+		}
+		await expect(buildLate("one-too-many")).resolves.toMatchObject({
+			code: "start_timeout",
+		});
+		expect(actions()).not.toContain("destroy");
+		expect(
+			[...values.keys()].filter((key) => key.startsWith("build-profile:")),
+		).toHaveLength(1);
+		expect(warn).toHaveBeenCalledWith(
+			"Cached build sandbox did not start in time; replacement limit reached, keeping it",
+			expect.objectContaining({ limit: 3, windowSeconds: 600 }),
+		);
+		expect(cacheSet).toHaveBeenCalledWith(
+			"build-replacement:0",
+			"deployment",
+			"EX",
+			600,
+			"NX",
+		);
+	});
+});
+
+// Regression: when Boat also left the creation of the fresh machine
+// unanswered, every later build of the branch failed on deleting it first.
+describe("the next build after a replacement, with the real manager", () => {
+	type Start = "ok" | "late" | "unanswered" | "refused";
+	/** Connects the builder to the real sandbox routes and manager. */
+	async function realManager(...starts: Start[]) {
+		statefulRedis();
+		const machines = new Map<string, string>();
+		let row: SandboxRecord | null = null;
+		const runtime: SandboxRuntime = {
+			name: "fake",
+			workdir: "/",
+			procDir: "/proc-dir",
+			secretEnvFile: "/secret.env",
+			isAvailable: () => Promise.resolve(true),
+			launch: async (spec) => {
+				const start = starts.shift() ?? "ok";
+				if (start === "late") {
+					throw new SandboxStartTimeoutError("late");
+				}
+				if (spec.previousHandle && !spec.creationPending) {
+					return spec.previousHandle;
+				}
+				const key = await spec.reserveCreation!("a".repeat(64));
+				if (start === "refused") {
+					throw new SandboxCreationRefusedError("HTTP 429");
+				}
+				const handle =
+					machines.get(key) ?? `machine-${String(machines.size + 1)}`;
+				machines.set(key, handle);
+				if (start === "unanswered") {
+					throw new Error("no answer");
+				}
+				await spec.onAllocated!(handle);
+				return handle;
+			},
+			state: () => Promise.resolve("exited"),
+			startedAt: () => Promise.resolve(null),
+			exec: () => Promise.resolve({ stdout: "", stderr: "", exitCode: 0 }),
+			execStream: () => {
+				throw new Error("unused");
+			},
+			execDetached: () => Promise.resolve(),
+			writeFile: () => Promise.resolve(),
+			stop: () => Promise.resolve(),
+			destroy: () => Promise.resolve(),
+			abandonCreation: vi.fn(() => Promise.resolve()),
+		};
+		const routes = createSandboxRoutes(
+			new SandboxManager({
+				runtime,
+				store: {
+					find: () => Promise.resolve(row),
+					create: (_scope, init) => {
+						row = {
+							...init,
+							id: "record",
+							externalId: "branch",
+							containerId: null,
+							status: "provisioning",
+							lastActiveAt: new Date(),
+						};
+						return Promise.resolve(row);
+					},
+					update: (_id, patch) => {
+						row = { ...row!, ...patch };
+						return Promise.resolve(row);
+					},
+					touch: () => Promise.resolve(),
+				},
+				prepareLaunch: () => Promise.resolve({ env: {} }),
+			}),
+		);
+		const { requestSandbox } = await vi.importActual<typeof SandboxControl>(
+			"@meetploy/tools/sandbox-control",
+		);
+		const fake = request.getMockImplementation()!;
+		request.mockImplementation((...args) => {
+			const [id, action, body, options] = args as Parameters<
+				typeof requestSandbox
+			>;
+			return ["stop", "destroy", "launch"].includes(action)
+				? requestSandbox(id, action, body, {
+						...options,
+						transport: async (url, init) =>
+							await routes.request(
+								new URL(url).pathname.replace("/v1/sandboxes", ""),
+								init,
+							),
+					})
+				: fake(...args);
+		});
+		return { machines, row: () => row!, runtime };
+	}
+
+	test.each([
+		["is still open", "unanswered", false],
+		["is still open and the cache is cleared", "unanswered", true],
+		["was refused", "refused", false],
+	] as const)(
+		"works when the creation %s",
+		async (_case, failure, clearCache) => {
+			const f = await realManager("ok", "late", failure);
+			await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+			await expect(build()).rejects.toMatchObject({ status: 500 });
+			findDeployment.mockResolvedValue({
+				...(await findDeployment()),
+				clearCache,
+			});
+			await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+			expect(f.row().containerId).toBe("machine-2");
+			expect(f.machines.size).toBe(2);
+		},
+	);
+
+	test("works when the creation can no longer be repeated", async () => {
+		const f = await realManager("ok", "late", "unanswered");
+		await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+		await expect(build()).rejects.toMatchObject({ status: 500 });
+		f.row().creationAttempt!.createdAt -= 11 * 60_000;
+		await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+		expect(f.runtime.abandonCreation).toHaveBeenCalledOnce();
+		expect(f.row().containerId).toBe("machine-3");
 	});
 });

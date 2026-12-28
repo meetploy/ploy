@@ -262,6 +262,49 @@ describe("parseErrorLog", () => {
 	});
 });
 
+describe("failures Ploy logs outside a request", () => {
+	const failure = (id: string, cron: string, error: string) =>
+		event(id, {
+			message: {
+				message: `CronExecutionError: Cron ${cron} failed: ${error}`,
+			},
+			metadata: { source: "cron", issueKey: `cron:${cron}` },
+		});
+
+	it("groups by what failed and the error, and keeps the source", () => {
+		const { issues } = groupErrorEvents([
+			failure("a", "SYNC", "No scheduled handler found"),
+			failure("b", "SYNC", "No scheduled handler found"),
+			failure("c", "REPORT", "No scheduled handler found"),
+			failure("d", "SYNC", "TypeError: boom"),
+		]);
+		expect(
+			issues
+				.map((issue) => [issue.source, issue.type, issue.value, issue.count])
+				.sort(),
+		).toEqual([
+			[
+				"cron",
+				"CronExecutionError",
+				"Cron REPORT failed: No scheduled handler found",
+				1,
+			],
+			[
+				"cron",
+				"CronExecutionError",
+				"Cron SYNC failed: No scheduled handler found",
+				2,
+			],
+			["cron", "CronExecutionError", "Cron SYNC failed: TypeError: boom", 1],
+		]);
+	});
+
+	it("keeps the source the app's own errors were logged with", () => {
+		const [issue] = groupErrorEvents([event("a", CANNOT_READ)]).issues;
+		expect(issue?.source).toBe("worker");
+	});
+});
+
 describe("normalizeErrorMessage", () => {
 	it.each([
 		["Order 1001 not found", "Order <n> not found"],
@@ -462,6 +505,17 @@ describe("groupErrorEvents", () => {
 			}),
 		]);
 		expect(issues).toEqual([]);
+	});
+
+	it("names no path for errors stored without one", () => {
+		const { issues, pathCount } = groupErrorEvents(
+			["1", "2"].map((id) => ({
+				...event(id, uncaught("TypeError", "boom", `    at a (${SITE}:1:1)`)),
+				requestUrl: "",
+			})),
+		);
+		expect(pathCount).toBe(0);
+		expect(issues).toMatchObject([{ count: 2, paths: [], pathCount: 0 }]);
 	});
 
 	it("keeps an uncaught error and the same error logged apart", () => {

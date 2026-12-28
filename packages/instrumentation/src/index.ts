@@ -11,7 +11,14 @@ import { NodeSDK } from "@opentelemetry/sdk-node";
 import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
 
 import { createLogger } from "@meetploy/logger";
+import { REQUEST_LOGS_HEADER } from "@meetploy/shared";
 
+import { initialRequestLogs } from "./diagnostics.js";
+import {
+	startPlatformMetrics,
+	stopPlatformMetrics,
+} from "./platform-metrics.js";
+import { RedactAddressSpanProcessor } from "./redact-address-attributes.js";
 import { getSamplerConfig } from "./samplers/config.js";
 
 const logger = createLogger({ name: "instrumentation" });
@@ -19,6 +26,11 @@ const logger = createLogger({ name: "instrumentation" });
 export interface InstrumentationConfig {
 	serviceName: string;
 	projectId?: string;
+	/**
+	 * Leaves requests out that carry `X-Ploy-Request-Logs`. Only for a service
+	 * that nobody else can call: a caller could hide from its traces with it.
+	 */
+	followRequestLogs?: boolean;
 }
 
 export function initializeInstrumentation(
@@ -46,7 +58,7 @@ export function initializeInstrumentation(
 	});
 
 	const sdk = new NodeSDK({
-		spanProcessors: [spanProcessor],
+		spanProcessors: [new RedactAddressSpanProcessor(), spanProcessor],
 		sampler,
 		serviceName: config.serviceName,
 		textMapPropagator: propagator,
@@ -55,12 +67,21 @@ export function initializeInstrumentation(
 				"@opentelemetry/instrumentation-fs": {
 					enabled: false,
 				},
+				"@opentelemetry/instrumentation-http": {
+					ignoreIncomingRequestHook: ({ url = "/", headers }) =>
+						config.followRequestLogs === true &&
+						initialRequestLogs(
+							url,
+							headers[REQUEST_LOGS_HEADER.toLowerCase()],
+						) !== "full",
+				},
 			}),
 		],
 	});
 
 	try {
 		sdk.start();
+		void startPlatformMetrics();
 
 		logger.info(
 			`OpenTelemetry started successfully for project: ${projectId ?? "(not set)"}, service: ${config.serviceName}`,
@@ -99,6 +120,8 @@ export async function shutdownInstrumentation(sdk: NodeSDK): Promise<void> {
 		logger.warn("Error shutting down OpenTelemetry SDK (non-critical)", {
 			err: error,
 		});
+	} finally {
+		await stopPlatformMetrics();
 	}
 }
 
@@ -117,6 +140,28 @@ export {
 } from "./request-observability.js";
 
 // Re-export hono logger
+export {
+	NEXTJS_CACHE_OPERATIONS,
+	NEXTJS_CACHE_OUTCOMES,
+	recordNextjsCacheOperation,
+	setNextjsCacheRedisMemory,
+	setNextjsCacheUsage,
+	type NextjsCacheOperation,
+	type NextjsCacheOutcome,
+	observeDbStatements,
+	recordDbResponseMemoryError,
+	recordDbStatement,
+	type DbStatementCounts,
+	PLATFORM_OPERATION_KINDS,
+	recordPlatformOperation,
+	recordPlatformHttpRequest,
+	renderPlatformMetrics,
+	startPlatformMetrics,
+	stopPlatformMetrics,
+	type PlatformOperationKind,
+	type PlatformOperationOutcome,
+} from "./platform-metrics.js";
+export { createPlatformMetricsMiddleware } from "./platform-http-metrics.js";
 export { createHonoRequestLogger } from "./logger.js";
 
 export {

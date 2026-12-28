@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@meetploy/db", () => ({
 	db: {
 		update: mocks.update,
-		query: { workflowStepExecution: { findMany: async () => [] } },
+		query: {
+			workflow: { findFirst: async () => undefined },
+			workflowStepExecution: { findMany: async () => [] },
+		},
 	},
 	tables: {
 		workflowExecution: { id: "id", status: "status" },
@@ -39,7 +42,10 @@ vi.mock("@meetploy/tools", () => ({
 	handlerInternalFetch: mocks.fetch,
 	startPollingLoop: vi.fn(),
 }));
-vi.mock("@meetploy/instrumentation", () => ({ runBackgroundTask: vi.fn() }));
+vi.mock("@meetploy/instrumentation", () => ({
+	runBackgroundTask: vi.fn(),
+	recordPlatformOperation: vi.fn(),
+}));
 vi.mock("@meetploy/logger", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

@@ -14,6 +14,8 @@ import {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	getFileStorageName,
+	getFileStorageMaxObjectSize,
 	getServiceProject,
 	getServiceBranch,
 	inferCloudflareViteMain,
@@ -28,6 +30,8 @@ export type { PloyConfig, PloyAssetsConfig, PloyConfigKind };
 export {
 	getCompatibilityFlags,
 	getCompatibilityDate,
+	getFileStorageName,
+	getFileStorageMaxObjectSize,
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
@@ -49,6 +53,43 @@ export function normalizePloyConfig(
 	config: PloyConfig | null | undefined,
 ): PloyConfig | null {
 	return config ? resolveAgentSDKBindings(config) : null;
+}
+
+function withoutBindings<T>(
+	bindings: Record<string, T> | undefined,
+	added: Record<string, T> | undefined,
+): Record<string, T> | undefined {
+	return (
+		bindings &&
+		Object.fromEntries(
+			Object.entries(bindings).filter(
+				([name, value]) => added?.[name] !== value,
+			),
+		)
+	);
+}
+
+/**
+ * Validates the config a build sandbox sends back. The build has already added
+ * the `agentSDK` bindings, but the customer's code can change the result, so it
+ * is not trusted: with `agentSDK: true`, exactly the names and values Ploy adds
+ * are taken out, the rest is validated like a ploy.yaml, and Ploy adds its
+ * bindings again. Every other reserved name is refused.
+ */
+export function validateBuiltPloyConfig(config: PloyConfig): PloyConfig {
+	if (config.agentSDK !== true) {
+		return validatePloyConfig(config);
+	}
+	const added = resolveAgentSDKBindings({ agentSDK: true });
+	return resolveAgentSDKBindings(
+		validatePloyConfig({
+			...config,
+			state: withoutBindings(config.state, added.state),
+			fs: withoutBindings(config.fs, added.fs),
+			workflow: withoutBindings(config.workflow, added.workflow),
+			timer: withoutBindings(config.timer, added.timer),
+		}),
+	);
 }
 
 /**

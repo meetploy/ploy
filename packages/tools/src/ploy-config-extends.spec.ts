@@ -9,7 +9,8 @@ import {
 	resolvePloyConfigExtends,
 	resolvePloyConfigExtendsSync,
 } from "./ploy-config-extends.js";
-import { loadPloyConfigFile, readPloyConfigSync } from "./ploy-config.js";
+import { loadPloyConfigFile } from "./ploy-config-file.js";
+import { readPloyConfigSync } from "./ploy-config.js";
 
 function loaderFor(files: Record<string, string>) {
 	return (path: string) => files[path] ?? null;

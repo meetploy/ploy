@@ -81,6 +81,7 @@ export interface QueueMessage {
 	status: string;
 	payload?: unknown;
 	attempt: number;
+	lastError: string | null;
 	createdAt: string;
 }
 
@@ -538,6 +539,13 @@ export interface FileStorageEntriesResult {
 	total: number;
 	limit: number;
 	offset: number;
+}
+
+export function fileStorageDownloadUrl(
+	bindingName: string,
+	key: string,
+): string {
+	return `/api/fs/${encodeURIComponent(bindingName)}/download?key=${encodeURIComponent(key)}`;
 }
 
 export async function fetchFileStorageEntries(

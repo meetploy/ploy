@@ -5,11 +5,16 @@
 
 import { readFile } from "node:fs/promises";
 
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 
 import { getApiClient } from "@/lib/api-client.js";
 import { exitOnApiError, requireData } from "@/lib/api-request.js";
 import { parseIntStrict, parseMaxLifetime } from "@/lib/cli.js";
+
+import {
+	parseAllowedSignupEmailInput,
+	parseBlockedEmailDomainInput,
+} from "@meetploy/shared";
 
 import { resolveEmailDomain } from "./email.js";
 
@@ -57,6 +62,12 @@ export interface AuthUpdateOptions {
 	json?: boolean;
 	allowSignups?: boolean;
 	requireName?: boolean;
+	displayName?: string | false;
+	allowPlusAddresses?: boolean;
+	blockDisposableEmails?: boolean;
+	blockAbusiveIps?: boolean;
+	blockedEmailDomains?: string[];
+	allowedSignupEmails?: string[];
 	password?: boolean;
 	passkey?: boolean;
 	magicLink?: boolean;
@@ -66,6 +77,11 @@ export interface AuthUpdateOptions {
 	sessionUpdateAge?: number;
 	sessionMaxLifetime?: number | null;
 	sessionCookieCache?: number;
+	accessTokenTtl?: number;
+	provider?: NativeProvider;
+	audience?: string[];
+	authorizedParty?: string[];
+	requireNonce?: boolean;
 	emailDomain?: string;
 	emailFromLocalPart?: string;
 	emailFromName?: string;
@@ -78,6 +94,38 @@ export interface AuthEmailPreviewOptions {
 	template?: string;
 	html?: boolean;
 	json?: boolean;
+}
+
+const NATIVE_PROVIDERS = ["google", "apple"] as const;
+type NativeProvider = (typeof NATIVE_PROVIDERS)[number];
+
+/** A comma-separated domain list; `none` clears it. */
+export function parseBlockedEmailDomainsOption(value: string): string[] {
+	if (value.trim() === "none") {
+		return [];
+	}
+	const { domains, errors } = parseBlockedEmailDomainInput(value);
+	if (errors.length > 0) {
+		throw new InvalidArgumentError(errors.join("; "));
+	}
+	return domains;
+}
+
+/** A comma-separated list of addresses and @domains; `none` clears it. */
+export function parseAllowedSignupEmailsOption(value: string): string[] {
+	if (value.trim() === "none") {
+		return [];
+	}
+	const { entries, errors } = parseAllowedSignupEmailInput(value);
+	if (errors.length > 0) {
+		throw new InvalidArgumentError(errors.join("; "));
+	}
+	return entries;
+}
+
+/** Collects a repeatable option; `none` clears the list. */
+function collectClientId(value: string, previous?: string[]): string[] {
+	return value === "none" ? [] : [...(previous ?? []), value];
 }
 
 const AUTH_HINTS = {
@@ -110,6 +158,45 @@ export function createAuthCommand(): Command {
 		.option("--no-allow-signups", "Only existing users can sign in")
 		.option("--require-name", "Ask for a name at sign-up")
 		.option("--no-require-name", "Do not ask for a name at sign-up")
+		.option(
+			"--display-name <name>",
+			"Name shown on the auth pages, in auth emails and in passkey prompts",
+		)
+		.option("--no-display-name", "Show the project's name again")
+		.option(
+			"--allow-plus-addresses",
+			"Accept sign-ups from addresses like name+tag@example.com",
+		)
+		.option(
+			"--no-allow-plus-addresses",
+			"Refuse sign-ups from addresses containing a plus sign",
+		)
+		.option(
+			"--block-disposable-emails",
+			"Refuse sign-ups from disposable and forwarding email domains",
+		)
+		.option(
+			"--no-block-disposable-emails",
+			"Accept sign-ups from disposable and forwarding email domains",
+		)
+		.option(
+			"--block-abusive-ips",
+			"Refuse sign-ups from IP addresses with an abusive reputation",
+		)
+		.option(
+			"--no-block-abusive-ips",
+			"Accept sign-ups whatever the IP address's reputation",
+		)
+		.option(
+			"--blocked-email-domains <domains>",
+			"Comma-separated domains to refuse sign-ups from, subdomains included; replaces the list ('none' clears it)",
+			parseBlockedEmailDomainsOption,
+		)
+		.option(
+			"--allowed-signup-emails <entries>",
+			"Comma-separated addresses and @domains that skip sign-up screening, e.g. jane@x.com,@corp.com; replaces the list ('none' clears it)",
+			parseAllowedSignupEmailsOption,
+		)
 		.option("--password", "Enable email and password sign-in")
 		.option("--no-password", "Disable email and password sign-in")
 		.option("--passkey", "Enable passkey sign-in")
@@ -147,6 +234,29 @@ export function createAuthCommand(): Command {
 			parseIntStrict,
 		)
 		.option(
+			"--access-token-ttl <seconds>",
+			"Seconds a native access token is valid before it is refreshed (300 to 86400)",
+			parseIntStrict,
+		)
+		.addOption(
+			new Option(
+				"--provider <provider>",
+				"Social provider the native sign-in options below apply to",
+			).choices(NATIVE_PROVIDERS),
+		)
+		.option(
+			"--audience <clientId>",
+			"Client ID accepted as a native ID token's aud besides the client ID, e.g. the iOS bundle ID (repeatable; 'none' clears)",
+			collectClientId,
+		)
+		.option(
+			"--authorized-party <clientId>",
+			"Google: client ID accepted as a native ID token's azp, e.g. the iOS client ID (repeatable; 'none' clears)",
+			collectClientId,
+		)
+		.option("--require-nonce", "Refuse native ID tokens without a nonce")
+		.option("--no-require-nonce", "Accept native ID tokens without a nonce")
+		.option(
 			"--email-domain <domain>",
 			"Domain auth emails are sent from (name or ID), or 'none'",
 		)
@@ -174,10 +284,17 @@ export function createAuthCommand(): Command {
 				"",
 				"Examples:",
 				"  ploy api auth update my-app --org org123 --no-allow-signups",
+				"  ploy api auth update my-app --org org123 --display-name 'Acme'",
+				"  ploy api auth update my-app --org org123 --blocked-email-domains a.com,b.com",
+				"  ploy api auth update my-app --org org123 --allowed-signup-emails jane@x.com,@corp.com",
 				"  ploy api auth update my-app --org org123 --email-domain mail.example.com \\",
 				"    --email-from-local-part noreply --email-from-name 'Acme'",
 				"  ploy api auth update my-app --org org123 --magic-link --require-email-verification",
 				"  ploy api auth update my-app --org org123 --templates ./auth-emails.json",
+				"  ploy api auth update my-app --org org123 --provider apple \\",
+				"    --audience com.example.app --require-nonce",
+				"  ploy api auth update my-app --org org123 --provider google \\",
+				"    --authorized-party 123-ios.apps.googleusercontent.com",
 			].join("\n"),
 		)
 		.action(async (ref: string, options: AuthUpdateOptions) => {
@@ -295,6 +412,24 @@ function printBinding(binding: AuthBinding): void {
 		`  Sign-ups:             ${binding.allowSignups ? "open" : "closed"}`,
 	);
 	console.log(`  Require name:         ${binding.requireName ? "yes" : "no"}`);
+	console.log(
+		`  Display name:         ${binding.displayName ?? `none (shows ${binding.projectName})`}`,
+	);
+	console.log(
+		`  Plus addresses:       ${binding.allowPlusAddresses ? "allowed" : "refused at sign-up"}`,
+	);
+	console.log(
+		`  Disposable emails:    ${binding.blockDisposableEmails ? "refused at sign-up" : "allowed"}`,
+	);
+	console.log(
+		`  Abusive IPs:          ${binding.blockAbusiveIps ? "refused at sign-up" : "allowed"}`,
+	);
+	console.log(
+		`  Blocked domains:      ${binding.blockedEmailDomains.length > 0 ? binding.blockedEmailDomains.join(", ") : "none"}`,
+	);
+	console.log(
+		`  Allowed sign-ups:     ${binding.allowedSignupEmails.length > 0 ? binding.allowedSignupEmails.join(", ") : "none"}`,
+	);
 	console.log(`  Sign-in methods:      ${signInMethods(binding)}`);
 	console.log(
 		`  Email verification:   ${binding.requireEmailVerification ? "required" : "not required"}`,
@@ -309,6 +444,29 @@ function printBinding(binding: AuthBinding): void {
 	console.log(
 		`  Session cookie cache: ${binding.sessionCookieCacheMaxAge > 0 ? `${String(binding.sessionCookieCacheMaxAge)}s` : "off"}`,
 	);
+	console.log(`  Access token TTL:     ${String(binding.accessTokenTtl)}s`);
+	for (const provider of binding.providers) {
+		if (
+			provider.audiences.length > 0 ||
+			provider.authorizedParties.length > 0 ||
+			provider.requireNonce
+		) {
+			console.log(
+				`  Native ${provider.provider}:`.padEnd(24) +
+					[
+						provider.audiences.length > 0
+							? `aud ${provider.audiences.join(",")}`
+							: null,
+						provider.authorizedParties.length > 0
+							? `azp ${provider.authorizedParties.join(",")}`
+							: null,
+						provider.requireNonce ? "nonce required" : null,
+					]
+						.filter(Boolean)
+						.join("; "),
+			);
+		}
+	}
 	console.log(`  Sender:               ${sender(binding)}`);
 	console.log(
 		`  Template overrides:   ${templates.length > 0 ? templates.join(", ") : "none"}`,
@@ -475,6 +633,11 @@ export async function buildAuthBindingUpdate(
 	const body: UpdateAuthBindingBody = {
 		allowSignups: options.allowSignups,
 		requireName: options.requireName,
+		allowPlusAddresses: options.allowPlusAddresses,
+		blockDisposableEmails: options.blockDisposableEmails,
+		blockAbusiveIps: options.blockAbusiveIps,
+		blockedEmailDomains: options.blockedEmailDomains,
+		allowedSignupEmails: options.allowedSignupEmails,
 		passwordEnabled: options.password,
 		passkeyEnabled: options.passkey,
 		magicLinkEnabled: options.magicLink,
@@ -484,8 +647,25 @@ export async function buildAuthBindingUpdate(
 		sessionUpdateAge: options.sessionUpdateAge,
 		sessionMaxLifetime: options.sessionMaxLifetime,
 		sessionCookieCacheMaxAge: options.sessionCookieCache,
+		accessTokenTtl: options.accessTokenTtl,
 		emailFromLocalPart: options.emailFromLocalPart,
 	};
+	const native = {
+		audiences: options.audience,
+		authorizedParties: options.authorizedParty,
+		requireNonce: options.requireNonce,
+	};
+	if (Object.values(native).some((value) => value !== undefined)) {
+		if (!options.provider) {
+			throw new Error(
+				"Pass --provider google or --provider apple with --audience, --authorized-party or --require-nonce",
+			);
+		}
+		body.providers = { [options.provider]: native };
+	}
+	if (options.displayName !== undefined) {
+		body.displayName = options.displayName || null;
+	}
 	if (options.emailFromName !== undefined) {
 		body.emailFromName = options.emailFromName.trim() || null;
 	}

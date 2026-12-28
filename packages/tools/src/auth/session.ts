@@ -31,6 +31,8 @@ export interface StoredSession {
 	revoked: number;
 	expires_at: string;
 	created_at: string;
+	/** `token` for native sessions; missing on rows read without it. */
+	transport?: string;
 }
 
 export interface SessionRefreshPlan {
@@ -176,6 +178,11 @@ export async function refreshSession(
 	session: StoredSession,
 ): Promise<SessionRefreshPlan> {
 	const now = Date.now();
+	if (session.transport === "token") {
+		// Native sessions are renewed only by rotating their refresh token.
+		const expiresAt = Date.parse(session.expires_at);
+		return { expiresAt, refreshed: false, nextRefreshAt: expiresAt };
+	}
 	const plan = planSessionRefresh(
 		rt.settings,
 		{

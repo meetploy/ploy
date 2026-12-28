@@ -1,6 +1,7 @@
 ---
 title: Email in workers
-description: Send email from your worker code and receive email in an email() handler.
+seoTitle: Send and Receive Email in Ploy Workers
+description: Configure the email binding in ploy.yaml, call send() from your Ploy worker, and receive inbound mail in an email() handler, locally and in production.
 icon: Send
 ---
 
@@ -48,6 +49,118 @@ deployments use the same settings as production.
 
 Run [`ploy types`](/cli/types) to add `EMAIL: EmailBinding` to your worker's
 `Env` type.
+
+## Start a message from your own inbox
+
+`email.compose` is a separate, explicit opt-in. It lets an authorized mailbox
+start a fresh customer message from your support identity, without putting the
+private mailbox in the outgoing transport headers. It does not enable a public
+relay and does not change `relayReplies`.
+
+```yaml title="ploy.yaml"
+email:
+  binding: EMAIL
+  from: "Acme Support <support@acme.com>"
+  allowed_from:
+    - "support@acme.com"
+  receive:
+    - "support@acme.com"
+  compose:
+    receive: "compose@acme.com"
+    from: "Acme Support <support@acme.com>"
+    senders:
+      - "owner@example.com"
+    # Explicit fixed decoder for providers that leave MIME headers unsigned:
+    format: plain-utf8-quoted-printable
+```
+
+Deploy this configuration to turn it on. Remove `compose` and deploy to turn it
+off. The compose address is reserved by Ploy and is never delivered to the worker
+when enabled. Both addresses must belong to verified receiving domains on this
+project. The sending address must also be an exact `receive` entry, so customer
+replies continue into the normal support handler. Keep forwarding that address
+with `{ relayReplies: true }` to answer privately from your inbox.
+
+Compose a **new message**, not a reply or forward, in your normal mail app:
+
+```text
+From: owner@example.com
+To: compose@acme.com
+Subject: [to:customer@example.net] Your account question
+
+Hello! Here is the information you requested.
+```
+
+With the fixed profile shown above, the customer always receives plain text:
+
+- **Plain-text messages** work from any common mail app (Gmail's _Plain text
+  mode_, Apple Mail's _Format → Make Plain Text_, Proton's _Plain text_), whether
+  the app sends ASCII, UTF-8 quoted-printable or 8-bit text.
+- **Rich-text messages** from Gmail, Apple Mail and iCloud also work: Ploy sends
+  their plain-text version and drops the HTML, so formatting, links behind text
+  and images are lost. This needs a mail service that DKIM-signs
+  `Content-Type`, which Gmail, Google Workspace, iCloud and Apple Mail do; Proton
+  does not, so use plain text there.
+- Attachments, inline images and signatures with images are refused.
+
+Ploy reads MIME metadata only where DKIM authenticates it. An unsigned
+`Content-Transfer-Encoding` can never change the delivered text: a body is read
+as quoted-printable whenever it is valid quoted-printable, and literally only when
+it is not. A rare plain-text message that is marked 7bit but contains `=XX`
+sequences such as `=3D` is refused as ambiguous unless the encoding is signed.
+Messages from older setups that start with a
+`Ploy-Compose: plain-utf8-quoted-printable` line still work; Ploy removes that line.
+
+Omit `format` for the default signed-MIME profile, which can preserve HTML and
+attachments but requires every copied MIME header to be covered by valid DKIM. Providers such as Proton commonly leave
+MIME headers unsigned, so use the explicit fixed profile instead of weakening
+sender authentication.
+
+Use exactly one bare destination in the subject instruction; no display names,
+Cc, Bcc, commas or multiple recipients. The actual `To` header must contain only the
+compose mailbox, without a +tag or a list/group. A normal, unambiguous display
+name added by your mail app is accepted. The subject after the instruction
+is 1–500 characters and may use Unicode; long subjects your app folds onto
+several lines are fine. The customer sees `Your account question`, not the
+instruction, and receives a new message from `Acme Support <support@acme.com>`.
+
+A refused message appears as dropped in the project's email history, with the
+check that failed: for example a DKIM signature from another domain, a header
+the signature does not cover, a message more than one hour old, or an attachment.
+
+### Sender authentication and safety
+
+- Only 1–10 explicitly listed, exact sender mailboxes can compose. Wildcards and
+  automatic authorization of a forwarding destination are not supported.
+- Ploy cryptographically verifies DKIM on the stored raw message. Its signing
+  domain must exactly match the allowed mailbox domain (strict DMARC DKIM
+  alignment). A forged `From`, SPF alone, or supplied `Authentication-Results`
+  never authorizes a send. RSA keys must be at least 2048 bits; SHA-1 is refused.
+- The valid signature must cover `From`, `To`, `Subject`, `Date`, `Message-ID`,
+  every copied MIME header, and the entire body, without DKIM `l=` truncation.
+  The default profile requires the sender mail service to sign MIME headers. The
+  fixed plain profile copies none: Ploy decodes the text itself and writes
+  constant MIME headers, using a sender's MIME metadata only where DKIM signs it.
+- Messages must be under 1 MiB, less than one hour old (five minutes of forward
+  clock skew is allowed), and manually composed. Replies, list mail, automated
+  reports, copies, duplicate semantic headers and malformed instructions are
+  refused. Owner, support, compose, private relay and bounce-handler destinations
+  are not permitted. Normal organization sending approval, suppression and
+  recipient limits still apply, plus a separate 25-message/project/UTC-day cap.
+- Each authenticated sender/Message-ID pair has a durable dispatch claim.
+  Retries and duplicate deliveries cannot send it again or consume extra quota.
+  An uncertain send is never automatically retried; inspect the project email
+  history before composing a new message with a new Message-ID. Rejections are
+  visible in email history; no automatic rejection email is sent.
+
+Ploy rebuilds the outgoing envelope and headers: public From and Reply-To, one
+customer recipient, a new Date and Message-ID, the clean subject, and necessary
+MIME headers only. Private routing, original identity, DKIM, Received, Sender,
+Reply-To, threading, authentication and X-headers are not carried across.
+**The body and attachments are user-provided content**, including signatures,
+quoted text, names, tracking links and attached-message metadata. Review them
+before sending; transport privacy does not redact that content. Delivery requires
+recipient-side confirmation, not merely API/SES acceptance.
 
 ## Sending email
 
@@ -246,8 +359,28 @@ signature.
   your worker. Relayed replies go to the original sender alone.
 - **Automatic replies are not relayed**, such as out-of-office messages and
   bulk mail.
-- **The address expires** 30 days after it was created or last relayed a
-  reply.
+- **The address does not expire.** It stops working only when you remove the
+  route, the receiving domain or move the project to another organization.
+
+#### Show the sender in the subject
+
+Some mail apps show your own name instead of the forward's From name, for
+example when the receiving address is also an alias of your inbox. Add
+`subjectTag` to start the subject with the original sender:
+
+```typescript title="src/index.ts"
+await message.forward("me@example.com", undefined, {
+	relayReplies: true,
+	subjectTag: true,
+});
+```
+
+The forward arrives as `[Jane Doe <jane@example.com>] Where is my order?`. The
+tag names the address replies go to: the original Reply-To, else From. When you
+reply, Ploy removes the tag, so the original sender gets
+`Re: Where is my order?`. The quoted text in your reply's body is sent as is.
+Without `relayReplies`, your reply goes straight from your mail app, so delete
+the tag yourself.
 
 Relayed replies never reach your `email()` handler. They show as **Relayed** on
 the **Email** page and count towards your daily limit like `send()`. The
@@ -268,6 +401,38 @@ throws or the deployment cannot be reached, Ploy tries again after 30 seconds,
 as spam or containing a virus, and email to addresses no project receives at,
 is not delivered. The **Email** page in the dashboard lists received emails
 from the last 30 days with their status.
+
+When the handler fails because a sending [limit](/email#limits) refused one of
+its emails, Ploy waits for the limit instead of using up these attempts:
+
+- `quota_exceeded`: the daily limit was reached, so delivery is tried again
+  shortly after the next 00:00 UTC reset.
+- `recipient_rate_limited`: the hourly per-address limit was reached, so
+  delivery is tried again about an hour later.
+
+Ploy waits like this up to three times per email, and only while the stored
+copy of the message is kept (14 days). While it waits, the email shows as
+**Delivering** with its next attempt, and neither you nor the sender is told
+that delivery failed. After that, a failure follows the normal retries above.
+The error code is read from the `EmailError` your handler throws, or from a
+refused `reply()` or `forward()` of the message, so rethrowing your own error
+still counts.
+
+### Retrying a failed email
+
+Organization owners and admins can deliver a failed email to the handler again
+with **Retry delivery** on the **Email** page, for example after fixing a bug
+or once a limit was raised:
+
+```bash
+ploy api email inbound list --org <org-id>
+ploy api email inbound retry <email-id> --org <org-id>
+```
+
+The email then goes through delivery again, including the automatic retries.
+Each email can be retried up to three times, and only within 14 days of being
+received: after that its stored copy has expired. A retry that fails again
+does not send its sender a second failure report.
 
 ### Delivery failures
 

@@ -155,7 +155,7 @@ export class ExecutionProofClient {
 		const response = await bounded(
 			(this.#options.transport ?? fetch)(this.#origin + path, {
 				method: "POST",
-				redirect: "error",
+				redirect: "manual",
 				signal,
 				headers: {
 					"Content-Type": "application/json",
@@ -165,6 +165,17 @@ export class ExecutionProofClient {
 			}),
 			signal,
 		);
+		if (
+			response.redirected ||
+			(response.status >= 300 && response.status < 400)
+		) {
+			try {
+				void response.body?.cancel().catch(() => undefined);
+			} catch {
+				// Cleanup must not replace or delay redirect rejection.
+			}
+			throw new TypeError("Redirect response rejected");
+		}
 		return await responseText(response, signal);
 	}
 	public async request(

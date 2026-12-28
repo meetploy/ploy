@@ -5,14 +5,17 @@ import { Hono } from "hono";
 import { log } from "@/utils/logger.js";
 
 import {
+	parseMailbox,
 	parseWorkerEmail,
+	removeEmailSubjectTag,
+	tagEmailSubject,
 	untaggedEmailAddress,
 	WorkerEmailError,
 } from "@meetploy/shared";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
-import type { WorkerEmailSenderPolicy } from "@meetploy/shared";
+import type { Mailbox, WorkerEmailSenderPolicy } from "@meetploy/shared";
 import type { Context } from "hono";
 
 /** `email.inbox` addresses only receive, like in production. */
@@ -270,7 +273,10 @@ export function createEmulatorEmailRoutes(
 				from: `${inbound.from} via Ploy <${c.req.query("relay") === "1" ? replyTo : inbound.to}>`,
 				to: rcptTo,
 				replyTo,
-				subject: inbound.subject,
+				subject:
+					c.req.query("tag") === "1"
+						? tagEmailSubject(inbound.subject, senderMailbox(inbound.from))
+						: inbound.subject,
 				text: text || "(empty message)",
 			},
 			{ defaultFrom: null, allowedFrom: [], receive: [] },
@@ -278,6 +284,17 @@ export function createEmulatorEmailRoutes(
 	});
 
 	return app;
+}
+
+function senderMailbox(from: string): Mailbox {
+	return (
+		parseMailbox(from) ?? {
+			name: null,
+			localPart: "",
+			domain: "",
+			address: from,
+		}
+	);
 }
 
 interface TestInboundEmail {
@@ -360,7 +377,10 @@ export function relayTestReply(
 		from: relay.sender,
 		to: [relay.recipient],
 		subject:
-			input.subject ||
+			removeEmailSubjectTag(
+				input.subject,
+				senderMailbox(relay.recipient).address,
+			) ||
 			(/^re:/i.test(relay.subject) ? relay.subject : `Re: ${relay.subject}`),
 		html: "",
 		text: input.text,

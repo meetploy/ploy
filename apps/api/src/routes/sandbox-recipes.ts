@@ -13,6 +13,7 @@ import {
 	NATIVE_SETUP_DIAGNOSTIC_PHASES,
 	NATIVE_SETUP_DIAGNOSTIC_V1,
 	BOAT_RECIPE_MAINTENANCE_ACTIONS,
+	NATIVE_BOAT_POLICY_MAX_TTL_SECONDS,
 } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
@@ -53,7 +54,12 @@ const prepareSchema = scopeSchema
 	.strict();
 const projectParams = z.object({ projectId: z.string().min(1).max(128) });
 const operationParams = projectParams.extend({
-	operationId: z.string().min(1).max(128),
+	// Interpolated into the sandbox service URL, so it must stay one segment.
+	operationId: z
+		.string()
+		.min(1)
+		.max(128)
+		.regex(/^[A-Za-z0-9_-]+$/),
 });
 const resultSchema = z.object({
 	operation: z.object({
@@ -120,7 +126,11 @@ const resultSchema = z.object({
 			executionLimits: z
 				.object({
 					machineType: z.literal("small"),
-					ttlSeconds: z.number().int().min(1).max(600),
+					ttlSeconds: z
+						.number()
+						.int()
+						.min(1)
+						.max(NATIVE_BOAT_POLICY_MAX_TTL_SECONDS),
 				})
 				.strict(),
 			verifiedImageIsolation: z.literal(false),

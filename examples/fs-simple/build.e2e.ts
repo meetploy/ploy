@@ -3,6 +3,7 @@ import { join } from "path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { defineBinaryFileTests } from "./binary-files.e2e-helper.js";
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
 import {
@@ -288,4 +289,6 @@ describe("fs-simple build", () => {
 		expect(keys).toContain("list-test/file1.txt");
 		expect(keys).toContain("list-test/file2.txt");
 	}, 30000);
+
+	defineBinaryFileTests(() => ctx.testConfig.deploymentBaseUrl);
 });

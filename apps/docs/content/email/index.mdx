@@ -1,6 +1,7 @@
 ---
 title: Email
-description: Send transactional email from your projects using your organization's ploy.email domain or your own domain.
+seoTitle: "Email: Send Transactional Email from Ploy"
+description: Send transactional email from your Ploy projects using your organization's ploy.email domain or your own domain, with the DNS and DMARC records each needs.
 icon: Mail
 ---
 
@@ -53,12 +54,12 @@ domain**.
 A custom domain needs these DNS records. The dashboard shows the exact names
 and values for your domain, each with a copy button:
 
-| Records         | Type  | Name                          | Purpose                                                                                   |
-| --------------- | ----- | ----------------------------- | ----------------------------------------------------------------------------------------- |
-| 3 DKIM records  | CNAME | `<token>._domainkey.<domain>` | Sign your messages so receivers can verify they come from you                             |
-| Bounce MX       | MX    | `bounce.<domain>`             | Receive bounce notifications for your messages                                            |
-| Bounce SPF      | TXT   | `bounce.<domain>`             | Authorize Ploy to send on behalf of the bounce domain                                     |
-| DMARC, optional | TXT   | `_dmarc.<domain>`             | Tell receivers how to handle unauthenticated mail; only suggested if your domain has none |
+| Records         | Type  | Name                          | Purpose                                                                              |
+| --------------- | ----- | ----------------------------- | ------------------------------------------------------------------------------------ |
+| 3 DKIM records  | CNAME | `<token>._domainkey.<domain>` | Sign your messages so receivers can verify they come from you                        |
+| Bounce MX       | MX    | `bounce.<domain>`             | Receive bounce notifications for your messages                                       |
+| Bounce SPF      | TXT   | `bounce.<domain>`             | Authorize Ploy to send on behalf of the bounce domain                                |
+| DMARC, optional | TXT   | `_dmarc.<domain>`             | Tell receivers how to handle unauthenticated mail; see [DMARC policy](#dmarc-policy) |
 
 The bounce records live on `bounce.<domain>`, a subdomain only used for
 bounces, so they never conflict with records on the domain itself.
@@ -69,10 +70,97 @@ If the domain's DNS is managed by Ploy (added under **Domains** in the
 dashboard with Ploy-managed DNS), Ploy adds all of these records for you. The dashboard marks the domain as **Records managed by Ploy DNS** and
 there is nothing to copy.
 
-That includes the DMARC record: Ploy adds `_dmarc.<domain>` with
-`v=DMARC1; p=none;`, a monitoring-only policy, when the zone has no DMARC
-record of its own. A DMARC record you already have is never replaced. To use a
-stricter policy, add your own `_dmarc` record before adding the email domain.
+That includes the DMARC record: Ploy adds `_dmarc.<domain>` when the zone has
+no DMARC record of its own. A DMARC record you already have is never replaced.
+Records Ploy manages for email are marked **Email** in the domain's DNS
+records.
+
+### DMARC policy
+
+Each custom domain has a **DMARC policy** setting, shown on the domain in the
+dashboard:
+
+| Setting             | Record Ploy writes                                                                           |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| Automatic (default) | `v=DMARC1; p=reject; sp=reject; adkim=r; aspf=r` when Ploy is the only sender, else `p=none` |
+| None                | `v=DMARC1; p=none;`, monitoring only                                                         |
+| Quarantine          | `v=DMARC1; p=quarantine; sp=quarantine; adkim=r; aspf=r`                                     |
+| Reject              | `v=DMARC1; p=reject; sp=reject; adkim=r; aspf=r`                                             |
+
+While [DMARC reports](/email/dmarc-reports) are collected (the default), each
+record also carries Ploy's report address for the domain,
+`rua=mailto:dmarc-<token>@in.ploy.email`.
+
+With **Automatic**, Ploy looks at the domain's Ploy DNS zone, including its
+subdomains, for other services that send mail as the domain:
+
+- an SPF record (`v=spf1`) on the domain that authorizes more than Amazon SES,
+  which Ploy Email sends through: any other `include:`, `a`, `mx`, `ip4`,
+  `ip6`, `ptr`, `exists` or `redirect=`;
+- DKIM keys (`<selector>._domainkey`) other than Ploy's;
+- MX records on the domain other than Ploy's inbound MX. Mailbox providers such
+  as Google Workspace and Microsoft 365 also send your mail;
+- SPF records on subdomains other than Ploy's `bounce.<domain>`, and subdomain
+  CNAMEs to an email service, such as a SendGrid or Postmark return path.
+
+Subdomains with a DMARC record of their own are skipped, because their record
+applies to them instead. If nothing is found, Ploy publishes `p=reject`, so
+receivers refuse mail that pretends to come from your domain. If something is
+found, Ploy publishes `p=none` and the dashboard lists every finding with its
+record and the service, when Ploy recognizes it. `ploy api email show` and
+`ploy api email domain dmarc <domain>` show the same list.
+
+Ploy checks again whenever the zone changes: when you add, edit, delete
+or import DNS records, and when the email domain's own records are rewritten. If
+you later add Google's MX, an SPF include or a DKIM key, Ploy lowers the policy
+to `p=none` in the same request, so the new service's mail isn't rejected. Once
+the other senders are gone, Ploy raises it to `p=reject` again.
+
+<Callout type="warn">
+	Ploy only sees DNS records in your zone. A service that sends as your domain
+	without any DNS record there, for example a newsletter tool that only sets
+	your address as the sender, fails DMARC once the policy is `p=reject`. Its
+	mail is then rejected. Set the service up with DKIM or SPF for your domain, or
+	choose **None** until it is.
+</Callout>
+
+To enforce `p=quarantine` or `p=reject` while other senders are listed, set up
+each listed service so its mail passes DKIM or SPF for your domain, then choose
+**Quarantine** or **Reject**. Ploy writes an explicit setting even when it
+finds other senders, and keeps showing them as a warning.
+
+From the CLI:
+
+```bash
+ploy api email domain dmarc mail.example.com --org <org-id>          # show
+ploy api email domain dmarc mail.example.com reject --org <org-id>   # set
+ploy api email domain add mail.example.com --dmarc none --org <org-id>
+```
+
+### Your own DMARC record
+
+You can also manage DMARC yourself at any time, before or after adding the
+email domain:
+
+- **Edit Ploy's `_dmarc` record.** The record becomes yours: Ploy no longer
+  rewrites it and keeps it if you remove the email domain.
+- **Or add your own `_dmarc` TXT record.** It replaces Ploy's, so the name
+  keeps a single DMARC record.
+
+While your own record is in effect, the dashboard shows the DMARC policy as
+**Managed by your own record**. Click **Let Ploy manage DMARC** (or run
+`ploy api email domain dmarc <domain> --restore`) to delete your record and
+let Ploy write it from the setting again.
+
+A name can only have one DMARC record: receivers ignore DMARC entirely when
+they find more than one, so Ploy DNS rejects a second one and the record check
+flags it on other DNS providers. If you delete your DMARC record, Ploy adds its
+own back, so the domain is never left without one.
+
+On other DNS providers Ploy can't see your zone, so **Automatic** suggests
+`p=none`. Choose a stricter setting once every service that sends as your
+domain passes DKIM or SPF for it. Mail sent through Ploy Email is DKIM-signed
+for your domain.
 
 ### Checking records
 
@@ -91,16 +179,80 @@ send from it.
 
 ## Limits
 
-Each project has a daily limit on the number of emails it can send. The current
-limit is shown on the **Email** page. If you need a higher limit, contact
-support and we can raise it.
+Each project has a daily limit on the number of emails it can send, and the
+organization has one across all its projects. The current limits are shown on
+the **Email** page. Both count recipients per UTC day and reset at 00:00 UTC.
+Past a limit, `send()`, `reply()` and `forward()` fail with `quota_exceeded`.
+Separately, one organization can send at most 10 emails per hour to the same
+address; more fail with `recipient_rate_limited`. If you need a higher limit,
+contact support and we can raise it.
+
+When a received email's [`email()` handler](/email/workers#delivery) fails
+because it hit one of these limits, for example while forwarding, Ploy delivers
+it again after the limit resets instead of failing it.
 
 ## Bounces and complaints
 
-When a message bounces permanently or a recipient marks it as spam, Ploy adds
-the address to a suppression list and stops sending to it, which protects your
-domain's reputation.
+When a message bounces permanently, for example because the address does not
+exist, or a recipient marks it as spam, Ploy blocks the address. Every later
+email to it, from any project, is refused with `recipient_suppressed` before it
+is sent, which protects your domain's reputation.
 
-If bounce or complaint rates get too high, Ploy can pause sending for the
-organization. The **Email** page then explains why sending is paused; contact
-support to resume it.
+The **Deliverability** card on the **Email** page shows your bounce and spam
+rates and the addresses your email got blocked. Rates cover the last 7 days, or
+the time since sending was last approved if that is shorter. When fewer than 50
+emails were sent in that week, the bounce rate is measured over the last 30
+days instead, and with fewer than 50 there either, it is not judged at all, so
+a handful of emails with one bounce among them never pauses sending.
+
+Organization owners and admins get a warning email when more than 1% of the
+organization's emails bounce, and another above 2%. Sending keeps working.
+
+Ploy pauses sending for the organization automatically when more than 5% of
+its emails bounce or more than 0.05% are marked as spam. While paused, every send is refused with `access_not_approved` and nothing
+is queued. Organization owners and admins get an email about the pause, and the
+**Email** page explains why. Fix the cause, such as sign-up forms that accept
+mistyped or invented addresses, then contact support to resume sending.
+
+After sending is resumed, the bounce and spam rates are measured from that
+moment, and Ploy waits 7 days before it warns or pauses automatically again.
+
+### Lift a block
+
+Lift a block when the mailbox did not exist or did not work at the time, and has
+been created or repaired since. Lifting only allows the next email: it sends
+nothing, does not send refused emails again, does not change your rates and does
+not resume paused sending.
+
+Organization owners and admins lift a block with **Lift block** next to the
+address, under **Settings** on the organization's or the project's **Email**
+page. On a project's page the list only holds addresses that project's email got
+blocked. The same works from the command line:
+
+```bash
+ploy api email blocked list --org <organization-id>
+ploy api email blocked lift user@example.com --org <organization-id>
+```
+
+A bounce blocks the address for every sender on Ploy, so its bounces are counted
+together, whoever sent the email:
+
+| Bounces | When the block can be lifted |
+| ------- | ---------------------------- |
+| First   | At once                      |
+| Second  | 7 days after the bounce      |
+| Third   | 30 days after the bounce     |
+| Later   | Only by Ploy support         |
+
+An organization can lift up to 20 blocks per UTC day.
+
+These blocks stay until you contact support:
+
+- addresses whose owner marked an email as spam
+- addresses that were blocked by hand
+
+You can only lift blocks that your own organization's email caused. Any other
+address gets the answer that it is not blocked, even if sending to it is refused
+with `recipient_suppressed`; contact support in that case.
+
+Owners and admins see under **Lifted blocks** who lifted which block and when.

@@ -6,6 +6,10 @@ and Reply-To. The original recipient is removed from To and Cc, so Reply All
 cannot bypass the relay. Replies from the exact forward target are sent on to
 the original sender from the original receiving address.
 
+With `subjectTag`, the forward's Subject starts with `[Name <address>]` of the
+relay recipient. `relayReply` decodes the reply's Subject and removes the tag
+for that address, whatever display name it carries, before relaying.
+
 ## Receiving infrastructure
 
 The existing SES receipt rule must have scanning enabled. The trusted SNS
@@ -22,7 +26,7 @@ notification before an inbound row becomes eligible for delivery.
 The existing receiving MX and receipt rule already cover the relay addresses;
 no per-relay DNS records are needed. The shared receive-only inbox domain is
 excluded. Relay-shaped addresses are reserved even when no live relay exists,
-so unknown or expired tokens never fall through to customer workers.
+so unknown tokens never fall through to customer workers.
 
 ## Authorization and delivery
 
@@ -37,7 +41,7 @@ resends specifically caused by those bookkeeping failures. Delivery remains
 at least once: a process crash or lost provider acknowledgement can still
 produce a duplicate, as with other outbound email.
 
-Relays expire 30 days after creation or their last relayed reply. Retention
-cleanup deletes expired rows in indexed batches. The original MIME body is
-kept, including any signature or quoted addresses: this is header identity
-rewriting, not body anonymization.
+Relays never expire: a relay stays valid until its route, receiving domain
+or project ownership changes. The original MIME body is kept, including any
+signature or quoted addresses: this is header identity rewriting, not body
+anonymization.

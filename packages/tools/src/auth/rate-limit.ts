@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { clientIpRateLimitKey } from "@meetploy/shared";
+
 import type { RateLimiter } from "./types.js";
 
 export interface RateLimitRule {
@@ -23,8 +25,27 @@ export const AUTH_RATE_LIMITS = {
 	challengePerIp: { limit: 60, windowSeconds: 5 * 60 },
 	/** Password sign-in attempts against one email address. */
 	signinPerEmail: { limit: 10, windowSeconds: 15 * 60 },
+	/** Native ID-token sign-ins of one provider account. */
+	idTokenPerSubject: { limit: 10, windowSeconds: 5 * 60 },
+	/** Signed provider notifications, e.g. from Apple's delivery servers. */
+	notificationPerIp: { limit: 1000, windowSeconds: 5 * 60 },
+	/** Verified provider notifications about one provider account. */
+	notificationPerSubject: { limit: 10, windowSeconds: 5 * 60 },
+	/** Refresh token exchanges and revocations from one IP. */
+	tokenPerIp: { limit: 120, windowSeconds: 5 * 60 },
 	/** Session reads and sign-outs. */
 	sessionPerIp: { limit: 600, windowSeconds: 60 },
+	/**
+	 * Session reads by the app's server code, counted per session. An open page
+	 * that streams can need about one a second, so this leaves room for a
+	 * hundred such pages in one session.
+	 */
+	checkPerSession: { limit: 6000, windowSeconds: 60 },
+	/**
+	 * Sign-outs by the app's server code, counted per session and apart from
+	 * its checks, so a session over its limit of checks can still sign out.
+	 */
+	signOutPerSession: { limit: 600, windowSeconds: 60 },
 	/** Verification, password reset and sign-in link emails requested from one IP. */
 	emailPerIp: { limit: 10, windowSeconds: 60 * 60 },
 	/** Short burst shared by every auth email endpoint, including sign-up. */
@@ -72,9 +93,11 @@ export async function checkAuthEmailRateLimit(
 	const address = createHash("sha256")
 		.update(email.trim().toLowerCase())
 		.digest("hex");
+	// IPv6 clients share their /64's bucket; see clientIpRateLimitKey.
+	const ip = clientIpRateLimitKey(clientIp) ?? "unknown";
 	const subjects = [
-		["emailBurstPerIp", clientIp ?? "unknown"],
-		["emailPerIp", clientIp ?? "unknown"],
+		["emailBurstPerIp", ip],
+		["emailPerIp", ip],
 		["emailPerAddress", address],
 	] as const;
 	for (const [name, subject] of subjects) {

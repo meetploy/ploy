@@ -1,4 +1,10 @@
-import { REQUEST_ID_HEADER, type WorkerJobCpuLimitsMs } from "@meetploy/shared";
+import {
+	REQUEST_ID_HEADER,
+	type RequestLogsSetting,
+	type WorkerJobCpuLimitsMs,
+} from "@meetploy/shared";
+
+import { report } from "./report.js";
 
 export interface DatabaseBinding {
 	bindingName: string;
@@ -33,6 +39,8 @@ export interface FsBinding {
 	bindingName: string;
 	fsId: string;
 	fsName: string;
+	/** Largest object the binding accepts, in bytes; the default when unset. */
+	maxObjectSize?: number | null;
 }
 
 export interface TimerBinding {
@@ -84,6 +92,11 @@ export interface ResolvedDeployment {
 	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	fsBindings?: FsBinding[];
+	/**
+	 * File Storage get() returns a string body, as it did before binary
+	 * support; set for deployments built before then.
+	 */
+	fsStringBody?: boolean;
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	emailBinding?: EmailBinding;
@@ -102,6 +115,12 @@ export interface ResolvedDeployment {
 	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
 	// The organization is over its monthly allowance.
 	usageLimited?: boolean;
+	// The host requires a Ploy sign-in before it serves anything.
+	accessProtection?: { signInUrl: string };
+	// Absent from internal APIs that predate the setting.
+	requestLogs?: RequestLogsSetting;
+	// The setting may have changed since the internal API read it.
+	requestLogsOutdated?: true;
 	// Opt-in browser web analytics for the project.
 	webAnalytics?: { siteToken: string; autoInject: boolean };
 }
@@ -192,8 +211,7 @@ export async function resolveDeployment(
 	}
 
 	if (!resolveResponse.ok) {
-		// eslint-disable-next-line no-console
-		console.warn("Deployment not found", { hostname });
+		report("warn", "Deployment not found", undefined, { hostname });
 		return null;
 	}
 

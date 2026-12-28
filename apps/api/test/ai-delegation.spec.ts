@@ -176,6 +176,33 @@ for (const [name, routes] of [
 			).toBe(400);
 			expect(mocks.insert).not.toHaveBeenCalled();
 		});
+		it.each([
+			{ model: "@prompt/support", messages: [] },
+			{ model: "allowed/model", prompt: { id: "support" }, messages: [] },
+		])(
+			"rejects stored prompts even when the delegation lists the model %j",
+			async (payload) => {
+				const promptScope = {
+					...scope,
+					models: ["allowed/model", "@prompt/support"],
+				};
+				const { token } = await createDelegatedAIToken(
+					(await verifyAIToken(owner))!,
+					promptScope,
+					600,
+				);
+				mocks.grant.mockResolvedValue({
+					...promptScope,
+					projectId: "project",
+					deploymentId: "deployment",
+					expiresAt: new Date(expiresAt),
+				});
+				const response = await request("/v1/chat/completions", token, payload);
+				expect(response.status).toBe(400);
+				expect(mocks.update).not.toHaveBeenCalled();
+				expect(mocks.fetch).not.toHaveBeenCalled();
+			},
+		);
 		it("forbids delegated credential minting and revocation", async () => {
 			expect((await request("/delegate", delegated)).status).toBe(403);
 			expect(
@@ -225,6 +252,11 @@ for (const [name, routes] of [
 			]) {
 				expect(headers.has(header)).toBe(false);
 			}
+			expect(headers.get("x-llmgateway-ploy-tenant")).toBe("tenant");
+			expect(headers.get("x-llmgateway-ploy-task")).toBe("task");
+			expect(headers.get("x-llmgateway-ploy-grant")).toBe("grant");
+			expect(headers.has("x-llmgateway-app-tenant-id")).toBe(false);
+			expect(mocks.record.mock.calls[0][0]).not.toHaveProperty("attribution");
 			expect(mocks.record).toHaveBeenCalledWith(
 				expect.objectContaining({
 					tenantId: "tenant",
@@ -304,13 +336,26 @@ for (const [name, routes] of [
 				).toBe(403);
 			}
 		});
-		it("revokes only matching project/deployment grants and is idempotent", async () => {
-			for (let i = 0; i < 2; i++) {
-				expect(
-					(await request("/delegate/revoke", owner, { grantId: "grant" }))
-						.status,
-				).toBe(200);
-			}
+		it.each([0, 2])(
+			"revokes with the final count %i from the revoking statement alone and is idempotent",
+			async (requestCount) => {
+				mocks.returning.mockResolvedValue([{ requestCount }]);
+				for (let i = 1; i <= 2; i++) {
+					const response = await request("/delegate/revoke", owner, {
+						grantId: "grant",
+					});
+					expect(response.status).toBe(200);
+					expect(await response.json()).toEqual({
+						revoked: true,
+						requestCount,
+					});
+					expect(mocks.update).toHaveBeenCalledTimes(i);
+				}
+				expect(mocks.grant).not.toHaveBeenCalled();
+				expect(mocks.fetch).not.toHaveBeenCalled();
+			},
+		);
+		it("answers 404 for a grant it may not revoke and 400 without one", async () => {
 			mocks.returning.mockResolvedValue([]);
 			expect(
 				(await request("/delegate/revoke", owner, { grantId: "foreign" }))

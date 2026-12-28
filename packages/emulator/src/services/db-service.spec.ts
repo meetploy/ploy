@@ -144,6 +144,90 @@ describe("db service D1 compatibility", () => {
 		expect(body[1]?.results).toEqual([{ n: 0 }]);
 	});
 
+	test.each([
+		[
+			"WITH ... SELECT",
+			"WITH named AS (SELECT name FROM users) SELECT * FROM named",
+		],
+		["VALUES", "VALUES ('Ada')"],
+		["a leading line comment", "-- list users\nSELECT name FROM users"],
+		["a leading block comment", "/* list */ SELECT name FROM users"],
+		["a lowercase select", "  select name from users"],
+	])("returns rows for %s", async (_label, query) => {
+		db.prepare("INSERT INTO users (name) VALUES (?)").run("Ada");
+
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query,
+		});
+		const body = (await response.json()) as {
+			results: Array<Record<string, unknown>>;
+			meta: { rows_read: number; changes: number; changed_db: boolean };
+		};
+
+		expect(Object.values(body.results[0] ?? {})).toEqual(["Ada"]);
+		expect(body.meta.rows_read).toBe(1);
+		expect(body.meta.changes).toBe(0);
+		expect(body.meta.changed_db).toBe(false);
+	});
+
+	test("reports changes and last_row_id for a comment-prefixed INSERT ... RETURNING", async () => {
+		db.prepare("INSERT INTO users (name) VALUES (?)").run("Ada");
+
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query: "/* drizzle */ INSERT INTO users (name) VALUES (?) RETURNING id",
+			params: ["Grace"],
+		});
+		const body = (await response.json()) as {
+			results: unknown[];
+			meta: { changes: number; last_row_id: number; changed_db: boolean };
+		};
+
+		expect(body.results).toEqual([{ id: 2 }]);
+		expect(body.meta.changes).toBe(1);
+		expect(body.meta.last_row_id).toBe(2);
+		expect(body.meta.changed_db).toBe(true);
+	});
+
+	test("runs writes whose string values mention RETURNING", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query: "INSERT INTO users (name) VALUES ('returning customer')",
+		});
+		const body = (await response.json()) as {
+			results: unknown[];
+			meta: { changes: number; last_row_id: number };
+		};
+
+		expect(response.status).toBe(200);
+		expect(body.results).toEqual([]);
+		expect(body.meta.changes).toBe(1);
+		expect(body.meta.last_row_id).toBe(1);
+	});
+
+	test("does not report a previous write's changes on a later SELECT", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "batch",
+			statements: [
+				{ query: "INSERT INTO users (name) VALUES ('Ada')" },
+				{ query: "WITH u AS (SELECT id FROM users) SELECT id FROM u" },
+			],
+		});
+		const body = (await response.json()) as Array<{
+			results: unknown[];
+			meta: { changes: number; changed_db: boolean };
+		}>;
+
+		expect(body[1]?.results).toEqual([{ id: 1 }]);
+		expect(body[1]?.meta.changes).toBe(0);
+		expect(body[1]?.meta.changed_db).toBe(false);
+	});
+
 	test("returns Cloudflare-style exec metadata", async () => {
 		const response = await post(app, {
 			bindingName: "DB",

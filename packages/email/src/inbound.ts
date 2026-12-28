@@ -1,10 +1,15 @@
 import { parseMailbox } from "@/addresses.js";
 import {
+	EMAIL_INBOUND_OBJECT_DAYS,
 	inboundBucket,
 	inboxEmailDomain,
 	SES_BOUNCE_WINDOW_MS,
 } from "@/config.js";
 import { queueSenderFailure } from "@/delivery-failures.js";
+import {
+	isDmarcReportAddress,
+	recordDmarcReportEmail,
+} from "@/dmarc-reports.js";
 import { isReceivingDomain } from "@/domains.js";
 import { consumeInboxQuota, INBOX_DAILY_LIMIT } from "@/quotas.js";
 import {
@@ -21,7 +26,11 @@ import {
 	EmailDomainStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { matchEmailRoute, untaggedEmailAddress } from "@meetploy/shared";
+import {
+	EMAIL_INBOUND_MANUAL_RETRIES,
+	matchEmailRoute,
+	untaggedEmailAddress,
+} from "@meetploy/shared";
 
 import type { EmailNotificationDatabase } from "@/delivery-failures.js";
 
@@ -106,6 +115,7 @@ export interface InboundNotification {
 	/** SES verdicts: `PASS`, `FAIL`, `GRAY` or `PROCESSING_FAILED`. */
 	spf: string | null;
 	dmarc: string | null;
+	dkim?: string | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -186,6 +196,7 @@ export function parseInboundNotification(
 		virus: verdictFailed(receipt, "virusVerdict"),
 		spf: stringField(receipt.spfVerdict, "status"),
 		dmarc: stringField(receipt.dmarcVerdict, "status"),
+		dkim: stringField(receipt.dkimVerdict, "status"),
 	};
 }
 
@@ -368,6 +379,10 @@ export async function recordInboundEmail(
 		if (!recipient) {
 			continue;
 		}
+		if (isDmarcReportAddress(recipient)) {
+			await recordDmarcReportEmail(notification, recipient);
+			continue;
+		}
 		const target = await resolveInboundRecipient(recipient);
 		if (!target) {
 			logger.info("Inbound email for an unknown or inactive receiver", {
@@ -405,4 +420,36 @@ export async function recordInboundEmail(
 			}
 		});
 	}
+}
+
+/** When the stored copy of a message received at `createdAt` expires. */
+export function inboundObjectExpiresAt(createdAt: Date): Date {
+	return new Date(
+		createdAt.getTime() + EMAIL_INBOUND_OBJECT_DAYS * 24 * 60 * 60 * 1000,
+	);
+}
+
+/**
+ * Whether the organization may still redeliver a received email: only a
+ * failed one whose stored copy has not expired, a bounded number of times.
+ */
+export function inboundRetryState(
+	row: Pick<
+		typeof tables.emailInbound.$inferSelect,
+		"status" | "s3Key" | "createdAt" | "manualRetries"
+	>,
+	now = new Date(),
+): { retryable: boolean; manualRetriesRemaining: number } {
+	const manualRetriesRemaining = Math.max(
+		0,
+		EMAIL_INBOUND_MANUAL_RETRIES - row.manualRetries,
+	);
+	return {
+		retryable:
+			row.status === EmailInboundStatus.FAILED &&
+			row.s3Key !== null &&
+			manualRetriesRemaining > 0 &&
+			inboundObjectExpiresAt(row.createdAt) > now,
+		manualRetriesRemaining,
+	};
 }

@@ -55,13 +55,6 @@ const storedSecretColumns: StoredSecretColumn[] = [
 			'UPDATE "product_analytics_config" SET pseudonym_secret = $1 WHERE project_id = $2 AND pseudonym_secret = $3',
 	},
 	{
-		context: secretEncryptionContexts.productAnalyticsRevenueSigningSecret,
-		selectSql:
-			'SELECT id, signing_secret AS value FROM "product_analytics_revenue_source" WHERE id > $1 ORDER BY id LIMIT $2',
-		updateSql:
-			'UPDATE "product_analytics_revenue_source" SET signing_secret = $1 WHERE id = $2 AND signing_secret = $3',
-	},
-	{
 		context: secretEncryptionContexts.environmentVariableValue,
 		selectSql:
 			'SELECT id, value FROM "environment_variable" WHERE id > $1 ORDER BY id LIMIT $2',

@@ -1,8 +1,22 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
-import { db, eq, OrganizationRole, tables } from "@meetploy/db";
-import { EmailError } from "@meetploy/email";
+import {
+	db,
+	EmailInboundStatus,
+	EmailMessageStatus,
+	EmailPurpose,
+	EmailSuppressionReason,
+	eq,
+	inArray,
+	OrganizationRole,
+	tables,
+} from "@meetploy/db";
+import {
+	dmarcReportAddress,
+	EmailError,
+	managedDmarcRecord,
+} from "@meetploy/email";
 
 import adminEmail from "./admin-email.js";
 import email from "./email.js";
@@ -207,6 +221,9 @@ describe("email access", () => {
 			found: ["v=spf1 -all"],
 			hint: null,
 		};
+		const row = await db.query.emailDomain.findFirst({
+			where: { domain: { eq: domain } },
+		});
 		await db
 			.update(tables.emailDomain)
 			.set({
@@ -216,7 +233,9 @@ describe("email access", () => {
 						{
 							type: "TXT",
 							name: `_dmarc.${domain}`,
-							value: "v=DMARC1; p=none;",
+							value: managedDmarcRecord("none", {
+								rua: dmarcReportAddress(row!),
+							}),
 							...check,
 						},
 					],
@@ -297,6 +316,48 @@ describe("email access", () => {
 		expect(platformResponse.status).toBe(400);
 	});
 
+	test("sets the DMARC policy of a custom domain off Ploy DNS", async () => {
+		const custom = await db.query.emailDomain.findFirst({
+			where: { domain: { eq: `mail-${key}.example.com` } },
+		});
+		const path = `/orgs/${organizationId}/email/domains/${custom?.id}`;
+
+		const response = await call(ownerId, "PATCH", path, {
+			dmarcPolicy: "quarantine",
+		});
+		expect(response.status).toBe(200);
+		const { domain } = (await response.json()) as {
+			domain: {
+				dmarc: unknown;
+				records: { purpose: string; value: string }[];
+			};
+		};
+		expect(domain.dmarc).toEqual({
+			setting: "quarantine",
+			policy: "quarantine",
+			owner: "external",
+			record: null,
+			recordPolicy: null,
+			otherSenders: null,
+		});
+		expect(domain.records).toContainEqual(
+			expect.objectContaining({
+				purpose: "dmarc",
+				value: managedDmarcRecord("quarantine", {
+					rua: dmarcReportAddress(custom!),
+				}),
+			}),
+		);
+
+		expect(
+			(await call(ownerId, "PATCH", path, { dmarcPolicy: "strict" })).status,
+		).toBe(400);
+		expect((await call(ownerId, "POST", `${path}/dmarc/restore`)).status).toBe(
+			400,
+		);
+		await call(ownerId, "PATCH", path, { dmarcPolicy: "auto" });
+	});
+
 	test("members see routes and received email", async () => {
 		const [project] = await db
 			.insert(tables.project)
@@ -350,6 +411,268 @@ describe("email access", () => {
 				},
 			],
 		});
+	});
+
+	test("members see the bounce rate and only addresses their own email made blocked", async () => {
+		const [bounced, foreign] = [
+			`bounced-${key}@example.com`,
+			`foreign-${key}@example.com`,
+		];
+		const [other] = await db
+			.insert(tables.organization)
+			.values({ name: `Email Other ${key}` })
+			.returning();
+		try {
+			await db.insert(tables.emailMessage).values(
+				[
+					{ to: bounced, status: EmailMessageStatus.BOUNCED },
+					{ to: `ok-${key}@example.com`, status: EmailMessageStatus.DELIVERED },
+				].map(({ to, status }) => ({
+					organizationId,
+					purpose: EmailPurpose.AUTH,
+					fromAddress: `noreply@routes-${key}.ploy.email`,
+					toAddress: to,
+					subject: "Verify your email",
+					status,
+				})),
+			);
+			await db.insert(tables.emailMessage).values({
+				organizationId: other.id,
+				purpose: EmailPurpose.AUTH,
+				fromAddress: "noreply@other.example",
+				toAddress: foreign,
+				subject: "Hi",
+				status: EmailMessageStatus.BOUNCED,
+			});
+			await db.insert(tables.emailSuppression).values(
+				[bounced, foreign].map((address) => ({
+					email: address,
+					organizationId: null,
+					reason: EmailSuppressionReason.BOUNCE,
+					detail: "550 5.1.1 user unknown",
+				})),
+			);
+
+			const response = await call(
+				viewerId,
+				"GET",
+				`/orgs/${organizationId}/email/deliverability`,
+			);
+			expect(response.status).toBe(200);
+			const body = await response.json();
+			expect(body).toMatchObject({
+				reputation: {
+					sent: 2,
+					bounced: 1,
+					bounceRate: 0.5,
+					maxBounceRate: 0.05,
+				},
+				blocked: {
+					total: 1,
+					addresses: [{ email: bounced, reason: "bounce" }],
+				},
+			});
+			expect(JSON.stringify(body)).not.toContain(foreign);
+
+			const nextPage = await call(
+				viewerId,
+				"GET",
+				`/orgs/${organizationId}/email/deliverability?blockedOffset=1&blockedLimit=10`,
+			);
+			expect(await nextPage.json()).toMatchObject({
+				blocked: { total: 1, addresses: [] },
+			});
+
+			const outsider = await call(
+				platformAdminId,
+				"GET",
+				`/orgs/${organizationId}/email/deliverability`,
+			);
+			expect(outsider.status).toBe(404);
+		} finally {
+			await db
+				.delete(tables.emailSuppression)
+				.where(inArray(tables.emailSuppression.email, [bounced, foreign]));
+			await db
+				.delete(tables.organization)
+				.where(eq(tables.organization.id, other.id));
+		}
+	});
+});
+
+describe("inbound email retry", () => {
+	const retryKey = crypto.randomUUID().slice(0, 8);
+	const emails = ["owner", "member", "outsider"].map(
+		(role) => `email-retry-${role}-${retryKey}@example.com`,
+	);
+	let ownerId: string;
+	let memberId: string;
+	let outsiderId: string;
+	let organizationId: string;
+	let otherOrganizationId: string;
+	let projectId: string;
+
+	beforeAll(async () => {
+		const users = await db
+			.insert(tables.user)
+			.values(emails.map((address) => ({ email: address })))
+			.returning();
+		[ownerId, memberId, outsiderId] = users.map((user) => user.id);
+		const [org, otherOrg] = await db
+			.insert(tables.organization)
+			.values([
+				{ name: `Email Retry ${retryKey}` },
+				{ name: `Email Retry Other ${retryKey}` },
+			])
+			.returning();
+		organizationId = org.id;
+		otherOrganizationId = otherOrg.id;
+		await db.insert(tables.userOrganization).values([
+			{ userId: ownerId, organizationId, role: OrganizationRole.OWNER },
+			{ userId: memberId, organizationId, role: OrganizationRole.DEVELOPER },
+			{
+				userId: outsiderId,
+				organizationId: otherOrganizationId,
+				role: OrganizationRole.OWNER,
+			},
+		]);
+		const [project] = await db
+			.insert(tables.project)
+			.values({
+				name: `retry-${retryKey}`,
+				organizationId,
+				deploymentUrl: `retry-${retryKey}.example.test`,
+			})
+			.returning();
+		projectId = project.id;
+	});
+
+	afterAll(async () => {
+		await db
+			.delete(tables.organization)
+			.where(
+				inArray(tables.organization.id, [organizationId, otherOrganizationId]),
+			);
+		await db.delete(tables.user).where(inArray(tables.user.email, emails));
+	});
+
+	async function seedInbound(
+		overrides: Partial<typeof tables.emailInbound.$inferInsert> = {},
+	) {
+		const [row] = await db
+			.insert(tables.emailInbound)
+			.values({
+				organizationId,
+				projectId,
+				sesMessageId: `ses-retry-${crypto.randomUUID()}`,
+				recipient: `support@retry-${retryKey}.ploy.email`,
+				envelopeFrom: "bounce@example.com",
+				subject: "Help",
+				s3Bucket: "bucket",
+				s3Key: "inbound/key",
+				status: EmailInboundStatus.FAILED,
+				attempts: 4,
+				error: "EmailError: The daily email limit has been reached.",
+				...overrides,
+			})
+			.returning();
+		return row;
+	}
+
+	function retry(userId: string, id: string, orgId = organizationId) {
+		return call(userId, "POST", `/orgs/${orgId}/email/inbound/${id}/retry`);
+	}
+
+	test("an owner queues a failed email for delivery again, at most three times", async () => {
+		const row = await seedInbound();
+
+		const listed = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/inbound`,
+		);
+		expect(await listed.json()).toMatchObject({
+			messages: [{ id: row.id, retryable: true, manualRetriesRemaining: 3 }],
+		});
+
+		const before = Date.now();
+		const response = await retry(ownerId, row.id);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			message: {
+				id: row.id,
+				status: "received",
+				attempts: 0,
+				error: null,
+				projectName: `retry-${retryKey}`,
+				retryable: false,
+				manualRetriesRemaining: 2,
+			},
+		});
+		const queued = await db.query.emailInbound.findFirst({
+			where: { id: { eq: row.id } },
+		});
+		expect(queued).toMatchObject({
+			status: EmailInboundStatus.RECEIVED,
+			attempts: 0,
+			limitDeferrals: 0,
+			manualRetries: 1,
+		});
+		expect(queued!.nextAttemptAt!.getTime()).toBeLessThanOrEqual(Date.now());
+		expect(queued!.nextAttemptAt!.getTime()).toBeGreaterThanOrEqual(
+			before - 1000,
+		);
+
+		expect((await retry(ownerId, row.id)).status).toBe(409);
+
+		await db
+			.update(tables.emailInbound)
+			.set({ status: EmailInboundStatus.FAILED, manualRetries: 3 })
+			.where(eq(tables.emailInbound.id, row.id));
+		const exhausted = await retry(ownerId, row.id);
+		expect(exhausted.status).toBe(409);
+		expect(await exhausted.json()).toEqual({
+			message: "This email has already been retried 3 times.",
+		});
+	});
+
+	test("refuses emails whose stored copy expired or that did not fail", async () => {
+		const expired = await seedInbound({ s3Key: null });
+		const old = await seedInbound({
+			createdAt: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000),
+		});
+		const delivered = await seedInbound({
+			status: EmailInboundStatus.DELIVERED,
+			error: null,
+		});
+		for (const row of [expired, old]) {
+			const response = await retry(ownerId, row.id);
+			expect(response.status).toBe(409);
+			expect(await response.json()).toEqual({
+				message:
+					"The stored copy of this email has expired, so it can no longer be delivered.",
+			});
+		}
+		const response = await retry(ownerId, delivered.id);
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({
+			message: "Only an email whose delivery failed can be retried.",
+		});
+	});
+
+	test("only the organization's owners and admins can retry", async () => {
+		const row = await seedInbound();
+		expect((await retry(memberId, row.id)).status).toBe(403);
+		expect((await retry(outsiderId, row.id)).status).toBe(404);
+		expect((await retry(outsiderId, row.id, otherOrganizationId)).status).toBe(
+			404,
+		);
+		expect(
+			await db.query.emailInbound.findFirst({
+				where: { id: { eq: row.id } },
+				columns: { status: true, manualRetries: true },
+			}),
+		).toEqual({ status: EmailInboundStatus.FAILED, manualRetries: 0 });
 	});
 });
 
@@ -468,6 +791,35 @@ describe("email project filter", () => {
 				),
 				inbound(otherOrganizationId, foreignProjectId, "foreign", 2000),
 			]);
+
+		const outbound = (
+			orgId: string,
+			projectId: string,
+			name: string,
+			seconds: number,
+		) => ({
+			organizationId: orgId,
+			projectId,
+			purpose: EmailPurpose.WORKER,
+			fromAddress: `app@filter-${filterKey}.ploy.email`,
+			toAddress: `${name}@example.com`,
+			subject: `sent-${name}`,
+			createdAt: new Date(base + seconds * 1000),
+		});
+		await db
+			.insert(tables.emailMessage)
+			.values([
+				...Array.from({ length: 101 }, (_, index) =>
+					outbound(
+						organizationId,
+						selectedProjectId,
+						`selected-${index}`,
+						index,
+					),
+				),
+				outbound(organizationId, siblingProjectId, "sibling", 1000),
+				outbound(otherOrganizationId, foreignProjectId, "foreign", 2000),
+			]);
 	});
 
 	afterAll(async () => {
@@ -534,6 +886,107 @@ describe("email project filter", () => {
 		).toBe(true);
 	});
 
+	test("outbound returns the selected project's latest 100 sent emails", async () => {
+		const response = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/outbound?projectId=${selectedProjectId}`,
+		);
+		expect(response.status).toBe(200);
+		const { messages } = (await response.json()) as {
+			messages: {
+				subject: string;
+				projectId: string;
+				projectName: string;
+				status: string;
+				purpose: string;
+			}[];
+		};
+		expect(messages.map((message) => message.subject)).toEqual(
+			Array.from({ length: 100 }, (_, index) => `sent-selected-${100 - index}`),
+		);
+		expect(messages[0]).toMatchObject({
+			projectId: selectedProjectId,
+			projectName: `selected-${filterKey}`,
+			status: EmailMessageStatus.SENT,
+			purpose: EmailPurpose.WORKER,
+		});
+		expect(
+			messages.every((message) => message.projectId === selectedProjectId),
+		).toBe(true);
+
+		const all = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/outbound`,
+		);
+		const allBody = (await all.json()) as { messages: { subject: string }[] };
+		expect(allBody.messages[0].subject).toBe("sent-sibling");
+		expect(
+			allBody.messages.some((message) => message.subject === "sent-foreign"),
+		).toBe(false);
+	});
+
+	test("stats count recent sends by status and received email", async () => {
+		const sent = (projectId: string, status: EmailMessageStatus) => ({
+			organizationId,
+			projectId,
+			purpose: EmailPurpose.WORKER,
+			fromAddress: `app@filter-${filterKey}.ploy.email`,
+			toAddress: `${crypto.randomUUID()}@example.com`,
+			subject: "recent",
+			status,
+		});
+		await db.insert(tables.emailMessage).values([
+			sent(selectedProjectId, EmailMessageStatus.DELIVERED),
+			sent(selectedProjectId, EmailMessageStatus.DELIVERED),
+			sent(selectedProjectId, EmailMessageStatus.BOUNCED),
+			sent(selectedProjectId, EmailMessageStatus.COMPLAINED),
+			sent(selectedProjectId, EmailMessageStatus.REJECTED),
+			sent(selectedProjectId, EmailMessageStatus.SENT),
+			sent(siblingProjectId, EmailMessageStatus.FAILED),
+			{
+				...sent(selectedProjectId, EmailMessageStatus.DELIVERED),
+				createdAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
+			},
+		]);
+		await db.insert(tables.emailInbound).values({
+			organizationId,
+			projectId: selectedProjectId,
+			sesMessageId: `ses-recent-${filterKey}`,
+			recipient: `recent@filter-${filterKey}.ploy.email`,
+			envelopeFrom: "bounce@example.com",
+			subject: "recent",
+		});
+
+		const stats = async (query: string) => {
+			const response = await call(
+				memberId,
+				"GET",
+				`/orgs/${organizationId}/email/stats?${query}`,
+			);
+			expect(response.status).toBe(200);
+			return await response.json();
+		};
+		expect(await stats(`projectId=${selectedProjectId}`)).toMatchObject({
+			days: 7,
+			sent: 6,
+			delivered: 2,
+			bounced: 1,
+			complained: 1,
+			failed: 1,
+			received: 1,
+		});
+		expect(await stats(`projectId=${selectedProjectId}&days=30`)).toMatchObject(
+			{ days: 30, sent: 7, delivered: 3 },
+		);
+		expect(await stats("")).toMatchObject({ sent: 7, failed: 2 });
+		expect(await stats(`projectId=${foreignProjectId}`)).toMatchObject({
+			sent: 0,
+			received: 0,
+		});
+	});
+
 	test("another organization's project discloses nothing", async () => {
 		const routes = await call(
 			memberId,
@@ -551,7 +1004,15 @@ describe("email project filter", () => {
 		expect(inbound.status).toBe(200);
 		expect(await inbound.json()).toEqual({ messages: [] });
 
-		for (const path of ["routes", "inbound"]) {
+		const outbound = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/outbound?projectId=${foreignProjectId}`,
+		);
+		expect(outbound.status).toBe(200);
+		expect(await outbound.json()).toEqual({ messages: [] });
+
+		for (const path of ["routes", "inbound", "outbound", "stats"]) {
 			const response = await call(
 				memberId,
 				"GET",

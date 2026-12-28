@@ -76,8 +76,10 @@ export interface RepositoryCheckoutOptions {
 	cloneUrl: string;
 	/** Token with read access to the repository; never written to disk. */
 	token: GitAuth | null;
-	/** Branch the commit must be reachable from (the production branch). */
+	/** Authoritative branch in branch mode; display label in repository mode. */
 	branch: string;
+	/** Migrations require branch ancestry; builds require repository provenance. */
+	verification?: "branch" | "repository";
 	commitSha: string;
 	/** Parent directory for the temporary checkout. */
 	baseDir?: string;
@@ -156,9 +158,8 @@ async function gitOrThrow(
 }
 
 /**
- * Checks out `commitSha` from the repository into a fresh temporary directory
- * after verifying the commit is reachable from `branch`, so a commit that only
- * exists on another branch or a fork can never supply production migrations.
+ * Checks out a commit after proving branch ancestry (migrations) or reachability
+ * from repository-owned branches/tags (builds). Display labels are not refs.
  */
 export async function checkoutVerifiedCommit(
 	options: RepositoryCheckoutOptions,
@@ -166,17 +167,19 @@ export async function checkoutVerifiedCommit(
 	if (!/^[0-9a-f]{40}$/i.test(options.commitSha)) {
 		throw new Error(`Invalid commit SHA: ${options.commitSha}`);
 	}
-	if (!options.branch || options.branch.startsWith("-")) {
+	const repositoryVerification = options.verification === "repository";
+	if (
+		!repositoryVerification &&
+		(!options.branch || options.branch.startsWith("-"))
+	) {
 		throw new Error(`Invalid production branch: ${options.branch}`);
 	}
-
 	const dir = await mkdtemp(
 		join(options.baseDir ?? tmpdir(), "ploy-migrations-"),
 	);
 	const dispose = () => rm(dir, { recursive: true, force: true });
 	const env = gitEnv(options.cloneUrl, options.token);
-	const branchRef = `refs/ploy/production`;
-
+	const branchRef = "refs/ploy/production";
 	try {
 		await gitOrThrow(dir, ["init", "-q"], env, "initialize repository");
 		await gitOrThrow(
@@ -185,34 +188,76 @@ export async function checkoutVerifiedCommit(
 			env,
 			"configure remote",
 		);
-		// Commit history only (no trees or blobs) to check reachability.
+		if (!repositoryVerification) {
+			const validBranch = await git(
+				dir,
+				["check-ref-format", `refs/heads/${options.branch}`],
+				env,
+			);
+			if (validBranch.exitCode !== 0) {
+				throw new Error(`Invalid production branch: ${options.branch}`);
+			}
+		}
+		// GitHub may serve fork objects by SHA or PR ref; neither proves provenance.
+		// Keep trees for direct tree tags without requesting unsupported tree depths.
+		const repositoryRefs = "refs/ploy/source/";
 		await gitOrThrow(
 			dir,
 			[
 				"fetch",
 				"--quiet",
 				"--no-tags",
-				"--filter=tree:0",
+				repositoryVerification ? "--filter=blob:none" : "--filter=tree:0",
 				"origin",
-				`+refs/heads/${options.branch}:${branchRef}`,
+				...(repositoryVerification
+					? [
+							`+refs/heads/*:${repositoryRefs}heads/*`,
+							`+refs/tags/*:${repositoryRefs}tags/*`,
+						]
+					: [`+refs/heads/${options.branch}:${branchRef}`]),
 			],
 			env,
-			`fetch branch ${options.branch}`,
+			repositoryVerification
+				? "fetch repository branches and tags"
+				: `fetch branch ${options.branch}`,
 		);
-		const ancestry = await git(
+		const commitType = await git(
 			dir,
-			["merge-base", "--is-ancestor", options.commitSha, branchRef],
+			["cat-file", "-t", options.commitSha],
 			env,
 		);
-		if (ancestry.exitCode !== 0) {
-			throw new Error(
-				`Commit ${options.commitSha.slice(0, 7)} is not on the production branch ${options.branch}; refusing to apply its migrations.`,
-			);
+		if (commitType.exitCode !== 0 || commitType.stdout.trim() !== "commit") {
+			throw new Error(`Invalid repository commit: ${options.commitSha}`);
 		}
-
-		// Trees of the verified commit in one round trip; blobs are fetched on
-		// demand for the sparse paths only. Hosts that refuse fetching by SHA
-		// fall back to lazily fetching the (already reachable) commit's trees.
+		if (repositoryVerification) {
+			const containingRefs = await git(
+				dir,
+				[
+					"for-each-ref",
+					"--format=%(refname)",
+					`--contains=${options.commitSha}`,
+					repositoryRefs,
+				],
+				env,
+			);
+			if (containingRefs.exitCode !== 0 || !containingRefs.stdout.trim()) {
+				throw new Error(
+					`Commit ${options.commitSha.slice(0, 7)} is not reachable from repository branches or tags; refusing to build it.`,
+				);
+			}
+		} else {
+			const ancestry = await git(
+				dir,
+				["merge-base", "--is-ancestor", options.commitSha, branchRef],
+				env,
+			);
+			if (ancestry.exitCode !== 0) {
+				throw new Error(
+					`Commit ${options.commitSha.slice(0, 7)} is not on the production branch ${options.branch}; refusing to apply its migrations.`,
+				);
+			}
+		}
+		// Fetch trees only after verification; sparse blobs are loaded on demand.
 		await git(
 			dir,
 			[

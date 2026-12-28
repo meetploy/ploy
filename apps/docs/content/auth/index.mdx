@@ -1,5 +1,6 @@
 ---
 title: Authentication
+seoTitle: "Ploy Auth: Managed Authentication for Your Apps"
 description: Add managed sign-in with email and password, email sign-in links, passkeys, and Google, Apple, or GitHub to your applications with Ploy Auth.
 icon: KeyRound
 ---
@@ -75,19 +76,24 @@ you changed in the dashboard. Requiring email verification also needs
 
 Open **Auth** in the dashboard and select your project. The **Settings** tab has:
 
-| Setting               | Description                                                                                                                                                             |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Email and password    | Allow sign-up and sign-in with a password.                                                                                                                              |
-| Magic link            | Allow sign-in, and sign-up when allowed, with a one-time link sent by email. Needs email enabled for the organization. See [Sign-in links](/auth/emails#sign-in-links). |
-| Email code            | Allow sign-in, and sign-up when allowed, with a 6-digit code sent by email. Needs email enabled for the organization. See [Sign-in codes](/auth/emails#sign-in-codes).  |
-| Passkeys              | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                                                                                     |
-| Google, Apple, GitHub | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                                     |
-| Allow sign-ups        | When off, only existing users can sign in, with any method.                                                                                                             |
-| Require name          | Password and passkey sign-ups must send `metadata.name`.                                                                                                                |
-| Sessions              | Session lifetime, extending active sessions, maximum session age, and the session cookie cache. See [Sessions](/auth/sessions).                                         |
-| Share sessions        | Sign users in once across a verified custom domain's subdomains. Off by default. See [Sessions across subdomains](/auth/subdomains).                                    |
-| Emails                | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                         |
-| Email templates       | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                    |
+| Setting                    | Description                                                                                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Display name               | The name your users see instead of the project name. Empty by default. See [Display name](#display-name).                                                                      |
+| Email and password         | Allow sign-up and sign-in with a password.                                                                                                                                     |
+| Magic link                 | Allow sign-in, and sign-up when allowed, with a one-time link sent by email. Needs email enabled for the organization. See [Sign-in links](/auth/emails#sign-in-links).        |
+| Email code                 | Allow sign-in, and sign-up when allowed, with a 6-digit code sent by email. Needs email enabled for the organization. See [Sign-in codes](/auth/emails#sign-in-codes).         |
+| Passkeys                   | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                                                                                            |
+| Google, Apple, GitHub      | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                                            |
+| Allow sign-ups             | When off, only existing users can sign in, with any method.                                                                                                                    |
+| Require name               | Password and passkey sign-ups must send `metadata.name`.                                                                                                                       |
+| Allow plus addresses       | Off by default: new accounts cannot use addresses with a `+` tag, such as `name+tag@example.com`. Existing accounts still sign in.                                             |
+| Block disposable emails    | On by default: new accounts cannot use disposable or forwarding email providers, such as `mailinator.com` or `duck.com`, or their subdomains. Existing accounts still sign in. |
+| Block abusive IP addresses | On by default: sign-ups from IP addresses with a record of abuse are refused. See [Sign-up screening](#sign-up-screening).                                                     |
+| Blocked email domains      | Your own list of domains new accounts cannot use, subdomains included. Empty by default. See [Sign-up screening](#sign-up-screening).                                          |
+| Sessions                   | Session lifetime, extending active sessions, maximum session age, and the session cookie cache. See [Sessions](/auth/sessions).                                                |
+| Share sessions             | Sign users in once across a verified custom domain's subdomains. Off by default. See [Sessions across subdomains](/auth/subdomains).                                           |
+| Emails                     | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                                |
+| Email templates            | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                           |
 
 Changes take effect on the next request; no redeploy is needed. At least one sign-in method must stay on.
 
@@ -96,6 +102,62 @@ Changes take effect on the next request; no redeploy is needed. At least one sig
 	credentials. Provider secrets are write-only: the dashboard shows whether one
 	is saved, never its value.
 </Callout>
+
+## Display name
+
+Your users see the project name, such as `acme-production`, on the [hosted pages](/auth/hosted-pages), in auth emails, including `{{app_name}}` in [templates](/auth/emails#email-templates), and in passkey prompts. Set a display name to show another one:
+
+```bash
+ploy api auth update my-app --org <org-id> --display-name "Acme"
+ploy api auth update my-app --org <org-id> --no-display-name
+```
+
+In the dashboard it is under **Auth → Settings → Display name**; through the API it is `displayName` on `PATCH /orgs/{id}/auth-bindings/{authBindingId}`, where `null` clears it.
+
+- Pages opened and emails sent after the change show the new name; there is no cache to wait for. Emails already sent and passkeys already saved on a device keep the old one.
+- The name is 1 to 60 characters on one line. Letters, digits, spaces, punctuation and emoji are fine.
+- Invisible characters are refused. That includes the invisible joiners some names are written with, for example in Persian, Sinhala and Bengali, so a name that needs one cannot be set.
+- `<`, `>`, `@`, `=?`, `\`, `://`, `{{` and `}}` are refused, and so is anything mail programs turn into a link, such as a phone number or `example.com`: write `Example` instead. A range of years such as `2025/2026` is fine. Full-width characters count as their plain form.
+- It does not change the project, its URLs, the [sender name and address](/auth/emails#sender-settings) of emails, sessions, or the domain passkeys belong to. Existing passkeys keep working.
+
+## Sign-up screening
+
+Ploy Auth screens every new account, for every sign-up method: password, passkeys, sign-in links and codes, and Google, Apple, and GitHub. Existing accounts are never screened, so they keep signing in with any method. You do not need [auth hooks](/auth/hooks) for these checks.
+
+| Check                      | Default | Refuses                                                                                                                                                                                                    | Error code                 |
+| -------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Allow plus addresses       | Off     | Addresses with a `+` tag, such as `name+tag@example.com`                                                                                                                                                   | `plus_address_not_allowed` |
+| Block disposable emails    | On      | Disposable and forwarding email providers and their subdomains, and domains whose mail servers belong to a throwaway inbox service, so a freshly registered domain that receives on one is refused as well | `email_domain_blocked`     |
+| Blocked email domains      | Empty   | The domains you list and their subdomains, whatever the disposable setting says                                                                                                                            | `email_domain_blocked`     |
+| Block abusive IP addresses | On      | Sign-ups from an IP address with a record of abuse, such as spam or attack sources. The user is asked to try a different network or contact support                                                        | `ip_blocked` (`403`)       |
+
+The IP check also runs when a user opens the link that verifies a new email address: from an abusive IP address, the address stays unverified and the user is sent to `redirect` with `?ploy_auth_error=ip_blocked`. IP addresses are checked against an abuse reputation database, and a verdict is reused for a day. The checks never block a sign-up because a lookup failed: if a reputation or mail server lookup is unavailable or times out, the sign-up goes through. Shared infrastructure such as search engine crawlers and major cloud providers is never treated as abusive.
+
+Change them in the dashboard under **Auth → Settings → Sign-ups and sessions**, or with the CLI:
+
+```bash
+ploy api auth update my-app --org <org-id> --no-block-abusive-ips
+ploy api auth update my-app --org <org-id> --blocked-email-domains competitor.com,example.org
+ploy api auth update my-app --org <org-id> --blocked-email-domains none
+```
+
+`--blocked-email-domains` replaces the whole list; `none` clears it. The flags `--allow-plus-addresses` and `--block-disposable-emails` (and their `--no-` forms) control the other two checks. Through the API, `PATCH /orgs/{id}/auth-bindings/{authBindingId}` accepts `allowPlusAddresses`, `blockDisposableEmails`, `blockAbusiveIps`, `blockedEmailDomains` (an array of up to 1,000 domains), and `allowedSignupEmails` (below).
+
+### Let a refused user in
+
+When screening refused someone you want to let in, add them to **Allowed sign-up emails** under **Auth → Settings → Sign-ups and sessions**. Each entry is an exact address, such as `jane@example.com`, or a whole domain written as `@example.com` (that domain only, not its subdomains). Listed addresses skip every check in the table above, and the IP check when they verify their email. The user then signs up again with any method.
+
+```bash
+ploy api auth update my-app --org <org-id> --allowed-signup-emails jane@example.com,@partner.example
+ploy api auth update my-app --org <org-id> --allowed-signup-emails none
+```
+
+`--allowed-signup-emails` replaces the whole list (up to 1,000 entries); `none` clears it.
+
+When the account already exists but its owner cannot verify the address, for example because the verification link was refused on their network, open **Auth** in the dashboard. The **Users** panel lists the project's users, newest first, and organization owners and admins can act on unverified ones:
+
+- **Resend verification** emails the project's usual verification link, with your templates and sender, and exempts the account from screening, so the link works from any network. It needs email enabled for the organization and is limited like any other verification email.
+- **Mark verified** verifies the address without sending an email. With [auth hooks](/auth/hooks) on, `afterEmailVerified` runs as if the user had followed the link.
 
 ## Endpoints
 
@@ -118,6 +180,7 @@ All endpoints are served on your app's domain at `/_ploy/auth/*` and use the `pl
 | `/signout`                  | POST      | Revoke the current session                                  |
 | `/email/verify/request`     | POST      | Send the verification email again                           |
 | `/email/verify`             | GET       | Verification link target                                    |
+| `/email/verify/continue`    | POST      | Sign in the waiting sign-up browser once verified           |
 | `/password/forgot`          | POST      | Email a password reset link                                 |
 | `/password/reset`           | POST      | Set a new password with a reset token                       |
 | `/password/change`          | POST      | Change or set the signed-in user's password                 |
@@ -220,8 +283,54 @@ export async function GET(request: Request) {
 | `getUser(token)`                    | The `PloyUser`, or `null` if the session is invalid                                                          |
 | `verifyToken(token)`                | `true` if the session is valid and not revoked                                                               |
 | `getProviderToken(token, provider)` | The user's [social provider access token](/auth/social#call-the-provider-api) for calling its API, or `null` |
+| `getSignInMethods(userIds)`         | How each of up to 100 users can sign in: `password`, linked `providers`, and `passkeys` count                |
 
-All of them check the session against the database, so a signed-out or revoked session is rejected immediately.
+The session methods check the session against the database, so a signed-out or revoked session is rejected immediately.
+
+`getSignInMethods` takes user IDs instead of a session, for screens such as an admin user list. It answers for any user of the project, so it is server-only: requests through `/_ploy/auth` are refused. Check that the caller is allowed to see other users before calling it. Unknown IDs are left out of the result.
+
+```typescript
+const [methods] = await env.PLOY_AUTH.getSignInMethods([user.id]);
+// { userId: "…", password: false, providers: ["github"], passkeys: 0 }
+```
+
+### Sign up and sign in from your server
+
+When your own route signs visitors up or in, for example to run a check first, call the binding instead of fetching `/_ploy/auth/*` from your server. A server-side `fetch` reaches Ploy Auth from your server's address, not the visitor's, so all your visitors would share one limit per IP address. With the binding you pass the visitor's address as `ip`:
+
+```typescript title="app/api/sign-in-code/route.ts"
+import { getPloyContext } from "@meetploy/nextjs";
+
+export async function POST(request: Request) {
+	const { email } = await request.json();
+	const { env } = getPloyContext();
+	try {
+		await env.PLOY_AUTH.requestEmailCode(email, {
+			ip: request.headers.get("X-Real-IP"),
+		});
+	} catch (error) {
+		const { status, code } = error as { status?: number; code?: string };
+		return Response.json({ code }, { status: status ?? 500 });
+	}
+	return Response.json({ success: true });
+}
+```
+
+| Method                                         | Endpoint             | Options                                | Returns                                                              |
+| ---------------------------------------------- | -------------------- | -------------------------------------- | -------------------------------------------------------------------- |
+| `signup(email, password, metadata?, options?)` | `/signup`            | `ip`, `redirect`, `transport: "token"` | `{ user, session? }`, or `{ user, emailVerificationRequired: true }` |
+| `signin(email, password, options?)`            | `/signin`            | `ip`, `transport: "token"`             | `{ user, session? }`                                                 |
+| `requestEmailCode(email, options?)`            | `/email-code`        | `ip`, `redirect`, `metadata`           | Nothing, whether or not the account exists                           |
+| `verifyEmailCode(email, code, options?)`       | `/email-code/verify` | `ip`                                   | `{ user, session }`                                                  |
+| `requestPasswordReset(email, options?)`        | `/password/forgot`   | `ip`, `redirect`                       | Nothing, whether or not the account exists                           |
+| `resetPassword(token, password, options?)`     | `/password/reset`    | `ip`                                   | Nothing. Signs nobody in                                             |
+
+- **Address.** Take `ip` from the [`X-Real-IP` header](/workers#client-ip-address) of the request your worker is serving, never from the request body. The [limits per IP](#built-in-protection), [sign-up screening](#sign-up-screening) and [hooks](/auth/hooks) use it. Without `ip`, or with a value that is not one IP address, the call counts toward one limit that all such calls of the project share, and hooks get `ip: null`. The limits per email address apply whatever `ip` you pass. Only the binding can pass an address: Ploy Auth ignores one in a request to `/_ploy/auth/*`.
+- **Sessions.** A binding call cannot set the `ploy_session` cookie. Where a method returns a `session`, it is a [token pair](/auth/native-sign-in#use-the-access-token) that your code stores and [refreshes](/auth/native-sign-in#refresh-the-session). `signup` and `signin` return one only with `transport: "token"`. To keep the cookie, let the browser call `/_ploy/auth/*` itself.
+- **Sign-up emails.** `signup` sends the verification email only when you pass `options`, such as `{ ip }`. Without them it creates the account and sends nothing.
+- **Links in emails** point to the host your worker received the request on. `redirect` is where they lead in the end.
+- **Your own checks.** The browser challenge that some projects require for sign-ups and email requests is not asked for on binding calls, because there is no browser in between. If your route is public, protect it yourself.
+- **Errors** are thrown with the `status` and `code` the endpoint answers, such as `429` and `rate_limited`.
 
 ## Sessions
 
@@ -233,15 +342,17 @@ All of them check the session against the database, so a signed-out or revoked s
 
 ## Built-in protection
 
-Ploy Auth applies these limits to every project. Requests over a limit get `429` with a `Retry-After` header.
+Ploy Auth applies these limits to every project. Requests over a limit get `429` with a `Retry-After` header. IPv6 addresses share the limits of their /64 network.
 
-| Limit                                                                                         | Default                                    |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Sign-up, password sign-in and change, passkey verification, sign-in link use, OAuth callbacks | 30 per 5 minutes per IP                    |
-| OAuth starts and passkey challenges                                                           | 60 per 5 minutes per IP                    |
-| Password sign-in and change attempts for one email address                                    | 10 per 15 minutes                          |
-| Verification, sign-in link, and reset emails                                                  | 3 per hour per address, 10 per hour per IP |
-| `/me` and `/signout`                                                                          | 600 per minute per IP                      |
+| Limit                                                                                                         | Default                                                               |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Sign-up, password sign-in, change and reset, passkey verification, sign-in link and code use, OAuth callbacks | 30 per 5 minutes per IP                                               |
+| OAuth starts and passkey challenges                                                                           | 60 per 5 minutes per IP                                               |
+| Password sign-in and change attempts for one email address                                                    | 10 per 15 minutes                                                     |
+| Verification, sign-in link, sign-in code, and reset emails                                                    | 3 per hour per email address; 3 per 15 minutes and 10 per hour per IP |
+| `/_ploy/auth/me` and `/_ploy/auth/signout`                                                                    | 600 per minute per IP                                                 |
+| `getUser` and `verifyToken` in your worker                                                                    | 6,000 per minute per session                                          |
+| `signout` and `revokeSession` in your worker                                                                  | 600 per minute per session                                            |
 
 Also built in:
 
@@ -253,7 +364,11 @@ Also built in:
 
 ## Local development
 
-`ploy dev` runs the same endpoints against a local SQLite database. Email and password, sign-in links, and passkeys work on `localhost` out of the box; emails land in the dev dashboard's local inbox. To try social sign-in locally, put the provider credentials in your project's `.env`; see [Social sign-in](/auth/social#local-development).
+`ploy dev` runs the same endpoints against a local SQLite database, at `/_ploy/auth/*` on your app's own address. Email and password, sign-in links, and passkeys work on `localhost` out of the box; emails land in the dev dashboard's local inbox. To try social sign-in locally, put the provider credentials in your project's `.env`; see [Social sign-in](/auth/social#local-development).
+
+`allow_signups` and `require_email_verification` in `ploy.yaml` apply the first time a project runs locally with `auth`. After that, the dev dashboard's auth settings decide, and later edits in `ploy.yaml` have no effect. When you leave `allow_signups` out, sign-up is open locally, but closed in production. A local database from an earlier version takes the values from `ploy.yaml` once, unless you changed its auth settings in the dashboard. Local databases from before November 2026 keep their settings; change them in the dev dashboard. Local accounts stay in every case.
+
+Browsers share cookies between all ports of a host. If you run two projects at once and want to be signed in to both, open each on its own name, such as `http://shop.localhost:3000` and `http://admin.localhost:3100`.
 
 ## Integrations
 

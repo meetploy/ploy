@@ -6,6 +6,7 @@ import {
 	EMAIL_RUNTIME_CODE,
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
+	queueMessageFailureBody,
 	runAuthHook,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_RUNTIME_CODE,
@@ -17,6 +18,7 @@ import {
 
 import {
 	DEFAULT_RETRIES,
+	getFileStorageName,
 	getServiceProject,
 	getWorkflowName,
 	getWorkflowRetries,
@@ -78,11 +80,53 @@ export function generateEnvInjectCode(
 		.join("\n")}\n}`;
 }
 
-const DEV_AUTH_CODE = `function createDevAuth(authUrl) {
+const DEV_AUTH_CODE = `function createDevAuth(authUrl, appOrigin) {
   async function me(token) {
     return fetch(authUrl + "/me", { headers: { Authorization: "Bearer " + token } });
   }
+  async function post(path, body, origin) {
+    const response = await fetch(authUrl + path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Ploy-Auth-Transport": "binding",
+        ...(origin ? { "X-Ploy-Public-Origin": origin } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.message || data.error || "Auth request failed");
+      error.status = response.status;
+      error.code = data.code;
+      throw error;
+    }
+    return data;
+  }
+  async function postEmail(path, body, options) {
+    return await post(path, { ...body, redirect: options?.redirect, clientIp: options?.ip }, appOrigin || new URL(authUrl).origin);
+  }
   return {
+    async signup(email, password, metadata, options) {
+      const body = { email, password, metadata };
+      if (!options) return await post("/signup", body);
+      return await postEmail("/signup", { ...body, transport: options.transport }, options);
+    },
+    async signin(email, password, options) {
+      return await post("/signin", { email, password, transport: options?.transport, clientIp: options?.ip });
+    },
+    async requestEmailCode(email, options) {
+      await postEmail("/email-code", { email, metadata: options?.metadata }, options);
+    },
+    async verifyEmailCode(email, code, options) {
+      return await post("/email-code/verify", { email, code, transport: "token", clientIp: options?.ip });
+    },
+    async requestPasswordReset(email, options) {
+      await postEmail("/password/forgot", { email }, options);
+    },
+    async resetPassword(token, password, options) {
+      await post("/password/reset", { token, password, clientIp: options?.ip });
+    },
     async getUser(token) {
       const response = await me(token);
       return response.ok ? (await response.json()).user : null;
@@ -101,6 +145,34 @@ const DEV_AUTH_CODE = `function createDevAuth(authUrl) {
         return null;
       }
       throw new Error("Provider token request failed: " + response.status);
+    },
+    async getSignInMethods(userIds) {
+      const response = await fetch(authUrl + "/users/sign-in-methods", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userIds }),
+      });
+      if (!response.ok) {
+        throw new Error("Sign-in methods request failed: " + response.status);
+      }
+      return (await response.json()).users;
+    },
+    async signInWithIdToken(input, options) {
+      const { provider, ...body } = input ?? {};
+      return await post("/oauth/" + encodeURIComponent(provider) + "/id-token", { ...body, clientIp: options?.ip });
+    },
+    async refreshSession(refreshToken, options) {
+      return (await post("/token", { grant_type: "refresh_token", refresh_token: refreshToken, clientIp: options?.ip })).session;
+    },
+    async revokeSession(token) {
+      await post("/token/revoke", { token });
+    },
+    async issueSession(userId, options) {
+      return await post("/sessions", { userId, clientIp: options?.ip });
+    },
+    async deleteUser(userId, options) {
+      const data = await post("/users/delete", { userId, revokeProviderTokens: options?.revokeProviderTokens === true });
+      return { revokedProviders: data.revokedProviders };
     },
   };
 }`;
@@ -161,9 +233,12 @@ export function generateWorkerWrapperCode(
 		imports.push(
 			'import { initializeFileStorage } from "__ploy_fs_runtime__";',
 		);
-		for (const [bindingName, fsName] of Object.entries(config.fs)) {
+		for (const [bindingName, value] of Object.entries(config.fs)) {
+			const endpoint = JSON.stringify(
+				`${mockServiceUrl}/fs/${encodeURIComponent(getFileStorageName(value))}/`,
+			);
 			bindings.push(
-				`  ${bindingName}: initializeFileStorage("${fsName}", "${mockServiceUrl}"),`,
+				`  ${bindingName}: initializeFileStorage({ fetch: (url, init) => fetch(url, init) }, ${endpoint}),`,
 			);
 		}
 	}
@@ -247,10 +322,14 @@ export function generateWorkerWrapperCode(
 	// /_ploy/auth/* is proxied to it so the browser talks to the app's own
 	// origin, matching production.
 	let authProxyCode = "";
+	let authBindingCode = "";
 	let authHookCode = "";
 	if (config.auth && mockServiceUrl) {
 		const authUrl = JSON.stringify(`${mockServiceUrl}/auth`);
 		bindings.push(`  PLOY_AUTH: createDevAuth(${authUrl}),`);
+		// Links in emails point to the origin this request came in on.
+		authBindingCode = `
+    injectedEnv.PLOY_AUTH = createDevAuth(${authUrl}, new URL(request.url).origin);`;
 		authHookCode = `
   // Handle auth hook calls from the emulator's auth service
   if (request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)})) {
@@ -262,6 +341,7 @@ export function generateWorkerWrapperCode(
       const headers = new Headers(request.headers);
       headers.set("X-Forwarded-Host", ployAuthUrl.host);
       headers.set("X-Forwarded-Proto", ployAuthUrl.protocol.slice(0, -1));
+      headers.set("X-Ploy-Auth-Transport", "browser");
       return fetch(${authUrl} + ployAuthUrl.pathname.slice("/_ploy/auth".length) + ployAuthUrl.search, {
         method: request.method,
         headers,
@@ -301,7 +381,7 @@ export function generateWorkerWrapperCode(
         headers: { "Content-Type": "application/json" }
       });
     } catch (error) {
-      return new Response(JSON.stringify({ success: false, error: String(error) }), {
+      return new Response(JSON.stringify({ success: false, code: inbound.errorCode(error), error: String(error) }), {
         status: 500,
         headers: { "Content-Type": "application/json" }
       });
@@ -454,19 +534,28 @@ export function generateWorkerWrapperCode(
 
     if (queueName && messageId && userWorker.message) {
       const payload = await request.json();
+      const __ployQueueMessageFailureBody = ${queueMessageFailureBody.toString()};
       try {
-        await userWorker.message({
+        const result = await userWorker.message({
           id: messageId,
           queueName,
           payload,
           attempt,
           timestamp: Date.now()
         }, injectedEnv, ctx);
+        const failure = __ployQueueMessageFailureBody(result, false);
+        if (failure) {
+          return new Response(JSON.stringify(failure), {
+            status: 500,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }
         });
       } catch (error) {
-        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+        const failure = __ployQueueMessageFailureBody(error, true);
+        return new Response(JSON.stringify(failure || { success: false, error: String(error) }), {
           status: 500,
           headers: { "Content-Type": "application/json" }
         });
@@ -520,7 +609,7 @@ ${bindings.join("\n")}
 
 export default {
   async fetch(request, env, ctx) {
-    const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
+    const injectedEnv = { ...env, ...ployBindings };${envVarsCode}${authBindingCode}
     ${cronHandlerCode}
     ${emailHandlerCode}
     ${authHookCode}

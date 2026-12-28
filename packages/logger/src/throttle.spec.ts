@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	type Mock,
+	vi,
+} from "vitest";
 
 import {
 	createThrottledErrorLogger,
@@ -6,14 +14,14 @@ import {
 } from "./throttle.js";
 
 function createTarget(): ThrottleLogTarget & {
-	info: ReturnType<typeof vi.fn>;
-	warn: ReturnType<typeof vi.fn>;
-	error: ReturnType<typeof vi.fn>;
+	info: Mock<ThrottleLogTarget["info"]>;
+	warn: Mock<ThrottleLogTarget["warn"]>;
+	error: Mock<ThrottleLogTarget["error"]>;
 } {
 	return {
-		info: vi.fn(),
-		warn: vi.fn(),
-		error: vi.fn(),
+		info: vi.fn<ThrottleLogTarget["info"]>(),
+		warn: vi.fn<ThrottleLogTarget["warn"]>(),
+		error: vi.fn<ThrottleLogTarget["error"]>(),
 	};
 }
 

@@ -35,6 +35,268 @@ export interface PloyAuth {
 		token: string,
 		provider: PloyAuthProvider,
 	) => Promise<PloyProviderToken | null>;
+
+	/**
+	 * How each of the given users can sign in, looked up by user ID without a
+	 * session, for server code such as an admin screen. Never reachable from
+	 * the browser.
+	 * @param userIds Up to 100 user IDs
+	 * @returns One entry per known user, in no particular order; unknown IDs
+	 * are left out
+	 */
+	getSignInMethods: (userIds: string[]) => Promise<PloyUserSignInMethods[]>;
+
+	/**
+	 * Create an account with an email address and a password for the visitor
+	 * your server code is serving.
+	 *
+	 * With `options`, this does what a sign-up on `/_ploy/auth/signup` does: it
+	 * sends the verification email, whose link points to the host your worker
+	 * is served on, and the limits for sign-ups and auth emails count for `ip`.
+	 * Without `options`, as before, it sends no verification email and all
+	 * callers share the sign-up limit of an unknown address.
+	 *
+	 * The browser challenge is not asked for: check visitors yourself if you
+	 * need one. Runs the `beforeSignUp` hook with `ip`.
+	 * @param metadata Custom metadata stored with the user, up to 1 KB
+	 * @throws An error with `status` and `code`, e.g. 409 `user_exists`, 400
+	 * `weak_password` or 429 `rate_limited`
+	 */
+	signup: (
+		email: string,
+		password: string,
+		metadata?: Record<string, unknown>,
+		options?: PloyAuthSignUpOptions,
+	) => Promise<PloyAuthSignUpResult>;
+
+	/**
+	 * Sign a visitor in with their email address and password. The limit for
+	 * sign-in attempts counts for `ip`; the limit per email address holds
+	 * whatever address you pass. Runs the `beforeSignIn` hook with `ip`.
+	 * @throws An error with `status` and `code`, e.g. 401
+	 * `invalid_credentials` for a wrong password and an unknown address alike,
+	 * 403 `email_not_verified` or 429 `rate_limited`
+	 */
+	signin: (
+		email: string,
+		password: string,
+		options?: PloyAuthPasswordSignInOptions,
+	) => Promise<PloyAuthPasswordSignInResult>;
+
+	/**
+	 * Email a visitor a 6-digit sign-in code. Resolves the same way whether or
+	 * not the address has an account. The limits for auth emails count for `ip`
+	 * and for the email address. With sign-in links on, the email also carries
+	 * a link to the host your worker is served on.
+	 *
+	 * The browser challenge is not asked for: check visitors yourself if you
+	 * need one.
+	 * @throws An error with `status` and `code`, e.g. 429 `rate_limited` or 403
+	 * `email_code_disabled`
+	 */
+	requestEmailCode: (
+		email: string,
+		options?: PloyAuthEmailCodeOptions,
+	) => Promise<void>;
+
+	/**
+	 * Sign in with a code from `requestEmailCode`, creating the account when
+	 * sign-ups are on. Returns a token pair instead of setting a cookie. Runs
+	 * the `beforeSignUp` hook for a new account and `beforeSignIn` for an
+	 * existing one, with `ip`.
+	 * @throws An error with `status` and `code`, e.g. 400 `invalid_code`, 400
+	 * `too_many_attempts` or 429 `rate_limited`
+	 */
+	verifyEmailCode: (
+		email: string,
+		code: string,
+		options?: PloyAuthRequestOptions,
+	) => Promise<{ user: PloyUser; session: PloyAuthSession }>;
+
+	/**
+	 * Email a visitor a link to choose a new password, on the host your worker
+	 * is served on. Resolves the same way whether or not the address has an
+	 * account. The limits for auth emails count for `ip` and for the email
+	 * address.
+	 * @throws An error with `status` and `code`, e.g. 429 `rate_limited`
+	 */
+	requestPasswordReset: (
+		email: string,
+		options?: PloyAuthRedirectOptions,
+	) => Promise<void>;
+
+	/**
+	 * Set a new password with the `token` from the link of a password reset
+	 * email. Ends every session of the user and signs nobody in.
+	 * @throws An error with `status` and `code`, e.g. 400 `invalid_token`, 400
+	 * `weak_password` or 429 `rate_limited`
+	 */
+	resetPassword: (
+		token: string,
+		password: string,
+		options?: PloyAuthRequestOptions,
+	) => Promise<void>;
+
+	/**
+	 * Sign in with an ID token from Sign in with Apple or Google Sign-In on a
+	 * native app. The token's signature, issuer, audience, expiry and nonce
+	 * are verified, and each token signs in only once. Returns a token pair
+	 * instead of setting a cookie.
+	 * @param input The provider's ID token and what the app sent with it
+	 * @param options The IP address of the app's request, for rate limits
+	 * @throws An error with `status` and `code` when the token is refused
+	 */
+	signInWithIdToken: (
+		input: PloyIdTokenSignInInput,
+		options?: PloyAuthRequestOptions,
+	) => Promise<PloyAuthSignInResult>;
+
+	/**
+	 * Trade a refresh token for a new token pair. The old refresh token and
+	 * access token stop working. A refresh token used twice revokes the
+	 * session, except for a retry within 10 seconds, which gets the same pair.
+	 * @throws An error with `status` 401 and `code` `invalid_grant` or
+	 * `refresh_token_reused` when the session cannot be refreshed
+	 */
+	refreshSession: (
+		refreshToken: string,
+		options?: PloyAuthRequestOptions,
+	) => Promise<PloyAuthSession>;
+
+	/**
+	 * End the session of an access or refresh token. Unknown tokens are
+	 * ignored.
+	 */
+	revokeSession: (token: string) => Promise<void>;
+
+	/**
+	 * Start a token session for a user your server code has authenticated,
+	 * e.g. after its own email-code check. Runs the `beforeSignIn` hook with
+	 * method `server`. Never reachable from the browser.
+	 */
+	issueSession: (
+		userId: string,
+		options?: PloyAuthRequestOptions,
+	) => Promise<{ user: PloyUser; session: PloyAuthSession }>;
+
+	/**
+	 * Delete a user with their sessions, identities and passkeys. With
+	 * `revokeProviderTokens`, the user's grants at Apple and Google are
+	 * revoked first, which Apple requires when an account is deleted. Never
+	 * reachable from the browser.
+	 * @returns The providers whose grants were revoked
+	 */
+	deleteUser: (
+		userId: string,
+		options?: { revokeProviderTokens?: boolean },
+	) => Promise<{ revokedProviders: PloyAuthProvider[] }>;
+}
+
+/** Providers that support native ID-token sign-in. */
+export type PloyIdTokenProvider = "apple" | "google";
+
+export interface PloyIdTokenSignInInput {
+	provider: PloyIdTokenProvider;
+	/** The ID token (JWT) the provider's native SDK returned. */
+	idToken: string;
+	/**
+	 * The raw nonce the app generated. Apple's token carries its SHA-256;
+	 * Google's carries it as passed.
+	 */
+	nonce?: string;
+	/**
+	 * Apple only: the authorization code returned with the credential. Ploy
+	 * exchanges it for the refresh token it needs to revoke the user's
+	 * consent when the account is deleted.
+	 */
+	authorizationCode?: string;
+	/**
+	 * Apple only: the name the app received with the first credential. Not
+	 * signed by Apple, so it is only used to name a new account.
+	 */
+	name?: string;
+	/**
+	 * Link the provider account to the signed-in user instead. The session
+	 * must have signed in within the last 10 minutes.
+	 */
+	link?: { sessionToken: string };
+}
+
+export interface PloyAuthRequestOptions {
+	/**
+	 * The visitor's IP address, for the limits per address, sign-up screening
+	 * and hooks: `request.headers.get("X-Real-IP")` of the request your worker
+	 * is serving. IPv6 addresses share the limits of their /64. Without it, or
+	 * with a value that is not one IP address, the call counts for one bucket
+	 * that all such calls of the project share, and hooks get `ip: null`.
+	 */
+	ip?: string | null;
+}
+
+export interface PloyAuthRedirectOptions extends PloyAuthRequestOptions {
+	/** Where the link in the email leads in the end: a path or URL of your app. */
+	redirect?: string;
+}
+
+export interface PloyAuthEmailCodeOptions extends PloyAuthRedirectOptions {
+	/** Stored with the user if the code creates the account, up to 1 KB. */
+	metadata?: Record<string, unknown>;
+}
+
+export interface PloyAuthPasswordSignInOptions extends PloyAuthRequestOptions {
+	/**
+	 * Pass `token` to get a token pair. A binding call cannot set the session
+	 * cookie, so without it you only learn that the password was right.
+	 */
+	transport?: "token";
+}
+
+export interface PloyAuthSignUpOptions extends PloyAuthRedirectOptions {
+	/** Pass `token` to get a token pair for the new user. */
+	transport?: "token";
+}
+
+export interface PloyAuthPasswordSignInResult {
+	user: PloyUser;
+	/** Present with `transport: "token"`. */
+	session?: PloyAuthSession;
+}
+
+export interface PloyAuthSignUpResult extends PloyAuthPasswordSignInResult {
+	/** The user has to verify the address first; there is no session yet. */
+	emailVerificationRequired?: true;
+}
+
+/** A native session's token pair. Times are ISO 8601. */
+export interface PloyAuthSession {
+	/**
+	 * Send as `Authorization: Bearer <accessToken>`. A JWT whose `exp` is
+	 * the access token expiry.
+	 */
+	accessToken: string;
+	accessExpiresAt: string;
+	/** Opaque; rotates on every refresh. */
+	refreshToken: string;
+	/** When the session ends unless it is refreshed before. */
+	refreshExpiresAt: string;
+}
+
+export interface PloyAuthSignInResult {
+	user: PloyUser;
+	/** Whether this sign-in created the account. */
+	newUser: boolean;
+	session: PloyAuthSession;
+}
+
+/** The sign-in methods a user has set up, from `getSignInMethods`. */
+export interface PloyUserSignInMethods {
+	userId: string;
+	/** Whether the account has a password */
+	password: boolean;
+	/** Linked social providers, sorted and without duplicates */
+	providers: PloyAuthProvider[];
+	/** Number of registered passkeys */
+	passkeys: number;
 }
 
 /** Social sign-in providers of Ploy Auth. */
@@ -82,7 +344,9 @@ export type AuthMethod =
 	| "oauth"
 	| "magic_link"
 	| "email_code"
-	| "passkey";
+	| "passkey"
+	/** A session minted by the app's server code with `issueSession`. */
+	| "server";
 
 /** Social sign-in providers. */
 export type AuthProvider = "google" | "apple" | "github";
@@ -171,6 +435,13 @@ export interface AfterIdentityLinkedEvent extends AuthHookEventBase {
 	email: string | null;
 }
 
+export interface AfterIdentityRevokedEvent extends AuthHookEventBase {
+	user: PloyUser;
+	provider: AuthProvider;
+	/** Why the provider ended the link, from its server notification. */
+	reason: "consent-revoked" | "account-delete";
+}
+
 type AuthHook<TEvent, TResult, TEnv> = (
 	event: TEvent,
 	env: TEnv,
@@ -194,4 +465,10 @@ export interface AuthHooks<TEnv = unknown> {
 	afterPasswordReset?: AuthHook<AfterPasswordResetEvent, void, TEnv>;
 	afterPasswordChange?: AuthHook<AfterPasswordChangeEvent, void, TEnv>;
 	afterIdentityLinked?: AuthHook<AfterIdentityLinkedEvent, void, TEnv>;
+	/**
+	 * Runs when a provider reports that the user revoked the app's access or
+	 * deleted their provider account. The identity and the user's sessions
+	 * are already gone.
+	 */
+	afterIdentityRevoked?: AuthHook<AfterIdentityRevokedEvent, void, TEnv>;
 }

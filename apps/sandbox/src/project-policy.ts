@@ -1,4 +1,8 @@
-import { BUILD_SANDBOX_PREFIX, isPinnedSandboxImage } from "@meetploy/shared";
+import {
+	BUILD_SANDBOX_PREFIX,
+	isPinnedSandboxImage,
+	isSandboxCapabilityProfile,
+} from "@meetploy/shared";
 
 import type { SandboxRecord } from "@meetploy/sandbox-core";
 import type {
@@ -62,8 +66,7 @@ function configuredPolicies(
 			policy.organizationId.length > 256 ||
 			!isPinnedSandboxImage(policy.image) ||
 			(policy.capabilityProfile !== undefined &&
-				policy.capabilityProfile !== "isolated" &&
-				policy.capabilityProfile !== "task-supervisor")
+				!isSandboxCapabilityProfile(policy.capabilityProfile))
 		) {
 			throw new SandboxProjectPolicyError(
 				"Sandbox project policies require an organization and digest-pinned Docker image",
@@ -74,8 +77,7 @@ function configuredPolicies(
 			image: policy.image,
 			...(policy.capabilityProfile
 				? {
-						capabilityProfile:
-							policy.capabilityProfile as SandboxCapabilityProfile,
+						capabilityProfile: policy.capabilityProfile,
 					}
 				: {}),
 		});
@@ -131,6 +133,8 @@ export function resolveProjectLaunch(
 	if (!policy) {
 		return launch;
 	}
+	// Docker image policies carry the hardened container profile (cap-drop ALL,
+	// no-new-privileges, pids limit); no other provider can apply it.
 	if (provider !== "docker") {
 		throw new SandboxProjectPolicyError(
 			"Approved Docker image policy cannot run on this sandbox provider",
@@ -157,7 +161,7 @@ export function resolveProjectLaunch(
 	const profile = policy.capabilityProfile ?? "isolated";
 	if (
 		!isPinnedSandboxImage(policy.image) ||
-		(profile !== "isolated" && profile !== "task-supervisor")
+		!isSandboxCapabilityProfile(profile)
 	) {
 		throw new SandboxProjectPolicyError("Invalid stored sandbox recipe");
 	}
@@ -174,7 +178,7 @@ export function resolveProjectLaunch(
 		existing.status !== "destroyed" &&
 		existing.containerId &&
 		existing.launchPolicyKey !== key &&
-		(stored || profile === "task-supervisor")
+		(stored || profile !== "isolated")
 	) {
 		throw new SandboxProjectPolicyError(
 			"Existing sandbox policy generation is incompatible; reconcile and use a new sandbox id",

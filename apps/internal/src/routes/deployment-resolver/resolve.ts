@@ -4,8 +4,10 @@ import { z } from "zod";
 import {
 	resolveDeployment,
 	resolveRuntimeDeployment,
+	resolvePreflightDeployment,
 } from "@/services/deployment-resolver.js";
 
+import { db } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { resolveMaxLogLineChars } from "@meetploy/shared";
 import { getWebAnalyticsSite } from "@meetploy/tools/web-analytics";
@@ -35,6 +37,44 @@ resolveRoutes.get("/runtime/:projectId/:deploymentId", async (c) => {
 	return c.json(
 		await resolveRuntimeDeployment(projectId, deploymentId, host.toLowerCase()),
 	);
+});
+
+// The handler's build preflight loads a deployment that is still uploading,
+// before it is marked successful and can serve traffic.
+resolveRoutes.get("/preflight/:projectId/:deploymentId", async (c) => {
+	const projectId = c.req.param("projectId");
+	const deploymentId = c.req.param("deploymentId");
+	if (
+		!runtimeScopePattern.test(projectId) ||
+		!runtimeScopePattern.test(deploymentId)
+	) {
+		return c.json({ error: "Invalid preflight deployment scope" }, 400);
+	}
+
+	const result = await resolvePreflightDeployment(projectId, deploymentId);
+	if (!result) {
+		return c.json({ error: "Preflight deployment not found" }, 404);
+	}
+	return c.json({
+		...result,
+		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
+	});
+});
+
+// File storage behind a signed URL: who owns it and its signing version.
+resolveRoutes.get("/fs/:fsId", async (c) => {
+	const fsId = c.req.param("fsId");
+	if (!runtimeScopePattern.test(fsId)) {
+		return c.json({ error: "Invalid file storage ID" }, 400);
+	}
+	const storage = await db.query.fileStorage.findFirst({
+		where: { id: fsId },
+		columns: { organizationId: true, name: true, signingVersion: true },
+	});
+	if (!storage) {
+		return c.json({ error: "File storage not found" }, 404);
+	}
+	return c.json(storage);
 });
 
 const resolveDeploymentRoute = createRoute({
@@ -114,9 +154,11 @@ const resolveDeploymentRoute = createRoute({
 									bindingName: z.string(),
 									fsId: z.string(),
 									fsName: z.string(),
+									maxObjectSize: z.number().nullable().optional(),
 								}),
 							)
 							.optional(),
+						fsStringBody: z.boolean().optional(),
 						workflowBindings: z
 							.array(
 								z.object({
@@ -178,6 +220,14 @@ const resolveDeploymentRoute = createRoute({
 							})
 							.optional(),
 						usageLimited: z.boolean().optional(),
+						// The host requires a Ploy sign-in before it serves anything.
+						accessProtection: z
+							.object({ signInUrl: z.string().url() })
+							.optional(),
+						requestLogs: z.enum(["full", "off"]),
+						// The setting may have changed since it was read, so the caller
+						// must treat the request as "off".
+						requestLogsOutdated: z.literal(true).optional(),
 						// Enabled browser web analytics for the project.
 						webAnalytics: z
 							.object({ siteToken: z.string(), autoInject: z.boolean() })
@@ -211,6 +261,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		cacheBindings: result.cacheBindings,
 		stateBindings: result.stateBindings,
 		fsBindings: result.fsBindings,
+		fsStringBody: result.fsStringBody,
 		workflowBindings: result.workflowBindings,
 		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
@@ -224,6 +275,9 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		cpuLimitMs: result.cpuLimitMs,
 		jobCpuLimitsMs: result.jobCpuLimitsMs,
 		usageLimited: result.usageLimited,
+		accessProtection: result.accessProtection,
+		requestLogs: result.requestLogs,
+		requestLogsOutdated: result.requestLogsOutdated,
 		webAnalytics,
 	});
 });

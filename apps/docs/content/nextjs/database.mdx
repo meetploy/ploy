@@ -1,6 +1,7 @@
 ---
 title: Database
-description: Use SQLite databases in your Next.js app with Ploy.
+seoTitle: SQLite Databases in Next.js with Ploy
+description: Add a SQLite database binding to your Next.js app in ploy.yaml, generate types with ploy types, and query it through getPloyContext() in your server code.
 icon: Database
 ---
 
@@ -171,6 +172,41 @@ const user = await session
 <Callout type="info">
 	Always use prepared statements with `.bind()` to prevent SQL injection.
 </Callout>
+
+## Vector search
+
+Store embeddings in an `F32_BLOB(<dimensions>)` column and rank rows with `vector_distance_cos()`. This route handler returns the closest chunks of one agent's knowledge base:
+
+```typescript title="app/api/agents/[id]/search/route.ts"
+import { NextResponse } from "next/server";
+import { getPloyContext } from "@meetploy/nextjs";
+
+export async function POST(
+	request: Request,
+	{ params }: { params: Promise<{ id: string }> },
+) {
+	const { env } = getPloyContext();
+	const { id } = await params;
+	const { embedding, threshold = 0.3, limit = 5 } = await request.json();
+
+	const { results } = await env.DB.prepare(
+		`SELECT id, content, distance FROM (
+			SELECT id, content, vector_distance_cos(embedding, vector32(?)) AS distance
+			FROM chunks
+			WHERE agent_id = ?
+		)
+		WHERE distance <= ?
+		ORDER BY distance
+		LIMIT ?`,
+	)
+		.bind(new Float32Array(embedding), id, 1 - threshold, Math.min(limit, 50))
+		.all<{ id: number; content: string; distance: number }>();
+
+	return NextResponse.json({ matches: results });
+}
+```
+
+See [Vector search](/databases#vector-search) for the table schema, inserts, the full list of vector functions, and limits.
 
 ## Local Development
 

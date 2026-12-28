@@ -59,7 +59,7 @@ describe("auth binding publication", () => {
 		).toBe(first);
 		await syncAuthBinding({
 			isProduction: true,
-			projectId: projectIds[0],
+			project: { id: projectIds[0], organizationId },
 			auth: { binding: "AUTH_DB" },
 			databaseId: first,
 			schemaReady: false,
@@ -69,6 +69,9 @@ describe("auth binding publication", () => {
 			allowSignups: false,
 			schemaReady: false,
 			databaseId: first,
+			// New projects refuse plus addresses and disposable domains.
+			allowPlusAddresses: false,
+			blockDisposableEmails: true,
 		});
 		await db
 			.update(tables.projectAuthBinding)
@@ -76,7 +79,7 @@ describe("auth binding publication", () => {
 			.where(eq(tables.projectAuthBinding.id, initial.id));
 		await syncAuthBinding({
 			isProduction: true,
-			projectId: projectIds[0],
+			project: { id: projectIds[0], organizationId },
 			auth: { binding: "RENAMED", allow_signups: false },
 			databaseId: first,
 			schemaReady: false,
@@ -94,14 +97,14 @@ describe("auth binding publication", () => {
 		).toBe(first);
 		await syncAuthBinding({
 			isProduction: true,
-			projectId: projectIds[0],
+			project: { id: projectIds[0], organizationId },
 			auth: { binding: "RENAMED" },
 			databaseId: first,
 			schemaReady: true,
 		});
 		await syncAuthBinding({
 			isProduction: true,
-			projectId: projectIds[0],
+			project: { id: projectIds[0], organizationId },
 			auth: { binding: "RENAMED" },
 			databaseId: first,
 			schemaReady: false,
@@ -112,7 +115,7 @@ describe("auth binding publication", () => {
 		});
 		await syncAuthBinding({
 			isProduction: true,
-			projectId: projectIds[1],
+			project: { id: projectIds[1], organizationId },
 			auth: { binding: "AUTH_DB", allow_signups: true },
 			databaseId: second,
 			schemaReady: true,
@@ -129,7 +132,7 @@ describe("auth binding publication", () => {
 		await expect(
 			syncAuthBinding({
 				isProduction: false,
-				projectId: projectIds[0],
+				project: { id: projectIds[0], organizationId },
 				auth: { binding: "PREVIEW", allow_signups: true },
 				databaseId: "wrong",
 				schemaReady: true,
@@ -138,14 +141,14 @@ describe("auth binding publication", () => {
 		await expect(
 			syncAuthBinding({
 				isProduction: false,
-				projectId: projectIds[0],
+				project: { id: projectIds[0], organizationId },
 				schemaReady: false,
 			}),
 		).resolves.toBeUndefined();
 		await expect(
 			syncAuthBinding({
 				isProduction: false,
-				projectId: projectIds[1],
+				project: { id: projectIds[1], organizationId },
 				auth: { binding: "NEW" },
 				schemaReady: true,
 			}),

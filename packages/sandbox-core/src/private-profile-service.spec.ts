@@ -199,6 +199,19 @@ function privateServiceTests() {
 			}),
 		).rejects.toThrow("LEASE_INVALID");
 	});
+	test("a profile lives at most one hour, whatever the approved machine TTL", async () => {
+		const f = fixture();
+		await expect(
+			f.service.provision({
+				...f.input,
+				expiresAt: f.input.expiresAt + 1,
+			}),
+		).rejects.toThrow("PROFILE_EXPIRED");
+		expect(f.profiles.size).toBe(0);
+		expect((await f.service.provision(f.input)).expiresAt).toBe(
+			2_000_000_000_000 + 3_600_000,
+		);
+	});
 	test("one canonical connection admits only one concurrent task across families", async () => {
 		const f = fixture();
 		const profile = await f.service.provision(f.input);

@@ -1,5 +1,6 @@
 ---
 title: Sessions
+seoTitle: Session Lifetime and Cookie Cache in Ploy Auth
 description: How long Ploy Auth sessions last, how active sessions are extended, the maximum session age, and the session cookie cache.
 icon: Timer
 ---
@@ -18,15 +19,16 @@ Signing in creates a session and sets the `ploy_session` cookie. The session is 
 
 Open **Auth** in the dashboard, select your project, and go to **Settings** → **Sign-ups and sessions**. Only organization owners and admins can change them.
 
-| Setting                | Default  | Description                                                                                                                 |
-| ---------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Session lifetime       | 7 days   | How long a session lasts after it was last extended, or after sign-in when sessions are not extended. 5 minutes to 90 days. |
-| Extend active sessions | On       | Extend a session to the full lifetime again when it is used.                                                                |
-| Refresh interval       | 24 hours | How long after the last extension a session is extended again. Must be shorter than the session lifetime.                   |
-| Maximum session age    | 400 days | Sign users out this long after sign-in, however active. At least the session lifetime, at most 400 days.                    |
-| Session cookie cache   | Off      | Answer `/_ploy/auth/me` from a signed cookie for up to 10 minutes instead of reading the database.                          |
+| Setting                      | Default  | Description                                                                                                                        |
+| ---------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Session lifetime             | 7 days   | How long a session lasts after it was last extended, or after sign-in when sessions are not extended. 5 minutes to 90 days.        |
+| Extend active sessions       | On       | Extend a session to the full lifetime again when it is used.                                                                       |
+| Refresh interval             | 24 hours | How long after the last extension a session is extended again. Must be shorter than the session lifetime.                          |
+| Maximum session age          | 400 days | Sign users out this long after sign-in, however active. At least the session lifetime, at most 400 days.                           |
+| Session cookie cache         | Off      | Answer `/_ploy/auth/me` from a signed cookie for up to 10 minutes instead of reading the database.                                 |
+| Native access token lifetime | 1 hour   | How long an access token of a [native app session](/auth/native-sign-in) is valid before the app refreshes it. 5 minutes to 1 day. |
 
-The same settings are available with `ploy api auth update`: `--session-expiry`, `--session-update-age`, `--session-max-lifetime`, and `--session-cookie-cache`, all in seconds. A refresh interval of `0` keeps sessions at a fixed expiry; a maximum age of `none` removes the optional lower cap, not the 400-day signing-token limit. The API and CLI allow idle lifetimes from 300 to 7,776,000 seconds and positive refresh intervals of at least 1 second, strictly shorter than that lifetime. A configured maximum age must be from 3,600 to 34,560,000 seconds and at least the idle lifetime. The dashboard uses fractional days for lifetimes and fractional hours for refresh intervals. When an API or CLI update shortens the idle lifetime without specifying a refresh interval, an interval that would reach or exceed the new lifetime is adjusted to half that lifetime (up to 24 hours). Explicit invalid intervals are rejected.
+The same settings are available with `ploy api auth update`: `--session-expiry`, `--session-update-age`, `--session-max-lifetime`, `--session-cookie-cache`, and `--access-token-ttl`, all in seconds. A refresh interval of `0` keeps sessions at a fixed expiry; a maximum age of `none` removes the optional lower cap, not the 400-day signing-token limit. The API and CLI allow idle lifetimes from 300 to 7,776,000 seconds and positive refresh intervals of at least 1 second, strictly shorter than that lifetime. A configured maximum age must be from 3,600 to 34,560,000 seconds and at least the idle lifetime. The dashboard uses fractional days for lifetimes and fractional hours for refresh intervals. When an API or CLI update shortens the idle lifetime without specifying a refresh interval, an interval that would reach or exceed the new lifetime is adjusted to half that lifetime (up to 24 hours). Explicit invalid intervals are rejected.
 
 ## Extend active sessions
 

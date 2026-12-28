@@ -5,16 +5,22 @@ import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus, sql, tables } from "@meetploy/db";
 import { preserveResourceOwnerGrantProvenance } from "@meetploy/sandbox-core/resource-owner";
-import { isPinnedSandboxImage, sandboxCapabilities } from "@meetploy/shared";
+import {
+	isNativeBoatPolicyTtl,
+	isPinnedSandboxImage,
+	isSandboxCapabilityProfile,
+	NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS,
+	NATIVE_BOAT_POLICY_MAX_TTL_SECONDS,
+	sandboxCapabilities,
+} from "@meetploy/shared";
 
 import { resourceOwnerAdminRoutes } from "./resource-owner.js";
 
 import type { ServerTypes } from "@/vars.js";
-import type { SandboxCapabilityProfile } from "@meetploy/shared";
 
 export const sandboxPolicyRoutes = new OpenAPIHono<ServerTypes>();
 const params = z.object({ projectId: z.string().min(1) });
-const profile = z.enum(["isolated", "task-supervisor"]);
+const profile = z.enum(["isolated", "minimal-supervisor", "task-supervisor"]);
 const policySchema = z.object({
 	projectId: z.string(),
 	organizationId: z.string(),
@@ -25,6 +31,9 @@ const policySchema = z.object({
 	templateSnapshotId: z.string().nullable(),
 	capabilityProfile: profile,
 	capabilities: z.array(z.string()),
+	executionLimits: z
+		.object({ machineType: z.literal("small"), ttlSeconds: z.number().int() })
+		.nullable(),
 	revision: z.number(),
 	disabled: z.boolean(),
 	verifiedImageIsolation: z.literal(false),
@@ -69,14 +78,44 @@ const setBody = z
 const deleteBody = z
 	.object({ confirmation: z.literal("DELETE"), projectId: z.string() })
 	.strict();
+const executionLimitsBody = z
+	.object({
+		ttlSeconds: z
+			.number()
+			.int()
+			.min(1)
+			.max(NATIVE_BOAT_POLICY_MAX_TTL_SECONDS)
+			.openapi({
+				description: `Approved native Boat machine lifetime; default ${NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS}, at most ${NATIVE_BOAT_POLICY_MAX_TTL_SECONDS}`,
+			}),
+		confirmation: z.string(),
+	})
+	.strict();
 
-function serialize(
-	policy: typeof tables.sandboxProjectPolicy.$inferSelect,
-): z.infer<typeof policySchema> {
+type StoredPolicy = typeof tables.sandboxProjectPolicy.$inferSelect;
+
+/** Valid stored native Boat bounds, or null (Docker, missing or invalid). */
+function nativeExecutionLimits(
+	policy: StoredPolicy,
+): { machineType: "small"; ttlSeconds: number } | null {
+	const limits = policy.provenance?.executionLimits;
 	if (
-		policy.capabilityProfile !== "isolated" &&
-		policy.capabilityProfile !== "task-supervisor"
+		policy.provider !== "boat" ||
+		policy.sourceKind !== "boat-setup" ||
+		!limits ||
+		typeof limits !== "object" ||
+		Array.isArray(limits)
 	) {
+		return null;
+	}
+	const { machineType, ttlSeconds } = limits as Record<string, unknown>;
+	return machineType === "small" && isNativeBoatPolicyTtl(ttlSeconds)
+		? { machineType, ttlSeconds }
+		: null;
+}
+
+function serialize(policy: StoredPolicy): z.infer<typeof policySchema> {
+	if (!isSandboxCapabilityProfile(policy.capabilityProfile)) {
 		throw new HTTPException(409, {
 			message: "Unsupported stored capability profile",
 		});
@@ -97,11 +136,12 @@ function serialize(
 		image: policy.image,
 		templateName: policy.templateName,
 		templateSnapshotId: policy.templateSnapshotId,
-		capabilityProfile: policy.capabilityProfile as SandboxCapabilityProfile,
+		capabilityProfile: policy.capabilityProfile,
 		capabilities:
 			policy.provider === "docker"
 				? [...sandboxCapabilities(policy.capabilityProfile)]
 				: [],
+		executionLimits: nativeExecutionLimits(policy),
 		revision: policy.revision,
 		disabled: policy.disabledAt !== null,
 		verifiedImageIsolation: false as const,
@@ -286,6 +326,84 @@ sandboxPolicyRoutes.openapi(
 			}
 			return result;
 		});
+		return c.json({ policy: serialize(policy) }, 200);
+	},
+);
+sandboxPolicyRoutes.openapi(
+	createRoute({
+		method: "put",
+		path: "/{projectId}/sandbox-policy/execution-limits",
+		description:
+			"Set the approved TTL of the project's active native Boat recipe (organization owners/admins). Launches may only shorten it.",
+		request: {
+			params,
+			body: {
+				required: true,
+				content: { "application/json": { schema: executionLimitsBody } },
+			},
+		},
+		responses,
+	}),
+	async (c) => {
+		const project = await authorize(
+			c.get("user")?.id,
+			c.req.valid("param").projectId,
+		);
+		const input = c.req.valid("json");
+		if (input.confirmation !== project.id) {
+			throw new HTTPException(400, {
+				message:
+					"Confirm the exact project ID before changing its approved sandbox TTL",
+			});
+		}
+		const policy = await db.transaction(async (tx) => {
+			await tx.execute(
+				sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sandbox-policy:${project.id}`}, 0))`,
+			);
+			const existing = await tx.query.sandboxProjectPolicy.findFirst({
+				where: { projectId: project.id },
+			});
+			if (!existing) {
+				throw new HTTPException(404, { message: "Sandbox policy not found" });
+			}
+			if (existing.organizationId !== project.organizationId) {
+				throw new HTTPException(409, {
+					message: "Policy organization ownership changed",
+				});
+			}
+			const current = nativeExecutionLimits(existing);
+			if (existing.disabledAt || !current) {
+				throw new HTTPException(409, {
+					message:
+						"An approved TTL applies only to an active native Boat recipe with valid bounds; activate one first",
+				});
+			}
+			if (current.ttlSeconds === input.ttlSeconds) {
+				return existing;
+			}
+			const [result] = await tx
+				.update(tables.sandboxProjectPolicy)
+				.set({
+					provenance: preserveResourceOwnerGrantProvenance(
+						{
+							...existing.provenance,
+							executionLimits: { ...current, ttlSeconds: input.ttlSeconds },
+						},
+						existing.provenance,
+					),
+					revision: existing.revision + 1,
+					updatedAt: new Date(),
+				})
+				.where(sql`${tables.sandboxProjectPolicy.projectId} = ${project.id}`)
+				.returning();
+			if (!result) {
+				throw new HTTPException(409, {
+					message: "Sandbox policy changed concurrently",
+				});
+			}
+			return result;
+		});
+		c.header("Cache-Control", "no-store");
 		return c.json({ policy: serialize(policy) }, 200);
 	},
 );

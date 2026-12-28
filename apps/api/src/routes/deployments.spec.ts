@@ -42,13 +42,14 @@ describe("deployment organization authorization", () => {
 	const createdUserIds: string[] = [];
 	const createdOrganizationIds: string[] = [];
 	let memberId: string;
+	let viewerId: string;
 	let repositoryOwnerId: string;
 	let repositoryDeploymentId: string;
 	let repositorylessRetryDeploymentId: string;
 	let repositorylessCancelDeploymentId: string;
 
 	beforeAll(async () => {
-		const [member, repositoryOwner] = await db
+		const [member, repositoryOwner, viewer] = await db
 			.insert(tables.user)
 			.values([
 				{
@@ -59,12 +60,17 @@ describe("deployment organization authorization", () => {
 					email: `deployment-repository-owner-${fixtureKey}@example.com`,
 					emailVerified: true,
 				},
+				{
+					email: `deployment-viewer-${fixtureKey}@example.com`,
+					emailVerified: true,
+				},
 			])
 			.returning();
 
 		memberId = member.id;
 		repositoryOwnerId = repositoryOwner.id;
-		createdUserIds.push(memberId, repositoryOwnerId);
+		viewerId = viewer.id;
+		createdUserIds.push(memberId, repositoryOwnerId, viewerId);
 
 		const [organization] = await db
 			.insert(tables.organization)
@@ -72,11 +78,18 @@ describe("deployment organization authorization", () => {
 			.returning();
 		createdOrganizationIds.push(organization.id);
 
-		await db.insert(tables.userOrganization).values({
-			userId: memberId,
-			organizationId: organization.id,
-			role: OrganizationRole.DEVELOPER,
-		});
+		await db.insert(tables.userOrganization).values([
+			{
+				userId: memberId,
+				organizationId: organization.id,
+				role: OrganizationRole.DEVELOPER,
+			},
+			{
+				userId: viewerId,
+				organizationId: organization.id,
+				role: OrganizationRole.VIEWER,
+			},
+		]);
 
 		const [repository] = await db
 			.insert(tables.repository)
@@ -224,4 +237,24 @@ describe("deployment organization authorization", () => {
 			expect(response.status).toBe(403);
 		},
 	);
+
+	test.each([
+		["retry", () => repositorylessRetryDeploymentId],
+		["cancel", () => repositorylessCancelDeploymentId],
+		["rollback", () => repositoryDeploymentId],
+	] as const)("denies deployment %s to viewers", async (operation, getId) => {
+		const response = await testApp.request(
+			`/deployments/${getId()}/${operation}`,
+			{
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					"x-test-user-id": viewerId,
+				},
+				body: operation === "retry" ? "{}" : undefined,
+			},
+		);
+
+		expect(response.status).toBe(403);
+	});
 });

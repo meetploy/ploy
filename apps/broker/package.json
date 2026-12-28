@@ -13,7 +13,7 @@
 	},
 	"dependencies": {
 		"@aws-sdk/client-s3": "^3.899.0",
-		"@hono/node-server": "^1.14.4",
+		"@hono/node-server": "^2.1.11",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
@@ -21,10 +21,11 @@
 		"@meetploy/tools": "workspace:*",
 		"decimal.js": "^10.5.0",
 		"drizzle-orm": "1.0.0-rc.4",
-		"hono": "^4.7.12",
+		"hono": "^4.13.16",
 		"ioredis": "5.8.0"
 	},
 	"devDependencies": {
-		"typescript": "^5.7.3"
+		"typescript": "7.1.2",
+		"undici": "8.12.4"
 	}
 }

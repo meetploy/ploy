@@ -1,6 +1,6 @@
 ---
 title: Migrating to Ploy Auth
-description: Map Supabase Auth and Clerk concepts and APIs to Ploy Auth.
+description: Map Supabase Auth and Clerk sign-up, sign-in, session, and user APIs to their Ploy Auth equivalents, and see where Ploy Auth behaves differently.
 icon: ArrowRightLeft
 ---
 
@@ -12,27 +12,50 @@ Ploy Auth covers the common auth building blocks with no separate service to run
 
 ## From Supabase Auth
 
-| Supabase                                      | Ploy Auth                                                                                                                                                                       |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth.users` table                            | `ploy_users` in your auth database ([Users and data](/auth/users))                                                                                                              |
-| `auth.identities`                             | `ploy_identities`                                                                                                                                                               |
-| `supabase.auth.signUp({ email, password })`   | `useAuth().signUp(email, password)` or `POST /_ploy/auth/signup`                                                                                                                |
-| `supabase.auth.signInWithPassword(...)`       | `useAuth().signIn(email, password)` or `POST /_ploy/auth/signin`                                                                                                                |
-| `supabase.auth.signInWithOAuth({ provider })` | `useAuth().signInWithProvider("google")` or `/_ploy/auth/oauth/google`                                                                                                          |
-| `supabase.auth.getUser()` on the server       | `currentUser()` from `@meetploy/nextjs/auth`, or `env.PLOY_AUTH.getUser(token)`                                                                                                 |
-| `@supabase/ssr` cookie clients and middleware | Built in: the `ploy_session` cookie is set by Ploy; use [`authMiddleware`](/auth/nextjs#protect-routes-with-middleware)                                                         |
-| Auth UI blocks                                | [`SignInForm`, `SignUpForm`](/auth/components) or the [hosted pages](/auth/hosted-pages)                                                                                        |
-| `supabase.auth.signInWithOtp({ email })`      | [Sign-in links](/auth/emails#sign-in-links) or [sign-in codes](/auth/emails#sign-in-codes)                                                                                      |
-| `supabase.auth.resetPasswordForEmail(...)`    | [Password reset](/auth/emails#password-reset) via **Forgot password?** or `/_ploy/auth/forgot-password`                                                                         |
-| Provider settings in the Supabase dashboard   | Dashboard → **Auth** → **Settings**                                                                                                                                             |
-| `user_id uuid references auth.users`          | `user_id TEXT REFERENCES ploy_users(id)` in the same database, or an ID reference in a separate database; see [Referencing users](/auth/users#referencing-users-from-your-data) |
+| Supabase                                                      | Ploy Auth                                                                                                                                                                       |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.users` table                                            | `ploy_users` in your auth database ([Users and data](/auth/users))                                                                                                              |
+| `auth.identities`                                             | `ploy_identities`                                                                                                                                                               |
+| `supabase.auth.signUp({ email, password })`                   | `useAuth().signUp(email, password)` or `POST /_ploy/auth/signup`                                                                                                                |
+| `supabase.auth.signInWithPassword(...)`                       | `useAuth().signIn(email, password)` or `POST /_ploy/auth/signin`                                                                                                                |
+| `supabase.auth.signInWithOAuth({ provider })`                 | `useAuth().signInWithProvider("google")` or `/_ploy/auth/oauth/google`                                                                                                          |
+| `supabase.auth.getUser()` on the server                       | `currentUser()` from `@meetploy/nextjs/auth`, or `env.PLOY_AUTH.getUser(token)`                                                                                                 |
+| `@supabase/ssr` cookie clients and middleware                 | Built in: the `ploy_session` cookie is set by Ploy; use [`authMiddleware`](/auth/nextjs#protect-routes-with-middleware)                                                         |
+| Auth UI blocks                                                | [`SignInForm`, `SignUpForm`](/auth/components) or the [hosted pages](/auth/hosted-pages)                                                                                        |
+| `supabase.auth.signInWithOtp({ email })`                      | [Sign-in links](/auth/emails#sign-in-links) or [sign-in codes](/auth/emails#sign-in-codes)                                                                                      |
+| `supabase.auth.resetPasswordForEmail(...)`                    | [Password reset](/auth/emails#password-reset) via **Forgot password?** or `/_ploy/auth/forgot-password`                                                                         |
+| `supabase.auth.signInWithIdToken({ provider, token, nonce })` | `env.PLOY_AUTH.signInWithIdToken({ provider, idToken, nonce })` or `POST /_ploy/auth/oauth/{provider}/id-token`; see [Native app sign-in](/auth/native-sign-in)                 |
+| `supabase.auth.refreshSession()`                              | `env.PLOY_AUTH.refreshSession(refreshToken)` or `POST /_ploy/auth/token`                                                                                                        |
+| Provider settings in the Supabase dashboard                   | Dashboard → **Auth** → **Settings**                                                                                                                                             |
+| `user_id uuid references auth.users`                          | `user_id TEXT REFERENCES ploy_users(id)` in the same database, or an ID reference in a separate database; see [Referencing users](/auth/users#referencing-users-from-your-data) |
 
 **Differences to plan for:**
 
 - **No row-level security.** Access rules live in your server code: resolve the user with `currentUser()` or `PLOY_AUTH`, then filter by `user_id`.
 - **Foreign keys need the same database.** Store application tables alongside `ploy_users` for enforced references and SQL joins; see [sharing the auth database](/auth/users#same-database-foreign-keys-and-joins). If you choose a separate database, reference users by ID and clean up application rows yourself when deleting a user.
 - **Auth emails need a sending domain.** Email verification, sign-in links and codes, and password reset are sent with Ploy Email; see [Emails, sign-in links and passwords](/auth/emails).
-- **Not yet available:** phone sign-in and MFA.
+- **Not yet available:** phone sign-in, MFA, and anonymous users.
+- **Moving Supabase Storage too?** Buckets map to File Storage bindings with signed URLs; see [Migrating from Supabase Storage](/workers/file-storage#migrating-from-supabase-storage).
+- **Moving pgvector data too?** Embeddings and similarity search move to a Ploy database; see [Migrating from pgvector](/databases#migrating-from-pgvector).
+
+### Native sign-in with `signInWithIdToken`
+
+Apps that sign in with Apple or Google through `supabase.auth.signInWithIdToken` keep their native SDK code. They send the same ID token and raw nonce to Ploy instead:
+
+| Supabase                                                  | Ploy Auth                                                                                                           |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `signInWithIdToken({ provider: "apple", token, nonce })`  | `signInWithIdToken({ provider: "apple", idToken, nonce, authorizationCode, name })`                                 |
+| `signInWithIdToken({ provider: "google", token, nonce })` | `signInWithIdToken({ provider: "google", idToken, nonce })`; Google nonces match raw or as their SHA-256 hex digest |
+| Apple **Client IDs** list                                 | **Services ID** plus **App bundle IDs**                                                                             |
+| Google **Client IDs** list                                | **Client ID** (your web client ID, the SDK's `serverClientId`) plus **Authorized parties** (iOS and Android IDs)    |
+| Google **Skip nonce check**                               | **Require a nonce** off; tokens without a nonce from the app are accepted                                           |
+| `session.access_token`, `session.refresh_token`           | `session.accessToken`, `session.refreshToken`                                                                       |
+| `session.expires_at` (seconds)                            | `session.accessExpiresAt` (ISO 8601), or the access token's `exp` claim                                             |
+| `supabase.auth.refreshSession({ refresh_token })`         | `PLOY_AUTH.refreshSession(refreshToken)`; refresh tokens rotate, and reusing an old one signs the session out       |
+| `supabase.auth.signOut()`                                 | `PLOY_AUTH.revokeSession(token)`                                                                                    |
+| `auth.admin.deleteUser(id)`                               | `PLOY_AUTH.deleteUser(id, { revokeProviderTokens: true })`, which also revokes the user's Apple grant               |
+
+Supabase sessions cannot be moved, so users sign in again once after the switch. Import the users with their Apple and Google `sub` as `providerUserId` first (see [Moving existing users](#moving-existing-users)), so they sign in to their existing accounts.
 
 ## From Clerk
 
@@ -116,7 +139,7 @@ POST /orgs/{orgId}/auth-bindings/{authBindingId}/providers/google/import-env
 }
 ```
 
-Use `github` in the path with `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` for GitHub. Only these exact provider-specific key pairs are accepted; unrelated secrets cannot be copied into the publicly readable client ID field. The source is the binding's own project environment, the same values used for production; callers cannot select another project or preview. The response only confirms the provider, enabled state, and that a secret is present. Existing provider rows are left unchanged unless `"overwrite": true` is explicitly included. Imported providers default to disabled; configure their callback URL for Ploy before enabling them in **Auth → Settings**, or explicitly include `"enabled": true` at cutover. Apple credentials must be configured separately.
+Use `github` in the path with `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` for GitHub. Only these exact provider-specific key pairs are accepted; unrelated secrets cannot be copied into the publicly readable client ID field. The source is the binding's own project environment, the same values used for production; callers cannot select another project or preview. The response only confirms the provider, enabled state, and that a secret is present. Existing provider rows are left unchanged unless `"overwrite": true` is explicitly included. Imported providers default to disabled; configure their callback URL for Ploy before enabling them in **Auth → Settings**, or explicitly include `"enabled": true` at cutover. Apple credentials must be configured separately. For [native app sign-in](/auth/native-sign-in), the import also accepts `audiences`, `authorizedParties` (Google only), and `requireNonce`; client IDs are public, so they are passed as values.
 
 Imports do not copy active sessions, provider access or refresh tokens, granted scopes, passkeys, timestamps, or profile metadata. Configure [additional scopes](/auth/social#request-additional-scopes) in the dashboard; imported identities return `null` from [`getProviderToken`](/auth/social#call-the-provider-api) until users sign in with the provider again. Freeze source account changes during the final export/import to avoid missing users or password changes, test a small batch first, and retain a source backup for rollback. Importing users works while **Allow sign-ups** is off; that setting only controls new self-service registrations.
 

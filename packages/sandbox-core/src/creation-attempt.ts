@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { isSandboxCapabilityProfile } from "@meetploy/shared";
+
 import type {
 	SandboxCreationAttempt,
 	SandboxCreationBinding,
@@ -7,6 +9,27 @@ import type {
 
 /** Local uncertainty bound, not a claim about the provider's undocumented key-retention duration. */
 export const SANDBOX_CREATION_RETRY_MS = 10 * 60 * 1000;
+
+/**
+ * An attempt without a name can't be traced to a machine. After a day Boat has
+ * dropped its key and the machine's time limit has stopped it.
+ */
+const UNNAMED_CREATION_ABANDON_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether an unanswered creation is past the point where repeating it with the
+ * same key is allowed, and a machine it still produces can't be lost.
+ */
+export function isCreationAbandonable(
+	attempt: SandboxCreationAttempt | null | undefined,
+	now = Date.now(),
+): boolean {
+	return (
+		attempt?.allocatedHandle === null &&
+		now - attempt.createdAt >=
+			(attempt.named ? SANDBOX_CREATION_RETRY_MS : UNNAMED_CREATION_ABANDON_MS)
+	);
+}
 
 function validAttempt(value: unknown): value is SandboxCreationAttempt {
 	if (!value || typeof value !== "object") {
@@ -30,9 +53,7 @@ function validAttempt(value: unknown): value is SandboxCreationAttempt {
 		(attempt.policyKey === null || typeof attempt.policyKey === "string") &&
 		Boolean(binding) &&
 		(binding!.snapshotId === null || typeof binding!.snapshotId === "string") &&
-		(binding!.profile === null ||
-			binding!.profile === "isolated" ||
-			binding!.profile === "task-supervisor")
+		(binding!.profile === null || isSandboxCapabilityProfile(binding!.profile))
 	);
 }
 

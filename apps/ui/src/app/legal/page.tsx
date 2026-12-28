@@ -48,6 +48,8 @@ export function generateMetadata() {
 		title: "Legal information | Ploy",
 		description,
 		alternates: { canonical: canonical("/legal") },
+		// A link hub with no content of its own; the documents are indexed.
+		robots: { index: false, follow: true },
 		openGraph: {
 			title: "Legal information | Ploy",
 			description,

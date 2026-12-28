@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 
@@ -9,7 +9,11 @@ import {
 	MetricCard,
 	PageHeader,
 } from "@/components/shared";
-import { fetchFileStorageEntries, type FileStorageEntry } from "@/lib/api";
+import {
+	fetchFileStorageEntries,
+	fileStorageDownloadUrl,
+	type FileStorageEntry,
+} from "@/lib/api";
 
 import {
 	Button,
@@ -42,9 +46,11 @@ function formatSize(bytes: number): string {
 }
 
 function FileStorageEntriesTable({
+	bindingName,
 	entries,
 	isLoading,
 }: {
+	bindingName: string;
 	entries: FileStorageEntry[] | undefined;
 	isLoading: boolean;
 }) {
@@ -69,6 +75,7 @@ function FileStorageEntriesTable({
 								<TableHead>Size</TableHead>
 								<TableHead>Content Type</TableHead>
 								<TableHead>Created At</TableHead>
+								<TableHead className="w-[1%]" />
 							</TableRow>
 						</TableHeader>
 						<TableBody>
@@ -85,6 +92,21 @@ function FileStorageEntriesTable({
 									</TableCell>
 									<TableCell className="text-sm text-muted-foreground">
 										{entry.createdAt}
+									</TableCell>
+									<TableCell>
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											render={
+												<a
+													href={fileStorageDownloadUrl(bindingName, entry.key)}
+													download
+													aria-label={`Download ${entry.key}`}
+												/>
+											}
+										>
+											<Download className="h-4 w-4" />
+										</Button>
 									</TableCell>
 								</TableRow>
 							))}
@@ -122,6 +144,7 @@ export function FileStoragePage() {
 				</div>
 
 				<FileStorageEntriesTable
+					bindingName={bindingName}
 					entries={data?.entries}
 					isLoading={isLoading}
 				/>

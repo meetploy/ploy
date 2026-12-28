@@ -28,6 +28,7 @@ export const AUTH_AFTER_HOOKS = [
 	"afterPasswordReset",
 	"afterPasswordChange",
 	"afterIdentityLinked",
+	"afterIdentityRevoked",
 ] as const;
 
 export type AuthBeforeHookName = (typeof AUTH_BEFORE_HOOKS)[number];

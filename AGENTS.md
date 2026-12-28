@@ -12,15 +12,15 @@ You can use the `commit` command to commit changes to the repository. Always com
 
 Skills live in `.agents/skills/` and are symlinked into `.claude/skills/`. Add new ones in `.agents/skills/` and symlink them, so every agent runtime picks them up. Use them instead of improvising the workflow, and read the whole `SKILL.md` — never truncate it with `head`, `grep`, or a partial read:
 
-| Skill                    | Use it for                                                                                     |
-| ------------------------ | ---------------------------------------------------------------------------------------------- |
-| `local-test-environment` | Isolated UI/API, seeded password login, fresh signup invites, local Ploy Git and MinIO storage |
-| `migrations`             | Generating, editing, applying, or de-conflicting Drizzle migrations                            |
-| `pull-request`           | Opening/updating PRs, pushing branches, syncing with main, embedding screenshots in a PR body  |
-| `changelog`              | Writing a public changelog entry under `apps/ui/src/content/changelog`                         |
-| `blog`                   | Writing a blog post under `apps/ui/src/content/blog`                                           |
-| `knowledge-base`         | Writing a docs page with light/dark dashboard screenshots                                      |
-| `core-web-vitals`        | Diagnosing and fixing LCP/CLS/INP regressions in the Next.js apps                              |
+| Skill                    | Use it for                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------- |
+| `local-test-environment` | Isolated UI/API, seeded password login, open signup, local Ploy Git and MinIO storage       |
+| `migrations`             | Generating, editing, applying, or de-conflicting Drizzle migrations                         |
+| `pull-request`           | Opening/updating PRs, syncing with main, screenshots, auto-merge through production rollout |
+| `changelog`              | Writing a public changelog entry under `apps/ui/src/content/changelog`                      |
+| `blog`                   | Writing a blog post under `apps/ui/src/content/blog`                                        |
+| `knowledge-base`         | Writing a docs page with light/dark dashboard screenshots                                   |
+| `core-web-vitals`        | Diagnosing and fixing LCP/CLS/INP regressions in the Next.js apps                           |
 
 ### Ignore directories
 
@@ -123,6 +123,10 @@ Ploy depends on wrangler today, but we NEVER want to directly reference wrangler
 - Treat everything on a dynamic worker's `env` as reachable by customer code: the wrapper and customer modules share one isolate. Bind `db`, `broker`, `internal`, and `primary` into dynamic workers only through the handler's `PloyScopedService` loopback entrypoint (`apps/handler/src/scoped-service.ts`), whose props pin the deployment's own runtime paths, and keep `disallow_importable_env` in the dynamic worker's compatibility flags.
 - Do not add shared handler-to-service authentication secrets when the service can be made unreachable through the workerd binding graph. Fix an overly broad binding or outbound route at the capability boundary instead.
 
+### Protected native execution
+
+- Never change global `BOAT_ORG` or the provider account's active wallet to enable one project. Explicit operator configuration retains precedence and invalid values deny. If it is absent, `execution-resource-owner-certification.ts` may resolve only the exact completed, policy-selected recipe operation, recompute all scope/provenance pins, verify actual owner/snapshot facts and reread the operation before certification. Caller descriptors, display names and old snapshot names are not authority. See `docs/resource-owner-certification.md`.
+
 ### Core tools
 
 TypeScript code which gets compiled to .js files. Do not look or edit files in `dist` directories or .js files. The imports are always `.js` because the project uses ESM.
@@ -205,7 +209,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 ### Development Tools
 
 - **Monorepo**: Turbo with pnpm workspaces
-- **TypeScript**: Strict mode enabled
+- **TypeScript**: Strict mode enabled. `tsc` is TypeScript 7 (`@typescript/native`); the root `typescript` package is the TypeScript 6 compatibility build, kept because ESLint, tsup and openapi-typescript need the JavaScript compiler API that 7 does not ship. Packages using such tools must alias `typescript` the same way
 - **Testing**: Vitest for unit and E2E tests
 - **Linting**: ESLint with custom configuration
 - **Formatting**: Prettier
@@ -242,6 +246,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Screenshots in a PR description are for changes to the dashboard UI (`apps/ui`) and the admin UI (`ee/`). For a change to an existing screen, show a before/after pair; for anything with light and dark styling, include both themes. NEVER screenshot `apps/docs`, and do not screenshot content-only changes elsewhere (marketing copy, changelog entries, MDX prose) — prose always renders fine, so the screenshot proves nothing
 - When checking out an existing PR or remote branch, always set its upstream (`gh pr checkout <n>`, or `git checkout -B <branch> FETCH_HEAD && git branch --set-upstream-to=origin/<branch>`) so plain `git pull` and `git push` work afterwards
 - **Create git worktrees under `/tmp`, never inside the repository.** Use `git worktree add /tmp/ploy-<topic> -b <branch> origin/main` — not `.worktrees/` or any other directory in the checkout. A worktree inside the repo gets crawled by editors, file watchers, search indexes, linters, and Turbo/pnpm, multiplies the size of the project directory with its own `node_modules` and build output, and is easy to forget. A worktree needs its own `pnpm install` before you build or test in it
+- **Always start from the latest `main`.** Before any new task, run `git checkout main && git pull --rebase` and branch off from there. Never start new work on a leftover feature branch, and switch back to `main` when a branch's work is done (pushed or merged). Only stay on a feature branch when the task explicitly continues it
 - When syncing a feature branch with main, default to a merge commit; only rebase when it is required or clearly the better choice, and say why
 - When pulling remote changes into a branch that has local commits (especially `main` before a direct push), use `git pull --rebase`, never a plain `git pull`. `main` must not contain merge commits
 - Do not --amend commits after pushing to remote

@@ -16,6 +16,7 @@ import {
 	renewLock,
 	tables,
 } from "@meetploy/db";
+import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
@@ -200,6 +201,7 @@ export async function failInterruptedDeployments(): Promise<number> {
 				continue;
 			}
 			failed++;
+			recordPlatformOperation("deployment", "failure");
 			const redeployed = await tryRedeployInterrupted(deployment.deploymentId);
 			const message = redeployed ? redeployedMessage(reason) : shutdownMessage;
 			if (redeployed) {

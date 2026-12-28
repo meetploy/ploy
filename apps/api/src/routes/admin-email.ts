@@ -3,17 +3,21 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { adminMiddleware } from "@/middleware/admin.js";
+import { requireUser, usesApiToken } from "@/routes/email.js";
 
 import {
 	db,
 	EmailAccessStatus,
 	EmailDomainKind,
+	EmailSuppressionReason,
 	eq,
 	tables,
 } from "@meetploy/db";
 import {
 	EmailError,
 	ensureOrganizationTenant,
+	findBlocksAsAdmin,
+	liftBlockAsAdmin,
 	provisionPlatformDomain,
 	subdomainLabelError,
 	suggestSubdomainLabel,
@@ -21,6 +25,7 @@ import {
 import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
+import type { SuppressionLift } from "@meetploy/email";
 
 export const adminEmail = new OpenAPIHono<ServerTypes>();
 
@@ -198,6 +203,8 @@ adminEmail.openapi(approveRoute, async (c) => {
 			reviewNote: null,
 			reviewedAt: new Date(),
 			reviewedByUserId: admin?.id ?? null,
+			// A fresh window starts at approval, so warnings start over too.
+			bounceWarningPercent: null,
 			...(projectDailyLimit ? { projectDailyLimit } : {}),
 		})
 		.where(eq(tables.emailAccess.organizationId, organizationId));
@@ -305,4 +312,132 @@ adminEmail.openapi(limitsRoute, async (c) => {
 	});
 	return c.json({ request: await serialize(organizationId) }, 200);
 });
+
+const blockedEmailSchema = z.string().trim().min(1).max(320);
+
+const adminLiftSchema = z.object({
+	id: z.string(),
+	email: z.string(),
+	organizationId: z.string().nullable(),
+	projectId: z.string().nullable(),
+	userId: z.string().nullable(),
+	userEmail: z.string().nullable(),
+	admin: z.boolean(),
+	viaToken: z.boolean(),
+	reason: z.nativeEnum(EmailSuppressionReason),
+	detail: z.string().nullable(),
+	bounces: z.number(),
+	blockedAt: z.date(),
+	liftedAt: z.date(),
+});
+
+function serializeAdminLift(
+	lift: SuppressionLift,
+): z.infer<typeof adminLiftSchema> {
+	return {
+		id: lift.id,
+		email: lift.email,
+		organizationId: lift.organizationId,
+		projectId: lift.projectId,
+		userId: lift.userId,
+		userEmail: lift.userEmail,
+		admin: lift.admin,
+		viaToken: lift.viaToken,
+		reason: lift.reason,
+		detail: lift.detail,
+		bounces: lift.bounces,
+		blockedAt: lift.blockedAt,
+		liftedAt: lift.createdAt,
+	};
+}
+
+// A POST, so that no access log contains the address.
+const searchBlockedRoute = createRoute({
+	method: "post",
+	path: "/email/blocked/search",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({ email: blockedEmailSchema }),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						blocks: z.array(
+							z.object({
+								email: z.string(),
+								organizationId: z.string().nullable(),
+								organizationName: z.string().nullable(),
+								reason: z.nativeEnum(EmailSuppressionReason),
+								detail: z.string().nullable(),
+								createdAt: z.date(),
+								bounces: z.number(),
+							}),
+						),
+						lifts: z.array(adminLiftSchema),
+					}),
+				},
+			},
+			description:
+				"Every block of an address and its latest 100 lifts. A block without an organization applies to every sender.",
+		},
+	},
+});
+
+adminEmail.openapi(searchBlockedRoute, async (c) => {
+	const { blocks, lifts } = await findBlocksAsAdmin(c.req.valid("json").email);
+	return c.json(
+		{
+			blocks: blocks.map(({ id: _id, ...block }) => block),
+			lifts: lifts.map(serializeAdminLift),
+		},
+		200,
+	);
+});
+
+const liftBlockedRoute = createRoute({
+	method: "post",
+	path: "/email/blocked/lift",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						email: blockedEmailSchema,
+						organizationId: z.string().nullable().openapi({
+							description:
+								"Whose complaint or manual block to lift; null for the platform-wide block.",
+						}),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": { schema: z.object({ lift: adminLiftSchema }) },
+			},
+			description:
+				"Lifts one block of any address, whatever its reason and without waiting time or daily limit.",
+		},
+	},
+});
+
+adminEmail.openapi(liftBlockedRoute, async (c) => {
+	const admin = requireUser(c.get("user"));
+	const { email, organizationId } = c.req.valid("json");
+	const lift = await liftBlockAsAdmin(email, organizationId, {
+		userId: admin.id,
+		viaToken: usesApiToken(c),
+	});
+	return c.json({ lift: serializeAdminLift(lift) }, 200);
+});
+
 export default adminEmail;

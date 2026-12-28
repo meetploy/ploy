@@ -1,0 +1,1 @@
+ALTER TABLE "project_file_storage_binding" ADD COLUMN "max_object_size" bigint;

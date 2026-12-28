@@ -1,6 +1,6 @@
 ---
 name: pull-request
-description: Create, update, illustrate, and hand off pull requests in this repo. Use when opening a PR, pushing a branch for review, writing or revising a PR title/description, embedding a screenshot or image in a PR body, syncing a branch with main, or whenever the user mentions "PR", "pull request", "open a PR", "update the PR", or "attach a screenshot to the PR".
+description: Create, update, illustrate, and hand off pull requests in this repo. Use when opening a PR, pushing a branch for review, writing or revising a PR title/description, embedding a screenshot or image in a PR body, syncing a branch with main, setting a PR to auto-merge and following it to production, or whenever the user mentions "PR", "pull request", "open a PR", "update the PR", "auto-merge", or "attach a screenshot to the PR".
 ---
 
 # Pull requests
@@ -127,6 +127,28 @@ Why it is shaped this way:
   ```
 
 To capture the screenshot, drive the local dashboard with Playwright MCP (it can only write under the repo's `.playwright-mcp/`, which is gitignored) — see the `knowledge-base` skill for the viewport/dev-chrome recipe.
+
+## Auto-merge means ship it
+
+When the user asks to set a PR to auto-merge, enable it (`gh pr merge <n> --auto --squash`) and own the PR until it runs in production. Merging is not the end of the task.
+
+1. **Checks.** Watch the required checks with a background job (`gh pr checks <n> --watch`), not by polling in the conversation. On a failing check or a merge conflict, push a fix to the PR branch and keep watching. Never bypass checks.
+2. **Merge.** Confirm the PR merged and note the merge commit: `gh pr view <n> --json mergeCommit --jq .mergeCommit.oid`. The image tag is `v0.0.0-<first 7 chars of that SHA>`.
+3. **Images.** The `release-images` workflow on `main` builds every image for the merge commit. Its last job, `images / trigger-infra-update`, starts `update-image.yml` in `polarlightsllc/infra`. Watch it with `gh run list --commit <sha>` and `gh run watch <id> --exit-status`. Its first job, `decide`, compares the merge with the last released commit and with every run that is unfinished or ended later, and says in its log whether to build. If nothing but tests or documentation differs (the list is in `.github/image-paths.mts`), the run ends there and the change goes live with the next code release. If a newer push is on its way, follow that run instead. After a failed build nothing is lost: the next push builds everything that was not released yet, whatever it changes. "Re-run all jobs" always builds.
+4. **Infra bump.** `update-image` opens an auto-merging PR in `polarlightsllc/infra` titled `chore: <short sha> — <commit title>`. Find it with `gh pr list --repo polarlightsllc/infra --state all --search <short sha>` and confirm it merged. A later image bump also ships the commit, because it contains it.
+5. **Deploy.** The merged infra PR triggers the `deploy` workflow on the infra `main` branch (`tf` and `k8s` jobs). Find it with `gh run list --repo polarlightsllc/infra --workflow deploy --event push` and watch it to success.
+6. **Rollout.** Check with `kubectl` (context `gke_polar-lights-llc_us-central1_infra--us-central1`, namespace `default`) that every `ploy-*` Deployment and StatefulSet runs the new tag and has finished rolling out:
+
+   ```bash
+   kubectl get deploy,sts -n default -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.template.spec.containers[*].image}{"\n"}{end}' | grep meetploy/ploy
+   kubectl rollout status deploy/ploy-api -n default --timeout=10m   # repeat per workload
+   ```
+
+   `ploy-ui` and `ploy-docs` run at zero replicas, and `ploy-builder` scales with its HPA. A builder pod stuck in `ContainerCreating` while it is scheduled is a scale-up, not a failed rollout.
+
+7. **Report.** Once every workload is on the new tag and rolled out, tell the user it is live.
+
+If the infra bump or the deploy fails for a reason that has nothing to do with the change, report it. Do not change shared infrastructure to get past it.
 
 ## CI
 

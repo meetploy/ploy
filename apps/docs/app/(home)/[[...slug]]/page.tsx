@@ -1,3 +1,4 @@
+import { findPath } from "fumadocs-core/server";
 import { createRelativeLink } from "fumadocs-ui/mdx";
 import {
 	DocsPage,
@@ -23,6 +24,29 @@ function canonicalFor(pageUrl: string): string {
 	return `${docsBaseUrl}${pageUrl === "/" ? "" : pageUrl}`;
 }
 
+/**
+ * Name of the docs section a nested page lives in ("Next.js", "Agent SDK"),
+ * so pages that share a short title ("Workflows", "Queues") get distinct
+ * <title>s. Folder names come from meta.json; sections whose pages are hoisted
+ * into the sidebar root (`...workers`) fall back to the section index title.
+ */
+function sectionTitle(slug: string[], pageUrl: string): string | undefined {
+	if (slug.length < 2) {
+		return undefined;
+	}
+
+	const path = findPath(
+		source.pageTree.children,
+		(node) => node.type === "page" && node.url === pageUrl,
+	);
+	const folder = path?.findLast((node) => node.type === "folder");
+	if (folder && typeof folder.name === "string") {
+		return folder.name;
+	}
+
+	return source.getPage(slug.slice(0, 1))?.data.title;
+}
+
 export async function generateMetadata({
 	params,
 }: {
@@ -41,11 +65,17 @@ export async function generateMetadata({
 
 	// The root page's frontmatter title composes to a very short <title> via the
 	// layout template, so it gets an absolute, keyword-carrying title instead.
-	// The visible page H1 (frontmatter title) is unchanged.
+	// Other pages can set `seoTitle` in frontmatter when the short sidebar title
+	// (plus its section) is too thin for search results. The visible page H1
+	// (frontmatter title) is unchanged.
 	const isRoot = page.url === "/";
+	const section = sectionTitle(slug, page.url);
 	const metaTitle = isRoot
 		? "Ploy Documentation — Open-Source Serverless Deployment Platform"
-		: page.data.title;
+		: (page.data.seoTitle ??
+			(section && section !== page.data.title
+				? `${page.data.title} — ${section}`
+				: page.data.title));
 	const description = page.data.description;
 
 	return {

@@ -56,6 +56,14 @@
 		"./dns-import": {
 			"types": "./dist/dns-import/index.d.ts",
 			"import": "./dist/dns-import/index.js"
+		},
+		"./auth-email-sender": {
+			"types": "./dist/auth-email-sender.d.ts",
+			"import": "./dist/auth-email-sender.js"
+		},
+		"./signup-screening": {
+			"types": "./dist/signup-screening/index.d.ts",
+			"import": "./dist/signup-screening/index.js"
 		}
 	},
 	"module": "./dist/index.js",
@@ -72,14 +80,18 @@
 	"dependencies": {
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/email": "workspace:*",
+		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/types": "workspace:*",
 		"@octokit/rest": "22.0.0",
-		"@simplewebauthn/server": "13.1.1",
-		"hono": "4.9.7",
+		"@simplewebauthn/server": "13.3.3",
+		"disposable-email-domains-js": "1.20.0",
+		"hono": "4.13.16",
 		"tldts": "7.4.9",
-		"yaml": "2.8.1",
+		"undici": "8.12.4",
+		"yaml": "2.9.1",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {

@@ -1,0 +1,34 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "Explicit Gateway serving profile",
+	"description": "Schema for PLOY_EDGE_TLS_SERVING_PROFILE. No production timing, address or family defaults are supplied. Use only operator-verified Gateway IPs, never Caddy or customer DNS destinations. Review current and planned publication obligations before enabling verification.",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["gatewayAddresses", "plannedFamilies", "policy"],
+	"properties": {
+		"gatewayAddresses": {
+			"type": "array",
+			"minItems": 1,
+			"uniqueItems": true,
+			"items": { "anyOf": [{ "type": "string", "format": "ipv4" }, { "type": "string", "format": "ipv6" }] }
+		},
+		"plannedFamilies": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["ipv4", "ipv6"] } },
+		"wildcardServername": { "type": "string", "description": "Existing trusted concrete hostname used to observe the platform wildcard; never a literal wildcard SNI." },
+		"policy": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["version", "minimumRounds", "minimumSpanMs", "maximumGapMs", "roundBudgetMs", "maximumReceiptAgeMs", "maximumClockSkewMs", "claimTtlMs", "evidenceTtlMs"],
+			"properties": {
+				"version": { "type": "string", "minLength": 1, "maxLength": 100 },
+				"minimumRounds": { "type": "integer", "minimum": 2, "description": "Full passing matrices, not individual connections; observed span and maximum gap also apply." },
+				"minimumSpanMs": { "type": "integer", "minimum": 1 },
+				"maximumGapMs": { "type": "integer", "minimum": 1 },
+				"roundBudgetMs": { "type": "integer", "minimum": 1, "maximum": 30000 },
+				"maximumReceiptAgeMs": { "type": "integer", "minimum": 1 },
+				"maximumClockSkewMs": { "type": "integer", "minimum": 1 },
+				"claimTtlMs": { "type": "integer", "minimum": 1, "maximum": 60000 },
+				"evidenceTtlMs": { "type": "integer", "minimum": 1, "maximum": 86400000 }
+			}
+		}
+	}
+}

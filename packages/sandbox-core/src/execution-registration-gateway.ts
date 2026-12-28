@@ -28,6 +28,7 @@ export function createExecutionRegistrationGateway(
 	] as const) {
 		routes.post(`/:issuerId/${path}`, async (context) => {
 			context.header("Cache-Control", "no-store");
+			let relayed: Response;
 			try {
 				const request = executionRegistrationRequestSchema.parse(
 					parseExecutionJson(await context.req.text()),
@@ -38,10 +39,20 @@ export function createExecutionRegistrationGateway(
 				) {
 					return context.json({ code: "EXECUTION_REGISTRATION_INVALID" }, 401);
 				}
-				return await relay(path, request);
+				relayed = await relay(path, request);
 			} catch {
 				return context.json({ code: "EXECUTION_REGISTRATION_INVALID" }, 401);
 			}
+			// fetch() responses carry immutable headers, and Hono merges context
+			// headers into whatever the handler returns, so re-wrap the relay reply.
+			return new Response(relayed.body, {
+				status: relayed.status,
+				headers: {
+					"Content-Type":
+						relayed.headers.get("content-type") ?? "application/json",
+					"Cache-Control": "no-store",
+				},
+			});
 		});
 	}
 	return routes;

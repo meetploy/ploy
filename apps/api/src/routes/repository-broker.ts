@@ -9,9 +9,11 @@ import {
 	bindingInput,
 	brokerId,
 	leaseInput,
+	refsInput,
 	repositoryIdentity,
 	repositoryPermissions,
 } from "@/services/repository-broker-policy.js";
+import { listRepositoryRefs } from "@/services/repository-broker-refs.js";
 import {
 	approveRepositoryConsent,
 	authenticateBroker,
@@ -139,6 +141,30 @@ const ok = {
 					pullRequest: z.object({ number: z.number(), url: z.string().url() }),
 					revocation: revocationResponse,
 				}),
+				z.object({
+					repositoryId: brokerId,
+					kind: z.enum(["branches", "pulls", "commit"]),
+					page: z.number(),
+					nextPage: z.number().nullable(),
+					defaultBranch: z.string().nullable(),
+					refs: z
+						.array(z.object({ name: z.string(), sha: z.string() }))
+						.optional(),
+					pulls: z
+						.array(
+							z.object({
+								number: z.number(),
+								title: z.string(),
+								headRef: z.string(),
+								headSha: z.string(),
+								baseRef: z.string(),
+								draft: z.boolean(),
+								crossRepository: z.boolean(),
+							}),
+						)
+						.optional(),
+					commit: z.object({ sha: z.string() }).nullable().optional(),
+				}),
 			]),
 		},
 	},
@@ -149,6 +175,32 @@ function bearer(c: Context) {
 		throw new HTTPException(401, { message: "Bearer token required" });
 	}
 	return value.slice(7);
+}
+function brokerIdParam(c: Context) {
+	const brokerId = c.req.param("brokerId");
+	if (!brokerId) {
+		throw new HTTPException(404, { message: "Repository broker not found" });
+	}
+	return brokerId;
+}
+const consentTicket = z.string().min(40).max(100);
+const consentForm = z
+	.object({
+		ticket: consentTicket,
+		repositoryId: brokerId,
+		confirmation: z.literal("ALLOW"),
+	})
+	.strict();
+function parseConsentInput<T extends z.ZodType>(
+	schema: T,
+	input: unknown,
+	message: string,
+): z.infer<T> {
+	const parsed = schema.safeParse(input);
+	if (!parsed.success) {
+		throw new HTTPException(400, { message });
+	}
+	return parsed.data;
 }
 export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 	const publicRoutes = new OpenAPIHono<ServerTypes>();
@@ -188,7 +240,7 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 				message: "Repository broker is not enabled on this Ploy instance",
 			});
 		}
-		const b = await findBroker(c.req.param("brokerId"));
+		const b = await findBroker(brokerIdParam(c));
 		await liveRegistration(b);
 		const principal = await auth.nativeUserinfo(bearer(c), b.nativeClientId);
 		if (
@@ -204,7 +256,7 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 		return { b, ownerUserId: principal.sub };
 	};
 	const service = async (c: Context) => {
-		const b = await authenticateBroker(c.req.param("brokerId"), bearer(c));
+		const b = await authenticateBroker(brokerIdParam(c), bearer(c));
 		const cleanup =
 			c.req.method === "DELETE" ||
 			c.req.path.endsWith("/commands/status") ||
@@ -323,6 +375,19 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 			c.json(
 				(await authorizeRepository(await service(c), c.req.valid("json")))
 					.selection,
+				200,
+			),
+	);
+	publicRoutes.openapi(
+		createRoute({
+			method: "post",
+			path: "/{brokerId}/grants/refs",
+			request: { params, body: jsonBody(refsInput) },
+			responses: { 200: ok, ...errors },
+		}),
+		async (c) =>
+			c.json(
+				await listRepositoryRefs(await service(c), c.req.valid("json")),
 				200,
 			),
 	);
@@ -461,14 +526,18 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 				401,
 			);
 		}
-		const ticket = z.string().min(40).max(100).parse(c.req.query("ticket"));
+		const ticket = parseConsentInput(
+			consentTicket,
+			c.req.query("ticket"),
+			"Consent link is missing or has an invalid ticket; request a new consent link",
+		);
 		const { b, g } = await pendingConsent(
 			c.req.param("consentId"),
 			ticket,
 			user.id,
 		);
 		await liveRegistration(b);
-		const repos = await eligibleRepositories(user.id);
+		const repos = await eligibleRepositories(user.id, g.permissions);
 		c.header(
 			"Content-Security-Policy",
 			"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -541,14 +610,11 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 		if (!user) {
 			throw new HTTPException(401, { message: "Ploy browser login required" });
 		}
-		const form = z
-			.object({
-				ticket: z.string().min(40).max(100),
-				repositoryId: brokerId,
-				confirmation: z.literal("ALLOW"),
-			})
-			.strict()
-			.parse(await c.req.parseBody());
+		const form = parseConsentInput(
+			consentForm,
+			await c.req.parseBody(),
+			"Invalid consent form; reopen the consent link and try again",
+		);
 		const { b } = await pendingConsent(
 			c.req.param("consentId"),
 			form.ticket,

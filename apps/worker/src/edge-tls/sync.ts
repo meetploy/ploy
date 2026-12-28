@@ -6,6 +6,8 @@ import {
 	eq,
 	listEdgeHostnames,
 	tables,
+	isNull,
+	or,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -18,10 +20,13 @@ import {
 import { forEachWithConcurrency } from "./concurrency.js";
 import { getEdgeTlsConfig, platformHostnames } from "./config.js";
 import { createEdgeTlsGcp } from "./gcp.js";
+import { createServingVerifier, needsServingReset } from "./serving-runtime.js";
 
 import type { CertificateObject } from "./caddy-storage.js";
 import type { EdgeTlsConfig } from "./config.js";
 import type { EdgeTlsGcp, MapEntry } from "./gcp.js";
+import type { ServingPromotionTransaction } from "./serving-promotion.js";
+import type { ServingVerifier } from "./serving-runtime.js";
 
 const CONCURRENCY = 4;
 const EXPIRY_WARNING_MS = 14 * 24 * 60 * 60 * 1000;
@@ -38,6 +43,7 @@ interface DesiredHostname {
 	hostname: string;
 	customDomainId?: string;
 	platform: boolean;
+	ownerOrganizationId?: string;
 }
 
 type EdgeCertificateRow = typeof tables.edgeCertificate.$inferSelect;
@@ -62,8 +68,9 @@ function getGcp(config: EdgeTlsConfig): EdgeTlsGcp {
 
 async function desiredHostnames(
 	config: EdgeTlsConfig,
+	reader?: Parameters<typeof listEdgeHostnames>[0],
 ): Promise<DesiredHostname[]> {
-	const customer = await listEdgeHostnames();
+	const customer = await listEdgeHostnames(reader);
 	return [
 		...platformHostnames(config).map((hostname) => ({
 			hostname,
@@ -72,6 +79,7 @@ async function desiredHostnames(
 		...customer.map((entry) => ({
 			hostname: entry.hostname,
 			customDomainId: entry.customDomainId,
+			ownerOrganizationId: entry.ownerOrganizationId,
 			platform: false,
 		})),
 	];
@@ -116,27 +124,33 @@ async function ensureRows(
 }
 
 async function markCustomDomainVerified(
+	transaction: ServingPromotionTransaction,
 	customDomainId: string,
 	hostname: string,
-): Promise<void> {
-	const updated = await db
+): Promise<{ exists: boolean; changed: boolean }> {
+	const updated = await transaction
 		.update(tables.customDomain)
 		.set({ verified: true, verifiedAt: new Date() })
 		.where(
 			and(
 				eq(tables.customDomain.id, customDomainId),
+				eq(tables.customDomain.domain, hostname),
 				eq(tables.customDomain.verified, false),
 			),
 		)
 		.returning({ id: tables.customDomain.id });
-
 	if (updated.length > 0) {
-		await invalidateSWRCache(`deployment-resolver-target:${hostname}`);
-		logger.info("Custom domain verified by edge certificate", {
-			customDomainId,
-			domain: hostname,
-		});
+		return { exists: true, changed: true };
 	}
+	const existing = await transaction.query.customDomain.findFirst({
+		where: {
+			id: { eq: customDomainId },
+			domain: { eq: hostname },
+			verified: true,
+		},
+		columns: { id: true },
+	});
+	return { exists: !!existing, changed: false };
 }
 
 interface SyncContext {
@@ -148,6 +162,7 @@ interface SyncContext {
 	uploadBudget: number;
 	result: EdgeSyncResult;
 	now: Date;
+	verifyServing: ServingVerifier;
 }
 
 async function syncHostname(
@@ -162,10 +177,11 @@ async function syncHostname(
 	const storageChanged = row?.storageGeneration !== object.generation;
 	const mapEntry = context.entriesByHostname.get(entry.hostname);
 	const entryExists = mapEntry !== undefined;
-	const isWildcardPlatform = entry.hostname === `*.${config.platformDomain}`;
-	const needsPrimary = isWildcardPlatform && !context.hasPrimaryEntry;
-
+	const needsPrimary =
+		entry.hostname === `*.${config.platformDomain}` && !context.hasPrimaryEntry;
 	if (
+		!config.servingProfile &&
+		entry.platform &&
 		certificateExists &&
 		!storageChanged &&
 		entryExists &&
@@ -176,16 +192,13 @@ async function syncHostname(
 		result.unchanged++;
 		return;
 	}
-
 	let fingerprintSha256 = row?.fingerprintSha256 ?? null;
 	let notAfter = row?.notAfter ?? null;
-
-	if (!certificateExists || storageChanged) {
+	if (!certificateExists || storageChanged || !fingerprintSha256) {
 		if (context.uploadBudget <= 0) {
 			return;
 		}
 		context.uploadBudget--;
-
 		const [pemCertificate, pemPrivateKey] = await Promise.all([
 			gcp.downloadObject(config.storageBucket, object.certificateName),
 			gcp.downloadObject(config.storageBucket, object.keyName),
@@ -196,7 +209,6 @@ async function syncHostname(
 			entry.hostname,
 			context.now,
 		);
-
 		if (!certificateExists) {
 			await gcp.createCertificate(
 				id,
@@ -206,40 +218,41 @@ async function syncHostname(
 			);
 			context.certificateIds.add(id);
 		} else if (inspected.fingerprintSha256 !== row?.fingerprintSha256) {
-			// Same SANs, so the map entry keeps pointing at the same resource.
 			await gcp.updateCertificate(id, pemCertificate, pemPrivateKey);
 		}
 		fingerprintSha256 = inspected.fingerprintSha256;
 		notAfter = inspected.notAfter;
 		result.uploaded++;
 	}
-
 	if (!entryExists) {
 		await gcp.createMapEntry(id, { hostname: entry.hostname }, id);
 	}
 	if (needsPrimary) {
-		// Unknown SNI (and clients without SNI) get the platform wildcard.
 		await gcp.createMapEntry(PRIMARY_MAP_ENTRY_ID, { primary: true }, id);
 		context.hasPrimaryEntry = true;
 	}
-
-	// A new map entry stays PENDING for minutes while Google propagates it, and
-	// until it is ACTIVE the Gateway serves the PRIMARY certificate for the
-	// hostname. A renewal patches the certificate behind an entry that already
-	// serves, so a synced hostname stays synced.
-	const served =
-		mapEntry?.state === "ACTIVE" ||
-		(entryExists && row?.state === EdgeCertificateState.SYNCED);
-	const pendingSince = served ? null : (mapEntry?.createdAt ?? null);
+	let established =
+		row?.state === EdgeCertificateState.SYNCED && !storageChanged;
+	if (established && entry.customDomainId) {
+		const domain = await db.query.customDomain.findFirst({
+			where: {
+				id: { eq: entry.customDomainId },
+				domain: { eq: entry.hostname },
+				verified: true,
+			},
+			columns: { id: true },
+		});
+		established = !!domain;
+	}
 	const pendingTooLong =
-		pendingSince !== null &&
-		context.now.getTime() - pendingSince.getTime() >
+		mapEntry?.createdAt &&
+		mapEntry.state !== "ACTIVE" &&
+		context.now.getTime() - mapEntry.createdAt.getTime() >
 			MAP_ENTRY_ACTIVATION_TIMEOUT_MS;
-
 	await db
 		.update(tables.edgeCertificate)
 		.set({
-			state: served
+			state: established
 				? EdgeCertificateState.SYNCED
 				: EdgeCertificateState.ISSUING,
 			storageKey: object.certificateName,
@@ -249,16 +262,125 @@ async function syncHostname(
 			gcpCertificateName: id,
 			gcpMapEntryName: id,
 			lastSyncedAt: context.now,
-			// Surfaced by reportUnservedHostnames.
-			lastError: pendingTooLong
-				? `Certificate map entry still ${mapEntry?.state} after ${MAP_ENTRY_ACTIVATION_TIMEOUT_MS / 60_000} minutes`
-				: null,
 			removalRequestedAt: null,
 		})
 		.where(eq(tables.edgeCertificate.hostname, entry.hostname));
-
-	if (served && entry.customDomainId) {
-		await markCustomDomainVerified(entry.customDomainId, entry.hostname);
+	let newlyVerified = false;
+	const verification = await context.verifyServing(
+		{
+			hostname: entry.hostname,
+			bindingId: entry.customDomainId ?? `routing:${entry.hostname}`,
+			ownerOrganizationId: entry.ownerOrganizationId,
+			certificateResource: id,
+			storageKey: object.certificateName,
+			storageGeneration: object.generation,
+			expectedLeafSha256: fingerprintSha256,
+			mapActive:
+				mapEntry?.state === "ACTIVE" && mapEntry.certificateIds.includes(id),
+			resetEvidence: needsServingReset(row?.lastError),
+		},
+		async (transaction) => {
+			// Re-read desired ownership while fenced; removed/re-added bindings cannot inherit a receipt.
+			if (entry.customDomainId) {
+				const domain = await transaction.query.customDomain.findFirst({
+					where: {
+						id: { eq: entry.customDomainId },
+						domain: { eq: entry.hostname },
+					},
+					columns: { id: true },
+				});
+				if (!domain) {
+					return false;
+				}
+			} else if (
+				!entry.platform &&
+				!(await desiredHostnames(config, transaction)).some(
+					(current) =>
+						current.hostname === entry.hostname && !current.customDomainId,
+				)
+			) {
+				return false;
+			}
+			const changed = await transaction
+				.update(tables.edgeCertificate)
+				.set({ state: EdgeCertificateState.SYNCED, lastError: null })
+				.where(
+					and(
+						eq(tables.edgeCertificate.hostname, entry.hostname),
+						eq(tables.edgeCertificate.storageGeneration, object.generation),
+						eq(tables.edgeCertificate.storageKey, object.certificateName),
+						eq(tables.edgeCertificate.fingerprintSha256, fingerprintSha256),
+						isNull(tables.edgeCertificate.removalRequestedAt),
+						eq(
+							tables.edgeCertificate.lastError,
+							"SERVING_PROOF_ROUND_INCOMPLETE",
+						),
+					),
+				)
+				.returning({ id: tables.edgeCertificate.id });
+			if (changed.length !== 1) {
+				return false;
+			}
+			if (entry.customDomainId) {
+				const marked = await markCustomDomainVerified(
+					transaction,
+					entry.customDomainId,
+					entry.hostname,
+				);
+				newlyVerified = marked.changed;
+				if (!marked.exists) {
+					return false;
+				}
+			}
+			return true;
+		},
+	);
+	if (verification.ready) {
+		if (newlyVerified) {
+			logger.info("Custom domain verified by stable Gateway serving proof", {
+				customDomainId: entry.customDomainId,
+				domain: entry.hostname,
+			});
+		}
+		// At-least-once after commit: a retry also repairs an interrupted invalidation.
+		if (entry.customDomainId) {
+			try {
+				await invalidateSWRCache(
+					`deployment-resolver-target:${entry.hostname}`,
+				);
+			} catch {
+				await db
+					.update(tables.edgeCertificate)
+					.set({ lastError: "SERVING_CACHE_INVALIDATION_PENDING" })
+					.where(
+						and(
+							eq(tables.edgeCertificate.hostname, entry.hostname),
+							or(
+								isNull(tables.edgeCertificate.lastError),
+								eq(
+									tables.edgeCertificate.lastError,
+									"SERVING_CACHE_INVALIDATION_PENDING",
+								),
+							),
+						),
+					);
+			}
+		}
+		if (certificateExists && !storageChanged) {
+			result.unchanged++;
+		}
+	} else if (pendingTooLong) {
+		await db
+			.update(tables.edgeCertificate)
+			.set({
+				lastError: `Certificate map entry still ${mapEntry?.state} after ${MAP_ENTRY_ACTIVATION_TIMEOUT_MS / 60_000} minutes`,
+			})
+			.where(eq(tables.edgeCertificate.hostname, entry.hostname));
+	} else if (verification.reset) {
+		await db
+			.update(tables.edgeCertificate)
+			.set({ lastError: "SERVING_PROOF_RESET_REQUIRED" })
+			.where(eq(tables.edgeCertificate.hostname, entry.hostname));
 	}
 }
 
@@ -385,7 +507,7 @@ async function reportUnservedHostnames(
 		columns: { hostname: true, state: true, lastError: true },
 	});
 	const unserved = rows.filter(
-		(row) => platform.has(row.hostname) || row.lastError !== null,
+		(row) => platform.has(row.hostname) || needsServingReset(row.lastError),
 	);
 
 	for (const row of unserved.slice(0, 50)) {
@@ -429,6 +551,7 @@ export async function runEdgeCertificateSync(
 	config: EdgeTlsConfig = getEdgeTlsConfig(),
 	gcp: EdgeTlsGcp = getGcp(config),
 	now: Date = new Date(),
+	verifyServing: ServingVerifier = createServingVerifier(config, gcp),
 ): Promise<EdgeSyncResult> {
 	const desired = await desiredHostnames(config);
 	const existingRows = await db.query.edgeCertificate.findMany();
@@ -446,6 +569,7 @@ export async function runEdgeCertificateSync(
 	const latest = latestCertificateObjects(objects, config.storagePrefix);
 
 	const context: SyncContext = {
+		verifyServing,
 		config,
 		gcp,
 		certificateIds: new Set(certificates.map((certificate) => certificate.id)),

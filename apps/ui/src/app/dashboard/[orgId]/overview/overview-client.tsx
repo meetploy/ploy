@@ -24,6 +24,8 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { NewProjectDialog } from "@/components/dashboard/new-project-dialog";
+import { AgentSetupPill } from "@/components/shared/agent-setup-pill";
+import { AGENT_SETUP_DISMISSED_COOKIE } from "@/lib/agent-setup";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -61,6 +63,7 @@ interface OrganizationOverviewProps {
 	orgId: string;
 	initialProjectsData: ProjectsResponse | null;
 	initialDomainsData: DomainsResponse | null;
+	showAgentSetup: boolean;
 }
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100];
@@ -80,8 +83,14 @@ export function OrganizationOverview({
 	orgId,
 	initialProjectsData,
 	initialDomainsData,
+	showAgentSetup: initialShowAgentSetup,
 }: OrganizationOverviewProps) {
 	const { selectedOrganization } = useDashboardContext();
+	const [showAgentSetup, setShowAgentSetup] = useState(initialShowAgentSetup);
+	const dismissAgentSetup = () => {
+		document.cookie = `${AGENT_SETUP_DISMISSED_COOKIE}=1; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax`;
+		setShowAgentSetup(false);
+	};
 	const api = useApi();
 	const config = useAppConfig();
 	const router = useRouter();
@@ -321,6 +330,12 @@ export function OrganizationOverview({
 							View and manage domains and projects in this organization
 						</p>
 					</div>
+					{showAgentSetup && (
+						<AgentSetupPill
+							location="dashboard"
+							onDismiss={dismissAgentSetup}
+						/>
+					)}
 				</div>
 
 				{/* Pending Invites */}

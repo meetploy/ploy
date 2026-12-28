@@ -129,5 +129,15 @@ describe("local git backend", () => {
 			onPush,
 		);
 		expect(pushDenied.status).toBe(401);
+
+		const disguisedPush = await handleLocalGitRequest(
+			new Request(
+				"http://localhost/git/org1/app.git/git-receive-pack?service=git-upload-pack",
+				{ method: "POST", headers: { authorization } },
+			),
+			"/org1/app.git/git-receive-pack",
+			onPush,
+		);
+		expect(disguisedPush.status).toBe(401);
 	});
 });

@@ -9,6 +9,7 @@ import {
 	db,
 	EdgeCertificateState,
 	eq,
+	findForeignOrganizationDomainForHostname,
 	OrganizationPlan,
 	ProjectStatus,
 	tables,
@@ -18,6 +19,7 @@ import {
 	getEdgeCnameTarget,
 	getRedirectTargetHost,
 	isPaidPlan,
+	isPlatformHostname,
 	normalizeRedirectTarget,
 } from "@meetploy/shared";
 import { getPairCandidate } from "@meetploy/tools";
@@ -126,6 +128,32 @@ const edgeTlsColumns = {
  * Resolve the project the caller is allowed to manage, or throw 404. Shared by
  * every route in this file so the membership check cannot drift between them.
  */
+/**
+ * Platform hostnames belong to Ploy deployments, and a name inside another
+ * organization's domain belongs to that organization, so neither may be
+ * claimed as a custom domain.
+ */
+async function assertClaimableDomains(
+	domains: string[],
+	organizationId: string,
+): Promise<void> {
+	for (const domain of domains) {
+		if (isPlatformHostname(domain, process.env)) {
+			throw new HTTPException(400, {
+				message: `${domain} is reserved by the platform`,
+			});
+		}
+
+		if (
+			await findForeignOrganizationDomainForHostname(domain, organizationId)
+		) {
+			throw new HTTPException(409, {
+				message: `${domain} belongs to a domain registered by another organization`,
+			});
+		}
+	}
+}
+
 async function getAuthorizedProject(userId: string, projectId: string) {
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
@@ -703,6 +731,8 @@ customDomains.openapi(createCustomDomainRoute, async (c) => {
 
 	requirePaidPlan(plan);
 
+	await assertClaimableDomains([normalizedDomain], project.organizationId);
+
 	const existingDomain = await db.query.customDomain.findFirst({
 		where: {
 			domain: {
@@ -824,6 +854,8 @@ customDomains.openapi(createDomainPairRoute, async (c) => {
 				"Only a root domain or its www subdomain can be set up as a pair",
 		});
 	}
+
+	await assertClaimableDomains([pair.apex, pair.www], project.organizationId);
 
 	const servingDomain = primary === "apex" ? pair.apex : pair.www;
 	const redirectingDomain = primary === "apex" ? pair.www : pair.apex;

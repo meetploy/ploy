@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { shouldVerifyCustomDomainOnRequest } from "./deployment-resolver.js";
+
 import type * as shared from "@meetploy/shared";
 
 vi.mock("@meetploy/cache", () => ({
@@ -18,15 +20,21 @@ vi.mock("@meetploy/cache", () => ({
 
 vi.mock("@meetploy/db", () => ({
 	db: { query: {} },
-	DeploymentStatus: { SUCCESS: "success", PENDING: "pending" },
+	DeploymentStatus: {
+		SUCCESS: "success",
+		PENDING: "pending",
+		UPLOADING: "uploading",
+	},
 	DnsManagementMode: {},
 	eq: vi.fn(),
 	OrganizationStatus: { ACTIVE: "active" },
+	RequestLogs: { FULL: "full", OFF: "off" },
 	ProjectStatus: { ACTIVE: "active" },
 	tables: {},
 }));
 
 vi.mock("@meetploy/logger", () => ({
+	decideRequestLogs: vi.fn(),
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
@@ -37,6 +45,9 @@ vi.mock("@meetploy/shared", async (importOriginal) => ({
 		.resolveWorkerJobCpuLimitsMs,
 	usageLimitsEnforced: (await importOriginal<typeof shared>())
 		.usageLimitsEnforced,
+	domainAndParents: (await importOriginal<typeof shared>()).domainAndParents,
+	isPlatformHostname: (await importOriginal<typeof shared>())
+		.isPlatformHostname,
 	constructPloyUrls: () => ({
 		url: "https://app.example.com",
 		shaUrl: "https://sha.example.com",
@@ -60,6 +71,7 @@ const {
 	buildEnvVars,
 	applySkewPin,
 	resolveDeployment,
+	resolvePreflightDeployment,
 	resolveRuntimeDeployment,
 } = await import("./deployment-resolver.js");
 const { db } = await import("@meetploy/db");
@@ -587,7 +599,13 @@ describe("resolveRuntimeDeployment", () => {
 		getSWRCacheMock.mockClear();
 		(
 			db as unknown as {
-				query: Record<string, { findFirst: ReturnType<typeof vi.fn> }>;
+				query: Record<
+					string,
+					{
+						findFirst: ReturnType<typeof vi.fn>;
+						findMany?: ReturnType<typeof vi.fn>;
+					}
+				>;
 			}
 		).query = {
 			deployment: {
@@ -605,19 +623,72 @@ describe("resolveRuntimeDeployment", () => {
 					},
 				}),
 			},
-			organizationDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			organizationDomain: {
+				findFirst: vi.fn().mockResolvedValue(undefined),
+				findMany: vi.fn().mockResolvedValue([]),
+			},
 			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
 			project: { findFirst: vi.fn().mockResolvedValue(undefined) },
 		};
 
-		await expect(
-			resolveRuntimeDeployment("proj", "dep", "Unknown.Example.com"),
-		).rejects.toMatchObject({ status: 404 });
+		const result = await resolveRuntimeDeployment(
+			"proj",
+			"dep",
+			"Unknown.Example.com",
+		);
 
+		expect(result).toMatchObject({ projectId: "proj", deploymentId: "dep" });
 		expect(getSWRCacheMock.mock.calls.map((call) => call[0])).toEqual([
 			"deployment-resolver-runtime-project:proj:dep",
 			"deployment-resolver-target:unknown.example.com",
+			"deployment-resolver:runtime:proj:dep:unknown",
 		]);
+	});
+
+	it("refuses a source host that now serves another project", async () => {
+		(
+			db as unknown as {
+				query: Record<
+					string,
+					{
+						findFirst: ReturnType<typeof vi.fn>;
+						findMany?: ReturnType<typeof vi.fn>;
+					}
+				>;
+			}
+		).query = {
+			deployment: {
+				findFirst: vi.fn().mockResolvedValue({
+					id: "dep",
+					project: {
+						id: "proj",
+						kind: "dynamic",
+						organizationId: "org",
+						deploymentUrl: "app",
+						status: "active",
+						ai: false,
+						logLevel: "info",
+						organization: { status: "active" },
+					},
+				}),
+			},
+			organizationDomain: {
+				findFirst: vi.fn().mockResolvedValue(undefined),
+				findMany: vi.fn().mockResolvedValue([]),
+			},
+			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			project: {
+				findFirst: vi.fn().mockResolvedValue({
+					id: "other-project",
+					deploymentUrl: "taken",
+					latestDeploymentId: "other-dep",
+				}),
+			},
+		};
+
+		await expect(
+			resolveRuntimeDeployment("proj", "dep", "taken"),
+		).rejects.toMatchObject({ status: 404 });
 	});
 });
 
@@ -637,10 +708,19 @@ describe("resolveDeployment", () => {
 			.mockResolvedValueOnce(undefined);
 		(
 			db as unknown as {
-				query: Record<string, { findFirst: ReturnType<typeof vi.fn> }>;
+				query: Record<
+					string,
+					{
+						findFirst: ReturnType<typeof vi.fn>;
+						findMany?: ReturnType<typeof vi.fn>;
+					}
+				>;
 			}
 		).query = {
-			organizationDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			organizationDomain: {
+				findFirst: vi.fn().mockResolvedValue(undefined),
+				findMany: vi.fn().mockResolvedValue([]),
+			},
 			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
 			project: { findFirst: projectFindFirst },
 		};
@@ -662,10 +742,19 @@ describe("resolveDeployment", () => {
 		const projectFindFirst = vi.fn().mockResolvedValue(undefined);
 		(
 			db as unknown as {
-				query: Record<string, { findFirst: ReturnType<typeof vi.fn> }>;
+				query: Record<
+					string,
+					{
+						findFirst: ReturnType<typeof vi.fn>;
+						findMany?: ReturnType<typeof vi.fn>;
+					}
+				>;
 			}
 		).query = {
-			organizationDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			organizationDomain: {
+				findFirst: vi.fn().mockResolvedValue(undefined),
+				findMany: vi.fn().mockResolvedValue([]),
+			},
 			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
 			project: { findFirst: projectFindFirst },
 		};
@@ -807,5 +896,130 @@ describe("service bindings", () => {
 
 		expect(result.serviceBindings).toBeUndefined();
 		expect(result.unavailableServiceBindings).toEqual(["API"]);
+	});
+});
+function registerRequestVerificationPolicyTests() {
+	describe("custom domain request verification policy", () => {
+		it.each([
+			{ env: {}, allowed: true },
+			{ env: { CUSTOM_DOMAIN_VERIFY_ON_REQUEST: "false" }, allowed: false },
+			{ env: { EDGE_TLS_ENABLED: "true" }, allowed: false },
+			{
+				env: {
+					EDGE_TLS_ENABLED: "true",
+					CUSTOM_DOMAIN_VERIFY_ON_REQUEST: "true",
+				},
+				allowed: false,
+			},
+			{
+				env: {
+					EDGE_TLS_ENABLED: "true",
+					CUSTOM_DOMAIN_VERIFY_ON_REQUEST: "false",
+				},
+				allowed: false,
+			},
+			{
+				env: {
+					EDGE_TLS_ENABLED: "false",
+					CUSTOM_DOMAIN_VERIFY_ON_REQUEST: "true",
+				},
+				allowed: true,
+			},
+		])(
+			"does not admit fallback-certificate requests in Gateway mode: %o",
+			({ env, allowed }) => {
+				expect(shouldVerifyCustomDomainOnRequest(env)).toBe(allowed);
+			},
+		);
+	});
+}
+registerRequestVerificationPolicyTests();
+
+describe("resolvePreflightDeployment", () => {
+	function mockDeployment(found: unknown) {
+		const deploymentFindFirst = vi
+			.fn()
+			.mockResolvedValueOnce(found)
+			.mockResolvedValueOnce({
+				id: "deployment",
+				commitSha: "abc123",
+				branch: "main",
+				skewProtection: true,
+			});
+		const projectFindFirst = vi.fn().mockResolvedValue({
+			id: "project",
+			organization: { plan: "pro" },
+			environmentVariables: [{ key: "API_URL", value: "https://api" }],
+		});
+		(
+			db as unknown as {
+				query: {
+					deployment: { findFirst: typeof deploymentFindFirst };
+					project: { findFirst: typeof projectFindFirst };
+				};
+			}
+		).query = {
+			deployment: { findFirst: deploymentFindFirst },
+			project: { findFirst: projectFindFirst },
+		};
+		return deploymentFindFirst;
+	}
+
+	it("resolves a deployment that is still uploading, with its env and limits", async () => {
+		const deploymentFindFirst = mockDeployment({
+			id: "deployment",
+			project: {
+				id: "project",
+				kind: "dynamic",
+				organizationId: "org",
+				deploymentUrl: "app",
+				status: "active",
+				ai: false,
+				logLevel: null,
+				organization: { status: "active" },
+			},
+		});
+
+		const result = await resolvePreflightDeployment("project", "deployment");
+
+		expect(deploymentFindFirst.mock.calls[0]?.[0]).toMatchObject({
+			where: {
+				id: { eq: "deployment" },
+				projectId: { eq: "project" },
+				status: { eq: "uploading" },
+			},
+		});
+		expect(result).toMatchObject({
+			projectId: "project",
+			deploymentId: "deployment",
+			projectKind: "dynamic",
+			organizationId: "org",
+			cpuLimitMs: 30_000,
+			environmentVariables: {
+				API_URL: "https://api",
+				PLOY_DEPLOYMENT_ID: "deployment",
+			},
+		});
+	});
+
+	it.each([
+		["no uploading deployment", undefined],
+		[
+			"an inactive project",
+			{
+				id: "deployment",
+				project: {
+					id: "project",
+					status: "deleted",
+					organization: { status: "active" },
+				},
+			},
+		],
+	])("returns null for %s", async (_name, found) => {
+		mockDeployment(found);
+
+		await expect(
+			resolvePreflightDeployment("project", "deployment"),
+		).resolves.toBeNull();
 	});
 });

@@ -54,8 +54,12 @@ function __ployNormalizeAiRunBody(model, inputs, options) {
 		...inputs,
 	};
 
-	if ("prompt" in body && !("messages" in body)) {
-		body.messages = [{ role: "user", content: body.prompt }];
+	if ("prompt" in body) {
+		// Ploy's AI proxy rejects a top-level prompt (a stored-prompt
+		// reference upstream); messages take precedence when both are given.
+		if (!("messages" in body)) {
+			body.messages = [{ role: "user", content: body.prompt }];
+		}
 		delete body.prompt;
 	}
 

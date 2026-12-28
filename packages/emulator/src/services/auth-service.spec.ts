@@ -92,7 +92,9 @@ describe("emulator auth", () => {
 			}),
 		});
 		expect(signup.status).toBe(200);
-		expect(signup.headers.get("Set-Cookie")).toBeNull();
+		expect(signup.headers.get("Set-Cookie") ?? "").not.toContain(
+			"ploy_session=",
+		);
 
 		manager.emulatorDb
 			.prepare("UPDATE auth_settings SET allow_signups = 0 WHERE id = 1")
@@ -219,7 +221,7 @@ describe("emulator auth", () => {
 			"http://localhost:4003/oauth/github?redirectTo=http://localhost:3000/app",
 			{ headers: { "X-Forwarded-Host": "localhost:3000" } },
 		);
-		const location = new URL(res.headers.get("Location")!);
+		const location = new URL(res.headers.get("Location") ?? "");
 		expect(location.searchParams.get("redirect_uri")).toBe(
 			"http://localhost:3000/_ploy/auth/callback/github",
 		);
@@ -354,7 +356,9 @@ it("requires verification before issuing a new local session", async () => {
 		}),
 	});
 	expect(response.status).toBe(200);
-	expect(response.headers.get("Set-Cookie")).toBeNull();
+	const cookies = response.headers.get("Set-Cookie") ?? "";
+	expect(cookies).not.toContain("ploy_session=");
+	expect(cookies).toContain("ploy_auth_verify=");
 	expect(await response.json()).toMatchObject({
 		emailVerificationRequired: true,
 	});

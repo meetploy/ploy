@@ -584,6 +584,34 @@ function AttemptCard({
 	return <LoadingCard message="Preparing your deployment…" />;
 }
 
+function FinishSetupCard({
+	callbackUrl,
+	description,
+}: {
+	callbackUrl: string;
+	description: string;
+}) {
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Finish setting up Ploy</CardTitle>
+				<CardDescription>{description}</CardDescription>
+			</CardHeader>
+			<CardFooter>
+				<Button
+					render={
+						<Link
+							href={`/onboarding?callbackUrl=${encodeURIComponent(callbackUrl)}`}
+						/>
+					}
+				>
+					Continue setup
+				</Button>
+			</CardFooter>
+		</Card>
+	);
+}
+
 export function DeployButtonClient() {
 	const api = useApi();
 	const router = useRouter();
@@ -649,6 +677,13 @@ export function DeployButtonClient() {
 		content = <LoadingCard message="Checking your Ploy account…" />;
 	} else if (!isAuthenticated || userError) {
 		content = <SignInCard callbackUrl={currentUrl} />;
+	} else if (userData.user.paymentMethodRequired) {
+		content = (
+			<FinishSetupCard
+				callbackUrl={currentUrl}
+				description="Start your free trial or redeem an invite code before deploying this template."
+			/>
+		);
 	} else if (attemptId) {
 		content = attemptQuery.isLoading ? (
 			<LoadingCard message="Loading your deployment…" />
@@ -681,25 +716,10 @@ export function DeployButtonClient() {
 		);
 	} else if (!organizationsData?.organizations.length) {
 		content = (
-			<Card>
-				<CardHeader>
-					<CardTitle>Finish setting up Ploy</CardTitle>
-					<CardDescription>
-						Create or join an organization before deploying this template.
-					</CardDescription>
-				</CardHeader>
-				<CardFooter>
-					<Button
-						render={
-							<Link
-								href={`/onboarding?callbackUrl=${encodeURIComponent(currentUrl)}`}
-							/>
-						}
-					>
-						Continue setup
-					</Button>
-				</CardFooter>
-			</Card>
+			<FinishSetupCard
+				callbackUrl={currentUrl}
+				description="Create or join an organization before deploying this template."
+			/>
 		);
 	} else {
 		content = (

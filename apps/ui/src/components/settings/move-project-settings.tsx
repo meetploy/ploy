@@ -5,6 +5,7 @@ import * as React from "react";
 import { toast } from "sonner";
 
 import { useAnalytics } from "@/lib/analytics";
+import { errorMessage } from "@/lib/error-message";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -78,9 +79,9 @@ export function MoveProjectSettings({
 
 			router.push(`/dashboard/${targetOrgId}/${projectId}`);
 		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : "Failed to move project",
-			);
+			toast.error("Project was not moved", {
+				description: errorMessage(error, "Failed to move project"),
+			});
 		}
 	};
 
@@ -114,14 +115,26 @@ export function MoveProjectSettings({
 						</div>
 						<div>
 							<h4 className="text-sm font-medium text-destructive">
-								Databases and other bindings are not moved
+								Projects with their own data cannot be moved
 							</h4>
 							<p className="text-sm text-muted-foreground mt-1">
-								Bindings such as databases, queues, workflows, caches, and file
-								storage belong to the current organization and will not be
-								moved. New, empty bindings will be created in the target
-								organization the next time they are used. Existing data stays in
-								the current organization and is not migrated.
+								Databases, sign-in, state, queues, workflows, timers, caches,
+								and file storage belong to the current organization, and their
+								data stays there. If this project uses any of them, create a new
+								project in the other organization instead. It starts without
+								this data. Code in a Ploy Git repository has to be copied to a
+								repository of that organization first.
+							</p>
+							<p className="text-sm text-muted-foreground mt-2">
+								To move this project without the data, remove these sections and
+								agentSDK from ploy.yaml and deploy the production branch. Keep
+								ploy.yaml with its other settings, such as its kind. For
+								databases, remove their migration files in the same change, or
+								the deployment fails and the running version loses its database.
+								Removing sign-in permanently deletes its settings, its signing
+								secret, and the social login credentials. Messages, workflow
+								runs, and timers that are still waiting are not cancelled. They
+								may run later if you add these sections again.
 							</p>
 						</div>
 					</div>
@@ -152,6 +165,12 @@ export function MoveProjectSettings({
 					</Select>
 				</div>
 
+				{moveProject.error ? (
+					<p role="alert" className="text-sm text-destructive">
+						{errorMessage(moveProject.error, "Failed to move project")}
+					</p>
+				) : null}
+
 				<AlertDialog>
 					<AlertDialogTrigger
 						render={
@@ -170,10 +189,8 @@ export function MoveProjectSettings({
 								This will move "{projectName}"
 								{targetOrg ? ` to "${targetOrg.name}"` : ""}. Members of the
 								current organization will lose access unless they belong to the
-								target organization. Bindings such as databases, queues,
-								workflows, caches, and file storage will not be moved — they
-								will be created fresh in the target organization, and existing
-								data stays in the current organization.
+								target organization. A project that uses databases, state,
+								queues, or other data of the current organization is not moved.
 							</AlertDialogDescription>
 						</AlertDialogHeader>
 						<AlertDialogFooter>

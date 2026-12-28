@@ -1,5 +1,7 @@
 import { connect } from "node:tls";
 
+import { requestJobRun } from "@/jobs/wake.js";
+
 import { db, EdgeCertificateState, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -93,6 +95,9 @@ export async function runEdgeSweep(
 	await forEachWithConcurrency(due, CONCURRENCY, async (row) => {
 		try {
 			await handshake(config, row.hostname);
+			// Caddy stored the certificate before finishing the handshake, so the
+			// sync can upload it now instead of on its next interval.
+			requestJobRun("edge-tls-sync");
 			await db
 				.update(tables.edgeCertificate)
 				.set({ lastSweptAt: new Date() })

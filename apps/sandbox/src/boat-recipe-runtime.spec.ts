@@ -32,18 +32,22 @@ function fixture() {
 }
 
 describe("Boat recipe launch safety", () => {
-	test("rejects task-supervisor even when an existing machine could be reused", async () => {
-		const { api, runtime } = fixture();
-		await expect(
-			runtime.launch({
-				...spec,
-				capabilityProfile: "task-supervisor",
-				previousHandle: "bx_previous",
-			}),
-		).rejects.toThrow("task-supervisor");
-		expect(api.get).not.toHaveBeenCalled();
-		expect(api.create).not.toHaveBeenCalled();
-	});
+	test.each(["task-supervisor", "minimal-supervisor"] as const)(
+		"rejects %s even when an existing machine could be reused",
+		async (capabilityProfile) => {
+			const { api, runtime } = fixture();
+			// Boat cannot bound guest capabilities, so no supervisor profile is accepted.
+			await expect(
+				runtime.launch({
+					...spec,
+					capabilityProfile,
+					previousHandle: "bx_previous",
+				}),
+			).rejects.toThrow("task-supervisor isolation is not verified");
+			expect(api.get).not.toHaveBeenCalled();
+			expect(api.create).not.toHaveBeenCalled();
+		},
+	);
 
 	test("does not claim that a digest-pinned OCI image runs on Boat", async () => {
 		const { api, runtime } = fixture();
@@ -90,6 +94,7 @@ describe("Boat recipe launch safety", () => {
 					noEnv: true,
 				}),
 			}),
+			expect.any(Function),
 		);
 		await expect(runtime.launch(spec)).rejects.toThrow("snapshot-global");
 		expect(api.getNamedSnapshot).toHaveBeenLastCalledWith({
@@ -197,3 +202,38 @@ test("a bounded native resume cannot fall back to a larger unapproved machine", 
 	expect(api.create).not.toHaveBeenCalled();
 	expect(destroy).not.toHaveBeenCalled();
 });
+
+test.each([
+	["with a recipe", "boat-template:snapshot-project"],
+	["without a recipe", ""],
+])(
+	"a size the caller asked for is never replaced by another one at resume, %s",
+	async (_name, image) => {
+		const resume = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("type_too_small: disk does not fit"))
+			.mockResolvedValue({});
+		const api = {
+			get: vi.fn().mockResolvedValue({
+				sandbox: { state: "archived", snapshotAvailable: true },
+			}),
+			resume,
+			create: vi.fn(),
+		};
+		const runtime = new BoatRuntime({ api: api as unknown as BoatApi });
+		const destroy = vi.spyOn(runtime, "destroy");
+		await expect(
+			runtime.launch({
+				...spec,
+				image,
+				machineType: "default",
+				requireMachineType: true,
+				previousHandle: "bx_existing",
+			}),
+		).rejects.toThrow("type_too_small");
+		expect(resume).toHaveBeenCalledOnce();
+		expect(resume.mock.calls[0][0].resumeRequest.type).toBe("default");
+		expect(api.create).not.toHaveBeenCalled();
+		expect(destroy).not.toHaveBeenCalled();
+	},
+);

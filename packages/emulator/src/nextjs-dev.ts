@@ -5,13 +5,22 @@
  * and sets up DB clients that proxy to it for development with `next dev`.
  */
 
+import { devRequestOrigin, serveDevAuth } from "@meetploy/nextjs/dev-auth";
 import { createDevCache } from "@meetploy/nextjs/dev-cache";
+import { installFetchRuntimeParity } from "@meetploy/nextjs/dev-fetch";
+import { encodeDbParams, initializeFileStorage } from "@meetploy/shared";
 
 import { createAiBinding } from "./ai-binding.js";
 import { loadEnvVars } from "./config/env.js";
-import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
+import {
+	getFileStorageName,
+	readPloyConfig,
+	type FileStorageBindingValue,
+	type PloyConfig,
+} from "./config/ploy-config.js";
 import { resolveDevAiBindings } from "./dev-ai.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
+import { prepareLocalAuthDatabases } from "./utils/auth-database.js";
 import { ensureDataDir } from "./utils/paths.js";
 import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
 
@@ -21,10 +30,16 @@ import type {
 	D1ExecResult,
 	DBPreparedStatement,
 	DBResult,
+	FileStorageBinding,
 	PloyAuth,
+	PloyAuthPasswordSignInResult,
 	PloyAuthProvider,
+	PloyAuthSession,
+	PloyAuthSignInResult,
+	PloyAuthSignUpResult,
 	PloyProviderToken,
 	PloyUser,
+	PloyUserSignInMethods,
 	StateBinding,
 	StateUpdateDoc,
 } from "@meetploy/types";
@@ -37,7 +52,7 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
 export interface PloyDevConfig {
 	/**
 	 * Path to ploy.yaml configuration.
-	 * @default "./ploy.yaml"
+	 * @default the file `ploy dev -c` names, else "./ploy.yaml"
 	 */
 	configPath?: string;
 	/**
@@ -420,6 +435,16 @@ function createDevState(stateName: string, apiUrl: string): StateBinding {
  * Create a mock Database for local development.
  * Proxies requests to the emulator's mock server.
  */
+function createDevFileStorage(
+	value: FileStorageBindingValue,
+	apiUrl: string,
+): FileStorageBinding {
+	return initializeFileStorage(
+		{ fetch: async (input, init) => await fetch(input, init) },
+		`${apiUrl}/fs/${encodeURIComponent(getFileStorageName(value))}/`,
+	) as FileStorageBinding;
+}
+
 function createDevDB(databaseId: string, apiUrl: string): Database {
 	const db: Database = {
 		async dump(): Promise<ArrayBuffer> {
@@ -441,7 +466,7 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
 			const stmt: DBPreparedStatement = {
 				__db_data: { query, params: boundParams },
 				bind(...values: unknown[]) {
-					boundParams = values;
+					boundParams = encodeDbParams(values);
 					stmt.__db_data = { query, params: boundParams };
 					return stmt;
 				},
@@ -560,7 +585,71 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
  * Proxies token verification to the emulator's mock server.
  */
 function createDevPloyAuth(apiUrl: string): PloyAuth {
+	// Emails link to the address the current request came in on, like in
+	// production, or to the emulator's own auth pages outside of a request.
+	const publicOrigin = () => devRequestOrigin() ?? new URL(apiUrl).origin;
 	return {
+		async signup(email, password, metadata, options) {
+			const account = { email, password, metadata };
+			// Like in production, the call without options sends no email.
+			if (!options) {
+				return await devAuthPost<PloyAuthSignUpResult>(
+					apiUrl,
+					"/signup",
+					account,
+				);
+			}
+			const { ip, redirect, transport } = options;
+			return await devAuthPost<PloyAuthSignUpResult>(
+				apiUrl,
+				"/signup",
+				{ ...account, redirect, transport, clientIp: ip },
+				publicOrigin(),
+			);
+		},
+		async signin(email, password, options) {
+			return await devAuthPost<PloyAuthPasswordSignInResult>(
+				apiUrl,
+				"/signin",
+				{
+					email,
+					password,
+					transport: options?.transport,
+					clientIp: options?.ip,
+				},
+			);
+		},
+		async requestEmailCode(email, options) {
+			const { ip, metadata, redirect } = options ?? {};
+			await devAuthPost(
+				apiUrl,
+				"/email-code",
+				{ email, metadata, redirect, clientIp: ip },
+				publicOrigin(),
+			);
+		},
+		async verifyEmailCode(email, code, options) {
+			return await devAuthPost<{ user: PloyUser; session: PloyAuthSession }>(
+				apiUrl,
+				"/email-code/verify",
+				{ email, code, transport: "token", clientIp: options?.ip },
+			);
+		},
+		async requestPasswordReset(email, options) {
+			await devAuthPost(
+				apiUrl,
+				"/password/forgot",
+				{ email, redirect: options?.redirect, clientIp: options?.ip },
+				publicOrigin(),
+			);
+		},
+		async resetPassword(token, password, options) {
+			await devAuthPost(apiUrl, "/password/reset", {
+				token,
+				password,
+				clientIp: options?.ip,
+			});
+		},
 		async getUser(token: string): Promise<PloyUser | null> {
 			try {
 				const response = await fetch(`${apiUrl}/auth/me`, {
@@ -607,7 +696,89 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 			}
 			throw new Error(`Provider token request failed: ${response.status}`);
 		},
+		async getSignInMethods(
+			userIds: string[],
+		): Promise<PloyUserSignInMethods[]> {
+			const response = await fetch(`${apiUrl}/auth/users/sign-in-methods`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ userIds }),
+			});
+			if (!response.ok) {
+				throw new Error(`Sign-in methods request failed: ${response.status}`);
+			}
+			return ((await response.json()) as { users: PloyUserSignInMethods[] })
+				.users;
+		},
+		async signInWithIdToken(input, options) {
+			const { provider, ...body } = input;
+			return await devAuthPost<PloyAuthSignInResult>(
+				apiUrl,
+				`/oauth/${encodeURIComponent(provider)}/id-token`,
+				{ ...body, clientIp: options?.ip },
+			);
+		},
+		async refreshSession(refreshToken, options) {
+			return (
+				await devAuthPost<{ session: PloyAuthSession }>(apiUrl, "/token", {
+					grant_type: "refresh_token",
+					refresh_token: refreshToken,
+					clientIp: options?.ip,
+				})
+			).session;
+		},
+		async revokeSession(token) {
+			await devAuthPost(apiUrl, "/token/revoke", { token });
+		},
+		async issueSession(userId, options) {
+			return await devAuthPost<{ user: PloyUser; session: PloyAuthSession }>(
+				apiUrl,
+				"/sessions",
+				{ userId, clientIp: options?.ip },
+			);
+		},
+		async deleteUser(userId, options) {
+			const data = await devAuthPost<{
+				revokedProviders: PloyAuthProvider[];
+			}>(apiUrl, "/users/delete", {
+				userId,
+				revokeProviderTokens: options?.revokeProviderTokens === true,
+			});
+			return { revokedProviders: data.revokedProviders };
+		},
 	};
+}
+
+/**
+ * POST to the emulator's auth routes, throwing its error like the binding. A
+ * call that sends an email names the origin its links point to.
+ */
+async function devAuthPost<T = unknown>(
+	apiUrl: string,
+	path: string,
+	body: Record<string, unknown>,
+	publicOrigin?: string,
+): Promise<T> {
+	const response = await fetch(`${apiUrl}/auth${path}`, {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			"X-Ploy-Auth-Transport": "binding",
+			...(publicOrigin ? { "X-Ploy-Public-Origin": publicOrigin } : {}),
+		},
+		body: JSON.stringify(body),
+	});
+	const data = (await response.json().catch(() => ({}))) as T & {
+		message?: string;
+		code?: string;
+	};
+	if (!response.ok) {
+		throw Object.assign(new Error(data.message ?? "Auth request failed"), {
+			status: response.status,
+			code: data.code,
+		});
+	}
+	return data;
 }
 
 // Store mock server and db manager for cleanup
@@ -667,18 +838,18 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		return;
 	}
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
+	installFetchRuntimeParity();
 	try {
 		// Check if running under `pnpm ploy dev` which manages its own mock server
 		const cliMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
 		if (cliMockServerUrl) {
 			// When running under `ploy dev`, the CLI already started the mock server.
 			// We just need to set up the DB clients to point to it.
-			const configPath = config?.configPath ?? "./ploy.yaml";
 			const projectDir = process.cwd();
 
 			let ployConfig: PloyConfig;
 			try {
-				ployConfig = readPloyConfig(projectDir, configPath);
+				ployConfig = readPloyConfig(projectDir, config?.configPath);
 			} catch {
 				if (
 					config?.bindings?.db ||
@@ -712,6 +883,8 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 				ployConfig.state && Object.keys(ployConfig.state).length > 0;
 			const hasCacheBindings =
 				ployConfig.cache && Object.keys(ployConfig.cache).length > 0;
+			const hasFsBindings =
+				ployConfig.fs && Object.keys(ployConfig.fs).length > 0;
 			const hasAuthConfig = !!ployConfig.auth;
 			const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
@@ -721,6 +894,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 				!hasDbBindings &&
 				!hasStateBindings &&
 				!hasCacheBindings &&
+				!hasFsBindings &&
 				!hasAuthConfig &&
 				!hasAiConfig &&
 				!hasEnvVars
@@ -751,9 +925,15 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 					env[bindingName] = createDevCache(cacheName, cliMockServerUrl);
 				}
 			}
+			if (hasFsBindings && ployConfig.fs) {
+				for (const [bindingName, value] of Object.entries(ployConfig.fs)) {
+					env[bindingName] = createDevFileStorage(value, cliMockServerUrl);
+				}
+			}
 
 			// Add PLOY_AUTH binding if auth is configured
 			if (hasAuthConfig) {
+				serveDevAuth(cliMockServerUrl);
 				env.PLOY_AUTH = createDevPloyAuth(cliMockServerUrl);
 			}
 			if (hasAiConfig) {
@@ -795,13 +975,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			return;
 		}
 
-		const configPath = config?.configPath ?? "./ploy.yaml";
 		const projectDir = process.cwd();
 
 		// Read ploy.yaml config or use manual bindings
 		let ployConfig: PloyConfig;
 		try {
-			ployConfig = readPloyConfig(projectDir, configPath);
+			ployConfig = readPloyConfig(projectDir, config?.configPath);
 		} catch {
 			if (
 				config?.bindings?.db ||
@@ -838,6 +1017,8 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			ployConfig.state && Object.keys(ployConfig.state).length > 0;
 		const hasCacheBindings =
 			ployConfig.cache && Object.keys(ployConfig.cache).length > 0;
+		const hasFsBindings =
+			ployConfig.fs && Object.keys(ployConfig.fs).length > 0;
 		const hasAuthConfig = !!ployConfig.auth;
 		const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
@@ -847,6 +1028,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			!hasDbBindings &&
 			!hasStateBindings &&
 			!hasCacheBindings &&
+			!hasFsBindings &&
 			!hasAuthConfig &&
 			!hasAiConfig &&
 			!hasEnvVars
@@ -859,6 +1041,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 		// Initialize SQLite databases
 		dbManager = initializeDatabases(projectDir);
+		prepareLocalAuthDatabases(ployConfig, dbManager);
 
 		// Start mock server
 		mockServer = await startMockServer(dbManager, ployConfig, {});
@@ -886,8 +1069,15 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			}
 		}
 
+		if (hasFsBindings && ployConfig.fs) {
+			for (const [bindingName, value] of Object.entries(ployConfig.fs)) {
+				env[bindingName] = createDevFileStorage(value, apiUrl);
+			}
+		}
+
 		// Add PLOY_AUTH binding if auth is configured
 		if (hasAuthConfig) {
+			serveDevAuth(apiUrl);
 			env.PLOY_AUTH = createDevPloyAuth(apiUrl);
 			// Also set auth URL for client-side auth provider in development
 			process.env.NEXT_PUBLIC_PLOY_AUTH_URL = `${apiUrl}/auth`;

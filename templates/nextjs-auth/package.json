@@ -4,12 +4,13 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "ploy build",
-		"dev": "ploy dev"
+		"build": "next build",
+		"dev": "ploy dev",
+		"start": "next start"
 	},
 	"dependencies": {
 		"@meetploy/nextjs": "latest",
-		"next": "16.1.4",
+		"next": "16.4.5",
 		"react": "19.2.3",
 		"react-dom": "19.2.3"
 	},
@@ -18,6 +19,6 @@
 		"@types/node": "22.10.2",
 		"@types/react": "19.2.9",
 		"@types/react-dom": "19.2.3",
-		"typescript": "5.7.2"
+		"typescript": "7.1.2"
 	}
 }

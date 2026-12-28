@@ -438,7 +438,8 @@ describe("reply relay", () => {
 		try {
 			const relay = await forwardWithRelay();
 			const forwarded = sendRaw.mock.calls[0][0];
-			expect(forwarded.from).toBe(relay.address);
+			expect(forwarded.from).toMatch(/^".+ via Ploy" </);
+			expect(forwarded.from).toBe(messageHeader(forwarded.raw, "from"));
 			expect(messageHeader(forwarded.raw, "from")).toContain(
 				`<${relay.address}>`,
 			);
@@ -492,20 +493,25 @@ describe("reply relay", () => {
 		expect(row.status).toBe(EmailInboundStatus.RECEIVED);
 	});
 
-	test("ignores unknown and expired relay addresses", async () => {
+	test("ignores unknown relay addresses", async () => {
+		const unknown = replyNotification(
+			`support+ploy-${randomBytes(10).toString("hex")}@${domain}`,
+		);
+		await recordInboundEmail(unknown);
+		expect(await rows(unknown.sesMessageId)).toEqual([]);
+	});
+
+	test("relay addresses never expire", async () => {
 		const relay = await forwardWithRelay();
+		// Rows from before relays stopped expiring still carry a past expiry.
 		await db
 			.update(tables.emailReplyRelay)
 			.set({ expiresAt: new Date(Date.now() - 1000) })
 			.where(eq(tables.emailReplyRelay.id, relay.id));
-		const expired = replyNotification(relay.address);
-		const unknown = replyNotification(
-			`support+ploy-${randomBytes(10).toString("hex")}@${domain}`,
-		);
-		await recordInboundEmail(expired);
-		await recordInboundEmail(unknown);
-		expect(await rows(expired.sesMessageId)).toEqual([]);
-		expect(await rows(unknown.sesMessageId)).toEqual([]);
+		const parsed = replyNotification(relay.address);
+		await recordInboundEmail(parsed);
+		const [row] = await rows(parsed.sesMessageId);
+		expect(row.status).toBe(EmailInboundStatus.RECEIVED);
 	});
 
 	test("relays the reply to the original sender", async () => {
@@ -541,9 +547,59 @@ describe("reply relay", () => {
 		});
 		expect(updated!.references).toContain(result.sent.messageId);
 		expect(updated!.inReplyTo).toBe(result.sent.messageId);
-		expect(updated!.expiresAt.getTime()).toBeGreaterThanOrEqual(
-			relay.expiresAt.getTime(),
-		);
+	});
+
+	test("tags the subject and removes the tag from the relayed reply", async () => {
+		const sendRaw = vi.spyOn(emailProvider(), "sendRaw");
+		try {
+			const row = await receivedRow();
+			await forwardInboundEmail(row, {
+				rcptTo: "tag@example.org",
+				raw: forwardRaw,
+				headers: {},
+				relayReplies: true,
+				subjectTag: true,
+			});
+			const forwarded = sendRaw.mock.calls[0][0];
+			expect(messageHeader(forwarded.raw, "subject")).toBe(
+				"[Jane <jane@example.com>] Where is my order?",
+			);
+			const relay = (await db.query.emailReplyRelay.findFirst({
+				where: { projectId: { eq: projectId } },
+				orderBy: { createdAt: "desc" },
+			}))!;
+			const accepted = replyNotification(relay.address, {
+				from: "tag@example.org",
+				source: "tag@example.org",
+			});
+			await recordInboundEmail(accepted);
+			const [storedReply] = await rows(accepted.sesMessageId);
+			const result = await relayReply(
+				storedReply,
+				new TextEncoder().encode(
+					[
+						"From: tag@example.org",
+						`To: ${relay.address}`,
+						"Subject: Re: [Jane <jane@example.com>] Where is my order?",
+						"Content-Type: text/plain",
+						"",
+						"It ships today.",
+					].join("\r\n"),
+				),
+			);
+			if (!("sent" in result)) {
+				throw new Error(`expected a relayed reply, got ${result.dropped}`);
+			}
+			const relayed = sendRaw.mock.calls[1][0];
+			expect(messageHeader(relayed.raw, "subject")).toBe(
+				"Re: Where is my order?",
+			);
+			expect(Buffer.from(relayed.raw).toString("latin1")).not.toContain(
+				"jane@example.com]",
+			);
+		} finally {
+			sendRaw.mockRestore();
+		}
 	});
 
 	async function receivedRow() {
@@ -666,7 +722,7 @@ describe("reply relay", () => {
 					{ organizationId, recipient: relay.address },
 					forwardRaw,
 				),
-			).toEqual({ dropped: "The reply address has expired." });
+			).toEqual({ dropped: "The reply address is no longer active." });
 		} finally {
 			await db
 				.update(tables.project)
@@ -678,7 +734,7 @@ describe("reply relay", () => {
 		}
 	});
 
-	test("does not relay automatic replies or expired relays", async () => {
+	test("does not relay automatic replies or replies for another organization", async () => {
 		const relay = await forwardWithRelay();
 		const vacation = new TextEncoder().encode(
 			"Auto-Submitted: auto-replied\r\nSubject: Out of office\r\n\r\nAway",
@@ -691,7 +747,7 @@ describe("reply relay", () => {
 				{ organizationId: "someone-else", recipient: relay.address },
 				forwardRaw,
 			),
-		).toEqual({ dropped: "The reply address has expired." });
+		).toEqual({ dropped: "The reply address is no longer active." });
 	});
 });
 
@@ -706,7 +762,6 @@ describe("relay bookkeeping", () => {
 				sender: `support@${domain}`,
 				replier: "me@example.org",
 				recipient: "bookkeeping@example.com",
-				expiresAt: new Date(Date.now() + 60_000),
 			})
 			.returning();
 		const originalUpdate = db.update.bind(db);

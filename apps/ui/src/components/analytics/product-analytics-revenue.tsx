@@ -1,6 +1,6 @@
 "use client";
 
-import { BadgeDollarSign, ShieldCheck } from "lucide-react";
+import { BadgeDollarSign } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { DestructiveConfirmation } from "@/components/analytics/product-analytics-settings";
@@ -21,13 +21,6 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-	Input,
 	Label,
 } from "@meetploy/storybook";
 
@@ -38,28 +31,15 @@ interface RevenueCurrency {
 	purchasesMinor: string;
 	refundsMinor: string;
 	netMinor: string;
-	subscriptionEvents: number;
-	mrrMinor: null;
 }
 
 interface RevenueEvent {
-	sourceId: string;
 	eventId: string;
-	kind: string;
+	name: string;
 	occurredAt: string;
 	receivedAt: string;
 	currency: string;
 	amountMinor: number;
-	referenceHash: string;
-	subscriptionStatus: "active" | "paused" | "canceled" | null;
-}
-
-interface RevenueSource {
-	id: string;
-	name: string;
-	createdAt: string;
-	revokedAt: string | null;
-	lawfulBasisAcknowledgedAt: string;
 }
 
 export function ProductRevenueView({
@@ -69,12 +49,11 @@ export function ProductRevenueView({
 	projectId: string;
 	window: AnalyticsWindow;
 }) {
-	const overview = useProductQuery<{
-		currencies: RevenueCurrency[];
-		authoritative: true;
-		adapter: "signed_bridge";
-		mrrAvailable: false;
-	}>(projectId, "revenue/overview", { ...window });
+	const overview = useProductQuery<{ currencies: RevenueCurrency[] }>(
+		projectId,
+		"revenue/overview",
+		{ ...window },
+	);
 	const [currency, setCurrency] = useState("");
 	const [offset, setOffset] = useState(0);
 	const { selectedOrganization } = useDashboardContext();
@@ -98,17 +77,6 @@ export function ProductRevenueView({
 	}, [loadedTotal, offset]);
 	return (
 		<div className="space-y-6">
-			<div className="border-border rounded-lg border p-4 text-sm">
-				<p className="flex items-center gap-2 font-medium">
-					<ShieldCheck className="h-4 w-4" /> Verified server facts, separate
-					from browser events
-				</p>
-				<p className="text-muted-foreground mt-2">
-					Your server must verify the upstream provider before signing
-					normalized revenue facts. Browser events never count as authoritative
-					revenue. Currencies stay separate; recurring revenue is not inferred.
-				</p>
-			</div>
 			{overview.error && (
 				<p role="alert" className="text-destructive text-sm">
 					{overview.error.message}
@@ -119,11 +87,13 @@ export function ProductRevenueView({
 			) : overview.data?.currencies.length === 0 ? (
 				<Card>
 					<CardHeader>
-						<CardTitle>No verified revenue in this period</CardTitle>
+						<CardTitle>No revenue in this period</CardTitle>
 						<CardDescription>
-							Connect a signed server bridge below to receive verified purchase,
-							refund, and subscription lifecycle facts. No provider adapter is
-							enabled automatically.
+							Add revenue to the events your server sends with a server key, for
+							example a purchase event with{" "}
+							<code>{'revenue: { amountMinor: 1999, currency: "USD" }'}</code>.
+							Send refunds as <code>$refund</code> with a negative amount.
+							Browser keys cannot send revenue.
 						</CardDescription>
 					</CardHeader>
 				</Card>
@@ -137,7 +107,7 @@ export function ProductRevenueView({
 										<BadgeDollarSign className="h-5 w-5" />
 										{row.currency}
 									</CardTitle>
-									<Badge variant="outline">Signed server facts</Badge>
+									<Badge variant="outline">Server events</Badge>
 								</div>
 								<CardDescription>
 									Net recorded in this retained window
@@ -164,25 +134,10 @@ export function ProductRevenueView({
 											{formatRevenueMinor(row.refundsMinor, row.currency)}
 										</dd>
 									</div>
-									<div>
-										<dt className="text-muted-foreground">
-											Subscription lifecycle facts
-										</dt>
-										<dd className="mt-1 font-medium tabular-nums">
-											{row.subscriptionEvents.toLocaleString()}
-										</dd>
-									</div>
-									<div>
-										<dt className="text-muted-foreground">
-											Monthly recurring revenue
-										</dt>
-										<dd className="mt-1 font-medium">Not calculated</dd>
-									</div>
 								</dl>
 								<p className="text-muted-foreground border-t pt-4 text-xs">
 									A refund may precede its purchase in this window. Negative net
-									is valid; this is a retained event ledger, not a billing
-									balance.
+									is valid; this sums retained events, not a billing balance.
 								</p>
 							</CardContent>
 						</Card>
@@ -193,8 +148,8 @@ export function ProductRevenueView({
 				<CardHeader>
 					<CardTitle>Revenue ledger</CardTitle>
 					<CardDescription>
-						Verified purchase, refund, and subscription lifecycle events.
-						Amounts retain the source currency’s minor-unit precision.
+						Every retained event that carries revenue. Amounts keep the
+						currency’s minor-unit precision.
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
@@ -218,7 +173,7 @@ export function ProductRevenueView({
 						</select>
 						{canManage && events.data && events.data.total > 0 && (
 							<div className="ml-auto">
-								<DeleteMatchingFacts
+								<DeleteMatchingEvents
 									projectId={projectId}
 									window={window}
 									currency={currency}
@@ -231,8 +186,8 @@ export function ProductRevenueView({
 					</div>
 					<p className="text-muted-foreground text-xs">
 						{canManage
-							? "Deleting a fact removes it from these totals. If your server signs and sends the same fact again, it is ignored."
-							: "Only organization owners and admins can delete revenue facts."}
+							? "Deleting an event removes it from these totals. If your server sends the same event again, it is ignored."
+							: "Only organization owners and admins can delete revenue events."}
 					</p>
 					{events.error ? (
 						<p role="alert" className="text-destructive text-sm">
@@ -244,16 +199,15 @@ export function ProductRevenueView({
 						</p>
 					) : events.data?.events.length === 0 ? (
 						<p className="text-muted-foreground py-8 text-center text-sm">
-							No revenue facts match this window and currency.
+							No revenue events match this window and currency.
 						</p>
 					) : (
 						<div className="overflow-x-auto">
 							<table className="w-full text-left text-sm">
 								<thead className="text-muted-foreground border-b text-xs">
 									<tr>
-										<th className="py-3 pr-3 font-medium">Fact</th>
+										<th className="py-3 pr-3 font-medium">Event</th>
 										<th className="px-3 py-3 font-medium">Amount</th>
-										<th className="px-3 py-3 font-medium">Subscription</th>
 										<th className="py-3 pl-3 font-medium">Occurred · UTC</th>
 										{canManage && (
 											<th className="py-3 pl-3 font-medium">
@@ -264,24 +218,21 @@ export function ProductRevenueView({
 								</thead>
 								<tbody className="divide-y">
 									{events.data?.events.map((event) => (
-										<tr key={`${event.sourceId}:${event.eventId}`}>
+										<tr key={event.eventId}>
 											<td className="py-3 pr-3">
-												<Badge variant="outline">{event.kind}</Badge>
+												<Badge variant="outline">{event.name}</Badge>
 											</td>
 											<td className="whitespace-nowrap px-3 py-3 tabular-nums">
 												{formatRevenueMinor(event.amountMinor, event.currency)}
-											</td>
-											<td className="px-3 py-3">
-												{event.subscriptionStatus ?? "—"}
 											</td>
 											<td className="whitespace-nowrap py-3 pl-3 text-xs">
 												{event.occurredAt.replace("T", " ").slice(0, 19)}
 											</td>
 											{canManage && (
 												<td className="py-3 pl-3 text-right">
-													<DeleteRevenueFact
+													<DeleteRevenueEvent
 														projectId={projectId}
-														fact={event}
+														event={event}
 													/>
 												</td>
 											)}
@@ -293,7 +244,7 @@ export function ProductRevenueView({
 					)}
 					<div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
 						<span className="text-muted-foreground text-xs">
-							{(events.data?.total ?? 0).toLocaleString()} recorded facts
+							{(events.data?.total ?? 0).toLocaleString()} revenue events
 						</span>
 						<div className="flex gap-2">
 							<Button
@@ -320,33 +271,28 @@ export function ProductRevenueView({
 					</div>
 				</CardContent>
 			</Card>
-			<RevenueSources projectId={projectId} />
 		</div>
 	);
 }
 
-function DeleteRevenueFact({
+function DeleteRevenueEvent({
 	projectId,
-	fact,
+	event,
 }: {
 	projectId: string;
-	fact: RevenueEvent;
+	event: RevenueEvent;
 }) {
 	const remove = useProductMutation<
 		{ success: boolean; deleted: number },
 		{ confirmation: "DELETE" }
-	>(
-		projectId,
-		`revenue/events/${encodeURIComponent(fact.sourceId)}/${encodeURIComponent(fact.eventId)}`,
-		"DELETE",
-	);
-	const amount = formatRevenueMinor(fact.amountMinor, fact.currency);
+	>(projectId, `revenue/events/${encodeURIComponent(event.eventId)}`, "DELETE");
+	const amount = formatRevenueMinor(event.amountMinor, event.currency);
 	return (
 		<DestructiveConfirmation
-			title={`Delete this ${fact.kind} fact?`}
-			description={`The ${amount} ${fact.kind} from ${fact.occurredAt.replace("T", " ").slice(0, 19)} UTC is permanently removed from revenue totals. If your server signs and sends it again, it is ignored.`}
+			title={`Delete this ${event.name} event?`}
+			description={`The ${amount} ${event.name} from ${event.occurredAt.replace("T", " ").slice(0, 19)} UTC is permanently removed from revenue totals. If your server sends it again, it is ignored.`}
 			trigger="Delete"
-			triggerLabel="Delete revenue fact"
+			triggerLabel="Delete revenue event"
 			triggerVariant="ghost"
 			pending={remove.isPending}
 			error={remove.error?.message}
@@ -357,7 +303,7 @@ function DeleteRevenueFact({
 	);
 }
 
-function DeleteMatchingFacts({
+function DeleteMatchingEvents({
 	projectId,
 	window,
 	currency,
@@ -382,11 +328,11 @@ function DeleteMatchingFacts({
 			expectedCount: number;
 		}
 	>(projectId, "revenue/events", "DELETE");
-	const label = `${count.toLocaleString()} ${currency ? `${currency} ` : ""}${count === 1 ? "fact" : "facts"}`;
+	const label = `${count.toLocaleString()} ${currency ? `${currency} ` : ""}${count === 1 ? "revenue event" : "revenue events"}`;
 	return (
 		<DestructiveConfirmation
 			title={`Delete ${label}?`}
-			description={`Every ${currency ? `${currency} ` : ""}fact listed for ${window.start.replace("T", " ").slice(0, 16)} – ${window.end.replace("T", " ").slice(0, 16)} UTC is permanently removed from revenue totals: exactly ${label}. If the count changed since this page loaded, nothing is deleted. Facts your server sends again are ignored.`}
+			description={`Every ${currency ? `${currency} ` : ""}revenue event listed for ${window.start.replace("T", " ").slice(0, 16)} – ${window.end.replace("T", " ").slice(0, 16)} UTC is permanently removed from revenue totals: exactly ${label}. If the count changed since this page loaded, nothing is deleted. Events your server sends again are ignored.`}
 			trigger={`Delete ${count.toLocaleString()} matching`}
 			triggerVariant="outline"
 			disabled={disabled}
@@ -405,252 +351,6 @@ function DeleteMatchingFacts({
 						onSuccess: () => {
 							done();
 							onDeleted();
-						},
-					},
-				)
-			}
-		/>
-	);
-}
-
-function RevenueSources({ projectId }: { projectId: string }) {
-	const sources = useProductQuery<{ sources: RevenueSource[] }>(
-		projectId,
-		"revenue/sources",
-	);
-	const { selectedOrganization } = useDashboardContext();
-	const canManage = canManageOrganization(selectedOrganization?.userRole);
-	const [name, setName] = useState("");
-	const [acknowledged, setAcknowledged] = useState(false);
-	const [secret, setSecret] = useState("");
-	const [copyStatus, setCopyStatus] = useState("");
-	const create = useProductMutation<
-		{ id: string; name: string; createdAt: string; signingSecret: string },
-		{ name: string; lawfulBasisAcknowledged: true }
-	>(projectId, "revenue/sources", "POST");
-	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>Signed server bridges</CardTitle>
-				<CardDescription>
-					Explicitly enrolled by an organization owner or admin. This enrollment
-					is separate from browser analytics consent.
-				</CardDescription>
-			</CardHeader>
-			<CardContent className="space-y-5">
-				{canManage ? (
-					<form
-						className="space-y-4"
-						onSubmit={(event) => {
-							event.preventDefault();
-							create.mutate(
-								{ name, lawfulBasisAcknowledged: true },
-								{
-									onSuccess: (result) => {
-										setSecret(result.signingSecret);
-										setName("");
-										setAcknowledged(false);
-										setCopyStatus("");
-									},
-								},
-							);
-						}}
-					>
-						<div className="space-y-2">
-							<Label htmlFor="revenue-source-name">Bridge name</Label>
-							<Input
-								id="revenue-source-name"
-								value={name}
-								onChange={(event) => setName(event.target.value)}
-								maxLength={64}
-								required
-								placeholder="Verified billing bridge"
-							/>
-						</div>
-						<Label className="flex items-start gap-3 text-sm">
-							<input
-								className="mt-1 shrink-0"
-								type="checkbox"
-								checked={acknowledged}
-								onChange={(event) => setAcknowledged(event.target.checked)}
-							/>
-							<span>
-								I confirm that my server verifies the upstream provider and that
-								I have a lawful basis to send these revenue facts without
-								personal customer identifiers.
-							</span>
-						</Label>
-						<Button
-							type="submit"
-							disabled={!name.trim() || !acknowledged || create.isPending}
-						>
-							{create.isPending ? "Creating…" : "Create server bridge"}
-						</Button>
-					</form>
-				) : (
-					<p className="text-muted-foreground text-sm">
-						Only organization owners and admins can enroll or manage revenue
-						sources.
-					</p>
-				)}
-				{create.error && (
-					<p role="alert" className="text-destructive text-sm">
-						{create.error.message}
-					</p>
-				)}
-				{sources.error ? (
-					<p role="alert" className="text-destructive text-sm">
-						{sources.error.message}
-					</p>
-				) : sources.isPending ? (
-					<p className="text-muted-foreground text-sm">Loading sources…</p>
-				) : sources.data?.sources.length === 0 ? (
-					<p className="text-muted-foreground text-sm">
-						No signed server bridges configured.
-					</p>
-				) : (
-					<div className="divide-y">
-						{sources.data?.sources.map((source) => (
-							<div
-								key={source.id}
-								className="flex flex-wrap items-center gap-3 py-4"
-							>
-								<div className="min-w-0 flex-1">
-									<p className="font-medium">{source.name}</p>
-									<p className="text-muted-foreground text-xs">
-										Lawful basis acknowledged ·{" "}
-										{source.lawfulBasisAcknowledgedAt.slice(0, 10)}
-									</p>
-								</div>
-								<Badge variant="outline">
-									{source.revokedAt ? "Revoked" : "Enrolled"}
-								</Badge>
-								{canManage && (
-									<div className="flex flex-wrap gap-2">
-										{!source.revokedAt && (
-											<>
-												<RevenueSourceAction
-													projectId={projectId}
-													source={source}
-													action="rotate"
-													onSecret={setSecret}
-												/>
-												<RevenueSourceAction
-													projectId={projectId}
-													source={source}
-													action="revoke"
-													onSecret={setSecret}
-												/>
-											</>
-										)}
-										<RevenueSourceAction
-											projectId={projectId}
-											source={source}
-											action="delete"
-											onSecret={setSecret}
-										/>
-									</div>
-								)}
-							</div>
-						))}
-					</div>
-				)}
-			</CardContent>
-			<Dialog
-				open={Boolean(secret)}
-				onOpenChange={(open) => {
-					if (!open) {
-						setSecret("");
-					}
-				}}
-			>
-				<DialogContent>
-					<DialogHeader>
-						<DialogTitle>Save your bridge signing secret</DialogTitle>
-						<DialogDescription>
-							Shown once. Keep this secret only on the server that verifies
-							upstream payment facts. Never include it in browser code.
-						</DialogDescription>
-					</DialogHeader>
-					<code className="bg-muted break-all rounded p-3 text-xs">
-						{secret}
-					</code>
-					{copyStatus && (
-						<p role="status" className="text-sm">
-							{copyStatus}
-						</p>
-					)}
-					<DialogFooter>
-						<Button
-							onClick={() => {
-								void navigator.clipboard.writeText(secret).then(
-									() => setCopyStatus("Copied"),
-									() =>
-										setCopyStatus(
-											"Copy the secret manually; clipboard is unavailable.",
-										),
-								);
-							}}
-						>
-							Copy secret
-						</Button>
-						<Button variant="outline" onClick={() => setSecret("")}>
-							Close
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
-		</Card>
-	);
-}
-
-function RevenueSourceAction({
-	projectId,
-	source,
-	action,
-	onSecret,
-}: {
-	projectId: string;
-	source: RevenueSource;
-	action: "rotate" | "revoke" | "delete";
-	onSecret: (secret: string) => void;
-}) {
-	const mutation = useProductMutation<
-		{ success: boolean; signingSecret?: string },
-		{ confirmation: "DELETE" }
-	>(
-		projectId,
-		`revenue/sources/${encodeURIComponent(source.id)}/${action}`,
-		"POST",
-	);
-	const label =
-		action === "rotate"
-			? "Rotate secret"
-			: action === "revoke"
-				? "Revoke source"
-				: "Delete source";
-	return (
-		<DestructiveConfirmation
-			title={`${label}: ${source.name}?`}
-			description={
-				action === "rotate"
-					? "The current signing secret will stop working immediately. Update your server bridge with the new one-time secret."
-					: action === "revoke"
-						? "This source will stop accepting revenue facts immediately. Existing retained facts are preserved."
-						: "This source and its associated retained revenue facts will be permanently removed. This cannot be undone."
-			}
-			trigger={label}
-			pending={mutation.isPending}
-			error={mutation.error?.message}
-			onConfirm={(done) =>
-				mutation.mutate(
-					{ confirmation: "DELETE" },
-					{
-						onSuccess: (result) => {
-							if (result.signingSecret) {
-								onSecret(result.signingSecret);
-							}
-							done();
 						},
 					},
 				)

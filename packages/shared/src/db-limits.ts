@@ -1,4 +1,8 @@
-import { splitSqlStatements } from "./sql-statements.js";
+import {
+	findForbiddenSqlStatement,
+	splitSqlStatements,
+} from "./sql-statements.js";
+import { findUnsupportedVectorFunction } from "./vector.js";
 
 // Per-statement and per-batch caps, defaulting to Cloudflare D1's limits so
 // workers behave the same on Ploy as on D1, and so the emulator rejects
@@ -112,6 +116,18 @@ export function validateStatement(
 	if (params && params.length > limits.maxSqlBoundParams) {
 		throw new DbLimitError(
 			`Statement with ${params.length} bound params exceeds DB_MAX_SQL_BOUND_PARAMS (${limits.maxSqlBoundParams})`,
+		);
+	}
+	const forbidden = findForbiddenSqlStatement(query);
+	if (forbidden) {
+		throw new DbLimitError(
+			`${forbidden} is not supported: a statement may only use its own database.`,
+		);
+	}
+	const vectorIndexFunction = findUnsupportedVectorFunction(query);
+	if (vectorIndexFunction) {
+		throw new DbLimitError(
+			`${vectorIndexFunction}() is not supported: Ploy databases use exact vector search. Order by vector_distance_cos() with a LIMIT instead.`,
 		);
 	}
 }

@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { bodyLimit } from "hono/body-limit";
 
 import { apiAuth } from "@/auth/config.js";
+import { assertSessionActive } from "@/auth/session-check.js";
 import {
 	createNativeConsent,
 	consumeNativeConsent,
@@ -169,6 +170,15 @@ nativeOauth.openapi(
 			return c.json({ error: "access_denied" }, 403);
 		}
 		if (client.organizationId) {
+			const callbackOrigin = new URL(query.redirect_uri).origin;
+			// URL hostnames can contain CSP delimiters or wildcards; require a literal source.
+			if (
+				!/^https?:\/\/(?:[a-z\d-]+(?:\.[a-z\d-]+)*\.?|\[[a-f\d:]+\])(?::\d+)?$/i.test(
+					callbackOrigin,
+				)
+			) {
+				return c.json({ error: "invalid_request" }, 400);
+			}
 			const ticket = await createNativeConsent({
 				userId: session.user.id,
 				clientId: client.clientId,
@@ -182,9 +192,11 @@ nativeOauth.openapi(
 			}
 			c.header(
 				"Content-Security-Policy",
-				"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+				`default-src 'none'; form-action 'self' ${callbackOrigin}; frame-ancestors 'none'; base-uri 'none'`,
 			);
 			c.header("X-Frame-Options", "DENY");
+			// Preserve form Origin while withholding authorization URLs from other origins.
+			c.header("Referrer-Policy", "same-origin");
 			return c.html(
 				nativeConsentHtml({
 					ticket,
@@ -204,6 +216,7 @@ nativeOauth.openapi(
 			codeChallenge: query.code_challenge,
 			scope,
 		});
+		await assertSessionActive(session.session.id);
 		const callback = new URL(query.redirect_uri);
 		callback.searchParams.set("code", code);
 		callback.searchParams.set("state", query.state);
@@ -358,6 +371,7 @@ nativeOauth.openapi(
 				400,
 			);
 		}
+		await assertSessionActive(session.session.id);
 		const callback = new URL(result.redirectUri);
 		callback.searchParams.set("state", result.state);
 		if (result.code) {

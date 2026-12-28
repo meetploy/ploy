@@ -1,29 +1,27 @@
 import { queueOwnerFailure, queueSenderFailure } from "@/delivery-failures.js";
+import { enforceReputation } from "@/reputation.js";
+import { autoBlockBouncingSignupDomains } from "@/signup-domain-autoblock.js";
+import {
+	forgetLateSuppression,
+	liftedSinceSent,
+	lockAddresses,
+} from "@/suppression-lifts.js";
 
 import {
 	and,
 	db,
-	EmailAccessStatus,
 	EmailInboundStatus,
 	EmailMessageStatus,
+	EmailPurpose,
 	EmailSuppressionReason,
 	eq,
-	gte,
-	sql,
 	tables,
 	inArray,
 	or,
 	ne,
+	sql,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-
-/** Rates above these pause an organization until someone reviews it. */
-export const MAX_BOUNCE_RATE = 0.02;
-export const MAX_COMPLAINT_RATE = 0.0005;
-/** Too few sends make a rate meaningless; below this only counts matter. */
-const MIN_SENDS_FOR_BOUNCE_RATE = 50;
-const MIN_COMPLAINTS = 2;
-const RATE_WINDOW_DAYS = 7;
 
 /** The parts of an SES event-publishing record Ploy reads. */
 export interface SesEvent {
@@ -35,6 +33,7 @@ export interface SesEvent {
 	};
 	bounce?: {
 		bounceType: string;
+		bounceSubType?: string;
 		bouncedRecipients?: { emailAddress: string; diagnosticCode?: string }[];
 	};
 	complaint?: {
@@ -44,6 +43,12 @@ export interface SesEvent {
 	delivery?: { recipients?: string[] };
 	reject?: { reason?: string };
 }
+
+/**
+ * Subtype of the "permanent bounce" SES reports for an address on its own
+ * account-level list. It dropped the message without trying the mailbox.
+ */
+const REFUSED_BY_PROVIDER = "OnAccountSuppressionList";
 
 /**
  * Recipients an event is about. Rejects and rendering failures concern the
@@ -71,84 +76,73 @@ const STATUS_BY_EVENT: Record<string, EmailMessageStatus> = {
 	RenderingFailure: EmailMessageStatus.FAILED,
 };
 
-async function suppress(
-	emails: string[],
-	organizationId: string | null,
-	reason: EmailSuppressionReason,
-	detail: string | null,
-): Promise<void> {
-	if (emails.length === 0) {
-		return;
-	}
-	await db
-		.insert(tables.emailSuppression)
-		.values(
-			emails.map((email) => ({
-				email: email.toLowerCase(),
-				organizationId,
-				reason,
-				detail: detail?.slice(0, 1000) ?? null,
-			})),
-		)
-		.onConflictDoNothing();
+/** What each recipient's own server said, by address. */
+function bounceTexts(event: SesEvent): Map<string, string | null> {
+	return new Map(
+		(event.bounce?.bouncedRecipients ?? []).map((recipient) => [
+			recipient.emailAddress.trim().toLowerCase(),
+			recipient.diagnosticCode ?? null,
+		]),
+	);
 }
 
 /**
- * Pauses an organization whose bounce or complaint rate over the last week
- * puts the shared SES account at risk. An admin re-approves it after review.
+ * Blocks the recipients. One whose block was lifted after the message was sent
+ * is left alone: the event is late and says nothing about the address now.
  */
-async function enforceReputation(organizationId: string): Promise<void> {
-	const since = new Date(Date.now() - RATE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-	const [stats] = await db
-		.select({
-			total: sql<number>`count(*)::int`,
-			bounced: sql<number>`count(*) filter (where ${tables.emailMessage.status} = ${EmailMessageStatus.BOUNCED})::int`,
-			complained: sql<number>`count(*) filter (where ${tables.emailMessage.status} = ${EmailMessageStatus.COMPLAINED})::int`,
-		})
-		.from(tables.emailMessage)
-		.where(
-			and(
-				eq(tables.emailMessage.organizationId, organizationId),
-				gte(tables.emailMessage.createdAt, since),
-			),
-		);
-	if (!stats || stats.total === 0) {
+async function suppress(input: {
+	recipients: string[];
+	messageIds: string[];
+	providerMessageId: string;
+	/** Null blocks the address for every organization. */
+	organizationId: string | null;
+	reason: EmailSuppressionReason;
+	detail: (email: string) => string | null;
+	providerRefused?: boolean;
+}): Promise<void> {
+	const { organizationId, reason } = input;
+	const emails = [...new Set(input.recipients)];
+	if (emails.length === 0) {
 		return;
 	}
-
-	const bounceRate = stats.bounced / stats.total;
-	const complaintRate = stats.complained / stats.total;
-	const reason =
-		stats.total >= MIN_SENDS_FOR_BOUNCE_RATE && bounceRate > MAX_BOUNCE_RATE
-			? `bounce rate ${(bounceRate * 100).toFixed(1)}%`
-			: stats.complained >= MIN_COMPLAINTS && complaintRate > MAX_COMPLAINT_RATE
-				? `complaint rate ${(complaintRate * 100).toFixed(2)}%`
-				: null;
-	if (!reason) {
-		return;
-	}
-
-	const paused = await db
-		.update(tables.emailAccess)
-		.set({
-			status: EmailAccessStatus.SUSPENDED,
-			reviewNote: `Paused automatically: ${reason} over the last ${RATE_WINDOW_DAYS} days. Contact support to resume sending.`,
-			reviewedAt: new Date(),
-			reviewedByUserId: null,
-		})
-		.where(
-			and(
-				eq(tables.emailAccess.organizationId, organizationId),
-				eq(tables.emailAccess.status, EmailAccessStatus.APPROVED),
-			),
-		)
-		.returning({ id: tables.emailAccess.id });
-	if (paused.length > 0) {
-		logger.warn("Paused email sending for organization", {
-			organizationId,
+	const suppression = tables.emailSuppression;
+	const late = await db.transaction(async (tx) => {
+		await lockAddresses(tx, emails);
+		const lifted = await liftedSinceSent(
+			tx,
+			input.messageIds,
 			reason,
-			...stats,
-		});
+			organizationId,
+		);
+		const blocked = emails.filter((email) => !lifted.has(email));
+		if (blocked.length > 0) {
+			await tx
+				.insert(suppression)
+				.values(
+					blocked.map((email) => ({
+						email,
+						organizationId,
+						reason,
+						detail: input.detail(email)?.slice(0, 1000) ?? null,
+						providerRefused: input.providerRefused ?? false,
+					})),
+				)
+				// An earlier block keeps its time and text, unless the mailbox
+				// was not even tried for it and now bounced for real.
+				.onConflictDoUpdate({
+					target: [suppression.email, suppression.organizationId],
+					set: {
+						createdAt: sql`excluded.created_at`,
+						detail: sql`excluded.detail`,
+						providerRefused: false,
+					},
+					setWhere: sql`${suppression.providerRefused} and not excluded.provider_refused`,
+				});
+		}
+		return [...lifted];
+	});
+	for (const email of late) {
+		await forgetLateSuppression(email, input.providerMessageId);
 	}
 }
 
@@ -185,6 +179,8 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 			id: tables.emailMessage.id,
 			organizationId: tables.emailMessage.organizationId,
 			inboundId: tables.emailMessage.inboundId,
+			purpose: tables.emailMessage.purpose,
+			toAddress: tables.emailMessage.toAddress,
 		})
 		.from(tables.emailMessage)
 		.where(
@@ -209,51 +205,62 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 		return;
 	}
 
+	const texts = bounceTexts(event);
+	const idsByError = new Map<string | null, string[]>();
+	for (const message of messages) {
+		const error = event.reject?.reason ?? texts.get(message.toAddress) ?? null;
+		idsByError.set(error, [...(idsByError.get(error) ?? []), message.id]);
+	}
 	// Guard in SQL, not against a stale snapshot: concurrent/reordered delivery
 	// must never override a permanent failure or complaint.
-	await db
-		.update(tables.emailMessage)
-		.set({
-			status,
-			providerMessageId: event.mail.messageId,
-			error:
-				event.reject?.reason ??
-				event.bounce?.bouncedRecipients?.[0]?.diagnosticCode ??
-				null,
-		})
-		.where(
-			and(
-				inArray(
-					tables.emailMessage.id,
-					messages.map((message) => message.id),
+	for (const [error, ids] of idsByError) {
+		await db
+			.update(tables.emailMessage)
+			.set({ status, providerMessageId: event.mail.messageId, error })
+			.where(
+				and(
+					inArray(tables.emailMessage.id, ids),
+					status === EmailMessageStatus.DELIVERED
+						? eq(tables.emailMessage.status, EmailMessageStatus.SENT)
+						: status !== EmailMessageStatus.COMPLAINED
+							? ne(tables.emailMessage.status, EmailMessageStatus.COMPLAINED)
+							: undefined,
 				),
-				status === EmailMessageStatus.DELIVERED
-					? eq(tables.emailMessage.status, EmailMessageStatus.SENT)
-					: status !== EmailMessageStatus.COMPLAINED
-						? ne(tables.emailMessage.status, EmailMessageStatus.COMPLAINED)
-						: undefined,
-			),
-		);
+			);
+	}
 
 	const { organizationId } = messages[0];
+	const suppression = {
+		recipients,
+		messageIds: messages.map((message) => message.id),
+		providerMessageId: event.mail.messageId,
+	};
 	if (event.eventType === "Bounce") {
-		await suppress(
-			recipients,
-			null,
-			EmailSuppressionReason.BOUNCE,
-			event.bounce?.bouncedRecipients?.[0]?.diagnosticCode ?? null,
-		);
+		await suppress({
+			...suppression,
+			organizationId: null,
+			reason: EmailSuppressionReason.BOUNCE,
+			detail: (email) => texts.get(email) ?? null,
+			providerRefused: event.bounce?.bounceSubType === REFUSED_BY_PROVIDER,
+		});
 	}
 	if (event.eventType === "Complaint") {
-		await suppress(
-			recipients,
+		await suppress({
+			...suppression,
 			organizationId,
-			EmailSuppressionReason.COMPLAINT,
-			event.complaint?.complaintFeedbackType ?? null,
-		);
+			reason: EmailSuppressionReason.COMPLAINT,
+			detail: () => event.complaint?.complaintFeedbackType ?? null,
+		});
 	}
 	if (event.eventType === "Bounce" || event.eventType === "Complaint") {
 		await enforceReputation(organizationId);
+	}
+	// Sign-up emails to invented addresses on throwaway domains.
+	if (
+		event.eventType === "Bounce" &&
+		messages.some((message) => message.purpose === EmailPurpose.AUTH)
+	) {
+		await autoBlockBouncingSignupDomains(organizationId, recipients);
 	}
 
 	if (["Bounce", "Reject", "RenderingFailure"].includes(event.eventType)) {

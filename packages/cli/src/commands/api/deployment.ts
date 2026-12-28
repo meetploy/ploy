@@ -17,6 +17,14 @@ import { parseIntStrict } from "@/lib/cli.js";
 
 import { fetchOrganizations } from "./org.js";
 
+// Deployment IDs are 20 characters; print them whole so they can be passed
+// straight to `deployment logs|view|retry`, which only accept the full ID.
+const ID_COLUMN_WIDTH = 22;
+
+export interface DeploymentRetryOptions {
+	clearCache?: boolean;
+}
+
 export interface DeploymentListOptions {
 	projectId?: string;
 	branch?: string;
@@ -32,8 +40,21 @@ export function createDeploymentCommand(): Command {
 	deployment
 		.command("retry <deploymentId>")
 		.description("Retry a failed deployment")
-		.action(async (deploymentId: string) => {
-			await retryDeployment(deploymentId);
+		.option(
+			"--clear-cache",
+			"Build in a fresh environment instead of reusing the branch's build cache",
+		)
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api deployment retry 00028XuGHaAbCdEfGhIj",
+				"  ploy api deployment retry 00028XuGHaAbCdEfGhIj --clear-cache",
+			].join("\n"),
+		)
+		.action(async (deploymentId: string, options: DeploymentRetryOptions) => {
+			await retryDeployment(deploymentId, options);
 		});
 
 	deployment
@@ -117,8 +138,15 @@ export function printDeploymentUrls(
 	}
 }
 
-export async function retryDeployment(deploymentId: string): Promise<void> {
-	console.log(`Retrying deployment ${deploymentId}...`);
+export async function retryDeployment(
+	deploymentId: string,
+	options: DeploymentRetryOptions = {},
+): Promise<void> {
+	console.log(
+		options.clearCache
+			? `Retrying deployment ${deploymentId} without the build cache...`
+			: `Retrying deployment ${deploymentId}...`,
+	);
 
 	try {
 		const client = await getApiClient();
@@ -126,6 +154,7 @@ export async function retryDeployment(deploymentId: string): Promise<void> {
 			"/deployments/{deploymentId}/retry",
 			{
 				params: { path: { deploymentId } },
+				...(options.clearCache ? { body: { clearCache: true } } : {}),
 			},
 		)) as {
 			data?: RetryDeploymentResponse;
@@ -357,17 +386,17 @@ async function listAllDeployments(
 		console.log("===========");
 		console.log("");
 		console.log(
-			"ID".padEnd(12) +
+			"ID".padEnd(ID_COLUMN_WIDTH) +
 				"STATUS".padEnd(12) +
 				"PROJECT".padEnd(22) +
 				"BRANCH".padEnd(20) +
 				"COMMIT".padEnd(10) +
 				"CREATED",
 		);
-		console.log("-".repeat(90));
+		console.log("-".repeat(100));
 
 		for (const d of limited) {
-			const id = d.id.substring(0, Math.min(10, d.id.length)).padEnd(12);
+			const id = d.id.padEnd(ID_COLUMN_WIDTH);
 			const status = d.status.padEnd(12);
 			const project = d.project.name.substring(0, 20).padEnd(22);
 			const branch = (d.branch ?? "-").substring(0, 18).padEnd(20);
@@ -441,17 +470,17 @@ export async function listDeployments(
 
 		// Table header
 		console.log(
-			"ID".padEnd(12) +
+			"ID".padEnd(ID_COLUMN_WIDTH) +
 				"STATUS".padEnd(12) +
 				"BRANCH".padEnd(20) +
 				"COMMIT".padEnd(10) +
 				"CREATED",
 		);
-		console.log("-".repeat(70));
+		console.log("-".repeat(80));
 
 		for (const d of deployments) {
-			const id = d.id.substring(0, Math.min(10, d.id.length));
-			const status = d.status.padEnd(10);
+			const id = d.id.padEnd(ID_COLUMN_WIDTH);
+			const status = d.status.padEnd(12);
 			const branchSource = d.branch ?? "-";
 			const branch = branchSource
 				.substring(0, Math.min(18, branchSource.length))
@@ -461,7 +490,7 @@ export async function listDeployments(
 				: "-";
 			const created = new Date(d.createdAt).toLocaleDateString();
 
-			console.log(`${id}  ${status}  ${branch}${commit.padEnd(10)}${created}`);
+			console.log(`${id}${status}${branch}${commit.padEnd(10)}${created}`);
 		}
 		console.log("");
 	} catch (error) {

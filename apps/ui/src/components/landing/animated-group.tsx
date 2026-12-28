@@ -28,6 +28,12 @@ interface AnimatedGroupProps {
 		item?: Variants;
 	};
 	preset?: PresetType;
+	/**
+	 * Set to false for above-the-fold content: the group is then server-rendered
+	 * in its visible state instead of waiting for hydration to fade in, which
+	 * keeps the largest contentful paint off the JavaScript bundle.
+	 */
+	animateOnMount?: boolean;
 }
 
 const defaultContainerVariants: Variants = {
@@ -146,6 +152,7 @@ function AnimatedGroup({
 	className,
 	variants,
 	preset,
+	animateOnMount = true,
 }: AnimatedGroupProps) {
 	const selectedVariants = preset
 		? presetVariants[preset]
@@ -155,7 +162,7 @@ function AnimatedGroup({
 
 	return (
 		<motion.div
-			initial="hidden"
+			initial={animateOnMount ? "hidden" : false}
 			animate="visible"
 			variants={containerVariants}
 			className={cn(className)}

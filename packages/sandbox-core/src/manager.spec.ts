@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
 
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi, beforeEach } from "vitest";
 
+import { isPlatformSandboxId } from "@meetploy/shared";
+
+import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { gitAuthEnv, SandboxManager, type SandboxRecord } from "./manager.js";
 import { SANDBOX_OUTPUT_LIMIT } from "./output.js";
 
@@ -78,12 +81,20 @@ function managerWith(
 	record: SandboxRecord | null = null,
 	logExec = false,
 	resolveLaunch?: SandboxManagerOptions["resolveLaunch"],
+	recordPlatformOperation?: SandboxManagerOptions["recordPlatformOperation"],
 ): SandboxManager {
 	return new SandboxManager({
 		runtime,
+		recordPlatformOperation,
 		logExec,
 		resolveLaunch,
-		prepareLaunch: () => Promise.resolve({ env: {} }),
+		prepareLaunch: () =>
+			Promise.resolve({
+				env: {},
+				...(recordPlatformOperation
+					? { privateEnv: { PLATFORM_TEST: "1" } }
+					: {}),
+			}),
 		store: {
 			find: () => Promise.resolve(record),
 			create: (_scope, init) => {
@@ -202,6 +213,121 @@ describe("retention lifecycle serialization", () => {
 			"provider unavailable",
 		);
 		await expect(manager.launch(scope)).resolves.toMatchObject({ id: "rec" });
+	});
+});
+
+describe("provider state reconciliation", () => {
+	const settledBefore = new Date("2026-01-01T00:00:00Z");
+	const sleeping = (extra: Partial<SandboxRecord> = {}): SandboxRecord => ({
+		id: "rec",
+		externalId: scope.externalId,
+		containerId: "bx_gone",
+		status: "sleeping",
+		volumeName: "volume",
+		image: "image",
+		lastActiveAt: new Date("2025-12-01T00:00:00Z"),
+		...extra,
+	});
+	const attempt = (allocatedHandle: string | null, createdAt: number) => ({
+		version: 1 as const,
+		key: "attempt",
+		requestHash: "hash",
+		createdAt,
+		provider: "fake",
+		binding: { snapshotId: null, profile: null },
+		policyKey: null,
+		allocatedHandle,
+	});
+
+	test.each(["missing", "destroyed"] as const)(
+		"marks a record destroyed when its provider machine is %s, without deleting anything",
+		async (state) => {
+			const { runtime } = fakeRuntime([], []);
+			runtime.destroy = vi.fn();
+			const manager = managerWith(
+				runtime,
+				sleeping({
+					creationAttempt: attempt("bx_gone", Date.parse("2025-11-01")),
+				}),
+			);
+			const update = vi.spyOn(
+				(manager as unknown as { store: SandboxManagerOptions["store"] }).store,
+				"update",
+			);
+			const inspect = vi.fn().mockResolvedValue(state);
+			await expect(
+				manager.retireMissing(scope, "bx_gone", settledBefore, inspect),
+			).resolves.toBe(state);
+			expect(inspect).toHaveBeenCalledWith("bx_gone");
+			expect(runtime.destroy).not.toHaveBeenCalled();
+			expect(update).toHaveBeenCalledExactlyOnceWith("rec", {
+				status: "destroyed",
+				containerId: null,
+				creationAttempt: null,
+				destroyedReason: `provider_${state}`,
+			});
+			expect(await manager.info(scope)).toMatchObject({ status: "destroyed" });
+		},
+	);
+
+	test.each(["running", "stopped", "transitioning", "unknown"] as const)(
+		"leaves a record alone when the provider reports %s",
+		async (state) => {
+			const manager = managerWith(fakeRuntime([], []).runtime, sleeping());
+			await expect(
+				manager.retireMissing(
+					scope,
+					"bx_gone",
+					settledBefore,
+					vi.fn().mockResolvedValue(state),
+				),
+			).resolves.toBeNull();
+			expect(await manager.info(scope)).toMatchObject({ status: "sleeping" });
+		},
+	);
+
+	test.each([
+		["an unknown creation outcome", { creationAttempt: attempt(null, 0) }],
+		[
+			"a creation attempt inside the safe window",
+			{ creationAttempt: attempt("bx_gone", settledBefore.getTime()) },
+		],
+		["recent activity", { lastActiveAt: settledBefore }],
+		["a replaced provider handle", { containerId: "bx_newer" }],
+		["an already destroyed record", { status: "destroyed" as const }],
+		[
+			"a protected lease",
+			{
+				protectedLease: {} as NonNullable<SandboxRecord["protectedLease"]>,
+			},
+		],
+	])("never inspects or retires a record with %s", async (_label, extra) => {
+		const manager = managerWith(fakeRuntime([], []).runtime, sleeping(extra));
+		const inspect = vi.fn().mockResolvedValue("missing");
+		await expect(
+			manager.retireMissing(scope, "bx_gone", settledBefore, inspect),
+		).resolves.toBeNull();
+		expect(inspect).not.toHaveBeenCalled();
+	});
+
+	test("explicit destroy still refuses an unknown creation outcome", async () => {
+		const { runtime } = fakeRuntime([], []);
+		runtime.destroy = vi.fn();
+		const manager = managerWith(
+			runtime,
+			sleeping({ creationAttempt: attempt(null, 0) }),
+		);
+		await expect(manager.destroy(scope)).rejects.toThrow(
+			"Provider creation outcome is unknown",
+		);
+		expect(runtime.destroy).not.toHaveBeenCalled();
+	});
+
+	test("customer listings hide the same private execution prefix", () => {
+		expect(isPlatformSandboxId(`${PRIVATE_EXECUTION_SANDBOX_PREFIX}x`)).toBe(
+			true,
+		);
+		expect(isPlatformSandboxId("customer-box")).toBe(false);
 	});
 });
 
@@ -903,3 +1029,116 @@ function launchPolicyBoundaryTests() {
 }
 
 describe("central launch policy boundary", launchPolicyBoundaryTests);
+
+describe("platform provisioning outcomes", () => {
+	const recordOperation = vi.fn();
+	beforeEach(() => recordOperation.mockReset());
+	const sleepingRecord = (): SandboxRecord => ({
+		id: "rec",
+		externalId: scope.externalId,
+		containerId: "handle",
+		status: "sleeping",
+		volumeName: "volume",
+		image: "image",
+		lastActiveAt: new Date(),
+	});
+
+	test("records create success once and excludes healthy reuse and user exit codes", async () => {
+		const { runtime } = fakeRuntime([], [23]);
+		const manager = managerWith(
+			runtime,
+			null,
+			false,
+			undefined,
+			recordOperation,
+		);
+		await manager.ensureRunning(scope, undefined);
+		await manager.ensureRunning(scope, undefined);
+		await manager.exec(scope, "exit 23");
+		expect(recordOperation.mock.calls).toEqual([["sandbox_create", "success"]]);
+	});
+
+	test("counts each failed provider retry and its successful recovery", async () => {
+		const { runtime } = fakeRuntime([], []);
+		runtime.launch = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("provider unavailable"))
+			.mockRejectedValueOnce(new Error("provider unavailable"))
+			.mockResolvedValue("handle");
+		const manager = managerWith(
+			runtime,
+			null,
+			false,
+			undefined,
+			recordOperation,
+		);
+		await expect(manager.ensureRunning(scope, undefined)).rejects.toThrow();
+		await expect(manager.ensureRunning(scope, undefined)).rejects.toThrow();
+		await manager.ensureRunning(scope, undefined);
+		expect(recordOperation.mock.calls).toEqual([
+			["sandbox_create", "failure"],
+			["sandbox_restore", "failure"],
+			["sandbox_restore", "success"],
+		]);
+	});
+
+	test.each(["launch", "writeFile"] as const)(
+		"records restore %s failure and a later success",
+		async (method) => {
+			const { runtime } = fakeRuntime([], []);
+			runtime.state = () => Promise.resolve("exited");
+			if (method === "launch") {
+				runtime.launch = vi
+					.fn()
+					.mockRejectedValueOnce(new Error("restore failed"))
+					.mockResolvedValue("handle");
+			} else {
+				runtime.writeFile = vi
+					.fn()
+					.mockRejectedValueOnce(new Error("environment failed"))
+					.mockResolvedValue(undefined);
+			}
+			const manager = managerWith(
+				runtime,
+				sleepingRecord(),
+				false,
+				undefined,
+				recordOperation,
+			);
+			await expect(manager.ensureRunning(scope, undefined)).rejects.toThrow();
+			await manager.ensureRunning(scope, undefined);
+			expect(recordOperation.mock.calls).toEqual([
+				["sandbox_restore", "failure"],
+				["sandbox_restore", "success"],
+			]);
+		},
+	);
+
+	test("records launch preparation failure without changing the error", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const error = new Error("launch policy unavailable");
+		const manager = managerWith(
+			runtime,
+			null,
+			false,
+			() => {
+				throw error;
+			},
+			recordOperation,
+		);
+		await expect(manager.ensureRunning(scope, undefined)).rejects.toBe(error);
+		expect(recordOperation).toHaveBeenCalledWith("sandbox_create", "failure");
+	});
+
+	test("ignores a broken metrics callback", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const manager = managerWith(runtime, null, false, undefined, () => {
+			throw new Error("metrics");
+		});
+		await expect(
+			manager.ensureRunning(scope, undefined),
+		).resolves.toMatchObject({
+			status: "running",
+		});
+	});
+});

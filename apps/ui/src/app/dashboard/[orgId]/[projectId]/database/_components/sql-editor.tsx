@@ -185,7 +185,14 @@ export function SqlEditor(props: SqlEditorProps) {
 					: [response as QueryResult],
 			);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to execute query");
+			// API errors arrive as the parsed `{ message }` body, not an Error;
+			// show it so a refused write says why.
+			const message = (err as { message?: unknown } | null)?.message;
+			setError(
+				typeof message === "string" && message.length > 0
+					? message
+					: "Failed to execute query",
+			);
 		}
 	};
 

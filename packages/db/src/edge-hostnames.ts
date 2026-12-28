@@ -13,6 +13,7 @@ export interface EdgeHostname {
 	source: EdgeHostnameSource;
 	/** Set for custom domains so the certificate sync can mark them verified. */
 	customDomainId?: string;
+	ownerOrganizationId?: string;
 }
 
 function recordHostname(name: string, domain: string): string {
@@ -79,17 +80,20 @@ export async function isEdgeHostnameAllowed(
 }
 
 /** Every customer hostname that should have a certificate on the edge. */
-export async function listEdgeHostnames(): Promise<EdgeHostname[]> {
+export async function listEdgeHostnames(
+	reader: Pick<typeof db, "query"> = db,
+): Promise<EdgeHostname[]> {
 	const [customDomains, orgDomains] = await Promise.all([
-		db.query.customDomain.findMany({
+		reader.query.customDomain.findMany({
 			columns: { id: true, domain: true },
+			with: { project: { columns: { organizationId: true } } },
 		}),
-		db.query.organizationDomain.findMany({
+		reader.query.organizationDomain.findMany({
 			where: {
 				dnsManagementMode: { eq: DnsManagementMode.PLOY_MANAGED },
 				nsVerified: true,
 			},
-			columns: { domain: true },
+			columns: { domain: true, organizationId: true },
 			with: {
 				dnsRecords: {
 					where: { ployRouting: true },
@@ -104,7 +108,11 @@ export async function listEdgeHostnames(): Promise<EdgeHostname[]> {
 	for (const orgDomain of orgDomains) {
 		for (const record of orgDomain.dnsRecords) {
 			const hostname = recordHostname(record.name, orgDomain.domain);
-			hostnames.set(hostname, { hostname, source: "organization_dns_record" });
+			hostnames.set(hostname, {
+				hostname,
+				source: "organization_dns_record",
+				ownerOrganizationId: orgDomain.organizationId,
+			});
 		}
 	}
 
@@ -116,6 +124,7 @@ export async function listEdgeHostnames(): Promise<EdgeHostname[]> {
 			hostname,
 			source: "custom_domain",
 			customDomainId: customDomain.id,
+			ownerOrganizationId: customDomain.project?.organizationId,
 		});
 	}
 

@@ -20,6 +20,8 @@ export async function persistAIUsage(event: AIUsageEvent): Promise<void> {
 			grantId: event.grantId,
 			route: event.route,
 			method: event.method,
+			attribution: event.attribution,
+			attributionDropped: event.attributionDropped,
 			status: event.status,
 			provider: event.provider,
 			durationMs: event.durationMs,

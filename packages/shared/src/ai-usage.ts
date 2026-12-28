@@ -20,6 +20,10 @@ export interface AIUsageEvent extends AIUsage {
 	grantId?: string;
 	route: string;
 	method: string;
+	/** Validated app attribution from `x-llmgateway-*` request headers. */
+	attribution?: Record<string, string>;
+	/** Attribution headers dropped as invalid or over a limit. */
+	attributionDropped?: number;
 	status: number;
 	durationMs: number;
 	outcome: "completed" | "cancelled" | "upstream_error";

@@ -1,5 +1,6 @@
 ---
 title: Workers
+seoTitle: "Serverless Workers: Deploy HTTP Handlers"
 description: Deploy serverless workers on Ploy — HTTP handlers with fast cold starts, plus cron triggers, timers, state, cache, and file storage.
 icon: Zap
 ---
@@ -43,6 +44,11 @@ This page covers the worker runtime: the `fetch` handler, project structure, env
 		title="File Storage"
 		href="/workers/file-storage"
 		description="Store and retrieve files through an S3-compatible API."
+	/>
+	<Card
+		title="Runtime Differences"
+		href="/workers/runtime-differences"
+		description="fetch() options that behave differently from browsers and Node.js."
 	/>
 </Cards>
 
@@ -100,7 +106,7 @@ my-worker/
 	},
 	"devDependencies": {
 		"@meetploy/cli": "latest",
-		"typescript": "5.9.2"
+		"typescript": "7.1.2"
 	}
 }
 ```
@@ -138,6 +144,43 @@ export default {
 	},
 };
 ```
+
+### Client IP address
+
+Read the visitor's IP address from `X-Real-IP`:
+
+```typescript title="src/index.ts"
+export default {
+	async fetch(request) {
+		const clientIp = request.headers.get("X-Real-IP");
+		return Response.json({ clientIp });
+	},
+};
+```
+
+Ploy's edge removes any `X-Real-IP` and `X-Forwarded-For` a client sends and
+sets both to the address it saw, so `X-Forwarded-For` holds exactly one entry
+(the same address), never a client-supplied chain. Every dynamic project gets
+these headers, on `*.meetploy.app` and on custom domains alike, and Next.js apps
+read them through `headers()` or `request.headers` in route handlers and
+middleware. Addresses may be IPv4 or IPv6.
+
+<Callout type="warn">
+	Use only `X-Real-IP` (or `X-Forwarded-For`) for rate limits, abuse checks and
+	audit logs. Ploy does not run behind Cloudflare: `CF-Connecting-IP`,
+	`True-Client-IP` and `X-Client-IP` are passed through exactly as the client
+	sent them, so anyone can set them to any address. `request.cf` carries no
+	client address either.
+</Callout>
+
+Two cases have no real client address:
+
+- **`ploy dev`** sets `X-Real-IP` and `X-Forwarded-For` to `127.0.0.1` on worker
+  projects. A Next.js app under `ploy dev` is served by `next dev` and gets no
+  client IP header, so treat a missing header as "unknown" rather than an error.
+- **[Service bindings](/workers/service-bindings)** deliver whatever headers the
+  calling worker sends; the edge is not involved. If the callee needs the
+  visitor's address, have the caller forward it explicitly.
 
 ### Response Types
 
@@ -532,7 +575,7 @@ To deploy your worker to Ploy:
 - **Use async/await** - Handle asynchronous operations properly
 - **Set appropriate headers** - Include `Content-Type` and caching headers
 - **Handle errors gracefully** - Always wrap code in try/catch blocks
-- **Log important events** - Use `console.log()` for debugging (visible in deployment logs)
+- **Log important events** - Use `console.log()` for debugging (visible in deployment logs). In the address of a request, Ploy stores `REDACTED` instead of the value of every parameter whose name says it is sensitive, such as `password`, `access_token`, `code` or `email`; what your code logs itself is stored unchanged.
 - **Validate input** - Check query parameters and request bodies
 - **Return proper status codes** - Use 200 for success, 404 for not found, 500 for errors
 

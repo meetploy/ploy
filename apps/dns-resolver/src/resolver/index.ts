@@ -8,13 +8,10 @@ import {
 import { flattenCname } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 
-import {
-	autoVerifyDomain,
-	lookupAllDnsRecords,
-	lookupOrganizationDomain,
-} from "./lookup.js";
+import { lookupAllDnsRecords, lookupOrganizationDomain } from "./lookup.js";
 
 import type { DnsAnswer } from "./cache.js";
+import type { OrganizationDomainRecord } from "./lookup.js";
 import type { DnsPacket, DnsAnswer as Dns2Answer } from "dns2";
 
 // Get configured domain (from CUSTOM_DOMAIN env var)
@@ -63,29 +60,39 @@ export async function resolveDnsQuery(
 	let subdomain = "@";
 	let orgDomainId: string | null = null;
 	let assignedNameservers: string[] | null = null;
-	let needsAutoVerify = false;
 
-	// Try to find matching organization domain (longest match first)
+	// Collect every organization domain on the path, longest name first.
+	const matches: {
+		apex: string;
+		index: number;
+		domain: OrganizationDomainRecord;
+	}[] = [];
 	for (let i = 0; i < parts.length - 1; i++) {
 		const testApex = parts.slice(i).join(".");
 		const orgDomain = await lookupOrganizationDomain(testApex);
-
-		if (
-			orgDomain &&
-			orgDomain.dnsManagementMode === "ploy_managed" &&
-			orgDomain.dnsProvider === "self_hosted"
-		) {
-			apexDomain = testApex;
-			orgDomainId = orgDomain.id;
-			subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
-			assignedNameservers = orgDomain.assignedNameservers ?? null;
-
-			// If traffic arrives but domain is not yet verified, trigger auto-verification
-			if (!orgDomain.nsVerified) {
-				needsAutoVerify = true;
-			}
-			break;
+		if (orgDomain) {
+			matches.push({ apex: testApex, index: i, domain: orgDomain });
 		}
+	}
+
+	// The outermost verified zone owns every name beneath it, so a zone another
+	// organization registered inside it never answers.
+	const zoneOwner = [...matches]
+		.reverse()
+		.find((candidate) => candidate.domain.nsVerified)?.domain.organizationId;
+
+	const match = matches.find(
+		(candidate) =>
+			candidate.domain.dnsManagementMode === "ploy_managed" &&
+			candidate.domain.dnsProvider === "self_hosted" &&
+			(!zoneOwner || candidate.domain.organizationId === zoneOwner),
+	);
+
+	if (match) {
+		apexDomain = match.apex;
+		orgDomainId = match.domain.id;
+		subdomain = match.index === 0 ? "@" : parts.slice(0, match.index).join(".");
+		assignedNameservers = match.domain.assignedNameservers ?? null;
 	}
 
 	if (!apexDomain || !orgDomainId) {
@@ -93,11 +100,6 @@ export async function resolveDnsQuery(
 		logger.debug("Domain not managed by Ploy", { name: normalizedName });
 		response.header.rcode = DNS_RCODE.REFUSED;
 		return response;
-	}
-
-	// Auto-verify domain if needed (fire-and-forget, doesn't block response)
-	if (needsAutoVerify) {
-		autoVerifyDomain(orgDomainId, apexDomain);
 	}
 
 	// Handle NS queries for the apex domain - return assigned nameservers

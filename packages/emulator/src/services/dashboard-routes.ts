@@ -2,11 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { getWorkflowName } from "@/config/ploy-config.js";
+import { getFileStorageName, getWorkflowName } from "@/config/ploy-config.js";
 
 import {
 	AUTH_SESSION_DEFAULTS,
 	authSessionSettingsError,
+	validateFsKey,
+	type FsObjectStore,
 	emailPatternMatches,
 	normalizeAuthEmailTemplates,
 	authSessionUpdateAge,
@@ -19,6 +21,7 @@ import {
 	parseEmulatorEmailTemplates,
 } from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
+import { executeStatement } from "./db-service.js";
 import {
 	clearEmulatorEmails,
 	getEmulatorEmail,
@@ -47,6 +50,8 @@ export interface DashboardWorkspaceProject {
 
 export interface DashboardRoutesOptions {
 	workspace?: DashboardWorkspaceProject[];
+	/** File Storage objects by storage name, for downloads. */
+	fileStore?: (fsName: string) => FsObjectStore;
 	workerUrl?: string;
 	/**
 	 * Next.js /ploy-handler route: preferred over `workerUrl` for cron
@@ -699,29 +704,9 @@ export function createDashboardRoutes(
 		try {
 			const db = dbManager.getDatabase(resourceName);
 			const startTime = Date.now();
-			const stmt = db.prepare(query);
-			const isSelect = query.trim().toUpperCase().startsWith("SELECT");
-
-			let results: unknown[] = [];
-			let changes = 0;
-
-			if (isSelect) {
-				results = stmt.all();
-			} else {
-				const info = stmt.run();
-				changes = info.changes;
-			}
-
-			const duration = Date.now() - startTime;
-			return c.json({
-				results,
-				success: true,
-				meta: {
-					duration,
-					rows_read: results.length,
-					rows_written: changes,
-				},
-			});
+			const result = executeStatement(db, query);
+			result.meta.duration = Date.now() - startTime;
+			return c.json(result);
 		} catch (err) {
 			return c.json(
 				{
@@ -921,7 +906,7 @@ export function createDashboardRoutes(
 
 			const messages = db
 				.prepare(
-					`SELECT id, status, payload, attempt, created_at
+					`SELECT id, status, payload, attempt, last_error, created_at
 					 FROM queue_messages
 					 WHERE queue_name = ?
 					 ORDER BY created_at DESC
@@ -932,6 +917,7 @@ export function createDashboardRoutes(
 				status: string;
 				payload: string;
 				attempt: number;
+				last_error: string | null;
 				created_at: number;
 			}>;
 
@@ -941,6 +927,7 @@ export function createDashboardRoutes(
 					status: m.status.toUpperCase(),
 					payload: JSON.parse(m.payload) as unknown,
 					attempt: m.attempt,
+					lastError: m.last_error,
 					createdAt: new Date(m.created_at * 1000).toISOString(),
 				})),
 			});
@@ -1327,9 +1314,39 @@ export function createDashboardRoutes(
 	});
 
 	// File Storage API routes
+	app.get("/api/fs/:binding/download", async (c) => {
+		const value = config.fs?.[c.req.param("binding")];
+		const fileStore = options.fileStore;
+		if (!value || !fileStore) {
+			return c.json({ error: "File storage binding not found" }, 404);
+		}
+		let key: string;
+		try {
+			key = validateFsKey(c.req.query("key"));
+		} catch {
+			return c.json({ error: "Invalid key" }, 400);
+		}
+		const result = await fileStore(getFileStorageName(value)).get(key);
+		if (!result?.body) {
+			return c.json({ error: "File not found" }, 404);
+		}
+		const filename = key.split("/").pop() ?? key;
+		return new Response(result.body, {
+			headers: {
+				"Content-Type": result.meta.contentType,
+				"Content-Length": String(result.meta.size),
+				"Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+				"X-Content-Type-Options": "nosniff",
+				"Content-Security-Policy": "default-src 'none'; sandbox",
+				"Cache-Control": "no-store",
+			},
+		});
+	});
+
 	app.get("/api/fs/:binding/entries", (c) => {
 		const binding = c.req.param("binding");
-		const fsName = config.fs?.[binding];
+		const bindingValue = config.fs?.[binding];
+		const fsName = bindingValue ? getFileStorageName(bindingValue) : undefined;
 		const limit = parseInt(c.req.query("limit") || "20", 10);
 		const offset = parseInt(c.req.query("offset") || "0", 10);
 

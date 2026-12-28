@@ -9,8 +9,18 @@ import { runAuthHook } from "@meetploy/shared";
 import { cookieDomainError } from "./cookie-domain.js";
 import { createAuthHooks } from "./hooks.js";
 import { normalizeImportedPasswordHash } from "./password.js";
-import { createMemoryRateLimiter } from "./rate-limit.js";
-import { createAuthRoutes, resolveRedirect } from "./routes.js";
+import {
+	checkAuthEmailRateLimit,
+	createMemoryRateLimiter,
+} from "./rate-limit.js";
+import {
+	createAuthRoutes,
+	listAuthUsersForAdmin,
+	markEmailVerifiedAsAdmin,
+	resolveOAuthUser,
+	resolveRedirect,
+	sendVerificationEmailAsAdmin,
+} from "./routes.js";
 import { PLOY_AUTH_TABLES } from "./schema.js";
 import {
 	FLOW_COOKIE,
@@ -18,6 +28,7 @@ import {
 	SESSION_COOKIE,
 	createSessionToken,
 	MAX_SESSION_LIFETIME,
+	PENDING_VERIFICATION_COOKIE,
 	SESSION_CACHE_COOKIE,
 	SESSION_FRESH_COOKIE,
 	verifySessionToken,
@@ -29,6 +40,7 @@ import type {
 	AuthRuntime,
 	AuthSettings,
 	AuthStore,
+	StoredUser,
 } from "./types.js";
 
 function sqliteStore(): AuthStore & { db: DatabaseSync } {
@@ -222,6 +234,178 @@ describe("password auth", () => {
 	});
 });
 
+/** Run `action` once, right before the first statement matching `pattern`. */
+function interruptBefore(
+	store: AuthStore,
+	pattern: RegExp,
+	action: () => Promise<void>,
+) {
+	const execute = store.execute;
+	const state = { fired: false };
+	store.execute = async (sql, params) => {
+		if (!state.fired && pattern.test(sql)) {
+			state.fired = true;
+			await action();
+		}
+		await execute(sql, params);
+	};
+	return state;
+}
+
+describe("password sign-in overtaken by a password reset or change", () => {
+	const EMAIL = "ada@example.com";
+	const OLD = "password123";
+	const NEW = "brand-new-password";
+	const SESSION_INSERT = /INSERT INTO ploy_sessions/;
+	const HASH_UPGRADE =
+		/UPDATE ploy_users SET password_hash = \?, updated_at = \?/;
+
+	async function account({ legacyHash = false, verified = true } = {}) {
+		const context = withInbox();
+		const { app, store, inbox } = context;
+		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		if (verified) {
+			store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+		}
+		if (legacyHash) {
+			const salt = "00112233445566778899aabbccddeeff";
+			store.db
+				.prepare("UPDATE ploy_users SET password_hash = ?")
+				.run(
+					`${salt}:${pbkdf2Sync(OLD, salt, 100000, 64, "sha512").toString("hex")}`,
+				);
+		}
+		await app.request("/password/forgot", json({ email: EMAIL }));
+		const token = linkIn(inbox.at(-1)).searchParams.get("token");
+		return {
+			...context,
+			cookie: `${SESSION_COOKIE}=${cookieValue(signup, SESSION_COOKIE)}`,
+			signin: (password: string, transport?: "token") =>
+				app.request("/signin", json({ email: EMAIL, password, transport })),
+			reset: async () => {
+				const res = await app.request(
+					"/password/reset",
+					json({ token, password: NEW }),
+				);
+				expect(res.status).toBe(200);
+			},
+			liveSessions: () =>
+				store.db
+					.prepare("SELECT id FROM ploy_sessions WHERE revoked = 0")
+					.all(),
+		};
+	}
+
+	async function answer(response: Response) {
+		return {
+			status: response.status,
+			headers: [...response.headers],
+			body: await response.text(),
+		};
+	}
+
+	for (const [name, transport] of [
+		["browser", undefined],
+		["native", "token"],
+	] as const) {
+		for (const verified of [true, false]) {
+			it(`gives a ${name} sign-in no session when a reset lands before the insert (${verified ? "verified" : "unverified"} email)`, async () => {
+				const { store, signin, reset, liveSessions } = await account({
+					verified,
+				});
+				const wrong = await answer(await signin("wrong-password", transport));
+				const interrupted = interruptBefore(store, SESSION_INSERT, reset);
+				const late = await answer(await signin(OLD, transport));
+				expect(interrupted.fired).toBe(true);
+				expect(liveSessions()).toEqual([]);
+				expect(late).toEqual(wrong);
+				expect(late.status).toBe(401);
+				expect((await signin(NEW, transport)).status).toBe(200);
+			});
+		}
+
+		it(`gives a ${name} sign-in no session when a change lands before the insert`, async () => {
+			const { app, store, cookie, signin, liveSessions } = await account();
+			interruptBefore(store, SESSION_INSERT, async () => {
+				const res = await app.request(
+					"/password/change",
+					json({ currentPassword: OLD, newPassword: NEW }, { Cookie: cookie }),
+				);
+				expect(res.status).toBe(200);
+			});
+			expect((await signin(OLD, transport)).status).toBe(401);
+			// Only the session that changed the password stays.
+			expect(liveSessions()).toHaveLength(1);
+		});
+
+		it(`keeps the reset password when a ${name} sign-in upgrades an old hash`, async () => {
+			const { store, signin, reset, liveSessions } = await account({
+				legacyHash: true,
+			});
+			const wrong = await answer(await signin("wrong-password", transport));
+			const interrupted = interruptBefore(store, HASH_UPGRADE, reset);
+			const late = await answer(await signin(OLD, transport));
+			expect(interrupted.fired).toBe(true);
+			expect(liveSessions()).toEqual([]);
+			expect(late).toEqual(wrong);
+			expect((await signin(OLD, transport)).status).toBe(401);
+			expect((await signin(NEW, transport)).status).toBe(200);
+		});
+	}
+
+	it("signs both in when two sign-ins upgrade the same old hash", async () => {
+		const { store, signin, liveSessions } = await account({ legacyHash: true });
+		const before = liveSessions().length;
+		let first: Response | undefined;
+		interruptBefore(store, HASH_UPGRADE, async () => {
+			first = await signin(OLD);
+		});
+		expect((await signin(OLD)).status).toBe(200);
+		expect(first?.status).toBe(200);
+		expect(liveSessions()).toHaveLength(before + 2);
+	});
+
+	it("does not sign in from the verification link with a password replaced while it opens", async () => {
+		const { app, store, inbox } = withInbox({ requireEmailVerification: true });
+		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		const pending = signup.headers.getSetCookie()[0].split(";")[0];
+		const link = linkIn(inbox.at(-1));
+		store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+		const query = store.query;
+		let reads = 0;
+		store.query = async <T>(sql: string, params?: unknown[]) => {
+			if (/FROM ploy_users WHERE id = \?/.test(sql) && ++reads === 2) {
+				store.db.prepare("UPDATE ploy_users SET password_hash = 'other'").run();
+			}
+			return await query<T>(sql, params);
+		};
+		const res = await app.request(routeOf(link), {
+			headers: { Cookie: pending },
+		});
+		expect(reads).toBeGreaterThanOrEqual(2);
+		expect(res.status).toBe(302);
+		expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
+	});
+
+	it("does not continue a pending verification with a replaced password", async () => {
+		const { app, store } = withInbox({ requireEmailVerification: true });
+		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		const pending = signup.headers.getSetCookie()[0].split(";")[0];
+		store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+		const interrupted = interruptBefore(store, SESSION_INSERT, () => {
+			store.db.prepare("UPDATE ploy_users SET password_hash = 'other'").run();
+			return Promise.resolve();
+		});
+		const res = await app.request(
+			"/email/verify/continue",
+			json({}, { Cookie: pending }),
+		);
+		expect(interrupted.fired).toBe(true);
+		expect(res.status).toBe(401);
+		expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
+	});
+});
+
 describe("config", () => {
 	it("lists enabled methods without exposing secrets", async () => {
 		const { app } = setup({
@@ -239,6 +423,7 @@ describe("config", () => {
 			magicLink: false,
 			emailCode: false,
 			providers: [{ id: "github", name: "GitHub" }],
+			turnstileSiteKey: null,
 		});
 		expect(body).not.toContain("secret");
 	});
@@ -479,6 +664,74 @@ describe("required email verification", () => {
 		expect(cookieValue(signin, SESSION_COOKIE)).toBeTruthy();
 	});
 
+	describe("a refused sign-in that renews an older password hash", () => {
+		const signInBody = json({
+			email: "a@example.com",
+			password: "password123",
+		});
+
+		async function legacyAccount() {
+			const context = withInbox({ requireEmailVerification: true });
+			await context.app.request("/signup", signupBody("a@example.com"));
+			const legacy = `salt:${pbkdf2Sync("password123", "salt", 100000, 64, "sha512").toString("hex")}`;
+			context.store.db
+				.prepare("UPDATE ploy_users SET password_hash = ?")
+				.run(legacy);
+			return { ...context, link: routeOf(linkIn(context.inbox[0])) };
+		}
+
+		async function refusedSignIn({
+			app,
+		}: Awaited<ReturnType<typeof legacyAccount>>) {
+			const refused = await app.request("/signin", signInBody);
+			expect(refused.status).toBe(403);
+			expect(cookieValue(refused, SESSION_COOKIE)).toBeUndefined();
+			const pending = cookieValue(refused, PENDING_VERIFICATION_COOKIE);
+			expect(pending).toBeTruthy();
+			return { Cookie: `${PENDING_VERIFICATION_COOKIE}=${pending}` };
+		}
+
+		it("signs that browser in once the email is verified elsewhere", async () => {
+			const context = await legacyAccount();
+			const headers = await refusedSignIn(context);
+			expect(
+				context.store.db.prepare("SELECT password_hash FROM ploy_users").get(),
+			).toEqual({ password_hash: expect.stringMatching(/^scrypt\$/) });
+			await context.app.request(context.link);
+
+			const waiting = await context.app.request("/email/verify/continue", {
+				method: "POST",
+				headers,
+			});
+			expect(waiting.status).toBe(200);
+			expect(cookieValue(waiting, SESSION_COOKIE)).toBeTruthy();
+
+			const opened = await context.app.request(context.link, { headers });
+			expect(cookieValue(opened, SESSION_COOKIE)).toBeTruthy();
+		});
+
+		it("does not sign in when the password changed in between", async () => {
+			const context = await legacyAccount();
+			const { store } = context;
+			const { execute } = store;
+			store.execute = async (sql, params) => {
+				if (sql.includes("SET password_hash = ?, updated_at")) {
+					store.db
+						.prepare("UPDATE ploy_users SET password_hash = 'changed'")
+						.run();
+				}
+				await execute(sql, params);
+			};
+			const late = await context.app.request("/signin", signInBody);
+			expect(late.status).toBe(401);
+			expect(await late.json()).toMatchObject({ code: "invalid_credentials" });
+			expect(late.headers.getSetCookie()).toEqual([]);
+			expect(
+				store.db.prepare("SELECT password_hash FROM ploy_users").get(),
+			).toEqual({ password_hash: "changed" });
+		});
+	});
+
 	it("is not enforced while email is not configured", async () => {
 		const { app } = setup({ requireEmailVerification: true });
 		const signup = await app.request("/signup", signupBody("a@example.com"));
@@ -488,6 +741,200 @@ describe("required email verification", () => {
 			json({ email: "a@example.com", password: "password123" }),
 		);
 		expect(signin.status).toBe(200);
+	});
+});
+
+describe("signing in from the email verification link", () => {
+	const PENDING_REQUEST =
+		"/oauth/authorize?client_id=web&redirect_uri=https%3A%2F%2Fweb.example.com%2F&code_challenge=abc&state=s-1";
+	const RESUMED = `https://app.example.com${PENDING_REQUEST}`;
+	const VERIFIED = `${RESUMED}&ploy_auth_status=email_verified`;
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	/** A browser with its own cookie jar. */
+	function openBrowser(app: ReturnType<typeof setup>["app"]) {
+		const jar = new Map<string, string>();
+		const request = async (path: string, init: RequestInit = {}) => {
+			const headers = new Headers(init.headers);
+			headers.set(
+				"Cookie",
+				[...jar].map(([name, value]) => `${name}=${value}`).join("; "),
+			);
+			const response = await app.request(path, { ...init, headers });
+			for (const header of response.headers.getSetCookie()) {
+				const [name, value] = header.split(";")[0].split("=");
+				if (value && !/max-age=0(;|$)/i.test(header)) {
+					jar.set(name, value);
+				} else {
+					jar.delete(name);
+				}
+			}
+			return response;
+		};
+		return {
+			request,
+			session: () => jar.get(SESSION_COOKIE),
+			open: async (link: URL) =>
+				(await request(routeOf(link))).headers.get("Location"),
+		};
+	}
+
+	/** Sign up on the hosted page while an authorize request is pending. */
+	async function signUp() {
+		const events: { name: string; method?: string }[] = [];
+		const context = withInbox(
+			{ requireEmailVerification: true },
+			{
+				hooks: {
+					before: () => Promise.resolve({ allow: true, message: null }),
+					after: (name, event) => {
+						events.push({
+							name,
+							method: (event as { method?: string }).method,
+						});
+						return Promise.resolve();
+					},
+				},
+			},
+		);
+		const browser = openBrowser(context.app);
+		const page = await browser.request(
+			`/sign-up?redirectTo=${encodeURIComponent(PENDING_REQUEST)}`,
+		);
+		const config = /id="ploy-auth-config">(.*?)<\/script>/.exec(
+			await page.text(),
+		);
+		const { redirectTo } = JSON.parse(config?.[1] ?? "{}") as {
+			redirectTo: string;
+		};
+		const signup = await browser.request(
+			"/signup",
+			json({
+				email: "a@example.com",
+				password: "password123",
+				redirect: redirectTo,
+			}),
+		);
+		expect(await signup.json()).toMatchObject({
+			emailVerificationRequired: true,
+		});
+		expect(browser.session()).toBeUndefined();
+		return { ...context, browser, events, link: linkIn(context.inbox[0]) };
+	}
+
+	it("signs the sign-up browser in and resumes the pending request", async () => {
+		const { app, browser, events, link } = await signUp();
+
+		expect(await browser.open(link)).toBe(VERIFIED);
+		expect(await (await browser.request("/me")).json()).toMatchObject({
+			user: { email: "a@example.com", emailVerified: true },
+		});
+		expect(events).toEqual([
+			{ name: "afterSignUp", method: "password" },
+			{ name: "afterEmailVerified", method: undefined },
+			{ name: "afterSignIn", method: "password" },
+		]);
+
+		// The app's own authorize endpoint turns the browser session into a
+		// token pair and ends it.
+		const bearer = (token = "") => ({
+			headers: { Authorization: `Bearer ${token}` },
+		});
+		const token = browser.session();
+		const { user } = (await (
+			await app.request("/me", bearer(token))
+		).json()) as {
+			user: { id: string };
+		};
+		const issued = await app.request("/sessions", json({ userId: user.id }));
+		const { session } = (await issued.json()) as {
+			session: { accessToken: string };
+		};
+		await app.request("/token/revoke", json({ token }));
+		expect((await app.request("/me", bearer(token))).status).toBe(401);
+		expect((await app.request("/me", bearer(session.accessToken))).status).toBe(
+			200,
+		);
+	});
+
+	it("still signs the sign-up browser in after a mail scanner opened the link", async () => {
+		const { app, browser, events, link } = await signUp();
+		await app.request(routeOf(link));
+
+		expect(await browser.open(link)).toBe(VERIFIED);
+		expect((await browser.request("/me")).status).toBe(200);
+		expect(
+			events.filter(({ name }) => name === "afterEmailVerified"),
+		).toHaveLength(1);
+	});
+
+	it("starts no second session when the link is opened again", async () => {
+		const { browser, events, link } = await signUp();
+		await browser.open(link);
+		const session = browser.session();
+
+		expect(await browser.open(link)).toBe(VERIFIED);
+		expect(browser.session()).toBe(session);
+		expect(events.filter(({ name }) => name === "afterSignIn")).toHaveLength(1);
+	});
+
+	it("only reports the address as verified in another browser afterwards", async () => {
+		const { app, browser, link } = await signUp();
+		await browser.open(link);
+
+		const other = openBrowser(app);
+		expect(await other.open(link)).toBe(VERIFIED);
+		expect(other.session()).toBeUndefined();
+	});
+
+	it("keeps the pending request but signs nobody in from an expired link", async () => {
+		const { browser, link, store } = await signUp();
+		travel(25 * 60 * 60);
+
+		expect(await browser.open(link)).toBe(
+			`${RESUMED}&ploy_auth_error=invalid_token`,
+		);
+		expect(browser.session()).toBeUndefined();
+		expect(
+			store.db.prepare("SELECT email_verified FROM ploy_users").get(),
+		).toEqual({ email_verified: 0 });
+	});
+
+	it("never follows a tampered return address off the app origin", async () => {
+		for (const address of [
+			"https://evil.example/",
+			"//evil.example/",
+			"/\\evil.example/",
+			"https://app.example.com@evil.example/",
+		]) {
+			const { browser, link } = await signUp();
+			link.searchParams.set("redirect", address);
+			expect(await browser.open(link)).toBe(
+				"https://app.example.com/?ploy_auth_status=email_verified",
+			);
+		}
+	});
+
+	it("lets the waiting sign-up browser continue once verified elsewhere", async () => {
+		const { app, browser, link } = await signUp();
+		const resume = (from: typeof browser) =>
+			from.request("/email/verify/continue", json({}));
+
+		const early = await resume(browser);
+		expect(early.status).toBe(403);
+		expect(await early.json()).toMatchObject({ code: "email_not_verified" });
+
+		await app.request(routeOf(link));
+		const stranger = await resume(openBrowser(app));
+		expect(stranger.status).toBe(401);
+		expect(await stranger.json()).toMatchObject({
+			code: "no_pending_verification",
+		});
+		expect((await resume(browser)).status).toBe(200);
+		expect((await browser.request("/me")).status).toBe(200);
 	});
 });
 
@@ -1294,6 +1741,61 @@ describe("password change", () => {
 	});
 });
 
+describe("hosted pages without their script", () => {
+	const pages = ["sign-in", "sign-up", "forgot-password", "reset-password"];
+
+	it("have no form that puts its fields into the address", async () => {
+		const context = withInbox({ emailCodeEnabled: true });
+		await context.app.request(
+			"/signup",
+			json({ email: "ann@example.com", password: "correct horse" }),
+		);
+		await context.app.request(
+			"/password/forgot",
+			json({ email: "ann@example.com" }),
+		);
+		const link = linkIn(
+			context.inbox.find((message) => message.subject.startsWith("Reset")),
+		);
+		const addresses = [
+			"/sign-in",
+			"/sign-up",
+			"/forgot-password",
+			routeOf(link),
+		];
+		for (const address of addresses) {
+			const html = await (await context.app.request(address)).text();
+			const forms = html.match(/<form\b[^>]*>/g) ?? [];
+			expect(forms.length, address).toBeGreaterThan(0);
+			for (const form of forms) {
+				expect(form, address).toContain('method="post"');
+			}
+		}
+	});
+
+	it.each(pages)("open again when the form is posted: %s", async (page) => {
+		const { app, store } = setup();
+		const query = "?redirectTo=%2Fa%3Fb%3D1&token=t";
+		for (const origin of ["https://app.example.com", "null", undefined]) {
+			const response = await app.request(`/${page}${query}`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/x-www-form-urlencoded",
+					...(origin ? { Origin: origin } : {}),
+				},
+				body: "email=ann%40example.com&password=correct+horse&confirm=x",
+			});
+			expect(response.status).toBe(303);
+			expect(response.headers.get("location")).toBe(`${page}${query}`);
+			expect(response.headers.get("cache-control")).toBe("no-store");
+			expect(await response.text()).toBe("");
+		}
+		expect(
+			store.db.prepare("select count(*) as n from ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+});
+
 describe("redirects", () => {
 	it("never redirects off the app origin", () => {
 		const { runtime } = setup();
@@ -1309,6 +1811,25 @@ describe("redirects", () => {
 		expect(resolveRedirect(runtime, "https://app.example.com/a?b=1")).toBe(
 			"https://app.example.com/a?b=1",
 		);
+		expect(resolveRedirect(runtime, "/\t/evil.com")).toBe(
+			"https://app.example.com/",
+		);
+	});
+
+	it("rejects protocol-relative paths without an app origin", () => {
+		const { runtime } = setup({}, { appOrigin: null });
+		expect(resolveRedirect(runtime, "/dashboard?a=1")).toBe("/dashboard?a=1");
+		expect(resolveRedirect(runtime, "/")).toBe("/");
+		for (const raw of [
+			"//evil.com",
+			"/\\evil.com",
+			"/\t/evil.com",
+			"/\n\\evil.com",
+			"\t//evil.com",
+			"/\r/evil.com",
+		]) {
+			expect(resolveRedirect(runtime, raw)).toBe("/");
+		}
 	});
 });
 
@@ -1418,6 +1939,338 @@ describe("social sign-in", () => {
 			headers: { Authorization: `Bearer ${squatterToken}` },
 		});
 		expect(me.status).toBe(401);
+	});
+
+	describe("accounts with a linked provider and a passkey", () => {
+		async function accountWithMethods(emailVerified: boolean) {
+			const context = withInbox(
+				{ providers, magicLinkEnabled: true },
+				{
+					fetch: googleFetch({
+						sub: "g-linked",
+						email: "linked@example.com",
+						email_verified: true,
+					}),
+				},
+			);
+			const { app, store } = context;
+			const signup = await app.request("/signup", signupBody("a@example.com"));
+			const cookie = `; ${SESSION_COOKIE}=${cookieValue(signup, SESSION_COOKIE)}`;
+			await googleSignIn(app, cookie);
+			store.db
+				.prepare(
+					`INSERT INTO ploy_passkeys (id, user_id, public_key)
+					 SELECT 'pk', id, 'key' FROM ploy_users WHERE email = 'a@example.com'`,
+				)
+				.run();
+			store.db
+				.prepare("UPDATE ploy_users SET email_verified = ?")
+				.run(emailVerified ? 1 : 0);
+			const methods = () =>
+				store.db
+					.prepare(
+						`SELECT (SELECT COUNT(*) FROM ploy_identities i WHERE i.user_id = u.id) AS providers,
+						        (SELECT COUNT(*) FROM ploy_passkeys p WHERE p.user_id = u.id) AS passkeys
+						 FROM ploy_users u WHERE email = 'a@example.com'`,
+					)
+					.get();
+			expect(methods()).toEqual({ providers: 1, passkeys: 1 });
+			const googleAccount = async () => {
+				const callback = await googleSignIn(app);
+				const me = await app.request("/me", {
+					headers: {
+						Authorization: `Bearer ${cookieValue(callback, SESSION_COOKIE)}`,
+					},
+				});
+				return ((await me.json()) as { user: { email: string } }).user.email;
+			};
+			return { ...context, methods, googleAccount, cookie };
+		}
+
+		async function signInWithLink(
+			context: Awaited<ReturnType<typeof accountWithMethods>>,
+		) {
+			await requestMagicLink(context, { email: "a@example.com" });
+			const { token } = lastMagicLink(context);
+			const verified = await context.app.request(
+				"/magic-link/verify",
+				verifyForm(token),
+			);
+			expect(cookieValue(verified, SESSION_COOKIE)).toBeTruthy();
+		}
+
+		async function resetPassword({
+			app,
+			inbox,
+		}: Awaited<ReturnType<typeof accountWithMethods>>) {
+			await app.request("/password/forgot", json({ email: "a@example.com" }));
+			const link = linkIn(inbox.find((m) => m.subject.startsWith("Reset")));
+			const reset = await app.request(
+				"/password/reset",
+				json({
+					token: link.searchParams.get("token"),
+					password: "brand new password",
+				}),
+			);
+			expect(reset.status).toBe(200);
+		}
+
+		it("starts over when a sign-in link verifies the address", async () => {
+			const context = await accountWithMethods(false);
+			await signInWithLink(context);
+
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			expect(await context.googleAccount()).toBe("linked@example.com");
+		});
+
+		it("starts over when a password reset verifies the address", async () => {
+			const context = await accountWithMethods(false);
+			await resetPassword(context);
+
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			expect(await context.googleAccount()).toBe("linked@example.com");
+		});
+
+		const proofs = [
+			["a sign-in link", signInWithLink, null],
+			["a password reset", resetPassword, "brand new password"],
+		] as const;
+
+		it.each(proofs)(
+			"asks to sign in again after %s in between",
+			async (_name, prove) => {
+				const context = await accountWithMethods(false);
+				const { app, runtime, store } = context;
+				let proved = false;
+				runtime.hooks = {
+					before: async (name) => {
+						if (name === "beforeSignIn" && !proved) {
+							proved = true;
+							await prove(context);
+						}
+						return { allow: true, message: null };
+					},
+					after: () => Promise.resolve(),
+				};
+
+				const signin = await app.request(
+					"/signin",
+					json({ email: "a@example.com", password: "password123" }),
+				);
+				expect(signin.status).toBe(401);
+				expect(cookieValue(signin, SESSION_COOKIE)).toBeUndefined();
+
+				store.db.prepare("UPDATE ploy_users SET email_verified = 0").run();
+				const [user] = await store.query<StoredUser>(
+					"SELECT * FROM ploy_users WHERE email = 'a@example.com'",
+				);
+				store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+				await expect(
+					resolveOAuthUser(
+						runtime,
+						"google",
+						{
+							providerUserId: "g-later",
+							email: null,
+							emailVerified: false,
+							name: null,
+							image: null,
+						},
+						user,
+					),
+				).rejects.toMatchObject({ status: 401 });
+				expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			},
+		);
+
+		/** Prove the address right before or after a statement of a request. */
+		function proveDuring(
+			context: Awaited<ReturnType<typeof accountWithMethods>>,
+			statement: string,
+			prove: (typeof proofs)[number][1],
+		) {
+			const { store } = context;
+			let proved = false;
+			const proveOnce = async (sql: string) => {
+				if (!proved && sql.includes(statement)) {
+					proved = true;
+					await prove(context);
+				}
+			};
+			const { execute, query } = store;
+			store.execute = async (sql, params) => {
+				await proveOnce(sql);
+				await execute(sql, params);
+			};
+			store.query = async <T>(sql: string, params?: unknown[]) => {
+				const rows = await query<T>(sql, params);
+				await proveOnce(sql);
+				return rows;
+			};
+			return () => proved;
+		}
+
+		const signInWithPassword = async (
+			{ app }: Awaited<ReturnType<typeof accountWithMethods>>,
+			password: string,
+		) =>
+			(await app.request("/signin", json({ email: "a@example.com", password })))
+				.status;
+
+		it("sets no password when the address is verified in between", async () => {
+			const context = await accountWithMethods(false);
+			const { app, store, cookie } = context;
+			store.db.prepare("UPDATE ploy_users SET password_hash = ''").run();
+
+			const change = await app.request(
+				new Request("http://localhost/password/change", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Cookie: cookie.slice(2),
+					},
+					body: new ReadableStream(
+						{
+							async pull(controller) {
+								await signInWithLink(context);
+								controller.enqueue(
+									new TextEncoder().encode(
+										'{"newPassword":"changed password"}',
+									),
+								);
+								controller.close();
+							},
+						},
+						{ highWaterMark: 0 },
+					),
+					duplex: "half",
+				} as RequestInit),
+			);
+
+			expect(change.status).toBe(409);
+			expect(await signInWithPassword(context, "changed password")).toBe(401);
+		});
+
+		it.each(proofs)(
+			"keeps the password from %s while an older hash is renewed",
+			async (_name, prove, current) => {
+				const context = await accountWithMethods(false);
+				const legacy = `salt:${pbkdf2Sync("password123", "salt", 100000, 64, "sha512").toString("hex")}`;
+				context.store.db
+					.prepare("UPDATE ploy_users SET password_hash = ?")
+					.run(legacy);
+				const proved = proveDuring(
+					context,
+					"SET password_hash = ?, updated_at",
+					prove,
+				);
+
+				expect(await signInWithPassword(context, "password123")).toBe(401);
+
+				expect(proved()).toBe(true);
+				expect(await signInWithPassword(context, "password123")).toBe(401);
+				if (current) {
+					expect(await signInWithPassword(context, current)).toBe(200);
+				}
+			},
+		);
+
+		it("asks to sign in again when the provider was removed in between", async () => {
+			const context = await accountWithMethods(false);
+			const proved = proveDuring(
+				context,
+				"SELECT id, user_id FROM ploy_identities",
+				signInWithLink,
+			);
+
+			const callback = await googleSignIn(context.app);
+
+			expect(proved()).toBe(true);
+			expect(cookieValue(callback, SESSION_COOKIE)).toBeUndefined();
+			expect(callback.headers.get("Location")).toContain(
+				"ploy_auth_error=unauthorized",
+			);
+		});
+
+		it("accepts no session that ended while it was read", async () => {
+			const context = await accountWithMethods(false);
+			const proved = proveDuring(
+				context,
+				"SELECT id, user_id, revoked",
+				signInWithLink,
+			);
+
+			const me = await context.app.request("/me", {
+				headers: { Cookie: context.cookie.slice(2) },
+			});
+
+			expect(proved()).toBe(true);
+			expect(me.status).toBe(401);
+		});
+
+		it("accepts no passkey that was removed while it was read", async () => {
+			const context = await accountWithMethods(false);
+			const { app } = context;
+			vi.mocked(webauthn.verifyAuthenticationResponse).mockResolvedValueOnce({
+				verified: true,
+				authenticationInfo: {
+					credentialID: "pk",
+					newCounter: 1,
+					userVerified: true,
+					credentialDeviceType: "singleDevice",
+					credentialBackedUp: false,
+					origin: "https://app.example.com",
+					rpID: "app.example.com",
+				},
+			});
+			const options = await app.request(
+				"/passkey/login/options",
+				json({}, { Origin: "https://app.example.com" }),
+			);
+			const proved = proveDuring(
+				context,
+				"SELECT * FROM ploy_passkeys WHERE id",
+				signInWithLink,
+			);
+
+			const login = await app.request(
+				"/passkey/login/verify",
+				json(
+					{ response: { id: "pk" } },
+					{ Cookie: `${FLOW_COOKIE}=${cookieValue(options, FLOW_COOKIE)}` },
+				),
+			);
+			vi.mocked(webauthn.verifyAuthenticationResponse).mockReset();
+
+			expect(proved()).toBe(true);
+			expect(login.status).toBe(401);
+			expect(cookieValue(login, SESSION_COOKIE)).toBeUndefined();
+		});
+
+		it("starts over again when an attempt did not finish", async () => {
+			const context = await accountWithMethods(false);
+			const { store } = context;
+			const execute = store.execute;
+			store.execute = async (sql, params) => {
+				if (sql.startsWith("DELETE FROM ploy_identities")) {
+					throw new Error("store unavailable");
+				}
+				await execute(sql, params);
+			};
+			await expect(signInWithLink(context)).rejects.toThrow();
+			store.execute = execute;
+
+			await signInWithLink(context);
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+		});
+
+		it("keeps both when the address was verified before a reset", async () => {
+			const context = await accountWithMethods(true);
+			await resetPassword(context);
+
+			expect(context.methods()).toEqual({ providers: 1, passkeys: 1 });
+			expect(await context.googleAccount()).toBe("a@example.com");
+		});
 	});
 
 	it("refuses to link an unverified provider email to an existing account", async () => {
@@ -3536,5 +4389,804 @@ describe("auth email admission", () => {
 				)
 			).status,
 		).toBe(429);
+	});
+});
+
+describe("sign-in methods", () => {
+	async function seeded() {
+		const { app, store } = setup();
+		const signup = await app.request(
+			"/signup",
+			json({ email: "ada@example.com", password: "correct horse battery" }),
+		);
+		const { user: withPassword } = (await signup.json()) as {
+			user: { id: string };
+		};
+		store.db
+			.prepare(
+				"INSERT INTO ploy_users (id, email, password_hash) VALUES ('social', 'social@example.com', '')",
+			)
+			.run();
+		const identity = store.db.prepare(
+			"INSERT INTO ploy_identities (id, user_id, provider, provider_user_id) VALUES (?, 'social', ?, ?)",
+		);
+		identity.run("i1", "github", "gh-1");
+		identity.run("i2", "google", "g-1");
+		identity.run("i3", "github", "gh-2");
+		store.db
+			.prepare(
+				"INSERT INTO ploy_passkeys (id, user_id, public_key) VALUES ('pk1', 'social', 'key')",
+			)
+			.run();
+		return { app, passwordUserId: withPassword.id };
+	}
+
+	it("reports each known user's methods without a session", async () => {
+		const { app, passwordUserId } = await seeded();
+		const response = await app.request(
+			"/users/sign-in-methods",
+			json({ userIds: [passwordUserId, "social", "social", "missing"] }),
+		);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+		const { users } = (await response.json()) as {
+			users: { userId: string }[];
+		};
+		expect(users.sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(
+			[
+				{ userId: passwordUserId, password: true, providers: [], passkeys: 0 },
+				{
+					userId: "social",
+					password: false,
+					providers: ["github", "google"],
+					passkeys: 1,
+				},
+			].sort((a, b) => a.userId.localeCompare(b.userId)),
+		);
+	});
+
+	it("refuses browser traffic", async () => {
+		const { app, passwordUserId } = await seeded();
+		for (const headers of [
+			{ "X-Ploy-Auth-Transport": "browser" } as Record<string, string>,
+			{ Origin: "https://app.example.com" },
+			{ "Sec-Fetch-Site": "same-origin" },
+			{ "X-Forwarded-Host": "app.example.com" },
+		]) {
+			const response = await app.request(
+				"/users/sign-in-methods",
+				json({ userIds: [passwordUserId] }, headers),
+			);
+			expect(response.status).toBe(403);
+		}
+	});
+
+	it("rejects malformed and oversized requests", async () => {
+		const { app } = await seeded();
+		for (const userIds of [
+			undefined,
+			"social",
+			[1],
+			[""],
+			Array.from({ length: 101 }, (_, i) => `u${i}`),
+		]) {
+			const response = await app.request(
+				"/users/sign-in-methods",
+				json({ userIds }),
+			);
+			expect(response.status).toBe(400);
+		}
+		const empty = await app.request(
+			"/users/sign-in-methods",
+			json({ userIds: [] }),
+		);
+		expect(await empty.json()).toEqual({ users: [] });
+	});
+});
+
+describe("sign-up email restrictions", () => {
+	const restricted = { allowPlusAddresses: false, blockDisposableEmails: true };
+	const blockedEmailDomains = () =>
+		Promise.resolve(["duck.com", "mailinator.com"]);
+	const credential = ["restricted", "signup", "2026"].join("-");
+	const googleClientKey = ["google", "client", "key"].join("-");
+
+	it("refuses password sign-ups with a plus address or a blocked domain", async () => {
+		const { app, store } = setup(restricted, { blockedEmailDomains });
+		const plus = await app.request("/signup", signupBody("a+1@gmail.com"));
+		expect(plus.status).toBe(400);
+		expect(await plus.json()).toMatchObject({
+			code: "plus_address_not_allowed",
+			message: expect.stringContaining("plus sign") as string,
+		});
+		for (const email of [
+			"me@duck.com",
+			"me@DUCK.com",
+			"me@eu.mailinator.com",
+		]) {
+			const blocked = await app.request("/signup", signupBody(email));
+			expect(blocked.status).toBe(400);
+			expect(await blocked.json()).toMatchObject({
+				code: "email_domain_blocked",
+			});
+		}
+		await app.request("/config");
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+		const allowed = await app.request("/signup", signupBody("me@notduck.com"));
+		expect(allowed.status).toBe(200);
+	});
+
+	it("accepts both once the project turns the restrictions off", async () => {
+		const { app } = setup(
+			{ allowPlusAddresses: true, blockDisposableEmails: false },
+			{ blockedEmailDomains },
+		);
+		expect(
+			(await app.request("/signup", signupBody("a+1@gmail.com"))).status,
+		).toBe(200);
+		expect(
+			(await app.request("/signup", signupBody("me@duck.com"))).status,
+		).toBe(200);
+	});
+
+	it("checks plus addresses and domains independently", async () => {
+		const plusOnly = setup(
+			{ allowPlusAddresses: false, blockDisposableEmails: false },
+			{ blockedEmailDomains },
+		);
+		expect(
+			(await plusOnly.app.request("/signup", signupBody("me@duck.com"))).status,
+		).toBe(200);
+		const domainsOnly = setup(
+			{ allowPlusAddresses: true, blockDisposableEmails: true },
+			{ blockedEmailDomains },
+		);
+		expect(
+			(await domainsOnly.app.request("/signup", signupBody("a+1@gmail.com")))
+				.status,
+		).toBe(200);
+	});
+
+	it("reads the blocked domains only for sign-ups that block them", async () => {
+		const loader = vi.fn(blockedEmailDomains);
+		const off = setup(
+			{ allowPlusAddresses: true, blockDisposableEmails: false },
+			{ blockedEmailDomains: loader },
+		);
+		await off.app.request("/signup", signupBody("a@example.com"));
+		await off.app.request(
+			"/signin",
+			json({ email: "a@example.com", password: credential }),
+		);
+		expect(loader).not.toHaveBeenCalled();
+
+		const on = setup(restricted, { blockedEmailDomains: loader });
+		await on.app.request("/signup", signupBody("b@example.com"));
+		expect(loader).toHaveBeenCalled();
+	});
+
+	it("still signs in existing accounts on restricted addresses", async () => {
+		const { app, runtime } = setup(
+			{ allowPlusAddresses: true, blockDisposableEmails: false },
+			{ blockedEmailDomains },
+		);
+		for (const email of ["a+1@gmail.com", "me@duck.com"]) {
+			expect(
+				(await app.request("/signup", signupBody(email, credential))).status,
+			).toBe(200);
+		}
+		runtime.settings.allowPlusAddresses = false;
+		runtime.settings.blockDisposableEmails = true;
+		for (const email of ["a+1@gmail.com", "me@duck.com"]) {
+			const signin = await app.request(
+				"/signin",
+				json({ email, password: credential }),
+			);
+			expect(signin.status).toBe(200);
+		}
+	});
+
+	it("refuses sign-in links that would create a restricted account", async () => {
+		const context = withInbox(
+			{ ...restricted, magicLinkEnabled: true },
+			{ blockedEmailDomains },
+		);
+		const res = await context.app.request(
+			"/magic-link",
+			json({ email: "me@duck.com" }),
+		);
+		await settle();
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({ code: "email_domain_blocked" });
+		expect(context.inbox).toHaveLength(0);
+	});
+
+	it("refuses a sign-in link sent before the domain was blocked", async () => {
+		const context = withInbox(
+			{ magicLinkEnabled: true },
+			{ blockedEmailDomains },
+		);
+		await requestMagicLink(context, { email: "me@duck.com" });
+		const { token } = lastMagicLink(context);
+		context.runtime.settings.blockDisposableEmails = true;
+		const verify = await context.app.request(
+			"/magic-link/verify",
+			verifyForm(token),
+		);
+		expect(verify.headers.get("Location")).toContain(
+			"ploy_auth_error=email_domain_blocked",
+		);
+		expect(
+			context.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("still emails sign-in links to existing accounts on restricted addresses", async () => {
+		const context = withInbox(
+			{ magicLinkEnabled: true, allowPlusAddresses: true },
+			{ blockedEmailDomains },
+		);
+		await context.app.request("/signup", signupBody("a+1@gmail.com"));
+		context.runtime.settings.allowPlusAddresses = false;
+		const res = await context.app.request(
+			"/magic-link",
+			json({ email: "a+1@gmail.com" }),
+		);
+		await settle();
+		expect(res.status).toBe(200);
+		expect(context.inbox.some((m) => m.to === "a+1@gmail.com")).toBe(true);
+	});
+
+	it("refuses passkey sign-ups with a restricted address", async () => {
+		const { app } = setup(restricted, { blockedEmailDomains });
+		const res = await app.request(
+			"/passkey/register/options",
+			json({ email: "a+b@example.com" }, { Origin: "https://app.example.com" }),
+		);
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			code: "plus_address_not_allowed",
+		});
+	});
+
+	it("refuses social sign-ups on a blocked domain but links existing accounts", async () => {
+		const providers = {
+			google: { clientId: "google-client", clientSecret: googleClientKey },
+		};
+		const blocked = setup(
+			{ ...restricted, providers },
+			{
+				blockedEmailDomains,
+				fetch: googleFetch({
+					sub: "g-blocked",
+					email: "me@duck.com",
+					email_verified: true,
+				}),
+			},
+		);
+		const refused = await googleSignIn(blocked.app);
+		expect(refused.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=email_domain_blocked",
+		);
+		expect(
+			blocked.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+
+		const existing = setup(
+			{ providers },
+			{
+				blockedEmailDomains,
+				fetch: googleFetch({
+					sub: "g-existing",
+					email: "me@duck.com",
+					email_verified: true,
+				}),
+			},
+		);
+		await existing.app.request("/signup", signupBody("me@duck.com"));
+		existing.runtime.settings.allowPlusAddresses = false;
+		existing.runtime.settings.blockDisposableEmails = true;
+		const linked = await googleSignIn(existing.app);
+		expect(linked.headers.get("Location")).toBe(
+			"https://app.example.com/welcome",
+		);
+	});
+});
+
+describe("sign-up screening", () => {
+	const abusive = (ip: string) => Promise.resolve(ip === "203.0.113.4");
+
+	it("refuses the project's blocked domains whatever the disposable setting", async () => {
+		const { app } = setup({
+			blockDisposableEmails: false,
+			blockedEmailDomains: ["competitor.example"],
+		});
+		for (const email of ["a@competitor.example", "a@EU.competitor.example"]) {
+			const refused = await app.request("/signup", signupBody(email));
+			expect(refused.status).toBe(400);
+			expect(await refused.json()).toMatchObject({
+				code: "email_domain_blocked",
+			});
+		}
+		expect(
+			(await app.request("/signup", signupBody("a@notcompetitor.example")))
+				.status,
+		).toBe(200);
+	});
+
+	it("asks about disposable mail hosts only while disposable emails are blocked", async () => {
+		const isDisposableEmailDomain = vi.fn((domain: string) =>
+			Promise.resolve(domain === "fresh-inbox.test"),
+		);
+		const blockedEmailDomains = () => Promise.resolve(["duck.com"]);
+		const on = setup(
+			{ blockDisposableEmails: true },
+			{ isDisposableEmailDomain, blockedEmailDomains },
+		);
+		const refused = await on.app.request(
+			"/signup",
+			signupBody("a@fresh-inbox.test"),
+		);
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toMatchObject({
+			code: "email_domain_blocked",
+		});
+		expect(isDisposableEmailDomain).toHaveBeenCalledWith("fresh-inbox.test", [
+			"duck.com",
+		]);
+
+		isDisposableEmailDomain.mockClear();
+		const off = setup(
+			{ blockDisposableEmails: false },
+			{ isDisposableEmailDomain, blockedEmailDomains },
+		);
+		expect(
+			(await off.app.request("/signup", signupBody("a@fresh-inbox.test")))
+				.status,
+		).toBe(200);
+		expect(isDisposableEmailDomain).not.toHaveBeenCalled();
+	});
+
+	it("refuses password sign-ups from abusive IPs while the project blocks them", async () => {
+		const isAbusiveIp = vi.fn(abusive);
+		const on = setup({ blockAbusiveIps: true }, { isAbusiveIp });
+		const refused = await on.app.request(
+			"/signup",
+			signupBody("a@example.com"),
+		);
+		expect(refused.status).toBe(403);
+		expect(await refused.json()).toMatchObject({
+			code: "ip_blocked",
+			message: expect.stringContaining("different connection") as string,
+		});
+		expect(isAbusiveIp).toHaveBeenCalledWith("203.0.113.4");
+		expect(
+			on.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+
+		const clean = setup(
+			{ blockAbusiveIps: true },
+			{ isAbusiveIp, clientIp: "198.51.100.7" },
+		);
+		expect(
+			(await clean.app.request("/signup", signupBody("a@example.com"))).status,
+		).toBe(200);
+
+		isAbusiveIp.mockClear();
+		const off = setup({ blockAbusiveIps: false }, { isAbusiveIp });
+		expect(
+			(await off.app.request("/signup", signupBody("a@example.com"))).status,
+		).toBe(200);
+		expect(isAbusiveIp).not.toHaveBeenCalled();
+	});
+
+	it("still signs in existing accounts from abusive IPs", async () => {
+		const { app, runtime } = setup({}, { isAbusiveIp: abusive });
+		await app.request("/signup", signupBody("a@example.com"));
+		runtime.settings.blockAbusiveIps = true;
+		const signin = await app.request(
+			"/signin",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		expect(signin.status).toBe(200);
+	});
+
+	it("refuses sign-in links and passkeys that would create an account from an abusive IP", async () => {
+		const context = withInbox(
+			{ magicLinkEnabled: true, blockAbusiveIps: true },
+			{ isAbusiveIp: abusive },
+		);
+		const link = await context.app.request(
+			"/magic-link",
+			json({ email: "a@example.com" }),
+		);
+		await settle();
+		expect(link.status).toBe(403);
+		expect(context.inbox).toHaveLength(0);
+
+		const passkey = await context.app.request(
+			"/passkey/register/options",
+			json({ email: "a@example.com" }, { Origin: "https://app.example.com" }),
+		);
+		expect(passkey.status).toBe(403);
+		expect(await passkey.json()).toMatchObject({ code: "ip_blocked" });
+	});
+
+	it("refuses social sign-ups from abusive IPs", async () => {
+		const { app, store } = setup(
+			{
+				blockAbusiveIps: true,
+				providers: {
+					google: { clientId: "google-client", clientSecret: "google-key" },
+				},
+			},
+			{
+				isAbusiveIp: abusive,
+				fetch: googleFetch({
+					sub: "g-abusive",
+					email: "a@example.com",
+					email_verified: true,
+				}),
+			},
+		);
+		const refused = await googleSignIn(app);
+		expect(refused.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=ip_blocked",
+		);
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("refuses to verify a new address from an abusive IP", async () => {
+		const { app, inbox, runtime, store } = withInbox(
+			{},
+			{ isAbusiveIp: abusive },
+		);
+		await app.request("/signup", signupBody("a@example.com"));
+		runtime.settings.blockAbusiveIps = true;
+		const link = linkIn(inbox[0]);
+		const refused = await app.request(routeOf(link));
+		expect(refused.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=ip_blocked",
+		);
+		expect(
+			store.db.prepare("SELECT email_verified FROM ploy_users").get(),
+		).toEqual({ email_verified: 0 });
+
+		runtime.clientIp = "198.51.100.7";
+		const verified = await app.request(routeOf(link));
+		expect(verified.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_status=email_verified",
+		);
+	});
+});
+
+describe("allowed sign-up emails", () => {
+	const abusive = () => Promise.resolve(true);
+
+	it("lets listed addresses and domains past every sign-up screen", async () => {
+		const { app } = setup(
+			{
+				allowPlusAddresses: false,
+				blockDisposableEmails: true,
+				blockAbusiveIps: true,
+				blockedEmailDomains: ["corp.example"],
+				allowedSignupEmails: ["a+1@duck.com", "@corp.example"],
+			},
+			{
+				isAbusiveIp: abusive,
+				blockedEmailDomains: () => Promise.resolve(["duck.com"]),
+				isDisposableEmailDomain: () => Promise.resolve(true),
+			},
+		);
+		for (const email of ["a+1@duck.com", "bob@corp.example"]) {
+			expect((await app.request("/signup", signupBody(email))).status).toBe(
+				200,
+			);
+		}
+		const other = await app.request("/signup", signupBody("c@corp2.example"));
+		expect(other.status).toBe(400);
+	});
+
+	it("lets a listed address verify from an abusive IP", async () => {
+		const { app, inbox, runtime, store } = withInbox(
+			{},
+			{ isAbusiveIp: abusive },
+		);
+		await app.request("/signup", signupBody("a@example.com"));
+		runtime.settings.blockAbusiveIps = true;
+		runtime.settings.allowedSignupEmails = ["a@example.com"];
+		const verified = await app.request(routeOf(linkIn(inbox[0])));
+		expect(verified.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_status=email_verified",
+		);
+		expect(
+			store.db.prepare("SELECT email_verified FROM ploy_users").get(),
+		).toEqual({ email_verified: 1 });
+	});
+});
+
+describe("admin user management", () => {
+	async function seededUsers() {
+		const context = withInbox({}, { isAbusiveIp: () => Promise.resolve(true) });
+		for (const email of ["old@example.com", "new@example.com", "a_b@x.com"]) {
+			await context.app.request("/signup", signupBody(email));
+			await settle();
+		}
+		const ids = Object.fromEntries(
+			(
+				context.store.db.prepare("SELECT id, email FROM ploy_users").all() as {
+					id: string;
+					email: string;
+				}[]
+			).map((row) => [row.email, row.id]),
+		);
+		context.store.db
+			.prepare("UPDATE ploy_users SET created_at = ? WHERE email = ?")
+			.run("2026-01-01 00:00:00", "old@example.com");
+		// The dashboard admin's own address, not the sign-ups'.
+		context.runtime.clientIp = "198.51.100.20";
+		return { ...context, ids };
+	}
+
+	it("lists users newest first with their sign-in methods, searchable", async () => {
+		const { runtime } = await seededUsers();
+		const page = await listAuthUsersForAdmin(runtime, { limit: 2, offset: 0 });
+		expect(page.hasMore).toBe(true);
+		expect(page.users).toHaveLength(2);
+		expect(page.users[0]).toMatchObject({
+			emailVerified: false,
+			screeningExempt: false,
+			signInMethods: ["password"],
+		});
+		const rest = await listAuthUsersForAdmin(runtime, { limit: 2, offset: 2 });
+		expect(rest).toMatchObject({
+			hasMore: false,
+			users: [{ email: "old@example.com" }],
+		});
+		const found = await listAuthUsersForAdmin(runtime, {
+			search: "A_B",
+			limit: 10,
+			offset: 0,
+		});
+		expect(found.users.map((user) => user.email)).toEqual(["a_b@x.com"]);
+		const literal = await listAuthUsersForAdmin(runtime, {
+			search: "_",
+			limit: 10,
+			offset: 0,
+		});
+		expect(literal.users.map((user) => user.email)).toEqual(["a_b@x.com"]);
+	});
+
+	it("resends the verification email and exempts the user from IP screening", async () => {
+		const { runtime, inbox, ids, app, store } = await seededUsers();
+		inbox.length = 0;
+		expect(
+			await sendVerificationEmailAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("sent");
+		expect(inbox).toHaveLength(1);
+		expect(inbox[0]).toMatchObject({
+			to: "new@example.com",
+			subject: "Verify your email for Test App",
+		});
+		runtime.settings.blockAbusiveIps = true;
+		const verified = await app.request(routeOf(linkIn(inbox[0])));
+		expect(verified.headers.get("Location")).toContain(
+			"ploy_auth_status=email_verified",
+		);
+		expect(
+			store.db
+				.prepare(
+					"SELECT email_verified, screening_exempt FROM ploy_users WHERE email = ?",
+				)
+				.get("new@example.com"),
+		).toEqual({ email_verified: 1, screening_exempt: 1 });
+		expect(
+			await sendVerificationEmailAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("already_verified");
+		expect(await sendVerificationEmailAsAdmin(runtime, "missing")).toBe(
+			"not_found",
+		);
+	});
+
+	it("reports when the project cannot send email", async () => {
+		const { runtime, ids } = await seededUsers();
+		runtime.email = null;
+		expect(
+			await sendVerificationEmailAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("email_unavailable");
+	});
+
+	it("applies the email rate limits", async () => {
+		const { runtime, ids } = await seededUsers();
+		const send = () =>
+			sendVerificationEmailAsAdmin(runtime, ids["old@example.com"]);
+		await send();
+		await send();
+		await expect(send()).rejects.toMatchObject({ status: 429 });
+	});
+
+	it("marks an email verified and announces it", async () => {
+		const after = vi.fn(() => Promise.resolve());
+		const { runtime, ids, store } = await seededUsers();
+		runtime.hooks = {
+			before: () => Promise.resolve({ allow: true, message: null }),
+			after,
+		};
+		expect(
+			await markEmailVerifiedAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("verified");
+		expect(
+			store.db
+				.prepare("SELECT email_verified FROM ploy_users WHERE email = ?")
+				.get("new@example.com"),
+		).toEqual({ email_verified: 1 });
+		expect(after).toHaveBeenCalledWith(
+			"afterEmailVerified",
+			expect.objectContaining({
+				user: expect.objectContaining({
+					email: "new@example.com",
+					emailVerified: true,
+				}) as unknown,
+			}),
+		);
+		expect(
+			await markEmailVerifiedAsAdmin(runtime, ids["new@example.com"]),
+		).toBe("already_verified");
+	});
+});
+
+describe("binding sign-in client IP", () => {
+	it("limits server-side sign-ins per forwarded client IP", async () => {
+		const { app } = setup();
+		const attempt = (email: string, clientIp: string) =>
+			app.request(
+				"/signin",
+				json({
+					email,
+					password: "wrong-password",
+					transport: "token",
+					clientIp,
+				}),
+			);
+		for (let i = 0; i < 30; i++) {
+			expect((await attempt(`a-${i}@example.com`, "198.51.100.1")).status).toBe(
+				401,
+			);
+		}
+		expect((await attempt("a-last@example.com", "198.51.100.1")).status).toBe(
+			429,
+		);
+		expect((await attempt("b-0@example.com", "198.51.100.2")).status).toBe(401);
+	});
+
+	it("canonicalizes the forwarded client IP and keys IPv6 on its /64", async () => {
+		const { app } = setup();
+		const attempt = (email: string, clientIp: string) =>
+			app.request(
+				"/signin",
+				json({
+					email,
+					password: "wrong-password",
+					transport: "token",
+					clientIp,
+				}),
+			);
+		// Textual variants of one IPv4 address share its bucket.
+		for (let i = 0; i < 15; i++) {
+			expect(
+				(await attempt(`v4-${i}@example.com`, "198.51.100.3")).status,
+			).toBe(401);
+			expect(
+				(await attempt(`m-${i}@example.com`, " ::ffff:198.51.100.3 ")).status,
+			).toBe(401);
+		}
+		expect((await attempt("v4-last@example.com", "198.51.100.3")).status).toBe(
+			429,
+		);
+		// Rotating through one /64 does not escape the limit.
+		for (let i = 0; i < 30; i++) {
+			expect(
+				(
+					await attempt(
+						`v6-${i}@example.com`,
+						`2001:DB8:1:2::${(i + 1).toString(16)}`,
+					)
+				).status,
+			).toBe(401);
+		}
+		expect(
+			(await attempt("v6-last@example.com", "2001:db8:1:2:abcd::1")).status,
+		).toBe(429);
+		// Another /64 has its own bucket.
+		expect(
+			(await attempt("v6-other@example.com", "2001:db8:1:3::1")).status,
+		).toBe(401);
+	});
+
+	it("ignores a forwarded client IP that is not one address", async () => {
+		const { app, runtime } = setup();
+		const attempt = (email: string, clientIp: string) =>
+			app.request(
+				"/signin",
+				json({
+					email,
+					password: "wrong-password",
+					transport: "token",
+					clientIp,
+				}),
+			);
+		// Falls back to the calling worker's address (runtime.clientIp).
+		for (let i = 0; i < 30; i++) {
+			expect(
+				(await attempt(`x-${i}@example.com`, `198.51.100.${i}:443`)).status,
+			).toBe(401);
+		}
+		expect((await attempt("x-last@example.com", "203.0.113.4")).status).toBe(
+			429,
+		);
+		expect(runtime.clientIp).toBe("203.0.113.4");
+	});
+
+	it("keys proxied IPv6 clients on their /64", async () => {
+		const { app, runtime } = setup();
+		const attempt = (email: string) =>
+			app.request("/signin", json({ email, password: "wrong-password" }));
+		for (let i = 0; i < 30; i++) {
+			runtime.clientIp = `2001:db8:5:6::${(i + 1).toString(16)}`;
+			expect((await attempt(`p-${i}@example.com`)).status).toBe(401);
+		}
+		runtime.clientIp = "2001:db8:5:6:ffff::1";
+		expect((await attempt("p-last@example.com")).status).toBe(429);
+		runtime.clientIp = "2001:db8:5:7::1";
+		expect((await attempt("p-other@example.com")).status).toBe(401);
+	});
+
+	it("keys auth email limits on the IPv6 /64", async () => {
+		const limiter = createMemoryRateLimiter();
+		const send = (ip: string, n: number) =>
+			checkAuthEmailRateLimit(limiter, "s", ip, `e-${n}@example.com`);
+		// emailBurstPerIp: 3 per 15 minutes.
+		for (let i = 0; i < 3; i++) {
+			expect((await send(`2001:db8:9:9::${i + 1}`, i)).allowed).toBe(true);
+		}
+		expect((await send("2001:db8:9:9::ff", 3)).allowed).toBe(false);
+		expect((await send("2001:db8:9:a::1", 4)).allowed).toBe(true);
+		expect((await send("::ffff:198.51.100.9", 5)).allowed).toBe(true);
+	});
+
+	it("ignores a client IP sent by a browser", async () => {
+		const { app } = setup();
+		const attempt = (email: string, clientIp: string) =>
+			app.request(
+				"/signin",
+				json(
+					{ email, password: "wrong-password", clientIp },
+					{ Origin: "https://app.example.com" },
+				),
+			);
+		for (let i = 0; i < 30; i++) {
+			expect(
+				(await attempt(`c-${i}@example.com`, `198.51.100.${i + 10}`)).status,
+			).toBe(401);
+		}
+		expect((await attempt("c-last@example.com", "198.51.100.99")).status).toBe(
+			429,
+		);
+	});
+});
+
+describe("unknown client IP", () => {
+	it("applies per-IP limits through one unknown bucket instead of skipping them", async () => {
+		const { app } = setup({}, { clientIp: null });
+		const attempt = (email: string) =>
+			app.request("/signin", json({ email, password: "wrong-password" }));
+		for (let i = 0; i < 30; i++) {
+			expect((await attempt(`u-${i}@example.com`)).status).toBe(401);
+		}
+		expect((await attempt("u-last@example.com")).status).toBe(429);
 	});
 });

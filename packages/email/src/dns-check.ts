@@ -60,6 +60,16 @@ export async function checkEmailDnsRecords(
 	return await Promise.all(
 		records.map(async (record): Promise<RecordCheck> => {
 			const found = await lookup(resolver, record.type, record.name);
+			if (
+				record.purpose === "dmarc" &&
+				found.filter((value) => matches(record, value)).length > 1
+			) {
+				return {
+					status: "mismatch",
+					found,
+					hint: "This name has more than one DMARC record, so receivers ignore DMARC. Keep only one.",
+				};
+			}
 			if (found.some((value) => matches(record, value))) {
 				return { status: "ok", found: [], hint: null };
 			}

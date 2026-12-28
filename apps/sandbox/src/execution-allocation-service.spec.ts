@@ -1,3 +1,4 @@
+import { CreateSandboxRequestToJSON } from "@boatdev/sdk";
 import { describe, expect, it, vi } from "vitest";
 
 import { pool } from "@meetploy/db";
@@ -6,7 +7,7 @@ import {
 	executionCanonicalHash,
 } from "@meetploy/sandbox-core";
 
-import { BoatRuntime, PROVISION_TIMEOUT_MS } from "./boat-runtime.js";
+import * as boat from "./boat-runtime.js";
 import {
 	PrivateExecutionAllocationService,
 	createPrivatePlatformExecutionProvisioner,
@@ -18,11 +19,20 @@ import {
 	ownedPgFixture,
 } from "./testing/execution-controller.fixture.js";
 
-import type { BoatApi } from "@boatdev/sdk";
+import type { ExecutionControllerRecipe } from "./testing/execution-certified-owner-pg.fixture.js";
+import type {
+	BoatApi,
+	CreateRequest,
+	CreateSandboxRequest,
+} from "@boatdev/sdk";
 import type { ExecutionAttemptRecord } from "@meetploy/sandbox-core";
 
+const { BoatRuntime, PROVISION_TIMEOUT_MS } = boat;
+
 function allocationFixture(
-	base: ReturnType<typeof fixture> = fixture(),
+	base: ReturnType<typeof fixture> & {
+		resourceOwnerRecipe?: ExecutionControllerRecipe;
+	} = fixture(),
 	readRecord?: () => Promise<ExecutionAttemptRecord | null>,
 ) {
 	const f = base;
@@ -35,14 +45,27 @@ function allocationFixture(
 			journal: { schemaVersion: 2, slots: {}, chunks: [] },
 		}),
 	);
+	const recipe = base.resourceOwnerRecipe ?? {
+		provider: "boat" as const,
+		providerOrg: "owned-provider-org",
+		template: "private-minimal",
+		snapshotId: "snap-minimal",
+		machineType: "large",
+		platformControllerSha256: f.attempt().binding.platformControllerSha256,
+		policyPublicationHash: "a".repeat(64),
+		configurationPolicyRevision: 1,
+	};
 	const api = {
 		getNamedSnapshot: vi.fn(async () => ({
-			snapshot: { status: "ready", snapshotId: "snap-minimal" },
+			snapshot: {
+				status: "ready",
+				snapshotId: recipe.snapshotId,
+			},
 		})),
 		create: vi.fn(async (_request: unknown) => {
 			const row = readRecord ? await readRecord() : f.attempt();
 			expect(row?.journal.slots.create?.state).toBe("intent");
-			expect(row?.journal.creation?.recipe.snapshotId).toBe("snap-minimal");
+			expect(row?.journal.creation?.recipe.snapshotId).toBe(recipe.snapshotId);
 			return { sandbox: { id: "bx_privatefixture", state: "running" } };
 		}),
 		get: vi.fn(async (_request: unknown) => ({
@@ -53,19 +76,9 @@ function allocationFixture(
 	};
 	const runtime = new BoatRuntime({
 		api: api as unknown as BoatApi,
-		org: "owned-provider-org",
+		org: recipe.providerOrg,
 		readyTimeoutMs: 100,
 	});
-	const recipe = {
-		provider: "boat" as const,
-		providerOrg: "owned-provider-org",
-		template: "private-minimal",
-		snapshotId: "snap-minimal",
-		machineType: "large",
-		platformControllerSha256: f.attempt().binding.platformControllerSha256,
-		policyPublicationHash: "a".repeat(64),
-		configurationPolicyRevision: 1,
-	};
 	const options = {
 		...f.options,
 		runtime,
@@ -396,6 +409,7 @@ async function actualConfiguredProvisioner() {
 	);
 	const signers = await base.options.loadSigners();
 	try {
+		vi.spyOn(boat, "createBoatApi").mockReturnValue(base.resourceOwnerApi);
 		vi.stubEnv(
 			"PLOY_EXECUTION_REQUEST_SIGNERS_JSON",
 			JSON.stringify({
@@ -433,6 +447,11 @@ async function actualConfiguredProvisioner() {
 				.controllerReadyEvidence,
 		).toEqual(ready);
 		expect(f.api.create).toHaveBeenCalledTimes(1);
+		const sent = f.api.create.mock.calls[0][0] as CapturedBoatCreate;
+		expect(sent.createSandboxRequest.snapshots).toBe(false);
+		expect(
+			CreateSandboxRequestToJSON(sent.createSandboxRequest).snapshots,
+		).toBe(false);
 		expect(base.runtime.exec).toHaveBeenCalledTimes(1);
 		for (const content of base.files.values()) {
 			for (const secret of base.secrets) {
@@ -599,3 +618,27 @@ it.skipIf(process.env.PLOY_EXECUTION_LEDGER_PG_TEST !== "1")(
 	actualConcurrentTerminationWaitsForCustody,
 	30000,
 );
+async function freshInitialSnapshotRequest() {
+	const f = allocationFixture();
+	const receipt = await f.allocation.allocate(f.scope, "attempt");
+	const sent = f.api.create.mock.calls[0][0] as CapturedBoatCreate;
+	expect(sent.createSandboxRequest.snapshots).toBe(false);
+	expect(CreateSandboxRequestToJSON(sent.createSandboxRequest).snapshots).toBe(
+		false,
+	);
+	expect(sent.createSandboxRequest.env).toEqual({});
+	expect(sent.createSandboxRequest.noEnv).toBe(true);
+	expect(sent.createSandboxRequest.from).toBe(f.recipe.template);
+	expect(receipt.requestHash).toBe(
+		f.attempt().journal.slots.create?.requestHash,
+	);
+	expect(f.api.create).toHaveBeenCalledTimes(1);
+}
+
+it(
+	"fresh INITIAL provider body explicitly disables automatic snapshots",
+	freshInitialSnapshotRequest,
+);
+type CapturedBoatCreate = CreateRequest & {
+	createSandboxRequest: CreateSandboxRequest;
+};

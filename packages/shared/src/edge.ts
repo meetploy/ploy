@@ -42,3 +42,26 @@ const RESERVED_DEPLOYMENT_SUBDOMAIN = /^edge(-[1-9][0-9]?)?$/;
 export function isReservedDeploymentSubdomain(subdomain: string): boolean {
 	return RESERVED_DEPLOYMENT_SUBDOMAIN.test(subdomain.toLowerCase());
 }
+
+/**
+ * Whether a hostname is the platform domain, the edge CNAME target, or a name
+ * beneath either. Those names belong to Ploy and its deployments, so no
+ * customer may claim them as a custom or organization domain.
+ */
+export function isPlatformHostname(hostname: string, env: EdgeEnv): boolean {
+	const normalized = hostname.toLowerCase().replace(/\.$/, "");
+	return getEdgeCnameTargets(env).some((target) => {
+		const root = target.toLowerCase();
+		return normalized === root || normalized.endsWith(`.${root}`);
+	});
+}
+
+/** The domain itself followed by each parent, stopping before the TLD. */
+export function domainAndParents(domain: string): string[] {
+	const parts = domain.toLowerCase().split(".");
+	const names: string[] = [];
+	for (let i = 0; i < parts.length - 1; i++) {
+		names.push(parts.slice(i).join("."));
+	}
+	return names;
+}

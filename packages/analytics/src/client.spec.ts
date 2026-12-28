@@ -82,7 +82,7 @@ describe("consent and identity privacy", () => {
 		expect(JSON.stringify(payload)).not.toContain("secret");
 		expect(fetch.mock.calls[0][1]).toMatchObject({
 			credentials: "omit",
-			redirect: "error",
+			redirect: "manual",
 			referrerPolicy: "no-referrer",
 		});
 	});
@@ -155,6 +155,36 @@ describe("consent and identity privacy", () => {
 		await server.teardown({ flush: true });
 		expect(body(fetch).events[0]).not.toHaveProperty("userId");
 		expect(body(fetch).events[0]).not.toHaveProperty("groups");
+	});
+	it("sends revenue on server events and validates its sign", async () => {
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValue(new Response(null, { status: 202 }));
+		const server = createAnalyticsServer({
+			endpoint: "https://example.com",
+			secretKey: "pa_srv_secret",
+			fetch,
+		});
+		server.setConsent(true);
+		const revenue = { amountMinor: 1999, currency: "USD" };
+		expect(server.track("Purchase", { anonymousId: "a", revenue })).toBe(true);
+		expect(
+			server.track("$refund", {
+				anonymousId: "a",
+				revenue: { amountMinor: -500, currency: "USD" },
+			}),
+		).toBe(true);
+		expect(() =>
+			server.track("$refund", { anonymousId: "a", revenue }),
+		).toThrow("Revenue");
+		expect(() => server.track("$purchase", { anonymousId: "a" })).toThrow(
+			"requires revenue",
+		);
+		await server.teardown({ flush: true });
+		expect(body(fetch).events.map((e) => [e.name, e.revenue])).toEqual([
+			["Purchase", revenue],
+			["$refund", { amountMinor: -500, currency: "USD" }],
+		]);
 	});
 });
 describe("bounded deterministic delivery", () => {

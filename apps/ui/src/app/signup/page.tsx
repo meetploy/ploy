@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Fragment, useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod/v4";
 
@@ -21,30 +21,11 @@ import { useUser } from "@/hooks/useUser";
 import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
+import { TRIAL_DAYS } from "@/lib/billing";
 import { useAppConfig } from "@/lib/config";
-import {
-	getSafeCallbackUrl,
-	toAbsoluteCallbackUrl,
-} from "@/lib/safe-callback-url";
 
-import {
-	Button,
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogHeader,
-	DialogTitle,
-	DialogTrigger,
-	Input,
-} from "@meetploy/storybook";
-
-const inviteCodeFormSchema = z.object({
-	inviteCode: z.string().min(1, { message: "Invite code is required" }),
-});
-
-const requestInviteFormSchema = z.object({
-	email: z.string().email({ message: "Please enter a valid email address" }),
-});
+import { getSafeCallbackUrl, toAbsoluteCallbackUrl } from "@meetploy/shared";
+import { Button, Input } from "@meetploy/storybook";
 
 const signupFormSchema = z
 	.object({
@@ -65,10 +46,7 @@ export default function Signup() {
 	const { capture } = useAnalytics();
 	const [isLoading, setIsLoading] = useState(false);
 	const [isGitHubLoading, setIsGitHubLoading] = useState(false);
-	const [hasValidInviteCode, setHasValidInviteCode] = useState(false);
 	const [invitationEmail, setInvitationEmail] = useState<string | null>(null);
-	const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
-	const [isRequestLoading, setIsRequestLoading] = useState(false);
 	const { signIn, signUp } = useAuth();
 	const config = useAppConfig();
 	const requestedCallbackUrl = searchParams.get("callbackUrl");
@@ -81,13 +59,6 @@ export default function Signup() {
 		checkOnboarding: !requestedCallbackUrl,
 	});
 
-	const inviteCodeForm = useForm<z.infer<typeof inviteCodeFormSchema>>({
-		resolver: zodResolver(inviteCodeFormSchema),
-		defaultValues: {
-			inviteCode: "",
-		},
-	});
-
 	const signupForm = useForm<z.infer<typeof signupFormSchema>>({
 		resolver: zodResolver(signupFormSchema),
 		defaultValues: {
@@ -95,13 +66,6 @@ export default function Signup() {
 			email: "",
 			password: "",
 			confirmPassword: "",
-		},
-	});
-
-	const requestInviteForm = useForm<z.infer<typeof requestInviteFormSchema>>({
-		resolver: zodResolver(requestInviteFormSchema),
-		defaultValues: {
-			email: "",
 		},
 	});
 
@@ -122,7 +86,6 @@ export default function Signup() {
 						signupForm.setValue("email", data.invitation.email);
 						// Set cookie for org invitation on server
 						await setOrgInvitationCookie(invitationToken);
-						setHasValidInviteCode(true);
 					}
 				} catch (error) {
 					console.error("Failed to load invitation details", error);
@@ -137,53 +100,6 @@ export default function Signup() {
 			})();
 		}
 	}, [searchParams, config.apiUrl, signupForm]);
-
-	useEffect(() => {
-		const codeParam = searchParams.get("code");
-		if (codeParam && !searchParams.get("invitation")) {
-			inviteCodeForm.setValue("inviteCode", codeParam);
-			void handleInviteCodeSubmit({ inviteCode: codeParam });
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [searchParams]);
-
-	async function handleInviteCodeSubmit(
-		values: z.infer<typeof inviteCodeFormSchema>,
-	) {
-		setIsLoading(true);
-		try {
-			const response = await fetch(`${config.apiUrl}/invite-codes/validate`, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				credentials: "include",
-				body: JSON.stringify({ code: values.inviteCode }),
-			});
-
-			const data = await response.json();
-
-			if (response.ok && data.valid) {
-				setHasValidInviteCode(true);
-				toast({
-					title: "Invite code accepted",
-					description: "You can now proceed to sign up.",
-				});
-			} else {
-				toast({
-					title: data.message || "Invalid invite code",
-					variant: "destructive",
-				});
-			}
-		} catch {
-			toast({
-				title: "Failed to validate invite code",
-				variant: "destructive",
-			});
-		} finally {
-			setIsLoading(false);
-		}
-	}
 
 	async function handleEmailSignUp(values: z.infer<typeof signupFormSchema>) {
 		setIsLoading(true);
@@ -212,14 +128,15 @@ export default function Signup() {
 				});
 			} else {
 				capture("signup_completed", { method: "email" });
-				toast({
-					title: "Account created",
-					description: "Please check your email to verify your account.",
-				});
-				// Redirect to dashboard - the useUser hook will handle the redirect
-				// but we trigger it immediately for invited users
-				if (invitationEmail) {
+				// A session exists unless the email must be verified first; the
+				// dashboard then sends new accounts through onboarding.
+				if (invitationEmail || result.data?.token) {
 					window.location.href = callbackUrl;
+				} else {
+					toast({
+						title: "Account created",
+						description: "Please check your email to verify your account.",
+					});
 				}
 			}
 		} catch (error: unknown) {
@@ -233,45 +150,6 @@ export default function Signup() {
 			});
 		} finally {
 			setIsLoading(false);
-		}
-	}
-
-	async function handleRequestInvite(
-		values: z.infer<typeof requestInviteFormSchema>,
-	) {
-		setIsRequestLoading(true);
-		try {
-			const response = await fetch(`${config.apiUrl}/whitelist/request`, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				credentials: "include",
-				body: JSON.stringify({ email: values.email }),
-			});
-
-			const data = await response.json();
-
-			if (response.ok && data.success) {
-				toast({
-					title: "Request submitted",
-					description: data.message,
-				});
-				setIsRequestDialogOpen(false);
-				requestInviteForm.reset();
-			} else {
-				toast({
-					title: data.message || "Failed to submit request",
-					variant: "destructive",
-				});
-			}
-		} catch {
-			toast({
-				title: "Failed to submit request",
-				variant: "destructive",
-			});
-		} finally {
-			setIsRequestLoading(false);
 		}
 	}
 
@@ -311,238 +189,131 @@ export default function Signup() {
 						Create an account
 					</h1>
 					<p className="text-sm text-muted-foreground">
-						{hasValidInviteCode
-							? "Enter your details to create your account"
-							: "Enter your invite code to get started"}
+						{config.signupPaymentRequired && !invitationEmail
+							? `Start with a ${TRIAL_DAYS}-day free trial of Pro. A card is required; you won't be charged until the trial ends.`
+							: "Enter your details to create your account"}
 					</p>
 				</div>
 
-				{/* The keys keep React from reconciling the two steps into the same
-				    Controller instances, which would leave the first field of the
-				    signup form bound to the invite code form. */}
-				{!hasValidInviteCode ? (
-					<Fragment key="invite-code-step">
-						<Form {...inviteCodeForm}>
-							<form
-								onSubmit={inviteCodeForm.handleSubmit(handleInviteCodeSubmit)}
-								className="space-y-4"
-							>
-								<FormField
-									control={inviteCodeForm.control}
-									name="inviteCode"
-									render={({ field }) => (
-										<FormItem>
-											<FormLabel>Invite Code</FormLabel>
-											<FormControl>
-												<Input
-													placeholder="Enter your invite code"
-													{...field}
-													autoFocus
-												/>
-											</FormControl>
-											<FormMessage />
-										</FormItem>
-									)}
-								/>
-								<Button type="submit" className="w-full" disabled={isLoading}>
-									{isLoading ? (
-										<>
-											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-											Validating...
-										</>
-									) : (
-										"Continue"
-									)}
-								</Button>
-							</form>
-						</Form>
-
-						<div className="text-center">
-							<Dialog
-								open={isRequestDialogOpen}
-								onOpenChange={setIsRequestDialogOpen}
-							>
-								<DialogTrigger
-									render={
-										<Button variant="link" className="text-muted-foreground" />
-									}
-								>
-									Request an invite code
-								</DialogTrigger>
-								<DialogContent>
-									<DialogHeader>
-										<DialogTitle>Request an invite code</DialogTitle>
-										<DialogDescription>
-											Enter your email address and we&apos;ll notify you when an
-											invite code is available.
-										</DialogDescription>
-									</DialogHeader>
-									<Form {...requestInviteForm}>
-										<form
-											onSubmit={requestInviteForm.handleSubmit(
-												handleRequestInvite,
-											)}
-											className="space-y-4"
-										>
-											<FormField
-												control={requestInviteForm.control}
-												name="email"
-												render={({ field }) => (
-													<FormItem>
-														<FormLabel>Email</FormLabel>
-														<FormControl>
-															<Input
-																type="email"
-																placeholder="you@example.com"
-																{...field}
-															/>
-														</FormControl>
-														<FormMessage />
-													</FormItem>
-												)}
-											/>
-											<Button
-												type="submit"
-												className="w-full"
-												disabled={isRequestLoading}
-											>
-												{isRequestLoading ? (
-													<>
-														<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-														Submitting...
-													</>
-												) : (
-													"Submit"
-												)}
-											</Button>
-										</form>
-									</Form>
-								</DialogContent>
-							</Dialog>
-						</div>
-					</Fragment>
-				) : (
-					<Fragment key="signup-details-step">
-						<Form {...signupForm}>
-							<form
-								onSubmit={signupForm.handleSubmit(handleEmailSignUp)}
-								className="space-y-4"
-							>
-								<FormField
-									control={signupForm.control}
-									name="name"
-									render={({ field }) => (
-										<FormItem>
-											<FormLabel>Name</FormLabel>
-											<FormControl>
-												<Input
-													placeholder="Your name"
-													autoComplete="name"
-													{...field}
-												/>
-											</FormControl>
-											<FormMessage />
-										</FormItem>
-									)}
-								/>
-								<FormField
-									control={signupForm.control}
-									name="email"
-									render={({ field }) => (
-										<FormItem>
-											<FormLabel>Email</FormLabel>
-											<FormControl>
-												<Input
-													type="email"
-													placeholder="you@example.com"
-													autoComplete="email"
-													disabled={!!invitationEmail}
-													{...field}
-												/>
-											</FormControl>
-											<FormMessage />
-										</FormItem>
-									)}
-								/>
-								<FormField
-									control={signupForm.control}
-									name="password"
-									render={({ field }) => (
-										<FormItem>
-											<FormLabel>Password</FormLabel>
-											<FormControl>
-												<Input
-													type="password"
-													placeholder="At least 8 characters"
-													autoComplete="new-password"
-													{...field}
-												/>
-											</FormControl>
-											<FormMessage />
-										</FormItem>
-									)}
-								/>
-								<FormField
-									control={signupForm.control}
-									name="confirmPassword"
-									render={({ field }) => (
-										<FormItem>
-											<FormLabel>Confirm Password</FormLabel>
-											<FormControl>
-												<Input
-													type="password"
-													placeholder="Confirm your password"
-													autoComplete="new-password"
-													{...field}
-												/>
-											</FormControl>
-											<FormMessage />
-										</FormItem>
-									)}
-								/>
-								<Button
-									type="submit"
-									className="w-full"
-									disabled={isLoading || isGitHubLoading}
-								>
-									{isLoading ? (
-										<>
-											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-											Creating account...
-										</>
-									) : (
-										"Create account"
-									)}
-								</Button>
-							</form>
-						</Form>
-
-						<div className="relative">
-							<div className="absolute inset-0 flex items-center">
-								<span className="w-full border-t" />
-							</div>
-							<div className="relative flex justify-center text-xs uppercase">
-								<span className="bg-background px-2 text-muted-foreground">
-									Or continue with
-								</span>
-							</div>
-						</div>
-
+				<Form {...signupForm}>
+					<form
+						method="post"
+						onSubmit={signupForm.handleSubmit(handleEmailSignUp)}
+						className="space-y-4"
+					>
+						<FormField
+							control={signupForm.control}
+							name="name"
+							render={({ field }) => (
+								<FormItem>
+									<FormLabel>Name</FormLabel>
+									<FormControl>
+										<Input
+											placeholder="Your name"
+											autoComplete="name"
+											{...field}
+										/>
+									</FormControl>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
+						<FormField
+							control={signupForm.control}
+							name="email"
+							render={({ field }) => (
+								<FormItem>
+									<FormLabel>Email</FormLabel>
+									<FormControl>
+										<Input
+											type="email"
+											placeholder="you@example.com"
+											autoComplete="email"
+											disabled={!!invitationEmail}
+											{...field}
+										/>
+									</FormControl>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
+						<FormField
+							control={signupForm.control}
+							name="password"
+							render={({ field }) => (
+								<FormItem>
+									<FormLabel>Password</FormLabel>
+									<FormControl>
+										<Input
+											type="password"
+											placeholder="At least 8 characters"
+											autoComplete="new-password"
+											{...field}
+										/>
+									</FormControl>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
+						<FormField
+							control={signupForm.control}
+							name="confirmPassword"
+							render={({ field }) => (
+								<FormItem>
+									<FormLabel>Confirm Password</FormLabel>
+									<FormControl>
+										<Input
+											type="password"
+											placeholder="Confirm your password"
+											autoComplete="new-password"
+											{...field}
+										/>
+									</FormControl>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
 						<Button
-							onClick={handleGitHubSignUp}
-							variant="outline"
+							type="submit"
 							className="w-full"
 							disabled={isLoading || isGitHubLoading}
 						>
-							{isGitHubLoading ? (
-								<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+							{isLoading ? (
+								<>
+									<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+									Creating account...
+								</>
 							) : (
-								<Github className="mr-2 h-4 w-4" />
+								"Create account"
 							)}
-							Sign up with GitHub
 						</Button>
-					</Fragment>
-				)}
+					</form>
+				</Form>
+
+				<div className="relative">
+					<div className="absolute inset-0 flex items-center">
+						<span className="w-full border-t" />
+					</div>
+					<div className="relative flex justify-center text-xs uppercase">
+						<span className="bg-background px-2 text-muted-foreground">
+							Or continue with
+						</span>
+					</div>
+				</div>
+
+				<Button
+					onClick={handleGitHubSignUp}
+					variant="outline"
+					className="w-full"
+					disabled={isLoading || isGitHubLoading}
+				>
+					{isGitHubLoading ? (
+						<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+					) : (
+						<Github className="mr-2 h-4 w-4" />
+					)}
+					Sign up with GitHub
+				</Button>
 
 				<p className="px-8 text-center text-sm text-muted-foreground">
 					<Link

@@ -15,17 +15,13 @@
  *
  * Function signature: initializeDB(bindingName: string, serviceUrl: string)
  */
+import { DB_NOT_SENT_HEADER, DB_SERVICE_TIMEOUT_MS } from "./db-budget.js";
 import { DB_ERROR_RUNTIME_CODE } from "./db-error.js";
+import { DB_PARAMS_RUNTIME_CODE } from "./db-params.js";
 import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.js";
 
-/**
- * How long the handler waits for the db service before failing a call. The
- * production runtime inside the worker gives up a second later, so the
- * trusted side of the binding is the one that observes the timeout.
- */
-export const DB_SERVICE_TIMEOUT_MS = 10_000;
-
 export const DB_RUNTIME_CODE = `${DB_ERROR_RUNTIME_CODE}
+${DB_PARAMS_RUNTIME_CODE}
 
 function getFirstValueOrThrow(
   row: Record<string, unknown>,
@@ -86,7 +82,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
       const stmt: DBPreparedStatement = {
         __db_data: { query, params: boundParams },
         bind(...values: unknown[]) {
-          boundParams = values;
+          boundParams = values.map((value) => encodeDbParam(value));
           stmt.__db_data = { query, params: boundParams };
           return this;
         },
@@ -236,8 +232,25 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
  */
 export const DB_RUNTIME_CODE_PRODUCTION = `${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 ${DB_ERROR_RUNTIME_CODE}
+${DB_PARAMS_RUNTIME_CODE}
 
+// A second longer than the handler waits, so the trusted side of the binding is
+// the one that observes a timeout.
 var DB_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS + 1000)};
+
+// The DB service answers a stalled database itself, just before the handler
+// would give up. That is the same outage to the worker: a 503, not a bad query.
+// \`notSent\` tells it whether the statement can be sent again without applying
+// it twice.
+async function createDbResponseError(action, response) {
+	const error = new Error(\`DB \${action} failed: \${await readDbErrorMessage(response)}\`);
+	if (response.headers?.get("X-Ploy-Error-Code") !== "timeout") {
+		return error;
+	}
+	const unavailable = createServiceUnavailableError("database", error);
+	unavailable.notSent = response.headers.get("${DB_NOT_SENT_HEADER}") === "true";
+	return unavailable;
+}
 
 function getFirstValueOrThrow(row, colName) {
 	if (!(colName in row)) {
@@ -259,7 +272,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 			const stmt = {
 				__db_data: { query, params: boundParams },
 				bind(...values) {
-					boundParams = values;
+					boundParams = values.map((value) => encodeDbParam(value));
 					stmt.__db_data = { query, params: boundParams };
 					return stmt;
 				},
@@ -274,7 +287,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 						}),
 					}, DB_FETCH_TIMEOUT_MS);
 					if (!response.ok) {
-						throw new Error(\`DB query failed: \${await readDbErrorMessage(response)}\`);
+						throw await createDbResponseError("query", response);
 					}
 					return await response.json();
 				},
@@ -317,7 +330,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 				}),
 			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
-				throw new Error(\`DB dump failed: \${await readDbErrorMessage(response)}\`);
+				throw await createDbResponseError("dump", response);
 			}
 			return await response.arrayBuffer();
 		},
@@ -339,7 +352,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 				}),
 			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
-				throw new Error(\`DB batch failed: \${await readDbErrorMessage(response)}\`);
+				throw await createDbResponseError("batch", response);
 			}
 			return await response.json();
 		},
@@ -353,7 +366,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 				}),
 			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
-				throw new Error(\`DB exec failed: \${await readDbErrorMessage(response)}\`);
+				throw await createDbResponseError("exec", response);
 			}
 			return await response.json();
 		},

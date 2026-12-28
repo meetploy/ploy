@@ -1,5 +1,7 @@
 import { fromWebToken } from "@aws-sdk/credential-providers";
 
+import { sesRegion } from "@/config.js";
+
 import type { AwsCredentialIdentityProvider } from "@aws-sdk/types";
 
 const METADATA_IDENTITY_URL =
@@ -40,5 +42,6 @@ export function sesCredentials(): AwsCredentialIdentityProvider | undefined {
 			roleArn,
 			webIdentityToken: await googleIdToken(),
 			roleSessionName: "ploy-email",
+			clientConfig: { region: sesRegion() },
 		})();
 }

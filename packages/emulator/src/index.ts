@@ -11,6 +11,7 @@ export { startDevDashboard } from "./dev-dashboard.js";
 export type { DevDashboardOptions, DevDashboard } from "./dev-dashboard.js";
 
 // Workspace primitives (consumed by the CLI's workspace-dev orchestrator).
+export { isLoopbackHostname } from "./services/local-only.js";
 export { startMockServer } from "./services/mock-server.js";
 export type {
 	MockServer,

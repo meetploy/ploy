@@ -1,6 +1,7 @@
 ---
 title: Hooks
-description: Lifecycle hooks for reacting to agent events with full env and tool access.
+seoTitle: Agent Lifecycle Hooks — Ploy Agent SDK
+description: React to Ploy Agent SDK events such as memory changes, artifacts, scheduled tasks, and run completion, with full access to env, state, and tools.
 icon: Webhook
 ---
 
@@ -178,7 +179,7 @@ hooks: {
 
 ### onRunError
 
-Fires when the agent run fails with an error.
+Fires once when a run fails before its message is dealt with: a step still fails after its retries, or `onRunComplete` throws. The message is not tried again, so tell the user here. If the hook itself throws, the SDK logs that and does not call it again.
 
 ```typescript
 onRunError?: (ctx: HookContext, error: Error) => Promise<void>
@@ -200,8 +201,10 @@ hooks: {
 ```
 
 <Callout type="info">
-	Hooks run inside the durable workflow, so they benefit from automatic retries
-	on failure. Keep hooks lightweight to avoid slowing down the agent loop.
+	Hooks run inside the durable workflow. `onRunComplete` is a step of its own
+	and is not retried: if it throws, the run fails and `onRunError` is called.
+	Only if the process stops while a hook runs is that hook called again. Keep
+	hooks lightweight to avoid slowing down the agent loop.
 </Callout>
 
 ## Next Steps

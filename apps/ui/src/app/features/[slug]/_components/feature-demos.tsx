@@ -1848,6 +1848,155 @@ remote: https://myapp.ploy.app`}
 	);
 }
 
+export function SkewProtectionDemo() {
+	const requests = [
+		{
+			path: "/_next/static/chunks/app/page-8c1f.js",
+			pinned: "dpl_a1",
+			protectedBy: "dpl_a1",
+			protectedStatus: 200,
+			unprotectedStatus: 404,
+		},
+		{
+			path: "/dashboard?_rsc=1x9k",
+			pinned: "dpl_a1",
+			protectedBy: "dpl_a1",
+			protectedStatus: 200,
+			unprotectedStatus: 404,
+		},
+		{
+			path: "/api/profile",
+			pinned: "dpl_a1",
+			protectedBy: "dpl_a1",
+			protectedStatus: 200,
+			unprotectedStatus: 500,
+		},
+		{
+			path: "/ (full reload)",
+			pinned: null,
+			protectedBy: "dpl_b2",
+			protectedStatus: 200,
+			unprotectedStatus: 200,
+		},
+	];
+
+	return (
+		<div className="space-y-6">
+			<Card>
+				<CardHeader>
+					<CardTitle>The Timeline</CardTitle>
+					<CardDescription>
+						A user loads the page, then a new deployment goes live
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+						<div className="rounded-lg border border-border p-4">
+							<div className="mb-1 flex items-center gap-2 text-sm font-medium">
+								<Globe className="h-4 w-4 text-muted-foreground" />
+								Page served
+							</div>
+							<p className="text-sm text-muted-foreground">
+								Browser runs the bundle from <code>dpl_a1</code>
+							</p>
+						</div>
+						<div className="rounded-lg border border-border p-4">
+							<div className="mb-1 flex items-center gap-2 text-sm font-medium">
+								<GitCommit className="h-4 w-4 text-muted-foreground" />
+								New deploy
+							</div>
+							<p className="text-sm text-muted-foreground">
+								<code>dpl_b2</code> goes live with new chunk hashes
+							</p>
+						</div>
+						<div className="rounded-lg border border-border p-4">
+							<div className="mb-1 flex items-center gap-2 text-sm font-medium">
+								<ShieldCheck className="h-4 w-4 text-violet-500" />
+								Pinned requests
+							</div>
+							<p className="text-sm text-muted-foreground">
+								Follow-up requests carry <code>x-deployment-id: dpl_a1</code>
+							</p>
+						</div>
+					</div>
+				</CardContent>
+			</Card>
+
+			<Tabs defaultValue="protected">
+				<TabsList>
+					<TabsTrigger value="protected">With skew protection</TabsTrigger>
+					<TabsTrigger value="unprotected">Without</TabsTrigger>
+				</TabsList>
+
+				{(["protected", "unprotected"] as const).map((mode) => (
+					<TabsContent key={mode} value={mode} className="mt-4">
+						<Card>
+							<CardHeader>
+								<CardTitle>Requests From the Open Tab</CardTitle>
+								<CardDescription>
+									{mode === "protected"
+										? "Pinned requests resolve to the deployment that served the page"
+										: "Every request hits the newest deployment, and old chunks are gone"}
+								</CardDescription>
+							</CardHeader>
+							<CardContent>
+								<Table>
+									<TableHeader>
+										<TableRow>
+											<TableHead>Request</TableHead>
+											<TableHead>Served by</TableHead>
+											<TableHead>Result</TableHead>
+										</TableRow>
+									</TableHeader>
+									<TableBody>
+										{requests.map((request) => {
+											const servedBy =
+												mode === "protected" ? request.protectedBy : "dpl_b2";
+											const status =
+												mode === "protected"
+													? request.protectedStatus
+													: request.unprotectedStatus;
+											return (
+												<TableRow key={request.path}>
+													<TableCell className="font-mono text-sm">
+														{request.path}
+													</TableCell>
+													<TableCell className="font-mono text-sm text-muted-foreground">
+														{servedBy}
+													</TableCell>
+													<TableCell>
+														{status === 200 ? (
+															<Tag
+																variant="success"
+																icon={<CheckCircle2 className="h-3 w-3" />}
+															>
+																200
+															</Tag>
+														) : (
+															<Tag
+																variant="error"
+																icon={<XCircle className="h-3 w-3" />}
+															>
+																{status === 404
+																	? "404 ChunkLoadError"
+																	: "500 API mismatch"}
+															</Tag>
+														)}
+													</TableCell>
+												</TableRow>
+											);
+										})}
+									</TableBody>
+								</Table>
+							</CardContent>
+						</Card>
+					</TabsContent>
+				))}
+			</Tabs>
+		</div>
+	);
+}
+
 export function SelfHostingDemo() {
 	const services = [
 		{ name: "ui", role: "Dashboard", port: 3002 },
@@ -1923,6 +2072,101 @@ $ docker compose up -d
 							))}
 						</TableBody>
 					</Table>
+				</CardContent>
+			</Card>
+		</div>
+	);
+}
+
+export function ErrorAlertsDemo() {
+	const detected = [
+		{
+			title: "TypeError: Cannot read properties of undefined (reading 'id')",
+			culprit: "readUser (src/user.ts:42)",
+			status: "sent",
+			when: "2 minutes ago",
+		},
+		{
+			title: "PaymentDeclinedError: card_declined",
+			culprit: "checkout (src/checkout.ts:118)",
+			status: "sent",
+			when: "2 minutes ago",
+		},
+		{
+			title: "Error: ResizeObserver loop limit exceeded",
+			culprit: "/dashboard",
+			status: "ignored",
+			when: "1 hour ago",
+		},
+		{
+			title: "RangeError: Invalid time value",
+			culprit: "formatDate (src/dates.ts:7)",
+			status: "limited",
+			when: "yesterday",
+		},
+	];
+
+	return (
+		<div className="space-y-6">
+			<Card>
+				<CardHeader>
+					<CardTitle>[shop] 2 new errors</CardTitle>
+					<CardDescription>
+						One email for everything a deploy broke
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<pre className="bg-muted/50 overflow-x-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">{`shop started throwing 2 new errors:
+
+- TypeError: Cannot read properties of undefined (reading 'id')
+  at readUser (src/user.ts:42)
+  path /api/account
+
+- PaymentDeclinedError: card_declined
+  at checkout (src/checkout.ts:118)
+  path /api/checkout
+
+Each error is reported once.`}</pre>
+				</CardContent>
+			</Card>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>Detected Errors</CardTitle>
+					<CardDescription>
+						Every new error, including the ones that were not emailed
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="p-0">
+					<ul className="divide-y">
+						{detected.map((issue) => (
+							<li
+								key={issue.title}
+								className="flex flex-col gap-2 px-6 py-3 sm:flex-row sm:items-center sm:justify-between"
+							>
+								<div className="min-w-0">
+									<p className="truncate text-sm font-medium">{issue.title}</p>
+									<p className="text-muted-foreground truncate font-mono text-xs">
+										{issue.culprit} · {issue.when}
+									</p>
+								</div>
+								{issue.status === "sent" ? (
+									<Tag
+										variant="success"
+										icon={<CheckCircle2 className="h-3 w-3" />}
+									>
+										Emailed
+									</Tag>
+								) : issue.status === "ignored" ? (
+									<Tag icon={<Ban className="h-3 w-3" />}>Ignored</Tag>
+								) : (
+									<Tag variant="warning" icon={<Clock className="h-3 w-3" />}>
+										Daily limit reached
+									</Tag>
+								)}
+							</li>
+						))}
+					</ul>
 				</CardContent>
 			</Card>
 		</div>

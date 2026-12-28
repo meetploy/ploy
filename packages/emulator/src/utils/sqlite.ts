@@ -9,6 +9,7 @@ import {
 	type MigrationTarget,
 } from "@meetploy/tools/cli";
 
+import { prepareLocalAuthDatabases } from "./auth-database.js";
 import { ensureDataDir } from "./paths.js";
 import { openDatabase, type SqliteDatabase } from "./sqlite-db.js";
 
@@ -30,6 +31,7 @@ CREATE TABLE IF NOT EXISTS queue_messages (
   attempt INTEGER DEFAULT 0,
   delivery_id TEXT,
   visible_at INTEGER NOT NULL,
+  last_error TEXT,
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
@@ -119,6 +121,7 @@ CREATE TABLE IF NOT EXISTS auth_settings (
   require_name INTEGER NOT NULL DEFAULT 0,
   email_templates TEXT,
   cookie_domain TEXT,
+  seeded INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
 
@@ -170,6 +173,10 @@ CREATE TABLE IF NOT EXISTS fs_entries (
   content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
   size INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  etag TEXT,
+  cache_control TEXT,
+  content_disposition TEXT,
+  custom_metadata TEXT,
   PRIMARY KEY (fs_name, key)
 );
 
@@ -220,6 +227,12 @@ CREATE INDEX IF NOT EXISTS idx_timer_executions_name
   ON timer_executions(timer_name, created_at);
 `;
 
+/** Creates the emulator tables and upgrades ones created by older versions. */
+export function applyEmulatorSchema(db: SqliteDatabase): void {
+	db.exec(EMULATOR_SCHEMA);
+	ensureTableCompatibility(db);
+}
+
 export interface DatabaseManager {
 	emulatorDb: SqliteDatabase;
 	getDatabase: (bindingName: string) => SqliteDatabase;
@@ -235,8 +248,7 @@ export function initializeDatabases(
 
 	const emulatorDb = openDatabase(join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
-	emulatorDb.exec(EMULATOR_SCHEMA);
-	ensureTableCompatibility(emulatorDb);
+	applyEmulatorSchema(emulatorDb);
 
 	function getDatabase(bindingName: string): SqliteDatabase {
 		let db = databases.get(bindingName);
@@ -298,6 +310,10 @@ export function applyWorkspaceMigrations(
 		}
 	}
 
+	for (const project of projects) {
+		prepareLocalAuthDatabases(project.config, dbManager);
+	}
+
 	for (const { target } of allTargets) {
 		applyMigrationTarget(target, dbManager);
 	}
@@ -310,6 +326,7 @@ export function applyProjectDbMigrations(
 	configDir = projectDir,
 ): void {
 	const targets = resolveMigrationTargets(projectDir, config, configDir);
+	prepareLocalAuthDatabases(config, dbManager);
 
 	for (const target of targets) {
 		applyMigrationTarget(target, dbManager);
@@ -362,13 +379,29 @@ CREATE TABLE IF NOT EXISTS ${PLOY_DB_MIGRATIONS_TABLE} (
 			throw error;
 		}
 
-		db.transaction(() => {
-			db.exec(migrationSql);
-			db.exec(`
+		// Like production, run with foreign keys off, so a migration can rebuild
+		// a referenced table, and reject it if it leaves any violation behind.
+		db.pragma("foreign_keys = OFF");
+		try {
+			db.transaction(() => {
+				db.exec(migrationSql);
+				const violations = db
+					.prepare("SELECT * FROM pragma_foreign_key_check")
+					.all() as Array<{ table: string; parent: string }>;
+				if (violations.length > 0) {
+					const [{ table, parent }] = violations;
+					throw new Error(
+						`Migration ${filename} leaves ${String(violations.length)} foreign key violation(s), e.g. ${table} -> ${parent}`,
+					);
+				}
+				db.exec(`
 INSERT INTO ${PLOY_DB_MIGRATIONS_TABLE} (filename)
 VALUES ('${escapedFilename}');
 `);
-		})();
+			})();
+		} finally {
+			db.pragma("foreign_keys = ON");
+		}
 
 		appliedFilenames.add(filename);
 	}
@@ -392,6 +425,9 @@ function ensureColumns(
 }
 
 function ensureTableCompatibility(db: SqliteDatabase): void {
+	ensureColumns(db, "queue_messages", {
+		last_error: "TEXT",
+	});
 	ensureColumns(db, "state_entries", {
 		metadata: "TEXT",
 		expiration: "INTEGER",
@@ -403,6 +439,7 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		session_max_lifetime: "INTEGER",
 		session_cookie_cache_max_age: "INTEGER NOT NULL DEFAULT 0",
 		cookie_domain: "TEXT",
+		seeded: "INTEGER NOT NULL DEFAULT 0",
 	});
 	db.exec(
 		`UPDATE auth_settings SET session_update_age = session_token_expiry / 2 WHERE session_update_age >= session_token_expiry`,
@@ -418,5 +455,11 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		dispatched_at: "INTEGER",
 		resume_at: "INTEGER",
 		dispatch_url: "TEXT",
+	});
+	ensureColumns(db, "fs_entries", {
+		etag: "TEXT",
+		cache_control: "TEXT",
+		content_disposition: "TEXT",
+		custom_metadata: "TEXT",
 	});
 }

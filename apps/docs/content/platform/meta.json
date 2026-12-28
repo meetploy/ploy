@@ -4,12 +4,16 @@
 	"icon": "Cloud",
 	"pages": [
 		"configuration",
+		"team",
 		"ploy-git",
 		"move-source",
 		"env-vars",
 		"skew-protection",
+		"deployment-protection",
 		"web-analytics",
 		"product-analytics",
+		"error-alerts",
+		"request-logs",
 		"monorepos",
 		"deploy-to-ploy"
 	]

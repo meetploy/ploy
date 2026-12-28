@@ -23,11 +23,8 @@ import { useUser } from "@/hooks/useUser";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth, useAuthClient } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
-import {
-	getSafeCallbackUrl,
-	toAbsoluteCallbackUrl,
-} from "@/lib/safe-callback-url";
 
+import { getSafeCallbackUrl, toAbsoluteCallbackUrl } from "@meetploy/shared";
 import { Button, Input } from "@meetploy/storybook";
 
 const loginFormSchema = z.object({
@@ -170,6 +167,7 @@ export default function Login() {
 
 				<Form {...form}>
 					<form
+						method="post"
 						onSubmit={form.handleSubmit(handleEmailSignIn)}
 						className="space-y-4"
 					>

@@ -1,35 +1,31 @@
-import { readFile, readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import {
 	access,
 	unlink as unlinkFile,
 	writeFile as writeFileAsync,
 } from "node:fs/promises";
-import {
-	dirname,
-	isAbsolute,
-	join,
-	parse,
-	relative,
-	resolve,
-	sep,
-} from "node:path";
-import { promisify } from "node:util";
+import { dirname, isAbsolute, join } from "node:path";
 
 import {
+	FS_PLATFORM_MAX_OBJECT_SIZE,
 	isSenderAllowed,
 	normalizeEmailPattern,
 	parseCronExpression,
+	parseByteSize,
 	parseMailbox,
 	validateDeploySkipMarkers,
 	validateIgnoredBranchesPattern,
+	validateEmailCompose,
 } from "@meetploy/shared";
 
 import {
-	parsePloyConfigContent,
-	resolvePloyConfigExtends,
-	resolvePloyConfigExtendsSync,
-	type ResolvedPloyConfig,
-} from "./ploy-config-extends.js";
+	localConfigFile,
+	readLocalPloyConfigFile,
+	readLocalPloyConfigFileSync,
+} from "./ploy-config-file.js";
+
+import type { EmailComposeConfig } from "@meetploy/shared";
+
 /**
  * Service binding config that targets another project in the same
  * organization. A service binding value can be either a simple project name
@@ -65,8 +61,6 @@ export function getServiceBranch(
 	return typeof value === "string" ? undefined : value.branch;
 }
 
-const readFileAsync = promisify(readFile);
-
 export type PloyConfigKind = "nextjs" | "static" | "dynamic" | "worker";
 
 /**
@@ -78,9 +72,9 @@ export interface PloyAuthConfig {
 	 * Must be uppercase with underscores.
 	 */
 	binding: string;
-	/** Seed new production auth bindings only; defaults false. Dashboard settings win on redeploy. */
+	/** Seeds a new auth binding only; the dashboard decides afterwards. Defaults to false, in `ploy dev` to true. */
 	allow_signups?: boolean;
-	/** Seed new production auth bindings only; defaults true. Dashboard settings win on redeploy. */
+	/** Seeds a new auth binding only; the dashboard decides afterwards. Defaults to true. */
 	require_email_verification?: boolean;
 }
 
@@ -108,6 +102,8 @@ export interface PloyEmailConfig {
 	 * without email access.
 	 */
 	inbox?: boolean;
+	/** Explicit authenticated inbox-originated sending; omitted disables it. */
+	compose?: EmailComposeConfig;
 }
 
 /** Maximum user-configurable workflow timeout: 60 minutes. */
@@ -140,6 +136,34 @@ export interface WorkflowBindingConfig {
 
 /** A workflow binding value: either a simple name or a config object. */
 export type WorkflowBindingValue = string | WorkflowBindingConfig;
+
+/** File storage binding with options. */
+export interface FileStorageBindingConfig {
+	/** The file storage resource name. */
+	name: string;
+	/** Largest object the binding accepts, e.g. `10MB` (default 100MB). */
+	max_object_size?: string | number;
+}
+
+/** A file storage binding value: either a simple name or a config object. */
+export type FileStorageBindingValue = string | FileStorageBindingConfig;
+
+/** Returns the resource name for a file storage binding value. */
+export function getFileStorageName(value: FileStorageBindingValue): string {
+	return typeof value === "string" ? value : value.name;
+}
+
+/**
+ * Returns the largest object (in bytes) a file storage binding accepts, or
+ * undefined to use the default.
+ */
+export function getFileStorageMaxObjectSize(
+	value: FileStorageBindingValue,
+): number | undefined {
+	return typeof value === "string" || value.max_object_size === undefined
+		? undefined
+		: parseByteSize(value.max_object_size);
+}
 
 /**
  * Returns the resource name for a workflow binding value.
@@ -253,7 +277,7 @@ export interface PloyConfig {
 	queue?: Record<string, string>;
 	cache?: Record<string, string>;
 	state?: Record<string, string>;
-	fs?: Record<string, string>;
+	fs?: Record<string, FileStorageBindingValue>;
 	// Sandbox namespace bindings: bindingName -> container image (image is
 	// reserved for future use; the control plane currently uses its default).
 	sandbox?: Record<string, string>;
@@ -598,6 +622,42 @@ function validateBindings(
 	}
 }
 
+function validateFileStorageBindings(
+	bindings: Record<string, FileStorageBindingValue> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+	const names: Record<string, string> = {};
+	for (const [bindingName, value] of Object.entries(bindings)) {
+		if (typeof value === "object" && value !== null) {
+			if (typeof value.name !== "string") {
+				throw new Error(
+					`fs binding '${bindingName}' in ${configFile} must have a 'name'`,
+				);
+			}
+			if (value.max_object_size !== undefined) {
+				let size: number;
+				try {
+					size = parseByteSize(value.max_object_size);
+				} catch {
+					throw new Error(
+						`'max_object_size' of fs binding '${bindingName}' in ${configFile} must be a size such as 10MB`,
+					);
+				}
+				if (size > FS_PLATFORM_MAX_OBJECT_SIZE) {
+					throw new Error(
+						`'max_object_size' of fs binding '${bindingName}' in ${configFile} must be at most 5GB`,
+					);
+				}
+			}
+		}
+		names[bindingName] = getFileStorageName(value);
+	}
+	validateBindings(names, "fs", configFile);
+}
+
 // Basic cron expression regex: 5 fields (minute hour day-of-month month
 // day-of-week) or 6 fields (leading seconds field for sub-minute schedules).
 // Supports numbers, wildcards (*), ranges (1-5), steps (*/5, 1-30/5), and lists (1,3,5).
@@ -876,7 +936,7 @@ export function validatePloyConfig(
 	validateBindings(config.queue, "queue", configFile);
 	validateBindings(config.cache, "cache", configFile);
 	validateBindings(config.state, "state", configFile);
-	validateBindings(config.fs, "fs", configFile);
+	validateFileStorageBindings(config.fs, configFile);
 	validateBindings(config.sandbox, "sandbox", configFile);
 	validateServiceBindings(config.service, configFile);
 	validateWorkflowBindings(config.workflow, configFile);
@@ -1190,165 +1250,9 @@ function validateEmailConfig(
 			`'email.binding' is required in ${configFile} when email.from or email.allowed_from is set`,
 		);
 	}
-}
-
-export interface LoadedPloyConfigFile extends ResolvedPloyConfig {
-	/** Root-relative POSIX path of the loaded ploy.yaml. */
-	configPath: string;
-	/** Absolute directory containing the loaded ploy.yaml. */
-	absoluteConfigDir: string;
-	/** Absolute app directory (see {@link ResolvedPloyConfig.appDir}). */
-	absoluteAppDir: string;
-}
-
-function toRootRelative(rootDir: string, path: string): string {
-	const rel = relative(rootDir, resolve(rootDir, path));
-	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-		throw new Error(`${path} is outside ${rootDir}`);
+	if (email.compose !== undefined) {
+		validateEmailCompose(email.compose, email);
 	}
-	return sep === "/" ? rel : rel.split(sep).join("/");
-}
-
-function readFileIfExistsSync(path: string): string | null {
-	try {
-		return readFileSync(path, "utf-8");
-	} catch (error) {
-		if (isNotFoundError(error)) {
-			return null;
-		}
-		throw error;
-	}
-}
-
-async function readFileIfExists(path: string): Promise<string | null> {
-	try {
-		return await readFileAsync(path, "utf-8");
-	} catch (error) {
-		if (isNotFoundError(error)) {
-			return null;
-		}
-		throw error;
-	}
-}
-
-function isNotFoundError(error: unknown): boolean {
-	return (
-		!!error &&
-		typeof error === "object" &&
-		"code" in error &&
-		(error.code === "ENOENT" || error.code === "ENOTDIR")
-	);
-}
-
-function toLoadedFile(
-	rootDir: string,
-	configPath: string,
-	resolved: ResolvedPloyConfig,
-): LoadedPloyConfigFile {
-	return {
-		...resolved,
-		configPath,
-		absoluteConfigDir: dirname(join(rootDir, configPath)),
-		absoluteAppDir: join(rootDir, resolved.appDir),
-	};
-}
-
-/**
- * Reads a ploy.yaml and resolves its `extends` chain. `configPath` is
- * relative to `rootDir`, which `extends` may not escape and against which
- * `base` is resolved. Returns null when the file doesn't exist; throws when
- * a config it extends is missing.
- */
-export async function loadPloyConfigFile(
-	rootDir: string,
-	configPath: string,
-): Promise<LoadedPloyConfigFile | null> {
-	const relPath = toRootRelative(rootDir, configPath);
-	const content = await readFileIfExists(join(rootDir, relPath));
-	const config =
-		content === null ? null : parsePloyConfigContent(content, relPath);
-	if (!config) {
-		return null;
-	}
-	const resolved = await resolvePloyConfigExtends(config, relPath, (path) =>
-		readFileIfExists(join(rootDir, path)),
-	);
-	return toLoadedFile(rootDir, relPath, resolved);
-}
-
-/** Synchronous variant of {@link loadPloyConfigFile}. */
-export function loadPloyConfigFileSync(
-	rootDir: string,
-	configPath: string,
-): LoadedPloyConfigFile | null {
-	const relPath = toRootRelative(rootDir, configPath);
-	const content = readFileIfExistsSync(join(rootDir, relPath));
-	const config =
-		content === null ? null : parsePloyConfigContent(content, relPath);
-	if (!config) {
-		return null;
-	}
-	const resolved = resolvePloyConfigExtendsSync(config, relPath, (path) =>
-		readFileIfExistsSync(join(rootDir, path)),
-	);
-	return toLoadedFile(rootDir, relPath, resolved);
-}
-
-/**
- * Returns the root that local `extends` chains resolve within: the closest
- * ancestor holding a `.git` entry, else the filesystem root.
- */
-export function findLocalConfigRoot(dir: string): string {
-	let current = resolve(dir);
-	for (;;) {
-		if (existsSync(join(current, ".git"))) {
-			return current;
-		}
-		const parent = dirname(current);
-		if (parent === current) {
-			return parse(current).root;
-		}
-		current = parent;
-	}
-}
-
-/**
- * Environment variable naming the ploy.yaml to use when a reader isn't given
- * an explicit path. `ploy dev -c` and the deployment builder set it so tools
- * running in child processes (the Vite plugin, `ploy build`) read the same
- * config as their parent instead of the `ploy.yaml` in the app directory.
- */
-export const PLOY_CONFIG_ENV = "PLOY_CONFIG";
-
-function localConfigFile(projectDir: string, configPath?: string): string {
-	return resolve(
-		projectDir,
-		configPath ?? process.env[PLOY_CONFIG_ENV] ?? "ploy.yaml",
-	);
-}
-
-/**
- * Reads a local ploy.yaml (default: `$PLOY_CONFIG`, else
- * `<projectDir>/ploy.yaml`) with its `extends` chain resolved within the
- * enclosing repository.
- */
-export async function readLocalPloyConfigFile(
-	projectDir: string,
-	configPath?: string,
-): Promise<LoadedPloyConfigFile | null> {
-	const fullPath = localConfigFile(projectDir, configPath);
-	const rootDir = findLocalConfigRoot(dirname(fullPath));
-	return await loadPloyConfigFile(rootDir, relative(rootDir, fullPath));
-}
-
-/** Synchronous variant of {@link readLocalPloyConfigFile}. */
-export function readLocalPloyConfigFileSync(
-	projectDir: string,
-	configPath?: string,
-): LoadedPloyConfigFile | null {
-	const fullPath = localConfigFile(projectDir, configPath);
-	const rootDir = findLocalConfigRoot(dirname(fullPath));
-	return loadPloyConfigFileSync(rootDir, relative(rootDir, fullPath));
 }
 
 /**
@@ -1620,8 +1524,12 @@ function validateServiceBindings(
 	}
 }
 export interface PloyNextJsConfig {
-	/** Read-only build-time prerenders; disabled unless explicitly selected. */
-	cache?: "disabled" | "static";
+	/**
+	 * `static`: read-only build-time prerenders. `isr`: a writable incremental
+	 * cache with time-based and on-demand revalidation. Disabled unless
+	 * explicitly selected.
+	 */
+	cache?: "disabled" | "static" | "isr";
 }
 function validateNextJsConfig(
 	config: PloyConfig["nextjs"],
@@ -1643,10 +1551,11 @@ function validateNextJsConfig(
 	if (
 		config.cache !== undefined &&
 		config.cache !== "disabled" &&
-		config.cache !== "static"
+		config.cache !== "static" &&
+		config.cache !== "isr"
 	) {
 		throw new Error(
-			`'nextjs.cache' in ${configFile} must be 'disabled' or 'static' (read-only prerenders, no ISR)`,
+			`'nextjs.cache' in ${configFile} must be 'disabled' or 'static' (read-only prerenders, no ISR), or 'isr' (incremental static regeneration)`,
 		);
 	}
 }

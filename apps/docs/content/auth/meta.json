@@ -11,6 +11,7 @@
 		"nextjs",
 		"react",
 		"social",
+		"native-sign-in",
 		"passkeys",
 		"subdomains",
 		"users",

@@ -178,6 +178,7 @@ function authorizationTests() {
 		{ capAdd: ["SYS_ADMIN"] },
 		{ capabilityProfile: "task-supervisor" },
 		{ projectId: "other" },
+		{ machineType: "large" },
 	])("strict bodies reject authority/recipe forgery %j", async (input) => {
 		expect((await request("exec", { command: "true", ...input })).status).toBe(
 			400,
@@ -203,6 +204,95 @@ function authorizationTests() {
 			},
 			expect.objectContaining({ token: "private-platform-token" }),
 		);
+	});
+}
+function deletionTests() {
+	const answer = async (body: object) => {
+		mocks.request.mockResolvedValueOnce(Response.json(body));
+		const response = await request("destroy", {
+			cleanupConfirmation: "DELETE",
+		});
+		return { status: response.status, body: await response.json() };
+	};
+	test.each(["accepted", "refused", "none"])(
+		"destroy passes on that the deletion is %s",
+		async (deletion) => {
+			expect(
+				await answer({ ok: true, deletion, provider: "private-provider-text" }),
+			).toEqual({
+				status: 200,
+				body: { ok: true, action: "destroy", deletion },
+			});
+		},
+	);
+	test.each([{}, { deletion: "private-provider-text" }])(
+		"destroy leaves out what the sandbox service did not say: %j",
+		async (extra) => {
+			expect(await answer({ ok: true, ...extra })).toEqual({
+				status: 200,
+				body: { ok: true, action: "destroy" },
+			});
+		},
+	);
+}
+function machineTypeTests() {
+	test.each(
+		["launch", "resume"].flatMap((action) =>
+			["small", "default", "large"].map((size) => [action, size] as const),
+		),
+	)("%s passes machine size %s on as the project", async (action, size) => {
+		expect((await request(action, { machineType: size })).status).toBe(200);
+		expect(mocks.request).toHaveBeenCalledOnce();
+		expect(mocks.request).toHaveBeenCalledWith(
+			"task-fixture",
+			action,
+			{
+				scope: expect.objectContaining({
+					organizationId: "org-fixture",
+					projectId: "project-fixture",
+				}) as unknown,
+				launch: { machineType: size },
+			},
+			// The static token would skip the service's check of the size.
+			expect.objectContaining({ token: "signed-project-scope" }),
+		);
+	});
+	test.each(["launch", "resume"])(
+		"%s without a size sends none and stays the platform's call",
+		async (action) => {
+			expect((await request(action)).status).toBe(200);
+			expect(mocks.request.mock.calls[0][2]).not.toHaveProperty("launch");
+			expect(mocks.request.mock.calls[0][3]).toMatchObject({
+				token: "private-platform-token",
+			});
+		},
+	);
+	test.each(["xlarge", "", 4, null, ["large"]])(
+		"a wrong machine size %j is a 400",
+		async (machineType) => {
+			for (const action of ["launch", "resume"]) {
+				expect((await request(action, { machineType })).status).toBe(400);
+			}
+			expect(mocks.request).not.toHaveBeenCalled();
+		},
+	);
+	test.each([
+		["stop", {}],
+		["destroy", { cleanupConfirmation: "DELETE" }],
+		["info", {}],
+		["exec", { command: "true" }],
+		["files-write", { path: "/home/user/a", content: "x" }],
+		["process-start", { command: "true", processId: "process-fixture" }],
+		["process-get", { processId: "process-fixture" }],
+		["process-kill", { processId: "process-fixture" }],
+		["process-logs", { processId: "process-fixture", revealOutput: true }],
+	])("%s refuses a machine size", async (action, input) => {
+		expect((await request(action, input)).status).toBe(200);
+		mocks.request.mockClear();
+		expect(
+			(await request(action, { ...input, machineType: "large" })).status,
+		).toBe(400);
+		expect(mocks.request).not.toHaveBeenCalled();
 	});
 }
 function confidentialityTests() {
@@ -374,8 +464,61 @@ function confidentialityTests() {
 		});
 		expect(mocks.manager).toHaveBeenCalledWith("user-fixture", "org-fixture");
 	});
+	test("operator listing hides destroyed and private execution sandboxes unless asked", async () => {
+		mocks.sandboxes.mockResolvedValue([
+			{
+				id: "one",
+				externalId: "task-fixture",
+				status: "destroyed",
+				destroyedReason: "provider_destroyed",
+				createdAt: new Date(),
+				lastActiveAt: new Date(),
+			},
+			{
+				id: "private",
+				externalId: "_ploy:private-execution:v2:physical",
+				status: "running",
+				destroyedReason: null,
+				createdAt: new Date(),
+				lastActiveAt: new Date(),
+			},
+		]);
+		const base =
+			"/projects/project-fixture/operator-sandboxes?organizationId=org-fixture";
+		const where = () =>
+			(mocks.sandboxes.mock.calls.at(-1) as [{ where: unknown }])[0].where;
+
+		expect((await app().request(base)).status).toBe(200);
+		expect(where()).toEqual({
+			projectId: "project-fixture",
+			organizationId: "org-fixture",
+			status: { ne: "destroyed" },
+		});
+
+		const history = await app().request(`${base}&includeDestroyed=true`);
+		expect(where()).toEqual({
+			projectId: "project-fixture",
+			organizationId: "org-fixture",
+		});
+		expect(await history.json()).toEqual({
+			sandboxes: [
+				expect.objectContaining({
+					id: "one",
+					status: "destroyed",
+					destroyedReason: "provider_destroyed",
+				}),
+			],
+		});
+
+		expect((await app().request(`${base}&status=sleeping`)).status).toBe(200);
+		expect(where()).toMatchObject({ status: { eq: "sleeping" } });
+		expect((await app().request(`${base}&status=bogus`)).status).toBe(400);
+		expect((await app().request(`${base}&unknown=1`)).status).toBe(400);
+	});
 }
 describe("sandbox operator authorization", authorizationTests);
+describe("sandbox operator deletion answer", deletionTests);
+describe("sandbox operator machine size", machineTypeTests);
 describe("sandbox operator confidentiality", confidentialityTests);
 async function sharedMock(original: () => Promise<unknown>) {
 	const actual = (await original()) as typeof SharedModule;

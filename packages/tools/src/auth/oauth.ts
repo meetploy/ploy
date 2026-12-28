@@ -10,6 +10,12 @@ export interface OAuthProfile {
 	emailVerified: boolean;
 	name: string | null;
 	image: string | null;
+	/**
+	 * Whether the email may be trusted when a new account is created from
+	 * this profile. Defaults to `emailVerified`, which alone decides linking
+	 * to an existing account.
+	 */
+	emailVerifiedForSignUp?: boolean;
 }
 
 /** The provider's tokens for calling its API on the user's behalf. */
@@ -353,6 +359,7 @@ const github: OAuthProvider = {
 export function createAppleClientSecret(
 	credentials: OAuthCredentials,
 	now: number = Math.floor(Date.now() / 1000),
+	clientId: string = credentials.clientId,
 ): string {
 	if (!credentials.teamId || !credentials.keyId) {
 		throw new OAuthError(
@@ -370,7 +377,7 @@ export function createAppleClientSecret(
 		iat: now,
 		exp: now + 5 * 60,
 		aud: "https://appleid.apple.com",
-		sub: credentials.clientId,
+		sub: clientId,
 	})}`;
 	const signature = sign("sha256", Buffer.from(data), {
 		key: createPrivateKey(pem),
@@ -414,7 +421,7 @@ const apple: OAuthProvider = {
 		url.searchParams.set("state", state);
 		return url;
 	},
-	refresh: refreshWith(APPLE_TOKEN_URL, createAppleClientSecret),
+	refresh: refreshWith(APPLE_TOKEN_URL, (c) => createAppleClientSecret(c)),
 	async exchange({ credentials, redirectUri, code, user, fetch }) {
 		const tokens = await postForm(fetch, APPLE_TOKEN_URL, {
 			grant_type: "authorization_code",
@@ -450,6 +457,96 @@ const apple: OAuthProvider = {
 		};
 	},
 };
+
+/**
+ * Trade the authorization code a native Sign in with Apple returned for
+ * Apple's tokens. `clientId` is the app's bundle ID, the audience of the
+ * code. Returns the refresh token Apple needs to revoke the user's consent.
+ */
+export async function exchangeNativeAppleCode(options: {
+	credentials: OAuthCredentials;
+	clientId: string;
+	code: string;
+	/** The verified subject; tokens for another user are refused. */
+	sub: string;
+	fetch: typeof fetch;
+}): Promise<OAuthTokens | null> {
+	const data = await postForm(options.fetch, APPLE_TOKEN_URL, {
+		grant_type: "authorization_code",
+		code: options.code,
+		client_id: options.clientId,
+		client_secret: createAppleClientSecret(
+			options.credentials,
+			undefined,
+			options.clientId,
+		),
+	});
+	if (typeof data.id_token !== "string") {
+		throw new OAuthError("Apple did not return an ID token");
+	}
+	// Straight from Apple's token endpoint over TLS, like the web flow.
+	const claims = decodeJwtClaims(data.id_token);
+	if (
+		claims.iss !== "https://appleid.apple.com" ||
+		!audienceMatches(claims.aud, options.clientId) ||
+		claims.sub !== options.sub
+	) {
+		throw new OAuthError("Apple returned tokens for another user");
+	}
+	return grantedTokens("apple", data, options.credentials);
+}
+
+/**
+ * Revoke a user's grant at the provider, e.g. when the account is deleted.
+ * Apple requires apps to do this for Sign in with Apple accounts.
+ */
+export async function revokeProviderToken(options: {
+	provider: AuthProviderId;
+	credentials: OAuthCredentials;
+	/** The client ID the token was issued to. */
+	clientId: string;
+	token: string;
+	tokenType: "refresh_token" | "access_token";
+	fetch: typeof fetch;
+}): Promise<void> {
+	if (options.provider === "apple") {
+		const response = await options.fetch(
+			"https://appleid.apple.com/auth/revoke",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({
+					client_id: options.clientId,
+					client_secret: createAppleClientSecret(
+						options.credentials,
+						undefined,
+						options.clientId,
+					),
+					token: options.token,
+					token_type_hint: options.tokenType,
+				}).toString(),
+			},
+		);
+		if (!response.ok) {
+			throw new OAuthError(`Apple revocation failed with ${response.status}`);
+		}
+		return;
+	}
+	if (options.provider === "google") {
+		const response = await options.fetch(
+			"https://oauth2.googleapis.com/revoke",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({ token: options.token }).toString(),
+			},
+		);
+		// An already revoked or expired token answers 400 invalid_token.
+		if (!response.ok && response.status !== 400) {
+			throw new OAuthError(`Google revocation failed with ${response.status}`);
+		}
+	}
+}
 
 export const OAUTH_PROVIDERS: Record<AuthProviderId, OAuthProvider> = {
 	google,

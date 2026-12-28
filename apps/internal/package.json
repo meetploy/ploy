@@ -16,7 +16,7 @@
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
-		"@hono/node-server": "^1.19.0",
+		"@hono/node-server": "^2.1.11",
 		"@hono/swagger-ui": "^0.5.1",
 		"@hono/zod-openapi": "^1.2.0",
 		"@meetploy/cache": "workspace:*",
@@ -26,10 +26,10 @@
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/tools": "workspace:*",
-		"@opentelemetry/api": "1.9.0",
-		"@opentelemetry/sdk-node": "0.205.0",
+		"@opentelemetry/api": "1.9.1",
+		"@opentelemetry/sdk-node": "0.223.0",
 		"dotenv": "16.5.0",
-		"hono": "^4.9.7",
+		"hono": "^4.13.16",
 		"hono-openapi": "^1.1.2",
 		"ioredis": "5.8.0",
 		"zod": "4.6.7",

@@ -1,7 +1,12 @@
 import { AnalyticsTransport } from "./transport.js";
 
 import type { FlushResult, TransportOptions } from "./transport.js";
-import type { EventContext, Properties, AnalyticsIdentity } from "./wire.js";
+import type {
+	AnalyticsIdentity,
+	AnalyticsRevenue,
+	EventContext,
+	Properties,
+} from "./wire.js";
 
 export interface AnalyticsServerOptions extends TransportOptions {
 	secretKey: string;
@@ -10,6 +15,8 @@ export interface ServerEventOptions {
 	anonymousId: string;
 	identity?: AnalyticsIdentity;
 	properties?: Properties;
+	/** Counts toward the Revenue report. Use `$refund` with a negative amount for refunds. */
+	revenue?: AnalyticsRevenue;
 	context?: EventContext;
 	version?: number;
 }
@@ -34,6 +41,7 @@ export class AnalyticsServer {
 			options.context,
 			options.version,
 			options.identity,
+			options.revenue,
 		);
 	}
 	public reset(): void {

@@ -180,6 +180,88 @@ describe("email command", () => {
 		);
 	});
 
+	it("shows other senders and sets the DMARC policy", async () => {
+		const googleDmarc = {
+			setting: "auto",
+			policy: "none",
+			owner: "ploy",
+			record: "v=DMARC1; p=none;",
+			recordPolicy: "none",
+			otherSenders: [
+				{
+					kind: "mx",
+					name: "mail.example.com",
+					value: "aspmx.l.google.com",
+					detail: "aspmx.l.google.com",
+					service: "Google Workspace",
+				},
+			],
+		};
+		const onPloyDns = {
+			domains: [{ ...domain, managedDns: true, dmarc: googleDmarc }],
+		};
+		mockClient.GET.mockResolvedValue(ok({ ...overview, ...onPloyDns }));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({
+				domain: {
+					...domain,
+					managedDns: true,
+					dmarc: {
+						...googleDmarc,
+						setting: "reject",
+						policy: "reject",
+						record: "v=DMARC1; p=reject; sp=reject; adkim=r; aspf=r",
+					},
+				},
+			}),
+		);
+
+		await runEmail(["domain", "dmarc", "mail.example.com", "--org", "org1"]);
+		const shown = output.join("\n");
+		expect(shown).toContain("DMARC: p=none (automatic), written to Ploy DNS");
+		expect(shown).toContain(
+			"- Google Workspace: aspmx.l.google.com (MX at mail.example.com)",
+		);
+		expect(shown).toContain("Ploy set DMARC to p=none");
+
+		output = [];
+		await runEmail([
+			"domain",
+			"dmarc",
+			"mail.example.com",
+			"reject",
+			"--org",
+			"org1",
+		]);
+		expect(mockClient.PATCH).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/domains/{domainId}",
+			{
+				params: { path: { orgId: "org1", domainId: "dom1" } },
+				body: { dmarcPolicy: "reject" },
+			},
+		);
+		expect(output.join("\n")).toContain("DMARC is set to p=reject anyway");
+	});
+
+	it("hands a DMARC record back to Ploy", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok(overview));
+		mockClient.POST.mockResolvedValueOnce(ok({ domain }));
+
+		await runEmail(["domain", "dmarc", "dom1", "--restore", "--org", "org1"]);
+
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/domains/{domainId}/dmarc/restore",
+			{ params: { path: { orgId: "org1", domainId: "dom1" } } },
+		);
+	});
+
+	it("rejects an unknown DMARC policy", async () => {
+		await expect(
+			runEmail(["domain", "dmarc", "dom1", "strict", "--org", "org1"]),
+		).rejects.toThrow("process.exit(1)");
+		expect(mockClient.PATCH).not.toHaveBeenCalled();
+	});
+
 	it("rejects an unknown receiving state", async () => {
 		await expect(
 			runEmail(["domain", "receiving", "dom1", "maybe", "--org", "org1"]),
@@ -208,6 +290,140 @@ describe("email command", () => {
 			"/orgs/{orgId}/email/domains/{domainId}",
 			{ params: { path: { orgId: "org1", domainId: "dom1" } } },
 		);
+	});
+
+	const failedInbound = {
+		id: "inb1",
+		createdAt: "2026-11-24T16:48:00.000Z",
+		projectId: "prj1",
+		projectName: "support",
+		recipient: "support@example.com",
+		from: "Jane <jane@example.org>",
+		subject: "Partnership",
+		status: "failed",
+		attempts: 4,
+		nextAttemptAt: null,
+		rejectReason: null,
+		error: "EmailError: The daily email limit has been reached.",
+		deliveredAt: null,
+		retryable: true,
+		manualRetriesRemaining: 3,
+	};
+
+	it("lists received email with its retry state", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok({ messages: [failedInbound] }));
+
+		await runEmail(["inbound", "list", "--org", "org1", "--project", "prj1"]);
+
+		expect(mockClient.GET).toHaveBeenCalledWith("/orgs/{orgId}/email/inbound", {
+			params: { path: { orgId: "org1" }, query: { projectId: "prj1" } },
+		});
+		const text = output.join("\n");
+		expect(text).toContain("inb1  failed");
+		expect(text).toContain(
+			"Error: EmailError: The daily email limit has been reached.",
+		);
+		expect(text).toContain("Retryable: yes (3 left)");
+	});
+
+	it("retries a failed received email", async () => {
+		mockClient.POST.mockResolvedValueOnce(
+			ok({
+				message: {
+					...failedInbound,
+					status: "received",
+					attempts: 0,
+					error: null,
+					retryable: false,
+					manualRetriesRemaining: 2,
+				},
+			}),
+		);
+
+		await runEmail(["inbound", "retry", "inb1", "--org", "org1"]);
+
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/inbound/{id}/retry",
+			{ params: { path: { orgId: "org1", id: "inb1" } } },
+		);
+		expect(output.join("\n")).toContain(
+			"Queued inb1 for delivery again (2 manual retries left).",
+		);
+	});
+
+	it("lists blocked addresses of a project and when each can be lifted", async () => {
+		const address = {
+			reason: "bounce",
+			detail: "550 5.1.1 user unknown",
+			createdAt: "2026-01-01T00:00:00.000Z",
+		};
+		const blocked = {
+			total: 5,
+			addresses: [
+				{
+					...address,
+					email: "first@example.net",
+					lift: { status: "available", availableAt: null },
+				},
+				{
+					...address,
+					email: "again@example.net",
+					lift: { status: "waiting", availableAt: "2026-01-08T00:00:00.000Z" },
+				},
+				{
+					...address,
+					email: "spam@example.net",
+					reason: "complaint",
+					lift: { status: "support", availableAt: null },
+				},
+			],
+		};
+		mockClient.GET.mockResolvedValueOnce(ok({ reputation: {}, blocked }));
+
+		await runEmail(["blocked", "list", "--org", "org1", "--project", "prj1"]);
+
+		expect(mockClient.GET).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/deliverability",
+			{
+				params: {
+					path: { orgId: "org1" },
+					query: { projectId: "prj1", blockedLimit: 100, blockedOffset: 0 },
+				},
+			},
+		);
+		const text = output.join("\n");
+		expect(text).toContain("first@example.net  bounced");
+		expect(text).toContain("550 5.1.1 user unknown");
+		expect(text).toContain("Can be lifted: now");
+		expect(text).toContain("Can be lifted: from 2026-01-08T00:00:00.000Z");
+		expect(text).toContain("Can be lifted: only by Ploy support");
+		expect(text).toContain("2 more. Continue with --offset 3.");
+	});
+
+	it("lifts a block and shows why one is refused", async () => {
+		mockClient.POST.mockResolvedValueOnce(
+			ok({ lift: { email: "first@example.net" } }),
+		);
+		const args = ["blocked", "lift", "First@example.net", "--org", "org1"];
+		await runEmail(args);
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/blocked/lift",
+			{
+				params: { path: { orgId: "org1" } },
+				body: { email: "First@example.net" },
+			},
+		);
+		expect(output.join("\n")).toContain(
+			"Lifted the block of first@example.net",
+		);
+
+		mockClient.POST.mockResolvedValueOnce({
+			data: undefined,
+			error: { message: "The block can be lifted from 2026-01-08 00:00 UTC." },
+			response: { status: 409 },
+		});
+		await expect(runEmail(args)).rejects.toThrow("process.exit(1)");
+		expect(errors.join("\n")).toContain("from 2026-01-08 00:00 UTC");
 	});
 
 	it("reports API errors with a hint", async () => {

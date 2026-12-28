@@ -23,6 +23,7 @@ vi.mock("@meetploy/db", async (importOriginal) => ({
 
 const repository = {
 	id: "repo",
+	defaultBranch: "main",
 	cloneUrl: "https://github.com/example/app.git",
 } as Parameters<typeof verifyDeploymentSource>[0];
 const project = { id: "project", repositoryId: "repo" };
@@ -43,28 +44,36 @@ beforeEach(() => {
 	dispose.mockResolvedValue(undefined);
 });
 
-describe("deployment source trust", () => {
-	test("verifies the exact commit on its own repository branch before publishing trust", async () => {
-		await verifyDeploymentSource(repository, project, deployment);
-		expect(checkout).toHaveBeenCalledWith({
-			cloneUrl: repository.cloneUrl,
-			token: "read-only",
-			branch: "feature",
-			commitSha: deployment.commitSha,
-		});
-		expect(dispose).toHaveBeenCalledOnce();
-		expect(publish).toHaveBeenCalledWith({ sourceVerified: true });
-		expect(dispose.mock.invocationCallOrder[0]).toBeLessThan(
-			publish.mock.invocationCallOrder[0],
-		);
-	});
+function repositorySourceTrustTests() {
+	test.each(["main", "feature", "manual", "v1"])(
+		"verifies repository provenance for display label %s before publishing trust",
+		async (branch) => {
+			await verifyDeploymentSource(repository, project, {
+				...deployment,
+				branch,
+			});
+			expect(checkout).toHaveBeenCalledWith({
+				cloneUrl: repository.cloneUrl,
+				token: "read-only",
+				branch,
+				commitSha: deployment.commitSha,
+				verification:
+					branch === repository.defaultBranch ? "branch" : "repository",
+			});
+			expect(dispose).toHaveBeenCalledOnce();
+			expect(publish).toHaveBeenCalledWith({ sourceVerified: true });
+			expect(dispose.mock.invocationCallOrder[0]).toBeLessThan(
+				publish.mock.invocationCallOrder[0],
+			);
+		},
+	);
 	test("a fork-only or arbitrary SHA cannot publish source trust", async () => {
 		checkout.mockRejectedValue(
-			new Error("Commit is not on the repository branch"),
+			new Error("Commit is not reachable from repository branches or tags"),
 		);
 		await expect(
 			verifyDeploymentSource(repository, project, deployment),
-		).rejects.toThrow("not on the repository branch");
+		).rejects.toThrow("not reachable from repository branches or tags");
 		expect(publish).not.toHaveBeenCalled();
 	});
 	test.each([
@@ -81,4 +90,38 @@ describe("deployment source trust", () => {
 			expect(publish).not.toHaveBeenCalled();
 		},
 	);
-});
+	test("a real production branch named manual still requires branch ancestry", async () => {
+		await verifyDeploymentSource(
+			{ ...repository, defaultBranch: "manual" },
+			project,
+			{ ...deployment, branch: "manual" },
+		);
+		expect(checkout).toHaveBeenCalledWith(
+			expect.objectContaining({ branch: "manual", verification: "branch" }),
+		);
+	});
+	test("failed checkout disposal does not publish source trust", async () => {
+		dispose.mockRejectedValue(new Error("cleanup failed"));
+		await expect(
+			verifyDeploymentSource(repository, project, deployment),
+		).rejects.toThrow("cleanup failed");
+		expect(publish).not.toHaveBeenCalled();
+	});
+	test("production ancestry rejection never publishes source trust", async () => {
+		checkout.mockRejectedValue(
+			new Error("Commit is not on the production branch main"),
+		);
+		await expect(
+			verifyDeploymentSource(repository, project, {
+				...deployment,
+				branch: "main",
+			}),
+		).rejects.toThrow("not on the production branch main");
+		expect(checkout).toHaveBeenCalledWith(
+			expect.objectContaining({ branch: "main", verification: "branch" }),
+		);
+		expect(publish).not.toHaveBeenCalled();
+	});
+}
+
+describe("deployment source trust", repositorySourceTrustTests);

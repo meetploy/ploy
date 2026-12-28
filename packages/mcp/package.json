@@ -26,7 +26,7 @@
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/source": "workspace:*",
-		"@modelcontextprotocol/sdk": "^1.12.0",
+		"@modelcontextprotocol/sdk": "^1.32.2",
 		"zod": "4.6.7"
 	}
 }

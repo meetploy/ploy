@@ -245,8 +245,8 @@ describe("platform-only existing Root snapshot/current-trust composition, no com
 it("stops persisted lookups immediately when the allocation read consumes the authorization budget", async () => {
 	const f = await platformFixture();
 	const read = f.options.store.allocation;
-	const attempt = vi.spyOn(f.options.store, "attempt");
-	const issuer = vi.spyOn(f.options.store, "issuer");
+	const attempt = vi.spyOn(f.options.store, "attempt").mockClear();
+	const issuer = vi.spyOn(f.options.store, "issuer").mockClear();
 	f.options.store.allocation = vi.fn(
 		async (...args: Parameters<typeof read>) => {
 			const row = await read(...args);

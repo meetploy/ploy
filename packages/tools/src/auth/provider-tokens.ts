@@ -10,8 +10,8 @@ const KEY_INFO = "ploy-auth-provider-token:v1";
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-function tokenKey(secret: string): Buffer {
-	return Buffer.from(hkdfSync("sha256", secret, "", KEY_INFO, 32));
+function tokenKey(secret: string, info: string): Buffer {
+	return Buffer.from(hkdfSync("sha256", secret, "", info, 32));
 }
 
 /**
@@ -23,9 +23,10 @@ export function sealProviderToken(
 	secret: string,
 	identityId: string,
 	value: string,
+	info: string = KEY_INFO,
 ): string {
 	const iv = randomBytes(IV_BYTES);
-	const cipher = createCipheriv("aes-256-gcm", tokenKey(secret), iv);
+	const cipher = createCipheriv("aes-256-gcm", tokenKey(secret, info), iv);
 	cipher.setAAD(Buffer.from(identityId));
 	const ciphertext = Buffer.concat([
 		cipher.update(value, "utf8"),
@@ -40,6 +41,7 @@ export function openProviderToken(
 	secret: string,
 	identityId: string,
 	sealed: string | null,
+	info: string = KEY_INFO,
 ): string | null {
 	const [format, iv, payload] = sealed?.split(".") ?? [];
 	if (format !== FORMAT || !iv || !payload) {
@@ -49,7 +51,7 @@ export function openProviderToken(
 		const data = Buffer.from(payload, "base64url");
 		const decipher = createDecipheriv(
 			"aes-256-gcm",
-			tokenKey(secret),
+			tokenKey(secret, info),
 			Buffer.from(iv, "base64url"),
 		);
 		decipher.setAAD(Buffer.from(identityId));

@@ -258,7 +258,7 @@ export function createGitHubFileReader(
  */
 export async function resolveGitHubCloneToken(repository: {
 	id: string;
-	userId: string;
+	userId: string | null;
 }): Promise<string | null> {
 	try {
 		const appToken = await getGitHubAppInstallationToken(repository.id, {
@@ -275,6 +275,8 @@ export async function resolveGitHubCloneToken(repository: {
 	}
 	return await getGitHubToken(repository.userId);
 }
+
+const GITHUB_CLONE_HOST = "github.com";
 
 export class GitHubSourceProvider implements SourceProvider {
 	public readonly provider = RepositoryProvider.GITHUB;
@@ -321,13 +323,28 @@ export class GitHubSourceProvider implements SourceProvider {
 		return this.octokitPromise;
 	}
 
+	/**
+	 * Credentials are only ever sent to github.com, so a tampered `cloneUrl`
+	 * can never receive the installation or owner token.
+	 */
+	private get cloneUrl(): string {
+		const url = new URL(this.repository.cloneUrl);
+		if (url.protocol !== "https:" || url.host !== GITHUB_CLONE_HOST) {
+			throw new Error(
+				`Refusing to clone GitHub repository ${this.repository.id} from a non-GitHub host`,
+			);
+		}
+		return url.toString();
+	}
+
 	public async getCloneCredentials(): Promise<CloneCredentials> {
+		const cloneUrl = this.cloneUrl;
 		const token = await resolveGitHubCloneToken(this.repository);
 		if (!token) {
 			throw new SourceAuthError();
 		}
 		return {
-			cloneUrl: this.repository.cloneUrl,
+			cloneUrl,
 			username: "x-access-token",
 			token,
 		};
@@ -344,7 +361,7 @@ export class GitHubSourceProvider implements SourceProvider {
 		if (!token) {
 			throw new SourceAuthError();
 		}
-		const url = new URL(this.repository.cloneUrl);
+		const url = new URL(this.cloneUrl);
 		url.username = "x-access-token";
 		url.password = token;
 		return url.toString();

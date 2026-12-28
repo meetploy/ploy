@@ -1,5 +1,22 @@
 export const MODULE_PACK_OBJECT_NAME = "ploy-modules.pack.gz";
 
+/** Whether a key has a `.` or `..` segment. */
+export function hasDotSegment(key: string): boolean {
+	return key.split("/").some((segment) => segment === "." || segment === "..");
+}
+
+/**
+ * The entrypoint a build manifest names, relative to the deployment's files.
+ * A path with a `.` or `..` segment is ignored, as if none was named.
+ */
+export function manifestMainModule(mainModule: unknown): string | undefined {
+	if (typeof mainModule !== "string") {
+		return undefined;
+	}
+	const path = mainModule.replace(/^\.\//, "");
+	return path && !hasDotSegment(path) ? path : undefined;
+}
+
 // The runtime refuses to load a dynamic worker whose combined module size
 // exceeds this, so builds check against it before a deployment goes live.
 export const MAX_DYNAMIC_WORKER_CODE_BYTES = 64 * 1024 * 1024;
@@ -22,6 +39,30 @@ export interface ModulePack {
 	entrypoint: string;
 	handlers?: string;
 	modules: ModulePackModule[];
+}
+
+/**
+ * Keys the handler registers a binary module under. Wasm is registered again
+ * as `<path>?module`, and the runtime counts every registration toward
+ * MAX_DYNAMIC_WORKER_CODE_BYTES.
+ */
+export function dynamicWorkerBinaryModuleKeys(path: string): string[] {
+	return path.endsWith(".wasm") ? [path, `${path}?module`] : [path];
+}
+
+/**
+ * Bytes a module adds to the runtime's code size check: JS counts as the UTF-8
+ * encoding of its decoded source, binary modules once per registered key.
+ */
+export function dynamicWorkerModuleCodeBytes(module: ModulePackModule): number {
+	if (module.type === "data") {
+		return (
+			module.content.byteLength *
+			dynamicWorkerBinaryModuleKeys(module.path).length
+		);
+	}
+	return new TextEncoder().encode(new TextDecoder().decode(module.content))
+		.byteLength;
 }
 
 interface ModulePackIndexEntry {

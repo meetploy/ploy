@@ -1,182 +1,34 @@
-import { GoogleAuth } from "google-auth-library";
-
-import {
-	chunkChange,
-	diffRrsets,
-	toRrsets,
-	type DesiredZone,
-} from "@/records.js";
+import { diffRrsets, toRrsets, type DesiredZone } from "@/records.js";
 import { DnsProviderError } from "@/types.js";
 
 import { DnsProvider as DnsProviderKind } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+
+import {
+	failureMessage,
+	listRrsets,
+	projectId,
+	request,
+	requestOk,
+	submitChange,
+	zonePath,
+	type ManagedZone,
+} from "./google-cloud-dns-api.js";
+import {
+	delegationNameservers,
+	setApexNameservers,
+} from "./google-cloud-dns-nameservers.js";
 
 import type { RrsetChange } from "@/records.js";
 import type {
 	DnsProvider,
 	ProvisionZoneInput,
 	ProvisionedZone,
-	Rrset,
 	SyncRecordsInput,
 } from "@/types.js";
 
-const API_BASE = "https://dns.googleapis.com/dns/v1";
-const SCOPE = "https://www.googleapis.com/auth/ndev.clouddns.readwrite";
-const REQUEST_TIMEOUT_MS = 15_000;
-
 /** Statuses meaning the zone changed under us: re-read it and try again. */
 const STALE_STATE_STATUSES = new Set([409, 412]);
-
-interface ManagedZone {
-	name: string;
-	dnsName?: string;
-	nameServers?: string[];
-}
-
-interface RrsetsResponse {
-	rrsets?: Rrset[];
-	nextPageToken?: string;
-}
-
-interface RequestInit {
-	method?: string;
-	body?: unknown;
-}
-
-/**
- * Project that holds customer zones. A dedicated project keeps customer zones
- * apart from the platform's own; it falls back to the platform project.
- */
-function projectId(): string {
-	const project =
-		process.env.GOOGLE_CLOUD_DNS_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
-	if (!project) {
-		throw new Error(
-			"GOOGLE_CLOUD_DNS_PROJECT or GOOGLE_CLOUD_PROJECT must be configured",
-		);
-	}
-
-	return project;
-}
-
-/** Service account credentials, base64-encoded JSON. */
-function parseCredentials(raw: string): Record<string, unknown> {
-	try {
-		return JSON.parse(Buffer.from(raw, "base64").toString("utf8")) as Record<
-			string,
-			unknown
-		>;
-	} catch {
-		throw new Error(
-			"GOOGLE_CLOUD_DNS_CREDENTIALS is not valid base64-encoded JSON",
-		);
-	}
-}
-
-let cachedAuth: { raw: string | undefined; auth: GoogleAuth } | null = null;
-
-/**
- * One auth client per credential value, so tokens are cached between calls
- * while a rotated secret still takes effect without a restart.
- */
-function authClient(): GoogleAuth {
-	const raw = process.env.GOOGLE_CLOUD_DNS_CREDENTIALS || undefined;
-	if (!cachedAuth || cachedAuth.raw !== raw) {
-		cachedAuth = {
-			raw,
-			auth: new GoogleAuth({
-				scopes: [SCOPE],
-				credentials: raw ? parseCredentials(raw) : undefined,
-			}),
-		};
-	}
-
-	return cachedAuth.auth;
-}
-
-async function accessToken(): Promise<string> {
-	const token = await authClient().getAccessToken();
-	if (!token) {
-		throw new DnsProviderError("Could not authenticate with the DNS service");
-	}
-
-	return token;
-}
-
-/** A failure message that is safe to show the domain's owner. */
-function failureMessage(status: number): string {
-	if (status === 401 || status === 403) {
-		return "Could not authenticate with the DNS service";
-	}
-	if (status === 404) {
-		return "The DNS zone was not found";
-	}
-	if (status === 429 || status >= 500) {
-		return "The DNS service is temporarily unavailable";
-	}
-
-	return `The DNS service rejected the record update (${String(status)})`;
-}
-
-async function request<T>(
-	path: string,
-	init: RequestInit = {},
-): Promise<{ status: number; body: T | null }> {
-	const token = await accessToken();
-	const method = init.method ?? "GET";
-
-	let response: Response;
-	try {
-		response = await fetch(`${API_BASE}${path}`, {
-			method,
-			headers: {
-				authorization: `Bearer ${token}`,
-				...(init.body ? { "content-type": "application/json" } : {}),
-			},
-			body: init.body ? JSON.stringify(init.body) : undefined,
-			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-		});
-	} catch (error) {
-		logger.warn("DNS API request failed", {
-			method,
-			path,
-			error: String(error),
-		});
-		throw new DnsProviderError("Could not reach the DNS service");
-	}
-
-	const text = await response.text();
-
-	if (!response.ok) {
-		logger.warn("DNS API request was rejected", {
-			method,
-			path,
-			status: response.status,
-			body: text.slice(0, 2000),
-		});
-
-		return { status: response.status, body: null };
-	}
-
-	return {
-		status: response.status,
-		body: text ? (JSON.parse(text) as T) : null,
-	};
-}
-
-async function requestOk<T>(path: string, init: RequestInit = {}): Promise<T> {
-	const { status, body } = await request<T>(path, init);
-
-	if (status < 200 || status >= 300) {
-		throw new DnsProviderError(failureMessage(status), status);
-	}
-
-	return body as T;
-}
-
-function zonePath(zoneRef: string): string {
-	return `/projects/${projectId()}/managedZones/${zoneRef}`;
-}
 
 /**
  * Zone names allow only lowercase letters, digits and dashes, while domain ids
@@ -188,38 +40,28 @@ export function zoneName(domainId: string): string {
 }
 
 /** Delegation targets are written without the root dot registrars reject. */
-function zoneNameservers(zone: ManagedZone): string[] {
-	return (zone.nameServers ?? []).map((ns) => ns.replace(/\.$/, ""));
+function withoutRootDot(nameservers: string[]): string[] {
+	return nameservers.map((ns) => ns.replace(/\.$/, ""));
 }
 
-async function listRrsets(zoneRef: string): Promise<Rrset[]> {
-	const rrsets: Rrset[] = [];
-	let pageToken: string | undefined;
-
-	do {
-		const query = pageToken
-			? `?pageToken=${encodeURIComponent(pageToken)}`
-			: "";
-		const page = await requestOk<RrsetsResponse>(
-			`${zonePath(zoneRef)}/rrsets${query}`,
-		);
-		rrsets.push(...(page.rrsets ?? []));
-		pageToken = page.nextPageToken;
-	} while (pageToken);
-
-	return rrsets;
-}
-
-async function submitChange(
-	zoneRef: string,
-	change: RrsetChange,
-): Promise<void> {
-	for (const { additions, deletions } of chunkChange(change)) {
-		await requestOk(`${zonePath(zoneRef)}/changes`, {
-			method: "POST",
-			body: { additions, deletions },
-		});
+/**
+ * The zone as its owner delegates to it: branded nameserver names when they
+ * are configured and resolve, the zone's own Google names otherwise. The apex
+ * NS and SOA are rewritten to match, so the zone reports the names the
+ * registrar lists.
+ */
+async function provisioned(
+	zone: ManagedZone,
+	domain: string,
+): Promise<ProvisionedZone> {
+	const nameservers = await delegationNameservers(
+		withoutRootDot(zone.nameServers ?? []),
+	);
+	if (nameservers.length > 0) {
+		await setApexNameservers(zone.name, domain, nameservers);
 	}
+
+	return { zoneRef: zone.name, nameservers };
 }
 
 async function reconcile(
@@ -286,14 +128,14 @@ export const googleCloudDnsProvider: DnsProvider = {
 
 			logger.info("DNS zone already exists, reusing it", { domain, name });
 
-			return { zoneRef: name, nameservers: zoneNameservers(existing) };
+			return await provisioned(existing, domain);
 		}
 
 		if (status < 200 || status >= 300 || !body) {
 			throw new DnsProviderError(failureMessage(status), status);
 		}
 
-		return { zoneRef: body.name, nameservers: zoneNameservers(body) };
+		return await provisioned(body, domain);
 	},
 
 	async deleteZone(zoneRef: string, domain: string): Promise<void> {
@@ -316,10 +158,14 @@ export const googleCloudDnsProvider: DnsProvider = {
 		}
 	},
 
+	/** The apex NS the zone reports, which is what its owner delegates to. */
 	async nameservers(zoneRef: string): Promise<string[]> {
 		const zone = await requestOk<ManagedZone>(zonePath(zoneRef));
+		const apexNs = (await listRrsets(zoneRef)).find(
+			(rrset) => rrset.name === zone.dnsName && rrset.type === "NS",
+		);
 
-		return zoneNameservers(zone);
+		return withoutRootDot(apexNs?.rrdatas ?? zone.nameServers ?? []);
 	},
 
 	async syncRecords({

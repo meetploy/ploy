@@ -5,10 +5,12 @@ import { Webhooks } from "@octokit/webhooks";
 import { createDeploySkipChecker } from "@/services/deploy-skip.js";
 import { createPendingDeployment } from "@/services/deployment.js";
 import {
+	findUserByGitHubAccount,
 	reconcileGitHubInstallation,
 	upsertGitHubInstallation,
 } from "@/services/github-installation.js";
 import { reconcilePendingProjects } from "@/services/pending-projects.js";
+import { updateRepositoryUser } from "@/services/repository-access.js";
 
 import {
 	and,
@@ -64,31 +66,6 @@ async function findUserByRepository(
 	}
 }
 
-async function findUserByGitHubAccount(
-	githubAccountId: number,
-): Promise<string | null> {
-	try {
-		const account = await db.query.account.findFirst({
-			where: {
-				providerId: {
-					eq: "github",
-				},
-				accountId: {
-					eq: githubAccountId.toString(),
-				},
-			},
-		});
-
-		return account?.userId || null;
-	} catch (error) {
-		logger.error(
-			"Failed to find user by GitHub account",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-		return null;
-	}
-}
-
 async function upsertRepository(
 	repoData: any,
 	userId: string,
@@ -110,7 +87,6 @@ async function upsertRepository(
 			repoData.clone_url || `https://github.com/${repoData.full_name}.git`,
 		sshUrl: repoData.ssh_url || `git@github.com:${repoData.full_name}.git`,
 		pushedAt: repoData.pushed_at ? new Date(repoData.pushed_at) : null,
-		userId,
 		status: RepositoryStatus.ACTIVE,
 		lastSyncAt: new Date(),
 	};
@@ -136,6 +112,7 @@ async function upsertRepository(
 				.update(tables.repository)
 				.set(updateData)
 				.where(eq(tables.repository.id, existing.id));
+			await updateRepositoryUser(existing, userId);
 			return existing.id;
 		} else {
 			// Insert new repository
@@ -143,6 +120,7 @@ async function upsertRepository(
 				.insert(tables.repository)
 				.values({
 					...baseRepositoryData,
+					userId,
 					githubInstallationId: githubInstallationId || null,
 				})
 				.returning();
@@ -379,7 +357,11 @@ githubWebhook.post("/webhook", async (c) => {
 			// Upsert installation record
 			const installation = await upsertGitHubInstallation(
 				installationPayload.installation,
-				userId,
+				installationPayload.action === "created"
+					? userId
+					: await findUserByGitHubAccount(
+							installationPayload.installation.account.id,
+						),
 			);
 
 			// Process all repositories in the installation
@@ -421,7 +403,7 @@ githubWebhook.post("/webhook", async (c) => {
 			// Upsert installation record
 			const installation = await upsertGitHubInstallation(
 				instPayload.installation,
-				userId,
+				await findUserByGitHubAccount(instPayload.installation.account.id),
 			);
 
 			// Process added repositories

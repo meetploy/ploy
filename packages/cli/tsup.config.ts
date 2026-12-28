@@ -2,12 +2,19 @@ import {
 	cpSync,
 	existsSync,
 	readFileSync,
+	readdirSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { defineConfig } from "tsup";
+
+import {
+	PACKED_GITIGNORE,
+	SKIPPED_TEMPLATE_ENTRIES,
+} from "./src/commands/init.js";
 
 export default defineConfig({
 	entry: {
@@ -18,7 +25,8 @@ export default defineConfig({
 	format: ["esm"],
 	target: "node22",
 	platform: "node",
-	dts: true,
+	// tsup always injects `baseUrl`, which TypeScript 6 reports as deprecated.
+	dts: { compilerOptions: { ignoreDeprecations: "6.0" } },
 	clean: true,
 	sourcemap: false,
 	splitting: false, // Disable code splitting to avoid chunk issues
@@ -99,5 +107,23 @@ export default defineConfig({
 		}
 
 		cpSync("docs", join("dist", "docs"), { recursive: true });
+
+		// Bundle the project templates for `ploy init`. npm drops `.gitignore`
+		// from published packages, so store it as `gitignore`.
+		const templatesSource = join("..", "..", "templates");
+		const templatesDest = join("dist", "templates");
+		if (existsSync(templatesDest)) {
+			rmSync(templatesDest, { recursive: true });
+		}
+		cpSync(templatesSource, templatesDest, {
+			recursive: true,
+			filter: (source) => !SKIPPED_TEMPLATE_ENTRIES.has(basename(source)),
+		});
+		for (const template of readdirSync(templatesDest)) {
+			const gitignore = join(templatesDest, template, ".gitignore");
+			if (existsSync(gitignore)) {
+				renameSync(gitignore, join(templatesDest, template, PACKED_GITIGNORE));
+			}
+		}
 	},
 });

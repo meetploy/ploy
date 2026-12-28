@@ -347,6 +347,113 @@ function initialHostPgTests() {
 			}
 		},
 	);
+	it("uses only the actual scoped approved recipe when BOAT_ORG is unset; preserves normal provision and original READ/STOP custody", async () => {
+		current = await fixture(undefined, { approvedRecipeOperation: true });
+		const f = current;
+		const operation = f.approvedRecipeOperation;
+		if (!operation) {
+			throw Error("Expected persisted approved recipe fixture");
+		}
+		f.state.snapshotSourceSandboxId = operation.state.sandboxId;
+		Reflect.deleteProperty(process.env, "BOAT_ORG");
+		const environmentBefore = JSON.stringify(
+			Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b)),
+		);
+		f.state.beforeProvider = async () => {
+			expect(process.env.BOAT_ORG).toBeUndefined();
+		};
+		const scope = {
+			organizationId: f.scope.organizationId,
+			projectId: f.scope.projectId,
+		};
+		const { readResourceOwnerCertification } = await import(
+			"./execution-resource-owner-certification.js"
+		);
+		const stored = await database.db.query.sandboxRecipeOperation.findFirst({
+			where: { id: operation.recipe.operationId, ...scope },
+		});
+		expect(stored).toMatchObject({
+			...scope,
+			id: operation.recipe.operationId,
+			phase: "ready",
+			recipeHash: operation.provenance.recipeHash,
+			sourceDigest: operation.recipe.sourceDigest,
+			recipe: operation.recipe,
+			state: operation.state,
+		});
+		const updateOperation =
+			"UPDATE sandbox_recipe_operation SET phase=$1 WHERE id=$2 AND organization_id=$3 AND project_id=$4";
+		await database.pool.query(updateOperation, [
+			"setup",
+			operation.recipe.operationId,
+			scope.organizationId,
+			scope.projectId,
+		]);
+		const nativeCallsBefore = f.calls.length;
+		await expect(readResourceOwnerCertification(scope)).rejects.toThrow(
+			"RESOURCE_OWNER_CERTIFICATION_UNAVAILABLE",
+		);
+		expect(f.calls).toHaveLength(nativeCallsBefore);
+		await database.pool.query(updateOperation, [
+			"ready",
+			operation.recipe.operationId,
+			scope.organizationId,
+			scope.projectId,
+		]);
+		const certificate = await readResourceOwnerCertification(scope);
+		expect(certificate.projection.native).toMatchObject({
+			organizationId: "PUBLIC-initial-host",
+			templateName: operation.provenance.templateName,
+			templateSnapshotId: operation.provenance.templateSnapshotId,
+		});
+		const issuer = await database.pool.query<{
+			certified_resource_owner_scope_hash: string;
+		}>(
+			"SELECT certified_resource_owner_scope_hash FROM trusted_backend_issuer WHERE id=$1 AND organization_id=$2 AND project_id=$3",
+			[
+				f.initial.subject.allocationIssuerId,
+				scope.organizationId,
+				scope.projectId,
+			],
+		);
+		expect(issuer.rows).toHaveLength(1);
+		expect(certificate.scope.certifiedResourceOwnerScopeHash).toBe(
+			issuer.rows[0].certified_resource_owner_scope_hash,
+		);
+		expect((await f.send(f.provision)).body.result.state).toBe(
+			"controller-ready",
+		);
+		expect((await f.send(f.request("read", true))).body.result.state).toBe(
+			"not-started",
+		);
+		expect((await f.send(f.request("stop", true))).body.result.state).toBe(
+			"teardown-confirmed",
+		);
+		expect(await f.independent()).toMatchObject({
+			status: "erased",
+			active: false,
+		});
+		expect(
+			f.calls.filter(
+				(call) => call.method === "POST" && call.path === "/sandboxes",
+			),
+		).toHaveLength(1);
+		expect(
+			f.calls
+				.filter((call) => call.method === "DELETE")
+				.map((call) => call.path),
+		).toEqual([`/sandboxes/${f.handle}`]);
+		expect(
+			f.calls.filter((call) => call.path.startsWith("/named-snapshots/")),
+		).not.toHaveLength(0);
+		expect(configWrites(f)).toHaveLength(0);
+		expect(process.env.BOAT_ORG).toBeUndefined();
+		expect(
+			JSON.stringify(
+				Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b)),
+			) === environmentBefore,
+		).toBe(true);
+	});
 }
 describe.skipIf(!enabled)(
 	"closed initial lifecycle host / actual owned PostgreSQL",

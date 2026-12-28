@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { encodeModulePack, MODULE_PACK_OBJECT_NAME } from "@meetploy/shared";
 
-import { isWorkerModuleKey, loadModulesFromFiles } from "./load.js";
+import {
+	assetObjectKey,
+	hasDotSegment,
+	isPrivateNextJsCachePath,
+	isWorkerModuleKey,
+	loadModulesFromFiles,
+} from "./load.js";
 
 const s3Mocks = vi.hoisted(() => ({
 	getObject: vi.fn(),
@@ -22,6 +28,49 @@ vi.mock("@steebchen/s3mini", () => ({
 
 beforeEach(() => {
 	vi.clearAllMocks();
+});
+
+describe("hasDotSegment", () => {
+	it.each([
+		"sites/p/d/assets/x/../../worker.js",
+		"sites/p/d/assets/./a.png",
+		"sites/p/d/assets/..",
+		"../other/assets/a.png",
+	])("flags keys that resolve outside their prefix: %s", (key) => {
+		expect(hasDotSegment(key)).toBe(true);
+	});
+
+	it.each([
+		"sites/p/d/assets/.well-known/security.txt",
+		"sites/p/d/assets/file..name.js",
+		"sites/p/d/assets/.hidden",
+		"sites/p/d/assets/...",
+		"sites/p/d/assets//a.png",
+	])("allows dots inside segment names: %s", (key) => {
+		expect(hasDotSegment(key)).toBe(false);
+	});
+});
+
+describe("isPrivateNextJsCachePath", () => {
+	it.each([
+		"/cdn-cgi/_next_cache",
+		"/cdn-cgi/_next_cache/build-id/index.cache",
+		"/cdn-cgi/_next_cache/__fetch/build-id/fetch-key",
+		"/cdn-cgi/%5Fnext_cache/build-id/index.cache",
+		"/cdn-cgi%2F_next_cache/build-id/index.cache",
+		"//cdn-cgi//_next_cache/build-id/index.cache",
+	])("blocks public access to raw prerender and fetch payloads: %s", (path) => {
+		expect(isPrivateNextJsCachePath(path)).toBe(true);
+	});
+	it.each([
+		"/",
+		"/_next/static/app.js",
+		"/cdn-cgi/_next_cacheable",
+		"/cdn-cgi/image/logo.png",
+		"/invalid%",
+	])("does not reserve unrelated paths: %s", (path) => {
+		expect(isPrivateNextJsCachePath(path)).toBe(false);
+	});
 });
 
 describe("isWorkerModuleKey", () => {
@@ -84,6 +133,74 @@ describe("isWorkerModuleKey", () => {
 });
 
 describe("loadModulesFromFiles", () => {
+	it.each([
+		["server/index.js", "server/index.js"],
+		["./server/index.js", "server/index.js"],
+		["../deployment/server/index.js", "index.js"],
+		["../../project/deployment/server/index.js", "index.js"],
+	])("for the entrypoint %s loads %s", async (mainModule, loaded) => {
+		const prefix = "sites/project/deployment/";
+		s3Mocks.getObjectResponse.mockResolvedValue(null);
+		s3Mocks.listObjects.mockResolvedValue([]);
+		s3Mocks.getObject.mockImplementation(async (key: string) => {
+			const path = new URL(key, "http://storage/").pathname.slice(1);
+			return [`${prefix}index.js`, `${prefix}server/index.js`].includes(path)
+				? path
+				: null;
+		});
+
+		const result = await loadModulesFromFiles(
+			prefix,
+			{
+				S3_BUCKET: "ploy",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "access-key",
+				S3_SECRET_ACCESS_KEY: "secret-key",
+			},
+			{ version: 1, mainModule },
+		);
+
+		expect(result.modules).toEqual({
+			[`${prefix}${loaded}`]: { js: `${prefix}${loaded}` },
+		});
+	});
+
+	it("loads only listed modules within the deployment", async () => {
+		const prefix = "sites/project/deployment/";
+		const own = [`${prefix}index.js`, `${prefix}chunk.js`, `${prefix}a.wasm`];
+		s3Mocks.getObject.mockImplementation(async (key: string) =>
+			key === `${prefix}handlers.js` ? null : key,
+		);
+		s3Mocks.getObjectResponse.mockImplementation(async (key: string) =>
+			key.endsWith(".wasm") ? new Response(key) : null,
+		);
+		s3Mocks.listObjects.mockResolvedValue(
+			[
+				...own,
+				`${prefix}assets/../../other/index.js`,
+				`${prefix}assets/../../other/a.wasm`,
+				`${prefix}assets/./b.bin`,
+			].map((Key) => ({ Key })),
+		);
+
+		await loadModulesFromFiles(
+			prefix,
+			{
+				S3_BUCKET: "ploy",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "access-key",
+				S3_SECRET_ACCESS_KEY: "secret-key",
+			},
+			{ version: 1, mainModule: "index.js" },
+		);
+
+		const read = [s3Mocks.getObject, s3Mocks.getObjectResponse].flatMap(
+			({ mock }) => mock.calls.map(([key]) => key as string),
+		);
+		expect(read).toEqual(expect.arrayContaining(own));
+		expect(read.filter((key) => hasDotSegment(key))).toEqual([]);
+	});
+
 	it("loads a compressed module pack with one storage request", async () => {
 		const prefix = "sites/project/deployment/";
 		const packedContent = encodeModulePack({
@@ -272,5 +389,33 @@ describe("loadModulesFromFiles", () => {
 			`${prefix}server/index.js`,
 			...chunkKeys,
 		]);
+	});
+});
+
+describe("assetObjectKey", () => {
+	const fsDir = "sites/project/deployment/";
+
+	it("keeps ordinary asset paths under the deployment prefix", () => {
+		expect(assetObjectKey(fsDir, "/_next/static/media/logo.png")).toBe(
+			"sites/project/deployment/assets/_next/static/media/logo.png",
+		);
+		expect(assetObjectKey(fsDir, "/docs/")).toBe(
+			"sites/project/deployment/assets/docs/",
+		);
+		expect(assetObjectKey(fsDir, "/a..b/file.v1..2.js")).toBe(
+			"sites/project/deployment/assets/a..b/file.v1..2.js",
+		);
+	});
+
+	it.each([
+		"/../../../../sites/other/deployment/worker.js",
+		"/images/../../worker.js",
+		"/./worker.js",
+		"/..",
+		"/images\\..\\worker.js",
+		"/image\u0000.png",
+		"images/logo.png",
+	])("rejects %j", (assetPath) => {
+		expect(assetObjectKey(fsDir, assetPath)).toBeNull();
 	});
 });

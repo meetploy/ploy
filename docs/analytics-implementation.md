@@ -31,10 +31,10 @@ The store boundary and versioned SDK wire format leave room for an unsampled war
 | Acquisition | Normalized path, referrer host, UTM fields, declared country/device; no raw IP, full query string or user-agent storage | Cryptographically verified country/device; fingerprinting; cross-device human identity |
 | Identity | Separate opt-in Ploy Auth adapter and narrow live-session verification transport; project/purpose-separated pseudonymous actor IDs; revoke invalidates consent and pending grants | Retroactive anonymous-history merging, cross-device aliases, unverified client user IDs; group/org identity where Auth has no verified membership model |
 | Behavioral queries | Ordered funnels, explicit conversion windows, UTC calendar retention, property filters/breakdowns and evaluated cohort definitions over bounded retained unsampled history | Saved/scheduled cohorts, activation destinations, arbitrary nested warehouse SQL, journeys over data outside retention or observation bounds |
-| Revenue | Dedicated signed server bridge, strict normalized purchase/subscription/refund facts, transactional webhook inbox/outbox, idempotent projection, per-currency integer-minor-unit reporting | Native payment-provider connectors, assumed browser purchase truth, exchange rates, invented MRR/ARR, tax/accounting reconciliation |
+| Revenue | Integer minor-unit revenue on server-key events (`$refund` negative), per-currency reporting over retained events, same dedup/retention/deletion as every event | Native payment-provider connectors, assumed browser purchase truth, exchange rates, invented MRR/ARR, tax/accounting reconciliation |
 | Privacy | Disabled-by-default collection, schema allowlisting/redaction, pseudonyms, per-project retention, bounded expiry cleanup, scoped management/deletion and consent revocation | A universal PII detector; retroactive individual erasure workflow; legal compliance certification |
 | Reliability and cost | Best-effort browser bot screening, no statistical sampling, query completeness checks, live/history views, hard event/rate/body/cardinality/retention/query limits | Guaranteed bot exclusion, delivery from blocked/offline clients, infinite retention/throughput, cross-tenant availability guarantees under global load shedding |
-| Portability | Stable generic SDK, JSON export and CLI reads, storage adapter boundary, signed revenue bridge | Continuous outbound connectors, complete bulk archive/backfill/resumable export, vendor-specific integration certification |
+| Portability | Stable generic SDK, JSON export and CLI reads, storage adapter boundary | Continuous outbound connectors, complete bulk archive/backfill/resumable export, vendor-specific integration certification |
 
 ## Important semantics
 
@@ -52,13 +52,11 @@ Historical anonymous events are not rewritten or aliased. Queries distinguish ve
 
 PostgreSQL timestamp-without-time-zone parameters require care on non-UTC hosts. Raw SQL uses ISO UTC strings, rather than driver-serialized native Dates, for retention boundaries. A non-UTC probe demonstrated that a native Date parameter otherwise shifts the cutoff by the process offset.
 
-### Revenue bridge and integrations
+### Revenue
 
-The bridge signs normalized server facts with a dedicated source secret and bounded timestamp tolerance. The merchant's trusted adapter must verify the upstream provider webhook before forwarding it. A valid bridge signature authenticates that adapter; it is **not** built-in verification of a Stripe/Paddle/other provider signature. Browser/server custom events never enter the authoritative financial projection merely because they use a purchase-like event name.
+Revenue is a reserved `revenue: { amountMinor, currency }` field on an ingested event, stored as the `$revenue` and `$currency` properties. Only server keys may send it: browser keys are public and could otherwise inflate the report. `$purchase` and `$refund` are built-in event names that need no registered schema; refunds carry a negative amount, every other event a positive one. Revenue events share the event ID deduplication, 24-hour ingest window, retention, monthly budget and deletion of every other event, and the Revenue view sums retained events per currency without exchange rates or inferred MRR. The producer must confirm the payment with its provider before sending it.
 
-The durable inbox and outbox are committed together before acknowledgement. A locked worker job is scheduled every 15 seconds when enabled, with at-least-once projection semantics rather than a latency guarantee; projection can retry after crashes, and unique source/event identifiers prevent counting a retained fact twice. Reusing an event ID with different exact signed body bytes is a conflict, including changed whitespace. Deduplication and conflict detection cover retained history only: inbox and facts expire under project retention, so expanding retention after a purge can admit an old fact again. This is not a lifetime accounting ledger. Reporting preserves currency boundaries and integer minor units; refunds do not depend on a purchase arriving first. Subscription changes are ordered by event time, not arrival order, and are not an inferred recurring-revenue metric.
-
-Revenue sources require an organization owner/admin and explicit acknowledgement of a lawful basis for server financial facts; they are not implicitly enabled by browser opt-in. Source signing secrets are encrypted at rest and returned only once at creation or rotation. Rotation, revocation and deletion require typed `DELETE`; revocation keeps retained facts, while source deletion removes its inbox, outbox and facts. Raw upstream webhooks, arbitrary properties and personal-data fields are not stored. Use opaque non-PII event/reference identifiers; external references are hashed. The 4 KiB body bound, five-minute signature tolerance, per-project rate limit and shared monthly event budget fail closed. The API enforces current project retention even before bounded cleanup runs.
+Revenue previously arrived through a separate HMAC-signed bridge with its own ledger. The `drop_product_analytics_revenue_ledger` migration copied its facts into `$purchase` and `$refund` server events (`anonymousId` `revenue:<sourceId>`, hashed `reference_hash` property), and `drop_product_analytics_revenue_source` removed the bridge and its signing secrets.
 
 ### Limits and operations
 
@@ -71,3 +69,19 @@ Redis rate/cardinality controls and project budgets are shared by browser and se
 Apply generated migrations through the normal deployment workflow before enabling API/worker support. New analytics configuration defaults disabled and verified identity defaults disabled. There is no backfill of historical customer request logs into product events. Roll out the API, worker maintenance/projection and trusted Auth transport together before enabling identity. Do not advertise the deferred capabilities above. The new SDK is publication-ready source, not an already published npm release: configure npm trusted publishing and register/run its release job through the normal release workflow before telling customers to install it. No registry publication or publishing-workflow change is performed here.
 
 Run root formatting/build, generated API clients, migration conflict checks, scoped unit/integration tests, permission/privacy/consent/deduplication tests and relevant split-image/runtime smoke checks. Screenshot evidence uses only the isolated local synthetic stack, with matching existing-screen before/after captures in light and dark themes. Final verification results and any environmental blockers belong in the PR body, not inferred from this ledger.
+
+## Expiry cleanup without an index
+
+The hourly cleanup reads `product_analytics_alias` and `product_analytics_budget` in full, up to 100 times in a run with a large backlog. Neither has an index on its expiry, on purpose:
+
+- **`product_analytics_budget`** keeps three months, so three rows per project. It stays small.
+- **`product_analytics_alias`** has at most one row per stored event of an identified visitor. With the limits above that is at most 100,000 rows per project (two monthly budgets of 50,000), or 20,000 with the default limit. A full read took 15 ms at 100,000 rows, 130 ms at 1 million and 600 ms at 5 million (local database, warm cache).
+- **An index has a price:** every event of an identified visitor updates `expires_at`. With an index on it, Postgres can no longer update the row in place, and these writes were about 20% slower.
+
+Look at it again when the table comes near 1 million rows (`SELECT reltuples FROM pg_class WHERE relname = 'product_analytics_alias'`). The cleanup has 2.5 seconds for each statement; a full read that takes longer stops the cleanup of all product analytics tables.
+
+Migrations run in a transaction and cannot create an index without blocking writes. It takes a step by hand before the release:
+
+1. Add `index("product_analytics_alias_expiry_idx").on(t.expiresAt)` to the schema and generate the migration.
+2. In production, outside a transaction: `CREATE INDEX CONCURRENTLY "product_analytics_alias_expiry_idx" ON "product_analytics_alias" ("expires_at");`, then check that it is valid.
+3. Use `CREATE INDEX IF NOT EXISTS` in the migration, with the check for an invalid index from `20261223212108_timer_entry_pending_owner_idx`.

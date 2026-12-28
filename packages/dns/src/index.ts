@@ -2,6 +2,7 @@ export * from "./types.js";
 export {
 	diffRrsets,
 	dnsRecordContentError,
+	isDmarcRecord,
 	toRrsets,
 	type DesiredZone,
 } from "./records.js";
@@ -13,3 +14,7 @@ export {
 	verifyDelegation,
 	type DelegationCheck,
 } from "./delegation.js";
+export {
+	isBrandedNameserver,
+	syncBrandedNameservers,
+} from "./providers/google-cloud-dns-nameservers.js";

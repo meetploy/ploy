@@ -13,6 +13,8 @@ import {
 	createDiagnosticMiddleware,
 	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
+	createPlatformMetricsMiddleware,
+	diagnosticCauseCode,
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { HealthChecker } from "@meetploy/shared";
@@ -21,6 +23,7 @@ import { redisClient } from "./redis.js";
 import { aiRoutes } from "./routes/ai/proxy.js";
 import { authRoutes } from "./routes/auth/index.js";
 import { caddyRoutes } from "./routes/caddy/verify.js";
+import { deploymentAccessRoutes } from "./routes/deployment-access/index.js";
 import { resolveRoutes } from "./routes/deployment-resolver/resolve.js";
 import { emailRoutes } from "./routes/email/index.js";
 import { logsRoutes } from "./routes/logs/ingest.js";
@@ -43,6 +46,8 @@ export const config = {
 };
 
 export const app = new OpenAPIHono<ServerTypes>();
+
+app.use("*", createPlatformMetricsMiddleware());
 
 const honoRequestLogger = createHonoRequestLogger({
 	service: "internal",
@@ -96,6 +101,10 @@ app.onError((error, c) => {
 		request_id: c.get("requestId"),
 		err: error instanceof Error ? error : new Error(String(error)),
 	});
+	// Lets the worker's auth binding report a stalled database as unavailable.
+	if (diagnosticCauseCode(error) === "timeout") {
+		c.header("X-Ploy-Error-Code", "timeout");
+	}
 	return c.json(
 		{
 			error: true,
@@ -204,6 +213,7 @@ app.route("/ai", aiRoutes);
 app.route("/runtime/:projectId/:deploymentId/auth", authRoutes);
 app.route("/runtime/:projectId/:deploymentId/email", emailRoutes);
 app.route("/deployment-resolver", resolveRoutes);
+app.route("/deployment-access", deploymentAccessRoutes);
 app.route("/logs", logsRoutes);
 app.route("/requests", requestsRoutes);
 app.route("/web-analytics", webAnalyticsRoutes);

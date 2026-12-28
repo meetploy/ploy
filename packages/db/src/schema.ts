@@ -26,6 +26,7 @@ import {
 	timestamp,
 	unique,
 	uniqueIndex,
+	uuid,
 	foreignKey,
 } from "drizzle-orm/pg-core";
 
@@ -37,8 +38,15 @@ import {
 
 import type {
 	AuthEmailTemplates,
+	EmailAlertChannelConfig,
+	ErrorAlertChannelType,
+	ErrorAlertIgnoreRule,
+	ErrorAlertSource,
+	ErrorAlertStatus,
+	ErrorMechanism,
 	RequestAttribution,
 	DiagnosticEvent,
+	WorkerInvocationKind,
 	WorkerJobKind,
 	SandboxCreationAttempt,
 } from "@meetploy/shared";
@@ -77,8 +85,6 @@ export const secretEncryptionContexts = {
 	analyticsPersonDistinctId: "product_analytics_person.distinct_id",
 	analyticsPersonEmail: "product_analytics_person.email",
 	analyticsPersonOrganization: "product_analytics_person.organization_id",
-	productAnalyticsRevenueSigningSecret:
-		"product_analytics_revenue_source.signing_secret",
 	repositoryBrokerToken: "repository_broker_lease.token",
 	accountAccessToken: "account.access_token",
 	accountRefreshToken: "account.refresh_token",
@@ -367,6 +373,32 @@ export enum ProjectVisibility {
 	PRIVATE = "private",
 }
 
+/**
+ * Which of a project's deployment URLs require signing in with a Ploy account
+ * that belongs to the project's organization.
+ */
+export enum DeploymentProtection {
+	NONE = "none",
+	/** Branch and commit URLs; the production URL and domains stay public. */
+	PREVIEWS = "previews",
+	/** Every URL, including production and custom domains. */
+	ALL = "all",
+}
+
+export enum RequestLogs {
+	/** Every request is stored with its details. */
+	FULL = "full",
+	/** Requests are only counted per hour; nothing about a caller is stored. */
+	OFF = "off",
+}
+
+export enum DeploymentAccessTokenKind {
+	/** Single-use code handed to the deployment host after sign-in. */
+	CODE = "code",
+	/** Session the deployment host keeps in its access cookie. */
+	SESSION = "session",
+}
+
 export enum AuthProvider {
 	GOOGLE = "google",
 	APPLE = "apple",
@@ -572,6 +604,15 @@ export enum EmailDomainStatus {
 	FAILED = "failed",
 }
 
+// DMARC policy of a custom email domain. AUTO picks reject when its Ploy DNS
+// zone shows no mail senders other than Ploy, none otherwise.
+export enum EmailDmarcPolicy {
+	AUTO = "auto",
+	NONE = "none",
+	QUARANTINE = "quarantine",
+	REJECT = "reject",
+}
+
 export enum EmailPurpose {
 	AUTH = "auth",
 	WORKER = "worker",
@@ -583,6 +624,14 @@ export enum EmailMessageStatus {
 	BOUNCED = "bounced",
 	COMPLAINED = "complained",
 	REJECTED = "rejected",
+	FAILED = "failed",
+}
+
+export enum EmailDmarcMessageStatus {
+	/** Waiting for the worker to read its aggregate reports. */
+	RECEIVED = "received",
+	PROCESSED = "processed",
+	/** Unreadable, or not a valid aggregate report. */
 	FAILED = "failed",
 }
 
@@ -636,6 +685,18 @@ export const projectStatusEnum = pgEnum(
 export const projectKindEnum = pgEnum(
 	"project_kind",
 	enumToPgEnum(ProjectKind),
+);
+export const deploymentProtectionEnum = pgEnum(
+	"deployment_protection",
+	enumToPgEnum(DeploymentProtection),
+);
+export const requestLogsEnum = pgEnum(
+	"request_logs",
+	enumToPgEnum(RequestLogs),
+);
+export const deploymentAccessTokenKindEnum = pgEnum(
+	"deployment_access_token_kind",
+	enumToPgEnum(DeploymentAccessTokenKind),
 );
 export const buildMachineTypeEnum = pgEnum(
 	"build_machine_type",
@@ -753,6 +814,10 @@ export const emailDomainStatusEnum = pgEnum(
 	"email_domain_status",
 	enumToPgEnum(EmailDomainStatus),
 );
+export const emailDmarcPolicyEnum = pgEnum(
+	"email_dmarc_policy",
+	enumToPgEnum(EmailDmarcPolicy),
+);
 export const emailPurposeEnum = pgEnum(
 	"email_purpose",
 	enumToPgEnum(EmailPurpose),
@@ -760,6 +825,10 @@ export const emailPurposeEnum = pgEnum(
 export const emailMessageStatusEnum = pgEnum(
 	"email_message_status",
 	enumToPgEnum(EmailMessageStatus),
+);
+export const emailDmarcMessageStatusEnum = pgEnum(
+	"email_dmarc_message_status",
+	enumToPgEnum(EmailDmarcMessageStatus),
 );
 export const emailInboundStatusEnum = pgEnum(
 	"email_inbound_status",
@@ -908,6 +977,15 @@ export const organization = snakeCase.table(
 		buildMachineType: buildMachineTypeEnum(),
 		// Log and analytics retention in days; null uses the plan default.
 		logRetentionDays: integer(),
+		stripeCustomerId: text(),
+		stripeSubscriptionId: text(),
+		// Stripe subscription status: trialing, active, past_due, canceled, ...
+		subscriptionStatus: text(),
+		trialEndsAt: timestamp(),
+		// First time the organization was paid for or redeemed an invite code.
+		// When signup requires payment, an organization without it and without
+		// a paid plan cannot create anything.
+		activatedAt: timestamp(),
 	},
 	(table) => [
 		// The builder scans for soft-deleted organizations once a second.
@@ -986,6 +1064,10 @@ export const project = snakeCase.table(
 		// Commit message markers that skip a deployment, on top of the
 		// built-in [skip deploy], [skip ci] and [skip].
 		deploySkipMarkers: text().array().notNull().default([]),
+		deploymentProtection: deploymentProtectionEnum()
+			.notNull()
+			.default(DeploymentProtection.NONE),
+		requestLogs: requestLogsEnum().notNull().default(RequestLogs.FULL),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -994,6 +1076,29 @@ export const project = snakeCase.table(
 		index("project_latest_deployment_id_idx").on(table.latestDeploymentId),
 		// The builder scans for soft-deleted projects once a second.
 		index("project_status_idx").on(table.status),
+	],
+);
+
+/** Every change of a project's request logs setting. Rows are never updated. */
+export const projectRequestLogsChange = snakeCase.table(
+	"project_request_logs_change",
+	{
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Null once the account that made the change is deleted.
+		userId: cText().references(() => user.id, { onDelete: "set null" }),
+		oldValue: requestLogsEnum().notNull(),
+		newValue: requestLogsEnum().notNull(),
+	},
+	(table) => [
+		index("project_request_logs_change_project_id_created_at_idx").on(
+			table.projectId,
+			table.createdAt,
+		),
+		index("project_request_logs_change_user_id_idx").on(table.userId),
 	],
 );
 
@@ -1047,9 +1152,9 @@ export const repository = snakeCase.table(
 		cloneUrl: text().notNull(), // Git clone URL (without credentials)
 		sshUrl: text(), // SSH clone URL (GitHub only)
 		pushedAt: timestamp(), // Last push time
-		userId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// The user who connected or created the repository. Null for a Ploy Git
+		// repository whose creator deleted their account.
+		userId: cText().references(() => user.id, { onDelete: "cascade" }),
 		githubInstallationId: cText().references(() => githubInstallation.id, {
 			onDelete: "set null",
 		}),
@@ -1214,6 +1319,9 @@ export const deployment = snakeCase.table(
 		clearCache: boolean().notNull().default(false),
 		sourceVerified: boolean().notNull().default(false),
 		skewProtection: boolean().notNull().default(true),
+		// File Storage get() returns a string body for deployments built before
+		// binary support; the migration sets it on every older deployment.
+		fsStringBody: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
@@ -1280,9 +1388,8 @@ export const githubInstallation = snakeCase.table(
 		githubInstallationId: integer()
 			.notNull()
 			.unique("github_installation_githubInstallationId_unique"),
-		userId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// Who installed the app; null until that is known.
+		userId: cText().references(() => user.id, { onDelete: "cascade" }),
 		githubAccountId: text().notNull(),
 		githubAccountLogin: text().notNull(),
 		appId: integer(),
@@ -1631,6 +1738,59 @@ export const requestLogCorrelation = snakeCase.table(
 	},
 );
 
+// Counted requests (docs/request-counters.md). These tables must not tell when
+// a single request happened, so they hold full hours only: no created_at, no
+// billed_at and no shortid, which contains the time of its creation.
+const requestCounts = () => ({
+	requests: bigint({ mode: "bigint" }).notNull(),
+	cpuTimeNs: bigint({ mode: "bigint" }).notNull(),
+	requestBytes: bigint({ mode: "bigint" }).notNull(),
+	responseBytes: bigint({ mode: "bigint" }).notNull(),
+	informationalResponses: bigint({ mode: "bigint" }).notNull(),
+	successResponses: bigint({ mode: "bigint" }).notNull(),
+	redirectResponses: bigint({ mode: "bigint" }).notNull(),
+	clientErrorResponses: bigint({ mode: "bigint" }).notNull(),
+	serverErrorResponses: bigint({ mode: "bigint" }).notNull(),
+	otherResponses: bigint({ mode: "bigint" }).notNull(),
+});
+
+// What still has to be billed. A row is written once, never added to, and
+// deleted in the transaction that bills it.
+export const requestCounterBatch = snakeCase.table("request_counter_batch", {
+	id: uuid().primaryKey().defaultRandom(),
+	// No FKs: the row has to outlive its deployment until it is billed.
+	deploymentId: cText().notNull(),
+	// Who pays if the deployment is gone by then.
+	organizationId: cText().notNull(),
+	periodStart: timestamp().notNull(),
+	kind: text().$type<WorkerInvocationKind>().notNull(),
+	...requestCounts(),
+});
+
+// Redis batches that are stored in request_counter_batch but may still exist
+// in Redis, so that a repeated one is recognised.
+export const requestCounterDrain = snakeCase.table("request_counter_drain", {
+	id: text().primaryKey(),
+});
+
+// Billed counts, for charts only. Nothing is ever billed from here.
+export const requestCounterHourly = snakeCase.table(
+	"request_counter_hourly",
+	{
+		deploymentId: cText()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		periodStart: timestamp().notNull(),
+		kind: text().$type<WorkerInvocationKind>().notNull(),
+		...requestCounts(),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.deploymentId, table.periodStart, table.kind],
+		}),
+	],
+);
+
 export const requestDiagnostic = snakeCase.table(
 	"request_diagnostic",
 	{
@@ -1854,6 +2014,9 @@ export const database = snakeCase.table(
 			.notNull()
 			.unique("database_tursoCloudId_unique")
 			.$defaultFn(lowercaseId),
+		// Set once a delete starts; placement resolution refuses the database so
+		// nothing recreates its storage while it is dropped.
+		deletingAt: timestamp(),
 	},
 	(table) => [
 		index("database_organization_id_idx").on(table.organizationId),
@@ -2289,6 +2452,9 @@ export const sandbox = snakeCase.table(
 		launchPolicyKey: text(),
 		protectedLease: jsonb().$type<Record<string, unknown>>(),
 		creationAttempt: jsonb().$type<SandboxCreationAttempt>(),
+		// Why a sandbox became destroyed without an explicit destroy (e.g. its
+		// provider machine expired); null for explicit destroys and live rows.
+		destroyedReason: text(),
 		sleepAfterS: integer().notNull().default(600),
 		keepAlive: boolean().notNull().default(false),
 		lastActiveAt: timestamp().notNull().defaultNow(),
@@ -2300,6 +2466,40 @@ export const sandbox = snakeCase.table(
 			table.projectId,
 			table.externalId,
 		),
+	],
+);
+
+// Machines the sandbox provider refused to delete: Ploy stopped them and asks
+// again until the provider accepts. Deliberately without a foreign key, so a row
+// outlives its sandbox and project. Holds no names and no content.
+export const sandboxDeletionRefusal = snakeCase.table(
+	"sandbox_deletion_refusal",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		provider: text().notNull(),
+		// The provider's id of the machine (sandbox.containerId while it was used)
+		handle: text().notNull(),
+		// sandbox.id of the record the machine belonged to
+		sandboxId: cText().notNull(),
+		// First refusal; never changes
+		refusedAt: timestamp().notNull(),
+		// Last time Ploy took the row up, also if it then left the machine alone
+		lastTriedAt: timestamp().notNull(),
+		// Last alarm that counted this row
+		reportedAt: timestamp(),
+		// Null while the provider still refuses
+		resolvedAt: timestamp(),
+		resolution: text().$type<"accepted" | "not_found">(),
+	},
+	(table) => [
+		uniqueIndex("sandbox_deletion_refusal_provider_handle_idx").on(
+			table.provider,
+			table.handle,
+		),
+		index("sandbox_deletion_refusal_sandbox_id_idx").on(table.sandboxId),
+		index("sandbox_deletion_refusal_open_idx")
+			.on(table.lastTriedAt)
+			.where(sql`${table.resolvedAt} is null`),
 	],
 );
 
@@ -2378,6 +2578,8 @@ export const fileStorage = snakeCase.table(
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
+		// Part of every signed URL; incrementing it revokes the storage's URLs.
+		signingVersion: integer().notNull().default(0),
 	},
 	(table) => [
 		index("file_storage_organization_id_idx").on(table.organizationId),
@@ -2402,6 +2604,8 @@ export const projectFileStorageBinding = snakeCase.table(
 			.notNull()
 			.references(() => fileStorage.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
+		// Largest object this binding accepts, from ploy.yaml; null is the default.
+		maxObjectSize: bigint({ mode: "number" }),
 	},
 	(table) => [
 		index("project_file_storage_binding_project_id_idx").on(table.projectId),
@@ -2437,11 +2641,24 @@ export const projectAuthBinding = snakeCase.table(
 		schemaReady: boolean().notNull().default(true),
 		previewsEnabled: boolean().notNull().default(true),
 		// Auth settings
-		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
+		// Seconds a native (token transport) access token is valid
+		accessTokenExpiry: integer().notNull().default(3600),
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(true), // Require email verification
 		requireName: boolean().notNull().default(false), // Require name during signup
+		// Shown to the app's users instead of the project name; null shows that.
+		displayName: text(),
+		// Accept sign-up addresses like name+tag@example.com.
+		allowPlusAddresses: boolean().notNull().default(false),
+		// Refuse sign-ups from the platform's blocked registration domains.
+		blockDisposableEmails: boolean().notNull().default(true),
+		// Refuse sign-ups from client IPs AbuseIPDB scores as abusive.
+		blockAbusiveIps: boolean().notNull().default(true),
+		// The project's own blocked sign-up domains, subdomains included.
+		blockedEmailDomains: text().array().notNull().default([]),
+		// Addresses and @domains that skip sign-up screening.
+		allowedSignupEmails: text().array().notNull().default([]),
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
 		magicLinkEnabled: boolean().notNull().default(false),
@@ -2473,6 +2690,20 @@ export const projectAuthBinding = snakeCase.table(
 	],
 );
 
+// Admin-managed platform-wide settings, one row per setting key. `enabled` is
+// the on/off state; `value` carries the setting's payload when it needs one
+// (e.g. the blocked registration domains as a JSON array).
+export const systemSetting = snakeCase.table("system_setting", {
+	id: text().primaryKey(),
+	createdAt: timestamp().notNull().defaultNow(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+	enabled: boolean().notNull(),
+	value: text(),
+});
+
 // Social sign-in provider credentials for a project's Ploy Auth
 export const projectAuthProvider = snakeCase.table(
 	"project_auth_provider",
@@ -2497,6 +2728,11 @@ export const projectAuthProvider = snakeCase.table(
 		keyId: text(),
 		// Requested in addition to the scopes identity needs
 		scopes: text().array().notNull().default([]),
+		// Native ID tokens: accepted aud values besides clientId (e.g. the iOS
+		// bundle ID), Google's accepted azp values, and whether a nonce is required
+		audiences: text().array().notNull().default([]),
+		authorizedParties: text().array().notNull().default([]),
+		requireNonce: boolean().notNull().default(false),
 	},
 	(table) => [
 		unique("project_auth_provider_binding_provider_unique").on(
@@ -2643,6 +2879,30 @@ export const nativeOauthConsent = snakeCase.table(
 	(table) => [index("native_oauth_consent_client_id_idx").on(table.clientId)],
 );
 
+// Sign-ins to protected deployments. Only the SHA-256 of a token is stored:
+// the code travels in a redirect URL and the session in a host-only cookie.
+export const deploymentAccessToken = snakeCase.table(
+	"deployment_access_token",
+	{
+		tokenHash: text().primaryKey(),
+		kind: deploymentAccessTokenKindEnum().notNull(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		host: text().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("deployment_access_token_project_id_idx").on(table.projectId),
+		index("deployment_access_token_user_id_idx").on(table.userId),
+		index("deployment_access_token_expires_at_idx").on(table.expiresAt),
+	],
+);
+
 export const aiDelegation = snakeCase.table("ai_delegation", {
 	id: cText().primaryKey(),
 	projectId: cText()
@@ -2725,6 +2985,59 @@ export const sandboxRecipeOperation = snakeCase.table(
 		index("sandbox_recipe_operation_project_idx").on(table.projectId),
 	],
 );
+
+/**
+ * What a recipe operation of a deleted project may still own at the sandbox
+ * provider. Written in the transaction that deletes the operation. It has no
+ * foreign keys on purpose: it must outlive the project and its organization.
+ */
+export const sandboxRecipeLeftover = snakeCase.table(
+	"sandbox_recipe_leftover",
+	{
+		operationId: cText().primaryKey(),
+		organizationId: cText().notNull(),
+		projectId: cText().notNull(),
+		/** Provider billing organization the resources were created under. */
+		providerOrg: text(),
+		templateName: text(),
+		templateSnapshotId: text(),
+		templateStatus: text().$type<"kept" | "none" | "unverified">().notNull(),
+		builderSandboxId: text(),
+		builderStatus: text().$type<"none" | "unverified">().notNull(),
+		operationCreatedAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		check(
+			"sandbox_recipe_leftover_status_check",
+			sql`${table.templateStatus} IN ('kept', 'none', 'unverified') AND ${table.builderStatus} IN ('none', 'unverified')`,
+		),
+	],
+);
+
+/**
+ * Progress of removing a deleted project, shared by every builder. It goes
+ * away with the project row.
+ */
+export const projectCleanup = snakeCase.table(
+	"project_cleanup",
+	{
+		projectId: cText()
+			.primaryKey()
+			.references(() => project.id, { onDelete: "cascade" }),
+		createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+		claimToken: text(),
+		waitingSince: timestamp({ withTimezone: true }),
+		storageDeletedAt: timestamp({ withTimezone: true }),
+		lastReason: text(),
+	},
+	(table) => [
+		index("project_cleanup_next_attempt_idx").on(table.nextAttemptAt),
+	],
+);
+
 export const privateProfileConnection = snakeCase.table(
 	"private_profile_connection",
 	{
@@ -3039,118 +3352,10 @@ export const productAnalyticsBudget = snakeCase.table(
 	(t) => [primaryKey({ columns: [t.projectId, t.month] })],
 );
 
-export interface ProductAnalyticsRevenuePayload {
-	eventId: string;
-	kind: "purchase" | "refund" | "subscription";
-	occurredAt: string;
-	currency: string;
-	amountMinor: number;
-	referenceHash: string;
-	subscriptionStatus?: "active" | "paused" | "canceled";
-}
-export const productAnalyticsRevenueSource = snakeCase.table(
-	"product_analytics_revenue_source",
-	{
-		id: cText().primaryKey().$defaultFn(shortid),
-		projectId: cText()
-			.notNull()
-			.references(() => productAnalyticsConfig.projectId, {
-				onDelete: "cascade",
-			}),
-		name: text().notNull(),
-		signingSecret: encryptedText(
-			secretEncryptionContexts.productAnalyticsRevenueSigningSecret,
-		).notNull(),
-		lawfulBasisAcknowledgedAt: timestamp().notNull(),
-		createdAt: timestamp().notNull().defaultNow(),
-		revokedAt: timestamp(),
-	},
-	(t) => [
-		index("product_analytics_revenue_source_project_idx").on(t.projectId),
-	],
-);
-export const productAnalyticsRevenueInbox = snakeCase.table(
-	"product_analytics_revenue_inbox",
-	{
-		id: cText().primaryKey().$defaultFn(shortid),
-		sourceId: cText()
-			.notNull()
-			.references(() => productAnalyticsRevenueSource.id, {
-				onDelete: "cascade",
-			}),
-		projectId: cText()
-			.notNull()
-			.references(() => productAnalyticsConfig.projectId, {
-				onDelete: "cascade",
-			}),
-		eventId: text().notNull(),
-		payloadHash: text().notNull(),
-		payload: jsonb().$type<ProductAnalyticsRevenuePayload>().notNull(),
-		receivedAt: timestamp().notNull().defaultNow(),
-		expiresAt: timestamp().notNull(),
-	},
-	(t) => [
-		unique("product_analytics_revenue_inbox_source_event").on(
-			t.sourceId,
-			t.eventId,
-		),
-		index("product_analytics_revenue_inbox_expiry_idx").on(t.expiresAt),
-	],
-);
-export const productAnalyticsRevenueOutbox = snakeCase.table(
-	"product_analytics_revenue_outbox",
-	{
-		inboxId: cText()
-			.primaryKey()
-			.references(() => productAnalyticsRevenueInbox.id, {
-				onDelete: "cascade",
-			}),
-		createdAt: timestamp().notNull().defaultNow(),
-	},
-	(t) => [
-		index("product_analytics_revenue_outbox_created_idx").on(t.createdAt),
-	],
-);
-export const productAnalyticsRevenueFact = snakeCase.table(
-	"product_analytics_revenue_fact",
-	{
-		sourceId: cText()
-			.notNull()
-			.references(() => productAnalyticsRevenueSource.id, {
-				onDelete: "cascade",
-			}),
-		projectId: cText()
-			.notNull()
-			.references(() => productAnalyticsConfig.projectId, {
-				onDelete: "cascade",
-			}),
-		eventId: text().notNull(),
-		kind: text().$type<"purchase" | "refund" | "subscription">().notNull(),
-		occurredAt: timestamp().notNull(),
-		receivedAt: timestamp().notNull(),
-		expiresAt: timestamp().notNull(),
-		currency: text().notNull(),
-		amountMinor: bigint({ mode: "number" }).notNull(),
-		referenceHash: text().notNull(),
-		subscriptionStatus: text().$type<"active" | "paused" | "canceled">(),
-	},
-	(t) => [
-		primaryKey({ columns: [t.sourceId, t.eventId] }),
-		index("product_analytics_revenue_fact_project_time_idx").on(
-			t.projectId,
-			t.occurredAt,
-		),
-		index("product_analytics_revenue_fact_expiry_idx").on(t.expiresAt),
-		check(
-			"product_analytics_revenue_fact_amount",
-			sql`${t.amountMinor} BETWEEN 0 AND 1000000000000`,
-		),
-	],
-);
 /**
  * IDs an owner deleted, kept until the deleted row would have expired so a
  * client retry of the same event ID is ignored instead of re-ingested.
- * scope is "product" or "revenue:<sourceId>". Holds no payload.
+ * scope is "product". Holds no payload.
  */
 export const productAnalyticsDeletedEvent = snakeCase.table(
 	"product_analytics_deleted_event",
@@ -3499,6 +3704,25 @@ export const productAnalyticsPerson = snakeCase.table(
 		index("analytics_person_expiry_idx").on(t.expiresAt),
 	],
 );
+
+// Permanent dispatch/replay claims. Never reclaim an ambiguous send.
+export const emailComposeDispatch = snakeCase.table("email_compose_dispatch", {
+	id: cText().primaryKey().$defaultFn(shortid),
+	createdAt: timestamp().notNull().defaultNow(),
+	projectId: cText()
+		.notNull()
+		.references(() => project.id, { onDelete: "cascade" }),
+	inboundId: cText()
+		.notNull()
+		.references(() => emailInbound.id, { onDelete: "cascade" }),
+	dedupeKey: text().notNull().unique(),
+	status: text()
+		.$type<"sending" | "sent" | "failed">()
+		.notNull()
+		.default("sending"),
+	providerMessageId: text(),
+});
+
 export const productAnalyticsAlias = snakeCase.table(
 	"product_analytics_alias",
 	{
@@ -3722,17 +3946,6 @@ export const dnsRecord = snakeCase.table(
 		index("dns_record_name_type_idx").on(table.name, table.type),
 		index("dns_record_ploy_routing_idx").on(table.ployRouting),
 	],
-);
-
-// Whitelist for invite code requests
-export const whitelist = snakeCase.table(
-	"whitelist",
-	{
-		id: cText().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		email: text().notNull().unique(),
-	},
-	(table) => [index("whitelist_email_idx").on(table.email)],
 );
 
 // Project analytics aggregated hourly
@@ -4026,6 +4239,13 @@ export const timerEntry = snakeCase.table(
 		primaryKey({ columns: [table.timerId, table.id] }),
 		index("timer_entry_status_time_idx").on(table.status, table.scheduledTime),
 		index("timer_entry_timer_id_idx").on(table.timerId),
+		// Lets the poller take turns between projects, see `claimDueTimerEntries`.
+		index("timer_entry_pending_owner_idx")
+			.on(
+				sql`coalesce(${table.sourceProjectId}, ${table.timerId})`,
+				table.scheduledTime,
+			)
+			.where(sql`${table.status} = 'pending'`),
 	],
 );
 
@@ -4135,6 +4355,9 @@ export const emailAccess = snakeCase.table(
 		projectDailyLimit: integer().notNull().default(500),
 		// Shared across every project and email purpose; raised only by platform admins.
 		organizationDailyLimit: integer().notNull().default(100),
+		// Highest bounce-rate warning (in percent) already sent since the last
+		// approval, so each warning level is emailed once. Null: none sent.
+		bounceWarningPercent: integer(),
 	},
 	(table) => [index("email_access_status_idx").on(table.status)],
 );
@@ -4152,6 +4375,19 @@ export interface EmailRecordCheck {
 export interface EmailDomainRecordChecks {
 	checkedAt: string;
 	records: EmailRecordCheck[];
+}
+
+// A record in an email domain's Ploy DNS zone showing that a service other
+// than Ploy sends mail as the domain or one of its subdomains.
+export interface EmailDmarcSender {
+	kind: "spf" | "dkim" | "mx" | "subdomain_spf" | "subdomain_cname";
+	// Fully qualified record name.
+	name: string;
+	value: string;
+	// The part of the record that authorizes the sender, e.g. an SPF include.
+	detail: string;
+	// The service the record belongs to, when recognized.
+	service: string | null;
 }
 
 // A domain an organization sends email from: its <org>.ploy.email subdomain
@@ -4184,10 +4420,128 @@ export const emailDomain = snakeCase.table(
 		lastError: text(),
 		// Public DNS check of each record, in record order; custom domains only.
 		recordChecks: jsonb().$type<EmailDomainRecordChecks>(),
+		// Custom domains only: the policy of the `_dmarc` record Ploy writes.
+		dmarcPolicy: emailDmarcPolicyEnum()
+			.notNull()
+			.default(EmailDmarcPolicy.AUTO),
+		// Other mail senders found in the domain's Ploy DNS zone at the last
+		// change of the zone. Null when Ploy does not host the zone.
+		dmarcSenders: jsonb().$type<EmailDmarcSender[]>(),
+		// Collect DMARC aggregate reports (rua) at the domain's report address.
+		dmarcReportsEnabled: boolean().notNull().default(true),
+		// When the owners were told the reports show the domain is ready for reject.
+		dmarcReadyNotifiedAt: timestamp(),
+		// Routes reports to the domain: dmarc-<token>@<inbox domain>. Public
+		// once published in DNS, so it only needs to be unique.
+		dmarcReportToken: text()
+			.notNull()
+			.unique()
+			.default(sql`substr(md5(gen_random_uuid()::text), 1, 20)`),
 	},
 	(table) => [
 		index("email_domain_org_id_idx").on(table.organizationId),
 		index("email_domain_status_idx").on(table.status),
+	],
+);
+
+/** One row of a DMARC aggregate report (RFC 7489 appendix C), validated. */
+export interface EmailDmarcReportRecord {
+	sourceIp: string;
+	/** Reverse DNS of the source, looked up when the report was stored. */
+	ptr: string | null;
+	count: number;
+	disposition: "none" | "quarantine" | "reject";
+	/** DMARC-aligned results as evaluated by the reporter. */
+	dkim: "pass" | "fail";
+	spf: "pass" | "fail";
+	/** Policy override reasons, e.g. `forwarded` or `mailing_list`. */
+	reasons: string[];
+	headerFrom: string;
+	envelopeFrom: string | null;
+	dkimResults: { domain: string; selector: string | null; result: string }[];
+	spfResults: { domain: string; scope: string | null; result: string }[];
+}
+
+// A received email addressed to an email domain's DMARC report address. The
+// worker reads its attachments into email_dmarc_report rows.
+export const emailDmarcMessage = snakeCase.table(
+	"email_dmarc_message",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		emailDomainId: cText()
+			.notNull()
+			.references(() => emailDomain.id, { onDelete: "cascade" }),
+		sesMessageId: text().notNull(),
+		fromAddress: text(),
+		s3Bucket: text().notNull(),
+		s3Key: text().notNull(),
+		status: emailDmarcMessageStatusEnum()
+			.notNull()
+			.default(EmailDmarcMessageStatus.RECEIVED),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp(),
+		// Aggregate reports stored from this message (duplicates excluded).
+		reports: integer().notNull().default(0),
+		error: text(),
+		processedAt: timestamp(),
+	},
+	(table) => [
+		uniqueIndex("email_dmarc_message_ses_domain_unique").on(
+			table.sesMessageId,
+			table.emailDomainId,
+		),
+		index("email_dmarc_message_status_next_attempt_idx").on(
+			table.status,
+			table.nextAttemptAt,
+		),
+		index("email_dmarc_message_domain_created_idx").on(
+			table.emailDomainId,
+			table.createdAt,
+		),
+	],
+);
+
+// A DMARC aggregate report about an email domain, deduplicated per reporter.
+export const emailDmarcReport = snakeCase.table(
+	"email_dmarc_report",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		emailDomainId: cText()
+			.notNull()
+			.references(() => emailDomain.id, { onDelete: "cascade" }),
+		reporterOrg: text().notNull(),
+		reporterEmail: text(),
+		reportId: text().notNull(),
+		beginAt: timestamp().notNull(),
+		endAt: timestamp().notNull(),
+		// The policy the reporter saw published (`policy_published`).
+		policyDomain: text().notNull(),
+		policy: text().notNull(),
+		subdomainPolicy: text(),
+		pct: integer(),
+		adkim: text(),
+		aspf: text(),
+		messageCount: integer().notNull(),
+		passCount: integer().notNull(),
+		records: jsonb().$type<EmailDmarcReportRecord[]>().notNull(),
+	},
+	(table) => [
+		uniqueIndex("email_dmarc_report_reporter_unique").on(
+			table.emailDomainId,
+			table.reporterOrg,
+			table.reportId,
+		),
+		index("email_dmarc_report_domain_end_idx").on(
+			table.emailDomainId,
+			table.endAt,
+		),
+		index("email_dmarc_report_end_idx").on(table.endAt),
 	],
 );
 
@@ -4254,6 +4608,13 @@ export const projectEmailBinding = snakeCase.table("project_email_binding", {
 	fromAddress: text(),
 	// `email.allowed_from` patterns; empty allows any verified-domain sender.
 	allowedFrom: text().array().notNull().default([]),
+	// Explicit inbox-originated sending opt-in; null disables it.
+	compose: jsonb().$type<{
+		receive: string;
+		from: string;
+		senders: string[];
+		format?: "plain-utf8-quoted-printable";
+	}>(),
 	// Receive-only `<random>@in.ploy.email` address from `email.inbox`. Kept
 	// across deploys; needs no email access.
 	inboxAddress: text().unique(),
@@ -4282,6 +4643,35 @@ export const emailRoute = snakeCase.table(
 			table.pattern,
 		),
 		index("email_route_project_id_idx").on(table.projectId),
+	],
+);
+
+// Ploy Auth after-hook events, stored before the first delivery attempt so
+// neither a restart nor an unreachable deployment loses them. Deleted once
+// delivered; failed ones are kept for a week.
+export const authHookDelivery = snakeCase.table(
+	"auth_hook_delivery",
+	{
+		// The event id the hook receives as `event.id`.
+		id: cText().primaryKey(),
+		createdAt: timestamp().notNull().defaultNow(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		deploymentId: text().notNull(),
+		host: text().notNull(),
+		hook: text().notNull(),
+		event: jsonb().$type<object>().notNull(),
+		attempts: integer().notNull().default(0),
+		// Null once delivery has failed for good.
+		nextAttemptAt: timestamp(),
+		failedAt: timestamp(),
+		error: text(),
+	},
+	(table) => [
+		index("auth_hook_delivery_project_id_idx").on(table.projectId),
+		index("auth_hook_delivery_next_attempt_idx").on(table.nextAttemptAt),
+		index("auth_hook_delivery_failed_at_idx").on(table.failedAt),
 	],
 );
 
@@ -4322,6 +4712,10 @@ export const emailInbound = snakeCase.table(
 			.default(EmailInboundStatus.RECEIVED),
 		attempts: integer().notNull().default(0),
 		nextAttemptAt: timestamp(),
+		// Attempts postponed until a sending limit resets; they do not count as attempts.
+		limitDeferrals: integer().notNull().default(0),
+		// Redeliveries of a failed message requested by the organization.
+		manualRetries: integer().notNull().default(0),
 		rejectReason: text(),
 		error: text(),
 		deliveredAt: timestamp(),
@@ -4411,13 +4805,11 @@ export const emailReplyRelay = snakeCase.table(
 		// Threading headers for relayed replies.
 		inReplyTo: text(),
 		references: text(),
-		// Extended on every relayed reply.
-		expiresAt: timestamp().notNull(),
+		// Unused: relays never expire. Nullable so pods from before that change
+		// keep working during a rollout; drop the column in a later migration.
+		expiresAt: timestamp(),
 	},
-	(table) => [
-		index("email_reply_relay_project_id_idx").on(table.projectId),
-		index("email_reply_relay_expires_at_idx").on(table.expiresAt),
-	],
+	(table) => [index("email_reply_relay_project_id_idx").on(table.projectId)],
 );
 
 // Addresses that must not be emailed. Hard bounces apply platform-wide
@@ -4433,10 +4825,224 @@ export const emailSuppression = snakeCase.table(
 		email: text().notNull(),
 		reason: emailSuppressionReasonEnum().notNull(),
 		detail: text(),
+		// The provider refused the message from its own list and never tried the
+		// mailbox, so the block does not count as another bounce.
+		providerRefused: boolean().notNull().default(false),
 	},
 	(table) => [
 		unique("email_suppression_email_org_unique")
 			.on(table.email, table.organizationId)
 			.nullsNotDistinct(),
+	],
+);
+
+// Audit of every lifted `email_suppression` row, and the memory of how often an
+// address bounced once that row is gone. References are cleared, never
+// cascaded: the count must survive a deleted organization, project or user.
+export const emailSuppressionLift = snakeCase.table(
+	"email_suppression_lift",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		email: text().notNull(),
+		// Who lifted a bounce, or whose complaint or manual block it was. Null
+		// for a platform-wide block lifted by a Ploy admin.
+		organizationId: cText().references(() => organization.id, {
+			onDelete: "set null",
+		}),
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		userId: cText().references(() => user.id, { onDelete: "set null" }),
+		// Lifted by a Ploy admin through the admin routes.
+		admin: boolean().notNull(),
+		// Authenticated with an API token instead of a browser session.
+		viaToken: boolean().notNull(),
+		reason: emailSuppressionReasonEnum().notNull(),
+		detail: text(),
+		blockedAt: timestamp().notNull(),
+		// Permanent bounces of the address so far, across all organizations; 0
+		// for a complaint or manual block.
+		bounces: integer().notNull(),
+	},
+	(table) => [
+		index("email_suppression_lift_email_created_idx").on(
+			table.email,
+			table.createdAt,
+		),
+		index("email_suppression_lift_org_created_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
+	],
+);
+
+// Error alerts (see error-alerts.ts in @meetploy/shared). Settings per project;
+// alerts are evaluated by the worker's error-alerts job, never at ingest.
+export const projectErrorAlertSettings = snakeCase.table(
+	"project_error_alert_settings",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.unique()
+			.references(() => project.id, { onDelete: "cascade" }),
+		enabled: boolean().notNull().default(false),
+		// Notifications each channel sends per UTC day, at most 10.
+		dailyLimit: integer().notNull().default(5),
+		ignoreRules: jsonb()
+			.$type<ErrorAlertIgnoreRule[]>()
+			.notNull()
+			.default(sql`'[]'::jsonb`),
+		// When the issues that already existed were recorded as known. Null until
+		// the first scan after alerts are turned on, so old errors never alert.
+		baselinedAt: timestamp(),
+		// Error logs at or after this timestamp have not been scanned yet.
+		scanCursor: timestamp(),
+	},
+	(table) => [
+		index("project_error_alert_settings_enabled_idx")
+			.on(table.enabled)
+			.where(sql`${table.enabled}`),
+		check(
+			"project_error_alert_settings_daily_limit_check",
+			sql`${table.dailyLimit} between 1 and 10`,
+		),
+	],
+);
+
+// Where a project's alerts go. One email channel per project today; other
+// channel types (Slack, Discord, webhooks) are new `type` values.
+export const projectAlertChannel = snakeCase.table(
+	"project_alert_channel",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		type: text().$type<ErrorAlertChannelType>().notNull(),
+		enabled: boolean().notNull().default(true),
+		config: jsonb().$type<EmailAlertChannelConfig>().notNull(),
+		// The last notification the channel delivered.
+		lastNotifiedAt: timestamp(),
+	},
+	(table) => [
+		index("project_alert_channel_project_id_idx").on(table.projectId),
+	],
+);
+
+// Every distinct error a project with alerts turned on has thrown, keyed by
+// the same fingerprint the Issues tab groups by.
+export const projectErrorIssue = snakeCase.table(
+	"project_error_issue",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		// When alerts detected the issue.
+		createdAt: timestamp().notNull().defaultNow(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		fingerprint: text().notNull(),
+		type: text(),
+		value: text().notNull(),
+		context: text(),
+		culprit: text(),
+		mechanism: text().$type<ErrorMechanism>().notNull(),
+		// What raised it: the app's code (`worker`) or a failure Ploy logged
+		// for a cron run, workflow, queue message, email, auth hook or deploy.
+		source: text().$type<ErrorAlertSource>().notNull().default("worker"),
+		path: text(),
+		stack: text(),
+		deploymentId: cText(),
+		traceId: text(),
+		firstSeenAt: timestamp().notNull(),
+		lastSeenAt: timestamp().notNull(),
+		// Already present when alerts were turned on, so never alerted.
+		baseline: boolean().notNull().default(false),
+		// The ignore rule's pattern that suppressed the alert, if any.
+		ignoredBy: text(),
+	},
+	(table) => [
+		unique("project_error_issue_project_fingerprint_unique").on(
+			table.projectId,
+			table.fingerprint,
+		),
+		index("project_error_issue_project_id_created_at_idx").on(
+			table.projectId,
+			table.createdAt,
+		),
+	],
+);
+
+// One alert per issue and channel; the unique key is what makes overlapping
+// or retried runs unable to notify twice.
+export const projectErrorAlert = snakeCase.table(
+	"project_error_alert",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		issueId: cText()
+			.notNull()
+			.references(() => projectErrorIssue.id, { onDelete: "cascade" }),
+		channelId: cText()
+			.notNull()
+			.references(() => projectAlertChannel.id, { onDelete: "cascade" }),
+		status: text().$type<ErrorAlertStatus>().notNull().default("pending"),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp().notNull().defaultNow(),
+		claimedAt: timestamp(),
+		sentAt: timestamp(),
+		lastError: text(),
+	},
+	(table) => [
+		unique("project_error_alert_issue_channel_unique").on(
+			table.issueId,
+			table.channelId,
+		),
+		index("project_error_alert_channel_status_idx").on(
+			table.channelId,
+			table.status,
+			table.nextAttemptAt,
+		),
+	],
+);
+
+// Notifications a channel sent per UTC day, incremented atomically before
+// each send and given back when the send definitely failed.
+export const projectAlertUsage = snakeCase.table(
+	"project_alert_usage",
+	{
+		channelId: cText()
+			.notNull()
+			.references(() => projectAlertChannel.id, { onDelete: "cascade" }),
+		// `YYYY-MM-DD`, UTC.
+		day: text().notNull(),
+		sent: integer().notNull().default(0),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		primaryKey({ columns: [table.channelId, table.day] }),
+		check(
+			"project_alert_usage_sent_check",
+			sql`${table.sent} between 0 and 10`,
+		),
 	],
 );

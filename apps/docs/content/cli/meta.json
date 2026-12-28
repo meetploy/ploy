@@ -2,5 +2,5 @@
 	"title": "CLI",
 	"description": "Ploy CLI reference for local development and type generation",
 	"icon": "Terminal",
-	"pages": ["dev", "git", "types", "vite"]
+	"pages": ["init", "dev", "git", "types", "vite"]
 }

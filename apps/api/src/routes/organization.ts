@@ -2,8 +2,12 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { activatedAtForNewOrganization } from "@/lib/billing.js";
+import { lockOrganizations } from "@/lib/organization-owners.js";
+import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
+import { organizationAuthUsers } from "@/routes/organization-auth-users.js";
 import {
 	buildProjectUrls,
 	projectUrlsSchema,
@@ -27,16 +31,23 @@ import {
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import {
+	AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS,
+	AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS,
+	AUTH_DISPLAY_NAME_MAX_LENGTH,
 	AUTH_EMAIL_KINDS,
 	AUTH_EMAIL_TEMPLATE_LIMITS,
 	AUTH_SESSION_LIMITS,
+	authAppName,
 	authSessionSettingsError,
 	AUTH_PROVIDER_IDENTITY_SCOPES,
 	AUTH_SCOPE_LIMITS,
 	canManageOrganization,
 	isDevAiSandboxProject,
 	isValidAuthScope,
+	normalizeAuthDisplayName,
 	normalizeAuthEmailTemplates,
+	normalizeAllowedSignupEmail,
+	normalizeBlockedEmailDomain,
 	authSessionUpdateAge,
 	supportsCustomAuthScopes,
 } from "@meetploy/shared";
@@ -47,6 +58,7 @@ import {
 } from "@meetploy/tools";
 import { normalizeCookieDomain, previewAuthEmail } from "@meetploy/tools/auth";
 
+import type { Transaction } from "@/lib/organization-owners.js";
 import type { ServerTypes } from "@/vars.js";
 import type { DeploymentStatus } from "@meetploy/db";
 
@@ -109,6 +121,8 @@ const projectSchema = z.object({
 	ployConfigPath: z.string().nullable(),
 	deployIgnoredBranches: z.string().nullable(),
 	deploySkipMarkers: z.array(z.string()),
+	deploymentProtection: z.enum(["none", "previews", "all"]),
+	requestLogs: z.enum(["full", "off"]),
 	latestDeployment: z
 		.object({
 			id: z.string(),
@@ -513,6 +527,7 @@ organization.openapi(createOrganization, async (c) => {
 		.insert(tables.organization)
 		.values({
 			name,
+			activatedAt: await activatedAtForNewOrganization(user.id),
 		})
 		.returning();
 
@@ -826,6 +841,7 @@ const addOrganizationMember = createRoute({
 			id: z.string(),
 		}),
 		body: {
+			required: true,
 			content: {
 				"application/json": {
 					schema: z.object({
@@ -970,6 +986,57 @@ organization.openapi(addOrganizationMember, async (c) => {
 	});
 });
 
+const LAST_OWNER_MESSAGE =
+	"An organization must keep at least one owner. Make another member an owner first.";
+
+const lastOwnerResponse = {
+	content: {
+		"application/json": {
+			schema: z.object({
+				message: z.string(),
+			}),
+		},
+	},
+	description: "The member is the organization's last owner",
+};
+
+/**
+ * Runs `change` unless it would leave the organization without an owner.
+ * Locks the organization row and rereads the owners, so a role read before the
+ * lock cannot let concurrent demotions and removals drop the last owner, or let
+ * a member who is no longer an owner change an owner.
+ */
+async function keepingAnOwner(
+	organizationId: string,
+	memberId: string,
+	actorUserId: string,
+	ownerOnlyMessage: string,
+	change: (tx: Transaction) => Promise<void>,
+): Promise<void> {
+	await db.transaction(async (tx) => {
+		await lockOrganizations(tx, [organizationId]);
+
+		const owners = await tx.query.userOrganization.findMany({
+			where: {
+				organizationId: { eq: organizationId },
+				role: OrganizationRole.OWNER,
+			},
+			columns: { id: true, userId: true },
+		});
+
+		if (owners.some((owner) => owner.id === memberId)) {
+			if (!owners.some((owner) => owner.userId === actorUserId)) {
+				throw new HTTPException(403, { message: ownerOnlyMessage });
+			}
+			if (owners.length === 1) {
+				throw new HTTPException(409, { message: LAST_OWNER_MESSAGE });
+			}
+		}
+
+		await change(tx);
+	});
+}
+
 const updateOrganizationMember = createRoute({
 	method: "patch",
 	path: "/{id}/members/{memberId}",
@@ -1000,6 +1067,7 @@ const updateOrganizationMember = createRoute({
 			},
 			description: "Member role updated successfully",
 		},
+		409: lastOwnerResponse,
 	},
 });
 
@@ -1075,10 +1143,24 @@ organization.openapi(updateOrganizationMember, async (c) => {
 		});
 	}
 
-	await db
-		.update(tables.userOrganization)
-		.set({ role })
-		.where(eq(tables.userOrganization.id, memberId));
+	const updateRole = async (tx: Transaction | typeof db) => {
+		await tx
+			.update(tables.userOrganization)
+			.set({ role })
+			.where(eq(tables.userOrganization.id, memberId));
+	};
+
+	if (role !== OrganizationRole.OWNER) {
+		await keepingAnOwner(
+			id,
+			memberId,
+			user.id,
+			"Only owners can modify owner permissions",
+			updateRole,
+		);
+	} else {
+		await updateRole(db);
+	}
 
 	const updatedMember = await db.query.userOrganization.findFirst({
 		where: {
@@ -1683,6 +1765,7 @@ organization.openapi(triggerOrganizationCron, async (c) => {
 	const { id, bindingId } = c.req.param();
 
 	const { binding } = await verifyOrgCronBindingAccess(user.id, id, bindingId);
+	await assertOrganizationMember(user.id, id);
 
 	const execution = await triggerCronBinding(binding);
 
@@ -2229,6 +2312,7 @@ const removeOrganizationMember = createRoute({
 			},
 			description: "Member removed successfully",
 		},
+		409: lastOwnerResponse,
 	},
 });
 
@@ -2294,9 +2378,17 @@ organization.openapi(removeOrganizationMember, async (c) => {
 		});
 	}
 
-	await db
-		.delete(tables.userOrganization)
-		.where(eq(tables.userOrganization.id, memberId));
+	await keepingAnOwner(
+		id,
+		memberId,
+		user.id,
+		"Only owners can remove other owners",
+		async (tx) => {
+			await tx
+				.delete(tables.userOrganization)
+				.where(eq(tables.userOrganization.id, memberId));
+		},
+	);
 
 	return c.json({
 		message: "Member removed successfully",
@@ -2324,6 +2416,19 @@ const authProviderSchema = z.object({
 	supportsCustomScopes: z.boolean(),
 	/** Always requested, for reading the user's identity. */
 	identityScopes: z.array(z.string()),
+	audiences: z
+		.array(z.string())
+		.describe(
+			"Client IDs accepted as the aud of a native ID token besides clientId, e.g. the iOS bundle ID for Apple.",
+		),
+	authorizedParties: z
+		.array(z.string())
+		.describe(
+			"Google only: client IDs accepted as the azp of a native ID token, e.g. the iOS and Android client IDs.",
+		),
+	requireNonce: z
+		.boolean()
+		.describe("Refuse native ID tokens sent without a nonce."),
 });
 
 const authEmailTemplateSchema = z.object({
@@ -2372,6 +2477,37 @@ const authBindingSchema = z.object({
 	bindingName: z.string(),
 	allowSignups: z.boolean(),
 	requireName: z.boolean(),
+	displayName: z
+		.string()
+		.nullable()
+		.describe(
+			"Name shown on the auth pages, in auth emails and in passkey prompts; null shows the project's name.",
+		),
+	allowPlusAddresses: z
+		.boolean()
+		.describe(
+			"Let new accounts sign up with addresses like name+tag@example.com. Existing accounts can always sign in.",
+		),
+	blockDisposableEmails: z
+		.boolean()
+		.describe(
+			"Refuse new accounts on Ploy's list of disposable and forwarding email domains, and on domains whose mail servers belong to a throwaway-inbox service. Existing accounts can always sign in.",
+		),
+	blockAbusiveIps: z
+		.boolean()
+		.describe(
+			"Refuse sign-ups and first email verifications from IP addresses with an abusive reputation. Existing accounts can always sign in.",
+		),
+	blockedEmailDomains: z
+		.array(z.string())
+		.describe(
+			"The project's own blocked sign-up domains; their subdomains are refused too. Existing accounts can always sign in.",
+		),
+	allowedSignupEmails: z
+		.array(z.string())
+		.describe(
+			"Addresses (jane@example.com) and whole domains (@example.com) that skip every sign-up screening check, including the IP check when they verify their email.",
+		),
 	/** Previews share production users, sessions and database. */
 	previewsEnabled: z.boolean(),
 	passwordEnabled: z.boolean(),
@@ -2401,6 +2537,11 @@ const authBindingSchema = z.object({
 		.number()
 		.describe(
 			"Seconds /me may answer without checking the database (0 to 600). Revocation may be delayed by this duration; 0 disables the cache.",
+		),
+	accessTokenTtl: z
+		.number()
+		.describe(
+			"Seconds a native access token is valid before it must be refreshed (300 to 86400). Native sessions otherwise follow the session lifetime and maximum age.",
 		),
 	/** Parent domain the session cookie is shared across; null is host-only. */
 	cookieDomain: z.string().nullable(),
@@ -2439,6 +2580,12 @@ function serializeAuthBinding(
 		bindingName: binding.bindingName,
 		allowSignups: binding.allowSignups,
 		requireName: binding.requireName,
+		displayName: binding.displayName,
+		allowPlusAddresses: binding.allowPlusAddresses,
+		blockDisposableEmails: binding.blockDisposableEmails,
+		blockAbusiveIps: binding.blockAbusiveIps,
+		blockedEmailDomains: binding.blockedEmailDomains,
+		allowedSignupEmails: binding.allowedSignupEmails,
 		previewsEnabled: binding.previewsEnabled,
 		passwordEnabled: binding.passwordEnabled,
 		passkeyEnabled: binding.passkeyEnabled,
@@ -2448,6 +2595,7 @@ function serializeAuthBinding(
 		sessionUpdateAge: authSessionUpdateAge(binding),
 		sessionMaxLifetime: binding.sessionMaxLifetime,
 		sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
+		accessTokenTtl: binding.accessTokenExpiry,
 		cookieDomain: binding.cookieDomain,
 		cookieDomainOptions,
 		requireEmailVerification: binding.requireEmailVerification,
@@ -2468,6 +2616,9 @@ function serializeAuthBinding(
 				scopes: row?.scopes ?? [],
 				supportsCustomScopes: supportsCustomAuthScopes(provider),
 				identityScopes: [...AUTH_PROVIDER_IDENTITY_SCOPES[provider]],
+				audiences: row?.audiences ?? [],
+				authorizedParties: row?.authorizedParties ?? [],
+				requireNonce: row?.requireNonce ?? false,
 			};
 		}),
 		createdAt: binding.createdAt,
@@ -2601,6 +2752,24 @@ const authProviderUpdateSchema = z.object({
 			"Replaces additional OAuth scopes for Google or GitHub; [] clears them. Identity scopes are always requested. Apple only accepts []. Each scope must be an RFC 6749 token without commas, quotes, backslashes or whitespace. Existing grants are not revoked.",
 		)
 		.optional(),
+	audiences: z
+		.array(z.string().trim().min(1).max(512))
+		.max(20)
+		.describe(
+			"Replaces the client IDs accepted as a native ID token's aud besides clientId. For Apple, the app's bundle ID.",
+		)
+		.optional(),
+	authorizedParties: z
+		.array(z.string().trim().min(1).max(512))
+		.max(20)
+		.describe(
+			"Google only: replaces the client IDs accepted as a native ID token's azp. Empty skips the azp requirement.",
+		)
+		.optional(),
+	requireNonce: z
+		.boolean()
+		.describe("Refuse native ID tokens sent without a nonce.")
+		.optional(),
 });
 
 /** The extra scopes to store: deduplicated, without the identity scopes. */
@@ -2617,6 +2786,30 @@ function customAuthScopes(provider: AuthProvider, scopes: string[]): string[] {
 const updateAuthBindingSettingsSchema = z.object({
 	allowSignups: z.boolean().optional(),
 	requireName: z.boolean().optional(),
+	displayName: z
+		.string()
+		.nullable()
+		.describe(
+			`Plain name of 1 to ${AUTH_DISPLAY_NAME_MAX_LENGTH} characters on one line, without markup, placeholders or anything that looks like a link. null or "" clears it.`,
+		)
+		.optional(),
+	allowPlusAddresses: z.boolean().optional(),
+	blockDisposableEmails: z.boolean().optional(),
+	blockAbusiveIps: z.boolean().optional(),
+	blockedEmailDomains: z
+		.array(z.string().max(AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS.length + 2))
+		.max(AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS.projectCount)
+		.describe(
+			'Replaces the project\'s blocked sign-up domains, e.g. ["example.com"]; their subdomains are refused too. [] clears the list.',
+		)
+		.optional(),
+	allowedSignupEmails: z
+		.array(z.string().max(AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS.length + 2))
+		.max(AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS.count)
+		.describe(
+			'Replaces the addresses and @domains that skip sign-up screening, e.g. ["jane@example.com", "@corp.example"]. [] clears the list.',
+		)
+		.optional(),
 	previewsEnabled: z.boolean().optional(),
 	passwordEnabled: z.boolean().optional(),
 	passkeyEnabled: z.boolean().optional(),
@@ -2649,6 +2842,11 @@ const updateAuthBindingSettingsSchema = z.object({
 		.int()
 		.min(AUTH_SESSION_LIMITS.cookieCacheMaxAge.min)
 		.max(AUTH_SESSION_LIMITS.cookieCacheMaxAge.max)
+		.optional(),
+	accessTokenTtl: authBindingSchema.shape.accessTokenTtl
+		.int()
+		.min(AUTH_SESSION_LIMITS.accessTokenTtl.min)
+		.max(AUTH_SESSION_LIMITS.accessTokenTtl.max)
 		.optional(),
 	/** Share the session across this domain's subdomains; null is host-only. */
 	cookieDomain: z.string().trim().max(253).nullable().optional(),
@@ -2757,6 +2955,7 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	const {
 		providers: providerUpdates,
 		emailTemplates,
+		accessTokenTtl,
 		...settings
 	} = c.req.valid("json");
 
@@ -2841,7 +3040,22 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				update.scopes === undefined
 					? (existing?.scopes ?? [])
 					: customAuthScopes(provider, update.scopes),
+			audiences: [...new Set(update.audiences ?? existing?.audiences ?? [])],
+			authorizedParties: [
+				...new Set(
+					update.authorizedParties ?? existing?.authorizedParties ?? [],
+				),
+			],
+			requireNonce: update.requireNonce ?? existing?.requireNonce ?? false,
 		};
+		if (
+			provider !== AuthProvider.GOOGLE &&
+			merged.authorizedParties.length > 0
+		) {
+			throw new HTTPException(400, {
+				message: "Authorized parties only apply to Google sign-in",
+			});
+		}
 		if (merged.enabled) {
 			const missing = [
 				!merged.clientId &&
@@ -2915,6 +3129,35 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	if (settings.emailFromName === "") {
 		settings.emailFromName = null;
 	}
+	if (settings.displayName !== undefined) {
+		const result = normalizeAuthDisplayName(settings.displayName);
+		if (!result.ok) {
+			throw new HTTPException(400, { message: result.error });
+		}
+		settings.displayName = result.name;
+	}
+	if (settings.blockedEmailDomains !== undefined) {
+		const domains = new Set<string>();
+		for (const value of settings.blockedEmailDomains) {
+			const result = normalizeBlockedEmailDomain(value);
+			if (!result.ok) {
+				throw new HTTPException(400, { message: result.error });
+			}
+			domains.add(result.domain);
+		}
+		settings.blockedEmailDomains = [...domains].sort();
+	}
+	if (settings.allowedSignupEmails !== undefined) {
+		const entries = new Set<string>();
+		for (const value of settings.allowedSignupEmails) {
+			const result = normalizeAllowedSignupEmail(value);
+			if (!result.ok) {
+				throw new HTTPException(400, { message: result.error });
+			}
+			entries.add(result.entry);
+		}
+		settings.allowedSignupEmails = [...entries].sort();
+	}
 	if (settings.cookieDomain !== undefined) {
 		settings.cookieDomain = settings.cookieDomain
 			? normalizeCookieDomain(settings.cookieDomain)
@@ -2932,12 +3175,15 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	}
 
 	const bindingUpdate: Partial<typeof tables.projectAuthBinding.$inferInsert> =
-		emailTemplates === undefined
-			? settings
-			: {
-					...settings,
-					emailTemplates: normalizeAuthEmailTemplates(emailTemplates),
-				};
+		{
+			...settings,
+			...(accessTokenTtl === undefined
+				? {}
+				: { accessTokenExpiry: accessTokenTtl }),
+			...(emailTemplates === undefined
+				? {}
+				: { emailTemplates: normalizeAuthEmailTemplates(emailTemplates) }),
+		};
 
 	await db.transaction(async (tx) => {
 		if (Object.keys(bindingUpdate).length > 0) {
@@ -3065,7 +3311,7 @@ organization.openapi(previewOrganizationAuthEmail, async (c) => {
 		where: {
 			id: authBindingId,
 		},
-		columns: { projectId: true, magicLinkEnabled: true },
+		columns: { projectId: true, magicLinkEnabled: true, displayName: true },
 	});
 	const project = authBinding
 		? await db.query.project.findFirst({
@@ -3084,7 +3330,7 @@ organization.openapi(previewOrganizationAuthEmail, async (c) => {
 	}
 
 	const message = previewAuthEmail(kind, {
-		appName: project.name,
+		appName: authAppName(authBinding.displayName, project.name),
 		template: normalizeAuthEmailTemplates({ [kind]: template })?.[kind],
 		withLink: authBinding.magicLinkEnabled,
 	});
@@ -3095,6 +3341,7 @@ organization.openapi(previewOrganizationAuthEmail, async (c) => {
 });
 
 organization.route("/", organizationAuthImport);
+organization.route("/", organizationAuthUsers);
 organization.route("/", organizationAuthProviderImport);
 
 export default organization;

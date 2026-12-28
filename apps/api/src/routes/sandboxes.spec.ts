@@ -30,8 +30,16 @@ vi.mock("@meetploy/db", () => ({
 			projectSandboxBinding: { findFirst: vi.fn().mockResolvedValue(null) },
 		},
 	},
+	OrganizationRole: { VIEWER: "viewer" },
 	OrganizationStatus: { DELETED: "deleted" },
 	ProjectStatus: { DELETED: "deleted" },
+	SandboxStatus: {
+		PROVISIONING: "provisioning",
+		RUNNING: "running",
+		SLEEPING: "sleeping",
+		STOPPED: "stopped",
+		DESTROYED: "destroyed",
+	},
 }));
 
 vi.mock("@/lib/sandbox-service-client.js", () => ({
@@ -115,6 +123,14 @@ describe("sandbox management routes", () => {
 		expect((await post("stop")).status).toBe(200);
 	});
 
+	it("refuses launch, resume and stop for viewers", async () => {
+		asRole("viewer");
+		expect((await post("launch", {})).status).toBe(403);
+		expect((await post("resume")).status).toBe(403);
+		expect((await post("stop")).status).toBe(403);
+		expect(postToSandbox).not.toHaveBeenCalled();
+	});
+
 	it("restricts secrets to managers", async () => {
 		asRole("developer");
 		expect((await post("secrets", { vars: { A: "1" } })).status).toBe(403);
@@ -158,5 +174,85 @@ describe("sandbox management routes", () => {
 		const res = await app.request("/projects/proj-1/sandboxes");
 		expect(res.status).toBe(200);
 		expect(await res.json()).toMatchObject({ sandboxes: [{ id: "customer" }] });
+	});
+
+	describe("listing filters", () => {
+		const common = {
+			image: "image",
+			createdAt: new Date(),
+			lastActiveAt: new Date(),
+			destroyedReason: null,
+		};
+		beforeEach(() => {
+			asRole("developer");
+			findSandboxes.mockResolvedValue([
+				{ ...common, id: "live", externalId: "box", status: "running" },
+				{
+					...common,
+					id: "private",
+					externalId: "_ploy:private-execution:v2:physical",
+					status: "running",
+				},
+			]);
+		});
+
+		it("lists only non-destroyed customer sandboxes by default", async () => {
+			const res = await app.request("/projects/proj-1/sandboxes");
+			expect(res.status).toBe(200);
+			expect(findSandboxes).toHaveBeenCalledWith({
+				where: { projectId: "proj-1", status: { ne: "destroyed" } },
+			});
+			const body = (await res.json()) as { sandboxes: { id: string }[] };
+			expect(body.sandboxes.map((s) => s.id)).toEqual(["live"]);
+		});
+
+		it("includes destroyed sandboxes and their reason on request", async () => {
+			findSandboxes.mockResolvedValue([
+				{
+					...common,
+					id: "gone",
+					externalId: "old-box",
+					status: "destroyed",
+					destroyedReason: "provider_missing",
+				},
+			]);
+			const res = await app.request(
+				"/projects/proj-1/sandboxes?includeDestroyed=true",
+			);
+			expect(res.status).toBe(200);
+			expect(findSandboxes).toHaveBeenCalledWith({
+				where: { projectId: "proj-1" },
+			});
+			expect(await res.json()).toMatchObject({
+				sandboxes: [
+					{
+						id: "gone",
+						status: "destroyed",
+						destroyedReason: "provider_missing",
+					},
+				],
+			});
+		});
+
+		it("filters by an explicit status, which overrides includeDestroyed", async () => {
+			const res = await app.request(
+				"/projects/proj-1/sandboxes?status=destroyed&includeDestroyed=false",
+			);
+			expect(res.status).toBe(200);
+			expect(findSandboxes).toHaveBeenCalledWith({
+				where: { projectId: "proj-1", status: { eq: "destroyed" } },
+			});
+		});
+
+		it("rejects unknown filter values", async () => {
+			expect(
+				(await app.request("/projects/proj-1/sandboxes?status=gone")).status,
+			).toBe(400);
+			expect(
+				(await app.request("/projects/proj-1/sandboxes?includeDestroyed=1"))
+					.status,
+			).toBe(400);
+			expect(findSandboxes).not.toHaveBeenCalled();
+		});
 	});
 });

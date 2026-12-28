@@ -3,7 +3,12 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { redisClient } from "@meetploy/cache";
-import { db, ProjectStatus } from "@meetploy/db";
+import { and, db, eq, ProjectStatus, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+import {
+	canManageOrganization,
+	REMOVE_CACHE_ENTRIES_SCRIPT,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -369,6 +374,198 @@ cacheRoutes.openapi(lookupCacheEntryRoute, async (c) => {
 
 	const entry = await lookupCacheEntry(organizationId, binding.cache.name, key);
 	return c.json(entry, 200);
+});
+
+// ============================================================================
+// Delete an organization cache
+// ============================================================================
+
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+// Locks the cache row and refuses it while a live project binds it. Bindings
+// of soft-deleted projects are skipped: the builder purges them.
+async function lockUnboundCache(
+	tx: DbTransaction,
+	orgId: string,
+	cacheId: string,
+): Promise<string> {
+	const [locked] = await tx
+		.select({ id: tables.cache.id, name: tables.cache.name })
+		.from(tables.cache)
+		.where(
+			and(eq(tables.cache.id, cacheId), eq(tables.cache.organizationId, orgId)),
+		)
+		.for("update");
+	if (!locked) {
+		throw new HTTPException(404, {
+			message: "Cache resource not found in this organization",
+		});
+	}
+
+	const bindings = await tx.query.projectCacheBinding.findMany({
+		where: { cacheId },
+		with: { project: true },
+	});
+	const usedBy = bindings.flatMap((binding) =>
+		binding.project && binding.project.status !== ProjectStatus.DELETED
+			? [
+					`${binding.project.name} (${binding.project.id}) as cache binding ${binding.bindingName}`,
+				]
+			: [],
+	);
+	if (usedBy.length > 0) {
+		throw new HTTPException(409, {
+			message: `Cache is still bound to ${usedBy.join(", ")}. Remove the binding from ploy.yaml and redeploy, or delete the project, first.`,
+		});
+	}
+
+	return locked.name;
+}
+
+function escapeRedisGlob(value: string): string {
+	return value.replace(/[*?[\]\\]/g, "\\$&");
+}
+
+// Removes every entry of the cache and returns how many were deleted.
+async function purgeCacheEntries(
+	organizationId: string,
+	cacheName: string,
+): Promise<number> {
+	const stream = redisClient.scanStream({
+		match: `${escapeRedisGlob(organizationId)}:${escapeRedisGlob(cacheName)}:*`,
+		count: 1000,
+	});
+	let deleted = 0;
+	for await (const keys of stream as AsyncIterable<string[]>) {
+		if (keys.length > 0) {
+			deleted += Number(
+				await redisClient.eval(
+					REMOVE_CACHE_ENTRIES_SCRIPT,
+					keys.length,
+					...keys,
+					organizationId,
+				),
+			);
+		}
+	}
+	return deleted;
+}
+
+const deleteOrgCacheRoute = createRoute({
+	method: "delete",
+	path: "/org/{orgId}/caches/{cacheId}",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			cacheId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({ confirm: z.literal("DELETE") }),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						id: z.string(),
+						name: z.string(),
+					}),
+				},
+			},
+			description: "Cache and its entries deleted",
+		},
+		401: {
+			content: { "application/json": { schema: messageSchema } },
+			description: "Unauthorized",
+		},
+		403: {
+			content: { "application/json": { schema: messageSchema } },
+			description: "Only organization owners and admins can delete caches",
+		},
+		404: {
+			content: { "application/json": { schema: messageSchema } },
+			description: "Cache resource not found",
+		},
+		409: {
+			content: { "application/json": { schema: messageSchema } },
+			description: "A project still binds the cache",
+		},
+		502: {
+			content: { "application/json": { schema: messageSchema } },
+			description: "Removing the entries failed; the cache is kept, retry",
+		},
+	},
+});
+
+cacheRoutes.openapi(deleteOrgCacheRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, cacheId } = c.req.param();
+
+	const membership = await db.query.userOrganization.findFirst({
+		where: { userId: user.id, organizationId: orgId },
+	});
+	if (!membership) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+	if (!canManageOrganization(membership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to delete a cache",
+		});
+	}
+
+	const cacheName = await db.transaction((tx) =>
+		lockUnboundCache(tx, orgId, cacheId),
+	);
+
+	// Entries before the row: if the purge fails the cache stays and the delete
+	// can be retried; the other order could leave entries behind that a new
+	// cache with the same name would read.
+	let purgedEntries: number;
+	try {
+		purgedEntries = await purgeCacheEntries(orgId, cacheName);
+	} catch (error) {
+		logger.error("Failed to purge cache entries", {
+			cacheId,
+			organizationId: orgId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw new HTTPException(502, {
+			message:
+				"Could not delete the cache entries. The cache was kept; retry the delete.",
+		});
+	}
+
+	// A deploy may have bound the cache while the entries were purged.
+	await db.transaction(async (tx) => {
+		await lockUnboundCache(tx, orgId, cacheId);
+		await tx.delete(tables.cache).where(eq(tables.cache.id, cacheId));
+	});
+
+	logger.info("Deleted cache", {
+		cacheId,
+		cacheName,
+		organizationId: orgId,
+		userId: user.id,
+		purgedEntries,
+	});
+
+	return c.json(
+		{ message: "Cache deleted", id: cacheId, name: cacheName },
+		200,
+	);
 });
 
 export default cacheRoutes;

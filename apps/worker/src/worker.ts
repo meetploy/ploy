@@ -1,5 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
-
 import {
 	closeRedisClient,
 	isWorkerProcessEnabled,
@@ -9,8 +7,13 @@ import { closeDatabase } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
-import { startDiagnostics, stopDiagnostics } from "./diagnostics.js";
+import {
+	startDiagnostics,
+	stopDiagnosticMessages,
+	stopDiagnostics,
+} from "./diagnostics.js";
 import { EDGE_TLS_JOBS, executeJob, JOBS } from "./jobs/registry.js";
+import { waitForJobRun } from "./jobs/wake.js";
 import {
 	startAIUsageQueueProcessor,
 	stopAIUsageQueueProcessor,
@@ -24,10 +27,15 @@ import {
 	stopLiveLogQueueProcessor,
 } from "./processors/live-log-queue-processor.js";
 import {
+	startRequestCounterProcessor,
+	stopRequestCounterProcessor,
+} from "./processors/request-counter-processor.js";
+import {
 	startRequestLogQueueProcessor,
 	stopRequestLogQueueProcessor,
 } from "./processors/request-log-queue-processor.js";
 import { acquireLock, releaseLock, renewLock } from "./utils/lock.js";
+import { Semaphore } from "./utils/semaphore.js";
 
 import type { WorkerJob } from "./jobs/types.js";
 
@@ -53,39 +61,6 @@ const LOCK_HEARTBEAT_INTERVAL_MS = 60_000;
 
 export function getIsShuttingDown(): boolean {
 	return isShuttingDown;
-}
-
-class Semaphore {
-	private permits: number;
-	private waiting: Array<() => void> = [];
-
-	public constructor(permits: number) {
-		this.permits = permits;
-	}
-
-	public async acquire(): Promise<void> {
-		if (this.permits > 0) {
-			this.permits--;
-			return;
-		}
-
-		await new Promise<void>((resolve) => {
-			this.waiting.push(resolve);
-		});
-	}
-
-	public release(): void {
-		const nextResolve = this.waiting.shift();
-		if (nextResolve) {
-			nextResolve();
-		} else {
-			this.permits++;
-		}
-	}
-
-	public getAvailablePermits(): number {
-		return this.permits;
-	}
 }
 
 let jobSemaphore: Semaphore | null = null;
@@ -115,6 +90,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 					loggedDisabled = true;
 				}
 				await waitUnlessStopping(
+					job,
 					Math.min(job.intervalMs, WORKER_PROCESS_TOGGLES_TTL_MS),
 				);
 				continue;
@@ -137,7 +113,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 
 				if (!lockOwner) {
 					logger.debug(`Job ${job.name} - lock held by another instance`);
-					await waitUnlessStopping(job.intervalMs);
+					await waitUnlessStopping(job, job.intervalMs);
 					continue;
 				}
 
@@ -165,7 +141,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 			}
 
 			if (!getShouldStop()) {
-				await waitUnlessStopping(job.intervalMs);
+				await waitUnlessStopping(job, job.intervalMs);
 			}
 		} catch (error) {
 			logger.error(
@@ -174,7 +150,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 			);
 
 			if (!getShouldStop()) {
-				await waitUnlessStopping(job.intervalMs);
+				await waitUnlessStopping(job, job.intervalMs);
 			}
 		}
 	}
@@ -193,16 +169,11 @@ async function sleep(ms: number): Promise<void> {
  * Waits between job runs, but returns as soon as the worker is stopping. An
  * idle loop would otherwise sleep out its full interval (up to an hour) and
  * hold up shutdown until stopWorker's timeout, past Kubernetes' grace period,
- * so the pod is killed before the log processors flush.
+ * so the pod is killed before the log processors flush. It also returns when
+ * a run of the job is requested (see requestJobRun).
  */
-async function waitUnlessStopping(ms: number): Promise<void> {
-	try {
-		await delay(ms, undefined, { signal: stopController.signal });
-	} catch (error) {
-		if (!(error instanceof Error && error.name === "AbortError")) {
-			throw error;
-		}
-	}
+async function waitUnlessStopping(job: WorkerJob, ms: number): Promise<void> {
+	await waitForJobRun(job.name, ms, stopController.signal);
 }
 
 export async function startWorker(): Promise<void> {
@@ -231,6 +202,7 @@ export async function startWorker(): Promise<void> {
 		// they run outside the lock-based job loops.
 		await startLiveLogQueueProcessor();
 		await startRequestLogQueueProcessor();
+		startRequestCounterProcessor();
 		await startDbUsageLogQueueProcessor();
 		try {
 			await startDiagnostics();
@@ -262,6 +234,11 @@ export async function stopWorker(): Promise<void> {
 	isShuttingDown = true;
 	stopController.abort();
 
+	// While the jobs finish, so that they take no time of their own.
+	const requestCountersStopped = stopRequestCounterProcessor();
+	const diagnosticMessagesStopped = stopDiagnosticMessages();
+	const aiUsageStopped = stopAIUsageQueueProcessor();
+
 	const pollInterval = 100;
 	// Below the pod's 15s terminationGracePeriodSeconds, leaving time to flush
 	// the log processors and close connections.
@@ -286,9 +263,12 @@ export async function stopWorker(): Promise<void> {
 		if (!EDGE_TLS_MODE) {
 			await stopLiveLogQueueProcessor();
 			await stopRequestLogQueueProcessor();
+			await requestCountersStopped;
 			await stopDbUsageLogQueueProcessor();
-			await stopDiagnostics();
-			await stopAIUsageQueueProcessor();
+			await Promise.all([
+				aiUsageStopped,
+				diagnosticMessagesStopped.then(stopDiagnostics),
+			]);
 		}
 	} catch (error) {
 		logger.error(

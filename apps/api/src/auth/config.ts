@@ -4,22 +4,38 @@ import "dotenv/config";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { Redis } from "ioredis";
 
+import {
+	checkLinkedAccount,
+	checkNewPasskey,
+	checkNewSession,
+	checkPasswordChange,
+	keepCurrentSession,
+	rememberAccount,
+	rememberPasskey,
+} from "@/auth/session-check.js";
+import {
+	checkSignupAllowed,
+	hasPendingOrganizationInvitation,
+} from "@/auth/signup-guard.js";
 import { authSecret } from "@/lib/secrets.js";
+import { hasAdminFullAccess } from "@/middleware/admin.js";
+import { endSessionsAfterPasswordReset } from "@/services/password-reset.js";
+import { ensureDefaultOrganization } from "@/utils/default-organization.js";
 import { sendPasswordReset, sendVerificationEmail } from "@/utils/email.js";
 import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 
-import {
-	db,
-	eq,
-	InvitationStatus,
-	OrganizationRole,
-	tables,
-} from "@meetploy/db";
+import { db, eq, InvitationStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { getClientIp, getTrustedClientIpHeader } from "@meetploy/shared";
+import {
+	clientIpRateLimitKey,
+	getClientIp,
+	getTrustedClientIpHeader,
+} from "@meetploy/shared";
+
+import type { SignupBlock } from "@/auth/signup-guard.js";
 
 const apiUrl = process.env.API_URL ?? "http://localhost:4002";
 const cookieDomain = process.env.COOKIE_DOMAIN ?? "localhost";
@@ -27,6 +43,33 @@ const uiUrl = process.env.UI_URL ?? "http://localhost:3002";
 const originUrls =
 	process.env.ORIGIN_URLS ?? "http://localhost:3002,http://localhost:4002";
 const isHosted = process.env.HOSTED === "true";
+
+/**
+ * Whether verifying this address would grant access beyond a fresh account:
+ * instance admin, or membership through a pending organization invitation.
+ */
+async function emailCarriesPrivileges(email: string): Promise<boolean> {
+	if (hasAdminFullAccess({ email, emailVerified: true })) {
+		return true;
+	}
+
+	return await hasPendingOrganizationInvitation(email);
+}
+
+/** JSON refusal the sign-up page shows through `result.error.message`. */
+export function signupBlockResponse(block: SignupBlock): Response {
+	return new Response(
+		JSON.stringify({
+			error: block.error,
+			code: block.reason,
+			message: block.message,
+		}),
+		{
+			status: block.status,
+			headers: { "Content-Type": "application/json" },
+		},
+	);
+}
 
 export const redisClient = new Redis({
 	host: process.env.REDIS_HOST ?? "localhost",
@@ -136,6 +179,92 @@ export async function checkAndRecordSignupAttempt(
 			remaining: 0,
 		};
 	}
+}
+
+/**
+ * Sign-ups allowed per email domain and window. Bots spread sign-ups over
+ * many IPs but tend to reuse one domain; their verification emails bounce and
+ * get the platform's own Ploy Email sending paused.
+ */
+export const SIGNUP_DOMAIN_LIMIT = 10;
+export const SIGNUP_DOMAIN_WINDOW_MS = 60 * 60 * 1000;
+
+export function signupEmailDomain(email: unknown): string | null {
+	if (typeof email !== "string") {
+		return null;
+	}
+	const at = email.lastIndexOf("@");
+	const domain = email
+		.slice(at + 1)
+		.trim()
+		.toLowerCase();
+	return at > 0 && domain ? domain : null;
+}
+
+/** Counts a sign-up attempt for the email domain in a fixed window. */
+export async function checkAndRecordSignupDomain(
+	domain: string,
+): Promise<RateLimitResult> {
+	const key = `signup_domain_rate_limit:${domain}`;
+	const now = Date.now();
+
+	try {
+		const results = await redisClient
+			.multi()
+			.incr(key)
+			.pexpire(key, SIGNUP_DOMAIN_WINDOW_MS, "NX")
+			.pttl(key)
+			.exec();
+		if (!results) {
+			throw new Error("Redis transaction execution failed");
+		}
+
+		const count = Number(results[0][1]);
+		const ttl = Number(results[2][1]);
+		const resetTime = now + (ttl > 0 ? ttl : SIGNUP_DOMAIN_WINDOW_MS);
+
+		return {
+			allowed: count <= SIGNUP_DOMAIN_LIMIT,
+			resetTime,
+			remaining: Math.max(0, SIGNUP_DOMAIN_LIMIT - count),
+		};
+	} catch (error) {
+		logger.error(
+			"Signup domain check failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+
+		// Fail open - allow the request if Redis is down
+		return { allowed: true, resetTime: now, remaining: 0 };
+	}
+}
+
+function tooManySignupsResponse(reason: string, resetTime: number): Response {
+	const retryAfterSeconds = Math.max(
+		1,
+		Math.ceil((resetTime - Date.now()) / 1000),
+	);
+
+	const minutes = Math.ceil(retryAfterSeconds / 60);
+	const hours = Math.floor(minutes / 60);
+	const displayMinutes = minutes % 60;
+	const timeMessage =
+		hours > 0 ? `${hours}h ${displayMinutes}m` : `${minutes}m`;
+
+	return new Response(
+		JSON.stringify({
+			error: "too_many_requests",
+			message: `${reason} Please try again in ${timeMessage}.`,
+			retryAfter: retryAfterSeconds,
+		}),
+		{
+			status: 429,
+			headers: {
+				"Content-Type": "application/json",
+				"Retry-After": retryAfterSeconds.toString(),
+			},
+		},
+	);
 }
 
 export interface ExponentialRateLimitConfig {
@@ -386,6 +515,62 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 // Ensure baseURL doesn't have trailing slash for OAuth compatibility
 const normalizedApiUrl = (apiUrl ?? "http://localhost:4002").replace(/\/$/, "");
 
+export const VERIFICATION_EMAIL_UNAVAILABLE_MESSAGE =
+	"We can't send the verification email right now. Please try again later.";
+
+function isSignUpRequest(request: Request | undefined): boolean {
+	if (!request) {
+		return false;
+	}
+	try {
+		return new URL(request.url).pathname.endsWith("/sign-up/email");
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Sends the verification email through Ploy Email. When sending is refused
+ * (e.g. paused for bounces), sign-up still succeeds and the user can resend
+ * from the dashboard; an explicit resend gets a 503 with a clear message.
+ */
+export async function sendAccountVerificationEmail(
+	{ user, token }: { user: { id: string; email: string }; token: string },
+	request?: Request,
+): Promise<void> {
+	const url = `${normalizedApiUrl}/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent(`${uiUrl}/dashboard?emailVerified=true`)}`;
+	const result = await sendVerificationEmail({
+		email: user.email,
+		url,
+	});
+	if (result === "unconfigured") {
+		const isDev = process.env.NODE_ENV === "development";
+		const maskedUrl = isDev
+			? url
+			: url.replace(
+					/token=[^&]+/,
+					`token=${token.slice(0, 4)}...${token.slice(-4)}`,
+				);
+
+		logger.info("Email verification link generated", {
+			...(isDev ? { url } : { maskedUrl }),
+			userId: user.id,
+		});
+		return;
+	}
+	if (result === "failed") {
+		if (isSignUpRequest(request)) {
+			logger.warn("Verification email not sent on signup", {
+				userId: user.id,
+			});
+			return;
+		}
+		throw new APIError("SERVICE_UNAVAILABLE", {
+			message: VERIFICATION_EMAIL_UNAVAILABLE_MESSAGE,
+		});
+	}
+}
+
 // Base auth configuration (previously from @meetploy/auth)
 const trustedClientIpHeader = getTrustedClientIpHeader(process.env);
 
@@ -405,10 +590,6 @@ const authConfig = {
 		},
 	},
 	session: {
-		cookieCache: {
-			enabled: true,
-			maxAge: 5 * 60,
-		},
 		expiresIn: 60 * 60 * 24 * 30, // 30 days
 		updateAge: 60 * 60 * 24, // 1 day (every 1 day the session expiration is updated)
 	},
@@ -451,6 +632,10 @@ const authConfig = {
 		}) => {
 			await sendPasswordReset({ email: user.email, token });
 		},
+		revokeSessionsOnPasswordReset: true,
+		onPasswordReset: async ({ user }: { user: { id: string } }) => {
+			await endSessionsAfterPasswordReset(user.id);
+		},
 	},
 	baseURL: normalizedApiUrl,
 };
@@ -472,6 +657,24 @@ export const apiAuth = betterAuth({
 		},
 	}),
 	databaseHooks: {
+		account: {
+			create: {
+				after: async (account, ctx) => {
+					await checkLinkedAccount(account, ctx);
+					rememberAccount(account, ctx);
+				},
+			},
+			update: {
+				before: async (_account, ctx) => {
+					await checkPasswordChange(ctx);
+				},
+				// There is no account when it was removed meanwhile.
+				after: async (account: { id: string; userId: string } | null, ctx) => {
+					await checkPasswordChange(ctx, account);
+					rememberAccount(account, ctx);
+				},
+			},
+		},
 		user: {
 			create: {
 				before: async (user) => ({
@@ -498,32 +701,8 @@ export const apiAuth = betterAuth({
 					// Add verified email to Brevo CRM
 					await createBrevoContact(user.email, user.name ?? undefined);
 				},
-				sendVerificationEmail: async ({ user, token }) => {
-					const url = `${normalizedApiUrl}/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent(`${uiUrl}/dashboard?emailVerified=true`)}`;
-					const result = await sendVerificationEmail({
-						email: user.email,
-						url,
-					});
-					if (result === "unconfigured") {
-						const isDev = process.env.NODE_ENV === "development";
-						const maskedUrl = isDev
-							? url
-							: url.replace(
-									/token=[^&]+/,
-									`token=${token.slice(0, 4)}...${token.slice(-4)}`,
-								);
-
-						logger.info("Email verification link generated", {
-							...(isDev ? { url } : { maskedUrl }),
-							userId: user.id,
-						});
-						return;
-					}
-					if (result === "failed") {
-						throw new Error(
-							"Failed to send verification email. Please try again.",
-						);
-					}
+				sendVerificationEmail: async (data, request) => {
+					await sendAccountVerificationEmail(data, request);
 				},
 			}
 		: {
@@ -532,14 +711,16 @@ export const apiAuth = betterAuth({
 			},
 	hooks: {
 		before: createAuthMiddleware(async (ctx) => {
-			// Only check invite code for email/password signups, not OAuth
-			// OAuth users will be redirected to /invite page if they don't have an org
 			if (ctx.path.startsWith("/sign-up/email")) {
 				const ipAddress =
 					(ctx.headers && getClientIp(ctx.headers, process.env)) ?? "unknown";
 
-				// Check and record signup attempt with exponential backoff
-				const rateLimitResult = await checkAndRecordSignupAttempt(ipAddress);
+				// Check and record signup attempt with exponential backoff, keyed
+				// on the client's bucket (IPv6 by /64, so rotating addresses within
+				// one assignment does not reset the backoff).
+				const rateLimitResult = await checkAndRecordSignupAttempt(
+					clientIpRateLimitKey(ipAddress) ?? "unknown",
+				);
 
 				if (!rateLimitResult.allowed) {
 					logger.warn("Signup rate limit exceeded", {
@@ -547,151 +728,56 @@ export const apiAuth = betterAuth({
 						resetTime: new Date(rateLimitResult.resetTime),
 					});
 
-					const retryAfterSeconds = Math.ceil(
-						(rateLimitResult.resetTime - Date.now()) / 1000,
-					);
-
-					const minutes = Math.ceil(retryAfterSeconds / 60);
-					const hours = Math.floor(minutes / 60);
-					const displayMinutes = minutes % 60;
-
-					let timeMessage = "";
-					if (hours > 0) {
-						timeMessage = `${hours}h ${displayMinutes}m`;
-					} else {
-						timeMessage = `${minutes}m`;
-					}
-
-					return new Response(
-						JSON.stringify({
-							error: "too_many_requests",
-							message: `Too many signup attempts. Please try again in ${timeMessage}.`,
-							retryAfter: retryAfterSeconds,
-						}),
-						{
-							status: 429,
-							headers: {
-								"Content-Type": "application/json",
-								"Retry-After": retryAfterSeconds.toString(),
-							},
-						},
+					return tooManySignupsResponse(
+						"Too many signup attempts.",
+						rateLimitResult.resetTime,
 					);
 				}
 
-				// Check for org invitation token (bypasses platform invite code)
-				const cookieHeader = ctx.headers?.get("cookie");
-				const orgInvitationToken = cookieHeader
-					?.split(";")
-					.map((c) => c.trim())
-					.find((c) => c.startsWith("ploy_org_invitation="))
-					?.split("=")[1];
+				const email = (ctx.body as { email?: unknown } | undefined)?.email;
+				// Refused addresses never count toward their domain's limit.
+				if (isHosted) {
+					const block = await checkSignupAllowed({
+						email: typeof email === "string" ? email : undefined,
+						ip: ipAddress,
+					});
+					if (block) {
+						return signupBlockResponse(block);
+					}
+				}
 
-				if (orgInvitationToken) {
-					// Validate org invitation token
-					const orgInvitation = await db.query.organizationInvitation.findFirst(
-						{
-							where: {
-								token: orgInvitationToken,
-								status: InvitationStatus.PENDING,
-							},
-						},
-					);
+				const domain = signupEmailDomain(email);
+				if (domain) {
+					const domainResult = await checkAndRecordSignupDomain(domain);
+					if (
+						!domainResult.allowed &&
+						!(
+							typeof email === "string" &&
+							(await hasPendingOrganizationInvitation(email))
+						)
+					) {
+						logger.warn("Signup domain rate limit exceeded", {
+							domain,
+							ip: ipAddress,
+							resetTime: new Date(domainResult.resetTime),
+						});
 
-					if (orgInvitation && orgInvitation.expiresAt > new Date()) {
-						logger.info(
-							"Signup with org invitation token - bypassing platform invite code",
-							{
-								ip: ipAddress,
-								invitationId: orgInvitation.id,
-							},
+						return tooManySignupsResponse(
+							"Too many signups with this email domain.",
+							domainResult.resetTime,
 						);
-						// Valid org invitation - allow signup without platform invite code
-						return;
 					}
-				}
-
-				// Check for platform invite code cookie
-				const inviteCode = cookieHeader
-					?.split(";")
-					.map((c) => c.trim())
-					.find((c) => c.startsWith("ploy_invite_code="))
-					?.split("=")[1];
-
-				if (!inviteCode) {
-					logger.warn("Signup attempt without invite code", {
-						ip: ipAddress,
-					});
-
-					return new Response(
-						JSON.stringify({
-							error: "invite_code_required",
-							message:
-								"An invite code is required to sign up. Please enter a valid invite code.",
-						}),
-						{
-							status: 403,
-							headers: {
-								"Content-Type": "application/json",
-							},
-						},
-					);
-				}
-
-				// Validate the invite code
-				const inviteCodeRecord = await db.query.inviteCode.findFirst({
-					where: {
-						code: inviteCode,
-					},
-				});
-
-				if (!inviteCodeRecord) {
-					logger.warn("Signup attempt with invalid invite code", {
-						ip: ipAddress,
-						code: inviteCode,
-					});
-
-					return new Response(
-						JSON.stringify({
-							error: "invalid_invite_code",
-							message:
-								"The invite code is invalid. Please check and try again.",
-						}),
-						{
-							status: 403,
-							headers: {
-								"Content-Type": "application/json",
-							},
-						},
-					);
-				}
-
-				// Check if invite code has already been used
-				const usage = await db.query.inviteCodeUsage.findFirst({
-					where: {
-						inviteCodeId: inviteCodeRecord.id,
-					},
-				});
-
-				if (usage) {
-					return new Response(
-						JSON.stringify({
-							error: "invite_code_used",
-							message: "This invite code has already been used.",
-						}),
-						{
-							status: 403,
-							headers: {
-								"Content-Type": "application/json",
-							},
-						},
-					);
 				}
 			}
-			// eslint-disable-next-line no-useless-return
-			return;
+			await rememberPasskey(ctx);
+			return keepCurrentSession(ctx);
 		}),
 		after: createAuthMiddleware(async (ctx) => {
 			const newSession = ctx.context.newSession;
+			if (newSession) {
+				await checkNewSession(ctx, newSession.session);
+			}
+			await checkNewPasskey(ctx);
 
 			// If we have a new session with a user
 			if (newSession?.user) {
@@ -743,117 +829,37 @@ export const apiAuth = betterAuth({
 								organizationId: orgInvitation.organizationId,
 							});
 						}
-						// User already handled via org invitation, skip platform invite code logic
 						return;
 					}
 				}
 
-				// Check if user already has any organizations
 				const existingOrgs = await db.query.userOrganization.findFirst({
-					where: {
-						userId,
-					},
+					where: { userId },
+					columns: { id: true },
 				});
+				if (existingOrgs) {
+					return;
+				}
 
-				// Only process if user has no organizations
-				if (!existingOrgs) {
-					// Check for platform invite code
-					const inviteCode = cookieHeader
-						?.split(";")
-						.map((c) => c.trim())
-						.find((c) => c.startsWith("ploy_invite_code="))
-						?.split("=")[1];
-
-					// Only create organization if there's a valid invite code
-					if (inviteCode) {
-						const inviteCodeRecord = await db.query.inviteCode.findFirst({
-							where: {
-								code: inviteCode,
-							},
-						});
-
-						// Check if invite code exists and hasn't been used
-						const usage = inviteCodeRecord
-							? await db.query.inviteCodeUsage.findFirst({
-									where: {
-										inviteCodeId: inviteCodeRecord.id,
-									},
-								})
-							: null;
-
-						const isValidCode = inviteCodeRecord && !usage;
-
-						if (isValidCode) {
-							// Perform all DB operations in a single transaction for atomicity
-							await db.transaction(async (tx) => {
-								// For self-hosted installations, automatically verify the user's email
-								if (!isHosted) {
-									await tx
-										.update(tables.user)
-										.set({ emailVerified: true })
-										.where(eq(tables.user.id, userId));
-
-									logger.info(
-										"Automatically verified email for self-hosted user",
-										{
-											userId,
-										},
-									);
-								}
-
-								// Create a default organization
-								const [organization] = await tx
-									.insert(tables.organization)
-									.values({
-										name: "Default Organization",
-									})
-									.returning();
-
-								// Link user to organization
-								await tx.insert(tables.userOrganization).values({
-									userId,
-									organizationId: organization.id,
-									role: OrganizationRole.OWNER,
-								});
-
-								logger.info("Created default organization for new user", {
-									userId,
-									organizationId: organization.id,
-								});
-
-								// Consume the code. This only runs for a user with no
-								// organization redeeming a code that has no usage row, so
-								// there is nothing left to check. Gating it on
-								// `ctx.context.newUser` skipped it every time: better-auth
-								// leaves that field undefined here, which made every code
-								// infinitely reusable.
-								await tx.insert(tables.inviteCodeUsage).values({
-									inviteCodeId: inviteCodeRecord.id,
-									userId,
-								});
-
-								logger.info("Invite code consumed", {
-									userId,
-									inviteCodeId: inviteCodeRecord.id,
-									code: inviteCode,
-								});
-							});
-						} else {
-							logger.info(
-								"User created but no organization - invalid/missing invite code",
-								{
-									userId,
-									hasCode: !!inviteCode,
-									codeValid: isValidCode,
-								},
-							);
-						}
-					} else {
-						logger.info("User created but no organization - no invite code", {
+				// Self-hosted installs often have no mailer, so the first sign-in
+				// verifies the email. Signing up does not prove the signer controls
+				// that inbox, so an address that would gain access by being verified
+				// (an instance admin, or one with pending organization invitations)
+				// stays unverified until it is proven another way.
+				if (!isHosted && !newSession.user.emailVerified) {
+					if (await emailCarriesPrivileges(newSession.user.email)) {
+						logger.warn("Not auto-verifying a privileged email on signup", {
 							userId,
 						});
+					} else {
+						await db
+							.update(tables.user)
+							.set({ emailVerified: true })
+							.where(eq(tables.user.id, userId));
 					}
 				}
+
+				await ensureDefaultOrganization(userId);
 			}
 		}),
 	},

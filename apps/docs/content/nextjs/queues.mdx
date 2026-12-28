@@ -1,6 +1,7 @@
 ---
 title: Queues
-description: Process background jobs in your Next.js app with Ploy queues.
+seoTitle: Message Queues for Next.js Background Jobs
+description: Bind a Ploy message queue in ploy.yaml, send single or batched messages from Next.js API routes, and process them in a queue handler in app/ploy.ts.
 icon: ListTodo
 ---
 
@@ -100,7 +101,8 @@ export default {
 
 <Callout type="info">
 	Messages that throw an error are automatically retried with exponential
-	backoff.
+	backoff, up to 3 attempts, and then dead-lettered. See [Retries and Dead
+	Letters](/queues#retries-and-dead-letters).
 </Callout>
 
 Locally, messages are delivered to your app's `/ploy-handler` route, which
@@ -132,8 +134,8 @@ export default {
 
 During development, the local Ploy dashboard at `http://localhost:4000` lets you:
 
-- View pending and processed messages
-- Manually retry failed messages
+- View pending, processed and dead-lettered messages
+- See each message's attempt count and last error
 - Inspect message payloads
 
 ## Next Steps

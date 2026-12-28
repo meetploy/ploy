@@ -17,6 +17,8 @@ import {
 	verifyPlatformExecutionProofRequest,
 } from "@meetploy/sandbox-core";
 
+import { certifiedOwnerPgFixture } from "./execution-certified-owner-pg.fixture.js";
+
 import type {
 	ExecutionAttemptRecord,
 	ExecutionLedgerStore,
@@ -503,7 +505,13 @@ export async function ownedPgFixture(
 	});
 	attempt.binding.source = structuredClone(f.initial);
 	attempt.binding.physicalSandboxId = attempt.physicalSandboxId;
+	const ownerFixture = certifiedOwnerPgFixture(f.scope, f.issuer, {
+		platformControllerSha256,
+		policyPublicationHash: "a".repeat(64),
+		configurationPolicyRevision: 1,
+	});
 	const cleanup = async () => {
+		await ownerFixture.cleanupRecipe();
 		for (const table of [
 			"execution_attempt",
 			"execution_allocation",
@@ -515,6 +523,7 @@ export async function ownedPgFixture(
 				organizationId,
 			]);
 		}
+		await ownerFixture.cleanup();
 		await pool.query("DELETE FROM organization WHERE id=$1", [organizationId]);
 	};
 	try {
@@ -527,6 +536,13 @@ export async function ownedPgFixture(
 			organizationId,
 			name: "Controller caller",
 			deploymentUrl: `${prefix}.example.test`,
+		});
+		const signers = await f.options.loadSigners();
+		await ownerFixture.seed({
+			[f.issuer.publicMetadata.requestPrivateKeyRef]:
+				signers.request.privateKey,
+			[`${signers.evidence.issuerId}:${signers.evidence.keyId}:${signers.evidence.keyRevision}`]:
+				signers.evidence.privateKey,
 		});
 		await db.insert(tables.trustedBackendIssuer).values(f.issuer);
 		const reserved = executionAttemptRecordSchema.parse({
@@ -575,7 +591,16 @@ export async function ownedPgFixture(
 			...f.options,
 			store: persistedStore,
 		});
-		return { ...f, service, cleanup, attemptId, organizationId };
+		return {
+			...f,
+			service,
+			cleanup,
+			attemptId,
+			organizationId,
+			ownerFixture,
+			resourceOwnerRecipe: ownerFixture.recipe,
+			resourceOwnerApi: ownerFixture.providerApi,
+		};
 	} catch (error) {
 		await cleanup();
 		throw error;

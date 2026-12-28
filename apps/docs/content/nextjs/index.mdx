@@ -1,6 +1,7 @@
 ---
 title: Next.js
-description: Deploy Next.js applications with Ploy's serverless runtime.
+seoTitle: Deploy Next.js on Ploy's Serverless Runtime
+description: "Deploy Next.js apps on Ploy: install the CLI and @meetploy/nextjs, configure ploy.yaml and next.config.ts, and use getPloyContext() to reach your bindings."
 icon: Box
 ---
 
@@ -62,6 +63,19 @@ export default nextConfig;
 	bindings that proxy to the local Ploy emulator.
 </Callout>
 
+## Supported Next.js versions
+
+Ploy builds Next.js 16 and later. Next.js 15 is past the Next.js team's
+support window and no longer receives security fixes, but it still builds:
+the build log shows a warning instead of failing. Builds of older majors fail
+with OpenNext's version check:
+
+```text
+ERROR Next.js version 14.2.30 is not supported by the Next.js team.
+```
+
+Upgrade to a supported major when you can.
+
 ## Build-time page cache
 
 By default, Ploy's generated Next.js adapter disables persistent page caching.
@@ -85,11 +99,27 @@ cached fetches, or runtime cache writes. Builds reject timed page revalidation;
 other runtime revalidation APIs are not supported by this cache. No writable
 cache, queue, or additional bindings are provisioned.
 
-Ploy generates `open-next.config.ts` during deployment; edits to that generated
-file are overwritten. Configure caching in `ploy.yaml`, without installing an
-OpenNext adapter in your app. Omit `nextjs.cache` or set it to `disabled` to retain
+Ploy generates adapter configuration only when your app does not supply its own.
+Project-owned `open-next.config.ts` files, including edits to generated files,
+are preserved. Do not combine a custom adapter configuration with `nextjs.cache`:
+builds reject the conflicting policies instead of silently replacing your settings.
+To use Ploy's cache policy, remove the project adapter configuration. Custom
+configuration does not automatically stage the build-time cache, provision a
+writable cache, or add service bindings.
+
+Without custom configuration, omit `nextjs.cache` or set it to `disabled` to retain
 the default behavior. `ploy dev` continues to use Next.js's development server;
 validate production caching with a deployment preview.
+
+## Images
+
+`next/image` requests are served without resizing or format conversion.
+Local images (for example files in `public/`) are read from your deployment's
+assets. Remote images are fetched from their origin and must be served with an
+`image/*` content type; any other response, including one without a content
+type, returns `400`. Remote images are delivered with `X-Content-Type-Options:
+nosniff` and a sandboxing `Content-Security-Policy`, so scripts inside SVGs do
+not run.
 
 ## Usage
 
@@ -124,7 +154,9 @@ export default {
 } satisfies Ploy;
 ```
 
-In production, Ploy bundles that module alongside your app and routes deliveries to it. Locally, they arrive over HTTP instead, so the app needs a route that re-exports the handlers:
+In production, Ploy bundles that module alongside your app and routes deliveries to it. If the module does not bundle and the project depends on it (`ploy.yaml` declares `cron`, `queue`, `workflow`, `timer` or email receiving, or the module exports handlers or auth hooks), the deployment fails with the bundler's error. Otherwise the deployment goes live without the module and lists the error under **Build Warnings** on the deployment page.
+
+Locally, deliveries arrive over HTTP instead, so the app needs a route that re-exports the handlers:
 
 ```typescript title="app/ploy-handler/[[...path]]/route.ts"
 export { GET, POST } from "@meetploy/nextjs/handler";

@@ -18,7 +18,7 @@ Ploy Auth sends these emails for your app, through [Ploy Email](/email):
 | Reset your password | A user asks for a reset on the **Forgot password?** page                     |
 | Password changed    | A password was reset, changed, or added, as a notice to the account owner    |
 
-The emails show your project name and work without any code in your app. You can change their wording with [email templates](#email-templates).
+The emails show your project name, or the [display name](/auth#display-name) you set, and work without any code in your app. You can change their wording with [email templates](#email-templates).
 
 <Callout type="info">
 	Auth emails are off until email sending is enabled for your organization under
@@ -40,6 +40,8 @@ Users who sign in with Google, Apple, or GitHub are verified when the provider c
 - Sign-up still creates the account and sends the link, but responds with `emailVerificationRequired: true` and no session.
 - Password and passkey sign-in for an unverified password account fail with `403` and code `email_not_verified`. The error only appears after the correct password, so it does not reveal which emails have accounts.
 - The [hosted sign-in page](/auth/hosted-pages) and `SignInForm` then offer **Resend verification email**.
+- Opening the verification link also signs the user in, so they never type their password twice. It does so on any device the first time it verifies the address. After that, only in the browser that signed up or was refused with `email_not_verified`, so the link is not a lasting login for anyone it is forwarded to; elsewhere it just reports the address as verified.
+- A page waiting in the sign-up browser can poll `POST /email/verify/continue`: it answers `403 email_not_verified` until the address is verified, wherever that happens, then starts the session. Without the browser's pending-verification cookie it answers `401 no_pending_verification`.
 - A [sign-in link](#sign-in-links) or [code](#sign-in-codes) always works: using it proves the address.
 
 The setting has no effect while auth emails are off, so users are never locked out by an email that can't be sent.
@@ -54,7 +56,7 @@ When it is on, the [hosted sign-in page](/auth/hosted-pages) and `SignInForm` of
 - Opening the link shows a confirmation page with a **Continue as** button. The link itself never signs anyone in, so email security scanners that open links ahead of the user don't use it up.
 - For an address without an account, the link creates the account when sign-ups are allowed. **Require name** applies: send `metadata.name` with the request, or the request fails with code `name_required` and the forms ask for the name.
 - The response is the same whether or not an account exists, and no email is sent for unknown addresses while sign-ups are off.
-- Opening the link marks the email as verified. If the account was never verified, its password and passkeys are removed first, so someone who registered an address they don't own loses access. The owner can then [set a password](#change-or-set-a-password).
+- Opening the link marks the email as verified. If the account was never verified, its password, passkeys, and linked providers are removed first, so someone who registered an address they don't own loses access. The owner can then [set a password](#change-or-set-a-password).
 - After confirming, the user lands on the `redirect` passed with the request, signed in. An expired or used link returns there with `?ploy_auth_error=invalid_token`.
 
 ```typescript
@@ -102,7 +104,7 @@ With both sign-in links and codes on, users get a single email with the code and
 When password sign-in is on and auth emails are enabled, the hosted sign-in page and `SignInForm` show **Forgot password?**. It opens `/_ploy/auth/forgot-password`, which emails a link to `/_ploy/auth/reset-password`.
 
 - The link is valid for one hour and works once: it stops working as soon as the password changes.
-- Setting the new password signs the user out on every device and marks their email as verified.
+- Setting the new password signs the user out on every device and marks their email as verified. If it was not verified before, the account starts over with the new password only: its passkeys and linked providers are removed and can be added again.
 - The forgot-password page responds the same whether or not an account exists, so it can't be used to find out who has an account. Accounts that only use passkeys, social sign-in, or sign-in links have no password and get no email.
 
 After the reset the user lands on the sign-in page with a confirmation and continues to the `redirectTo` you passed to `/forgot-password`.
@@ -135,7 +137,7 @@ Configure the sender under **Auth → Settings → Emails**:
 | ------------ | -------------------------------------------------------------------------------------------------- |
 | Send from    | Your organization's `<name>.ploy.email` domain (the default) or one of its verified custom domains |
 | Address      | The part before the `@`, for example `noreply` (the default) or `hello`                            |
-| Display name | The name shown in the inbox. Defaults to the project name                                          |
+| Display name | The name shown in the inbox. Defaults to the project name, not the auth display name               |
 
 The settings show a preview of the From address, for example `Acme <noreply@acme.ploy.email>`. If a custom domain stops being verified, emails are sent from the `ploy.email` domain until it is verified again. See [Email](/email) to add a custom domain.
 
@@ -154,7 +156,7 @@ The fields are plain text and can use these placeholders:
 
 | Placeholder      | Value                                                        |
 | ---------------- | ------------------------------------------------------------ |
-| `{{app_name}}`   | Your project name                                            |
+| `{{app_name}}`   | Your [display name](/auth#display-name), or the project name |
 | `{{email}}`      | The recipient's address                                      |
 | `{{link}}`       | The link in the email, in emails that have one               |
 | `{{code}}`       | The sign-in code, in sign-in code emails                     |
@@ -166,7 +168,9 @@ Your text is always placed into the standard email layout and escaped, so HTML i
 
 ## Rate limits
 
-To protect your users' inboxes, verification, sign-in link, sign-in code, and reset emails are limited to 3 per hour per email address and 10 per hour per IP address. Further requests return `429` with `code: "rate_limited"` and a `Retry-After` header. Password changes share the sign-in limits. Emails also count toward your project's daily email limit.
+To protect your users' inboxes, verification, sign-in link, sign-in code, and reset emails are limited to 3 per hour per email address, and to 3 per 15 minutes and 10 per hour per IP address. Further requests return `429` with `code: "rate_limited"` and a `Retry-After` header. Password changes share the sign-in limits. Emails also count toward your project's daily email limit.
+
+If your own server requests codes or resets for visitors, use the `PLOY_AUTH` binding and pass the visitor's address, so that each visitor has their own limit per IP address. See [Sign up and sign in from your server](/auth#sign-up-and-sign-in-from-your-server).
 
 ## Endpoints
 
@@ -186,6 +190,8 @@ To protect your users' inboxes, verification, sign-in link, sign-in code, and re
 | `/reset-password`       | GET    | `?token=&redirectTo=`               | Hosted page to choose a new password                    |
 
 `redirect` and `redirectTo` accept a path or a URL on your app's origin, like everywhere else in Ploy Auth. `/email/verify/request`, `/magic-link`, `/email-code`, and `/password/forgot` return `403` with code `email_unavailable` while auth emails are off, `/magic-link` returns `magic_link_disabled` while sign-in links are off, and `/email-code` returns `email_code_disabled` while sign-in codes are off. `GET /config` reports `emailVerificationRequired`, `passwordResetEnabled`, `magicLink`, and `emailCode` so you can adapt your own UI.
+
+In server code, [`PLOY_AUTH`](/auth#sign-up-and-sign-in-from-your-server) has methods for sign-in codes and password resets. Sign-in links and `/email/verify/request` have none: call them from the browser.
 
 With `@meetploy/auth-react`, use the hook instead of calling the endpoints:
 
@@ -231,4 +237,4 @@ await changePassword({
 
 Under `ploy dev` nothing is sent. Every auth email lands in a local inbox instead: open the dev dashboard and choose **Auth → Emails** to read it and click its links. The terminal also prints each email's link.
 
-Sign-in links and sign-in codes are always on locally, next to passwords and passkeys, so local sign-in emails carry both the link and the code. Email verification is required by default for new local setups; turn off **Require email verification** in the dev dashboard's auth settings to opt out. Existing local settings are preserved.
+Sign-in links and sign-in codes are always on locally, next to passwords and passkeys, so local sign-in emails carry both the link and the code. Email verification is required by default for new local setups; set `require_email_verification: false` in `ploy.yaml` before the first run, or turn off **Require email verification** in the dev dashboard's auth settings, to opt out. See [how local settings start](/auth#local-development).

@@ -12,7 +12,7 @@ interface InboundMessage {
 	forward: (
 		rcptTo: string,
 		headers?: Record<string, string>,
-		options?: { relayReplies?: boolean },
+		options?: { relayReplies?: boolean; subjectTag?: boolean },
 	) => Promise<void>;
 	reply: (options: { text: string }) => Promise<{ id: string }>;
 }
@@ -26,7 +26,11 @@ interface EmailRuntime {
 		request: Request,
 		service: { fetch: typeof fetch },
 		endpoint: string,
-	) => Promise<{ message: InboundMessage; result: () => unknown }>;
+	) => Promise<{
+		message: InboundMessage;
+		result: () => unknown;
+		errorCode: (error: unknown) => string | undefined;
+	}>;
 }
 
 const runtime = (await import(
@@ -130,5 +134,37 @@ describe("createInboundEmail", () => {
 			code: "quota_exceeded",
 			message: "Limit reached",
 		});
+	});
+
+	it("reports the code behind a failed delivery", async () => {
+		const { message, errorCode } = await runtime.createInboundEmail(
+			delivery(),
+			service(
+				Response.json(
+					{
+						code: "quota_exceeded",
+						message:
+							"The daily email limit for this organization has been reached.",
+					},
+					{ status: 429 },
+				),
+			),
+			"http://internal/runtime/p/d/email/",
+		);
+		expect(errorCode(new Error("boom"))).toBeUndefined();
+
+		const refusal: unknown = await message
+			.forward("team@acme.com")
+			.catch((error: unknown) => error);
+		expect(errorCode(refusal)).toBe("quota_exceeded");
+		expect(errorCode(new Error("Forwarding failed"))).toBe("quota_exceeded");
+		expect(
+			errorCode(
+				Object.assign(new Error("Too many"), {
+					name: "EmailError",
+					code: "recipient_rate_limited",
+				}),
+			),
+		).toBe("recipient_rate_limited");
 	});
 });

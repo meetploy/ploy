@@ -11,7 +11,11 @@ const {
 	releaseLock,
 	stop,
 	hasRunningProcesses,
+	inspectState,
+	retireMissing,
 } = vi.hoisted(() => ({
+	inspectState: vi.fn(),
+	retireMissing: vi.fn(),
 	hasRunningProcesses: vi.fn(),
 	findSandboxes: vi.fn(),
 	findLock: vi.fn(),
@@ -48,10 +52,15 @@ vi.mock("@meetploy/logger", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+vi.mock("./deletion-refusals.js", () => ({
+	refusedHandles: async () => new Set(),
+}));
+
 vi.mock("./boat-runtime.js", () => {
 	class BoatRuntime {
 		listPloySandboxes = listPloySandboxes;
 		destroy = boatDestroy;
+		inspectState = inspectState;
 	}
 	return { BoatRuntime };
 });
@@ -59,12 +68,13 @@ vi.mock("./boat-runtime.js", () => {
 vi.mock("./manager.js", async () => {
 	const { BoatRuntime } = await import("./boat-runtime.js");
 	return {
-		manager: { destroy, stop, hasRunningProcesses },
+		manager: { destroy, stop, hasRunningProcesses, retireMissing },
 		runtime: new BoatRuntime(),
 	};
 });
 
-const { sweepRetention, sweepAbandonedBuilds } = await import("./retention.js");
+const { sweepRetention, sweepAbandonedBuilds, reconcileProviderState } =
+	await import("./retention.js");
 
 const row = (id: string, projectId = "p1") => ({
 	id,
@@ -186,6 +196,23 @@ describe("abandoned build reconciliation", () => {
 			"reconciler-owner",
 		);
 	});
+	test("destroys a build whose creation was never answered, once it can't be repeated", async () => {
+		const open = (ageMs: number) => ({
+			...row("build"),
+			externalId: "ploy-build:p1:hash",
+			creationAttempt: {
+				allocatedHandle: null,
+				createdAt: Date.now() - ageMs,
+				named: true,
+			},
+		});
+		findSandboxes.mockResolvedValue([open(9 * 60_000)]);
+		expect(await sweepAbandonedBuilds()).toBe(0);
+		expect(destroy).not.toHaveBeenCalled();
+		findSandboxes.mockResolvedValue([open(11 * 60_000)]);
+		expect(await sweepAbandonedBuilds()).toBe(1);
+		expect(releaseLock).toHaveBeenCalledTimes(2);
+	});
 	test("leaves a finished build's kept-warm sandbox to the idle sweeper", async () => {
 		findSandboxes.mockResolvedValue([
 			{ ...row("build"), externalId: "ploy-build:p1:hash", keepAlive: false },
@@ -208,5 +235,130 @@ describe("abandoned build reconciliation", () => {
 		]);
 		await sweepAbandonedBuilds();
 		expect(stop).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("provider state reconciliation", () => {
+	const candidate = (id: string, extra: Record<string, unknown> = {}) => ({
+		id,
+		organizationId: "o1",
+		projectId: "p1",
+		externalId: `ext-${id}`,
+		containerId: `bx_${id}`,
+		creationAttempt: null,
+		...extra,
+	});
+
+	beforeEach(() => {
+		vi.resetAllMocks();
+		inspectState.mockResolvedValue("running");
+		retireMissing.mockImplementation(
+			async (
+				_scope: unknown,
+				handle: string,
+				_settledBefore: Date,
+				inspect: (handle: string) => Promise<string>,
+			) => {
+				const state = await inspect(handle);
+				return state === "missing" || state === "destroyed" ? state : null;
+			},
+		);
+	});
+
+	test("retires only records whose provider machine is missing or cancelled", async () => {
+		const states: Record<string, string> = {
+			bx_gone: "missing",
+			bx_cancelled: "destroyed",
+			bx_running: "running",
+			bx_archived: "stopped",
+			bx_booting: "transitioning",
+			bx_flaky: "unknown",
+		};
+		inspectState.mockImplementation((handle: string) =>
+			Promise.resolve(states[handle]),
+		);
+		findSandboxes.mockResolvedValueOnce(
+			Object.keys(states).map((handle) => candidate(handle.slice(3))),
+		);
+
+		await expect(reconcileProviderState()).resolves.toBe(2);
+
+		expect(retireMissing.mock.calls.map(([, handle]) => handle)).toEqual([
+			"bx_gone",
+			"bx_cancelled",
+		]);
+		expect(retireMissing).toHaveBeenCalledWith(
+			expect.objectContaining({ projectId: "p1", externalId: "ext-gone" }),
+			"bx_gone",
+			expect.any(Date),
+			expect.any(Function),
+		);
+		expect(boatDestroy).not.toHaveBeenCalled();
+		expect(destroy).not.toHaveBeenCalled();
+	});
+
+	test("selects settled, unprotected candidates in bounded pages", async () => {
+		findSandboxes
+			.mockResolvedValueOnce([candidate("a"), candidate("b")])
+			.mockResolvedValueOnce([candidate("c")])
+			.mockResolvedValueOnce([]);
+
+		await reconcileProviderState(2);
+		const first = findSandboxes.mock.calls[0][0];
+		expect(first).toMatchObject({
+			where: {
+				id: { gt: "" },
+				status: { ne: "destroyed" },
+				containerId: { isNotNull: true },
+				protectedLease: { isNull: true },
+			},
+			orderBy: { id: "asc" },
+			limit: 2,
+		});
+		const settledBefore = first.where.lastActiveAt.lt as Date;
+		expect(Date.now() - settledBefore.getTime()).toBeGreaterThanOrEqual(
+			30 * 60_000,
+		);
+
+		await reconcileProviderState(2);
+		expect(findSandboxes.mock.calls[1][0].where.id).toEqual({ gt: "b" });
+		await reconcileProviderState(2);
+		expect(findSandboxes.mock.calls[2][0].where.id).toEqual({ gt: "" });
+	});
+
+	test("never inspects unknown creation outcomes or private execution sandboxes", async () => {
+		inspectState.mockResolvedValue("missing");
+		findSandboxes.mockResolvedValueOnce([
+			candidate("unknown", {
+				creationAttempt: {
+					version: 1,
+					key: "attempt",
+					requestHash: "hash",
+					createdAt: 0,
+					provider: "boat",
+					binding: { snapshotId: null, profile: null },
+					policyKey: null,
+					allocatedHandle: null,
+				},
+			}),
+			candidate("private", {
+				externalId: "_ploy:private-execution:v2:physical",
+			}),
+		]);
+
+		await expect(reconcileProviderState()).resolves.toBe(0);
+		expect(inspectState).not.toHaveBeenCalled();
+		expect(retireMissing).not.toHaveBeenCalled();
+	});
+
+	test("keeps going when one record cannot be retired", async () => {
+		inspectState.mockResolvedValue("missing");
+		retireMissing
+			.mockRejectedValueOnce(new Error("lifecycle busy"))
+			.mockResolvedValueOnce("missing");
+		findSandboxes.mockResolvedValueOnce([candidate("a"), candidate("b")]);
+
+		await expect(reconcileProviderState()).resolves.toBe(1);
+		expect(retireMissing).toHaveBeenCalledTimes(2);
 	});
 });

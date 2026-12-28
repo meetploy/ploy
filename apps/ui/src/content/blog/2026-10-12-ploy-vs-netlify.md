@@ -2,9 +2,10 @@
 id: "7"
 slug: "ploy-vs-netlify"
 date: "2026-10-12"
-title: "Ploy vs Netlify: beyond static hosting"
-summary: "Ploy and Netlify both deploy static sites and Next.js from Git with preview URLs. The difference is what comes after: Ploy is open source, self-hostable, and includes SQLite databases, queues, cron, durable workflows, auth, and an AI gateway."
-categories: ["Comparisons"]
+updated: "2026-11-18"
+title: "Moving from Netlify to Ploy: a migration guide"
+summary: "How to move a static site or app from Netlify to Ploy: what replaces netlify.toml, Netlify Functions, scheduled functions, and forms, what you gain with built-in databases, queues, and cron, and where Netlify is still the better fit."
+categories: ["Guides", "Comparisons"]
 image:
   src: "/blog/ploy-vs-netlify.png"
   alt: "Abstract indigo glow on a dark background representing a Ploy versus Netlify comparison"
@@ -15,6 +16,8 @@ image:
 Netlify made "push to Git, get a URL" normal for static sites, and it still does that well. The gap shows up when a static site becomes an app: you need a database, a job that runs after a form submit, a scheduled task, and user accounts, and each one is a function, an add-on, or a third-party service wired in by hand.
 
 **Ploy** is an open-source serverless cloud that starts from the same push-to-deploy flow and includes those pieces as platform features declared in `ploy.yaml`. It can also be self-hosted, free. This is a comparison of the two for teams deciding where an app, not just a site, should live. We build Ploy, so we have tried to be careful about what we claim for Netlify; check their current docs for specifics.
+
+This guide covers the move itself. For the feature-by-feature table, see the [Ploy vs Netlify comparison](/compare/netlify); for a wider list of options, see [Netlify alternatives](/alternatives/netlify).
 
 ## The short version
 
@@ -84,9 +87,25 @@ Ploy deploys from GitHub or from its own hosted Git (push with any client, no Gi
 
 If self-hosting is not interesting and you want the most familiar managed static host, Netlify is a safe choice.
 
-## Moving a site from Netlify to Ploy
+## How to move a site from Netlify to Ploy
 
 For a static site, add `kind: static`, `build`, and `out` to `ploy.yaml`, connect the repository, and push. Netlify's `_redirects` and `netlify.toml` are not read by Ploy, so routing rules move to the worker or to your framework's config. For a Next.js site, follow [Deploy Next.js on Ploy](/blog/deploy-nextjs-on-ploy).
+
+What each Netlify piece becomes:
+
+| On Netlify                     | On Ploy                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------- |
+| `netlify.toml` build settings  | `kind`, `build`, and `out` in `ploy.yaml`                                 |
+| Deploy Previews                | A preview URL for every non-production branch                             |
+| Netlify Functions              | A [worker](/features/workers) with a `fetch` handler next to the frontend |
+| Scheduled Functions            | [Cron triggers](/features/cron) under `cron:`                             |
+| Background Functions           | [Queues](/features/queues) and [durable workflows](/features/workflows)   |
+| Netlify Blobs                  | [File storage](/features/file-storage) and [state](/features/storage)     |
+| Forms                          | A route in your worker that writes to a [database](/features/database)    |
+| `_redirects` and rewrite rules | Routes in the worker or your framework's config                           |
+| Environment variables          | Project settings in the Ploy dashboard                                    |
+
+Move in this order: connect the repository and get a preview deployment working, port functions and scheduled jobs, copy environment variables, then add the domain to the Ploy project and repoint its DNS. The Netlify site keeps serving until the DNS change.
 
 ## Frequently Asked Questions
 

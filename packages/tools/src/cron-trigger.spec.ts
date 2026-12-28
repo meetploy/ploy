@@ -4,6 +4,10 @@ import { triggerCronBinding } from "./cron-trigger.js";
 
 import type { tables } from "@meetploy/db";
 
+vi.mock("@meetploy/instrumentation", () => ({
+	recordPlatformOperation: vi.fn(),
+}));
+
 const mocks = vi.hoisted(() => ({
 	project: vi.fn(),
 	insert: vi.fn(),
@@ -18,8 +22,9 @@ vi.mock("@meetploy/db", () => ({
 	},
 	ProjectStatus: { ACTIVE: "active" },
 	OrganizationStatus: { ACTIVE: "active" },
-	tables: { cronExecution: { id: "id" } },
+	tables: { cronExecution: { id: "id", status: "status" } },
 	eq: vi.fn(),
+	and: vi.fn(),
 	db: {
 		query: { project: { findFirst: mocks.project } },
 		insert: () => ({ values: mocks.insert }),
@@ -75,6 +80,19 @@ function cronIdentityTests() {
 			"X-Ploy-Cron-Scheduled-Time": "1700000000000",
 		});
 		expect(options).not.toHaveProperty("body");
+	});
+	it("follows the project's current URL instead of a stale binding host", async () => {
+		const binding = {
+			...cronBinding(),
+			deploymentHost: "renamed-away",
+		};
+		await triggerCronBinding(binding);
+		const [host, , options] = mocks.delivery.mock.calls[0];
+		expect(host).toBe("stored-host");
+		expect(options.headers).toMatchObject({ "X-Ploy-Host": "stored-host" });
+		expect(mocks.insert).toHaveBeenCalledWith(
+			expect.objectContaining({ deploymentHost: "stored-host" }),
+		);
 	});
 	it("does not dispatch a deleted project", async () => {
 		mocks.project.mockResolvedValue(null);

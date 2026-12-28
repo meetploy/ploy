@@ -12,7 +12,7 @@
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
-		"@hono/node-server": "^1.14.4",
+		"@hono/node-server": "^2.1.11",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/dns": "workspace:*",
@@ -20,9 +20,9 @@
 		"@meetploy/shared": "workspace:*",
 		"dns2": "^2.1.0",
 		"drizzle-orm": "1.0.0-rc.4",
-		"hono": "^4.7.12"
+		"hono": "^4.13.16"
 	},
 	"devDependencies": {
-		"typescript": "^5.7.3"
+		"typescript": "7.1.2"
 	}
 }

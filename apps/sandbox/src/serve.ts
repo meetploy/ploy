@@ -5,6 +5,9 @@ import { db, SandboxStatus } from "@meetploy/db";
 import {
 	createDiagnosticMiddleware,
 	setDiagnosticOrganization,
+	createPlatformMetricsMiddleware,
+	startPlatformMetrics,
+	stopPlatformMetrics,
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
@@ -13,8 +16,10 @@ import {
 	startSandboxIdleSweeper,
 } from "@meetploy/sandbox-core";
 
+import { settleDeletedProjectRecipes } from "./boat-recipe-retention.js";
 import { createBoatRecipeRoutes } from "./boat-recipe-routes.js";
-import { BoatRuntime } from "./boat-runtime.js";
+import { BoatRuntime, createBoatApi } from "./boat-runtime.js";
+import { retryRefusedDeletions } from "./deletion-refusals.js";
 import { trackInFlightRequests } from "./drain.js";
 import { createPrivateExecutionInitialRoutes } from "./execution-initial-lifecycle-routes.js";
 import { createPlatformExecutionRegistrationRoutes } from "./execution-registration.js";
@@ -29,10 +34,17 @@ import {
 } from "./manager.js";
 import { ensureEgressProxy, isolationEnabled } from "./network.js";
 import { createPrivateProfileControlRoutes } from "./private-profile-routes.js";
-import { sweepRetention, sweepAbandonedBuilds } from "./retention.js";
+import {
+	reconcileProviderState,
+	sweepRetention,
+	sweepAbandonedBuilds,
+} from "./retention.js";
 import { authorizeSandboxScope } from "./scope.js";
 
+void startPlatformMetrics();
+
 const app = new Hono()
+	.use("*", createPlatformMetricsMiddleware())
 	.route(
 		"/v1/sandboxes/_private_profiles/private-profiles",
 		createPrivateProfileControlRoutes(privateProfiles, {
@@ -185,6 +197,17 @@ const stopTasks =
 				every("AI token refresh", 5 * 60_000, refreshAiTokens),
 				every("abandoned builds", 60_000, sweepAbandonedBuilds),
 				every("retention sweep", 60 * 60_000, () => sweepRetention()),
+				every("deleted project recipes", 60_000, () =>
+					settleDeletedProjectRecipes(
+						runtime instanceof BoatRuntime ? createBoatApi() : null,
+					),
+				),
+				every("provider reconcile", 5 * 60_000, () => reconcileProviderState()),
+				every("refused deletions", 10 * 60_000, async () =>
+					runtime instanceof BoatRuntime
+						? await retryRefusedDeletions(runtime)
+						: 0,
+				),
 			]
 		: [];
 
@@ -229,6 +252,7 @@ async function gracefulShutdown(signal: string) {
 		}
 	}
 	server.close();
+	await stopPlatformMetrics();
 	logger.info("Graceful shutdown complete");
 	process.exit(0);
 }

@@ -2,8 +2,9 @@
 id: "10"
 slug: "telegram-bot-on-ploy"
 date: "2026-10-04"
-title: "Build a Telegram bot on Ploy with a webhook, memory, and cron"
-summary: "A guide to building a serverless Telegram bot on Ploy: a webhook route with @meetploy/start, replies through the Telegram Bot API with fetch, per-chat memory in a state binding, AI answers through the built-in gateway, and a cron trigger for scheduled messages."
+updated: "2026-11-18"
+title: "How to make a Telegram bot with a webhook and memory"
+summary: "How to make a Telegram bot from scratch: create it with BotFather, receive messages on a webhook, reply through the Bot API, remember each chat, and send scheduled messages, all in one serverless worker that costs nothing while idle."
 categories: ["Guides"]
 image:
   src: "/blog/telegram-bot-on-ploy.png"
@@ -12,11 +13,24 @@ image:
   height: 1024
 ---
 
+To make a Telegram bot you need three things: a bot token from BotFather, a public HTTPS URL that Telegram can call when someone sends a message (a webhook), and a few lines of code that answer each update through the Bot API. This guide walks through all three and ends with a bot that is live.
+
 A Telegram bot is a small HTTP server that Telegram calls whenever someone sends a message. That makes it a perfect serverless workload, except that a useful bot also needs memory, something to do on a schedule, and somewhere to run that does not cost money while nobody is chatting.
 
 **Ploy** covers all of that in one worker. In this guide you build a serverless Telegram bot on Ploy with `@meetploy/start`: a validated webhook route, replies through the Telegram Bot API with plain `fetch`, per-chat memory in a state binding, answers from the built-in AI gateway, and a cron trigger that sends a daily message. No framework beyond `@meetploy/start`, and nothing runs when the bot is idle.
 
-## Project setup
+## Step 1: Create the bot with BotFather
+
+Every Telegram bot starts in a chat with [@BotFather](https://t.me/BotFather), Telegram's own bot for managing bots:
+
+1. Open a chat with **@BotFather** and send `/newbot`.
+2. Choose a display name, then a username. The username must end in `bot`, for example `acme_helper_bot`.
+3. BotFather replies with an **HTTP API token**. Treat it like a password: anyone who has it controls the bot.
+4. Optionally send `/setdescription` and `/setcommands` to set the text and the command menu users see.
+
+Keep the token; it becomes the `TELEGRAM_BOT_TOKEN` environment variable below.
+
+## Step 2: Set up the project
 
 ```bash
 pnpm add @meetploy/start @meetploy/types
@@ -38,9 +52,9 @@ cron:
 - `ai: true` gives the worker `env.AI.run()` for replies.
 - `cron` fires the `scheduled` handler at 09:00 every day.
 
-Create the bot with [@BotFather](https://t.me/BotFather), then add two environment variables in the Ploy project settings (and in a local `.env`): `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`, the latter any random string. They are available as `env.vars.TELEGRAM_BOT_TOKEN` and `env.vars.TELEGRAM_WEBHOOK_SECRET` with nothing to declare. Run `pnpm ploy types` so `PloyEnv` knows about `STATE`, `AI`, and `vars`.
+Add two environment variables in the Ploy project settings (and in a local `.env`): `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`, the latter any random string. They are available as `env.vars.TELEGRAM_BOT_TOKEN` and `env.vars.TELEGRAM_WEBHOOK_SECRET` with nothing to declare. Run `pnpm ploy types` so `PloyEnv` knows about `STATE`, `AI`, and `vars`.
 
-## Talking to the Telegram Bot API
+## Step 3: Send messages through the Telegram Bot API
 
 The Bot API is plain HTTPS, so a worker needs only `fetch`:
 
@@ -58,7 +72,7 @@ export async function sendMessage(
 }
 ```
 
-## The webhook route
+## Step 4: Receive messages on a webhook
 
 Telegram POSTs an `Update` object to your webhook. The route validates the parts it uses, checks the secret header Telegram sends with every call, appends the message to the chat's memory, asks the AI gateway for a reply, and sends it back:
 
@@ -151,7 +165,7 @@ A few details that matter:
 - **Memory is a list per chat** under `chat:<id>`, trimmed to the last 20 turns and expired after a week with `expirationTtl`. For larger histories, swap `state` for a `db` binding and a `messages` table.
 - **The daily digest** iterates `subscriber:<chatId>` keys. Add a `/subscribe` command that does `env.STATE.put(\`subscriber:${chatId}\`, "1")` and you have opt-in scheduled messages.
 
-## Register the webhook
+## Step 5: Deploy and register the webhook
 
 Deploy first so you have a URL, then tell Telegram where to send updates, including the secret it should echo in the header:
 
@@ -188,5 +202,6 @@ Yes. Cron, state, and the AI gateway are platform features on every plan; each c
 ## Get started
 
 - **[Deploy a Telegram bot on Ploy free](https://meetploy.com/signup)**
+- See how [cron and timers](/features/cron), [state](/features/storage), and the [AI gateway](/features/ai) work on Ploy
 - Read the docs for [state](https://docs.meetploy.com/features/state), [cron](https://docs.meetploy.com/features/cron), and [AI](https://docs.meetploy.com/features/ai)
 - Next: [Build an AI app with the Ploy AI gateway](/blog/build-ai-app-with-ploy-ai-gateway)

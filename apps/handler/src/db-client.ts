@@ -1,4 +1,4 @@
-import { readDbErrorMessage } from "@meetploy/shared";
+import { encodeDbParams, readDbErrorMessage } from "@meetploy/shared";
 
 import type {
 	Database,
@@ -31,7 +31,7 @@ export function createDBBinding(
 			const stmt: DBPreparedStatement = {
 				__db_data: { query, params: boundParams },
 				bind(...values: unknown[]) {
-					boundParams = values;
+					boundParams = encodeDbParams(values);
 					stmt.__db_data = {
 						query,
 						params: boundParams,

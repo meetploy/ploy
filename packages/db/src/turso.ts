@@ -1,3 +1,5 @@
+import { logger } from "@meetploy/logger";
+
 const DEFAULT_TURSO_API_URL = "https://api.turso.tech";
 const DEFAULT_TURSO_GROUP_NAME = "default";
 const DEFAULT_TURSO_DATABASE_PREFIX = "ploy";
@@ -131,6 +133,65 @@ export function getTursoPrimaryLocation(): string {
 
 export function getTursoGroupAuthToken(): string {
 	return readEnvironmentValue("TURSO_GROUP_AUTH_TOKEN", { required: true });
+}
+
+// Read-only group tokens are minted on demand and reused until well before
+// they expire. libSQL checks a token's access level for every statement it
+// runs, so a request sent with one cannot write, whatever SQL it carries.
+const TURSO_READ_ONLY_TOKEN_EXPIRATION = "1d";
+const TURSO_READ_ONLY_TOKEN_REUSE_MS = 20 * 60 * 60 * 1000;
+
+let tursoReadOnlyTokenCache:
+	| { key: string; expiresAt: number; token: Promise<string> }
+	| undefined;
+
+async function mintTursoReadOnlyGroupToken(): Promise<string> {
+	const organizationSlug = encodeURIComponent(getTursoOrganizationSlug());
+	const groupName = encodeURIComponent(getTursoGroupName());
+	const response = await fetchTurso<{ jwt?: unknown }>(
+		`/v1/organizations/${organizationSlug}/groups/${groupName}/auth/tokens?expiration=${TURSO_READ_ONLY_TOKEN_EXPIRATION}&authorization=read-only`,
+		{ method: "POST" },
+	);
+	if (typeof response?.jwt !== "string" || response.jwt.length === 0) {
+		throw new Error("Turso did not return a read-only group token");
+	}
+	return response.jwt;
+}
+
+/**
+ * A group token that can only read. Queries that must not change a database
+ * are sent with it, so Turso itself refuses any write. Throws rather than
+ * falling back to the full-access token.
+ */
+export async function getTursoReadOnlyGroupAuthToken(
+	now = Date.now(),
+): Promise<string> {
+	const key = `${getTursoOrganizationSlug()}|${getTursoGroupName()}`;
+	const cached = tursoReadOnlyTokenCache;
+	if (cached && cached.key === key && cached.expiresAt > now) {
+		return await cached.token;
+	}
+
+	const token = mintTursoReadOnlyGroupToken();
+	const entry = {
+		key,
+		expiresAt: now + TURSO_READ_ONLY_TOKEN_REUSE_MS,
+		token,
+	};
+	tursoReadOnlyTokenCache = entry;
+	try {
+		return await token;
+	} catch (error) {
+		if (tursoReadOnlyTokenCache === entry) {
+			tursoReadOnlyTokenCache = undefined;
+		}
+		throw error;
+	}
+}
+
+/** Forgets the cached read-only token (for tests). */
+export function resetTursoReadOnlyGroupAuthToken(): void {
+	tursoReadOnlyTokenCache = undefined;
 }
 
 export function getTursoDatabasePrefix(): string {
@@ -336,20 +397,160 @@ export async function createTursoDatabase(options: {
 	});
 }
 
+/** How long a newly created database may take to start serving queries. */
+export const TURSO_DATABASE_READY_TIMEOUT_MS = 60_000;
+const DATABASE_READY_PROBE_TIMEOUT_MS = 10_000;
+const DATABASE_READY_MAX_DELAY_MS = 2_000;
+// Statuses a database's own hostname returns while Turso is still routing it.
+const DATABASE_NOT_READY_STATUSES = new Set([404, 502, 503, 504]);
+
+export interface TursoDatabaseReadinessOptions {
+	timeoutMs?: number;
+}
+
+class TursoDatabaseProbeError extends Error {}
+
+// Databases this process has seen answer queries, and the waits in flight.
+const readyDatabases = new Set<string>();
+const pendingDatabases = new Map<string, Promise<void>>();
+
+/** Forgets which databases this process has seen ready (for tests). */
+export function resetTursoDatabaseReadiness(): void {
+	readyDatabases.clear();
+	pendingDatabases.clear();
+}
+
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => {
+		setTimeout(resolve, ms);
+	});
+}
+
+/**
+ * Waits until a database answers a read-only query on its own hostname.
+ *
+ * The Turso API returns as soon as it accepted a create, but the database's
+ * hostname can answer 404 for a few seconds after that while Turso routes
+ * it. Ploy creates databases lazily on their first query, which on a
+ * project's first deploy is the migration itself, so that query would fail.
+ * Only `SELECT 1` is retried here, never caller SQL.
+ */
+export async function waitForTursoDatabaseReady(
+	databaseName: string,
+	options: TursoDatabaseReadinessOptions = {},
+): Promise<void> {
+	const timeoutMs = options.timeoutMs ?? TURSO_DATABASE_READY_TIMEOUT_MS;
+	const url = `${getTursoDatabaseHttpUrl(databaseName)}/v2/pipeline`;
+	const authToken = getTursoGroupAuthToken();
+	const startedAt = Date.now();
+	const deadline = startedAt + timeoutMs;
+	let lastFailure = "no response";
+
+	for (let attempt = 0; ; attempt++) {
+		try {
+			const response = await fetch(url, {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${authToken}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					requests: [
+						{ type: "execute", stmt: { sql: "SELECT 1" } },
+						{ type: "close" },
+					],
+				}),
+				// Never let one probe run past the overall deadline.
+				signal: AbortSignal.timeout(
+					Math.max(
+						1_000,
+						Math.min(DATABASE_READY_PROBE_TIMEOUT_MS, deadline - Date.now()),
+					),
+				),
+			});
+			const responseText = await readResponseText(response);
+			if (response.ok) {
+				if (attempt > 0) {
+					logger.info("Turso database became reachable", {
+						databaseName,
+						attempts: attempt + 1,
+						waitedMs: Date.now() - startedAt,
+					});
+				}
+				return;
+			}
+			if (!DATABASE_NOT_READY_STATUSES.has(response.status)) {
+				throw new TursoDatabaseProbeError(
+					`Turso database ${databaseName} rejected its readiness probe: ${response.status} ${responseText.slice(0, 500)}`,
+				);
+			}
+			lastFailure = `HTTP ${response.status}`;
+		} catch (error) {
+			if (error instanceof TursoDatabaseProbeError) {
+				throw error;
+			}
+			// Connection errors and probe timeouts: the hostname may not
+			// resolve or route yet.
+			lastFailure = error instanceof Error ? error.message : String(error);
+		}
+
+		if (Date.now() >= deadline) {
+			logger.warn("Turso database did not become reachable", {
+				databaseName,
+				attempts: attempt + 1,
+				lastFailure,
+			});
+			throw new Error(
+				`Turso database ${databaseName} was created but did not become reachable within ${Math.round(timeoutMs / 1000)}s (last probe: ${lastFailure})`,
+			);
+		}
+		await sleep(
+			Math.min(
+				250 * 2 ** attempt,
+				DATABASE_READY_MAX_DELAY_MS,
+				Math.max(0, deadline - Date.now()),
+			),
+		);
+	}
+}
+
 export async function ensureTursoDatabase(options: {
 	name: string;
 	seed?: TursoDatabaseSeed;
+	readiness?: TursoDatabaseReadinessOptions;
 }): Promise<void> {
-	if (await tursoDatabaseExists(options.name)) {
+	if (readyDatabases.has(options.name)) {
 		return;
 	}
+	// Probing needs the group token; fail before creating anything without it.
+	getTursoGroupAuthToken();
 
-	// A 409 here means a concurrent (or prior) request already created the
-	// database, which is exactly the state we want — treat it as success.
-	await createTursoDatabase({ ...options, allowConflict: true });
+	// One wait per database and process: concurrent first queries share it.
+	let pending = pendingDatabases.get(options.name);
+	if (!pending) {
+		pending = (async () => {
+			if (!(await tursoDatabaseExists(options.name))) {
+				// A 409 here means a concurrent (or prior) request already created
+				// the database, which is exactly the state we want.
+				await createTursoDatabase({ ...options, allowConflict: true });
+			}
+			// A database another process just created, or one whose creating
+			// request died before it answered, may not serve queries yet either.
+			// The first deploy migrates it right away, so return only once it
+			// answers; afterwards this process skips the probe.
+			await waitForTursoDatabaseReady(options.name, options.readiness);
+			readyDatabases.add(options.name);
+		})().finally(() => {
+			pendingDatabases.delete(options.name);
+		});
+		pendingDatabases.set(options.name, pending);
+	}
+	await pending;
 }
 
+/** Deletes a Turso database; an already missing database counts as deleted. */
 export async function deleteTursoDatabase(databaseName: string): Promise<void> {
+	readyDatabases.delete(databaseName);
 	const organizationSlug = encodeURIComponent(getTursoOrganizationSlug());
 	const encodedDatabaseName = encodeURIComponent(databaseName);
 
@@ -357,6 +558,7 @@ export async function deleteTursoDatabase(databaseName: string): Promise<void> {
 		`/v1/organizations/${organizationSlug}/databases/${encodedDatabaseName}`,
 		{
 			method: "DELETE",
+			allowNotFound: true,
 		},
 	);
 }

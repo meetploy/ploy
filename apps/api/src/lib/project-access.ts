@@ -1,6 +1,6 @@
 import { HTTPException } from "hono/http-exception";
 
-import { db, ProjectStatus } from "@meetploy/db";
+import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
 
 /**
  * The project, if `userId` is a member of the organization that owns it.
@@ -14,7 +14,9 @@ export async function verifyProjectAccess(userId: string, projectId: string) {
 	});
 
 	const organizations = userOrgs.flatMap((uo) =>
-		uo.organization ? [uo.organization] : [],
+		uo.organization && uo.organization.status !== OrganizationStatus.DELETED
+			? [uo.organization]
+			: [],
 	);
 
 	const project = await db.query.project.findFirst({
@@ -37,5 +39,6 @@ export async function verifyProjectAccess(userId: string, projectId: string) {
 		organizationId: project.organizationId,
 		organizationPlan: organization?.plan ?? null,
 		latestDeploymentId: project.latestDeploymentId,
+		requestLogs: project.requestLogs,
 	};
 }

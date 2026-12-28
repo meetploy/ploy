@@ -18,10 +18,30 @@ const scalar = z.union([
 	z.null(),
 ]);
 const shortString = z.string().max(256);
+export const REVENUE_PROPERTY = "$revenue";
+export const CURRENCY_PROPERTY = "$currency";
+export const PURCHASE_EVENT = "$purchase";
+export const REFUND_EVENT = "$refund";
+export const MAX_REVENUE_MINOR = 1000000000000;
+const builtInEvents = ["$identify", PURCHASE_EVENT, REFUND_EVENT] as const;
+const BUILT_IN_EVENTS = new Set<string>(builtInEvents);
+const currencies = new Set(Intl.supportedValuesOf("currency"));
+export function isCurrency(value: string): boolean {
+	return currencies.has(value);
+}
+const revenueSchema = z
+	.object({
+		amountMinor: z
+			.number()
+			.int()
+			.refine((n) => n !== 0 && Math.abs(n) <= MAX_REVENUE_MINOR),
+		currency: z.string().refine(isCurrency),
+	})
+	.strict();
 const eventSchema = z
 	.object({
 		id: z.uuid(),
-		name: z.union([eventName, z.literal("$identify")]),
+		name: z.union([eventName, z.enum(builtInEvents)]),
 		version: z.number().int().min(1).max(1000).default(1),
 		timestamp: z.iso.datetime({ offset: true }),
 		anonymousId: z
@@ -34,6 +54,7 @@ const eventSchema = z
 			.record(propertyName, scalar)
 			.refine((p) => Object.keys(p).length <= 20)
 			.default({}),
+		revenue: revenueSchema.optional(),
 		context: z
 			.object({
 				page: z
@@ -192,12 +213,31 @@ export function normalizeEvent(
 			message: "Identify requires identity data",
 		});
 	}
-	const schema =
-		event.name === "$identify"
-			? { properties: {} }
-			: config.eventSchemas.find(
-					(s) => s.name === event.name && s.version === event.version,
-				);
+	if (event.revenue) {
+		if (source !== "server") {
+			throw new HTTPException(403, {
+				message: "Revenue can only be sent with a server analytics key",
+			});
+		}
+		if (
+			event.name === "$identify" ||
+			event.revenue.amountMinor < 0 !== (event.name === REFUND_EVENT)
+		) {
+			throw new HTTPException(400, {
+				message:
+					"Revenue is a negative amount on $refund and a positive amount on any other event",
+			});
+		}
+	} else if (event.name === PURCHASE_EVENT || event.name === REFUND_EVENT) {
+		throw new HTTPException(400, {
+			message: `${event.name} requires revenue`,
+		});
+	}
+	const schema = BUILT_IN_EVENTS.has(event.name)
+		? { properties: {} }
+		: config.eventSchemas.find(
+				(s) => s.name === event.name && s.version === event.version,
+			);
 	if (!schema) {
 		throw new HTTPException(400, { message: "Event schema is not registered" });
 	}
@@ -231,6 +271,10 @@ export function normalizeEvent(
 		)
 	) {
 		throw new HTTPException(400, { message: "Unregistered event property" });
+	}
+	if (event.revenue) {
+		properties[REVENUE_PROPERTY] = event.revenue.amountMinor;
+		properties[CURRENCY_PROPERTY] = event.revenue.currency;
 	}
 	const dimensions: Record<string, string> = {};
 	for (const [key, value] of Object.entries(event.context?.campaign ?? {})) {

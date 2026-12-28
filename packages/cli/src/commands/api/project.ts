@@ -10,8 +10,10 @@ import { Command, Option } from "commander";
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
 import { printDeploymentUrls } from "./deployment.js";
+import { createErrorAlertsCommand } from "./error-alerts.js";
 import { createLogsCommand } from "./logs.js";
 import { fetchOrganizations } from "./org.js";
+import { createRequestLogsCommand } from "./request-logs.js";
 import { createSandboxPolicyCommand } from "./sandbox-policy.js";
 import { createSandboxRecipeCommand } from "./sandbox-recipe.js";
 import { createSandboxCommand } from "./sandbox.js";
@@ -55,6 +57,7 @@ export interface ProjectListOptions {
 }
 
 export interface ProjectDeployOptions {
+	clearCache?: boolean;
 	json?: boolean;
 }
 
@@ -170,6 +173,10 @@ export function createProjectCommand(): Command {
 		.command("deploy <projectId> <ref>")
 		.alias("redeploy")
 		.description("Deploy a project from a git ref (branch, tag, or commit)")
+		.option(
+			"--clear-cache",
+			"Build in a fresh environment instead of reusing the branch's build cache",
+		)
 		.option("--json", "Output as JSON")
 		.addHelpText(
 			"after",
@@ -179,6 +186,7 @@ export function createProjectCommand(): Command {
 				"  ploy api project deploy proj123 main",
 				"  ploy api project deploy proj123 v1.0.0",
 				"  ploy api project deploy proj123 abc1234 --json",
+				"  ploy api project redeploy proj123 main --clear-cache",
 			].join("\n"),
 		)
 		.action(
@@ -213,6 +221,8 @@ export function createProjectCommand(): Command {
 		});
 
 	project.addCommand(createLogsCommand());
+	project.addCommand(createErrorAlertsCommand());
+	project.addCommand(createRequestLogsCommand());
 	project.addCommand(createSandboxPolicyCommand());
 	project.addCommand(createSandboxRecipeCommand());
 	project.addCommand(createSandboxCommand());
@@ -810,7 +820,7 @@ export async function deployProject(
 			"/projects/{id}/deploy",
 			{
 				params: { path: { id: projectId } },
-				body: { ref },
+				body: options.clearCache ? { ref, clearCache: true } : { ref },
 			},
 		)) as {
 			data?: DeployResponse;

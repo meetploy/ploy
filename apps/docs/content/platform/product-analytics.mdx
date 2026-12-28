@@ -1,6 +1,6 @@
 ---
 title: Product Analytics
-description: Identify consenting users, find their events and inspect connected Web and request activity
+description: Identify consenting users in Ploy Product Analytics, search for a person, and inspect their application events alongside connected Web and request activity.
 icon: Users
 ---
 
@@ -150,6 +150,35 @@ await fetch("https://analytics.example/v1/product-analytics/ingest", {
 
 Only run this after the relevant consent. Browser ingestion requires an allowed exact origin. Use `pa_srv_` keys only from servers, never browsers. Server events can include the same explicit identity object and the consented anonymous context; webhook producers must retain that context themselves when relating a later purchase to an earlier visit.
 
+### Record revenue
+
+Add `revenue` to any event your server sends with a `pa_srv_` key. The amount is an integer in the currency's minor units (cents for USD) and the currency is an uppercase ISO 4217 code. The **Revenue** view sums these amounts per currency, and the event keeps its identity, context and properties, so revenue can be related to the visit or campaign that led to it.
+
+```typescript
+import { createAnalyticsServer } from "@meetploy/analytics";
+
+const analytics = createAnalyticsServer({
+	endpoint: "https://analytics.example/v1/product-analytics/ingest",
+	secretKey: process.env.ANALYTICS_SERVER_KEY!,
+});
+analytics.setConsent(true);
+analytics.track("checkout.completed", {
+	anonymousId,
+	identity: { distinctId: "user_123" },
+	properties: { plan: "pro" },
+	revenue: { amountMinor: 1999, currency: "USD" },
+});
+// A refund is a $refund event with a negative amount.
+analytics.track("$refund", {
+	anonymousId,
+	identity: { distinctId: "user_123" },
+	revenue: { amountMinor: -1999, currency: "USD" },
+});
+await analytics.flush();
+```
+
+Over HTTP, the same `revenue` object goes next to `properties` in the event. `$purchase` and `$refund` are reserved like `$identify` and need no registered schema; any other event with revenue must be registered as usual, and revenue does not count toward its 20 properties. Revenue must be positive, except on `$refund` where it must be negative. Events sent with a browser key cannot carry revenue, so the Revenue view only counts what your server reports. Send revenue only after your server has confirmed the payment with your payment provider.
+
 ## Find people and inspect events
 
 In **People**, enter an exact user ID, email or organization ID and choose **Search people**. Email lookup is case-insensitive. The optional **Organization filter** narrows results, so an email and organization can be searched together. Personal-data fields are encrypted at rest; lookup uses project-keyed hashes, not a global email index. Identity is never merged merely because two profiles share an email or organization.
@@ -193,9 +222,9 @@ Owners and admins can delete product events in **Events → Event explorer**. **
 
 Overview, dimension, funnel, retention and journey reports are calculated from the remaining events, so they reflect a deletion immediately. A profile whose contexts have no events left is removed with its aliases. If your app sends an event with a deleted event ID again, it is acknowledged as a duplicate and not stored, so client retries cannot restore it. Monthly quota already used by a deleted event is not refunded.
 
-Revenue facts can be deleted the same way from the **Revenue** ledger. A deleted fact leaves the revenue totals, and a later re-signed delivery of the same fact is acknowledged as a duplicate without being stored.
+Revenue events can also be deleted from the **Revenue** ledger, by row or for every listed event in a currency. A deleted event leaves the revenue totals, and a later resend with the same event ID is acknowledged as a duplicate without being stored.
 
-Each deletion is recorded with who deleted, when, how many rows and which filter, but not the deleted content. The record is available from the `GET /projects/{projectId}/product-analytics/deletions` API, and the delete operations are available as `DELETE /projects/{projectId}/product-analytics/events/{eventId}`, `DELETE /projects/{projectId}/product-analytics/events`, `DELETE /projects/{projectId}/product-analytics/revenue/events/{sourceId}/{eventId}` and `DELETE /projects/{projectId}/product-analytics/revenue/events`.
+Each deletion is recorded with who deleted, when, how many rows and which filter, but not the deleted content. The record is available from the `GET /projects/{projectId}/product-analytics/deletions` API, and the delete operations are available as `DELETE /projects/{projectId}/product-analytics/events/{eventId}`, `DELETE /projects/{projectId}/product-analytics/events`, `DELETE /projects/{projectId}/product-analytics/revenue/events/{eventId}` and `DELETE /projects/{projectId}/product-analytics/revenue/events`.
 
 When a browser-asserted profile is promoted to a server-asserted one, untrusted browser contexts are detached unless the server explicitly authorizes them. These detached contexts remain pseudonymous and are not reached by a later person erasure; they follow their own expiry. Use full product analytics deletion if you need to remove all retained product events rather than only the currently associated identity.
 

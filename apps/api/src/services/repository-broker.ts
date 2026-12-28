@@ -4,6 +4,10 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
+import {
+	getGitHubRepositoryAccess,
+	listGitHubRepositoryAccess,
+} from "@/services/repository-access.js";
 
 import {
 	sql,
@@ -139,7 +143,8 @@ export async function configureBroker(
 	}
 	return brokerMetadata(b);
 }
-export async function eligibleRepositories(ownerUserId: string) {
+/** The user's stored repositories whose GitHub App installation is active. */
+async function connectedRepositories(ownerUserId: string) {
 	const repos = await db.query.repository.findMany({
 		where: {
 			userId: ownerUserId,
@@ -149,7 +154,11 @@ export async function eligibleRepositories(ownerUserId: string) {
 	});
 	const installations = await db.query.githubInstallation.findMany({
 		where: {
-			userId: ownerUserId,
+			id: {
+				in: repos.flatMap((r) =>
+					r.githubInstallationId ? [r.githubInstallationId] : [],
+				),
+			},
 			deleted: false,
 			suspendedAt: { isNull: true },
 		},
@@ -162,11 +171,49 @@ export async function eligibleRepositories(ownerUserId: string) {
 			allowed.has(r.githubInstallationId),
 	);
 }
+/** GitHub decides, asked with the user's own connection, what may be shared. */
+async function gitHubAnswer<T>(answer: Promise<T>): Promise<T> {
+	try {
+		return await answer;
+	} catch (error) {
+		if (error instanceof HTTPException && error.status < 500) {
+			deny(error.message);
+		}
+		throw error;
+	}
+}
+/** The repositories a user can choose from when they approve `permissions`. */
+export async function eligibleRepositories(
+	ownerUserId: string,
+	permissions: string[],
+) {
+	const repos = await connectedRepositories(ownerUserId);
+	if (repos.length === 0) {
+		return [];
+	}
+	const access = await gitHubAnswer(listGitHubRepositoryAccess(ownerUserId));
+	return repos.filter((r) => {
+		const granted = access.get(r.githubId!);
+		return granted && (granted.push || !permissions.includes("publish"));
+	});
+}
+export async function assertGitHubAccess(
+	ownerUserId: string,
+	githubId: number | null,
+	publish: boolean,
+) {
+	const { push } = await gitHubAnswer(
+		getGitHubRepositoryAccess(ownerUserId, githubId),
+	);
+	if (publish && !push) {
+		deny("Publishing needs write access to the repository on GitHub");
+	}
+}
 export async function selectedRepository(g: Grant) {
 	if (!g.repositorySnapshot || !g.repositoryId) {
 		deny();
 	}
-	const repo = (await eligibleRepositories(g.ownerUserId)).find(
+	const repo = (await connectedRepositories(g.ownerUserId)).find(
 		(r) => r.id === g.repositoryId,
 	);
 	if (
@@ -180,7 +227,6 @@ export async function selectedRepository(g: Grant) {
 	const installation = await db.query.githubInstallation.findFirst({
 		where: {
 			id: repo.githubInstallationId,
-			userId: g.ownerUserId,
 			deleted: false,
 			suspendedAt: { isNull: true },
 		},
@@ -259,12 +305,17 @@ export async function approveRepositoryConsent(
 	repositoryId: string,
 ) {
 	const { b, g } = await pendingConsent(id, ticket, ownerUserId);
-	const repo = (await eligibleRepositories(ownerUserId)).find(
+	const repo = (await connectedRepositories(ownerUserId)).find(
 		(r) => r.id === repositoryId,
 	);
 	if (!repo || !repo.githubInstallationId || repo.githubId === null) {
 		deny();
 	}
+	await assertGitHubAccess(
+		ownerUserId,
+		repo.githubId,
+		g.permissions.includes("publish"),
+	);
 	const providerRepositoryId = `github_${repo.githubId}`;
 	const { updated, superseded } = await db.transaction(async (tx) => {
 		const current = await tx.query.serviceRepositoryBroker.findFirst({
@@ -408,6 +459,16 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 		deny();
 	}
 	const { repo, installation } = await selectedRepository(g);
+	// Installation tokens are not branch-scoped, so the trusted service enforces its
+	// branch policy. Refuse to mint for a command that declares the default branch.
+	if (input.command && input.command.branch === repo.defaultBranch) {
+		deny("Publishing to the repository default branch is not allowed");
+	}
+	await assertGitHubAccess(
+		g.ownerUserId,
+		repo.githubId,
+		input.operation !== "read",
+	);
 	const scopeHash = taskScopeHash(input);
 	const context = {
 		brokerId: b.id,

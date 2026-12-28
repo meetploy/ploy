@@ -13,6 +13,7 @@ import {
 } from "@meetploy/db";
 import {
 	getInboundEmail,
+	inboundObjectExpiresAt,
 	InboundEmailTooLargeError,
 	resolveInboundRecipient,
 	queueOwnerFailure,
@@ -20,6 +21,7 @@ import {
 	EmailError,
 	isReplyRelayAddress,
 	relayReply,
+	composeInboundEmail,
 } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { EMAIL_TRIGGER_HEADER } from "@meetploy/shared";
@@ -37,6 +39,14 @@ const LEASE_MS = 5 * 60 * 1000;
 export const EMAIL_RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000];
 /** One delivery attempt, bounded so a slow handler cannot stall the job. */
 const DELIVERY_TIMEOUT_MS = 2 * 60 * 1000;
+/** Times one message waits for a sending limit to reset before it fails normally. */
+export const EMAIL_LIMIT_MAX_DEFERRALS = 3;
+/** The per-recipient limit counts emails per hour. */
+const RECIPIENT_LIMIT_WAIT_MS = 60 * 60 * 1000;
+/** Spreads deferred deliveries so they do not all retry the moment a limit resets. */
+const LIMIT_JITTER_MS = 10 * 60 * 1000;
+/** A deferred attempt must run at least this long before the stored copy expires. */
+const EXPIRY_MARGIN_MS = 6 * 60 * 60 * 1000;
 
 interface HandlerResult {
 	success?: boolean;
@@ -96,7 +106,7 @@ async function finish(
 		updated.length > 0 &&
 		values.status === EmailInboundStatus.FAILED &&
 		values.error &&
-		row.error === null
+		isFirstFailure(row)
 	) {
 		await recordInboundFailure(row, values.error, database);
 	}
@@ -113,7 +123,7 @@ async function finishFailure(
 			{ ...values, status: EmailInboundStatus.FAILED },
 			tx,
 		);
-		if (changed && row.error === null) {
+		if (changed && isFirstFailure(row)) {
 			await queueOwnerFailure(row.id, tx);
 		}
 		await queueSenderFailure(row.id, "delivery_failed", tx);
@@ -141,12 +151,85 @@ async function retryOrFail(row: InboundRow, error: string): Promise<void> {
 				),
 			)
 			.returning({ id: tables.emailInbound.id });
-		// A rolled-back first failure leaves error null, even if a new claim raised attempts.
-		if (updated.length > 0 && row.error === null) {
+		if (updated.length > 0 && isFirstFailure(row)) {
 			await recordInboundFailure(row, error, tx);
 			await queueOwnerFailure(row.id, tx);
 		}
 	});
+}
+
+/**
+ * A rolled-back first failure leaves error null, even if a new claim raised
+ * attempts. A wait for a sending limit sets error without counting an attempt,
+ * so after one the first counted attempt is the first failure.
+ */
+function isFirstFailure(row: InboundRow): boolean {
+	return row.error === null || (row.limitDeferrals > 0 && row.attempts === 1);
+}
+
+/** When a delivery a sending limit refused may run again, or null for other errors. */
+export function limitResumesAt(
+	code: string | undefined,
+	now = new Date(),
+): Date | null {
+	const jitter = 60_000 + Math.floor(Math.random() * LIMIT_JITTER_MS);
+	if (code === "quota_exceeded") {
+		return new Date(
+			Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) +
+				jitter,
+		);
+	}
+	if (code === "recipient_rate_limited") {
+		return new Date(now.getTime() + RECIPIENT_LIMIT_WAIT_MS + jitter);
+	}
+	return null;
+}
+
+/**
+ * Postpones a delivery refused by a daily or per-recipient sending limit until
+ * the limit resets. The wait does not use up an attempt and sends no failure
+ * notices. Returns false once the message has waited its share, or when its
+ * stored copy would expire first; it then fails like any other error.
+ */
+async function deferForLimit(
+	row: InboundRow,
+	code: string | undefined,
+	error: string,
+): Promise<boolean> {
+	const resumeAt = limitResumesAt(code);
+	if (
+		!resumeAt ||
+		row.limitDeferrals >= EMAIL_LIMIT_MAX_DEFERRALS ||
+		resumeAt.getTime() >
+			inboundObjectExpiresAt(row.createdAt).getTime() - EXPIRY_MARGIN_MS
+	) {
+		return false;
+	}
+	await db.transaction(async (tx) => {
+		const updated = await tx
+			.update(tables.emailInbound)
+			.set({
+				attempts: sql`greatest(${tables.emailInbound.attempts} - 1, 0)`,
+				limitDeferrals: sql`${tables.emailInbound.limitDeferrals} + 1`,
+				nextAttemptAt: resumeAt,
+				error: error.slice(0, 1000),
+			})
+			.where(
+				and(
+					eq(tables.emailInbound.id, row.id),
+					eq(tables.emailInbound.status, EmailInboundStatus.RECEIVED),
+				),
+			)
+			.returning({ id: tables.emailInbound.id });
+		if (updated.length > 0) {
+			await recordInboundFailure(
+				row,
+				`${error} Delivery is retried after ${resumeAt.toISOString()}.`,
+				tx,
+			);
+		}
+	});
+	return true;
 }
 
 /**
@@ -161,6 +244,12 @@ async function relayInboundEmail(
 	try {
 		result = await relayReply(row, raw);
 	} catch (error) {
+		if (
+			error instanceof EmailError &&
+			(await deferForLimit(row, error.code, error.message))
+		) {
+			return;
+		}
 		if (error instanceof EmailError && error.code !== "send_failed") {
 			await finish(row, {
 				status: EmailInboundStatus.FAILED,
@@ -268,6 +357,21 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 		return;
 	}
 
+	const composed = await composeInboundEmail(row, raw);
+	if (composed) {
+		await finish(row, {
+			status:
+				"sent" in composed
+					? EmailInboundStatus.RELAYED
+					: EmailInboundStatus.DROPPED,
+			failureNotificationsAllowed: false,
+			size: raw.byteLength,
+			error: "dropped" in composed ? composed.dropped : null,
+			deliveredAt: "sent" in composed ? new Date() : null,
+		});
+		return;
+	}
+
 	let response: Response;
 	try {
 		response = await handlerInternalFetch(
@@ -317,15 +421,18 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 		});
 		return;
 	}
-	await retryOrFail(
-		row,
-		result.error ?? `The email() handler failed (HTTP ${response.status}).`,
-	);
+	const error =
+		result.error ?? `The email() handler failed (HTTP ${response.status}).`;
+	if (await deferForLimit(row, result.code, error)) {
+		return;
+	}
+	await retryOrFail(row, error);
 }
 
 /**
  * Delivers received email that is due: new messages right away, failed
- * attempts after a backoff of 30 seconds, 2 minutes and 10 minutes.
+ * attempts after a backoff of 30 seconds, 2 minutes and 10 minutes, and
+ * attempts a sending limit refused once that limit resets.
  */
 export async function processEmailInboundJob(): Promise<void> {
 	const rows = await claimDueMessages();

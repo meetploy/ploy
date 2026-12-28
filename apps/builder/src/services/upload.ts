@@ -12,10 +12,13 @@ import {
 	ASSET_INDEX_OBJECT_NAME,
 	encodeModulePack,
 	isWorkerJavaScriptModulePath,
+	hasDotSegment,
+	manifestMainModule,
 	MODULE_PACK_OBJECT_NAME,
 	type ModulePackModule,
 	getS3Config,
 	DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES,
+	dynamicWorkerModuleCodeBytes,
 	MAX_DYNAMIC_WORKER_CODE_BYTES,
 	serializeAssetIndex,
 } from "@meetploy/shared";
@@ -36,57 +39,60 @@ function formatSize(bytes: number): string {
 		: `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-function totalWorkerCodeBytes(modules: ModulePackModule[]): number {
-	return modules.reduce((sum, module) => sum + module.content.byteLength, 0);
+interface ModuleCodeSize {
+	path: string;
+	bytes: number;
 }
 
 function describeLargestModules(
-	modules: ModulePackModule[],
+	sizes: ModuleCodeSize[],
 	count: number,
 ): string {
-	return [...modules]
-		.sort((a, b) => b.content.byteLength - a.content.byteLength)
+	return [...sizes]
+		.sort((a, b) => b.bytes - a.bytes)
 		.slice(0, count)
-		.map(
-			(module) => `${module.path} (${formatSize(module.content.byteLength)})`,
-		)
+		.map(({ path, bytes }) => `${path} (${formatSize(bytes)})`)
 		.join(", ");
 }
 
-/** Logs the worker code size to the build log, warning well before the limit. */
-export function reportWorkerCodeSize(
+/**
+ * Measures worker code the way the runtime does (see
+ * dynamicWorkerModuleCodeBytes), logs it, warns well before the limit and
+ * fails the build when it is over, so an oversized worker never goes live.
+ */
+export function checkWorkerCodeSize(
 	deploymentId: string,
 	modules: ModulePackModule[],
 ): void {
-	const totalBytes = totalWorkerCodeBytes(modules);
+	const sizes = modules.map((module) => ({
+		path: module.path,
+		bytes: dynamicWorkerModuleCodeBytes(module),
+	}));
+	const totalBytes = sizes.reduce((sum, { bytes }) => sum + bytes, 0);
 	const percent = Math.round((totalBytes / MAX_WORKER_BUNDLE_BYTES) * 100);
+	const limit = `${formatSize(MAX_WORKER_BUNDLE_BYTES)} (${String(MAX_WORKER_BUNDLE_BYTES)} bytes)`;
+	const wasmNote = modules.some((module) => module.path.endsWith(".wasm"))
+		? " WebAssembly modules count twice because the runtime also loads them as `<path>?module`."
+		: "";
 	addLogEntry(
 		deploymentId,
 		BuildLogLevel.INFO,
-		`Worker code size: ${formatSize(totalBytes)} across ${String(modules.length)} modules (${String(percent)}% of the ${formatSize(MAX_WORKER_BUNDLE_BYTES)} limit). Largest modules: ${describeLargestModules(modules, REPORTED_LARGEST_MODULES)}`,
+		`Worker code size: ${formatSize(totalBytes)} across ${String(modules.length)} modules (${String(percent)}% of the ${formatSize(MAX_WORKER_BUNDLE_BYTES)} limit). Largest modules: ${describeLargestModules(sizes, REPORTED_LARGEST_MODULES)}`,
 	);
 
-	if (
-		totalBytes > MAX_WORKER_BUNDLE_BYTES * WORKER_CODE_SIZE_WARNING_RATIO &&
-		totalBytes <= MAX_WORKER_BUNDLE_BYTES
-	) {
+	if (totalBytes > MAX_WORKER_BUNDLE_BYTES) {
+		throw new Error(
+			`Worker bundle is too large: ${formatSize(totalBytes)} (${String(totalBytes)} bytes) of worker code exceeds the ${limit} limit (the runtime refuses workers over ${String(MAX_DYNAMIC_WORKER_CODE_BYTES)} bytes, ${String(DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES)} of which are reserved for platform modules). Largest modules: ${describeLargestModules(sizes, 5)}.${wasmNote} Reduce the server bundle size, e.g. by moving large dependencies or data files out of the worker.`,
+		);
+	}
+
+	if (totalBytes > MAX_WORKER_BUNDLE_BYTES * WORKER_CODE_SIZE_WARNING_RATIO) {
 		addLogEntry(
 			deploymentId,
 			BuildLogLevel.WARNING,
-			`Worker code uses ${String(percent)}% of the ${formatSize(MAX_WORKER_BUNDLE_BYTES)} limit. Builds over the limit fail; consider moving large dependencies or data files out of the worker.`,
+			`Worker code uses ${String(percent)}% of the ${limit} limit. Builds over the limit fail; consider moving large dependencies or data files out of the worker.${wasmNote}`,
 		);
 	}
-}
-
-export function assertWorkerCodeSize(modules: ModulePackModule[]): void {
-	const totalBytes = totalWorkerCodeBytes(modules);
-	if (totalBytes <= MAX_WORKER_BUNDLE_BYTES) {
-		return;
-	}
-
-	throw new Error(
-		`Worker bundle is too large: ${formatSize(totalBytes)} (${String(totalBytes)} bytes) of worker code exceeds the ${formatSize(MAX_WORKER_BUNDLE_BYTES)} limit. Largest modules: ${describeLargestModules(modules, 5)}. Reduce the server bundle size, e.g. by moving large dependencies or data files out of the worker.`,
-	);
 }
 
 const gzipAsync = promisify(gzip);
@@ -303,6 +309,12 @@ async function collectFilesForUpload(
 				});
 			}
 
+			if (hasDotSegment(s3Key)) {
+				throw new Error(
+					`Cannot upload ${relativePath}: "." and ".." are not allowed as folder or file names`,
+				);
+			}
+
 			const contentType = getContentType(s3Key);
 			files.push({ s3Key, fullPath, contentType });
 		}
@@ -390,10 +402,10 @@ async function prepareModulePack(
 			delete manifestAssets.index;
 		}
 	}
-	const mainModule =
-		typeof manifest.mainModule === "string"
-			? manifest.mainModule.replace(/^\.\//, "")
-			: undefined;
+	const mainModule = manifestMainModule(manifest.mainModule);
+	if (!mainModule) {
+		delete manifest.mainModule;
+	}
 
 	const filesByPath = new Map<string, FileToUpload>();
 	for (const file of files) {
@@ -455,8 +467,7 @@ async function prepareModulePack(
 		});
 	}
 
-	reportWorkerCodeSize(deploymentId, modules);
-	assertWorkerCodeSize(modules);
+	checkWorkerCodeSize(deploymentId, modules);
 
 	const encodedPack = encodeModulePack({
 		entrypoint,

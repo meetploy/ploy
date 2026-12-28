@@ -16,10 +16,14 @@ import {
 	MAX_SERVICE_DEPTH,
 	acquireServiceCallSlot,
 	isScopedPathAllowed,
+	NEXTJS_SELF_HOST,
+	nextjsCacheRuntimePath,
+	nextjsSelfServiceProps,
 	runtimeServiceScopes,
 	scopeDeploymentRequest,
 	serviceInvocationDepth,
 	type DeploymentServiceProps,
+	type ScopedServiceProps,
 	type ScopedServiceTargets,
 	sandboxScopeToken,
 } from "./scoped-service.js";
@@ -131,6 +135,7 @@ describe("runtime service scopes", () => {
 		expect(isScopedPathAllowed(db, "/runtime/other-org/db-1")).toBe(false);
 		expect(isScopedPathAllowed(db, "/runtime/org/db-1/extra")).toBe(false);
 		expect(isScopedPathAllowed(db, "/invalidate/db-1")).toBe(false);
+		expect(isScopedPathAllowed(db, "/databases/db-1")).toBe(false);
 	});
 
 	it("rejects other broker resources and direct broker routes", () => {
@@ -239,7 +244,7 @@ describe("runtime service scopes", () => {
 		expect(source).toContain(
 			'if (trustedInternal && request.headers.get("X-Ploy-Email-Trigger") === "true") {',
 		);
-		expect(source).toContain("await emailHandlerModule.email(inbound.message");
+		expect(source).toContain("emailHandlerModule.email(inbound.message");
 
 		const withoutEmail = generateWrapperCode({
 			...config,
@@ -299,6 +304,35 @@ describe("fetchScopedService", () => {
 		expect(t.calls[0]?.service).toBe("db");
 	});
 
+	it.each<[string, Partial<ScopedServiceProps>, Record<string, string>]>([
+		["the binding", { requestLogs: "off" }, {}],
+		["the request", {}, { "X-Ploy-Request-Logs": "off" }],
+	])(
+		"hides the request from the service if %s says so",
+		async (_what, props, headers) => {
+			const t = targets();
+			await fetchScopedService(
+				new Request("http://db/runtime/org/db-1", {
+					method: "POST",
+					body: "{}",
+					headers: {
+						"X-Request-Id": "request",
+						"X-Ploy-Attempt-Id": "attempt",
+						traceparent: "trace",
+						...headers,
+					},
+				}),
+				t,
+				scopes.db && { ...scopes.db, ...props },
+			);
+			const sent = t.calls[0].request.headers;
+			expect(sent.get("X-Ploy-Request-Logs")).toBe("off");
+			for (const name of ["X-Request-Id", "X-Ploy-Attempt-Id", "traceparent"]) {
+				expect(sent.has(name), name).toBe(false);
+			}
+		},
+	);
+
 	it("refuses out-of-scope requests without contacting any service", async () => {
 		const t = targets();
 		for (const url of [
@@ -344,6 +378,7 @@ describe("fetchScopedService", () => {
 		);
 		const headers = t.calls[0].request.headers;
 		expect(headers.get("X-Ploy-Asset-Fetch")).toBe("deployment");
+		expect(headers.get("X-Ploy-Asset-Project")).toBe("project");
 		expect(headers.get("X-Ploy-Host")).toBe("app.example");
 		expect(headers.get("X-Ploy-Cron-Trigger")).toBeNull();
 		expect(headers.get("X-Ploy-Project-Id")).toBeNull();
@@ -435,7 +470,7 @@ describe("service bindings", () => {
 			'import { initializeService } from "./__ploy_runtime/service-runtime.js";',
 		);
 		expect(wrapper).toContain(
-			'userEnv.API = initializeService(platformEnv.__ployService_API, "http://api.ploy.dev/", { context: request });',
+			'userEnv.API = initializeService(platformEnv.__ployService_API, "http://api.ploy.dev/", { context: { headers: request.headers } });',
 		);
 		expect(wrapper).not.toContain("userEnv.__ployService_API");
 	});
@@ -596,9 +631,33 @@ describe("sandbox bindings", () => {
 			sandboxBindings: [{ bindingName: "Sandbox" }],
 		});
 		expect(wrapper).toContain(
-			'userEnv.Sandbox = initializeSandbox("Sandbox", withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", {"organizationId":"org","projectId":"project","deploymentId":"deployment"});',
+			'userEnv.Sandbox = initializeSandbox("Sandbox", withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", { ...{"organizationId":"org","projectId":"project","deploymentId":"deployment"}, capabilities: __ploySandboxCapabilities });',
 		);
 		expect(wrapper).not.toMatch(/Bearer|eyJ/);
+	});
+
+	it("asks for the capabilities through the scoped service, not at load", async () => {
+		const wrapper = generateWrapperCode({
+			...config,
+			sandboxBindings: [{ bindingName: "Sandbox" }, { bindingName: "Other" }],
+		});
+		expect(
+			wrapper.match(/await sandboxCapabilities\(.*\)/g),
+			"one question for all sandbox bindings",
+		).toEqual([
+			'await sandboxCapabilities(withDiagnosticContext(platformEnv.__ploySandbox, request), ctx, request.headers.get("X-Ploy-Cron-Trigger") === "true")',
+		]);
+		expect(wrapper).not.toContain("launchTtlSeconds");
+		expect(generateWrapperCode(config)).not.toContain("sandboxCapabilities");
+
+		const t = targets();
+		const response = await fetchScopedService(
+			new Request("http://sandbox/v1/sandboxes/capabilities"),
+			t,
+			sandboxScopes.sandbox,
+		);
+		expect(response.status).toBe(200);
+		expect(t.calls[0]?.service).toBe("sandbox");
 	});
 
 	it("signs the pinned scope into every call and replaces a caller's token", async () => {
@@ -709,5 +768,138 @@ describe("AI token service", () => {
 			deploymentId: "deployment",
 		});
 		expect((await call(undefined)).status).toBe(403);
+	});
+});
+
+describe("Next.js ISR cache bindings", () => {
+	const base = {
+		organizationId: "org",
+		projectId: "project",
+		deploymentId: "deployment",
+		databaseIds: [],
+		brokerResources: [],
+		hasAuthBinding: false,
+		hasEmailBinding: false,
+		hasAssetsBinding: false,
+	};
+	const isrScopes = runtimeServiceScopes({ ...base, nextjsCache: true });
+	const ownPrefix = "/runtime/org/project/deployment/nextjs-cache/project/isr/";
+
+	it("adds no cache loopback unless the deployment opted in", () => {
+		expect(runtimeServiceScopes(base).nextjsCache).toBeUndefined();
+		expect(
+			runtimeServiceScopes({ ...base, nextjsCache: false }).nextjsCache,
+		).toBeUndefined();
+	});
+
+	it("pins the cache loopback to the deployment's own broker prefix", () => {
+		expect(nextjsCacheRuntimePath("org", "project", "deployment")).toBe(
+			ownPrefix,
+		);
+		expect(isrScopes.nextjsCache).toEqual({
+			service: "broker",
+			prefixes: [ownPrefix],
+		});
+		// The ordinary broker scope never gains the cache prefix.
+		expect(isrScopes.broker).toBeUndefined();
+		const withQueue = runtimeServiceScopes({
+			...base,
+			nextjsCache: true,
+			brokerResources: [{ type: "queue", id: "queue-1", name: "orders" }],
+		});
+		expect(isScopedPathAllowed(withQueue.broker!, `${ownPrefix}get`)).toBe(
+			false,
+		);
+	});
+
+	it("allows the wrapper's cache endpoint and nothing beyond it", () => {
+		const source = generateWrapperCode({
+			...config,
+			nextjsCache: true,
+		});
+		const [, path] =
+			/initializeNextjsCache\(.*?"http:\/\/broker(\/runtime\/[^"]*)"/.exec(
+				source,
+			) ?? [];
+		expect(path).toBe(ownPrefix);
+		const props = isrScopes.nextjsCache!;
+		for (const action of ["get", "set", "delete", "tags/get", "lock"]) {
+			expect(isScopedPathAllowed(props, `${path}${action}`)).toBe(true);
+		}
+		for (const forged of [
+			"/runtime/org/other-project/deployment/nextjs-cache/other-project/isr/get",
+			"/runtime/org/project/other-deployment/nextjs-cache/project/isr/get",
+			"/runtime/org/project/deployment/nextjs-cache/other-project/isr/get",
+			"/runtime/org/project/deployment/cache/cache-1/pages/get",
+			"/runtime/org/project/deployment/nextjs-cache/project/isr",
+		]) {
+			expect(isScopedPathAllowed(props, forged), forged).toBe(false);
+		}
+	});
+
+	it("refuses a forged cache path before it reaches the broker", async () => {
+		const t = targets();
+		for (const url of [
+			"http://broker/runtime/org/other-project/deployment/nextjs-cache/other-project/isr/get",
+			"http://broker/runtime/org/project/deployment/nextjs-cache/project/isr/../../../../other-project/deployment/nextjs-cache/other-project/isr/get",
+			"http://broker/runtime/org/project/deployment/nextjs-cache/project/isr/%2e%2e/%2e%2e/%2e%2e/%2e%2e/other-project/deployment/nextjs-cache/other-project/isr/get",
+		]) {
+			const response = await fetchScopedService(
+				new Request(url, { method: "POST", body: "{}" }),
+				t,
+				isrScopes.nextjsCache,
+			);
+			expect(response.status, url).toBe(403);
+		}
+		expect(t.calls).toHaveLength(0);
+
+		const allowed = await fetchScopedService(
+			new Request(`http://broker${ownPrefix}get`, {
+				method: "POST",
+				body: JSON.stringify({ key: "/", projectId: "other-project" }),
+			}),
+			t,
+			isrScopes.nextjsCache,
+		);
+		expect(allowed.status).toBe(200);
+		expect(t.calls[0]?.service).toBe("broker");
+	});
+
+	it("pins the self binding to the worker's own deployment", () => {
+		const props = nextjsSelfServiceProps("org", "project", "deployment");
+		expect(props).toEqual({
+			bindingName: "__ployNextSelf",
+			targetProjectId: "project",
+			targetDeploymentId: "deployment",
+			targetHost: NEXTJS_SELF_HOST,
+			callerProjectId: "project",
+			callerDeploymentId: "deployment",
+			callerOrganizationId: "org",
+		});
+		const scoped = scopeDeploymentRequest(
+			new Request("https://victim.example/pricing?dpl=other&x=1", {
+				method: "HEAD",
+				headers: {
+					"X-Ploy-Project-Id": "other-project",
+					"X-Ploy-Deployment-Id": "other-deployment",
+					"X-Ploy-Host": "victim.example",
+					"x-deployment-id": "other-deployment",
+					"x-prerender-revalidate": "preview-id",
+				},
+			}),
+			props,
+			0,
+			"request-id",
+		);
+		const url = new URL(scoped.url);
+		expect(url.host).toBe(NEXTJS_SELF_HOST);
+		expect(url.pathname).toBe("/pricing");
+		expect(url.searchParams.get("dpl")).toBeNull();
+		expect(url.searchParams.get("x")).toBe("1");
+		expect(scoped.headers.get("X-Ploy-Project-Id")).toBe("project");
+		expect(scoped.headers.get("X-Ploy-Deployment-Id")).toBe("deployment");
+		expect(scoped.headers.get("X-Ploy-Host")).toBe(NEXTJS_SELF_HOST);
+		expect(scoped.headers.get("x-deployment-id")).toBeNull();
+		expect(scoped.headers.get("x-prerender-revalidate")).toBe("preview-id");
 	});
 });

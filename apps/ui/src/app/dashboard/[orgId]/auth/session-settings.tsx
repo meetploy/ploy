@@ -9,6 +9,7 @@ import { Input, Label } from "@meetploy/storybook";
 
 import { SettingRow } from "./setting-row";
 
+const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
 const SECONDS_PER_DAY = 86400;
 const DEFAULT_CACHE_SECONDS = 300;
@@ -18,6 +19,7 @@ export interface SessionFields {
 	sessionUpdateAge: number;
 	sessionMaxLifetime: number | null;
 	sessionCookieCacheMaxAge: number;
+	accessTokenTtl: number;
 }
 
 export interface SessionDraft {
@@ -27,6 +29,7 @@ export interface SessionDraft {
 	maxAgeDays: string;
 	cache: boolean;
 	cacheSeconds: string;
+	accessMinutes: string;
 }
 
 export function sessionDraft(fields: SessionFields): SessionDraft {
@@ -46,6 +49,7 @@ export function sessionDraft(fields: SessionFields): SessionDraft {
 		cacheSeconds: String(
 			fields.sessionCookieCacheMaxAge || DEFAULT_CACHE_SECONDS,
 		),
+		accessMinutes: String(fields.accessTokenTtl / SECONDS_PER_MINUTE),
 	};
 }
 
@@ -62,6 +66,9 @@ export function sessionFields(draft: SessionDraft): SessionFields {
 		sessionCookieCacheMaxAge: draft.cache
 			? Math.round(Number(draft.cacheSeconds))
 			: 0,
+		accessTokenTtl: Math.round(
+			Number(draft.accessMinutes) * SECONDS_PER_MINUTE,
+		),
 	};
 }
 
@@ -107,6 +114,9 @@ export function sessionDraftError(draft: SessionDraft): string | null {
 		})
 	) {
 		return `Cache duration must be between 1 and ${AUTH_SESSION_LIMITS.cookieCacheMaxAge.max} seconds.`;
+	}
+	if (!inRange(fields.accessTokenTtl, AUTH_SESSION_LIMITS.accessTokenTtl)) {
+		return "Native access tokens must be valid between 5 minutes and 1 day.";
 	}
 	const error = authSessionSettingsError(fields);
 	return error ? `${error}.` : null;
@@ -231,6 +241,28 @@ export function SessionSettings({
 						/>
 					</div>
 				)}
+			</div>
+			<div className="max-w-xs space-y-2">
+				<Label htmlFor="accessTokenTtl">
+					Native access token lifetime (minutes)
+				</Label>
+				<Input
+					id="accessTokenTtl"
+					type="number"
+					min={AUTH_SESSION_LIMITS.accessTokenTtl.min / SECONDS_PER_MINUTE}
+					max={AUTH_SESSION_LIMITS.accessTokenTtl.max / SECONDS_PER_MINUTE}
+					step={1}
+					value={draft.accessMinutes}
+					disabled={disabled}
+					onChange={(e) => {
+						update({ accessMinutes: e.target.value });
+					}}
+				/>
+				<p className="text-xs text-muted-foreground">
+					Mobile apps signed in with an ID token refresh their access token this
+					often. Their refresh token follows the session lifetime and maximum
+					age above.
+				</p>
 			</div>
 			<p className="text-xs text-muted-foreground">
 				Existing sessions use a new lifetime from their next refresh. A higher

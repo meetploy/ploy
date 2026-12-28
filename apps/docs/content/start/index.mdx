@@ -1,6 +1,7 @@
 ---
 title: Getting Started
-description: Build type-safe Cloudflare Workers with Ploy Start framework.
+seoTitle: "Ploy Start: Type-Safe Worker Framework"
+description: "Get started with Ploy Start, a type-safe framework for Ploy workers: install @meetploy/start, add a ploy.yaml, and write your first typed route."
 icon: PlayCircle
 ---
 
@@ -85,7 +86,7 @@ my-worker/
 	},
 	"devDependencies": {
 		"@meetploy/cli": "latest",
-		"typescript": "^5.9.0"
+		"typescript": "7.1.2"
 	}
 }
 ```
@@ -177,7 +178,7 @@ const worker = ploy<PloyEnv>()
   .use(cors())                        // Adds middleware
   .get("/users", {...}, handler)      // Adds GET /users route
   .post("/users", {...}, handler)     // Adds POST /users route
-  .queue("TASKS", {...}, handler)     // Adds queue handler
+  .queue("tasks", {...}, handler)     // Adds queue handler
   .workflow("flow", {...}, handler)   // Adds workflow handler
   .build();                           // Returns { fetch, message?, workflows? }
 ```

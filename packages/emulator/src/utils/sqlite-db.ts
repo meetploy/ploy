@@ -10,7 +10,14 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync, backup, type SQLInputValue } from "node:sqlite";
+import {
+	DatabaseSync,
+	backup,
+	type SQLInputValue,
+	type SQLOutputValue,
+} from "node:sqlite";
+
+import { registerVectorFunctions } from "@meetploy/shared";
 
 export interface RunResult {
 	changes: number;
@@ -18,6 +25,8 @@ export interface RunResult {
 }
 
 export interface Statement {
+	/** Whether the statement produces rows (SELECT, WITH, VALUES, RETURNING, …). */
+	reader: boolean;
 	run: (...params: unknown[]) => RunResult;
 	get: (...params: unknown[]) => unknown;
 	all: (...params: unknown[]) => unknown[];
@@ -29,16 +38,26 @@ export interface SqliteDatabase {
 	close: () => void;
 	pragma: (pragma: string) => void;
 	transaction: <T>(fn: () => T) => () => T;
+	/** Registers a SQL function on this connection, callable from triggers. */
+	function: (
+		name: string,
+		fn: (...args: SQLOutputValue[]) => SQLInputValue,
+	) => void;
 	dumpToBuffer: () => Promise<Buffer>;
 }
 
 export function openDatabase(filepath: string): SqliteDatabase {
 	const db = new DatabaseSync(filepath);
+	registerVectorFunctions(db);
 
 	return {
 		prepare(sql: string): Statement {
 			const stmt = db.prepare(sql);
 			return {
+				// columns() needs Node 22.16+; node:sqlite's all() also runs
+				// statements without rows, so treating them as readers is safe.
+				reader:
+					typeof stmt.columns === "function" ? stmt.columns().length > 0 : true,
 				run(...params: unknown[]): RunResult {
 					const result = stmt.run(...(params as SQLInputValue[]));
 					return {
@@ -61,6 +80,10 @@ export function openDatabase(filepath: string): SqliteDatabase {
 
 		close(): void {
 			db.close();
+		},
+
+		function(name, fn): void {
+			db.function(name, { varargs: true }, fn);
 		},
 
 		pragma(pragma: string): void {

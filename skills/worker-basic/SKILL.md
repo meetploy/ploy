@@ -46,7 +46,7 @@ out: dist
     "@meetploy/types": "latest"
   },
   "devDependencies": {
-    "typescript": "^5.0.0",
+    "typescript": "^7.1.2",
     "wrangler": "^3.0.0"
   }
 }

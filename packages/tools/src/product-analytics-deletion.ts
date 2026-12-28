@@ -7,11 +7,14 @@ import {
 	productAnalyticsDeletion,
 	productAnalyticsEvent,
 	productAnalyticsPerson,
-	productAnalyticsRevenueFact,
-	productAnalyticsRevenueInbox,
 	sql,
 	withStatementTimeout,
 } from "@meetploy/db";
+
+import {
+	CURRENCY_PROPERTY,
+	REVENUE_PROPERTY,
+} from "./product-analytics-validation.js";
 
 import type { ProductAnalyticsDeletionFilter, SQL } from "@meetploy/db";
 
@@ -20,27 +23,20 @@ export const PRODUCT_EVENT_SCOPE = "product";
 export const MAX_BULK_DELETE = 50000;
 const DAY_MS = 86400000;
 /**
- * How long after occurredAt ingest still accepts an event (24 hours) or a
- * revenue fact (30 days). A tombstone lives at least this long, even if a
- * shorter retention expired the deleted row sooner, so a resend can never
- * outlive it.
+ * Ingest accepts an event up to 24 hours after occurredAt. A tombstone lives at
+ * least this long, even if a shorter retention expired the deleted row sooner,
+ * so a resend can never outlive it.
  */
 const PRODUCT_REPLAY_DAYS = 2;
-const REVENUE_REPLAY_DAYS = 31;
-export function revenueEventScope(sourceId: string): string {
-	return `revenue:${sourceId}`;
-}
 export interface DeletionRange {
 	start: string;
 	end: string;
 	expectedCount: number;
 }
+/** revenue limits the deletion to events that carry revenue, optionally in one currency. */
 export type ProductEventDeletion =
-	| { eventId: string }
-	| (DeletionRange & { name?: string });
-export type RevenueFactDeletion =
-	| { sourceId: string; eventId: string }
-	| (DeletionRange & { currency?: string });
+	| { eventId: string; revenue?: boolean }
+	| (DeletionRange & { name?: string; revenue?: boolean; currency?: string });
 export interface AnalyticsDeletionResult {
 	deleted: number;
 	deletedPeople: number;
@@ -107,12 +103,11 @@ function deletionWindow(
 }
 async function assertMatchCount(
 	tx: Transaction,
-	table: typeof productAnalyticsEvent | typeof productAnalyticsRevenueFact,
 	where: SQL,
 	expectedCount: number,
 ) {
 	const result = await tx.execute<{ count: string }>(
-		sql`SELECT count(*)::text AS count FROM (SELECT 1 FROM ${table} WHERE ${where} LIMIT ${MAX_BULK_DELETE + 1}) matched`,
+		sql`SELECT count(*)::text AS count FROM (SELECT 1 FROM ${productAnalyticsEvent} WHERE ${where} LIMIT ${MAX_BULK_DELETE + 1}) matched`,
 	);
 	const count = Number(result.rows[0]?.count);
 	if (!Number.isSafeInteger(count)) {
@@ -178,11 +173,11 @@ async function pruneIdentityLinks(
 	return removed.rowCount ?? 0;
 }
 /**
- * Delete product events by ID or by the explorer filter. Every report is read
- * from the remaining events, so totals, journeys and actor counts follow
- * without a rollup to correct. Deleted IDs are remembered until they would
- * have expired, so a client retry is ignored as a duplicate. Monthly quota is
- * not refunded.
+ * Delete product events by ID or by the explorer filter; revenue limits it to
+ * the events that carry revenue. Every report is read from the remaining
+ * events, so totals, journeys and actor counts follow without a rollup to
+ * correct. Deleted IDs are remembered until they would have expired, so a
+ * client retry is ignored as a duplicate. Monthly quota is not refunded.
  */
 export async function deleteAnalyticsEvents(
 	projectId: string,
@@ -192,10 +187,13 @@ export async function deleteAnalyticsEvents(
 ): Promise<AnalyticsDeletionResult> {
 	return await withStatementTimeout(30000, async (tx) => {
 		const config = await lockAnalytics(tx, projectId);
+		const revenueOnly = target.revenue
+			? sql`AND properties ? ${REVENUE_PROPERTY}`
+			: sql``;
 		let where: SQL;
 		let filter: ProductAnalyticsDeletionFilter;
 		if ("eventId" in target) {
-			where = sql`project_id = ${projectId} AND event_id = ${target.eventId}`;
+			where = sql`project_id = ${projectId} AND event_id = ${target.eventId} ${revenueOnly}`;
 			filter = { eventId: target.eventId };
 		} else {
 			const { start, end } = deletionWindow(target, config.retentionDays, now);
@@ -203,18 +201,16 @@ export async function deleteAnalyticsEvents(
 			AND occurred_at >= ${start.toISOString()}::timestamp
 			AND occurred_at < ${end.toISOString()}::timestamp
 			AND expires_at > ${now.toISOString()}::timestamp
-			${target.name === undefined ? sql`` : sql`AND name = ${target.name}`}`;
+			${revenueOnly}
+			${target.name === undefined ? sql`` : sql`AND name = ${target.name}`}
+			${target.currency === undefined ? sql`` : sql`AND properties->>${CURRENCY_PROPERTY} = ${target.currency}`}`;
 			filter = {
 				start: target.start,
 				end: target.end,
 				...(target.name === undefined ? {} : { name: target.name }),
+				...(target.currency === undefined ? {} : { currency: target.currency }),
 			};
-			await assertMatchCount(
-				tx,
-				productAnalyticsEvent,
-				where,
-				target.expectedCount,
-			);
+			await assertMatchCount(tx, where, target.expectedCount);
 		}
 		const removed = await tx.execute<{ anonymousId: string; count: number }>(
 			sql`WITH removed AS (
@@ -243,80 +239,11 @@ export async function deleteAnalyticsEvents(
 		await recordDeletion(tx, {
 			projectId,
 			userId,
-			kind: "event",
+			kind: target.revenue ? "revenue" : "event",
 			filter,
 			deleted,
 		});
 		return { deleted, deletedPeople };
-	});
-}
-/**
- * Delete verified revenue facts and their inbox copies. Revenue totals are
- * summed from the remaining facts, and a re-signed resend of a deleted fact is
- * acknowledged as a duplicate without being stored again.
- */
-export async function deleteRevenueFacts(
-	projectId: string,
-	userId: string,
-	target: RevenueFactDeletion,
-	now = new Date(),
-): Promise<{ deleted: number }> {
-	return await withStatementTimeout(30000, async (tx) => {
-		const config = await lockAnalytics(tx, projectId);
-		let where: SQL;
-		let filter: ProductAnalyticsDeletionFilter;
-		if ("eventId" in target) {
-			where = sql`project_id = ${projectId} AND source_id = ${target.sourceId} AND event_id = ${target.eventId}`;
-			filter = { sourceId: target.sourceId, eventId: target.eventId };
-		} else {
-			const { start, end } = deletionWindow(target, config.retentionDays, now);
-			where = sql`project_id = ${projectId}
-			AND occurred_at >= ${start.toISOString()}::timestamp
-			AND occurred_at < ${end.toISOString()}::timestamp
-			AND expires_at > ${now.toISOString()}::timestamp
-			${target.currency === undefined ? sql`` : sql`AND currency = ${target.currency}`}`;
-			filter = {
-				start: target.start,
-				end: target.end,
-				...(target.currency === undefined ? {} : { currency: target.currency }),
-			};
-			await assertMatchCount(
-				tx,
-				productAnalyticsRevenueFact,
-				where,
-				target.expectedCount,
-			);
-		}
-		const removed = await tx.execute<{ deleted: number }>(
-			sql`WITH removed AS (
-				DELETE FROM ${productAnalyticsRevenueFact} WHERE ${where}
-				RETURNING source_id, event_id, occurred_at, expires_at
-			), inbox AS (
-				DELETE FROM ${productAnalyticsRevenueInbox} i USING removed r
-				WHERE i.project_id = ${projectId} AND i.source_id = r.source_id AND i.event_id = r.event_id
-			), remembered AS (
-				INSERT INTO ${productAnalyticsDeletedEvent} (project_id, scope, event_id, expires_at)
-				SELECT ${projectId}, 'revenue:' || source_id, event_id, GREATEST(expires_at, occurred_at + ${sql.raw(`INTERVAL '${REVENUE_REPLAY_DAYS} days'`)}) FROM removed
-				ON CONFLICT DO NOTHING
-			)
-			SELECT count(*)::int AS deleted FROM removed`,
-		);
-		const deleted = removed.rows[0]?.deleted ?? 0;
-		if ("eventId" in target) {
-			if (!deleted) {
-				throw new HTTPException(404, { message: "Revenue fact not found" });
-			}
-		} else {
-			assertDeletedCount(deleted, target.expectedCount);
-		}
-		await recordDeletion(tx, {
-			projectId,
-			userId,
-			kind: "revenue",
-			filter,
-			deleted,
-		});
-		return { deleted };
 	});
 }
 export async function listAnalyticsDeletions(projectId: string) {

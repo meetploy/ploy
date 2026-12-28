@@ -27,6 +27,8 @@ export const SESSION_CACHE_COOKIE = "ploy_session_data";
 export const SESSION_FRESH_COOKIE = "ploy_session_fresh";
 export const FLOW_COOKIE = "ploy_auth_flow";
 export const FLOW_TTL_SECONDS = 10 * 60;
+/** Set after a password sign-up or sign-in that still needs verification. */
+export const PENDING_VERIFICATION_COOKIE = "ploy_auth_verify";
 export const EMAIL_VERIFICATION_TTL_SECONDS = 24 * 60 * 60;
 export const PASSWORD_RESET_TTL_SECONDS = 60 * 60;
 export const MAGIC_LINK_TTL_SECONDS = 15 * 60;
@@ -42,6 +44,8 @@ export interface SessionPayload {
 	exp: number;
 	jti: string;
 	cookieDomain?: string | null;
+	/** Random per access token, so two minted in one second still differ. */
+	ati?: string;
 }
 
 function sign(data: string, key: string | Buffer): string {
@@ -86,25 +90,69 @@ export function createSessionToken(
 ): { token: string; sessionId: string; expiresAt: Date } {
 	const now = Math.floor(Date.now() / 1000);
 	const sessionId = randomId();
-	const payload: SessionPayload = {
-		sub: userId,
-		email,
-		iat: now,
-		exp: now + Math.max(lifetimeSeconds, expiresInSeconds),
-		jti: sessionId,
-		...(cookieDomain ? { cookieDomain } : {}),
-	};
-	const data = `${encodeJson({ alg: "HS256", typ: "JWT" })}.${encodeJson(payload)}`;
 	return {
-		token: `${data}.${sign(data, secret)}`,
+		token: signSessionJwt(
+			{
+				sub: userId,
+				email,
+				iat: now,
+				exp: now + Math.max(lifetimeSeconds, expiresInSeconds),
+				jti: sessionId,
+				...(cookieDomain ? { cookieDomain } : {}),
+			},
+			secret,
+		),
 		sessionId,
 		expiresAt: new Date((now + expiresInSeconds) * 1000),
 	};
 }
 
+function signSessionJwt(payload: SessionPayload, secret: string): string {
+	const data = `${encodeJson({ alg: "HS256", typ: "JWT" })}.${encodeJson(payload)}`;
+	return `${data}.${sign(data, secret)}`;
+}
+
+/**
+ * A native session's access token: the same session JWT as the cookie
+ * carries, but valid only for `ttlSeconds`. The session itself lives on and
+ * is renewed with its refresh token.
+ */
+export function createAccessToken(
+	userId: string,
+	email: string,
+	secret: string,
+	sessionId: string,
+	ttlSeconds: number,
+): { token: string; expiresAt: Date } {
+	const now = Math.floor(Date.now() / 1000);
+	return {
+		token: signSessionJwt(
+			{
+				sub: userId,
+				email,
+				iat: now,
+				exp: now + ttlSeconds,
+				jti: sessionId,
+				ati: randomId(9),
+			},
+			secret,
+		),
+		expiresAt: new Date((now + ttlSeconds) * 1000),
+	};
+}
+
+/** Prefix that tells refresh tokens apart from access tokens. */
+export const REFRESH_TOKEN_PREFIX = "ploy_rt_";
+
+/** An opaque 256-bit refresh token. Only its SHA-256 is stored. */
+export function createRefreshToken(): string {
+	return `${REFRESH_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
+}
+
 export function verifySessionToken(
 	token: string,
 	secret: string,
+	options: { allowExpired?: boolean } = {},
 ): SessionPayload | null {
 	const parts = token.split(".");
 	if (parts.length !== 3) {
@@ -124,7 +172,7 @@ export function verifySessionToken(
 		typeof payload.sub !== "string" ||
 		typeof payload.exp !== "number" ||
 		typeof payload.jti !== "string" ||
-		payload.exp <= Math.floor(Date.now() / 1000)
+		(!options.allowExpired && payload.exp <= Math.floor(Date.now() / 1000))
 	) {
 		return null;
 	}
@@ -280,6 +328,64 @@ export function passwordFingerprint(
 		0,
 		22,
 	);
+}
+
+interface PendingVerificationPayload {
+	sub: string;
+	fp: string;
+	cookieDomain?: string | null;
+}
+
+/**
+ * Cookie proving this browser just presented the password of an account that
+ * still has to verify its email. The verification link signs in only where it
+ * is present, so the link alone (a forwarded mail, a mail scanner) never does.
+ */
+export function createPendingVerificationToken(
+	userId: string,
+	passwordHash: string,
+	secret: string,
+	cookieDomain: string | null,
+	ttlSeconds: number = EMAIL_VERIFICATION_TTL_SECONDS,
+): string {
+	return signPayload(
+		{
+			sub: userId,
+			fp: passwordFingerprint(passwordHash, secret),
+			cookieDomain,
+		} satisfies PendingVerificationPayload,
+		derivedKey(secret, "pending-verification"),
+		ttlSeconds,
+	);
+}
+
+/**
+ * The pending verification in `token`, or null. `matches` must be given the
+ * user's stored hash: a cookie minted before a password change is rejected.
+ */
+export function verifyPendingVerificationToken(
+	token: string | undefined,
+	secret: string,
+): {
+	sub: string;
+	cookieDomain?: string | null;
+	matches: (currentPasswordHash: string) => boolean;
+} | null {
+	const payload = verifyPayload<Partial<PendingVerificationPayload>>(
+		token,
+		derivedKey(secret, "pending-verification"),
+	);
+	if (typeof payload?.sub !== "string" || typeof payload.fp !== "string") {
+		return null;
+	}
+	const fp = payload.fp;
+	return {
+		sub: payload.sub,
+		cookieDomain: payload.cookieDomain,
+		matches: (currentPasswordHash) =>
+			currentPasswordHash !== "" &&
+			safeEqual(fp, passwordFingerprint(currentPasswordHash, secret)),
+	};
 }
 
 interface PasswordResetPayload {

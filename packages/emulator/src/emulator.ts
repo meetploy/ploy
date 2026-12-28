@@ -17,6 +17,7 @@ import {
 	createCronScheduler,
 	type CronScheduler,
 } from "./services/cron-service.js";
+import { isLoopbackHostname } from "./services/local-only.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
 import {
 	createQueueProcessor,
@@ -185,6 +186,7 @@ export class EmulatorServer {
 				this.mockServer = await startMockServer(this.dbManager, this.config, {
 					workerUrl,
 					port: dashboardPort,
+					allowRemote: !isLoopbackHostname(this.options.host),
 					dashboardEnabled: true,
 					sandboxAi: {
 						url: this.resolvedEnvVars.PLOY_AI_URL,

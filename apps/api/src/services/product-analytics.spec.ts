@@ -654,6 +654,7 @@ vi.mock("@meetploy/db", () => ({
 		month: "budget.month",
 	},
 	ProjectStatus: { DELETED: "deleted" },
+	RequestLogs: { OFF: "off" },
 	sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
 		strings,
 		values,
@@ -1142,3 +1143,58 @@ describe(
 	"product analytics snapshot row and byte admission",
 	snapshotAdmissionTests,
 );
+
+describe("revenue on events", () => {
+	const revenue = (amountMinor: number, currency = "USD") => ({
+		revenue: { amountMinor, currency },
+	});
+	test("a server event stores revenue as reserved properties", () => {
+		expect(
+			normalizeEvent(parseEvent(revenue(1250)), config(), "server", now)
+				.properties,
+		).toMatchObject({ plan: "starter", $revenue: 1250, $currency: "USD" });
+	});
+	test("$purchase and $refund need no registered schema", () => {
+		expect(
+			normalizeEvent(
+				parseEvent({ name: "$refund", properties: {}, ...revenue(-500) }),
+				config(),
+				"server",
+				now,
+			),
+		).toMatchObject({
+			name: "$refund",
+			properties: { $revenue: -500, $currency: "USD" },
+		});
+	});
+	test("browser keys cannot send revenue", () => {
+		expect(() =>
+			normalizeEvent(parseEvent(revenue(1250)), config(), "browser", now),
+		).toThrow(expect.objectContaining({ status: 403 }));
+	});
+	test.each([
+		[{ name: "$purchase", properties: {} }],
+		[{ name: "$refund", properties: {}, ...revenue(500) }],
+		[revenue(-500)],
+		[{ name: "$identify", identity: { distinctId: "u" }, ...revenue(500) }],
+	])("rejects inconsistent revenue %j", (extra) => {
+		expect(() =>
+			normalizeEvent(parseEvent(extra), config(), "server", now),
+		).toThrow(expect.objectContaining({ status: 400 }));
+	});
+	test.each([
+		revenue(12.5),
+		revenue(0),
+		revenue(1250, "usd"),
+		revenue(1250, "ZZZ"),
+		revenue(1e13),
+		{ revenue: { amountMinor: 1, currency: "USD", reference: "x" } },
+	])("rejects malformed revenue %j", (extra) => {
+		expect(
+			incomingBatchSchema.safeParse({
+				...batch,
+				events: [{ ...event, ...extra }],
+			}).success,
+		).toBe(false);
+	});
+});

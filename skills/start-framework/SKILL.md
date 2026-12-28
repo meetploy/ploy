@@ -63,7 +63,7 @@ workflow:
   },
   "devDependencies": {
     "drizzle-kit": "^0.28.0",
-    "typescript": "^5.0.0"
+    "typescript": "^7.1.2"
   }
 }
 ```
@@ -89,7 +89,7 @@ const worker = ploy()
         message: "Hello from Ploy Start!",
         timestamp: Date.now(),
       };
-    }
+    },
   )
   .build();
 
@@ -139,7 +139,7 @@ const worker = ploy<PloyEnv>()
     },
     async () => {
       return { name: "My API", version: "1.0.0" };
-    }
+    },
   )
 
   .get(
@@ -167,7 +167,7 @@ const worker = ploy<PloyEnv>()
         .offset(offset);
 
       return { users, total: users.length };
-    }
+    },
   )
 
   .get(
@@ -189,7 +189,7 @@ const worker = ploy<PloyEnv>()
         .where(eq(schema.users.id, parseInt(ctx.params.id)));
 
       return { user: user || null };
-    }
+    },
   )
 
   .post(
@@ -216,7 +216,7 @@ const worker = ploy<PloyEnv>()
         .returning();
 
       return { success: true, user };
-    }
+    },
   )
 
   .put(
@@ -244,7 +244,7 @@ const worker = ploy<PloyEnv>()
         .returning();
 
       return { success: true, user };
-    }
+    },
   )
 
   .delete(
@@ -265,7 +265,7 @@ const worker = ploy<PloyEnv>()
         .where(eq(schema.users.id, parseInt(ctx.params.id)));
 
       return { success: true };
-    }
+    },
   )
 
   .build();
@@ -311,13 +311,13 @@ Handlers receive a context object with:
 
 ```typescript
 interface Context {
-  request: Request;        // Raw Cloudflare Request
-  env: Env;               // Environment bindings
-  ctx: ExecutionContext;  // Cloudflare ExecutionContext
-  state: State;           // State from .state() calls
-  params: Params;         // Validated path parameters
-  query: Query;           // Validated query parameters
-  body: Body;             // Validated request body
+  request: Request; // Raw Cloudflare Request
+  env: Env; // Environment bindings
+  ctx: ExecutionContext; // Cloudflare ExecutionContext
+  state: State; // State from .state() calls
+  params: Params; // Validated path parameters
+  query: Query; // Validated query parameters
+  body: Body; // Validated request body
 
   // Response helpers
   json: (data, status?) => Response;
@@ -431,7 +431,7 @@ import { ploy, z } from "@meetploy/start";
 
 const worker = ploy<PloyEnv>()
   .queue(
-    "TASKS",
+    "tasks", // queue name from ploy.yaml (TASKS: tasks), not the binding
     {
       payload: z.object({
         type: z.string(),
@@ -441,17 +441,19 @@ const worker = ploy<PloyEnv>()
     async (ctx) => {
       console.log("Processing:", ctx.message.payload.type);
 
-      try {
-        await processTask(ctx.message.payload);
-        ctx.ack();
-      } catch (error) {
-        if (ctx.message.attempt < 3) {
-          ctx.retry(5000);
-        } else {
-          ctx.deadLetter("Max retries exceeded");
-        }
+      // Throwing retries the message with the queue's backoff and
+      // dead-letters it after the queue's Max attempts.
+      if (!isValid(ctx.message.payload)) {
+        ctx.deadLetter("Invalid payload"); // dead-letter now and alert
+        return;
       }
-    }
+      if (!(await isUpstreamReady())) {
+        ctx.retry(30_000); // redeliver in 30 s (max 12 h), counts as an attempt
+        return;
+      }
+      await processTask(ctx.message.payload);
+      ctx.ack();
+    },
   )
   .build();
 ```
@@ -491,7 +493,7 @@ const worker = ploy<PloyEnv>()
         orderId: ctx.input.orderId,
         status: "completed",
       };
-    }
+    },
   )
   .build();
 ```
@@ -549,7 +551,7 @@ const worker = ploy<Env>()
       // ctx.query.fields is string | undefined
       // ctx.state.timestamp is number
       // ctx.env has Env type
-    }
+    },
   );
 ```
 

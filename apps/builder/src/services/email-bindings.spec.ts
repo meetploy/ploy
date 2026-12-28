@@ -186,3 +186,36 @@ describe("syncEmailBinding inbox", () => {
 		expect(renewed).not.toBe(address);
 	});
 });
+
+test("compose is separately opted in, reserves its exact route and can be disabled", async () => {
+	const compose = {
+		receive: `compose@${platform}`,
+		from: `Support <support@${platform}>`,
+		senders: ["owner@example.com"],
+	};
+	await syncEmailBinding("dep", support, {
+		receive: [`support@${platform}`],
+		compose,
+	});
+	expect(await patterns(support.id)).toEqual([
+		`compose@${platform}`,
+		`support@${platform}`,
+	]);
+	expect(
+		(
+			await db.query.projectEmailBinding.findFirst({
+				where: { projectId: support.id },
+			})
+		)?.compose,
+	).toEqual(compose);
+	await syncEmailBinding("dep", support, { receive: [`support@${platform}`] });
+	expect(await patterns(support.id)).toEqual([`support@${platform}`]);
+	expect(
+		(
+			await db.query.projectEmailBinding.findFirst({
+				where: { projectId: support.id },
+			})
+		)?.compose,
+	).toBeNull();
+	await syncEmailBinding("dep", support, undefined);
+});

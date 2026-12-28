@@ -115,8 +115,14 @@ async function consentPage(
 	user = owner,
 	requestedScope = scope,
 ) {
-	browser.getSession.mockResolvedValue({ user });
+	browser.getSession.mockResolvedValue({ user, session: { id: user.id } });
 	const response = await app.request(authorize(clientId, requestedScope));
+	if (response.status === 200) {
+		expect(response.headers.get("referrer-policy")).toBe("same-origin");
+		expect(response.headers.get("content-security-policy")).toBe(
+			`default-src 'none'; form-action 'self' ${new URL(redirectUri).origin}; frame-ancestors 'none'; base-uri 'none'`,
+		);
+	}
 	const html = await response.text();
 	const ticket = /name="consent" value="([^"]+)"/.exec(html)?.[1];
 	return { response, html, ticket };
@@ -127,7 +133,7 @@ async function approve(
 	action = "approve",
 	origin = "http://localhost:4002",
 ) {
-	browser.getSession.mockResolvedValue({ user });
+	browser.getSession.mockResolvedValue({ user, session: { id: user.id } });
 	return await app.request("/oauth/native/authorize", {
 		method: "POST",
 		headers: {
@@ -155,9 +161,19 @@ async function grant(clientId: string, user = owner) {
 	return result!;
 }
 
+const testSession = (id: string) => ({
+	id,
+	userId: id,
+	token: id,
+	expiresAt: new Date(Date.now() + 3_600_000),
+});
+
 beforeAll(async () => {
 	await prepareNativeOAuthTestDatabase();
 	await db.insert(tables.user).values(users);
+	await db
+		.insert(tables.session)
+		.values(users.map(({ id }) => testSession(id)));
 	await db.insert(tables.organization).values([
 		{ id: orgId, name: "<script>untrusted organization</script>" },
 		{ id: foreignOrg, name: "Other" },
@@ -505,6 +521,20 @@ describe("explicit public identity consent", () => {
 		expect(callback.searchParams.get("state")).toBe(state);
 		expect(callback.searchParams.has("code")).toBe(false);
 	});
+	it("sends no code when the session ended before the consent", async () => {
+		const created = await client(true);
+		const page = await consentPage(created.clientId, outsider);
+		await db
+			.delete(tables.session)
+			.where(sql`${tables.session.id} = ${outsider.id}`);
+
+		const response = await approve(page.ticket!, outsider);
+
+		expect(response.status).toBe(401);
+		expect(response.headers.get("location")).toBeNull();
+		await db.insert(tables.session).values(testSession(outsider.id));
+	});
+
 	it("rejects expired or policy-stale consent and disables external identities when public login is revoked", async () => {
 		const created = await client(true);
 		const expired = await consentPage(created.clientId, outsider);
@@ -657,4 +687,90 @@ it("rejects consent that expires while waiting for the registration policy lock"
 	release();
 	await locker;
 	expect((await pending).status).toBe(400);
+});
+async function browserConsentOriginProtection() {
+	const created = await client(true);
+	const page = await consentPage(created.clientId, outsider);
+	expect(page.response.headers.get("referrer-policy")).toBe("same-origin");
+	const rejected = await approve(page.ticket!, outsider, "approve", "null");
+	expect(rejected.status).toBe(403);
+	expect(rejected.headers.get("referrer-policy")).toBe("no-referrer");
+	const accepted = await approve(page.ticket!, outsider);
+	expect(accepted.status).toBe(302);
+	expect(accepted.headers.get("referrer-policy")).toBe("no-referrer");
+}
+
+it(
+	"preserves same-origin browser POST while null-Origin and callback responses remain protected",
+	browserConsentOriginProtection,
+);
+
+it("pins the consent form redirect to the validated callback origin without interpolating its path", async () => {
+	const created = await client();
+	for (const redirect of [
+		"http://127.0.0.1:49153/callback",
+		"https://desktop.example.test/return;form-action'ignored",
+	]) {
+		if (redirect.startsWith("https:")) {
+			await mutateRegisteredNativeClient(
+				owner.id,
+				orgId,
+				created.clientId,
+				"update",
+				created.clientId,
+				{ redirectUris: [redirect] },
+			);
+		}
+		const query = new URL(authorize(created.clientId), "http://localhost:4002");
+		query.searchParams.set("redirect_uri", redirect);
+		browser.getSession.mockResolvedValue({
+			user: owner,
+			session: { id: owner.id },
+		});
+		const response = await app.request(query.pathname + query.search);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-security-policy")).toBe(
+			`default-src 'none'; form-action 'self' ${new URL(redirect).origin}; frame-ancestors 'none'; base-uri 'none'`,
+		);
+		expect(response.headers.get("content-security-policy")).not.toContain("*");
+		expect(response.headers.get("content-security-policy")).not.toContain(
+			"49152",
+		);
+		expect(response.headers.get("content-security-policy")).not.toContain(
+			"return;",
+		);
+	}
+});
+
+it("rejects callback hosts that would introduce CSP wildcards, delimiters or quotes before issuing consent", async () => {
+	const created = await client();
+	for (const redirect of [
+		"https://*.public-synthetic.example/callback",
+		"https://desktop.example.test;sandbox/callback",
+		"https://desktop.example.test'/callback",
+	]) {
+		await mutateRegisteredNativeClient(
+			owner.id,
+			orgId,
+			created.clientId,
+			"update",
+			created.clientId,
+			{ redirectUris: [redirect] },
+		);
+		const query = new URL(authorize(created.clientId), "http://localhost:4002");
+		query.searchParams.set("redirect_uri", redirect);
+		browser.getSession.mockResolvedValue({
+			user: owner,
+			session: { id: owner.id },
+		});
+		const response = await app.request(query.pathname + query.search);
+		expect(response.status).toBe(400);
+		expect(response.headers.get("content-security-policy")).toBeNull();
+		expect(await response.json()).toEqual({ error: "invalid_request" });
+		expect(
+			await db.query.nativeOauthConsent.findFirst({
+				where: { clientId: created.clientId },
+			}),
+		).toBeUndefined();
+	}
 });

@@ -8,16 +8,11 @@ import { closeDatabase, db, organization, project, sql } from "@meetploy/db";
 import { analyticsJourney, analyticsPeople } from "./analytics-identity.js";
 import {
 	deleteAnalyticsEvents,
-	deleteRevenueFacts,
 	listAnalyticsDeletions,
 } from "./product-analytics-deletion.js";
 import { cleanupExpiredProductAnalytics } from "./product-analytics-maintenance.js";
 import {
-	createRevenueSource,
-	ingestRevenueFact,
-	processRevenueOutbox,
-	readRevenueFacts,
-	revenueSignature,
+	readRevenueEvents,
 	summarizeRevenue,
 } from "./product-analytics-revenue.js";
 import {
@@ -81,7 +76,7 @@ function event(
 			: {}),
 	};
 }
-function ingest(projectId: string, events: ReturnType<typeof event>[]) {
+function ingest(projectId: string, events: object[]) {
 	return ingestProductAnalytics(serverKeys.get(projectId) ?? "", undefined, {
 		version: 1,
 		consent: true,
@@ -381,110 +376,63 @@ describe("bulk deletion by filter", () => {
 	});
 });
 
-describe("deleting revenue facts", () => {
-	test("removes the fact from totals and acknowledges a re-signed resend without storing it", async () => {
-		const source = await createRevenueSource(revenueProject, "Synthetic");
-		const send = (fact: Record<string, unknown>) => {
-			const raw = JSON.stringify(fact);
-			const timestamp = String(Math.floor(Date.now() / 1000));
-			return ingestRevenueFact(
-				source.id,
-				timestamp,
-				revenueSignature(source.signingSecret, timestamp, raw),
-				raw,
-			);
-		};
-		const occurredAt = new Date(Date.now() - 60000).toISOString();
-		const purchase = (eventId: string, amountMinor: number) => ({
-			eventId,
-			kind: "purchase",
-			occurredAt,
-			currency: "EUR",
-			amountMinor,
-			reference: `ref_${eventId}`,
+describe("deleting revenue events", () => {
+	const totals = async () => {
+		const { start, end } = window();
+		return summarizeRevenue(
+			await readRevenueEvents(revenueProject, new Date(start), new Date(end)),
+		);
+	};
+	test("removes the event from totals and ignores a resend", async () => {
+		const purchase = (amountMinor: number) => ({
+			...event(`revenue-${randomUUID()}`, "checkout.completed"),
+			revenue: { amountMinor, currency: "EUR" },
 		});
-		expect(await send(purchase("fact_kept", 1000))).toEqual({
-			accepted: true,
-			duplicate: false,
-		});
-		await send(purchase("fact_removed", 2500));
-		await processRevenueOutbox(1000);
-		const totals = async () => {
-			const { start, end } = window();
-			return summarizeRevenue(
-				await readRevenueFacts(revenueProject, new Date(start), new Date(end)),
-			);
+		const kept = purchase(1000);
+		const removed = purchase(2500);
+		const refund = {
+			...event(kept.anonymousId, "checkout.completed"),
+			name: "$refund",
+			properties: {},
+			revenue: { amountMinor: -400, currency: "EUR" },
 		};
+		expect(await ingest(revenueProject, [kept, removed, refund])).toEqual({
+			accepted: 3,
+			duplicates: 0,
+		});
 		expect((await totals())[0]).toMatchObject({
 			purchases: 2,
-			netMinor: "3500",
+			refunds: 1,
+			netMinor: "3100",
 		});
-
 		expect(
-			await deleteRevenueFacts(revenueProject, owner, {
-				sourceId: source.id,
-				eventId: "fact_removed",
+			await deleteAnalyticsEvents(revenueProject, owner, {
+				eventId: removed.id,
+				revenue: true,
 			}),
-		).toEqual({ deleted: 1 });
+		).toEqual({ deleted: 1, deletedPeople: 0 });
 		expect((await totals())[0]).toMatchObject({
 			purchases: 1,
-			netMinor: "1000",
+			netMinor: "600",
 		});
-		expect(
-			await db.query.productAnalyticsRevenueInbox.findFirst({
-				where: { sourceId: source.id, eventId: "fact_removed" },
-			}),
-		).toBeUndefined();
-
-		expect(await send(purchase("fact_removed", 2500))).toEqual({
-			accepted: false,
-			duplicate: true,
+		expect(await ingest(revenueProject, [removed])).toEqual({
+			accepted: 0,
+			duplicates: 1,
 		});
-		await processRevenueOutbox(1000);
-		expect((await totals())[0]).toMatchObject({ purchases: 1 });
-
 		const { start, end } = window();
 		expect(
-			await deleteRevenueFacts(revenueProject, owner, {
+			await deleteAnalyticsEvents(revenueProject, owner, {
 				start,
 				end,
 				currency: "EUR",
-				expectedCount: 1,
+				expectedCount: 2,
+				revenue: true,
 			}),
-		).toEqual({ deleted: 1 });
+		).toMatchObject({ deleted: 2 });
 		expect(await totals()).toEqual([]);
-
-		// A fact stored under a one-day retention is still inside the 30-day
-		// ingest window after it would have expired, so its tombstone must
-		// outlive that retention or a later resend would restore it.
-		await saveAnalyticsConfig(revenueProject, { ...config, retentionDays: 1 });
-		await send(purchase("fact_short", 700));
-		await processRevenueOutbox(1000);
-		expect(
-			await deleteRevenueFacts(revenueProject, owner, {
-				sourceId: source.id,
-				eventId: "fact_short",
-			}),
-		).toEqual({ deleted: 1 });
-		await cleanupExpiredProductAnalytics(
-			1000,
-			new Date(Date.now() + 2 * 86400000),
-		);
-		const tombstone = await db.query.productAnalyticsDeletedEvent.findFirst({
-			where: { projectId: revenueProject, eventId: "fact_short" },
-		});
-		expect(tombstone?.expiresAt.getTime()).toBeGreaterThanOrEqual(
-			new Date(occurredAt).getTime() + 30 * 86400000,
-		);
-		await saveAnalyticsConfig(revenueProject, config);
-		expect(await send(purchase("fact_short", 700))).toEqual({
-			accepted: false,
-			duplicate: true,
-		});
 		const audits = await listAnalyticsDeletions(revenueProject);
 		expect(audits.map((a) => [a.kind, a.deleted])).toEqual([
-			["revenue", 1],
-			["revenue", 1],
+			["revenue", 2],
 			["revenue", 1],
 		]);
 		expect(JSON.stringify(audits)).not.toContain("2500");

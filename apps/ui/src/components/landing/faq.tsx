@@ -1,7 +1,7 @@
 "use client";
 
 import { useAnalytics } from "@/lib/analytics";
-import { faqItems } from "@/lib/faq";
+import { faqItems as defaultFaqItems } from "@/lib/faq";
 
 import {
 	Accordion,
@@ -10,7 +10,9 @@ import {
 	AccordionTrigger,
 } from "@meetploy/storybook";
 
-/** Maps an accordion value (`item-3`) back to its index in `faqItems`. */
+import type { FaqItem } from "@/lib/faq";
+
+/** Maps an accordion value (`item-3`) back to its index in `items`. */
 function faqIndexFromValue(value: unknown): number | null {
 	if (typeof value !== "string") {
 		return null;
@@ -19,7 +21,15 @@ function faqIndexFromValue(value: unknown): number | null {
 	return Number.isInteger(index) ? index : null;
 }
 
-export function Faq() {
+export function Faq({
+	items = defaultFaqItems,
+	title = "Questions teams ask before they commit",
+	description = "How agents run, where your data lives, and what it costs.",
+}: {
+	items?: FaqItem[];
+	title?: string;
+	description?: string;
+}) {
 	const { capture } = useAnalytics();
 
 	return (
@@ -34,10 +44,10 @@ export function Faq() {
 							FAQ
 						</p>
 						<h2 className="text-3xl font-bold tracking-tight sm:text-4xl md:text-5xl">
-							Questions teams ask before they commit
+							{title}
 						</h2>
 						<p className="mx-auto max-w-[700px] text-muted-foreground md:text-xl/relaxed lg:text-base/relaxed xl:text-xl/relaxed">
-							How agents run, where your data lives, and what it costs.
+							{description}
 						</p>
 					</div>
 				</div>
@@ -55,7 +65,7 @@ export function Faq() {
 							if (openedIndex === undefined || openedIndex === null) {
 								return;
 							}
-							const item = faqItems[openedIndex];
+							const item = items[openedIndex];
 							if (!item) {
 								return;
 							}
@@ -65,7 +75,7 @@ export function Faq() {
 							});
 						}}
 					>
-						{faqItems.map((item, i) => (
+						{items.map((item, i) => (
 							<AccordionItem
 								key={item.question}
 								value={`item-${String(i)}`}

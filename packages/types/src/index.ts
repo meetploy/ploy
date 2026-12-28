@@ -24,6 +24,7 @@ export type {
 	QueueBinding,
 	QueueBatchMessage,
 	QueueMessageEvent,
+	QueueMessageResult,
 	QueueSendOptions,
 	QueueSendResult,
 	QueueSendBatchResult,
@@ -76,11 +77,18 @@ export type {
 // File Storage types
 export type {
 	FileStorageBinding,
+	FileStorageGetOptions,
+	FileStorageHttpMetadata,
 	FileStorageObject,
+	FileStorageObjectBody,
 	FileStorageKey,
 	FileStorageListResult,
 	FileStoragePutOptions,
 	FileStorageListOptions,
+	FileStorageRange,
+	FileStorageSignedUrl,
+	FileStorageSignedUrlOptions,
+	FileStorageValue,
 } from "./fs.js";
 
 // Sandbox types
@@ -92,9 +100,15 @@ export type {
 	SandboxExecResult,
 	SandboxExecOptions,
 	SandboxFileEntry,
+	SandboxDeletion,
+	SandboxDeletionState,
 	SandboxGitCheckoutOptions,
 	SandboxProcessInfo,
 	SandboxProcessOptions,
+	SandboxResourceRecord,
+	SandboxStopOptions,
+	SandboxStopResult,
+	SandboxStartCheck,
 } from "./sandbox.js";
 
 // Service binding types
@@ -111,6 +125,7 @@ export type {
 export type {
 	AfterEmailVerifiedEvent,
 	AfterIdentityLinkedEvent,
+	AfterIdentityRevokedEvent,
 	AfterPasswordChangeEvent,
 	AfterPasswordResetEvent,
 	AfterSignInEvent,
@@ -127,8 +142,20 @@ export type {
 	BeforeSignUpResult,
 	PloyAuth,
 	PloyAuthProvider,
+	PloyAuthEmailCodeOptions,
+	PloyAuthPasswordSignInOptions,
+	PloyAuthPasswordSignInResult,
+	PloyAuthRedirectOptions,
+	PloyAuthRequestOptions,
+	PloyAuthSession,
+	PloyAuthSignInResult,
+	PloyAuthSignUpOptions,
+	PloyAuthSignUpResult,
+	PloyIdTokenProvider,
+	PloyIdTokenSignInInput,
 	PloyProviderToken,
 	PloyUser,
+	PloyUserSignInMethods,
 } from "./auth.js";
 
 // Email types
@@ -152,4 +179,5 @@ export type {
 	AiRunOptions,
 	AiDelegationOptions,
 	AiDelegationResult,
+	AiRevocationResult,
 } from "./ai.js";

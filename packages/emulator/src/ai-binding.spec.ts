@@ -32,6 +32,25 @@ describe("createAiBinding", () => {
 		});
 	});
 
+	it("drops prompt when AI.run() also gets messages", async () => {
+		const fetchMock = vi.fn(async (_input, _init?: RequestInit) =>
+			Response.json({ ok: true }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		const ai = createAiBinding("https://example.com/v1", "test-token");
+		await ai.run("test-model", {
+			prompt: "ignored",
+			messages: [{ role: "user", content: "Hi" }],
+		});
+
+		const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(JSON.parse(String(init?.body))).toEqual({
+			model: "test-model",
+			messages: [{ role: "user", content: "Hi" }],
+		});
+	});
+
 	it("preserves the AI base path and sends model names in the JSON body", async () => {
 		const fetchMock = vi.fn(async () => {
 			return new Response(JSON.stringify({ ok: true }), {
@@ -89,6 +108,7 @@ describe("createAiBinding", () => {
 					Authorization: "Bearer wrong-token",
 					"Content-Type": "text/plain",
 					"X-Test": "ok",
+					"X-LLMGateway-UID": "user-1",
 				},
 			},
 		);
@@ -101,6 +121,9 @@ describe("createAiBinding", () => {
 			Authorization: "Bearer test-token",
 			"Content-Type": "application/json",
 			"X-Test": "ok",
+			// Attribution reaches the Ploy AI proxy, which validates and
+			// re-namespaces it the same way for local dev and deployments.
+			"X-LLMGateway-UID": "user-1",
 		});
 	});
 

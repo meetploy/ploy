@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 
-import { logger } from "@meetploy/logger";
+import { logger, requestLogMode } from "@meetploy/logger";
+import {
+	DB_BUDGETS_MS,
+	dbRequestBudget,
+	REQUEST_LOGS_HEADER,
+} from "@meetploy/shared";
 
 interface StateGetRequest {
 	stateId: string;
@@ -126,12 +131,24 @@ async function fetchStateDb(
 	context: Record<string, unknown>,
 ): Promise<Response> {
 	let response: Response;
+	// Setting the table up is idempotent and helps the next call even when it
+	// outlasts this one; everything else must answer the waiting worker.
+	const budget = dbRequestBudget(
+		body.method === "exec" ? DB_BUDGETS_MS.console : DB_BUDGETS_MS.platform,
+	);
 
 	try {
 		response = await fetch(`${DB_URL}/`, {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: {
+				"Content-Type": "application/json",
+				...budget.headers,
+				...(requestLogMode() === "full"
+					? {}
+					: { [REQUEST_LOGS_HEADER]: "off" }),
+			},
 			body: JSON.stringify(body),
+			signal: budget.signal,
 		});
 	} catch (error) {
 		const requestContext = formatRequestContext({ dbUrl: DB_URL, ...context });

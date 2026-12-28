@@ -5,13 +5,21 @@ import { loadEnvVars } from "@/config/env.js";
 import {
 	DEFAULT_STEP_TIMEOUT_S,
 	DEFAULT_WORKFLOW_TIMEOUT_S,
+	getFileStorageMaxObjectSize,
+	getFileStorageName,
 	getWorkflowName,
 	getWorkflowStepTimeout,
 	getWorkflowTimeout,
 } from "@/config/ploy-config.js";
+import { seedAuthSettings } from "@/utils/auth-settings.js";
 import { getDataDir } from "@/utils/paths.js";
 
 import { createSandboxRoutes } from "@meetploy/sandbox-core";
+import {
+	FS_SIGNED_URL_PATH,
+	resolveFsMaxObjectSize,
+	type FsObjectStore,
+} from "@meetploy/shared";
 
 import { createEmulatorAuthRoutes } from "./auth-service.js";
 import { createCacheHandlers } from "./cache-service.js";
@@ -19,7 +27,8 @@ import { createCronScheduler, type CronScheduler } from "./cron-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createEmulatorEmailRoutes } from "./email-service.js";
-import { createFsHandlers } from "./fs-service.js";
+import { createFsRoutes } from "./fs-service.js";
+import { localOnly } from "./local-only.js";
 import { createQueueHandlers } from "./queue-service.js";
 import { createEmulatorSandboxManager } from "./sandbox-service.js";
 import { createStateHandlers } from "./state-service.js";
@@ -79,6 +88,8 @@ export interface MockServerOptions {
 	 */
 	cronWorkerUrl?: string;
 	port?: number;
+	/** Accept requests from other machines; only when the developer chose a non-local host. */
+	allowRemote?: boolean;
 	dashboardEnabled?: boolean;
 	/**
 	 * Workspace projects served by this mock server. When provided, the
@@ -156,6 +167,7 @@ export async function startMockServer(
 	const workspace = options.workspace;
 	const effectiveConfig = workspace ? unionConfigs(workspace) : config;
 	const app = new Hono();
+	app.use("*", localOnly({ allowRemote: options.allowRemote }));
 
 	if (effectiveConfig.db) {
 		const dbHandler = createDbHandler(dbManager.getDatabase);
@@ -251,13 +263,27 @@ export async function startMockServer(
 		app.post("/state/get-with-metadata", stateHandlers.getWithMetadataHandler);
 	}
 
+	let fileStore: ((fsName: string) => FsObjectStore) | undefined;
 	if (effectiveConfig.fs) {
 		const dataDir = options.dataDir ?? getDataDir(process.cwd());
-		const fsHandlers = createFsHandlers(dbManager.emulatorDb, dataDir);
-		app.post("/fs/put", fsHandlers.putHandler);
-		app.post("/fs/get", fsHandlers.getHandler);
-		app.post("/fs/delete", fsHandlers.deleteHandler);
-		app.post("/fs/list", fsHandlers.listHandler);
+		const maxObjectSizes = new Map<string, number>();
+		for (const value of Object.values(effectiveConfig.fs)) {
+			const name = getFileStorageName(value);
+			if (!maxObjectSizes.has(name)) {
+				maxObjectSizes.set(
+					name,
+					resolveFsMaxObjectSize(getFileStorageMaxObjectSize(value)),
+				);
+			}
+		}
+		const fsRoutes = createFsRoutes(
+			dbManager.emulatorDb,
+			dataDir,
+			maxObjectSizes,
+		);
+		fileStore = fsRoutes.storeFor;
+		app.all("/fs/:fsName/*", fsRoutes.bindingHandler);
+		app.all(`${FS_SIGNED_URL_PATH}/*`, fsRoutes.signedHandler);
 	}
 
 	if (effectiveConfig.timer) {
@@ -268,6 +294,7 @@ export async function startMockServer(
 	}
 
 	if (effectiveConfig.auth) {
+		seedAuthSettings(dbManager.emulatorDb, effectiveConfig.auth);
 		// A Next.js app answers auth hooks on its /ploy-handler route.
 		const authProject = workspace?.find((p) => p.config.auth);
 		app.route(
@@ -315,6 +342,7 @@ export async function startMockServer(
 			workerUrl: options.workerUrl,
 			cronWorkerUrl: options.cronWorkerUrl,
 			sandboxManager,
+			fileStore,
 		});
 	}
 

@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
 	attributionSchema,
@@ -10,6 +11,7 @@ import {
 	requestTriggerSchema,
 } from "@/lib/request-diagnostics.js";
 import { getTimeThreshold } from "@/lib/time.js";
+import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { assertOrganizationAccess } from "@/services/project-provision.js";
 import {
 	buildDeploymentUrls,
@@ -43,7 +45,11 @@ import type { ServerTypes } from "@/vars.js";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
 
-async function getAuthorizedDeployment(deploymentId: string, userId: string) {
+async function getAuthorizedDeployment(
+	deploymentId: string,
+	userId: string,
+	{ mutation = false }: { mutation?: boolean } = {},
+) {
 	const deployment = await db.query.deployment.findFirst({
 		where: { id: { eq: deploymentId } },
 		with: {
@@ -61,6 +67,9 @@ async function getAuthorizedDeployment(deploymentId: string, userId: string) {
 	}
 
 	await assertOrganizationAccess(userId, project.organizationId);
+	if (mutation) {
+		await assertOrganizationMember(userId, project.organizationId);
+	}
 
 	return { ...deployment, project };
 }
@@ -743,7 +752,10 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	const body = c.req.valid("json");
 	const clearCache = body?.clearCache ?? false;
 
-	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id, {
+		mutation: true,
+	});
+	await assertProjectOrganizationActive(deployment.projectId);
 
 	// Generate deployment-specific URL with short commit SHA
 	const shortCommitSha = deployment.commitSha.substring(0, 7);
@@ -780,7 +792,9 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
 
-	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id, {
+		mutation: true,
+	});
 
 	// Verify deployment is successful
 	if (deployment.status !== DeploymentStatus.SUCCESS) {
@@ -825,7 +839,9 @@ deployments.openapi(cancelDeploymentRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
 
-	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id, {
+		mutation: true,
+	});
 
 	// Only in-progress deployments can be canceled
 	const inProgressStatuses = [

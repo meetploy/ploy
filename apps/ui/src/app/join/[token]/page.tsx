@@ -11,8 +11,8 @@ import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
-import { toAbsoluteCallbackUrl } from "@/lib/safe-callback-url";
 
+import { toAbsoluteCallbackUrl } from "@meetploy/shared";
 import {
 	Button,
 	Card,

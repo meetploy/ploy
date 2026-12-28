@@ -1,3 +1,5 @@
+import { notFound } from "next/navigation";
+
 import { BlogList } from "@/components/blog/list";
 import { HeroRSC } from "@/components/landing/hero-rsc";
 
@@ -39,6 +41,11 @@ export default async function BlogCategoryPage({ params }: CategoryPageProps) {
 				new Date(b.date).getTime() - new Date(a.date).getTime(),
 		) as BlogItem[];
 
+	// Unknown categories 404 instead of rendering an empty list with a 200.
+	if (filtered.length === 0) {
+		notFound();
+	}
+
 	return (
 		<>
 			<HeroRSC navbarOnly />
@@ -69,5 +76,8 @@ export async function generateMetadata({
 	return {
 		title: `Blog: ${decoded} - Ploy`,
 		description: `Articles in the ${decoded} category at Ploy`,
+		// A filtered copy of /blog: keep it out of the index, but let crawlers
+		// follow it to the posts.
+		robots: { index: false, follow: true },
 	};
 }

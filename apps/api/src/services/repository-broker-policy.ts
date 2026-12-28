@@ -101,6 +101,34 @@ export const leaseInput = bindingInput
 		}
 	});
 export type LeaseInput = z.infer<typeof leaseInput>;
+/**
+ * Branch heads or open pull requests of one granted repository, one bounded page at a
+ * time, or whether one full commit SHA exists in it (`kind: "commit"` with `sha`).
+ */
+export const refsInput = bindingInput
+	.extend({
+		kind: z.enum(["branches", "pulls", "commit"]),
+		page: z.number().int().min(1).max(10).default(1),
+		sha: gitSha.optional(),
+	})
+	.strict()
+	.superRefine((value, ctx) => {
+		if ((value.kind === "commit") !== (value.sha !== undefined)) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["sha"],
+				message: "sha is required for a commit lookup and only allowed there",
+			});
+		}
+		if (value.kind === "commit" && value.page !== 1) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["page"],
+				message: "A commit lookup has one page",
+			});
+		}
+	});
+export type RefsInput = z.infer<typeof refsInput>;
 export interface BrokerPolicy {
 	id: string;
 	organizationId: string;

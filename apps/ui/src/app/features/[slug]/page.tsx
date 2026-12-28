@@ -4,10 +4,20 @@ import { notFound } from "next/navigation";
 
 import Footer from "@/components/landing/footer";
 import { Navbar } from "@/components/landing/navbar";
+import { FactTable } from "@/components/marketing/fact-table";
+import { LinkList } from "@/components/marketing/link-list";
+import { FaqSection } from "@/components/seo/faq-section";
 import { JsonLd } from "@/components/seo/json-ld";
 import { TrackEvent } from "@/components/shared/track-event";
+import { alternativesBySlug } from "@/lib/alternatives";
+import { comparisonBySlug } from "@/lib/comparisons";
 import { getConfig } from "@/lib/config-server";
-import { canonical, SITE_NAME } from "@/lib/seo";
+import {
+	breadcrumbList,
+	canonical,
+	formatReviewDate,
+	SITE_NAME,
+} from "@/lib/seo";
 
 import { Button } from "@meetploy/storybook";
 
@@ -26,7 +36,10 @@ import {
 	AuthDemo,
 	PloyGitDemo,
 	SelfHostingDemo,
+	SkewProtectionDemo,
+	ErrorAlertsDemo,
 } from "./_components/feature-demos";
+import { FEATURES_REVIEWED, featureSeo } from "./_data/feature-seo";
 import { featureData, featureList } from "./_data/features";
 
 import type { Metadata } from "next";
@@ -48,18 +61,22 @@ export async function generateMetadata({
 		};
 	}
 
+	const seo = featureSeo[slug];
+
 	// Meta descriptions get truncated around 160 characters in the SERP.
 	const description =
-		feature.description.length > 158
+		seo?.seoDescription ??
+		(feature.description.length > 158
 			? `${feature.description.slice(0, 155).trimEnd()}...`
-			: feature.description;
+			: feature.description);
+	const title = seo?.seoTitle ?? `${feature.title} — ${feature.tagline}`;
 
 	return {
-		title: `${feature.title} — ${feature.tagline} | Ploy`,
+		title: `${title} | ${SITE_NAME}`,
 		description,
 		alternates: { canonical: canonical(`/features/${slug}`) },
 		openGraph: {
-			title: `${feature.title} | Ploy`,
+			title: `${title} | ${SITE_NAME}`,
 			description,
 			type: "website",
 			url: canonical(`/features/${slug}`),
@@ -85,6 +102,8 @@ const demoComponents: Record<string, React.ComponentType> = {
 	ai: AIDemo,
 	auth: AuthDemo,
 	"ploy-git": PloyGitDemo,
+	"skew-protection": SkewProtectionDemo,
+	"error-alerts": ErrorAlertsDemo,
 	"self-hosting": SelfHostingDemo,
 };
 
@@ -96,8 +115,36 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 		notFound();
 	}
 
+	const seo = featureSeo[slug];
 	const DemoComponent = demoComponents[slug];
 	const { docsUrl } = getConfig();
+	const compareLinks = (seo?.compare ?? []).flatMap((entry) => {
+		const comparison = comparisonBySlug[entry];
+		return comparison
+			? [
+					{
+						label: `Ploy vs ${comparison.competitor}`,
+						href: `/compare/${comparison.slug}`,
+					},
+				]
+			: [];
+	});
+	const alternativeLinks = (seo?.alternatives ?? []).flatMap((entry) => {
+		const alternative = alternativesBySlug[entry];
+		return alternative
+			? [
+					{
+						label: `${alternative.competitor} alternatives`,
+						href: `/alternatives/${alternative.slug}`,
+					},
+				]
+			: [];
+	});
+	const docsLinks = (seo?.docs ?? []).map((entry) => ({
+		label: entry.label,
+		href: `${docsUrl}${entry.href}`,
+		external: true,
+	}));
 	const docsHref = feature.docsPath ? `${docsUrl}${feature.docsPath}` : null;
 	const related = featureList
 		.filter((entry) => entry.slug !== slug)
@@ -110,30 +157,10 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 			<TrackEvent event="feature_page_viewed" properties={{ slug }} />
 			<JsonLd
 				id="ld-breadcrumb"
-				data={{
-					"@context": "https://schema.org",
-					"@type": "BreadcrumbList",
-					itemListElement: [
-						{
-							"@type": "ListItem",
-							position: 1,
-							name: SITE_NAME,
-							item: canonical("/"),
-						},
-						{
-							"@type": "ListItem",
-							position: 2,
-							name: "Features",
-							item: canonical("/features"),
-						},
-						{
-							"@type": "ListItem",
-							position: 3,
-							name: feature.title,
-							item: canonical(`/features/${slug}`),
-						},
-					],
-				}}
+				data={breadcrumbList([
+					{ name: "Features", path: "/features" },
+					{ name: feature.title, path: `/features/${slug}` },
+				])}
 			/>
 			<Navbar />
 			<main className="min-h-screen bg-background pt-24">
@@ -191,6 +218,19 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 						</div>
 					</div>
 				</section>
+
+				{seo && (
+					<section className="container mx-auto px-4 pb-16">
+						<div className="max-w-4xl mx-auto">
+							<h2 className="text-2xl font-bold mb-4 text-foreground">
+								{seo.answer.question}
+							</h2>
+							<p className="text-lg leading-relaxed text-muted-foreground">
+								{seo.answer.text}
+							</p>
+						</div>
+					</section>
+				)}
 
 				<section className="container mx-auto px-4 pb-16">
 					<div className="max-w-6xl mx-auto">
@@ -255,6 +295,86 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 							</div>
 						</div>
 					</section>
+				)}
+
+				{seo && (
+					<>
+						<section className="container mx-auto px-4 py-16 border-t border-border">
+							<div className="max-w-4xl mx-auto">
+								<h2 className="text-2xl font-bold mb-8 text-foreground">
+									How it works
+								</h2>
+								<ol className="space-y-6">
+									{seo.howItWorks.map((step, index) => (
+										<li key={step.title} className="flex gap-4">
+											<span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-border text-sm font-semibold text-foreground">
+												{index + 1}
+											</span>
+											<div>
+												<h3 className="font-semibold text-foreground">
+													{step.title}
+												</h3>
+												<p className="mt-1 leading-relaxed text-muted-foreground">
+													{step.body}
+												</p>
+											</div>
+										</li>
+									))}
+								</ol>
+							</div>
+						</section>
+
+						{seo.limits && (
+							<section className="container mx-auto px-4 py-16 border-t border-border">
+								<div className="max-w-4xl mx-auto">
+									<h2 className="text-2xl font-bold mb-8 text-foreground">
+										Limits and plans
+									</h2>
+									<FactTable
+										columns={seo.limits.columns}
+										rows={seo.limits.rows}
+										caption={[
+											seo.limits.note,
+											`Last reviewed ${formatReviewDate(FEATURES_REVIEWED)}.`,
+										]
+											.filter(Boolean)
+											.join(" ")}
+									/>
+									<p className="mt-4 text-sm text-muted-foreground">
+										See{" "}
+										<Link
+											href="/pricing"
+											className="underline underline-offset-4"
+										>
+											pricing
+										</Link>{" "}
+										for what each plan costs.
+									</p>
+								</div>
+							</section>
+						)}
+
+						<section className="container mx-auto px-4 py-16 border-t border-border">
+							<div className="max-w-4xl mx-auto">
+								<FaqSection
+									id="ld-feature-faq"
+									items={seo.faq}
+									title={`${feature.title}: frequently asked questions`}
+								/>
+							</div>
+						</section>
+
+						<section className="container mx-auto px-4 py-16 border-t border-border">
+							<div className="max-w-4xl mx-auto grid gap-10 md:grid-cols-3">
+								<LinkList title="Guides" links={seo.guides} />
+								<LinkList title="Docs" links={docsLinks} />
+								<LinkList
+									title="Compare"
+									links={[...compareLinks, ...alternativeLinks]}
+								/>
+							</div>
+						</section>
+					</>
 				)}
 
 				{related.length > 0 && (

@@ -4,22 +4,23 @@ import { resolveAuthAnalyticsRuntime } from "@/services/analytics-identity.js";
 import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
-import { consumeRateLimit } from "@meetploy/cache";
 import {
 	db,
-	EmailAccessStatus,
 	EmailDomainKind,
 	EmailDomainStatus,
-	EmailPurpose,
+	RequestLogs,
 } from "@meetploy/db";
-import { EmailError, sendEmail } from "@meetploy/email";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
-import { logger } from "@meetploy/logger";
-import { AUTH_HOOK_HEADER, AUTH_HOOK_PATH } from "@meetploy/shared";
+import { logger, requestLogMode } from "@meetploy/logger";
+import { authAppName } from "@meetploy/shared";
 import {
-	canonicalHandlerHost,
-	handlerInternalFetch,
+	deploymentAuthHookCall,
+	hashedAuthRateLimiter,
+	redisAuthRateLimiter,
 	projectCookieDomainError,
+	recordAuthHookFailure,
+	sendAuthAfterHook,
+	type AuthHookTarget,
 } from "@meetploy/tools";
 import {
 	createAuthHooks,
@@ -27,27 +28,23 @@ import {
 	isHostWithinDomain,
 	isOriginWithinCookieDomain,
 	PLOY_AUTH_TABLES,
-	type AuthEmailSender,
 	type AuthHooksRuntime,
 	type AuthRuntime,
 	type AuthSettings,
 	type AuthStore,
-	type RateLimiter,
 } from "@meetploy/tools/auth";
+import {
+	authEmailSender,
+	logAuthEmailError,
+} from "@meetploy/tools/auth-email-sender";
+import {
+	cachedBlockedEmailDomains,
+	isAbusiveIp,
+	isDisposableEmailDomainOrMailHost,
+	turnstileChallenge,
+} from "@meetploy/tools/signup-screening";
 
 import type { Context } from "hono";
-/** Email requests fail closed; ordinary sign-in remains available during outages. */
-export const redisRateLimiter: RateLimiter = {
-	hit(key, limit, windowSeconds) {
-		return consumeRateLimit(
-			key,
-			limit,
-			windowSeconds,
-			1,
-			!key.includes(":email"),
-		);
-	},
-};
 
 function databaseStore(databaseId: string): AuthStore {
 	return {
@@ -71,65 +68,6 @@ export function parsePublicOrigin(raw: string | undefined): string | null {
 	} catch {
 		return null;
 	}
-}
-
-export interface AuthEmailSenderInput {
-	organizationId: string;
-	projectId: string;
-	projectName: string;
-	emailAccessStatus: EmailAccessStatus | null;
-	/** The organization's verified <org>.ploy.email domain, if any. */
-	platformDomain: string | null;
-	binding: {
-		emailFromLocalPart: string;
-		emailFromName: string | null;
-		emailDomain: {
-			organizationId: string;
-			domain: string;
-			status: EmailDomainStatus;
-		} | null;
-	};
-}
-
-/**
- * Sends a project's auth emails through Ploy Email, from the binding's domain
- * when it is a verified domain of the organization and from the platform
- * domain otherwise. Null while the organization may not send email.
- */
-export function authEmailSender(
-	input: AuthEmailSenderInput,
-): AuthEmailSender | null {
-	if (input.emailAccessStatus !== EmailAccessStatus.APPROVED) {
-		return null;
-	}
-	const custom = input.binding.emailDomain;
-	const domain =
-		custom?.organizationId === input.organizationId &&
-		custom.status === EmailDomainStatus.VERIFIED
-			? custom.domain
-			: input.platformDomain;
-	if (!domain) {
-		return null;
-	}
-	const name = (input.binding.emailFromName ?? input.projectName)
-		.replace(/[\r\n<>]+/g, " ")
-		.trim();
-	const address = `${input.binding.emailFromLocalPart}@${domain}`;
-	const from = name ? `${name} <${address}>` : address;
-	return {
-		async send(message) {
-			await sendEmail({
-				organizationId: input.organizationId,
-				projectId: input.projectId,
-				purpose: EmailPurpose.AUTH,
-				from,
-				to: message.to,
-				subject: message.subject,
-				html: message.html,
-				text: message.text,
-			});
-		},
-	};
 }
 
 /** Revalidate even without a public origin: binding calls must reject sessions issued for a domain that has lost trust. */
@@ -158,44 +96,13 @@ async function validatedCookieDomain(input: {
 	return cookieDomain;
 }
 
-function logEmailError(projectId: string) {
-	return (error: unknown, kind: string) => {
-		if (error instanceof EmailError) {
-			logger.warn("Auth email not sent", { projectId, kind, code: error.code });
-			return;
-		}
-		logger.error("Auth email failed", {
-			projectId,
-			kind,
-			err: error instanceof Error ? error : new Error(String(error)),
-		});
-	};
-}
-
 /**
- * Calls the deployment's `auth` hooks on the handler's trusted internal path,
- * pinned to the deployment that serves this auth request.
+ * Runs the deployment's `auth` hooks. Before hooks are called while the user
+ * waits; after hooks are stored first and retried for about two days.
  */
-export function deploymentAuthHooks(target: {
-	projectId: string;
-	deploymentId: string;
-	host: string;
-}): AuthHooksRuntime {
-	const host = canonicalHandlerHost(target.host);
-	return createAuthHooks({
-		call: (name, event, signal) =>
-			handlerInternalFetch(host, AUTH_HOOK_PATH, {
-				method: "POST",
-				headers: {
-					[AUTH_HOOK_HEADER]: name,
-					"X-Ploy-Host": host,
-					"X-Ploy-Project-Id": target.projectId,
-					"X-Ploy-Deployment-Id": target.deploymentId,
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({ event }),
-				signal,
-			}),
+export function deploymentAuthHooks(target: AuthHookTarget): AuthHooksRuntime {
+	const hooks = createAuthHooks({
+		call: deploymentAuthHookCall(target),
 		onError: (error, attempt) => {
 			logger.warn("Auth hook failed", {
 				projectId: target.projectId,
@@ -204,8 +111,15 @@ export function deploymentAuthHooks(target: {
 				attempt,
 				error: error.message,
 			});
+			void recordAuthHookFailure(target, error.hook, error.message, {
+				attempt,
+			});
 		},
 	});
+	return {
+		before: hooks.before,
+		after: (name, event) => sendAuthAfterHook(target, name, event),
+	};
 }
 
 async function resolveRuntime(c: Context): Promise<AuthRuntime> {
@@ -216,7 +130,12 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		columns: { id: true, branch: true, sourceVerified: true },
 		with: {
 			project: {
-				columns: { organizationId: true, name: true, deploymentUrl: true },
+				columns: {
+					organizationId: true,
+					name: true,
+					deploymentUrl: true,
+					requestLogs: true,
+				},
 				with: {
 					repository: { columns: { defaultBranch: true } },
 					organization: {
@@ -250,6 +169,10 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		throw new HTTPException(404, { message: "Auth binding not found" });
 	}
 	setDiagnosticOrganization(c, deployment.project.organizationId);
+	// The handler also says "off" while it cannot read the setting.
+	const anonymous =
+		deployment.project.requestLogs === RequestLogs.OFF ||
+		requestLogMode() === "off";
 
 	const binding = await db.query.projectAuthBinding.findFirst({
 		where: { projectId },
@@ -273,6 +196,9 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 				teamId: provider.teamId,
 				keyId: provider.keyId,
 				scopes: provider.scopes,
+				audiences: provider.audiences,
+				authorizedParties: provider.authorizedParties,
+				requireNonce: provider.requireNonce,
 			};
 		}
 	}
@@ -291,9 +217,11 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			: null;
 	return {
 		scope: projectId,
-		analytics: c.req.path.includes("/auth/analytics/")
-			? await resolveAuthAnalyticsRuntime(projectId, origin)
-			: undefined,
+		anonymous,
+		analytics:
+			!anonymous && c.req.path.includes("/auth/analytics/")
+				? await resolveAuthAnalyticsRuntime(projectId, origin)
+				: undefined,
 		store: databaseStore(binding.databaseId),
 		schemaKey: binding.databaseId,
 		tables: PLOY_AUTH_TABLES,
@@ -305,10 +233,16 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			emailCodeEnabled: binding.emailCodeEnabled,
 			allowSignups: binding.allowSignups,
 			requireName: binding.requireName,
+			allowPlusAddresses: binding.allowPlusAddresses,
+			blockDisposableEmails: binding.blockDisposableEmails,
+			blockedEmailDomains: binding.blockedEmailDomains,
+			blockAbusiveIps: binding.blockAbusiveIps,
+			allowedSignupEmails: binding.allowedSignupEmails,
 			sessionExpiry: binding.sessionExpiry,
 			sessionUpdateAge: binding.sessionUpdateAge,
 			sessionMaxLifetime: binding.sessionMaxLifetime,
 			sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
+			accessTokenTtl: binding.accessTokenExpiry,
 			requireEmailVerification: binding.requireEmailVerification,
 			providers,
 			emailTemplates: binding.emailTemplates,
@@ -326,8 +260,10 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		secureCookies: origin
 			? origin.startsWith("https:")
 			: process.env.NODE_ENV === "production",
-		rateLimiter: redisRateLimiter,
-		rpName: deployment.project.name,
+		rateLimiter: anonymous
+			? hashedAuthRateLimiter(binding.jwtSecret)
+			: redisAuthRateLimiter,
+		rpName: authAppName(binding.displayName, deployment.project.name),
 		email: authEmailSender({
 			organizationId: deployment.project.organizationId,
 			projectId,
@@ -342,7 +278,14 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 				emailDomain: binding.emailDomain ?? null,
 			},
 		}),
-		onEmailError: logEmailError(projectId),
+		onEmailError: logAuthEmailError(projectId),
+		onWarning: (message, details) => {
+			logger.warn(message, { projectId, ...details });
+		},
+		blockedEmailDomains: cachedBlockedEmailDomains,
+		isDisposableEmailDomain: isDisposableEmailDomainOrMailHost,
+		isAbusiveIp,
+		humanChallenge: turnstileChallenge(projectId, deploymentId),
 		hooks: binding.hooksEnabled
 			? deploymentAuthHooks({
 					projectId,

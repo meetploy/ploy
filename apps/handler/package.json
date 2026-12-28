@@ -14,7 +14,7 @@
 		"dev": "concurrently \"tsc-watch --onSuccess 'npm run trigger'\" \"S3_BUCKET=${S3_BUCKET:-ploy} S3_ENDPOINT=${S3_ENDPOINT:-localhost:9000} S3_REGION=${S3_REGION:-us-east-1} S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-minioadmin} S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-minioadmin} ${WORKERD_BIN:-workerd} serve --experimental --watch --external-addr internal=${INTERNAL_URL:-localhost:4003} --external-addr s3=${S3_URL:-localhost:9000} --external-addr db=${DB_URL:-localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8081} --external-addr broker=${BROKER_URL:-localhost:4005} --external-addr sandbox=${SANDBOX_URL:-localhost:4006} --external-addr diagnostics=${PLOY_DIAGNOSTICS_URL:-localhost:9191} workerd.capnp\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
-		"start": "${WORKERD_BIN:-workerd} serve --experimental --socket-addr http=${HANDLER_HTTP_ADDR:-*:8080} --external-addr internal=${INTERNAL_URL:-localhost:4003} --external-addr s3=${S3_URL:-localhost:9000} --external-addr db=${DB_URL:-localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8081} --external-addr broker=${BROKER_URL:-localhost:4005} --external-addr sandbox=${SANDBOX_URL:-localhost:4006} --external-addr diagnostics=${PLOY_DIAGNOSTICS_URL:-localhost:9191} workerd.capnp",
+		"start": "${WORKERD_BIN:-workerd} serve --experimental --socket-addr http=${HANDLER_HTTP_ADDR:-*:8080} --external-addr internal=${INTERNAL_URL:-localhost:4003} --external-addr s3=${S3_URL:-localhost:9000} --external-addr db=${DB_URL:-localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8081} --external-addr broker=${BROKER_URL:-localhost:4005} --external-addr sandbox=${SANDBOX_URL:-localhost:4006} --external-addr diagnostics=${PLOY_DIAGNOSTICS_URL:-localhost:9191} ${WORKERD_CONFIG:-workerd.capnp}",
 		"trigger": "resolve-tspaths && npm run build:bundle"
 	},
 	"dependencies": {
@@ -26,6 +26,6 @@
 		"workerd": "1.20261012.1"
 	},
 	"devDependencies": {
-		"esbuild": "0.24.2"
+		"esbuild": "0.25.12"
 	}
 }

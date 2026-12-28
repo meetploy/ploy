@@ -35,6 +35,7 @@ import {
 	requestUrlField,
 	type LogEntry,
 } from "@/components/logs-viewer";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
@@ -383,6 +384,11 @@ export default function DeploymentDetailPage() {
 			},
 		}));
 	}, [requestLogsData?.logs]);
+
+	const buildWarnings = useMemo(
+		() => (logsData?.logs ?? []).filter((log) => log.level === "warning"),
+		[logsData?.logs],
+	);
 
 	const handleRetry = async () => {
 		setIsRetrying(true);
@@ -849,11 +855,33 @@ export default function DeploymentDetailPage() {
 					</div>
 				)}
 
+				{deployment.status === "success" && buildWarnings.length > 0 && (
+					<div className="space-y-4">
+						<h3 className="text-xs font-semibold tracking-wider text-amber-600 dark:text-amber-400 uppercase">
+							Build Warnings ({buildWarnings.length})
+						</h3>
+						<Card className="border-amber-500/50 bg-amber-50/50 dark:bg-amber-950/20">
+							<ul className="p-4 space-y-3">
+								{buildWarnings.map((log) => (
+									<li key={log.id}>
+										<pre className="text-sm text-amber-900 dark:text-amber-100 font-mono whitespace-pre-wrap overflow-auto max-h-48">
+											{log.message}
+										</pre>
+									</li>
+								))}
+							</ul>
+						</Card>
+					</div>
+				)}
+
 				{/* System Logs */}
 				<div className="space-y-3">
 					<h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 						System Logs
 					</h3>
+					<RequestLogsOffNotice>
+						Newer requests are not recorded.
+					</RequestLogsOffNotice>
 
 					<Card className="overflow-hidden p-0">
 						{/* Live Logs */}

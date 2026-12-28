@@ -18,9 +18,6 @@ export interface EmailDnsRecord {
 	optional: boolean;
 }
 
-/** DMARC published for a custom domain that has none: monitoring only. */
-export const SUGGESTED_DMARC = "v=DMARC1; p=none;";
-
 /** Mail server that accepts the domain's inbound email. */
 export function inboundMailServer(): string {
 	return `inbound-smtp.${sesRegion()}.amazonaws.com`;
@@ -30,7 +27,8 @@ export function emailDomainRecords(input: {
 	domain: string;
 	dkimTokens: string[];
 	mailFromDomain: string | null;
-	includeDmarc: boolean;
+	/** The `_dmarc` TXT value to publish, if any. */
+	dmarc: string | null;
 	/** Adds the MX record that routes the domain's mail to Ploy Email. */
 	receiving: boolean;
 }): EmailDnsRecord[] {
@@ -75,12 +73,12 @@ export function emailDomainRecords(input: {
 		});
 	}
 
-	if (input.includeDmarc) {
+	if (input.dmarc) {
 		records.push({
 			purpose: "dmarc",
 			type: "TXT",
 			name: `_dmarc.${input.domain}`,
-			value: SUGGESTED_DMARC,
+			value: input.dmarc,
 			priority: null,
 			optional: true,
 		});

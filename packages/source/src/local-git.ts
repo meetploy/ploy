@@ -31,7 +31,16 @@ function getLocalGitBaseUrl(): string {
 }
 
 function getLocalGitSecret(): string {
-	return process.env.PLOY_GIT_LOCAL_SECRET ?? DEVELOPMENT_SECRET;
+	const secret = process.env.PLOY_GIT_LOCAL_SECRET?.trim();
+	if (secret) {
+		return secret;
+	}
+	// The development secret is public, so in production it would let anyone
+	// mint push and clone tokens for every local repository.
+	if (process.env.NODE_ENV === "production") {
+		throw new Error("PLOY_GIT_LOCAL_SECRET must be set in production");
+	}
+	return DEVELOPMENT_SECRET;
 }
 
 export function isValidLocalRepoId(id: string): boolean {
@@ -310,10 +319,11 @@ export async function handleLocalGitRequest(
 	}
 	const [, repoId, gitPath] = match;
 	const url = new URL(request.url);
-	const service =
-		url.searchParams.get("service") ??
-		(gitPath.endsWith("/git-receive-pack") ? "git-receive-pack" : null);
-	const isPush = service === "git-receive-pack";
+	// http-backend runs receive-pack for a `/git-receive-pack` path whatever the
+	// `service` parameter says, so either one marks the request as a push.
+	const isPush =
+		url.searchParams.get("service") === "git-receive-pack" ||
+		gitPath.endsWith("/git-receive-pack");
 
 	const token = parseBasicAuth(request.headers.get("authorization"));
 	if (

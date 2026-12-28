@@ -1,6 +1,7 @@
 ---
 title: AI Skills
-description: Agent skills for AI coding assistants to build Ploy applications
+seoTitle: AI Skills for Claude Code, Cursor and Codex
+description: Install Ploy agent skills into Claude Code, Cursor, Windsurf, Codex, and other AI coding tools so they can scaffold workers, Next.js apps, and workflows.
 icon: Bot
 ---
 
@@ -24,10 +25,12 @@ Ploy provides agent skills that give AI coding assistants the knowledge to scaff
 
 ## Quick Install
 
-The easiest way to install skills is using [`add-skill`](https://github.com/anthropics/add-skill), which works with any AI coding tool:
+The fastest way to set up an agent is the [Agent Setup](/agent-setup) prompt: paste it into your agent and it installs these skills, the Ploy CLI, and a platform summary on its own.
+
+To install only the skills, use the [`skills`](https://github.com/vercel-labs/skills) CLI, which works with any AI coding tool:
 
 ```bash
-npx add-skill meetploy/ploy
+npx skills add https://github.com/meetploy/ploy/tree/main/skills
 ```
 
 This will prompt you to:
@@ -36,13 +39,14 @@ This will prompt you to:
 2. Choose your AI tool (Claude Code, Cursor, Windsurf, etc.)
 3. Automatically install to the correct location
 
+Point it at the `skills/` directory as shown: the repository root also contains skills used only to develop Ploy itself.
+
 ### Install specific skills
 
 ```bash
 # Install only the skills you need
-npx add-skill meetploy/ploy/worker-basic
-npx add-skill meetploy/ploy/start-framework
-npx add-skill meetploy/ploy/db-drizzle
+npx skills add https://github.com/meetploy/ploy/tree/main/skills --skill worker-basic
+npx skills add https://github.com/meetploy/ploy/tree/main/skills --skill start-framework db-drizzle
 ```
 
 ## Manual Installation

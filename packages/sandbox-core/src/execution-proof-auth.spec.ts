@@ -519,7 +519,7 @@ async function actualSignedTransport() {
 			expect(String(url)).toBe(
 				"https://private-backend.invalid/internal/authority/v2/proof",
 			);
-			expect(init?.redirect).toBe("error");
+			expect(init?.redirect).toBe("manual");
 			const request = verifyPlatformExecutionProofRequest(
 				String(init?.body),
 				f.context,

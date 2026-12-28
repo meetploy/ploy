@@ -14,6 +14,7 @@ import {
 	emailPatternMatches,
 	normalizeEmailPattern,
 	parseMailbox,
+	validateEmailCompose,
 } from "@meetploy/shared";
 
 import type { PloyEmailConfig } from "@meetploy/tools";
@@ -131,9 +132,15 @@ export async function syncEmailBinding(
 	project: { id: string; organizationId: string },
 	email: PloyEmailConfig | undefined,
 ): Promise<void> {
+	if (email?.compose !== undefined) {
+		validateEmailCompose(email.compose, email);
+	}
 	let patterns: string[];
 	try {
-		patterns = await resolveEmailRoutes(project, email?.receive ?? []);
+		patterns = await resolveEmailRoutes(project, [
+			...(email?.receive ?? []),
+			...(email?.compose ? [email.compose.receive] : []),
+		]);
 	} catch (error) {
 		if (error instanceof EmailRouteError) {
 			addLogEntry(deploymentId, BuildLogLevel.ERROR, error.message);
@@ -188,6 +195,7 @@ export async function syncEmailBinding(
 		bindingName: email.binding ?? null,
 		fromAddress: email.from ?? null,
 		allowedFrom: email.allowed_from ?? [],
+		compose: email.compose ?? null,
 		inboxAddress,
 	};
 	await db

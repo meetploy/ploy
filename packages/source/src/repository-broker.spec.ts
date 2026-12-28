@@ -6,7 +6,13 @@ import {
 } from "./repository-broker.js";
 
 const mint = vi.hoisted(() => vi.fn());
+const log = vi.hoisted(() => ({
+	error: vi.fn(),
+	warn: vi.fn(),
+	info: vi.fn(),
+}));
 vi.mock("@meetploy/db", () => ({ getGitHubAppInstallationCredential: mint }));
+vi.mock("@meetploy/logger", () => ({ logger: log }));
 describe("selected repository credentials", () => {
 	beforeEach(() => {
 		mint.mockResolvedValue({
@@ -41,7 +47,9 @@ describe("selected repository credentials", () => {
 		).rejects.toThrow("unavailable");
 		expect(mint).toHaveBeenCalledTimes(1);
 	});
-	it("rejects invalid or unexpectedly long upstream lifetime", async () => {
+	it("rejects invalid or unexpectedly long upstream lifetime, revoking the minted token", async () => {
+		const request = vi.fn(async () => new Response(null, { status: 204 }));
+		vi.stubGlobal("fetch", request);
 		for (const expiresAt of [
 			"invalid",
 			new Date(0).toISOString(),
@@ -52,6 +60,27 @@ describe("selected repository credentials", () => {
 				issueSelectedRepositoryCredential(42, 99, "read"),
 			).rejects.toThrow("expiry");
 		}
+		expect(request).toHaveBeenCalledTimes(3);
+		expect(log.error).not.toHaveBeenCalled();
+	});
+	it("logs a refused token it could not revoke, without the token", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => {
+				throw new Error("network down");
+			}),
+		);
+		mint.mockResolvedValue({
+			token: "installation-token",
+			expiresAt: "invalid",
+		});
+		await expect(
+			issueSelectedRepositoryCredential(42, 99, "refs"),
+		).rejects.toThrow("expiry");
+		expect(log.error).toHaveBeenCalledTimes(1);
+		expect(JSON.stringify(log.error.mock.calls)).not.toContain(
+			"installation-token",
+		);
 	});
 	it("actually deletes the upstream token, never just a local row", async () => {
 		const request = vi.fn(async () => new Response(null, { status: 204 }));
