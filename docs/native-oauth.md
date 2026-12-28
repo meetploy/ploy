@@ -15,7 +15,7 @@ is unchanged. Do not change production configuration as part of adopting this
 code:
 
 ```sh
-NATIVE_OAUTH_CLIENTS='[{"clientId":"suneiro-desktop","redirectUris":["http://127.0.0.1/callback"],"scopes":["openid","profile","email","phantom"]}]'
+NATIVE_OAUTH_CLIENTS='[{"clientId":"acme-desktop","redirectUris":["http://127.0.0.1/callback"],"scopes":["openid","profile","email","projects"]}]'
 ```
 
 Registrations have exactly `clientId`, `redirectUris` and `scopes`. Client IDs
