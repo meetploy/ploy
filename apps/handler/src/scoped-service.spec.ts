@@ -304,6 +304,28 @@ describe("fetchScopedService", () => {
 		expect(t.calls[0]?.service).toBe("db");
 	});
 
+	it("drops edge headers from auth requests of worker code", async () => {
+		const t = targets();
+		await fetchScopedService(
+			new Request("http://internal/runtime/project/deployment/auth/signin", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Client-Ip": "198.51.100.7",
+					"X-Ploy-Auth-Transport": "browser",
+				},
+				body: "{}",
+			}),
+			t,
+			scopes.internal,
+		);
+		const [{ request }] = t.calls;
+		expect(request.headers.has("X-Ploy-Client-Ip")).toBe(false);
+		expect(request.headers.has("X-Ploy-Auth-Transport")).toBe(false);
+		expect(request.headers.get("Content-Type")).toBe("application/json");
+		expect(await request.text()).toBe("{}");
+	});
+
 	it.each<[string, Partial<ScopedServiceProps>, Record<string, string>]>([
 		["the binding", { requestLogs: "off" }, {}],
 		["the request", {}, { "X-Ploy-Request-Logs": "off" }],

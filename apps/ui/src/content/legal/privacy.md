@@ -1,7 +1,7 @@
 ---
 id: "2"
 slug: "privacy"
-date: "2026-12-25"
+date: "2026-12-28"
 title: "Privacy Policy"
 description: "How Ploy collects, uses, shares, retains, and protects personal information and customer data."
 ---
@@ -9,7 +9,7 @@ description: "How Ploy collects, uses, shares, retains, and protects personal in
 # Privacy Policy
 
 **Effective Date:** August 23, 2026<br />
-**Last Updated:** December 25, 2026
+**Last Updated:** December 28, 2026
 
 **Ploy, Inc.** (“Ploy,” “we,” “our,” or “us”) provides a hosted deployment and cloud platform for building, deploying, and running applications, including AI agents and serverless workloads. This Privacy Policy explains how we collect, use, share, retain, and protect personal information when you use our websites, dashboard, APIs, command-line tools, software development kits, deployment infrastructure, and related services (collectively, the “Service”).
 
@@ -120,6 +120,8 @@ LLM Gateway and the model providers it uses process information under their agre
 Ploy does not determine why your application collects or uses end-user personal data. You are responsible for your application's privacy practices, including providing notices, obtaining consent where required, responding to end-user requests, and configuring appropriate security, retention, and access controls.
 
 If an end user asks us about Customer Data controlled by you, we may direct the request to you. We will assist with valid requests as required by applicable law and our agreement with you.
+
+To detect password-guessing attacks on the applications we host, we act as a controller and count failed sign-ins to applications that use Ploy Auth by network address and email address; we store both only as keyed hashes, delete them within 24 hours, and do not share them with our customers.
 
 ---
 

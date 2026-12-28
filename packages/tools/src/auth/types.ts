@@ -168,6 +168,27 @@ export interface RateLimiter {
 	) => Promise<RateLimitResult>;
 }
 
+export type SignInResult =
+	| "success"
+	| "wrong_password"
+	/** No account with a password has this email address. */
+	| "unknown_email"
+	/** A rate limit, an unverified address or the app's hook said no. */
+	| "refused";
+
+/** How one password sign-in ended, for counting. */
+export interface SignInAttempt {
+	result: SignInResult;
+	email: string | null;
+	/**
+	 * The visitor's address; app servers may pass any address they like. Null
+	 * when the project keeps no request logs.
+	 */
+	clientIp: string | null;
+	/** Whether the platform's edge saw `clientIp` itself. */
+	seenByEdge: boolean;
+}
+
 /**
  * Everything the auth routes need to serve one request for one project.
  */
@@ -203,6 +224,11 @@ export interface AuthRuntime {
 	rpName: string;
 	/** Sends auth emails. Null or missing when email is not configured. */
 	email?: AuthEmailSender | null;
+	/**
+	 * Told how each password sign-in ended. Must return at once and never
+	 * decides anything: the response is the same with and without it.
+	 */
+	onSignInAttempt?: (attempt: SignInAttempt) => void;
 	/** Reports a failed send; auth requests never fail because of one. */
 	onEmailError?: (error: unknown, kind: string) => void;
 	fetch?: typeof fetch;

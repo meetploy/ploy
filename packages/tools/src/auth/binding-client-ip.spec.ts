@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
@@ -24,6 +25,9 @@ const ORIGIN = "https://app.example.com";
 const INGRESS_IP = "192.0.2.1";
 const VISITOR_A = "198.51.100.1";
 const VISITOR_B = "198.51.100.2";
+/** Its /64 is the bucket of ` 2001:DB8:1:2::7 `. */
+const IPV6_BUCKET = "2001:db8:1:2::/64";
+const SECRET = "test-secret";
 
 /** What the handler's `/_ploy/auth/*` proxy sets on every public request. */
 const PUBLIC = {
@@ -72,7 +76,7 @@ function setup(
 					},
 				},
 				tables: PLOY_AUTH_TABLES,
-				secret: "test-secret",
+				secret: SECRET,
 				settings: {
 					passwordEnabled: true,
 					passkeyEnabled: false,
@@ -115,13 +119,22 @@ function setup(
 	return { app, db, keys, post, sent };
 }
 
+/** The addresses by the keyed hash that stands for them in a limiter key. */
+const ADDRESS_OF_HASH = new Map(
+	[INGRESS_IP, VISITOR_A, IPV6_BUCKET].map((address) => [
+		createHmac("sha256", SECRET).update(address).digest("hex"),
+		address,
+	]),
+);
+
 /** The addresses the per-address limits were counted for. */
 function countedFor(keys: string[]): string[] {
 	return [
 		...new Set(
 			keys
 				.filter((key) => /^\w+PerIp:/.test(key))
-				.map((key) => key.slice(key.indexOf(":") + 1)),
+				.map((key) => key.slice(key.indexOf(":") + 1))
+				.map((subject) => ADDRESS_OF_HASH.get(subject) ?? subject),
 		),
 	];
 }
@@ -188,7 +201,7 @@ describe("an address passed through the app's binding", () => {
 				{ email: "v@example.com", ...body, clientIp: " 2001:DB8:1:2::7 " },
 				BINDING_EMAIL,
 			);
-			expect(countedFor(keys)).toEqual(["2001:db8:1:2::/64"]);
+			expect(countedFor(keys)).toEqual([IPV6_BUCKET]);
 		},
 	);
 });

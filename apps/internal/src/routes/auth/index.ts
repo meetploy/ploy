@@ -14,6 +14,7 @@ import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger, requestLogMode } from "@meetploy/logger";
 import { authAppName } from "@meetploy/shared";
 import {
+	countSignInAttempt,
 	deploymentAuthHookCall,
 	hashedAuthRateLimiter,
 	redisAuthRateLimiter,
@@ -279,6 +280,9 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 				emailDomain: binding.emailDomain ?? null,
 			},
 		}),
+		onSignInAttempt: (attempt) => {
+			countSignInAttempt(projectId, attempt);
+		},
 		onEmailError: logAuthEmailError(projectId),
 		onWarning: (message, details) => {
 			logger.warn(message, { projectId, ...details });

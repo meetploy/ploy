@@ -240,6 +240,22 @@ export function validateEncryptionKey(): void {
 	getEncryptionKeys();
 }
 
+/**
+ * A 32-byte key derived from the newest `ENCRYPTION_KEY` for one purpose, named
+ * by `info`. For keyed hashes; rotating the key changes it.
+ */
+export function deriveSecretKey(info: string): Buffer {
+	return Buffer.from(
+		hkdfSync(
+			"sha256",
+			Buffer.from(getEncryptionKeys()[0], "utf8"),
+			Buffer.alloc(0),
+			Buffer.from(info, "utf8"),
+			SECRET_KEY_BYTES,
+		),
+	);
+}
+
 export function isEncryptedSecret(value: string): boolean {
 	return value.startsWith(SECRET_FORMAT_PREFIX);
 }

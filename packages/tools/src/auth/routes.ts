@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 
 import {
 	generateAuthenticationOptions,
@@ -11,6 +11,7 @@ import {
 } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { createMiddleware } from "hono/factory";
 
 import {
 	canonicalIp,
@@ -142,6 +143,8 @@ import {
 	type AuthRuntime,
 	type OAuthCredentials,
 	type PublicUser,
+	type SignInAttempt,
+	type SignInResult,
 	type StoredUser,
 } from "./types.js";
 import { findUserOf, insertForUser } from "./user-rows.js";
@@ -178,7 +181,13 @@ export interface CreateAuthRoutesOptions {
 }
 
 export interface AuthEnv {
-	Variables: { authRuntime: AuthRuntime };
+	Variables: {
+		authRuntime: AuthRuntime;
+		/** The error `handle` answered with, if any. */
+		authError?: AuthHttpError;
+		/** Set by `reportSignIn`. */
+		signInAttempt: SignInTrace;
+	};
 }
 
 type AuthContext = Context<AuthEnv>;
@@ -428,12 +437,18 @@ async function rateLimit(
 	// Per-IP rules key on the client's bucket (IPv6 by /64). Without a known
 	// client address they use one shared "unknown" bucket (as auth emails do)
 	// instead of being skipped.
-	const key = name.endsWith("PerIp")
-		? (clientIpRateLimitKey(subject) ?? "unknown")
-		: subject;
-	if (!key) {
+	const perIp = name.endsWith("PerIp");
+	const bucket = perIp ? clientIpRateLimitKey(subject) : subject;
+	if (!bucket && !perIp) {
 		return;
 	}
+	// Addresses and emails only as keyed hashes, so the limiter's store cannot
+	// tell who signed in.
+	const key = !bucket
+		? "unknown"
+		: perIp || name === "signinPerEmail"
+			? createHmac("sha256", rt.secret).update(bucket).digest("hex")
+			: bucket;
 	const rule = AUTH_RATE_LIMITS[name];
 	const result = await rt.rateLimiter.hit(
 		`ploy-auth:${rt.scope}:${name}:${key}`,
@@ -913,6 +928,68 @@ function withClientIp(
 	}
 	return { ...rt, clientIp: ip };
 }
+
+/** What a password sign-in learned about itself before it ended. */
+interface SignInTrace extends Pick<SignInAttempt, "email" | "clientIp"> {
+	unknownEmail: boolean;
+}
+
+const REFUSED_SIGN_IN_CODES = new Set([
+	"rate_limited",
+	"email_not_verified",
+	"signin_blocked",
+]);
+
+/** Null for requests that were no sign-in attempt, e.g. a missing password. */
+function failedSignInResult(
+	error: AuthHttpError,
+	attempt: SignInTrace,
+): SignInResult | null {
+	if (error.code === "invalid_credentials") {
+		return attempt.unknownEmail ? "unknown_email" : "wrong_password";
+	}
+	return REFUSED_SIGN_IN_CODES.has(error.code) ? "refused" : null;
+}
+
+/**
+ * Report how a password sign-in ended to `rt.onSignInAttempt`. The response
+ * passes through untouched, also when reporting fails.
+ */
+const reportSignIn = createMiddleware<AuthEnv>(async (c, next) => {
+	const rt = c.get("authRuntime");
+	const attempt: SignInTrace = {
+		email: null,
+		clientIp: rt.clientIp,
+		unknownEmail: false,
+	};
+	c.set("signInAttempt", attempt);
+	await next();
+	const error = c.get("authError");
+	const result = error
+		? failedSignInResult(error, attempt)
+		: c.res.ok
+			? "success"
+			: null;
+	if (!result) {
+		return;
+	}
+	try {
+		rt.onSignInAttempt?.({
+			result,
+			email: attempt.email,
+			// Without request logs, the address serves the rate limits only.
+			clientIp: rt.anonymous ? null : attempt.clientIp,
+			seenByEdge: c.req.header("X-Ploy-Auth-Transport") === "browser",
+		});
+	} catch (reportError) {
+		rt.onWarning?.("Sign-in attempt not counted", {
+			error:
+				reportError instanceof Error
+					? reportError.message
+					: String(reportError),
+		});
+	}
+});
 
 function sessionToken(c: AuthContext, rt: AuthRuntime): string | undefined {
 	const selected = cookieSessionToken(c, rt);
@@ -2533,6 +2610,7 @@ export function createAuthRoutes(
 				return await fn(c, rt);
 			} catch (error) {
 				if (error instanceof AuthHttpError) {
+					c.set("authError", error);
 					return c.json(errorBody(error), error.status, error.headers);
 				}
 				throw error;
@@ -2714,17 +2792,22 @@ export function createAuthRoutes(
 
 	app.post(
 		"/signin",
+		reportSignIn,
 		handle(async (c, requestRt) => {
 			requirePassword(requestRt);
 			const body = await readJson(c);
 			const rt = withClientIp(c, requestRt, body);
+			const attempt = c.get("signInAttempt");
+			attempt.clientIp = rt.clientIp;
 			const transport = requestedTransport(c, body);
 			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const email = normalizeEmail(requireString(body, "email", "Email"));
 			const password = requireString(body, "password", "Password");
+			attempt.email = email;
 			await rateLimit(rt, "signinPerEmail", email);
 			const user = await findUserByEmail(rt, email);
 			if (!user?.password_hash) {
+				attempt.unknownEmail = true;
 				await verifyDummyPassword(password);
 				throw invalidCredentialsError();
 			}
