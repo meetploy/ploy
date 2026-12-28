@@ -37,7 +37,7 @@ const workflowSteps: { name: string; attempts: Attempt[]; note: string }[] = [
 	{
 		name: "send",
 		attempts: ["ok"],
-		note: "Runs once, with the saved draft.",
+		note: "Starts from the saved draft.",
 	},
 ];
 
@@ -69,9 +69,9 @@ export function Reliability() {
 		<section className="border-t border-border py-16 md:py-24">
 			<div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
 				<SectionHeading title="Plan for the step that fails">
-					APIs time out, model calls fail, and servers restart. Workflows and
-					queues record progress as they go, so you pay for a failure with one
-					retry instead of starting over.
+					APIs time out and model calls fail. Workflows and queues record
+					progress as they go, so you pay for an error with one retry instead of
+					starting over.
 				</SectionHeading>
 
 				<div className="grid gap-16 lg:grid-cols-2">
@@ -144,7 +144,7 @@ export function Reliability() {
 							</ol>
 							<p className="flex items-center gap-2 border-t border-border px-5 py-4 text-sm font-medium">
 								<BellRing aria-hidden className="size-4 text-destructive" />
-								Error alert raised for your team
+								Kept in the dashboard, with an email if alerts are on
 							</p>
 						</div>
 						<Link href="/features/queues" className={linkClassName}>

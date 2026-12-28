@@ -32,7 +32,7 @@ export const faqItems: FaqItem[] = [
 	{
 		question: "What happens when a job fails halfway through?",
 		answer:
-			"In a workflow, only the step that failed runs again, three times by default with exponential backoff, and the steps before it are not repeated. In a queue, a message whose handler throws is delivered up to three times, then moved to a dead-letter state with its last error, and Ploy raises an error alert. Both are visible in the dashboard.",
+			"In a workflow, only the step that failed runs again, three times by default with exponential backoff, and the steps before it are not repeated. In a queue, a message whose handler throws is delivered up to three times, then moved to a dead-letter state with its last error. Both are visible in the dashboard, and Ploy can email you about them once you turn on error alerts.",
 	},
 	{
 		question: "Do I need a GitHub account?",

@@ -105,10 +105,10 @@ export function BackgroundTriggers({ docsUrl }: { docsUrl: string }) {
 					<div>
 						<h3 className="text-xl font-bold tracking-tight">Crons</h3>
 						<p className="mt-3 text-pretty leading-relaxed text-muted-foreground">
-							Name a schedule in ploy.yaml, down to the second if you need it. A
-							cron never overlaps with its own previous run. For a single moment
-							in the future, such as a reminder in three days, set a timer from
-							code.
+							Name a schedule in ploy.yaml, down to the second if you need it.
+							If a run is still going when the next one is due, the next one
+							waits or is skipped. For a single moment in the future, such as a
+							reminder in three days, set a timer from code.
 						</p>
 						<Link href="/features/cron" className={linkClassName}>
 							Cron and timers

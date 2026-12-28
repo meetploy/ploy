@@ -99,7 +99,7 @@ export default async function HelpCenter() {
   },
 } satisfies Ploy;`,
 		outcome:
-			"One failing team does not hold up the rest. After three failed deliveries the message is set aside and you get an alert.",
+			"One failing team does not hold up the rest. After three failed deliveries the message is set aside with its last error.",
 		link: { label: "Queues", href: "/features/queues" },
 	},
 	{

@@ -29,7 +29,7 @@ db:
 	{
 		title: "Agents",
 		description:
-			"Start from createAgent() in the Agent SDK, or write your own loop as a workflow. Each step is saved, so a restart does not lose the conversation.",
+			"Start from createAgent() in the Agent SDK, or write your own loop as a workflow. Each step is saved, so a failed model call does not start the run over.",
 		file: "apps/agent/src/index.ts",
 		code: `export default createAgent({
   systemPrompt: "You help Acme customers.",
