@@ -1,8 +1,6 @@
-// Runtime off switch of the Next.js ISR cache. The broker is one shared
-// replica serving every tenant's queues, workflows, crons, timers, state and
-// cache, so turning ISR off must not restart it. The switch is a file (in
-// production a ConfigMap key mounted into the broker) that is polled in
-// process: a missing file falls back to the `NEXTJS_CACHE_DISABLED` startup
+// Runtime off switch of the Next.js ISR cache, which works without a restart
+// of the broker. The switch is a file (for example a mounted ConfigMap key)
+// that is polled in process: a missing file falls back to the `NEXTJS_CACHE_DISABLED` startup
 // default (normally unset, so enabled), `true` or `1` disables the cache, any
 // other content enables it. A read error keeps the last known value.
 //
