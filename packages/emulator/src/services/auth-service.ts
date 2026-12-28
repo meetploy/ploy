@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { Hono } from "hono";
+
 import { error as logError, log } from "@/utils/logger.js";
 
 import {
@@ -227,14 +229,36 @@ function forwardedOrigin(c: Context): string | null {
 }
 
 /**
+ * Whether a local `PLOY_AUTH` binding sent the request. Dev proxies always set
+ * X-Forwarded-Host, so nothing that came through one counts.
+ */
+function isBindingCall(c: Context): boolean {
+	return (
+		c.req.header("X-Ploy-Auth-Transport") === "binding" &&
+		!c.req.header("X-Forwarded-Host")
+	);
+}
+
+/**
  * Where the browser reaches the auth routes. Behind a dev proxy that is the
  * app's own origin, matching production; otherwise the emulator's `/auth`.
+ * Null for a binding call that names no origin: as in production, it sends no
+ * email with a link.
  */
-function authBaseUrl(c: Context): string {
+function authBaseUrl(c: Context): string | null {
+	const emulatorOrigin = new URL(c.req.url).origin;
+	if (isBindingCall(c)) {
+		const named = c.req.header("X-Ploy-Public-Origin");
+		if (!named) {
+			return null;
+		}
+		const origin = headerOrigin(named) ?? emulatorOrigin;
+		return origin === emulatorOrigin
+			? `${origin}/auth`
+			: `${origin}/_ploy/auth`;
+	}
 	const forwarded = forwardedOrigin(c);
-	return forwarded
-		? `${forwarded}/_ploy/auth`
-		: `${new URL(c.req.url).origin}/auth`;
+	return forwarded ? `${forwarded}/_ploy/auth` : `${emulatorOrigin}/auth`;
 }
 
 /**
@@ -285,7 +309,7 @@ export function createEmulatorAuthRoutes(
 	// created in this one even if another database was set up in this process.
 	const schemaKey = randomUUID();
 
-	return createAuthRoutes({
+	const routes = createAuthRoutes({
 		resolveRuntime: (c) => {
 			const settings = db
 				.prepare(
@@ -305,12 +329,14 @@ export function createEmulatorAuthRoutes(
 						cookie_domain: string | null;
 				  }
 				| undefined;
-			const appOrigin =
-				headerOrigin(c.req.header("Origin")) ??
-				forwardedOrigin(c) ??
-				headerOrigin(c.req.header("Referer")) ??
-				new URL(c.req.url).origin;
-			const publicOrigin = new URL(authBaseUrl(c)).origin;
+			const baseUrl = authBaseUrl(c);
+			const publicOrigin = new URL(baseUrl ?? c.req.url).origin;
+			const appOrigin = isBindingCall(c)
+				? publicOrigin
+				: (headerOrigin(c.req.header("Origin")) ??
+					forwardedOrigin(c) ??
+					headerOrigin(c.req.header("Referer")) ??
+					new URL(c.req.url).origin);
 			const cookieDomain = emulatorCookieDomain(
 				settings?.cookie_domain,
 				publicOrigin,
@@ -350,7 +376,7 @@ export function createEmulatorAuthRoutes(
 						settings?.email_templates,
 					),
 				},
-				authBaseUrl: authBaseUrl(c),
+				authBaseUrl: baseUrl,
 				appOrigin,
 				isAllowedAppOrigin: (origin: string) =>
 					cookieDomain
@@ -376,4 +402,16 @@ export function createEmulatorAuthRoutes(
 			};
 		},
 	});
+
+	const app = new Hono();
+	app.use("*", async (c, next) => {
+		// Node's fetch, which runs the binding of a local Next.js app, sends this
+		// header like a browser does. No binding of a deployment has it.
+		if (isBindingCall(c)) {
+			c.req.raw.headers.delete("Sec-Fetch-Mode");
+		}
+		await next();
+	});
+	app.route("/", routes);
+	return app;
 }

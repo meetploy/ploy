@@ -86,7 +86,7 @@ const value = await env.CACHE.get("my-key");
 
 Stores a string value, overwriting any existing value for the key. Pass an
 optional `ttl` (in seconds) to make the entry expire automatically. Without a
-`ttl`, the value is stored until it is overwritten or evicted by Redis.
+`ttl`, the value is stored until it is overwritten or evicted.
 
 ```typescript
 // Store without expiry
@@ -95,6 +95,62 @@ await env.CACHE.set("username", "alice");
 // Store for 5 minutes
 await env.CACHE.set("session:abc", token, { ttl: 300 });
 ```
+
+## Time limits and errors
+
+`get()` and `set()` throw an error with `status` `503` when the cache cannot be
+reached. A missing or expired key is not an error: `get()` returns `null`.
+
+How long a call waits depends on what your worker is doing.
+
+**While it serves a request**, including work passed to `ctx.waitUntil()`:
+
+- **Time limit** - A call that gets no answer gives up after about one second.
+  Large values get more time in proportion to their size, and so do calls that
+  wait their turn in a large burst, up to 10 seconds.
+- **Pause** - After a call reached its time limit, further cache calls of
+  requests in the same worker instance throw at once for about three seconds.
+  Then one call tries the cache again. If it gets an answer, the cache is used
+  as before. One such call while others are answered does not start a pause, and
+  neither does a lost connection.
+
+**While it handles a [queue message](/queues), a [workflow](/workflows), a
+[timer](/workers/timers), a [cron trigger](/workers/cron), an [inbound
+email](/email/workers) or an [auth hook](/auth/hooks) that runs after the
+action**, a call waits up to 10 seconds for an answer. The pause does not apply.
+A worker you call through a [service binding](/workers/service-bindings) from
+there serves a request, with the short limit.
+
+In both cases, a call that loses its connection to the cache before an answer
+may be sent once more, within the same time limit.
+
+Left uncaught, the error makes your worker answer with `503`. Catch it where
+your worker can do without the cache:
+
+```typescript
+async function getCached(env: PloyEnv, key: string) {
+	try {
+		return await env.CACHE.get(key);
+	} catch (error) {
+		if ((error as { status?: number }).status !== 503) {
+			throw error;
+		}
+		return null;
+	}
+}
+```
+
+<Callout type="warn">
+	Catch the error in queue and workflow handlers too. A try that ends with an
+	uncaught cache error counts like any other failed try. If the cache stays
+	unreachable until all tries are used, the message is dead-lettered and the
+	workflow fails. In a workflow, read the cache inside `step.run()`: only steps
+	are tried again after an error. After an uncaught cache error outside a step,
+	the workflow is marked as failed and does not recover, although its code can
+	run up to three more times.
+</Callout>
+
+`ploy dev` has neither the time limit nor the pause.
 
 ## Common Patterns
 
@@ -108,8 +164,13 @@ async function getReport(env: PloyEnv, id: string) {
 	}
 
 	const report = await computeExpensiveReport(id);
-	// Cache for 10 minutes
-	await env.CACHE.set(`report:${id}`, JSON.stringify(report), { ttl: 600 });
+	try {
+		// Cache for 10 minutes
+		await env.CACHE.set(`report:${id}`, JSON.stringify(report), { ttl: 600 });
+	} catch (error) {
+		// The report is still good when it cannot be cached
+		console.error("Report not cached", error);
+	}
 	return report;
 }
 ```
@@ -140,6 +201,20 @@ await env.CACHE.set(`otp:${userId}`, code, { ttl: 900 });
 const stored = await env.CACHE.get(`otp:${userId}`);
 const valid = stored !== null && stored === submittedCode;
 ```
+
+## Memory limit
+
+An organization can hold up to 64 MiB in Ploy Cache, across all its projects and
+cache stores. Keys and a small overhead for each entry count too. When a new
+value does not fit, Ploy removes other entries of your organization, starting
+with the ones that were written longest ago. An entry can go before its `ttl`
+ends.
+
+When the cache as a whole is full, Ploy makes room the same way in the
+organizations that hold the most.
+
+`set()` throws when a single value is larger than the limit. If you host Ploy
+yourself, you can [change the limits](/self-host#redis).
 
 ## Multiple Cache Bindings
 

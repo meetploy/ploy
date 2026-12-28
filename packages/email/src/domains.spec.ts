@@ -28,7 +28,9 @@ import {
 	setEmailDomainReceiving,
 	storedRecordChecks,
 	syncZoneDmarc,
+	tenantName,
 } from "./domains.js";
+import { emailProvider } from "./providers/index.js";
 
 import type { DmarcPolicy } from "./dmarc.js";
 import type { EmailDomainRow } from "./domains.js";
@@ -221,8 +223,13 @@ describe("email records on Ploy DNS", () => {
 		expect(written.length).toBeGreaterThan(0);
 
 		vi.mocked(queueDomainSync).mockClear();
+		const deleteIdentity = vi.spyOn(emailProvider(), "deleteDomainIdentity");
 		await removeEmailDomain(row);
 
+		expect(deleteIdentity).toHaveBeenCalledWith(row.domain, {
+			tenant: tenantName(organizationId),
+		});
+		deleteIdentity.mockRestore();
 		expect(queueDomainSync).toHaveBeenCalledTimes(1);
 		expect(queueDomainSync).toHaveBeenCalledWith(zoneId);
 		const remaining = await db.query.dnsRecord.findMany({

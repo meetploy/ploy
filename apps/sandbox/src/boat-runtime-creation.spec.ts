@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
+import { ResponseError } from "@boatdev/sdk";
 import { describe, expect, test, vi } from "vitest";
+
+import { SandboxCreationRefusedError } from "@meetploy/sandbox-core";
 
 import { BoatRuntime, createBoatApi } from "./boat-runtime.js";
 
@@ -364,6 +367,66 @@ function persistedCreateTests() {
 		);
 		expect(f.api.create).toHaveBeenCalledOnce();
 	});
+	test.each(["small", "default", "large"])(
+		"an unanswered create on %s is repeated with the same key, and never on another size",
+		async (machineType) => {
+			const f = fixture({ loseAck: true });
+			const spec = launchSpec({
+				machineType,
+				reserveCreation: f.reserveCreation,
+				onAllocated: f.onAllocated,
+			});
+			await expect(f.runtime.launch(spec)).rejects.toThrow("create_ack_lost");
+			for (const other of ["small", "default", "large"]) {
+				if (other !== machineType) {
+					await expect(
+						f.runtime.launch({ ...spec, machineType: other }),
+					).rejects.toThrow("creation_request_drift");
+				}
+			}
+			expect(f.api.create).toHaveBeenCalledOnce();
+			await expect(f.runtime.launch(spec)).resolves.toBe("bx_fixture1");
+			expect(f.machines.size).toBe(1);
+			expect(
+				f.api.create.mock.calls.map(([request]) => [
+					request.idempotencyKey,
+					request.createSandboxRequest?.type,
+				]),
+			).toEqual([
+				["persisted-create-key-fixture", machineType],
+				["persisted-create-key-fixture", machineType],
+			]);
+		},
+	);
+	test.each([
+		[403, "machine_class_plan_required", true],
+		[403, "trial_machine_class_not_allowed", true],
+		[403, "forbidden", false],
+		[400, "machine_class_plan_required", false],
+		[409, "trial_machine_class_not_allowed", false],
+	])(
+		"HTTP %i %s at create is a certain refusal: %s",
+		async (status, code, refused) => {
+			const f = fixture();
+			f.api.create.mockRejectedValue(
+				new ResponseError(
+					Response.json({ ok: false, code, message: code }, { status }),
+				),
+			);
+			const error: unknown = await f.runtime
+				.launch(
+					launchSpec({
+						machineType: "large",
+						reserveCreation: f.reserveCreation,
+						onAllocated: f.onAllocated,
+					}),
+				)
+				.catch((cause: unknown) => cause);
+			expect(error).toBeInstanceOf(Error);
+			expect(error instanceof SandboxCreationRefusedError).toBe(refused);
+			expect(f.api.create).toHaveBeenCalledOnce();
+		},
+	);
 	test("wallet drift is part of the actual wire reservation", async () => {
 		const f = fixture({ loseAck: true });
 		const spec = launchSpec({

@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS auth_settings (
   require_name INTEGER NOT NULL DEFAULT 0,
   email_templates TEXT,
   cookie_domain TEXT,
+  seeded INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
 
@@ -440,6 +441,7 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		session_cookie_cache_max_age: "INTEGER NOT NULL DEFAULT 0",
 		cookie_domain: "TEXT",
 		verification_link_same_browser: "INTEGER NOT NULL DEFAULT 0",
+		seeded: "INTEGER NOT NULL DEFAULT 0",
 	});
 	db.exec(
 		`UPDATE auth_settings SET session_update_age = session_token_expiry / 2 WHERE session_update_age >= session_token_expiry`,

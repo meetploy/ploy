@@ -2,12 +2,16 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { resolveDeploymentId } from "@/services/deployment-resolver.js";
+import { hidesCaller, resolveIngestScope } from "@/services/request-logs.js";
 
 import { publishLiveLogEntry } from "@meetploy/cache";
 import { LiveLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { formatToUnifiedLog } from "@meetploy/shared";
+import {
+	formatToUnifiedLog,
+	redactAddress,
+	redactUncaughtErrorLog,
+} from "@meetploy/shared";
 
 import type { QueuedLiveLogEntry } from "@meetploy/cache";
 
@@ -77,6 +81,8 @@ const ingestRoute = createRoute({
 						url: z.string(),
 						traceId: z.string().optional(),
 						deploymentId: z.string().optional(),
+						projectId: z.string().optional(),
+						callerDeploymentId: z.string().optional(),
 						workflow: z
 							.object({
 								workflowId: z.string().optional(),
@@ -161,36 +167,51 @@ function mergeLogMetadata(
 
 logsRoutes.openapi(ingestRoute, async (c) => {
 	const {
-		url,
+		url: requestUrl,
 		traceId,
 		workflow,
 		event,
-		deploymentId: requestDeploymentId,
+		...source
 	} = c.req.valid("json") as {
 		url: string;
 		traceId?: string;
 		deploymentId?: string;
+		projectId?: string;
+		callerDeploymentId?: string;
 		workflow?: IngestWorkflowContext | null;
 		event: IngestEvent;
 	};
+	// The handler redacts already, except one from before it did.
+	const url = redactAddress(requestUrl);
 
+	// Named in an error only once the project is known to keep request logs.
+	let loggedUrl: string | undefined;
 	try {
-		// Resolve deployment from URL
-		const host = new URL(url).hostname;
-		const deploymentId =
-			requestDeploymentId ?? (await resolveDeploymentId(host));
+		const scope = await resolveIngestScope({
+			host: new URL(url).hostname,
+			deploymentId: source.deploymentId,
+			projectId: source.projectId,
+		});
 
 		// A redirecting host serves no deployment, so there is nothing to
 		// attribute the logs to. Publishing them would poison the batch insert
 		// because live_log.deployment_id is NOT NULL.
-		if (!deploymentId) {
+		if (!scope) {
 			return c.json({ success: true });
 		}
+		const { deploymentId, keepsRequestLogs } = scope;
+		if (keepsRequestLogs) {
+			loggedUrl = url;
+		}
+		// Nothing that leads back to the request or its caller may be kept.
+		const anonymous =
+			!keepsRequestLogs || (await hidesCaller(source.callerDeploymentId));
 
 		// Extract user-agent from request headers
-		const userAgent =
-			event.event?.request?.headers?.["user-agent"] ??
-			event.event?.request?.headers?.["User-Agent"];
+		const userAgent = anonymous
+			? undefined
+			: (event.event?.request?.headers?.["user-agent"] ??
+				event.event?.request?.headers?.["User-Agent"]);
 		const metadata =
 			userAgent || workflow
 				? {
@@ -212,20 +233,20 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 
 			// Acknowledge only after every entry reaches the stream.
 			// Use pre-generated id and createdAt from handler to ensure accurate timing
-			for (const log of event.logs) {
+			for (const log of event.logs.map(redactUncaughtErrorLog)) {
 				const combinedMetadata = mergeLogMetadata(metadata, log.metadata);
 				const entry: QueuedLiveLogEntry = {
 					id: log.id,
 					createdAt: log.createdAt,
 					deploymentId,
-					requestUrl: url,
+					requestUrl: keepsRequestLogs ? url : "",
 					level: levelMap[log.level] ?? LiveLogLevel.LOG,
 					message: formatToUnifiedLog(log.message),
 					metadata: combinedMetadata,
 					timestamp: log.timestamp
 						? new Date(log.timestamp).toISOString()
 						: log.createdAt,
-					traceId,
+					traceId: anonymous ? undefined : traceId,
 				};
 				await publishLiveLogEntry(entry);
 			}
@@ -235,13 +256,15 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 	} catch (error) {
 		if (error instanceof HTTPException) {
 			if (error.message.includes("not found")) {
-				logger.warn("Deployment not found during log ingestion", { url });
+				logger.warn("Deployment not found during log ingestion", {
+					url: loggedUrl,
+				});
 				throw new HTTPException(404, {
 					message: "Deployment not found",
 				});
 			}
 			logger.error("HTTPException during log ingestion", {
-				url,
+				url: loggedUrl,
 				status: error.status,
 				message: error.message,
 			});
@@ -249,7 +272,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		}
 
 		logger.error("Failed to ingest logs", {
-			url,
+			url: loggedUrl,
 			error: error instanceof Error ? error.message : String(error),
 			stack: error instanceof Error ? error.stack : undefined,
 		});

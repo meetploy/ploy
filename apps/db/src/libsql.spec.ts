@@ -11,12 +11,14 @@ import {
 	executeBatch,
 	executeStatement,
 	extractErrorCode,
+	isNotSentError,
 	isReadOnlyStatement,
 	isRetryableLibsqlError,
 	readHranaPipelineUsage,
 	runLibsqlRead,
 	runLibsqlWrite,
 	startDbDeadline,
+	statementLimit,
 } from "./libsql.js";
 
 function fetchFailed(code: string): Error {
@@ -240,6 +242,97 @@ describe("runLibsqlRead", () => {
 			.mockImplementationOnce(stall);
 
 		await expect(runLibsqlRead(options(), run)).resolves.toBe("slow");
+	});
+
+	it("does not say 'not sent' when no time is left for the second attempt", async () => {
+		// The first attempt ends a moment after the time for the answer is up.
+		const run = vi.fn<(timeoutMs: number) => Promise<string>>(
+			async (timeoutMs) => {
+				await sleep(timeoutMs + 50);
+				throw new DOMException("aborted", "TimeoutError");
+			},
+		);
+		const deadline = startDbDeadline(BUDGET_MS, {
+			startedAt: performance.now() - (answerWithinMs - readAttemptMs),
+		});
+
+		const error = await runLibsqlRead(
+			{ databaseId: "db_late", deadline },
+			run,
+		).catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(LibsqlTimeoutError);
+		expect(isNotSentError(error)).toBe(false);
+		expect(run).toHaveBeenCalledTimes(1);
+	});
+
+	describe("at the limit of unanswered statements", () => {
+		/** Leaves room for one more statement, and returns one of the others. */
+		const almostExhaust = (databaseId: string) => {
+			const ends = Array.from({ length: 99 }, () =>
+				statementLimit.openNow(databaseId),
+			);
+			return ends[0];
+		};
+
+		it("sends a silent read again after the next answer", async () => {
+			const end = almostExhaust("db_back");
+			const run = vi
+				.fn<(timeoutMs: number, cancel?: AbortSignal) => Promise<string>>()
+				.mockImplementationOnce(stall)
+				.mockResolvedValueOnce("ok");
+			const read = runLibsqlRead({ ...options(), databaseId: "db_back" }, run);
+
+			await sleep(readAttemptMs + 300);
+			expect(run).toHaveBeenCalledTimes(1);
+			end?.("answered");
+			await expect(read).resolves.toBe("ok");
+			expect(run).toHaveBeenCalledTimes(2);
+		});
+
+		it("does not send it again when it is the one that is answered", async () => {
+			almostExhaust("db_slow");
+			const run = vi.fn<() => Promise<string>>(
+				async () => await sleep(readAttemptMs + 300, "slow"),
+			);
+
+			await expect(
+				runLibsqlRead({ ...options(), databaseId: "db_slow" }, run),
+			).resolves.toBe("slow");
+			expect(run).toHaveBeenCalledTimes(1);
+		});
+
+		it("still sends it again when a gateway gives up on the first one", async () => {
+			const end = almostExhaust("db_gateway");
+			const run = vi
+				.fn<() => Promise<string>>()
+				.mockImplementationOnce(async () => {
+					await sleep(readAttemptMs + 200);
+					throw serverError(504);
+				})
+				.mockResolvedValueOnce("ok");
+			const read = runLibsqlRead(
+				{ ...options(), databaseId: "db_gateway" },
+				run,
+			);
+			read.catch(() => undefined);
+
+			await sleep(readAttemptMs + 400);
+			expect(run).toHaveBeenCalledTimes(1);
+			end?.("answered");
+			await expect(read).resolves.toBe("ok");
+			expect(run).toHaveBeenCalledTimes(2);
+		});
+
+		it("falls back to the first attempt when no answer comes", async () => {
+			almostExhaust("db_silent");
+			const run = vi.fn(stall);
+
+			await expect(
+				runLibsqlRead({ ...options(), databaseId: "db_silent" }, run),
+			).rejects.toBeInstanceOf(LibsqlTimeoutError);
+			expect(run).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	it("answers inside the caller's budget when both attempts stall", async () => {

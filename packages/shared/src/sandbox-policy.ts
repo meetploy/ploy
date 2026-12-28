@@ -26,23 +26,49 @@ export function isSandboxCapabilityProfile(
 	);
 }
 
+/** Machine sizes a sandbox launch may ask for, named after the Boat machine types. */
+export const SANDBOX_MACHINE_TYPES = ["small", "default", "large"] as const;
+
+export type SandboxMachineType = (typeof SANDBOX_MACHINE_TYPES)[number];
+
+export function isSandboxMachineType(
+	value: unknown,
+): value is SandboxMachineType {
+	return (SANDBOX_MACHINE_TYPES as readonly unknown[]).includes(value);
+}
+
 /** Approved TTL a native Boat recipe policy gets unless an org owner/admin changes it. */
 export const NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS = 600;
 
 /**
- * Hard ceiling for a project's approved native Boat TTL. It matches the
- * one-hour ceiling of private protected-file profiles, so an approved machine
- * lifetime never outlives the credentials a task can hold.
+ * Hard ceiling for a project's approved native Boat TTL (3 h). Private
+ * protected-file profiles do not follow it; they keep
+ * `PRIVATE_PROFILE_MAX_TTL_SECONDS`.
  */
-export const NATIVE_BOAT_POLICY_MAX_TTL_SECONDS = 3600;
+export const NATIVE_BOAT_POLICY_MAX_TTL_SECONDS = 10_800;
 
-export function isNativeBoatPolicyTtl(value: unknown): value is number {
+/**
+ * Longest lifetime of a private protected-file profile, and the highest
+ * approved machine TTL under which one may be leased. A project approved for
+ * more gets no new private lease.
+ */
+export const PRIVATE_PROFILE_MAX_TTL_SECONDS = 3600;
+
+function isTtlUpTo(value: unknown, maxSeconds: number): value is number {
 	return (
 		typeof value === "number" &&
 		Number.isInteger(value) &&
 		value >= 1 &&
-		value <= NATIVE_BOAT_POLICY_MAX_TTL_SECONDS
+		value <= maxSeconds
 	);
+}
+
+export function isNativeBoatPolicyTtl(value: unknown): value is number {
+	return isTtlUpTo(value, NATIVE_BOAT_POLICY_MAX_TTL_SECONDS);
+}
+
+export function isPrivateProfilePolicyTtl(value: unknown): value is number {
+	return isTtlUpTo(value, PRIVATE_PROFILE_MAX_TTL_SECONDS);
 }
 
 /** Pids cgroup limit for hardened Docker sandboxes without explicit resources. */
@@ -98,4 +124,6 @@ export interface SandboxCreationAttempt {
 	binding: SandboxCreationBinding;
 	policyKey: string | null;
 	allocatedHandle: string | null;
+	/** The provider machine carries the record's name from its creation on. */
+	named?: true;
 }

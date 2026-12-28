@@ -1,7 +1,7 @@
 import "./__ploy_runtime/worker-console.js";
 import { runWithPloyContext, runWithWorkflowLogContext, withDiagnosticContext } from "./__ploy_runtime/context-runtime.js";
 import { initializeQueue } from "./__ploy_runtime/queue-runtime.js";
-import { initializeCache } from "./__ploy_runtime/cache-runtime.js";
+import { initializeCache, runAsDelivery } from "./__ploy_runtime/cache-runtime.js";
 import "./__ploy_runtime/env-inject.js";
 import userWorkerModule from "./sites/project/deployment/worker.js";
 
@@ -75,6 +75,23 @@ function __ployPublicRequest(request, headers) {
 // back to one (e.g. env.ASSETS.fetch(request)) must be downgraded again.
 function __ployInternalRequest(request) {
 	return __ployRequestWithProtocol(request, "http:");
+}
+
+// The assets facade. A function of its own, because one created inside the
+// fetch handler would keep the handler's request, see ployContext below.
+function __ployAssets(service, requestUrl, runtimeHost, deploymentId) {
+	return { fetch: async (input, init) => {
+		const assetRequest = input instanceof Request
+			? new Request(input, init)
+			: new Request(new URL(input instanceof URL ? input.toString() : String(input), requestUrl), init);
+		const headers = new Headers(assetRequest.headers);
+		for (const name of Array.from(headers.keys())) {
+			if (name.toLowerCase().startsWith("x-ploy-")) headers.delete(name);
+		}
+		headers.set("X-Ploy-Asset-Fetch", deploymentId);
+		headers.set("X-Ploy-Host", runtimeHost);
+		return service.fetch(__ployInternalRequest(new Request(assetRequest, { headers })));
+	} };
 }
 
 function createServiceUnavailableResponse(error, request) {
@@ -240,7 +257,7 @@ export default {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				const __ployQueueResult = await userWorkerModule.message(event, userEnv, ctx);
+				const __ployQueueResult = await (trustedInternal ? runAsDelivery(() => userWorkerModule.message(event, userEnv, ctx)) : userWorkerModule.message(event, userEnv, ctx));
 				const __ployQueueFailure = __ployQueueMessageFailureBody(__ployQueueResult, false);
 				if (__ployQueueFailure) {
 					return new Response(JSON.stringify(__ployQueueFailure), {
@@ -309,7 +326,7 @@ export default {
 				};
 			}
 			try {
-				await cronHandlerModule.scheduled(event, userEnv, ctx);
+				await (trustedInternal ? runAsDelivery(() => cronHandlerModule.scheduled(event, userEnv, ctx)) : cronHandlerModule.scheduled(event, userEnv, ctx));
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -337,7 +354,15 @@ export default {
 			if (name.toLowerCase().startsWith("x-ploy-")) userHeaders.delete(name);
 		}
 		const userRequest = new Request(request, { headers: userHeaders });
-		const ployContext = { env: userEnv, cf: userRequest.cf, ctx, request: userRequest };
+		// Nothing in this context, env included, may reach the request itself: a
+		// response keeps the context it was created in, so the two would keep each
+		// other in memory. The headers are the request's own, so changes to them show.
+		const ployContext = {
+			env: userEnv,
+			cf: userRequest.cf,
+			ctx,
+			request: { url: userRequest.url, method: userRequest.method, headers: userRequest.headers },
+		};
 		try {
 			return await runWithPloyContext(ployContext, async () => {
 				return await userWorkerModule.fetch(userRequest, userEnv, ctx);

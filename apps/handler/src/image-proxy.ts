@@ -1,4 +1,3 @@
-import { formatError } from "@/error.js";
 import {
 	assetObjectKey,
 	createS3Client,
@@ -9,12 +8,15 @@ import {
 	isPrivateNextJsCachePath,
 } from "@/load.js";
 
+import { report } from "./report.js";
+
 interface InternetBinding {
 	fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 }
 
 interface ImageProxyOptions {
 	imageUrl: string;
+	method: string;
 	fsDir: string;
 	env: S3EnvBindings & {
 		internet?: InternetBinding;
@@ -23,6 +25,9 @@ interface ImageProxyOptions {
 		};
 	};
 }
+
+/** Enough of an image to recognize its type. */
+const IMAGE_SIGNATURE_BYTES = 4096;
 
 const LOCAL_IMAGE_ORIGIN = "http://image.local";
 
@@ -70,13 +75,105 @@ export function externalImageContentType(header: string | null): string | null {
 }
 
 /**
+ * Reads the first bytes of a body, at least `IMAGE_SIGNATURE_BYTES` unless it
+ * is shorter, and returns them with a stream of the whole body. The rest is
+ * read only as fast as the client takes it.
+ */
+async function peekBody(body: ReadableStream<Uint8Array> | null): Promise<{
+	head: Uint8Array;
+	stream: ReadableStream<Uint8Array>;
+}> {
+	const reader = body?.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	let ended = !reader;
+	while (reader && !ended && size < IMAGE_SIGNATURE_BYTES) {
+		const { done, value } = await reader.read();
+		ended = done;
+		if (value) {
+			chunks.push(value);
+			size += value.byteLength;
+		}
+	}
+	const head = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) {
+		head.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	const stream = new ReadableStream<Uint8Array>(
+		{
+			start(controller) {
+				if (size > 0) {
+					controller.enqueue(head);
+				}
+				if (ended) {
+					controller.close();
+				}
+			},
+			async pull(controller) {
+				const next = await reader?.read();
+				if (!next || next.done) {
+					controller.close();
+					return;
+				}
+				controller.enqueue(next.value);
+			},
+			async cancel(reason) {
+				await reader?.cancel(reason);
+			},
+		},
+		{ highWaterMark: 0 },
+	);
+	return { head, stream };
+}
+
+const LONG_CACHE = "public, max-age=31536000, immutable";
+/**
+ * For a response that breaks off when its source stops early. Compressing it
+ * would lose that: a compressed response always ends like a complete one.
+ */
+const LONG_CACHE_AS_IS = `${LONG_CACHE}, no-transform`;
+/** For a response whose end alone does not show that it is complete. */
+const SHORT_CACHE = "public, max-age=60";
+
+/**
+ * The size of the body as this worker reads it, or null when it is not known:
+ * a compressed body is unpacked on the way, so its length says nothing.
+ */
+function knownBodySize(headers: Headers): number | null {
+	const length = headers.get("content-length") ?? "";
+	return /^\d+$/.test(length) && !headers.has("content-encoding")
+		? Number(length)
+		: null;
+}
+
+/**
+ * Gives a body its size, so that a source that stops early breaks off the
+ * response too instead of ending it. Only workerd has FixedLengthStream.
+ */
+function withSize(
+	body: ReadableStream<Uint8Array>,
+	size: number,
+): ReadableStream<Uint8Array> {
+	const { FixedLengthStream } = globalThis as {
+		FixedLengthStream?: new (
+			length: number,
+		) => TransformStream<Uint8Array, Uint8Array>;
+	};
+	return FixedLengthStream
+		? body.pipeThrough(new FixedLengthStream(size))
+		: body;
+}
+
+/**
  * Handles Next.js image optimization proxy requests.
  * Supports both internal (relative) and external (absolute) image URLs.
  */
 export async function handleImageProxy(
 	options: ImageProxyOptions,
 ): Promise<Response> {
-	const { imageUrl, fsDir, env } = options;
+	const { imageUrl, method, fsDir, env } = options;
 
 	// Check if the URL is absolute (external image)
 	const isAbsoluteUrl =
@@ -101,21 +198,32 @@ export async function handleImageProxy(
 			// images pass: anything else (HTML, scripts) would run as that site.
 			// Like Next.js, trust the bytes over the header: buckets often serve
 			// images as `binary/octet-stream` or without a content type.
-			const content = await response.arrayBuffer();
+			const { head, stream } = await peekBody(response.body);
 			const contentType =
-				detectImageContentType(new Uint8Array(content)) ??
+				detectImageContentType(head) ??
 				externalImageContentType(response.headers.get("content-type"));
 			if (!contentType) {
+				await stream.cancel();
 				return new Response("The requested resource isn't a valid image", {
 					status: 400,
 				});
 			}
 
-			return new Response(content, {
+			const size = knownBodySize(response.headers);
+			let body: ReadableStream<Uint8Array> | null = null;
+			if (method === "HEAD") {
+				await stream.cancel();
+			} else {
+				body = size === null ? stream : withSize(stream, size);
+			}
+			return new Response(body, {
 				status: 200,
 				headers: {
 					"Content-Type": contentType,
-					"Cache-Control": "public, max-age=31536000, immutable",
+					// The runtime takes it from the body, which HEAD has none of.
+					...(size !== null &&
+						method === "HEAD" && { "Content-Length": String(size) }),
+					"Cache-Control": size === null ? SHORT_CACHE : LONG_CACHE_AS_IS,
 					// SVG may carry script; keep it inert like Next.js does.
 					"Content-Security-Policy":
 						"script-src 'none'; frame-src 'none'; sandbox;",
@@ -123,9 +231,7 @@ export async function handleImageProxy(
 				},
 			});
 		} catch (error) {
-			const formattedError = formatError(error);
-			// eslint-disable-next-line no-console
-			console.error("Failed to fetch external image:", formattedError);
+			report("error", "Failed to fetch external image:", error);
 			return new Response("Failed to fetch external image", { status: 500 });
 		}
 	}
@@ -157,9 +263,7 @@ export async function handleImageProxy(
 			contentEncoding = response.headers.get("content-encoding");
 		}
 	} catch (error) {
-		const formattedError = formatError(error);
-		// eslint-disable-next-line no-console
-		console.error("Failed to fetch image from S3:", formattedError);
+		report("error", "Failed to fetch image from S3:", error);
 	}
 
 	if (!body) {
@@ -171,7 +275,7 @@ export async function handleImageProxy(
 
 	const headers: Record<string, string> = {
 		"Content-Type": contentType,
-		"Cache-Control": "public, max-age=31536000, immutable",
+		"Cache-Control": LONG_CACHE,
 	};
 
 	if (contentEncoding) {

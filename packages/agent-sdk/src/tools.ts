@@ -1,4 +1,4 @@
-import { saveWorkspace } from "@/workspace.js";
+import { updateWorkspaceEntry } from "@/workspace.js";
 
 import type {
 	AgentConfig,
@@ -367,7 +367,13 @@ export async function executeTool(
 			});
 			const entry: MemoryEntry = { value, secret, createdAt: Date.now() };
 			workspace.memory[key] = entry;
-			await saveWorkspace(ctx.state, workspace);
+			await updateWorkspaceEntry(
+				ctx.state,
+				workspace.userId,
+				"memory",
+				key,
+				entry,
+			);
 			if (ctx.hooks?.onMemorySet) {
 				// eslint-disable-next-line no-console
 				console.debug(TAG, "calling onMemorySet hook", { key });
@@ -402,7 +408,13 @@ export async function executeTool(
 			});
 			// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
 			delete workspace.memory[key];
-			await saveWorkspace(ctx.state, workspace);
+			await updateWorkspaceEntry(
+				ctx.state,
+				workspace.userId,
+				"memory",
+				key,
+				undefined,
+			);
 			if (existed && ctx.hooks?.onMemoryDelete) {
 				// eslint-disable-next-line no-console
 				console.debug(TAG, "calling onMemoryDelete hook", { key });
@@ -522,7 +534,13 @@ export async function executeTool(
 
 			workspace.scheduledTasks = workspace.scheduledTasks ?? {};
 			workspace.scheduledTasks[taskId] = task;
-			await saveWorkspace(ctx.state, workspace);
+			await updateWorkspaceEntry(
+				ctx.state,
+				workspace.userId,
+				"scheduledTasks",
+				taskId,
+				task,
+			);
 
 			if (ctx.hooks?.onTaskScheduled) {
 				// eslint-disable-next-line no-console
@@ -669,7 +687,13 @@ export async function executeTool(
 			});
 
 			workspace.scheduledTasks[id] = updatedTask;
-			await saveWorkspace(ctx.state, workspace);
+			await updateWorkspaceEntry(
+				ctx.state,
+				workspace.userId,
+				"scheduledTasks",
+				id,
+				updatedTask,
+			);
 
 			return {
 				output: `Updated task "${id}": "${newDescription}" rescheduled for ${newScheduledTimeIso}`,
@@ -694,7 +718,13 @@ export async function executeTool(
 			if (existed) {
 				// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
 				delete workspace.scheduledTasks[id];
-				await saveWorkspace(ctx.state, workspace);
+				await updateWorkspaceEntry(
+					ctx.state,
+					workspace.userId,
+					"scheduledTasks",
+					id,
+					undefined,
+				);
 			}
 
 			return {

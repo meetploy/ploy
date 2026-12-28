@@ -100,9 +100,15 @@ export type {
 	SandboxExecResult,
 	SandboxExecOptions,
 	SandboxFileEntry,
+	SandboxDeletion,
+	SandboxDeletionState,
 	SandboxGitCheckoutOptions,
 	SandboxProcessInfo,
 	SandboxProcessOptions,
+	SandboxResourceRecord,
+	SandboxStopOptions,
+	SandboxStopResult,
+	SandboxStartCheck,
 } from "./sandbox.js";
 
 // Service binding types
@@ -136,9 +142,15 @@ export type {
 	BeforeSignUpResult,
 	PloyAuth,
 	PloyAuthProvider,
+	PloyAuthEmailCodeOptions,
+	PloyAuthPasswordSignInOptions,
+	PloyAuthPasswordSignInResult,
+	PloyAuthRedirectOptions,
 	PloyAuthRequestOptions,
 	PloyAuthSession,
 	PloyAuthSignInResult,
+	PloyAuthSignUpOptions,
+	PloyAuthSignUpResult,
 	PloyIdTokenProvider,
 	PloyIdTokenSignInInput,
 	PloyProviderToken,
@@ -167,4 +179,5 @@ export type {
 	AiRunOptions,
 	AiDelegationOptions,
 	AiDelegationResult,
+	AiRevocationResult,
 } from "./ai.js";

@@ -412,7 +412,7 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			? `<button type="button" class="alt" id="magic">${ICONS.mail}<span>${emailLabel}</span></button>`
 			: "";
 	const codeForm = emailCode
-		? `<form id="code-form" hidden><div><label for="code">Sign-in code</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required></div><button type="submit" class="primary">Continue</button><button type="button" class="alt" id="code-back">Use a different email</button></form>`
+		? `<form id="code-form" method="post" hidden><div><label for="code">Sign-in code</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required></div><button type="submit" class="primary">Continue</button><button type="button" class="alt" id="code-back">Use a different email</button></form>`
 		: "";
 
 	const fields = [
@@ -446,7 +446,7 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			? `<p class="subtitle">Sign-ups are disabled for this app.</p>`
 			: `${methods ? `<div class="methods" id="methods">${methods}</div>` : ""}${methods && showForm ? '<div class="divider" id="divider">or</div>' : ""}${
 					showForm
-						? `<form id="form">${fields}<button type="submit" class="primary">${submitLabel}</button>${isSignIn ? `${magicButton}<button type="button" class="alt" id="resend" hidden>Resend verification email</button>` : passkeyButton + magicButton}</form>${codeForm}`
+						? `<form id="form" method="post">${fields}<button type="submit" class="primary">${submitLabel}</button>${isSignIn ? `${magicButton}<button type="button" class="alt" id="resend" hidden>Resend verification email</button>` : passkeyButton + magicButton}</form>${codeForm}`
 						: ""
 				}`;
 
@@ -561,7 +561,7 @@ export function renderForgotPasswordPage(
 	options: PasswordPageOptions & { available: boolean },
 ): string {
 	const body = options.available
-		? `<form id="form"><div><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required></div><button type="submit" class="primary">Send reset link</button></form>`
+		? `<form id="form" method="post"><div><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required></div><button type="submit" class="primary">Send reset link</button></form>`
 		: `<p class="subtitle">Password reset is not available for this app.</p>`;
 	return renderDocument({
 		title: "Forgot password",
@@ -585,7 +585,7 @@ export function renderResetPasswordPage(
 	options: PasswordPageOptions & { token: string | null },
 ): string {
 	const body = options.token
-		? `<form id="form"><div><label for="password">New password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><div><label for="confirm">Confirm new password</label><input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><button type="submit" class="primary">Change password</button></form>`
+		? `<form id="form" method="post"><div><label for="password">New password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><div><label for="confirm">Confirm new password</label><input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><button type="submit" class="primary">Change password</button></form>`
 		: `<p class="footer"><a href="${pageHref("forgot-password", options.redirectTo)}">Request a new link</a></p>`;
 	return renderDocument({
 		title: "Reset password",

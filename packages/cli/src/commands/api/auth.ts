@@ -62,6 +62,7 @@ export interface AuthUpdateOptions {
 	json?: boolean;
 	allowSignups?: boolean;
 	requireName?: boolean;
+	displayName?: string | false;
 	allowPlusAddresses?: boolean;
 	blockDisposableEmails?: boolean;
 	blockAbusiveIps?: boolean;
@@ -158,6 +159,11 @@ export function createAuthCommand(): Command {
 		.option("--no-allow-signups", "Only existing users can sign in")
 		.option("--require-name", "Ask for a name at sign-up")
 		.option("--no-require-name", "Do not ask for a name at sign-up")
+		.option(
+			"--display-name <name>",
+			"Name shown on the auth pages, in auth emails and in passkey prompts",
+		)
+		.option("--no-display-name", "Show the project's name again")
 		.option(
 			"--allow-plus-addresses",
 			"Accept sign-ups from addresses like name+tag@example.com",
@@ -287,6 +293,7 @@ export function createAuthCommand(): Command {
 				"",
 				"Examples:",
 				"  ploy api auth update my-app --org org123 --no-allow-signups",
+				"  ploy api auth update my-app --org org123 --display-name 'Acme'",
 				"  ploy api auth update my-app --org org123 --blocked-email-domains a.com,b.com",
 				"  ploy api auth update my-app --org org123 --allowed-signup-emails jane@x.com,@corp.com",
 				"  ploy api auth update my-app --org org123 --email-domain mail.example.com \\",
@@ -414,6 +421,9 @@ function printBinding(binding: AuthBinding): void {
 		`  Sign-ups:             ${binding.allowSignups ? "open" : "closed"}`,
 	);
 	console.log(`  Require name:         ${binding.requireName ? "yes" : "no"}`);
+	console.log(
+		`  Display name:         ${binding.displayName ?? `none (shows ${binding.projectName})`}`,
+	);
 	console.log(
 		`  Plus addresses:       ${binding.allowPlusAddresses ? "allowed" : "refused at sign-up"}`,
 	);
@@ -665,6 +675,9 @@ export async function buildAuthBindingUpdate(
 			);
 		}
 		body.providers = { [options.provider]: native };
+	}
+	if (options.displayName !== undefined) {
+		body.displayName = options.displayName || null;
 	}
 	if (options.emailFromName !== undefined) {
 		body.emailFromName = options.emailFromName.trim() || null;

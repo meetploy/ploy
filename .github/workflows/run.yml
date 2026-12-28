@@ -33,9 +33,23 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Forks and Dependabot get no setting of the cache at all.
+      - name: Connect to the build cache
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+        run: node .github/build-cache.mts start
+        env:
+          TURBO_API: ${{ vars.TURBO_API }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
+
       - name: ${{ inputs.cmd }}
         run: |
           set -eux
           ${{ inputs.cmd }}
         env:
           TURBO_CONCURRENCY: ${{ contains(inputs.cmd, 'pnpm lint') && '2' || '4' }}
+
+      - name: Report on the build cache
+        if: always()
+        run: node .github/build-cache.mts report

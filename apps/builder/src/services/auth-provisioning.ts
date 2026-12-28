@@ -2,6 +2,11 @@ import { randomBytes } from "node:crypto";
 
 import { db, ensureDatabasePlacement, eq, tables } from "@meetploy/db";
 
+import {
+	writeForOrganization,
+	type ProjectOwner,
+} from "./project-organization.js";
+
 import type { PloyConfig } from "@meetploy/tools/build";
 
 type AuthConfig = NonNullable<PloyConfig["auth"]>;
@@ -57,17 +62,17 @@ export async function prepareAuthDatabase(
 /** Publish only after direct initialization, or pending an isolated migrator. */
 export async function syncAuthBinding(options: {
 	isProduction: boolean;
-	projectId: string;
+	project: ProjectOwner;
 	auth?: AuthConfig;
 	databaseId?: string;
 	schemaReady: boolean;
 }): Promise<void> {
-	const { isProduction, projectId, auth, databaseId, schemaReady } = options;
+	const { isProduction, project, auth, databaseId, schemaReady } = options;
 	if (!isProduction) {
 		return;
 	}
 	const existing = await db.query.projectAuthBinding.findFirst({
-		where: { projectId: { eq: projectId } },
+		where: { projectId: { eq: project.id } },
 	});
 	if (!auth) {
 		if (existing) {
@@ -85,24 +90,28 @@ export async function syncAuthBinding(options: {
 	if (existing) {
 		// Keep dashboard settings, JWT secret, and readiness of already-ready
 		// databases. Renaming a binding must not allocate another database.
-		await db
-			.update(tables.projectAuthBinding)
-			.set({
+		await writeForOrganization(project, async (tx) => {
+			await tx
+				.update(tables.projectAuthBinding)
+				.set({
+					bindingName: auth.binding,
+					databaseId,
+					schemaReady:
+						schemaReady ||
+						(existing.databaseId === databaseId && existing.schemaReady),
+				})
+				.where(eq(tables.projectAuthBinding.id, existing.id));
+		});
+	} else {
+		await writeForOrganization(project, async (tx) => {
+			await tx.insert(tables.projectAuthBinding).values({
+				projectId: project.id,
 				bindingName: auth.binding,
 				databaseId,
-				schemaReady:
-					schemaReady ||
-					(existing.databaseId === databaseId && existing.schemaReady),
-			})
-			.where(eq(tables.projectAuthBinding.id, existing.id));
-	} else {
-		await db.insert(tables.projectAuthBinding).values({
-			projectId,
-			bindingName: auth.binding,
-			databaseId,
-			jwtSecret: randomBytes(32).toString("hex"),
-			schemaReady,
-			...newAuthSettings(auth),
+				jwtSecret: randomBytes(32).toString("hex"),
+				schemaReady,
+				...newAuthSettings(auth),
+			});
 		});
 	}
 }

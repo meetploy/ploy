@@ -588,3 +588,159 @@ describe(
 	"workflow acknowledgement rejection protocol",
 	registerAcknowledgementProtocolCases,
 );
+
+describe("an invocation whose dispatch another one has replaced", () => {
+	const REFUSAL = { success: false, error: "Replaced by a later dispatch" };
+
+	/** Runs `workflow` against a broker that refuses `path` with `refusal`. */
+	async function runRefused(
+		path: string,
+		workflow: Workflow,
+		{
+			refusal = () => Response.json(REFUSAL, { status: 409 }),
+			retries = 0,
+			suspendable = true,
+		} = {},
+	) {
+		const { transport } = createBroker();
+		const paths: string[] = [];
+		const onError = vi.fn();
+		const runtime = createWorkflowRuntime({
+			...transport,
+			post: async (called, body) => {
+				paths.push(called);
+				return called === path ? refusal() : await transport.post(called, body);
+			},
+		});
+		const result = await runtime
+			.executeWorkflow("exec", workflow, {}, {}, retries, onError, {
+				suspendable,
+			})
+			.catch((error: unknown) => error);
+		return { result, paths, onError, isSuspended: runtime.isSuspended(result) };
+	}
+
+	const oneStep: Workflow = ({ step }) => step.run("a", () => "done");
+	const failingStep: Workflow = ({ step }) =>
+		step.run("a", () => {
+			throw new Error("step failed");
+		});
+	const sleeping: Workflow = ({ step }) => step.sleep(1);
+
+	it.each([
+		["a step starts", "step/start", oneStep, {}],
+		["a step has a result", "step/complete", oneStep, {}],
+		["a step tries again", "step/retry", failingStep, { retries: 1 }],
+		["a step fails", "step/fail", failingStep, {}],
+		["a sleep starts", "step/start", sleeping, {}],
+		["a sleep is recorded", "step/complete", sleeping, {}],
+		[
+			"a sleep within the invocation ends",
+			"step/complete",
+			sleeping,
+			{ suspendable: false },
+		],
+		["the workflow completes", "complete", async () => "done", {}],
+	])("ends quietly when %s", async (_name, path, workflow, options) => {
+		const { result, paths, onError, isSuspended } = await runRefused(
+			path,
+			workflow,
+			options,
+		);
+
+		expect(isSuspended).toBe(true);
+		// A time, as null asks the dispatcher to go on at once.
+		expect((result as { resumeAt: unknown }).resumeAt).toEqual(
+			expect.any(Number),
+		);
+		expect(paths.indexOf(path)).toBe(paths.length - 1);
+		expect(onError).not.toHaveBeenCalled();
+	});
+
+	it("ends quietly when the failure of the workflow is refused", async () => {
+		const { isSuspended, paths, onError } = await runRefused(
+			"fail",
+			async () => {
+				throw new Error("failed outside a step");
+			},
+		);
+
+		expect(isSuspended).toBe(true);
+		expect(paths).toEqual(["fail"]);
+		expect(onError).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not fail the workflow when a step in onError is refused", async () => {
+		const { transport } = createBroker();
+		const paths: string[] = [];
+		const runtime = createWorkflowRuntime({
+			...transport,
+			post: async (path) => {
+				paths.push(path);
+				return Response.json(REFUSAL, { status: 409 });
+			},
+		});
+		const result = await runtime.executeWorkflow(
+			"exec",
+			() => {
+				throw new Error("failed outside a step");
+			},
+			{},
+			{},
+			0,
+			(_error, { step }) => step.run("report", () => "sent"),
+		);
+
+		expect(runtime.isSuspended(result)).toBe(true);
+		expect(paths).toEqual(["step/start"]);
+	});
+
+	it("looks like a suspension to user code, which cannot go on", async () => {
+		const caught: unknown[] = [];
+		const { isSuspended, paths } = await runRefused(
+			"step/complete",
+			async ({ step }) => {
+				for (const name of ["a", "b"]) {
+					await step
+						.run(name, () => name)
+						.catch((error: unknown) => caught.push(error));
+				}
+				await step.sleep(1).catch((error: unknown) => caught.push(error));
+				return "done";
+			},
+		);
+
+		expect(isSuspended).toBe(true);
+		expect(caught.map((error) => (error as Error).name)).toEqual([
+			"WorkflowSuspension",
+			"WorkflowSuspension",
+			"WorkflowSuspension",
+		]);
+		expect(paths).toEqual(["step/start", "step/complete"]);
+	});
+
+	it.each([
+		["another conflict", { success: false, error: "Conflict" }, 409],
+		["a conflict without a body", null, 409],
+		["the same text with another status", REFUSAL, 400],
+		["the same text with a success status", REFUSAL, 200],
+	])("stays uncertain on %s", async (_name, body, status) => {
+		const { result, isSuspended, onError } = await runRefused(
+			"step/complete",
+			oneStep,
+			{ refusal: () => Response.json(body, { status }) },
+		);
+
+		expect(isSuspended).toBe(false);
+		expect((result as Error).name).toBe("WorkflowAcknowledgementError");
+		expect(onError).not.toHaveBeenCalled();
+	});
+
+	it("stays uncertain on a conflict that is not JSON", async () => {
+		const { result } = await runRefused("step/complete", oneStep, {
+			refusal: () => new Response(REFUSAL.error, { status: 409 }),
+		});
+
+		expect((result as Error).name).toBe("WorkflowAcknowledgementError");
+	});
+});

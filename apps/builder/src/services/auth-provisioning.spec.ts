@@ -16,6 +16,15 @@ const { auth, binding, databases, placement, insert, update, remove } =
 		update: vi.fn(),
 		remove: vi.fn(),
 	}));
+const project = { id: "project", organizationId: "organization" };
+vi.mock("./project-organization.js", () => ({
+	writeForOrganization: async (
+		_project: unknown,
+		write: (tx: unknown) => Promise<void>,
+	) => {
+		await write({ update });
+	},
+}));
 vi.mock("@meetploy/db", () => ({
 	db: {
 		query: {
@@ -96,7 +105,7 @@ describe("production auth provisioning", () => {
 			await expect(
 				syncAuthBinding({
 					isProduction: false,
-					projectId: "project",
+					project,
 					auth: config,
 					databaseId: "preview-db",
 					schemaReady: true,
@@ -152,7 +161,7 @@ test.each([true, false])(
 		update.mockReturnValue({ set });
 		await syncAuthBinding({
 			isProduction: true,
-			projectId: "project",
+			project,
 			auth: { binding: "RENAMED_AUTH", require_email_verification: !required },
 			databaseId: "existing-db",
 			schemaReady: true,

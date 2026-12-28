@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 	insertOnConflictDoUpdate: vi.fn(),
 	insertReturning: vi.fn(),
 	findInstallation: vi.fn(),
+	findAccount: vi.fn(),
 	statusCache: new Map<string, unknown>(),
 	getSWRCache: vi.fn(async (key: string, factory: () => Promise<unknown>) => {
 		if (mocks.statusCache.has(key)) {
@@ -58,6 +59,7 @@ vi.mock("@meetploy/db", async (importOriginal) => {
 				githubInstallation: {
 					findFirst: mocks.findInstallation,
 				},
+				account: { findFirst: mocks.findAccount },
 			},
 		},
 	};
@@ -120,6 +122,7 @@ describe("GitHub installation reconciliation", () => {
 		});
 		mocks.insertReturning.mockResolvedValue([installation]);
 		mocks.findInstallation.mockResolvedValue(installation);
+		mocks.findAccount.mockResolvedValue({ userId: "account_holder" });
 	});
 
 	afterEach(() => {
@@ -157,7 +160,7 @@ describe("GitHub installation reconciliation", () => {
 		expect(mocks.insertValues).toHaveBeenCalledWith(
 			expect.objectContaining({
 				githubInstallationId: remoteInstallation.id,
-				userId: repository.userId,
+				userId: "account_holder",
 				deleted: false,
 			}),
 		);

@@ -113,7 +113,11 @@ function fixture() {
 				if (action === "stop") {
 					await runtime.stop(record.containerId!);
 				} else {
-					await runtime.destroy(record.containerId, record.volumeName);
+					await runtime.destroy(
+						record.containerId,
+						record.volumeName,
+						record.id,
+					);
 				}
 			},
 		},

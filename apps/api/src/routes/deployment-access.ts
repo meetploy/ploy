@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertSessionActive } from "@/auth/session-check.js";
+
 import {
 	db,
 	DeploymentProtection,
@@ -66,7 +68,8 @@ function isReturnPath(path: string): boolean {
 
 deploymentAccess.openapi(grantDeploymentAccess, async (c) => {
 	const user = c.get("user");
-	if (!user) {
+	const session = c.get("session");
+	if (!user || !session) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
 	const { projectId, origin, path } = c.req.valid("json");
@@ -119,6 +122,7 @@ deploymentAccess.openapi(grantDeploymentAccess, async (c) => {
 		projectId: project.id,
 		host: originUrl.hostname,
 	});
+	await assertSessionActive(session.id);
 	const callback = new URL("/_ploy/access/callback", originUrl.origin);
 	callback.searchParams.set("code", code);
 	callback.searchParams.set("path", path && isReturnPath(path) ? path : "/");

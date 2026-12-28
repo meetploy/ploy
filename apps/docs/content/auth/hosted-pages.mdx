@@ -35,7 +35,7 @@ To sign out, `POST` to `/_ploy/auth/signout`.
 
 The pages follow your project's [sign-in methods](/auth#configure-sign-in-methods): Google, Apple, and GitHub buttons, passkeys, the email and password form, and **Email me a sign-in link** or **Email me a sign-in code**, each only when enabled. **Require name** adds a name field to sign-up, and when sign-ups are off the sign-up page says so.
 
-The heading shows your project name. Pages follow the visitor's light or dark system preference.
+The pages show your project name, or the [display name](/auth#display-name) you set. Pages follow the visitor's light or dark system preference.
 
 If a social sign-in fails, the user returns to the page with the reason shown, for example when they cancel at the provider.
 
@@ -120,4 +120,4 @@ Hosted forms invoke the same [auth lifecycle hooks](/auth/hooks) as custom UIs. 
 
 ## Local development
 
-`ploy dev` serves the same pages from the local emulator. With Next.js and `initPloyForDev()`, the helpers point at the emulator automatically. Verification, sign-in link and code, and reset emails land in the dev dashboard under **Auth → Emails**.
+`ploy dev` serves the same pages on your app's own address, such as `http://localhost:3000/_ploy/auth/sign-in`. A Next.js app needs `initPloyForDev()` in `next.config` for this, and no rewrite. Verification, sign-in link and code, and reset emails land in the dev dashboard under **Auth → Emails**.

@@ -17,6 +17,7 @@ import {
 	createAuthRoutes,
 	listAuthUsersForAdmin,
 	markEmailVerifiedAsAdmin,
+	resolveOAuthUser,
 	resolveRedirect,
 	sendVerificationEmailAsAdmin,
 } from "./routes.js";
@@ -27,6 +28,7 @@ import {
 	SESSION_COOKIE,
 	createSessionToken,
 	MAX_SESSION_LIFETIME,
+	PENDING_VERIFICATION_COOKIE,
 	SESSION_CACHE_COOKIE,
 	SESSION_FRESH_COOKIE,
 	verifySessionToken,
@@ -38,6 +40,7 @@ import type {
 	AuthRuntime,
 	AuthSettings,
 	AuthStore,
+	StoredUser,
 } from "./types.js";
 
 function sqliteStore(): AuthStore & { db: DatabaseSync } {
@@ -228,6 +231,178 @@ describe("password auth", () => {
 		expect(res.status).toBe(429);
 		expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
 		expect(await res.json()).toMatchObject({ code: "rate_limited" });
+	});
+});
+
+/** Run `action` once, right before the first statement matching `pattern`. */
+function interruptBefore(
+	store: AuthStore,
+	pattern: RegExp,
+	action: () => Promise<void>,
+) {
+	const execute = store.execute;
+	const state = { fired: false };
+	store.execute = async (sql, params) => {
+		if (!state.fired && pattern.test(sql)) {
+			state.fired = true;
+			await action();
+		}
+		await execute(sql, params);
+	};
+	return state;
+}
+
+describe("password sign-in overtaken by a password reset or change", () => {
+	const EMAIL = "ada@example.com";
+	const OLD = "password123";
+	const NEW = "brand-new-password";
+	const SESSION_INSERT = /INSERT INTO ploy_sessions/;
+	const HASH_UPGRADE =
+		/UPDATE ploy_users SET password_hash = \?, updated_at = \?/;
+
+	async function account({ legacyHash = false, verified = true } = {}) {
+		const context = withInbox();
+		const { app, store, inbox } = context;
+		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		if (verified) {
+			store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+		}
+		if (legacyHash) {
+			const salt = "00112233445566778899aabbccddeeff";
+			store.db
+				.prepare("UPDATE ploy_users SET password_hash = ?")
+				.run(
+					`${salt}:${pbkdf2Sync(OLD, salt, 100000, 64, "sha512").toString("hex")}`,
+				);
+		}
+		await app.request("/password/forgot", json({ email: EMAIL }));
+		const token = linkIn(inbox.at(-1)).searchParams.get("token");
+		return {
+			...context,
+			cookie: `${SESSION_COOKIE}=${cookieValue(signup, SESSION_COOKIE)}`,
+			signin: (password: string, transport?: "token") =>
+				app.request("/signin", json({ email: EMAIL, password, transport })),
+			reset: async () => {
+				const res = await app.request(
+					"/password/reset",
+					json({ token, password: NEW }),
+				);
+				expect(res.status).toBe(200);
+			},
+			liveSessions: () =>
+				store.db
+					.prepare("SELECT id FROM ploy_sessions WHERE revoked = 0")
+					.all(),
+		};
+	}
+
+	async function answer(response: Response) {
+		return {
+			status: response.status,
+			headers: [...response.headers],
+			body: await response.text(),
+		};
+	}
+
+	for (const [name, transport] of [
+		["browser", undefined],
+		["native", "token"],
+	] as const) {
+		for (const verified of [true, false]) {
+			it(`gives a ${name} sign-in no session when a reset lands before the insert (${verified ? "verified" : "unverified"} email)`, async () => {
+				const { store, signin, reset, liveSessions } = await account({
+					verified,
+				});
+				const wrong = await answer(await signin("wrong-password", transport));
+				const interrupted = interruptBefore(store, SESSION_INSERT, reset);
+				const late = await answer(await signin(OLD, transport));
+				expect(interrupted.fired).toBe(true);
+				expect(liveSessions()).toEqual([]);
+				expect(late).toEqual(wrong);
+				expect(late.status).toBe(401);
+				expect((await signin(NEW, transport)).status).toBe(200);
+			});
+		}
+
+		it(`gives a ${name} sign-in no session when a change lands before the insert`, async () => {
+			const { app, store, cookie, signin, liveSessions } = await account();
+			interruptBefore(store, SESSION_INSERT, async () => {
+				const res = await app.request(
+					"/password/change",
+					json({ currentPassword: OLD, newPassword: NEW }, { Cookie: cookie }),
+				);
+				expect(res.status).toBe(200);
+			});
+			expect((await signin(OLD, transport)).status).toBe(401);
+			// Only the session that changed the password stays.
+			expect(liveSessions()).toHaveLength(1);
+		});
+
+		it(`keeps the reset password when a ${name} sign-in upgrades an old hash`, async () => {
+			const { store, signin, reset, liveSessions } = await account({
+				legacyHash: true,
+			});
+			const wrong = await answer(await signin("wrong-password", transport));
+			const interrupted = interruptBefore(store, HASH_UPGRADE, reset);
+			const late = await answer(await signin(OLD, transport));
+			expect(interrupted.fired).toBe(true);
+			expect(liveSessions()).toEqual([]);
+			expect(late).toEqual(wrong);
+			expect((await signin(OLD, transport)).status).toBe(401);
+			expect((await signin(NEW, transport)).status).toBe(200);
+		});
+	}
+
+	it("signs both in when two sign-ins upgrade the same old hash", async () => {
+		const { store, signin, liveSessions } = await account({ legacyHash: true });
+		const before = liveSessions().length;
+		let first: Response | undefined;
+		interruptBefore(store, HASH_UPGRADE, async () => {
+			first = await signin(OLD);
+		});
+		expect((await signin(OLD)).status).toBe(200);
+		expect(first?.status).toBe(200);
+		expect(liveSessions()).toHaveLength(before + 2);
+	});
+
+	it("does not sign in from the verification link with a password replaced while it opens", async () => {
+		const { app, store, inbox } = withInbox({ requireEmailVerification: true });
+		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		const pending = signup.headers.getSetCookie()[0].split(";")[0];
+		const link = linkIn(inbox.at(-1));
+		store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+		const query = store.query;
+		let reads = 0;
+		store.query = async <T>(sql: string, params?: unknown[]) => {
+			if (/FROM ploy_users WHERE id = \?/.test(sql) && ++reads === 2) {
+				store.db.prepare("UPDATE ploy_users SET password_hash = 'other'").run();
+			}
+			return await query<T>(sql, params);
+		};
+		const res = await app.request(routeOf(link), {
+			headers: { Cookie: pending },
+		});
+		expect(reads).toBeGreaterThanOrEqual(2);
+		expect(res.status).toBe(302);
+		expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
+	});
+
+	it("does not continue a pending verification with a replaced password", async () => {
+		const { app, store } = withInbox({ requireEmailVerification: true });
+		const signup = await app.request("/signup", signupBody(EMAIL, OLD));
+		const pending = signup.headers.getSetCookie()[0].split(";")[0];
+		store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+		const interrupted = interruptBefore(store, SESSION_INSERT, () => {
+			store.db.prepare("UPDATE ploy_users SET password_hash = 'other'").run();
+			return Promise.resolve();
+		});
+		const res = await app.request(
+			"/email/verify/continue",
+			json({}, { Cookie: pending }),
+		);
+		expect(interrupted.fired).toBe(true);
+		expect(res.status).toBe(401);
+		expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
 	});
 });
 
@@ -487,6 +662,74 @@ describe("required email verification", () => {
 		);
 		expect(signin.status).toBe(200);
 		expect(cookieValue(signin, SESSION_COOKIE)).toBeTruthy();
+	});
+
+	describe("a refused sign-in that renews an older password hash", () => {
+		const signInBody = json({
+			email: "a@example.com",
+			password: "password123",
+		});
+
+		async function legacyAccount() {
+			const context = withInbox({ requireEmailVerification: true });
+			await context.app.request("/signup", signupBody("a@example.com"));
+			const legacy = `salt:${pbkdf2Sync("password123", "salt", 100000, 64, "sha512").toString("hex")}`;
+			context.store.db
+				.prepare("UPDATE ploy_users SET password_hash = ?")
+				.run(legacy);
+			return { ...context, link: routeOf(linkIn(context.inbox[0])) };
+		}
+
+		async function refusedSignIn({
+			app,
+		}: Awaited<ReturnType<typeof legacyAccount>>) {
+			const refused = await app.request("/signin", signInBody);
+			expect(refused.status).toBe(403);
+			expect(cookieValue(refused, SESSION_COOKIE)).toBeUndefined();
+			const pending = cookieValue(refused, PENDING_VERIFICATION_COOKIE);
+			expect(pending).toBeTruthy();
+			return { Cookie: `${PENDING_VERIFICATION_COOKIE}=${pending}` };
+		}
+
+		it("signs that browser in once the email is verified elsewhere", async () => {
+			const context = await legacyAccount();
+			const headers = await refusedSignIn(context);
+			expect(
+				context.store.db.prepare("SELECT password_hash FROM ploy_users").get(),
+			).toEqual({ password_hash: expect.stringMatching(/^scrypt\$/) });
+			await context.app.request(context.link);
+
+			const waiting = await context.app.request("/email/verify/continue", {
+				method: "POST",
+				headers,
+			});
+			expect(waiting.status).toBe(200);
+			expect(cookieValue(waiting, SESSION_COOKIE)).toBeTruthy();
+
+			const opened = await context.app.request(context.link, { headers });
+			expect(cookieValue(opened, SESSION_COOKIE)).toBeTruthy();
+		});
+
+		it("does not sign in when the password changed in between", async () => {
+			const context = await legacyAccount();
+			const { store } = context;
+			const { execute } = store;
+			store.execute = async (sql, params) => {
+				if (sql.includes("SET password_hash = ?, updated_at")) {
+					store.db
+						.prepare("UPDATE ploy_users SET password_hash = 'changed'")
+						.run();
+				}
+				await execute(sql, params);
+			};
+			const late = await context.app.request("/signin", signInBody);
+			expect(late.status).toBe(401);
+			expect(await late.json()).toMatchObject({ code: "invalid_credentials" });
+			expect(late.headers.getSetCookie()).toEqual([]);
+			expect(
+				store.db.prepare("SELECT password_hash FROM ploy_users").get(),
+			).toEqual({ password_hash: "changed" });
+		});
 	});
 
 	it("is not enforced while email is not configured", async () => {
@@ -1731,6 +1974,61 @@ describe("password change", () => {
 	});
 });
 
+describe("hosted pages without their script", () => {
+	const pages = ["sign-in", "sign-up", "forgot-password", "reset-password"];
+
+	it("have no form that puts its fields into the address", async () => {
+		const context = withInbox({ emailCodeEnabled: true });
+		await context.app.request(
+			"/signup",
+			json({ email: "ann@example.com", password: "correct horse" }),
+		);
+		await context.app.request(
+			"/password/forgot",
+			json({ email: "ann@example.com" }),
+		);
+		const link = linkIn(
+			context.inbox.find((message) => message.subject.startsWith("Reset")),
+		);
+		const addresses = [
+			"/sign-in",
+			"/sign-up",
+			"/forgot-password",
+			routeOf(link),
+		];
+		for (const address of addresses) {
+			const html = await (await context.app.request(address)).text();
+			const forms = html.match(/<form\b[^>]*>/g) ?? [];
+			expect(forms.length, address).toBeGreaterThan(0);
+			for (const form of forms) {
+				expect(form, address).toContain('method="post"');
+			}
+		}
+	});
+
+	it.each(pages)("open again when the form is posted: %s", async (page) => {
+		const { app, store } = setup();
+		const query = "?redirectTo=%2Fa%3Fb%3D1&token=t";
+		for (const origin of ["https://app.example.com", "null", undefined]) {
+			const response = await app.request(`/${page}${query}`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/x-www-form-urlencoded",
+					...(origin ? { Origin: origin } : {}),
+				},
+				body: "email=ann%40example.com&password=correct+horse&confirm=x",
+			});
+			expect(response.status).toBe(303);
+			expect(response.headers.get("location")).toBe(`${page}${query}`);
+			expect(response.headers.get("cache-control")).toBe("no-store");
+			expect(await response.text()).toBe("");
+		}
+		expect(
+			store.db.prepare("select count(*) as n from ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+});
+
 describe("redirects", () => {
 	it("never redirects off the app origin", () => {
 		const { runtime } = setup();
@@ -1874,6 +2172,338 @@ describe("social sign-in", () => {
 			headers: { Authorization: `Bearer ${squatterToken}` },
 		});
 		expect(me.status).toBe(401);
+	});
+
+	describe("accounts with a linked provider and a passkey", () => {
+		async function accountWithMethods(emailVerified: boolean) {
+			const context = withInbox(
+				{ providers, magicLinkEnabled: true },
+				{
+					fetch: googleFetch({
+						sub: "g-linked",
+						email: "linked@example.com",
+						email_verified: true,
+					}),
+				},
+			);
+			const { app, store } = context;
+			const signup = await app.request("/signup", signupBody("a@example.com"));
+			const cookie = `; ${SESSION_COOKIE}=${cookieValue(signup, SESSION_COOKIE)}`;
+			await googleSignIn(app, cookie);
+			store.db
+				.prepare(
+					`INSERT INTO ploy_passkeys (id, user_id, public_key)
+					 SELECT 'pk', id, 'key' FROM ploy_users WHERE email = 'a@example.com'`,
+				)
+				.run();
+			store.db
+				.prepare("UPDATE ploy_users SET email_verified = ?")
+				.run(emailVerified ? 1 : 0);
+			const methods = () =>
+				store.db
+					.prepare(
+						`SELECT (SELECT COUNT(*) FROM ploy_identities i WHERE i.user_id = u.id) AS providers,
+						        (SELECT COUNT(*) FROM ploy_passkeys p WHERE p.user_id = u.id) AS passkeys
+						 FROM ploy_users u WHERE email = 'a@example.com'`,
+					)
+					.get();
+			expect(methods()).toEqual({ providers: 1, passkeys: 1 });
+			const googleAccount = async () => {
+				const callback = await googleSignIn(app);
+				const me = await app.request("/me", {
+					headers: {
+						Authorization: `Bearer ${cookieValue(callback, SESSION_COOKIE)}`,
+					},
+				});
+				return ((await me.json()) as { user: { email: string } }).user.email;
+			};
+			return { ...context, methods, googleAccount, cookie };
+		}
+
+		async function signInWithLink(
+			context: Awaited<ReturnType<typeof accountWithMethods>>,
+		) {
+			await requestMagicLink(context, { email: "a@example.com" });
+			const { token } = lastMagicLink(context);
+			const verified = await context.app.request(
+				"/magic-link/verify",
+				verifyForm(token),
+			);
+			expect(cookieValue(verified, SESSION_COOKIE)).toBeTruthy();
+		}
+
+		async function resetPassword({
+			app,
+			inbox,
+		}: Awaited<ReturnType<typeof accountWithMethods>>) {
+			await app.request("/password/forgot", json({ email: "a@example.com" }));
+			const link = linkIn(inbox.find((m) => m.subject.startsWith("Reset")));
+			const reset = await app.request(
+				"/password/reset",
+				json({
+					token: link.searchParams.get("token"),
+					password: "brand new password",
+				}),
+			);
+			expect(reset.status).toBe(200);
+		}
+
+		it("starts over when a sign-in link verifies the address", async () => {
+			const context = await accountWithMethods(false);
+			await signInWithLink(context);
+
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			expect(await context.googleAccount()).toBe("linked@example.com");
+		});
+
+		it("starts over when a password reset verifies the address", async () => {
+			const context = await accountWithMethods(false);
+			await resetPassword(context);
+
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			expect(await context.googleAccount()).toBe("linked@example.com");
+		});
+
+		const proofs = [
+			["a sign-in link", signInWithLink, null],
+			["a password reset", resetPassword, "brand new password"],
+		] as const;
+
+		it.each(proofs)(
+			"asks to sign in again after %s in between",
+			async (_name, prove) => {
+				const context = await accountWithMethods(false);
+				const { app, runtime, store } = context;
+				let proved = false;
+				runtime.hooks = {
+					before: async (name) => {
+						if (name === "beforeSignIn" && !proved) {
+							proved = true;
+							await prove(context);
+						}
+						return { allow: true, message: null };
+					},
+					after: () => Promise.resolve(),
+				};
+
+				const signin = await app.request(
+					"/signin",
+					json({ email: "a@example.com", password: "password123" }),
+				);
+				expect(signin.status).toBe(401);
+				expect(cookieValue(signin, SESSION_COOKIE)).toBeUndefined();
+
+				store.db.prepare("UPDATE ploy_users SET email_verified = 0").run();
+				const [user] = await store.query<StoredUser>(
+					"SELECT * FROM ploy_users WHERE email = 'a@example.com'",
+				);
+				store.db.prepare("UPDATE ploy_users SET email_verified = 1").run();
+				await expect(
+					resolveOAuthUser(
+						runtime,
+						"google",
+						{
+							providerUserId: "g-later",
+							email: null,
+							emailVerified: false,
+							name: null,
+							image: null,
+						},
+						user,
+					),
+				).rejects.toMatchObject({ status: 401 });
+				expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+			},
+		);
+
+		/** Prove the address right before or after a statement of a request. */
+		function proveDuring(
+			context: Awaited<ReturnType<typeof accountWithMethods>>,
+			statement: string,
+			prove: (typeof proofs)[number][1],
+		) {
+			const { store } = context;
+			let proved = false;
+			const proveOnce = async (sql: string) => {
+				if (!proved && sql.includes(statement)) {
+					proved = true;
+					await prove(context);
+				}
+			};
+			const { execute, query } = store;
+			store.execute = async (sql, params) => {
+				await proveOnce(sql);
+				await execute(sql, params);
+			};
+			store.query = async <T>(sql: string, params?: unknown[]) => {
+				const rows = await query<T>(sql, params);
+				await proveOnce(sql);
+				return rows;
+			};
+			return () => proved;
+		}
+
+		const signInWithPassword = async (
+			{ app }: Awaited<ReturnType<typeof accountWithMethods>>,
+			password: string,
+		) =>
+			(await app.request("/signin", json({ email: "a@example.com", password })))
+				.status;
+
+		it("sets no password when the address is verified in between", async () => {
+			const context = await accountWithMethods(false);
+			const { app, store, cookie } = context;
+			store.db.prepare("UPDATE ploy_users SET password_hash = ''").run();
+
+			const change = await app.request(
+				new Request("http://localhost/password/change", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Cookie: cookie.slice(2),
+					},
+					body: new ReadableStream(
+						{
+							async pull(controller) {
+								await signInWithLink(context);
+								controller.enqueue(
+									new TextEncoder().encode(
+										'{"newPassword":"changed password"}',
+									),
+								);
+								controller.close();
+							},
+						},
+						{ highWaterMark: 0 },
+					),
+					duplex: "half",
+				} as RequestInit),
+			);
+
+			expect(change.status).toBe(409);
+			expect(await signInWithPassword(context, "changed password")).toBe(401);
+		});
+
+		it.each(proofs)(
+			"keeps the password from %s while an older hash is renewed",
+			async (_name, prove, current) => {
+				const context = await accountWithMethods(false);
+				const legacy = `salt:${pbkdf2Sync("password123", "salt", 100000, 64, "sha512").toString("hex")}`;
+				context.store.db
+					.prepare("UPDATE ploy_users SET password_hash = ?")
+					.run(legacy);
+				const proved = proveDuring(
+					context,
+					"SET password_hash = ?, updated_at",
+					prove,
+				);
+
+				expect(await signInWithPassword(context, "password123")).toBe(401);
+
+				expect(proved()).toBe(true);
+				expect(await signInWithPassword(context, "password123")).toBe(401);
+				if (current) {
+					expect(await signInWithPassword(context, current)).toBe(200);
+				}
+			},
+		);
+
+		it("asks to sign in again when the provider was removed in between", async () => {
+			const context = await accountWithMethods(false);
+			const proved = proveDuring(
+				context,
+				"SELECT id, user_id FROM ploy_identities",
+				signInWithLink,
+			);
+
+			const callback = await googleSignIn(context.app);
+
+			expect(proved()).toBe(true);
+			expect(cookieValue(callback, SESSION_COOKIE)).toBeUndefined();
+			expect(callback.headers.get("Location")).toContain(
+				"ploy_auth_error=unauthorized",
+			);
+		});
+
+		it("accepts no session that ended while it was read", async () => {
+			const context = await accountWithMethods(false);
+			const proved = proveDuring(
+				context,
+				"SELECT id, user_id, revoked",
+				signInWithLink,
+			);
+
+			const me = await context.app.request("/me", {
+				headers: { Cookie: context.cookie.slice(2) },
+			});
+
+			expect(proved()).toBe(true);
+			expect(me.status).toBe(401);
+		});
+
+		it("accepts no passkey that was removed while it was read", async () => {
+			const context = await accountWithMethods(false);
+			const { app } = context;
+			vi.mocked(webauthn.verifyAuthenticationResponse).mockResolvedValueOnce({
+				verified: true,
+				authenticationInfo: {
+					credentialID: "pk",
+					newCounter: 1,
+					userVerified: true,
+					credentialDeviceType: "singleDevice",
+					credentialBackedUp: false,
+					origin: "https://app.example.com",
+					rpID: "app.example.com",
+				},
+			});
+			const options = await app.request(
+				"/passkey/login/options",
+				json({}, { Origin: "https://app.example.com" }),
+			);
+			const proved = proveDuring(
+				context,
+				"SELECT * FROM ploy_passkeys WHERE id",
+				signInWithLink,
+			);
+
+			const login = await app.request(
+				"/passkey/login/verify",
+				json(
+					{ response: { id: "pk" } },
+					{ Cookie: `${FLOW_COOKIE}=${cookieValue(options, FLOW_COOKIE)}` },
+				),
+			);
+			vi.mocked(webauthn.verifyAuthenticationResponse).mockReset();
+
+			expect(proved()).toBe(true);
+			expect(login.status).toBe(401);
+			expect(cookieValue(login, SESSION_COOKIE)).toBeUndefined();
+		});
+
+		it("starts over again when an attempt did not finish", async () => {
+			const context = await accountWithMethods(false);
+			const { store } = context;
+			const execute = store.execute;
+			store.execute = async (sql, params) => {
+				if (sql.startsWith("DELETE FROM ploy_identities")) {
+					throw new Error("store unavailable");
+				}
+				await execute(sql, params);
+			};
+			await expect(signInWithLink(context)).rejects.toThrow();
+			store.execute = execute;
+
+			await signInWithLink(context);
+			expect(context.methods()).toEqual({ providers: 0, passkeys: 0 });
+		});
+
+		it("keeps both when the address was verified before a reset", async () => {
+			const context = await accountWithMethods(true);
+			await resetPassword(context);
+
+			expect(context.methods()).toEqual({ providers: 1, passkeys: 1 });
+			expect(await context.googleAccount()).toBe("a@example.com");
+		});
 	});
 
 	it("refuses to link an unverified provider email to an existing account", async () => {

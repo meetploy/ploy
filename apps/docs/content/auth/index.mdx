@@ -78,6 +78,7 @@ Open **Auth** in the dashboard and select your project. The **Settings** tab has
 
 | Setting                    | Description                                                                                                                                                                    |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Display name               | The name your users see instead of the project name. Empty by default. See [Display name](#display-name).                                                                      |
 | Email and password         | Allow sign-up and sign-in with a password.                                                                                                                                     |
 | Magic link                 | Allow sign-in, and sign-up when allowed, with a one-time link sent by email. Needs email enabled for the organization. See [Sign-in links](/auth/emails#sign-in-links).        |
 | Email code                 | Allow sign-in, and sign-up when allowed, with a 6-digit code sent by email. Needs email enabled for the organization. See [Sign-in codes](/auth/emails#sign-in-codes).         |
@@ -101,6 +102,23 @@ Changes take effect on the next request; no redeploy is needed. At least one sig
 	credentials. Provider secrets are write-only: the dashboard shows whether one
 	is saved, never its value.
 </Callout>
+
+## Display name
+
+Your users see the project name, such as `acme-production`, on the [hosted pages](/auth/hosted-pages), in auth emails, including `{{app_name}}` in [templates](/auth/emails#email-templates), and in passkey prompts. Set a display name to show another one:
+
+```bash
+ploy api auth update my-app --org <org-id> --display-name "Acme"
+ploy api auth update my-app --org <org-id> --no-display-name
+```
+
+In the dashboard it is under **Auth → Settings → Display name**; through the API it is `displayName` on `PATCH /orgs/{id}/auth-bindings/{authBindingId}`, where `null` clears it.
+
+- Pages opened and emails sent after the change show the new name; there is no cache to wait for. Emails already sent and passkeys already saved on a device keep the old one.
+- The name is 1 to 60 characters on one line. Letters, digits, spaces, punctuation and emoji are fine.
+- Invisible characters are refused. That includes the invisible joiners some names are written with, for example in Persian, Sinhala and Bengali, so a name that needs one cannot be set.
+- `<`, `>`, `@`, `=?`, `\`, `://`, `{{` and `}}` are refused, and so is anything mail programs turn into a link, such as a phone number or `example.com`: write `Example` instead. A range of years such as `2025/2026` is fine. Full-width characters count as their plain form.
+- It does not change the project, its URLs, the [sender name and address](/auth/emails#sender-settings) of emails, sessions, or the domain passkeys belong to. Existing passkeys keep working.
 
 ## Sign-up screening
 
@@ -276,6 +294,44 @@ const [methods] = await env.PLOY_AUTH.getSignInMethods([user.id]);
 // { userId: "…", password: false, providers: ["github"], passkeys: 0 }
 ```
 
+### Sign up and sign in from your server
+
+When your own route signs visitors up or in, for example to run a check first, call the binding instead of fetching `/_ploy/auth/*` from your server. A server-side `fetch` reaches Ploy Auth from your server's address, not the visitor's, so all your visitors would share one limit per IP address. With the binding you pass the visitor's address as `ip`:
+
+```typescript title="app/api/sign-in-code/route.ts"
+import { getPloyContext } from "@meetploy/nextjs";
+
+export async function POST(request: Request) {
+	const { email } = await request.json();
+	const { env } = getPloyContext();
+	try {
+		await env.PLOY_AUTH.requestEmailCode(email, {
+			ip: request.headers.get("X-Real-IP"),
+		});
+	} catch (error) {
+		const { status, code } = error as { status?: number; code?: string };
+		return Response.json({ code }, { status: status ?? 500 });
+	}
+	return Response.json({ success: true });
+}
+```
+
+| Method                                         | Endpoint             | Options                                | Returns                                                              |
+| ---------------------------------------------- | -------------------- | -------------------------------------- | -------------------------------------------------------------------- |
+| `signup(email, password, metadata?, options?)` | `/signup`            | `ip`, `redirect`, `transport: "token"` | `{ user, session? }`, or `{ user, emailVerificationRequired: true }` |
+| `signin(email, password, options?)`            | `/signin`            | `ip`, `transport: "token"`             | `{ user, session? }`                                                 |
+| `requestEmailCode(email, options?)`            | `/email-code`        | `ip`, `redirect`, `metadata`           | Nothing, whether or not the account exists                           |
+| `verifyEmailCode(email, code, options?)`       | `/email-code/verify` | `ip`                                   | `{ user, session }`                                                  |
+| `requestPasswordReset(email, options?)`        | `/password/forgot`   | `ip`, `redirect`                       | Nothing, whether or not the account exists                           |
+| `resetPassword(token, password, options?)`     | `/password/reset`    | `ip`                                   | Nothing. Signs nobody in                                             |
+
+- **Address.** Take `ip` from the [`X-Real-IP` header](/workers#client-ip-address) of the request your worker is serving, never from the request body. The [limits per IP](#built-in-protection), [sign-up screening](#sign-up-screening) and [hooks](/auth/hooks) use it. Without `ip`, or with a value that is not one IP address, the call counts toward one limit that all such calls of the project share, and hooks get `ip: null`. The limits per email address apply whatever `ip` you pass. Only the binding can pass an address: Ploy Auth ignores one in a request to `/_ploy/auth/*`.
+- **Sessions.** A binding call cannot set the `ploy_session` cookie. Where a method returns a `session`, it is a [token pair](/auth/native-sign-in#use-the-access-token) that your code stores and [refreshes](/auth/native-sign-in#refresh-the-session). `signup` and `signin` return one only with `transport: "token"`. To keep the cookie, let the browser call `/_ploy/auth/*` itself.
+- **Sign-up emails.** `signup` sends the verification email only when you pass `options`, such as `{ ip }`. Without them it creates the account and sends nothing.
+- **Links in emails** point to the host your worker received the request on. `redirect` is where they lead in the end.
+- **Your own checks.** The browser challenge that some projects require for sign-ups and email requests is not asked for on binding calls, because there is no browser in between. If your route is public, protect it yourself.
+- **Errors** are thrown with the `status` and `code` the endpoint answers, such as `429` and `rate_limited`.
+
 ## Sessions
 
 - Session tokens are signed with your project's secret and stored only as SHA-256 hashes, so a leaked database does not leak usable sessions.
@@ -286,15 +342,17 @@ const [methods] = await env.PLOY_AUTH.getSignInMethods([user.id]);
 
 ## Built-in protection
 
-Ploy Auth applies these limits to every project. Requests over a limit get `429` with a `Retry-After` header.
+Ploy Auth applies these limits to every project. Requests over a limit get `429` with a `Retry-After` header. IPv6 addresses share the limits of their /64 network.
 
-| Limit                                                                                         | Default                                    |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Sign-up, password sign-in and change, passkey verification, sign-in link use, OAuth callbacks | 30 per 5 minutes per IP                    |
-| OAuth starts and passkey challenges                                                           | 60 per 5 minutes per IP                    |
-| Password sign-in and change attempts for one email address                                    | 10 per 15 minutes                          |
-| Verification, sign-in link, and reset emails                                                  | 3 per hour per address, 10 per hour per IP |
-| `/me` and `/signout`                                                                          | 600 per minute per IP                      |
+| Limit                                                                                                         | Default                                                               |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Sign-up, password sign-in, change and reset, passkey verification, sign-in link and code use, OAuth callbacks | 30 per 5 minutes per IP                                               |
+| OAuth starts and passkey challenges                                                                           | 60 per 5 minutes per IP                                               |
+| Password sign-in and change attempts for one email address                                                    | 10 per 15 minutes                                                     |
+| Verification, sign-in link, sign-in code, and reset emails                                                    | 3 per hour per email address; 3 per 15 minutes and 10 per hour per IP |
+| `/_ploy/auth/me` and `/_ploy/auth/signout`                                                                    | 600 per minute per IP                                                 |
+| `getUser` and `verifyToken` in your worker                                                                    | 6,000 per minute per session                                          |
+| `signout` and `revokeSession` in your worker                                                                  | 600 per minute per session                                            |
 
 Also built in:
 
@@ -306,7 +364,11 @@ Also built in:
 
 ## Local development
 
-`ploy dev` runs the same endpoints against a local SQLite database. Email and password, sign-in links, and passkeys work on `localhost` out of the box; emails land in the dev dashboard's local inbox. To try social sign-in locally, put the provider credentials in your project's `.env`; see [Social sign-in](/auth/social#local-development).
+`ploy dev` runs the same endpoints against a local SQLite database, at `/_ploy/auth/*` on your app's own address. Email and password, sign-in links, and passkeys work on `localhost` out of the box; emails land in the dev dashboard's local inbox. To try social sign-in locally, put the provider credentials in your project's `.env`; see [Social sign-in](/auth/social#local-development).
+
+`allow_signups` and `require_email_verification` in `ploy.yaml` apply the first time a project runs locally with `auth`. After that, the dev dashboard's auth settings decide, and later edits in `ploy.yaml` have no effect. When you leave `allow_signups` out, sign-up is open locally, but closed in production. A local database from an earlier version takes the values from `ploy.yaml` once, unless you changed its auth settings in the dashboard. Local databases from before November 2026 keep their settings; change them in the dev dashboard. Local accounts stay in every case.
+
+Browsers share cookies between all ports of a host. If you run two projects at once and want to be signed in to both, open each on its own name, such as `http://shop.localhost:3000` and `http://admin.localhost:3100`.
 
 ## Integrations
 

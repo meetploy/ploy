@@ -1,6 +1,11 @@
-import { createServer, type Server, type Socket, connect } from "node:net";
-
 import { expect } from "vitest";
+
+import {
+	deploymentIndexKey,
+	memberKey,
+	resolveNextjsCacheLimits,
+} from "../../../apps/broker/src/routes/nextjs-cache-scripts.js";
+import { createNextjsCacheRedis } from "../../../apps/broker/src/routes/nextjs-cache.js";
 
 /** Few seconds, so the time-based tests wait for a real window. */
 export const ISR_WINDOW_SECONDS = 4;
@@ -13,6 +18,7 @@ export const isrEnvironment = {
 
 export interface Page {
 	status: number;
+	deploymentId: string | null;
 	ploy: string | null;
 	next: string | null;
 	opennext: string | null;
@@ -34,6 +40,7 @@ export async function getPage(
 	const age = response.headers.get("age");
 	return {
 		status: response.status,
+		deploymentId: response.headers.get("x-ploy-deployment-id"),
 		ploy: response.headers.get("x-ploy-cache"),
 		next: response.headers.get("x-nextjs-cache"),
 		opennext: response.headers.get("x-opennext-cache"),
@@ -63,6 +70,70 @@ export async function waitForPage(
 	}
 	return page;
 }
+
+interface Deployment {
+	projectId: string;
+	deploymentId: string;
+}
+
+/**
+ * Renders pages and waits until the cache holds them. A page is stored after
+ * its response, and a request that comes before that renders it again and
+ * replaces the entry. So a test must look for the entry itself: asking for the
+ * page until it is a hit can end with another render than the first one.
+ */
+export async function connectPageRenderer() {
+	const redis = createNextjsCacheRedis(resolveNextjsCacheLimits());
+	await redis.connect();
+
+	async function isStored(
+		{ projectId, deploymentId }: Deployment,
+		nonce: string,
+	): Promise<boolean> {
+		const members = await redis.zrange(
+			deploymentIndexKey(projectId, deploymentId),
+			0,
+			-1,
+		);
+		if (members.length === 0) {
+			return false;
+		}
+		const entries = await redis.mget(
+			members.map((member) => memberKey(projectId, member)),
+		);
+		return entries.some((entry) => {
+			// Cached data can hold the same nonce, but only a page has HTML.
+			const { value } = JSON.parse(entry ?? "{}") as {
+				value?: { html?: string };
+			};
+			return value?.html?.includes(nonce) ?? false;
+		});
+	}
+
+	return {
+		/** Requests a page that must not be cached yet, exactly once. */
+		async render(
+			url: string,
+			deployment: Deployment,
+			init: RequestInit = {},
+		): Promise<Page> {
+			const page = await getPage(url, init);
+			expect(page.status, url).toBe(200);
+			expect(page.ploy, url).toBe("miss");
+			const nonce = page.nonce ?? expect.fail(`No nonce on ${url}`);
+			await expect
+				.poll(async () => await isStored(deployment, nonce), {
+					message: `${url} is stored with nonce ${nonce}`,
+					timeout: 10_000,
+				})
+				.toBe(true);
+			return page;
+		},
+		close: () => redis.disconnect(),
+	};
+}
+
+export type PageRenderer = Awaited<ReturnType<typeof connectPageRenderer>>;
 
 export function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -112,45 +183,4 @@ export function expectCached(page: Page, state: "hit" | "stale" = "hit") {
 	expect(page.age).not.toBeNull();
 	expect(Number.isInteger(page.age)).toBe(true);
 	expect(page.age).toBeGreaterThanOrEqual(0);
-}
-
-/**
- * A TCP proxy in front of Redis, so a test can take Redis away from the
- * broker (and only the broker) without touching the shared Redis itself.
- */
-export async function startRedisProxy(targetPort: number) {
-	const sockets = new Set<Socket>();
-	const server: Server = createServer((client) => {
-		const upstream = connect(targetPort, "127.0.0.1");
-		sockets.add(client);
-		sockets.add(upstream);
-		client.pipe(upstream).pipe(client);
-		const close = () => {
-			client.destroy();
-			upstream.destroy();
-			sockets.delete(client);
-			sockets.delete(upstream);
-		};
-		client.on("error", close);
-		upstream.on("error", close);
-		client.on("close", close);
-		upstream.on("close", close);
-	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const address = server.address();
-	if (address === null || typeof address === "string") {
-		throw new Error("No proxy port");
-	}
-	return {
-		port: address.port,
-		async stop() {
-			await new Promise<void>((resolve) => {
-				server.close(() => resolve());
-				for (const socket of sockets) {
-					socket.destroy();
-				}
-				sockets.clear();
-			});
-		},
-	};
 }

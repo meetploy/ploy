@@ -50,6 +50,19 @@ describe("a failed DB request", () => {
 		}
 	});
 
+	it("says whether the statement was sent", async () => {
+		await expect(
+			failWith({ "X-Ploy-Error-Code": "timeout", "X-Ploy-Db-Not-Sent": "true" })
+				.prepare("INSERT INTO t VALUES (1)")
+				.run(),
+		).rejects.toMatchObject({ status: 503, notSent: true });
+		await expect(
+			failWith({ "X-Ploy-Error-Code": "timeout" })
+				.prepare("INSERT INTO t VALUES (1)")
+				.run(),
+		).rejects.toMatchObject({ status: 503, notSent: false });
+	});
+
 	it("stays a plain error for anything else", async () => {
 		await expect(
 			failWith({ "X-Ploy-Error-Code": "invalid_input" })

@@ -22,8 +22,10 @@ import {
 	eq,
 	and,
 	inArray,
+	ne,
 	OrganizationRole,
 	OrganizationStatus,
+	RepositoryProvider,
 	tables,
 } from "@meetploy/db";
 
@@ -257,7 +259,11 @@ user.openapi(updateUser, async (c) => {
 		updateData.email !== userRecord.email.trim().toLowerCase();
 
 	if (emailChangeRequested && updateData.email !== undefined) {
-		await requestEmailChange(userRecord, updateData.email);
+		const session = c.get("session");
+		if (!session) {
+			throw new HTTPException(401, { message: "Unauthorized" });
+		}
+		await requestEmailChange(userRecord, updateData.email, session.id);
 	}
 
 	const updatedUser =
@@ -484,6 +490,14 @@ user.openapi(deleteUser, async (c) => {
 	}
 
 	await db.transaction(async (tx) => {
+		// Waits for a repository that is being created for the user and holds
+		// back new ones, so that none is missed below.
+		await tx
+			.select({ id: tables.user.id })
+			.from(tables.user)
+			.where(eq(tables.user.id, authUser.id))
+			.for("update");
+
 		const memberships = await tx.query.userOrganization.findMany({
 			where: {
 				userId: {
@@ -545,6 +559,47 @@ user.openapi(deleteUser, async (c) => {
 				.update(tables.organization)
 				.set({ status: OrganizationStatus.DELETED })
 				.where(inArray(tables.organization.id, soloOrgIds));
+		}
+
+		// Ploy Git repositories belong to their organization and stay with it,
+		// whether or not the user is still a member.
+		await tx
+			.update(tables.repository)
+			.set({ userId: null })
+			.where(
+				and(
+					eq(tables.repository.userId, authUser.id),
+					eq(tables.repository.provider, RepositoryProvider.PLOY),
+					inArray(
+						tables.repository.organizationId,
+						tx
+							.select({ id: tables.organization.id })
+							.from(tables.organization)
+							.where(
+								ne(tables.organization.status, OrganizationStatus.DELETED),
+							),
+					),
+				),
+			);
+
+		// The user's other repositories are deleted with the account and would
+		// take their projects along, including those of organizations that stay
+		// and those whose sandboxes and files still have to be cleaned up.
+		const ownRepositories = await tx
+			.select({ id: tables.repository.id })
+			.from(tables.repository)
+			.where(eq(tables.repository.userId, authUser.id))
+			.for("update");
+		if (ownRepositories.length > 0) {
+			await tx
+				.update(tables.project)
+				.set({ repositoryId: null })
+				.where(
+					inArray(
+						tables.project.repositoryId,
+						ownRepositories.map((repository) => repository.id),
+					),
+				);
 		}
 
 		await tx.delete(tables.user).where(eq(tables.user.id, authUser.id));

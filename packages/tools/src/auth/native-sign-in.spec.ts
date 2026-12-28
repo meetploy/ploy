@@ -442,6 +442,39 @@ describe("native ID-token sign-in", () => {
 		expect(stolen.status).toBe(409);
 		expect(await stolen.json()).toMatchObject({ code: "identity_in_use" });
 	});
+
+	it("links to no session that ended while it was read", async () => {
+		const signup = await env.app.request(
+			"/signup",
+			post({ email: "grace@example.com", password: "correct horse" }),
+		);
+		const cookie = signup.headers
+			.getSetCookie()
+			.find((c) => c.startsWith(`${SESSION_COOKIE}=`))!
+			.split(";")[0]
+			.slice(SESSION_COOKIE.length + 1);
+		const { query } = env.store;
+		env.store.query = async <T>(sql: string, params?: unknown[]) => {
+			const rows = await query<T>(sql, params);
+			if (sql.startsWith("SELECT id, user_id, revoked")) {
+				env.store.db.prepare("UPDATE ploy_sessions SET revoked = 1").run();
+			}
+			return rows;
+		};
+
+		const link = await env.app.request(
+			"/oauth/google/id-token",
+			post({
+				idToken: googleToken(env.issuer),
+				link: { sessionToken: cookie },
+			}),
+		);
+
+		expect(link.status).toBe(401);
+		expect(
+			env.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_identities").get(),
+		).toEqual({ n: 0 });
+	});
 });
 
 describe("native token pairs", () => {
