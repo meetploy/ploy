@@ -31,6 +31,7 @@ import {
 	stopRequestLogQueueProcessor,
 } from "./processors/request-log-queue-processor.js";
 import { acquireLock, releaseLock, renewLock } from "./utils/lock.js";
+import { Semaphore } from "./utils/semaphore.js";
 
 import type { WorkerJob } from "./jobs/types.js";
 
@@ -56,39 +57,6 @@ const LOCK_HEARTBEAT_INTERVAL_MS = 60_000;
 
 export function getIsShuttingDown(): boolean {
 	return isShuttingDown;
-}
-
-class Semaphore {
-	private permits: number;
-	private waiting: Array<() => void> = [];
-
-	public constructor(permits: number) {
-		this.permits = permits;
-	}
-
-	public async acquire(): Promise<void> {
-		if (this.permits > 0) {
-			this.permits--;
-			return;
-		}
-
-		await new Promise<void>((resolve) => {
-			this.waiting.push(resolve);
-		});
-	}
-
-	public release(): void {
-		const nextResolve = this.waiting.shift();
-		if (nextResolve) {
-			nextResolve();
-		} else {
-			this.permits++;
-		}
-	}
-
-	public getAvailablePermits(): number {
-		return this.permits;
-	}
 }
 
 let jobSemaphore: Semaphore | null = null;

@@ -8,6 +8,7 @@ import { logger } from "@meetploy/logger";
 import { classifyRequest, parseDiagnosticEvent } from "@meetploy/shared";
 
 import { parseDiagnosticLog } from "./diagnostic-log.js";
+import { Semaphore } from "./utils/semaphore.js";
 
 import type { Message, Subscription } from "@google-cloud/pubsub";
 import type { DiagnosticEvent } from "@meetploy/shared";
@@ -32,6 +33,13 @@ let subscription: Subscription | undefined;
 let pubsub: PubSub | undefined;
 let server: ReturnType<typeof createServer> | undefined;
 const pending = new Set<Promise<void>>();
+/**
+ * Messages stored at the same time. Each one holds a database connection for a
+ * whole transaction, and they arrive in bursts that Pub/Sub's flow control does
+ * not cap, so without a limit one burst takes every connection of the pool.
+ */
+const MAX_CONCURRENT_MESSAGES = 3;
+const messageSlots = new Semaphore(MAX_CONCURRENT_MESSAGES);
 
 export async function persistDiagnostic(event: DiagnosticEvent): Promise<void> {
 	await withStatementTimeout(10000, async (tx) => {
@@ -172,6 +180,16 @@ export async function consumeDiagnosticMessage(
 		logger.warn("Diagnostic persistence failed; delivery will retry");
 	}
 }
+
+async function consumeInTurn(message: Message): Promise<void> {
+	await messageSlots.acquire();
+	try {
+		await consumeDiagnosticMessage(message);
+	} finally {
+		messageSlots.release();
+	}
+}
+
 export async function startDiagnostics(): Promise<void> {
 	if (process.env.PLOY_DIAGNOSTICS_ENABLED !== "true") {
 		return;
@@ -253,7 +271,7 @@ export async function startDiagnostics(): Promise<void> {
 			{ flowControl: { maxMessages: 20 } },
 		);
 		subscription.on("message", (message: Message) => {
-			const task = consumeDiagnosticMessage(message);
+			const task = consumeInTurn(message);
 			pending.add(task);
 			void task.finally(() => pending.delete(task));
 		});
