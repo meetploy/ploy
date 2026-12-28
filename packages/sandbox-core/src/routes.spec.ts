@@ -1044,7 +1044,7 @@ describe("a start that the provider refuses, in production", () => {
 			});
 			expect(answer.logger.error).toHaveBeenCalledWith(
 				`Sandbox ${action} failed`,
-				expect.objectContaining({ sandboxId: "private-sandbox" }),
+				expect.objectContaining({ code, sandboxId: "private-sandbox" }),
 			);
 		},
 	);

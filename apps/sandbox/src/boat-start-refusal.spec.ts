@@ -41,7 +41,7 @@ const starts = (minute: number, hour: number, day: number) => ({
 /** A worker's binding on the real routes, manager and Boat runtime. */
 async function worker(
 	resume: () => Promise<never>,
-	limits: ReturnType<typeof starts>,
+	limits: ReturnType<typeof starts> | null,
 ) {
 	vi.stubEnv("NODE_ENV", "production");
 	vi.stubEnv("PLOY_AI_TOKEN_SECRET", "a-test-secret-that-is-at-least-32-chars");
@@ -63,7 +63,12 @@ async function worker(
 	let state = "archived";
 	const boat = {
 		get: vi.fn(async () => ({ sandbox: { state, snapshotAvailable: true } })),
-		limits: vi.fn(async () => ({ starts: limits })),
+		limits: vi.fn(async () => {
+			if (!limits) {
+				throw new TypeError("fetch failed");
+			}
+			return { starts: limits };
+		}),
 		resume: vi.fn<() => Promise<unknown>>(resume),
 		create: vi.fn(),
 		command: vi.fn(async () => ({
@@ -130,6 +135,13 @@ describe("exec on a sleeping sandbox that Boat refuses to start", () => {
 			starts(0, 30, 120),
 			"capacity",
 		],
+		[
+			"a full minute has just passed",
+			"rate_limited",
+			starts(12, 30, 120),
+			"capacity",
+		],
+		["Boat does not give the numbers", "rate_limited", null, "capacity"],
 		["too many machines run", "limit_reached", starts(3, 10, 120), "capacity"],
 	])(
 		"%s: names it, runs nothing, and the same call works once it clears",

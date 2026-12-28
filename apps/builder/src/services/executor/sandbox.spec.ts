@@ -268,6 +268,32 @@ test("only retries recognized capacity failures before starting customer code", 
 	).toHaveLength(1);
 });
 
+test.each([
+	["capacity", 1],
+	["unavailable", 0],
+])(
+	"while %s delays the launch, the build log says %i time(s) that it waits for a machine",
+	async (code, lines) => {
+		const implementation = request.getMockImplementation()!;
+		let launches = 0;
+		request.mockImplementation((...args) =>
+			args[1] === "launch" && ++launches <= 2
+				? Promise.reject(new SandboxControlError(503, code, "Unavailable"))
+				: implementation(...args),
+		);
+		await expect(build()).rejects.toThrow("disappeared");
+		expect(launches).toBe(3);
+		expect(
+			vi
+				.mocked(addLogEntry)
+				.mock.calls.filter(
+					([, , message]) => message === "Waiting for a free build machine.",
+				),
+		).toHaveLength(lines);
+	},
+	15_000,
+);
+
 test("rides out a provider outage on stop without dropping the branch cache", async () => {
 	const implementation = request.getMockImplementation()!;
 	let stops = 0;

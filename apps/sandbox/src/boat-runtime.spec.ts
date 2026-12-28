@@ -929,13 +929,13 @@ describe("BoatRuntime start limits", () => {
 			day: { limit: 200, used: 200 - day, remaining: day },
 		},
 	});
-	const resume = (limits: unknown) => {
+	const resume = (limits: unknown, ask = () => Promise.resolve(limits)) => {
 		const { api } = fakeApi({
 			get: vi.fn().mockResolvedValue({
 				sandbox: { state: "archived", snapshotAvailable: true },
 			}),
 			resume: vi.fn().mockRejectedValue(rateLimited()),
-			limits: vi.fn().mockResolvedValue(limits),
+			limits: vi.fn(ask),
 		});
 		return new BoatRuntime({ api }).launch({
 			env: {},
@@ -961,6 +961,40 @@ describe("BoatRuntime start limits", () => {
 		await expect(resume(starts(0, 30, 120))).rejects.toMatchObject({
 			code: "capacity",
 		});
+	});
+
+	test.each([
+		["every window has starts left", starts(12, 30, 120)],
+		["there are no numbers", {}],
+		["the windows are empty", { starts: { hour: {}, day: null } }],
+		["the answer is empty", null],
+	])("is retryable capacity when %s", async (_name, limits) => {
+		const error = await resume(limits).catch((cause: unknown) => cause);
+		expect(error).toHaveProperty("code", "capacity");
+		expect(error).not.toHaveProperty("startLimit");
+	});
+
+	test("reads the limits of the wallet that starts are billed to", async () => {
+		const { api } = fakeApi({
+			create: vi.fn().mockRejectedValue(rateLimited()),
+			limits: vi.fn((request?: { org?: string }) =>
+				Promise.resolve(
+					request?.org === "wallet" ? starts(3, 30, 120) : starts(3, 30, 0),
+				),
+			),
+		});
+		await expect(
+			new BoatRuntime({ api, org: "wallet" }).launch({
+				env: {},
+				reserveCreation: () => Promise.resolve("claim"),
+			} as never),
+		).rejects.toMatchObject({ code: "capacity" });
+	});
+
+	test("is retryable capacity when Boat does not say", async () => {
+		await expect(
+			resume(null, () => Promise.reject(new TypeError("fetch failed"))),
+		).rejects.toMatchObject({ code: "capacity" });
 	});
 });
 

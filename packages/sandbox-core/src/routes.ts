@@ -73,10 +73,6 @@ export function isProviderUnavailable(error: unknown): boolean {
 	return false;
 }
 
-/**
- * Log the failure with a request id and, in production, return only that id:
- * error text can carry paths, provider responses or command output.
- */
 interface StartRefusal {
 	code: "start_limit" | "capacity";
 	startLimit?: { window: string; limit: number; used: number };
@@ -99,6 +95,10 @@ function startRefusal(error: unknown): StartRefusal | undefined {
 /** Invalid caller launch options: a 400, never a provider error. */
 export class SandboxLaunchOptionsError extends Error {}
 
+/**
+ * Log the failure with a request id and, in production, return only that id:
+ * error text can carry paths, provider responses or command output.
+ */
 function serverError(
 	action: string,
 	error: unknown,
@@ -188,6 +188,7 @@ function serverError(
 		error: message,
 		requestId,
 		...launchContext,
+		...(refusal ? { code: refusal.code } : {}),
 	});
 	// On every other call that starts the sandbox, status and text stay those of
 	// any failed call; the code tells the caller to wait, not to try again at once.
