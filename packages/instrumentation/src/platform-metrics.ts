@@ -128,6 +128,7 @@ export const NEXTJS_CACHE_OPERATIONS = [
 	"tags_get",
 	"tags_revalidate",
 	"lock",
+	"unlock",
 ] as const;
 export type NextjsCacheOperation = (typeof NEXTJS_CACHE_OPERATIONS)[number];
 export const NEXTJS_CACHE_OUTCOMES = [

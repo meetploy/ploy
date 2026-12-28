@@ -1018,6 +1018,7 @@ describe("nextjs-cache routes", () => {
 		expect((await call(scopeA, "lock", { url: "/a?q=1" })).json).toEqual({
 			success: true,
 			acquired: true,
+			token: expect.any(String),
 		});
 		expect((await call(scopeA, "lock", { url: "/a?q=1" })).json).toEqual({
 			success: true,
@@ -1029,6 +1030,54 @@ describe("nextjs-cache routes", () => {
 			reason: "locks",
 		});
 		expect(await redis.pttl(lockWindowKey(PROJECT_A))).toBeGreaterThan(0);
+	});
+
+	it("releases a lock early only for the holder's token, and keeps the TTL as the fallback", async () => {
+		const { call, limits } = createApp();
+		const first = (await call(scopeA, "lock", { url: "/fast" })).json;
+		expect(first.acquired).toBe(true);
+		expect(typeof first.token).toBe("string");
+		const held = await redis.keys("isr:{project-a}:l:*");
+		expect(held).toHaveLength(1);
+		const ttl = await redis.pttl(held[0]);
+		expect(ttl).toBeGreaterThan(0);
+		expect(ttl).toBeLessThanOrEqual(limits.lockTtlMs);
+
+		// A wrong token, another URL or a missing token release nothing.
+		expect(
+			(await call(scopeA, "unlock", { url: "/fast", token: "forged" })).json,
+		).toEqual({ success: true, released: false });
+		expect(
+			(await call(scopeA, "unlock", { url: "/other", token: first.token }))
+				.json,
+		).toEqual({ success: true, released: false });
+		expect((await call(scopeA, "unlock", { url: "/fast" })).status).toBe(400);
+		expect((await call(scopeA, "lock", { url: "/fast" })).json.acquired).toBe(
+			false,
+		);
+
+		// The holder releases it, so the next revalidation can start at once
+		// instead of after the lock TTL.
+		expect(
+			(await call(scopeA, "unlock", { url: "/fast", token: first.token })).json,
+		).toEqual({ success: true, released: true });
+		expect(await redis.keys("isr:{project-a}:l:*")).toHaveLength(0);
+		const second = (await call(scopeA, "lock", { url: "/fast" })).json;
+		expect(second.acquired).toBe(true);
+		expect(second.token).not.toBe(first.token);
+
+		// A stale holder cannot release the new holder's lock.
+		expect(
+			(await call(scopeA, "unlock", { url: "/fast", token: first.token })).json,
+		).toEqual({ success: true, released: false });
+		expect(await redis.keys("isr:{project-a}:l:*")).toHaveLength(1);
+
+		// Another project cannot release it, even with the holder's token.
+		expect(
+			(await call(scopeB, "unlock", { url: "/fast", token: second.token }))
+				.json,
+		).toEqual({ success: true, released: false });
+		expect(await redis.keys("isr:{project-a}:l:*")).toHaveLength(1);
 	});
 
 	it("refuses a deleted project's writes at once while reads use the memo", async () => {
@@ -1179,6 +1228,7 @@ describe("nextjs-cache routes", () => {
 				revalidateTags: () => hanging,
 				markStale: () => hanging,
 				lock: () => hanging,
+				unlock: () => hanging,
 			} as unknown as NextjsCacheStore;
 			const { call } = createApp({ limits, store });
 			const started = Date.now();
@@ -1197,6 +1247,10 @@ describe("nextjs-cache routes", () => {
 			expect(await call(scopeA, "lock", { url: "/a" })).toEqual({
 				status: 200,
 				json: { success: false, error: "timeout", acquired: false },
+			});
+			expect(await call(scopeA, "unlock", { url: "/a", token: "t" })).toEqual({
+				status: 200,
+				json: { success: false, error: "timeout", released: false },
 			});
 			expect(Date.now() - started).toBeLessThan(2000);
 		});

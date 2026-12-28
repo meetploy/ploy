@@ -810,8 +810,9 @@ return freed
 `;
 
 /**
- * KEYS: lock, lockWindow. ARGV: ttlMs, maxLocksPerWindow.
- * Returns 'acquired', 'busy' or 'rejected'.
+ * KEYS: lock, lockWindow. ARGV: ttlMs, maxLocksPerWindow, ownerToken.
+ * Returns 'acquired', 'busy' or 'rejected'. The lock holds the owner's token,
+ * so only that owner can release it early; the TTL frees it after a crash.
  */
 export const LOCK_SCRIPT = `
 local ttl = tonumber(ARGV[1])
@@ -822,10 +823,22 @@ end
 if taken > tonumber(ARGV[2]) then
   return 'rejected'
 end
-if redis.call('SET', KEYS[1], '1', 'NX', 'PX', ttl) then
+if redis.call('SET', KEYS[1], ARGV[3], 'NX', 'PX', ttl) then
   return 'acquired'
 end
 return 'busy'
+`;
+
+/**
+ * KEYS: lock. ARGV: ownerToken. Deletes the lock only while it still holds
+ * the caller's token, so a holder whose lock expired and was taken over can
+ * never release the new holder's. Returns 1 when released, else 0.
+ */
+export const UNLOCK_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
 `;
 
 /**

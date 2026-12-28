@@ -10,6 +10,8 @@
 		"start": "next start -H 0.0.0.0"
 	},
 	"dependencies": {
+		"@meetploy/nextjs": "workspace:*",
+		"@meetploy/types": "workspace:*",
 		"next": "16.4.5",
 		"react": "19.3.0",
 		"react-dom": "19.3.0"
@@ -19,6 +21,7 @@
 		"@types/node": "22.15.30",
 		"@types/react": "19.2.9",
 		"@types/react-dom": "19.2.3",
+		"esbuild": "0.27.2",
 		"typescript": "7.1.2",
 		"wrangler": "4.149.0"
 	}
