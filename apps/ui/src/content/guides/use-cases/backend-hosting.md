@@ -174,7 +174,7 @@ Not as it is. Express starts a server that listens on a port, and Ploy calls a f
 
 ### Does a Ploy backend support webhooks?
 
-Yes. Every deployment has a public HTTPS address, so a route can receive webhooks. Put the event into a queue and answer at once, so that the sender does not time out.
+Yes. The live site has a public HTTPS address, so a route can receive webhooks. Put the event into a queue and answer at once, so that the sender does not time out.
 
 ### Is a backend on Ploy fast after a quiet time?
 

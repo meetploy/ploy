@@ -70,7 +70,7 @@ If a build fails, the agent reads the log with `api deployment logs <deployment-
 
 ## 4. Change it later
 
-Go back to the folder, start the agent, and describe the change. For a bigger change, ask it to push a branch first. A branch gets its own preview address, so you can look before the real site changes.
+Go back to the folder, start the agent, and describe the change. For a bigger change, ask it to push a branch first. A branch gets its own preview address, so you can look before the real site changes. The preview uses the same database, files and secrets as the real site, so whatever you try there changes real data. New migrations run only when main is deployed.
 
 ## Why agents get along with it
 

@@ -154,12 +154,12 @@ Open `http://localhost:3000`, add a note, and reload the page. The note is still
 
 ## What to add before other people use it
 
-| Next step                   | Why                                                 | How                                                                                                   |
-| --------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Sign-in                     | At the moment everyone sees and adds the same notes | [Sign-in for Next.js](https://docs.meetploy.com/auth/nextjs), then store the user's id with each note |
-| Your own domain             | People remember it                                  | Add it to the project in the dashboard. Needs the Pro plan                                            |
-| Slow work in the background | Nobody waits for an email to be sent                | [Queue and cron](/use-cases/nextjs-background-jobs)                                                   |
-| Error alerts                | You hear of problems before your users tell you     | [Error alerts](/features/error-alerts)                                                                |
+| Next step                   | Why                                                                                     | How                                                                                                   |
+| --------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Sign-in                     | At the moment everyone sees and adds the same notes                                     | [Sign-in for Next.js](https://docs.meetploy.com/auth/nextjs), then store the user's id with each note |
+| Your own domain             | People remember it                                                                      | Add it to the project in the dashboard. Needs the Pro plan                                            |
+| Slow work in the background | Nobody waits for an email to be sent                                                    | [Queue and cron](/use-cases/nextjs-background-jobs)                                                   |
+| Error alerts                | You hear of problems before your users tell you. In beta and off until you turn them on | [Error alerts](/features/error-alerts)                                                                |
 
 ## Ploy or another host?
 

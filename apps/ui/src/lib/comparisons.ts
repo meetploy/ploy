@@ -989,8 +989,8 @@ export const comparisons: Comparison[] = [
 				body: "The whole platform is AGPLv3 and runs on your own servers.",
 			},
 			{
-				title: "Idle apps that answer in milliseconds",
-				body: "A worker with no traffic starts again in milliseconds rather than spinning up a stopped instance.",
+				title: "No minute-long wake-up",
+				body: "A worker with no traffic starts again without booting a server rather than spinning up a stopped instance.",
 			},
 		],
 		fit: {
@@ -1010,7 +1010,7 @@ export const comparisons: Comparison[] = [
 			{
 				question: "Does Ploy have a free tier like Render?",
 				answer:
-					"Not in the same way. Render lets you start on free web services. Ploy's managed cloud asks for a card at sign-up and starts with 7 free days of Pro; an organization that cancels moves to the Free plan, and self-hosting is free. Render's free web services spin down after 15 minutes without traffic and take about a minute to start again; Ploy workers scale to zero and start in milliseconds.",
+					"Not in the same way. Render lets you start on free web services. Ploy's managed cloud asks for a card at sign-up and starts with 7 free days of Pro; an organization that cancels moves to the Free plan, and self-hosting is free. Render's free web services spin down after 15 minutes without traffic and take about a minute to start again; Ploy workers scale to zero and start again without booting a server.",
 			},
 			{
 				question: "Can Ploy replace Render background workers and cron jobs?",
