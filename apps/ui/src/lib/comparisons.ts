@@ -708,7 +708,7 @@ export const comparisons: Comparison[] = [
 			"Serverless workers with the backend built in against containers billed by the second: what each runs, what each costs when idle, and which one you can self-host.",
 		heading: "Ploy vs Railway",
 		description:
-			"Ploy is an open-source serverless cloud for apps and AI agents: TypeScript workers and JavaScript frameworks that scale to zero, with databases, queues, cron, and workflows included. Railway is a proprietary platform that runs any container and bills for the CPU and memory it holds. They overlap for JavaScript apps and differ everywhere else.",
+			"Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents: TypeScript workers and JavaScript frameworks that scale to zero, with databases, queues, cron, and workflows included. Railway is a proprietary platform that runs any container and bills for the CPU and memory it holds. They overlap for JavaScript apps and differ everywhere else.",
 		badges: ["Open source", "Self-hostable", "Scale to zero", "Flat pricing"],
 		metaTitle: "Ploy vs Railway: serverless workers vs containers",
 		metaDescription:
@@ -870,7 +870,7 @@ export const comparisons: Comparison[] = [
 			"A serverless platform with the backend included against per-instance services: scale to zero, pricing, and what each one runs.",
 		heading: "Ploy vs Render",
 		description:
-			"Ploy is an open-source serverless cloud for apps and AI agents, where a TypeScript app and its database, queue, and schedules deploy from one ploy.yaml and scale to zero. Render is a proprietary cloud where each web service, worker, cron job, and database is its own instance with its own monthly price.",
+			"Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents, where a TypeScript app and its database, queue, and schedules deploy from one ploy.yaml and scale to zero. Render is a proprietary cloud where each web service, worker, cron job, and database is its own instance with its own monthly price.",
 		badges: [
 			"Open source",
 			"Self-hostable",
@@ -1037,7 +1037,7 @@ export const comparisons: Comparison[] = [
 			"Built-in databases, queues, and cron against dynos and add-ons: what is included, what is extra, and what each platform can run.",
 		heading: "Ploy vs Heroku",
 		description:
-			"Ploy is an open-source serverless cloud for apps and AI agents, with databases, queues, cron, and durable workflows included in every project. Heroku runs apps in dynos and sells the database, key-value store, and scheduler as add-ons. Both deploy on git push; they differ in what is included and in which languages they run.",
+			"Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents, with databases, queues, cron, and durable workflows included in every project. Heroku runs apps in dynos and sells the database, key-value store, and scheduler as add-ons. Both deploy on git push; they differ in what is included and in which languages they run.",
 		badges: [
 			"Open source",
 			"Self-hostable",
@@ -1203,7 +1203,7 @@ export const comparisons: Comparison[] = [
 			"A serverless cloud that hosts the app and its backend against a Postgres backend platform: SQLite or Postgres, and whether you need a second host.",
 		heading: "Ploy vs Supabase",
 		description:
-			"Ploy is an open-source serverless cloud for apps and AI agents: it hosts the app and gives it a SQLite database, auth, file storage, queues, and cron. Supabase is an open-source backend built on Postgres that you pair with a separate host for the app. Both are open source and self-hostable; they solve overlapping but different problems.",
+			"Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents: it hosts the app and gives it a SQLite database, auth, file storage, queues, and cron. Supabase is an open-source backend built on Postgres that you pair with a separate host for the app. Both are open source and self-hostable; they solve overlapping but different problems.",
 		badges: [
 			"Open source",
 			"Self-hostable",
@@ -1363,7 +1363,7 @@ export const comparisons: Comparison[] = [
 			"Open source and SQL against proprietary and document-based: where a web app's backend should live, and what Firebase still does best.",
 		heading: "Ploy vs Firebase",
 		description:
-			"Ploy is an open-source serverless cloud for apps and AI agents, with SQL databases, auth, file storage, and background jobs you can also run on your own servers. Firebase is Google's proprietary platform built around a document database and mobile SDKs. For web apps they overlap; for native mobile apps Firebase goes further.",
+			"Ploy is an open-source, agent-first deployment platform for websites, apps, and AI agents, with SQL databases, auth, file storage, and background jobs you can also run on your own servers. Firebase is Google's proprietary platform built around a document database and mobile SDKs. For web apps they overlap; for native mobile apps Firebase goes further.",
 		badges: ["Open source", "Self-hostable", "SQL", "No per-read billing"],
 		metaTitle: "Ploy vs Firebase: open-source SQL vs Google's platform",
 		metaDescription:

@@ -69,7 +69,7 @@ export function PricingPlans() {
 					<Tag variant="default">Pricing</Tag>
 				</div>
 				<h2 className="text-4xl md:text-5xl font-bold mb-6 tracking-tight">
-					Run one agent or ten thousand
+					Start with one project
 				</h2>
 				<p className="text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed">
 					Try our cloud free for 7 days, or self-host the whole platform at no

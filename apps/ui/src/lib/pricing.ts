@@ -50,7 +50,7 @@ export const PRICING_PLANS: PricingPlan[] = [
 	},
 	{
 		name: "Pro",
-		description: "Agents running in production for real users",
+		description: "Websites and agents running in production",
 		price: "$10",
 		perMonth: true,
 		features: [
