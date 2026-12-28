@@ -13,6 +13,7 @@
 		"web-analytics",
 		"product-analytics",
 		"error-alerts",
+		"request-logs",
 		"monorepos",
 		"deploy-to-ploy"
 	]

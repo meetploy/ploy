@@ -1,7 +1,7 @@
 ---
-id: "10"
+id: "13"
 slug: "private-previews-by-default"
-date: "2026-12-25"
+date: "2026-12-29"
 title: "New Projects Start with Private Previews"
 summary: "Branch and commit URLs of new projects now open only for signed-in members of your organization. The live site stays public. Existing projects keep their setting and can switch with one click."
 image:

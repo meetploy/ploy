@@ -1,8 +1,11 @@
+import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 // Import after mocking (Vitest hoists vi.mock)
 import { initializeInstrumentation, shutdownInstrumentation } from "./index.js";
 import * as platformMetrics from "./platform-metrics.js";
+
+import type { IncomingMessage } from "node:http";
 
 // Mock the logger and OpenTelemetry modules
 vi.mock("@meetploy/logger", () => ({
@@ -19,6 +22,8 @@ vi.mock("@meetploy/logger", () => ({
 		trace: vi.fn(),
 	},
 }));
+
+vi.mock("@opentelemetry/auto-instrumentations-node", { spy: true });
 
 vi.mock("@opentelemetry/sdk-node", () => ({
 	NodeSDK: class MockNodeSDK {
@@ -91,6 +96,31 @@ describe("initializeInstrumentation", () => {
 		});
 
 		expect(sdk).toBeDefined();
+	});
+
+	it("never starts the span of a request that must not be recorded", () => {
+		const configure = vi.mocked(getNodeAutoInstrumentations);
+		const start = (followRequestLogs?: boolean) => {
+			initializeInstrumentation({
+				serviceName: "test-service",
+				followRequestLogs,
+			});
+			const ignore =
+				configure.mock.lastCall?.[0]?.["@opentelemetry/instrumentation-http"]
+					?.ignoreIncomingRequestHook;
+			return (url: string, headers = {}) =>
+				ignore?.({ url, headers } as IncomingMessage);
+		};
+		const ignores = start(true);
+		expect(ignores("/runtime/project")).toBe(false);
+		expect(ignores("/runtime/project", { "x-ploy-request-logs": "off" })).toBe(
+			true,
+		);
+		expect(ignores("/deployment-resolver/resolve?url=app.example.test")).toBe(
+			true,
+		);
+		// Nobody may hide from the traces of a public service.
+		expect(start()("/projects", { "x-ploy-request-logs": "off" })).toBe(false);
 	});
 
 	it("supports disabling sampling", () => {

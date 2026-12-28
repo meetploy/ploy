@@ -81,7 +81,9 @@ export async function startServices(deploymentHost: string) {
 	const services = {
 		calls,
 		/** Answers the handler's calls; a returned number is an HTTP status. */
-		respond: async (_call: HandlerCall): Promise<object | number> => ({
+		respond: async (
+			_call: HandlerCall,
+		): Promise<object | number | Response> => ({
 			success: true,
 		}),
 		dbDelayMs: 0,
@@ -130,6 +132,11 @@ export async function startServices(deploymentHost: string) {
 				incoming.socket.destroy();
 				return;
 			}
+			if (answer instanceof Response) {
+				outgoing.writeHead(answer.status, Object.fromEntries(answer.headers));
+				outgoing.end(await answer.text());
+				return;
+			}
 			outgoing.statusCode = typeof answer === "number" ? answer : 200;
 			outgoing.setHeader("Content-Type", "application/json");
 			outgoing.end(typeof answer === "number" ? body : JSON.stringify(answer));
@@ -141,7 +148,7 @@ export async function startServices(deploymentHost: string) {
 
 export type Services = Awaited<ReturnType<typeof startServices>>;
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
 	const server = createTcpServer().listen(0, "127.0.0.1");
 	await once(server, "listening");
 	const { port } = server.address() as AddressInfo;

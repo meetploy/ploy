@@ -36,6 +36,7 @@ import {
 	requestUrlField,
 	type LogEntry,
 } from "@/components/logs-viewer";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
@@ -887,6 +888,9 @@ export default function DeploymentDetailPage() {
 					<h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 						System Logs
 					</h3>
+					<RequestLogsOffNotice>
+						Newer requests are not recorded.
+					</RequestLogsOffNotice>
 
 					<Card className="overflow-hidden p-0">
 						{/* Live Logs */}

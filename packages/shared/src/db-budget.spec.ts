@@ -12,17 +12,18 @@ import {
 
 describe("planDbAttempts", () => {
 	it.each([
-		["worker", 9_500, 4_500],
-		["platform", 9_000, 4_250],
-		["console", 29_500, 14_500],
-		["longRunning", 299_500, 15_000],
+		["worker", 9_500, 4_500, 3_166],
+		["platform", 9_000, 4_250, 3_000],
+		["console", 29_500, 14_500, 9_833],
+		["longRunning", 299_500, 15_000, 10_000],
 	] as const)(
-		"%s: answers in %d ms and repeats a silent read after %d ms",
-		(name, answerWithinMs, readAttemptMs) => {
+		"%s: answers in %d ms, repeats a silent read after %d ms, connects in %d ms",
+		(name, answerWithinMs, readAttemptMs, connectTimeoutMs) => {
 			expect(planDbAttempts(DB_BUDGETS_MS[name])).toEqual({
 				answerWithinMs,
 				readAttempts: 2,
 				readAttemptMs,
+				connectTimeoutMs,
 			});
 		},
 	);
@@ -44,6 +45,7 @@ describe("planDbAttempts", () => {
 			answerWithinMs: 500,
 			readAttempts: 1,
 			readAttemptMs: 500,
+			connectTimeoutMs: 3_000,
 		});
 	});
 });

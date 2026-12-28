@@ -23,6 +23,7 @@ import {
 } from "@meetploy/sandbox-core";
 
 import { BoatRuntime } from "./boat-runtime.js";
+import { refusedHandles } from "./deletion-refusals.js";
 import { manager, runtime } from "./manager.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -120,6 +121,10 @@ async function reconcileBoat(boat: BoatRuntime): Promise<number> {
 		columns: { id: true, status: true, containerId: true },
 	});
 	const tracked = new Map(rows.map((row) => [row.id, row]));
+	// These have a retry of their own.
+	const refused = await refusedHandles(
+		sandboxes.map((sandbox) => sandbox.sandboxId),
+	);
 	let deleted = 0;
 	for (const sandbox of sandboxes) {
 		if (Date.now() - sandbox.createdAt.getTime() < ORPHAN_MIN_AGE_MS) {
@@ -130,11 +135,22 @@ async function reconcileBoat(boat: BoatRuntime): Promise<number> {
 			!row ||
 			row.status === SandboxStatus.DESTROYED ||
 			(row.containerId !== null && row.containerId !== sandbox.sandboxId);
-		if (!orphan) {
+		if (!orphan || refused.has(sandbox.sandboxId)) {
 			continue;
 		}
 		try {
-			await boat.destroy(sandbox.sandboxId);
+			const outcome = await boat.destroy(
+				sandbox.sandboxId,
+				"",
+				sandbox.recordId,
+			);
+			if (outcome === "refused") {
+				logger.info("Orphaned Boat sandbox stopped, deletion refused", {
+					sandboxId: sandbox.sandboxId,
+					recordId: sandbox.recordId,
+				});
+				continue;
+			}
 			deleted++;
 			logger.info("Deleted orphaned Boat sandbox", {
 				sandboxId: sandbox.sandboxId,

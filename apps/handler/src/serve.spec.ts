@@ -12,8 +12,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	DB_RUNTIME_CODE_PRODUCTION,
 	MAX_LOG_FIELD_CHARS,
+	memoryLimitAnswer,
 	NEXTJS_CACHE_FACADE_NAME,
 	NEXTJS_CACHE_RUNTIME_CODE,
+	withRequestAttribution,
 } from "@meetploy/shared";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
@@ -26,6 +28,10 @@ import {
 	cpuLimitExceededLogMessage,
 	cpuLimitExceededResponse,
 	isCpuLimitExceededError,
+	isMemoryLimitExceededError,
+	memoryLimitExceededAttribution,
+	memoryLimitExceededLogMessage,
+	memoryLimitExceededResponse,
 	entrypointOptions,
 	invocationCpuLimitMs,
 	invocationKind,
@@ -766,6 +772,61 @@ describe("CPU limit errors", () => {
 				true,
 			).status,
 		).toBe(500);
+	});
+});
+
+describe("memory limit errors", () => {
+	const stopped = new Error("Worker exceeded memory limit.");
+	const paused = new Error(
+		"Worker exceeded memory limit repeatedly and is paused.",
+	);
+
+	it.each([stopped, paused, new Error("Worker has exceeded memory limit.")])(
+		"recognizes %j",
+		(error) => {
+			expect(isMemoryLimitExceededError(error)).toBe(true);
+		},
+	);
+
+	it.each([
+		new Error("boom"),
+		new Error("Worker exceeded CPU time limit."),
+		"Worker exceeded memory limit.",
+		undefined,
+	])("ignores %j", (error) => {
+		expect(isMemoryLimitExceededError(error)).toBe(false);
+	});
+
+	it("answers 503 and says whether the worker is paused", async () => {
+		const response = memoryLimitExceededResponse(stopped);
+		expect(response.status).toBe(503);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+		expect(await response.text()).toBe("Worker exceeded its memory limit.\n");
+		expect(await memoryLimitExceededResponse(paused).text()).toBe(
+			"Worker exceeded its memory limit repeatedly and is paused for a moment.\n",
+		);
+	});
+
+	it.each([
+		["stopped", stopped],
+		["paused", paused],
+	])("lets platform job delivery retry a %s worker", (answer, error) => {
+		const response = withRequestAttribution(
+			memoryLimitExceededResponse(error),
+			"request",
+			memoryLimitExceededAttribution(error),
+		);
+		expect(response.status).toBe(503);
+		expect(memoryLimitAnswer(response)).toBe(answer);
+	});
+
+	it("logs what happened to the invocation", () => {
+		expect(memoryLimitExceededLogMessage(stopped, "cron")).toBe(
+			"Cron run was stopped because the worker exceeded its memory limit.",
+		);
+		expect(memoryLimitExceededLogMessage(paused, "request")).toBe(
+			"Request was not run: the worker exceeded its memory limit repeatedly and is paused for a moment.",
+		);
 	});
 });
 
@@ -3068,6 +3129,23 @@ describe("build preflight", () => {
 			"startup CPU time limit of 750 ms",
 		);
 	});
+
+	it("names the memory limit a worker ran into while starting", async () => {
+		const preflight = preflightEnv(() => {
+			throw new Error("Worker exceeded memory limit.");
+		});
+
+		const response = await serveModule.PloyPreflightService.fetch(
+			preflightRequest(),
+			preflight.env,
+			preflight.ctx,
+		);
+
+		expect(response.status).toBe(422);
+		expect(((await response.json()) as { error: string }).error).toBe(
+			"Worker used more memory than its limit running top-level code and was stopped. Defer heavy initialization until a request needs it.",
+		);
+	});
 });
 
 describe("Next.js ISR cache wiring", () => {
@@ -3480,7 +3558,7 @@ describe("Next.js ISR cache wiring", () => {
 	});
 
 	describe("worker loading", () => {
-		function loaderEnv(manifest: BuildManifest) {
+		function loaderEnv(manifest: BuildManifest, requestLogs?: "off") {
 			let factory: () => Promise<unknown> = async () => undefined;
 			const loader = {
 				get: vi.fn((_id: string | null, load: () => Promise<unknown>) => {
@@ -3509,6 +3587,7 @@ describe("Next.js ISR cache wiring", () => {
 			const exports = {
 				PloyScopedService: vi.fn((options: unknown) => ({ scoped: options })),
 				PloyAiTokenService: vi.fn(),
+				PloyAnonymousOutbound: vi.fn(() => ({})),
 				PloyDeploymentService: vi.fn((options: unknown) => ({
 					deployment: options,
 				})),
@@ -3525,6 +3604,7 @@ describe("Next.js ISR cache wiring", () => {
 								deploymentId: "deployment",
 								projectKind: "dynamic",
 								organizationId: "org",
+								requestLogs,
 							}),
 						),
 					},
@@ -3542,8 +3622,8 @@ describe("Next.js ISR cache wiring", () => {
 			};
 		}
 
-		async function loadWorker(manifest: BuildManifest) {
-			const setup = loaderEnv(manifest);
+		async function loadWorker(manifest: BuildManifest, requestLogs?: "off") {
+			const setup = loaderEnv(manifest, requestLogs);
 			const response = await serveModule.PloyPreflightService.fetch(
 				new Request("http://handler-preflight/preflight", {
 					method: "POST",
@@ -3576,6 +3656,7 @@ describe("Next.js ISR cache wiring", () => {
 			]);
 			expect(exports.PloyScopedService).toHaveBeenCalledWith({
 				props: {
+					projectId: "project",
 					service: "broker",
 					prefixes: [
 						"/runtime/org/project/deployment/nextjs-cache/project/isr/",
@@ -3601,6 +3682,16 @@ describe("Next.js ISR cache wiring", () => {
 			expect(modules["__ploy_wrapper.js"]?.js).toContain(
 				"initializeNextjsCache(",
 			);
+		});
+
+		it("pins request logs that are off to the bindings of the worker", async () => {
+			const { exports } = await loadWorker(
+				{ version: 1, mainModule: "index.js", nextjs: { cache: "isr" } },
+				"off",
+			);
+			expect(exports.PloyScopedService).toHaveBeenCalledWith({
+				props: expect.objectContaining({ requestLogs: "off" }) as unknown,
+			});
 		});
 
 		it.each([
@@ -3645,6 +3736,11 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		export default {
 			async fetch(request, env) {
 				if (new URL(request.url).pathname === "/plain") return new Response("plain");
+				if (new URL(request.url).pathname === "/size") {
+					if (env.SANDBOX.capabilities.launchMachineType !== true) return new Response("no sizes");
+					await env.SANDBOX.get("task", { machineType: "large" }).startProcess("agent");
+					return new Response("large");
+				}
 				if (new URL(request.url).pathname === "/unchecked") {
 					await env.SANDBOX.get("task", { ttlSeconds: ${String(TASK_TTL_SECONDS)} }).exec("true");
 					return new Response("ran");
@@ -3668,6 +3764,8 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		const calls: { path: string; launch?: unknown }[] = [];
 		const service = {
 			state: "away" as "away" | "hanging" | "docker" | "enforcing",
+			/** Whether the provider applies a size; a service from before has no answer. */
+			sizes: true as true | undefined,
 			calls,
 			questions: () =>
 				calls.filter(({ path }) => path.endsWith("/capabilities")).length,
@@ -3693,7 +3791,10 @@ describe("sandbox launch TTL of a loaded worker", () => {
 				}
 				const enforces = service.state === "enforcing";
 				if (pathname === "/v1/sandboxes/capabilities") {
-					return Response.json({ launchTtlSeconds: enforces });
+					return Response.json({
+						launchTtlSeconds: enforces,
+						launchMachineType: enforces && service.sizes,
+					});
 				}
 				return body?.launch && !enforces
 					? new Response(
@@ -3915,6 +4016,29 @@ describe("sandbox launch TTL of a loaded worker", () => {
 		expect(await copy.get("/task")).toMatchObject({ status: 200 });
 		// A yes is not asked again.
 		expect(sandbox.questions()).toBe(21);
+	});
+
+	it("a loaded worker that asked a service from before the machine size learns it without a reload", async () => {
+		const sandbox = sandboxService();
+		sandbox.state = "enforcing";
+		sandbox.sizes = undefined;
+		const copy = await loadCopy(sandbox);
+		expect(await copy.get("/size")).toMatchObject({ text: "no sizes" });
+
+		sandbox.sizes = true;
+		await copy.passSeconds(5);
+		// This request asks and does not wait for the answer.
+		expect(await copy.get("/plain")).toMatchObject({ text: "plain" });
+		await vi.waitFor(async () => {
+			expect(await copy.get("/size")).toMatchObject({ text: "large" });
+		});
+		await copy.passSeconds(3600);
+		expect(await copy.get("/size")).toMatchObject({ text: "large" });
+		expect(sandbox.questions()).toBe(2);
+		expect(starts(sandbox).at(-1)).toEqual({
+			path: STARTED.path,
+			launch: { machineType: "large" },
+		});
 	});
 
 	it("every cron pass asks again until there is a yes, also right after a failed question", async () => {

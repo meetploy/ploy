@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -300,6 +301,28 @@ describe("runLibsqlRead", () => {
 				runLibsqlRead({ ...options(), databaseId: "db_slow" }, run),
 			).resolves.toBe("slow");
 			expect(run).toHaveBeenCalledTimes(1);
+		});
+
+		it("still sends it again when a gateway gives up on the first one", async () => {
+			const end = almostExhaust("db_gateway");
+			const run = vi
+				.fn<() => Promise<string>>()
+				.mockImplementationOnce(async () => {
+					await sleep(readAttemptMs + 200);
+					throw serverError(504);
+				})
+				.mockResolvedValueOnce("ok");
+			const read = runLibsqlRead(
+				{ ...options(), databaseId: "db_gateway" },
+				run,
+			);
+			read.catch(() => undefined);
+
+			await sleep(readAttemptMs + 400);
+			expect(run).toHaveBeenCalledTimes(1);
+			end?.("answered");
+			await expect(read).resolves.toBe("ok");
+			expect(run).toHaveBeenCalledTimes(2);
 		});
 
 		it("falls back to the first attempt when no answer comes", async () => {
@@ -657,5 +680,25 @@ describe("Turso usage metering", () => {
 
 		expect(result.meta.rows_read).toBe(2);
 		expect(result.meta.rows_written).toBe(0);
+	});
+});
+
+describe("a fetch that does not report what it sends", () => {
+	it("is never taken for one that has sent nothing", async () => {
+		const created = channel("undici:request:create");
+		const silentFetch: typeof fetch = async (_input, init) => {
+			created.publish({ request: {} });
+			return await new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => {
+					reject(new Error("aborted"));
+				});
+			});
+		};
+		const error = await createTimeoutFetch(
+			50,
+			silentFetch,
+		)("https://db.example/v2/pipeline").catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(LibsqlTimeoutError);
+		expect(isNotSentError(error)).toBe(false);
 	});
 });

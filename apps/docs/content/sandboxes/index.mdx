@@ -49,16 +49,16 @@ same `id` across requests resolves the same sandbox, so its files and state
 persist between calls.
 
 To cap how long a sandbox may live, pass `env.SANDBOX.get(id, { ttlSeconds })`.
-If any call through that client (everything except `inspect` and `destroy`)
-launches or resumes the sandbox, it gets that absolute lifetime in seconds (a
-positive integer). The option can only shorten the platform default: longer
-values are capped, and a project sandbox recipe refuses values above its
+If any call through that client (everything except `inspect`, `resourceRecord`,
+`deletionState`, `stop` and `destroy`) launches or resumes the sandbox, it gets that absolute lifetime in
+seconds (a positive integer). The option can only shorten the platform default:
+longer values are capped, and a project sandbox recipe refuses values above its
 approved TTL. It does not change a sandbox that is already running.
 
 The lifetime is only enforced by sandbox providers that support it (the hosted
 Boat provider). On other providers, such as self-hosted Docker, every call
-through a client created with `ttlSeconds` (except `inspect` and `destroy`)
-fails with status 400, so your limit is never dropped silently.
+through a client created with `ttlSeconds` (except `inspect`, `resourceRecord`,
+`deletionState`, `stop` and `destroy`) fails with status 400, so your limit is never dropped silently.
 Calls without `ttlSeconds` work on every provider. Local development with
 `ploy dev` accepts the option but does not enforce it.
 
@@ -71,6 +71,36 @@ failed answer, and on every cron run. If the service does not answer at all,
 the first request of a newly loaded worker and cron runs wait for it up to 2
 seconds, and later requests up to about half a second. An answer that comes
 after that still counts for the next request.
+
+### Machine size
+
+Choose the machine of a sandbox with `env.SANDBOX.get(id, { machineType })`:
+
+| `machineType` | CPUs | Memory |
+| ------------- | ---- | ------ |
+| `small`       | 2    | 4 GB   |
+| `default`     | 4    | 8 GB   |
+| `large`       | 8    | 16 GB  |
+
+The size belongs to the call, like `ttlSeconds`: Ploy does not remember it, so
+pass it with every `get`. It counts when a call through that client launches or
+resumes the sandbox, and never changes a sandbox that is already running.
+Without `machineType`, a project with a sandbox recipe gets `small`, also when it
+resumes a bigger sandbox. Any other project gets the provider's default size, and
+a resumed sandbox keeps the size it had. A sandbox from before the project's
+present recipe always keeps its size, and a resume that names another one fails.
+
+`env.SANDBOX.capabilities.launchMachineType` is `true` once Ploy knows that the
+sandbox provider applies the size, and absent otherwise. Read it again on each
+request.
+
+- **The provider refuses the size**, for example because the sandbox's files don't
+  fit on the smaller machine's disk: the launch or resume fails. Ploy never picks
+  another size for you.
+- **Any other value:** `get` throws a `TypeError`.
+- **Providers without machine sizes**, such as self-hosted Docker: every call
+  through the client fails with status 400, except `inspect`, `resourceRecord`,
+  `deletionState` and `destroy`. `ploy dev` accepts the option and ignores it.
 
 ## Basic Example
 
@@ -125,6 +155,11 @@ A single command is capped at **10 minutes** (`timeoutMs` may lower it, not
 raise it). Longer-running work — installs, builds, long clones, agents — should
 run in the background with [`startProcess`](#background-processes) and be
 observed via its logs, which is not bound by that limit.
+
+If this or any other call rejects with an error whose `code` is
+`sandbox_initialization_failed`, the sandbox isn't ready and the call ran no
+command, so you may send the same call again for the same sandbox. Don't assume
+this for any other error.
 
 ### execStream(command, options?) — Stream Command Output
 
@@ -205,11 +240,185 @@ await sandbox.setEnvVars({ NODE_ENV: "production" });
 
 ### destroy() — Tear Down the Sandbox
 
-Destroys the sandbox and permanently deletes its contents.
+Ends the sandbox and asks the sandbox provider to delete its machine with all
+files. The next command under the same id starts a new, empty sandbox.
 
 ```typescript
 await sandbox.destroy();
 ```
+
+`destroy()` resolves once the machine is given up. The provider can still refuse
+to delete it. The machine is then stopped, its files still exist, and Ploy keeps
+trying to delete it. If it matters to you, for example before you tell somebody
+that the data is gone, ask `deletionState()`:
+
+```typescript
+await sandbox.destroy();
+
+const deletion = await sandbox.deletionState?.();
+if (deletion?.state === "refused") {
+	console.warn("Not deleted yet, refused since", deletion.refusedSince);
+}
+```
+
+| `state`    | Meaning                                                                                                                                            |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accepted` | The sandbox was destroyed, and the provider took the deletion or has no machine of it.                                                             |
+| `refused`  | A machine of this sandbox is stopped, and the provider refused to delete it. `refusedSince` is the first refusal, in milliseconds since the epoch. |
+| `none`     | There is no such sandbox, or it was not destroyed, or it is in use again.                                                                          |
+
+**`accepted` does not mean that the files are erased.** The provider erases them
+in the background after it took the deletion. Ploy does not record when that
+ends, so no answer says so. `refused` covers only refusals that came after Ploy began to
+record them, together with this method.
+
+You can ask again days later: `refused` turns into `accepted` once a later try
+works. A sandbox that you started again under the same id still answers `refused`
+while its earlier machine waits for its deletion. The call starts nothing, does
+not count as activity, and other calls never wait for it.
+
+If there is no answer, the call rejects within about 5 seconds. The error has the
+`code` `timeout` if the sandbox service did not answer in time, and `unsupported`
+if the service is older than this method. On an older Ploy the method itself can
+be missing, which is why the example uses `?.()`. No answer is not a yes.
+
+### stop(options) — Stop the Machine, Keep the Files
+
+A sandbox that nobody uses is suspended after its idle time. `stop()` does the
+same right away. It never deletes anything, and the next command starts the
+sandbox again. Everything that still runs in it ends, including commands and
+background processes.
+
+```typescript
+const sandbox = env.SANDBOX.get("agent-1");
+const { run } = await sandbox.inspect({ run: true });
+
+if (run && sandbox.stop) {
+	const { outcome } = await sandbox.stop({ run });
+	console.log(outcome);
+}
+```
+
+`run` names what the sandbox is doing at the moment of the inspection. Every
+command, file operation or start makes it unfit, and the stop is then refused. So
+a call that arrives late cannot hit a sandbox that is in use again. Only
+`inspect`, `resourceRecord` and `deletionState` do not count as a use. `run` has no other meaning, and calling `stop()` twice does no harm.
+
+A command that was already running at the inspection does not make the stop
+refused: it ends with the machine.
+
+| `outcome`         | Meaning                                                                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accepted`        | The machine is stopping.                                                                                                                     |
+| `already_stopped` | It was stopped before.                                                                                                                       |
+| `not_found`       | There is no such machine in your project.                                                                                                    |
+| `refused`         | Nothing was stopped: the sandbox was used or started since the inspection, or another change is under way. Inspect it again and decide anew. |
+| `unclear`         | There was no clear answer within 30 seconds. The machine may stop or keep running. If it keeps running, the idle time applies as always.     |
+
+**`accepted` does not mean that the machine has stopped.** That is only certain
+once `inspect()` returns `knownStopped: true`. A command that comes while the
+machine stops can fail with `Sandbox lifecycle operation in progress; retry later`.
+
+On an older Ploy the method or `run` can be missing, which is why the example
+checks both. If only some parts of Ploy are updated, the call can reject with the
+`code` `unsupported`; then nothing was stopped.
+
+## Check Whether a Sandbox Can Start
+
+`env.SANDBOX.canStart()` answers whether a sandbox could be started right now,
+for example for a health check of your app. It belongs to the binding, not to one
+sandbox: it needs no id and starts nothing.
+
+```typescript
+const check = await env.SANDBOX.canStart?.();
+
+if (check && !check.canStart) {
+	console.warn(`Sandboxes cannot start: ${check.reason}`);
+}
+```
+
+The answer is `{ canStart: true }`, or `{ canStart: false, reason }` with one of
+two reasons:
+
+- `unreachable`: the sandbox provider does not answer, or answers that it cannot
+  start sandboxes.
+- `start_limit`: the provider's hourly or daily limit on sandbox starts is used
+  up. A full limit per minute is not a no, because it clears by itself.
+
+With self-hosted Docker and in local development, the answer says whether Docker
+is reachable.
+
+An answer can be up to 60 seconds old. It is a snapshot, not a promise: a start
+can still fail after a yes, and Ploy never refuses a start because of a no. So
+don't ask before every start, just start the sandbox and handle the error.
+
+If there is no answer, the call rejects within 2 seconds. That is not a no. The
+error has the `code` `timeout` if the sandbox service did not answer in time, and
+`unsupported` if the service is older than this method. On an older Ploy the
+method itself can be missing, which is why the example uses `?.()`.
+
+## When a Sandbox Does Not Start
+
+A call starts the sandbox if it isn't running. If that start fails, the error can
+have one of the codes below. With each of them the call ran no command, so you can
+send the same call again later. Keep the same sandbox id.
+
+| `error.code`                    | What it means                                                                                              | What to do                                                                                                                                                                       |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandbox_initialization_failed` | The sandbox isn't ready.                                                                                   | Wait a few seconds between the tries, and stop after a few.                                                                                                                      |
+| `capacity`                      | The provider has no room for another start right now, for example because its limit per minute is used up. | Wait longer between the tries, up to a minute, and stop after a few.                                                                                                             |
+| `start_limit`                   | The provider's hourly or daily limit on sandbox starts is used up.                                         | Don't retry in a loop: every try fails until the limit resets. Give up for now and try again later. [`canStart()`](#check-whether-a-sandbox-can-start) tells you whether it has. |
+
+Don't assume this for any other error. `unavailable`, for example, means that the
+provider could not be reached, and the command may have run.
+
+## Read What Was Recorded About a Sandbox
+
+`resourceRecord()` returns a few numbers that the sandbox provider recorded about
+the machine of one sandbox. They can help to explain why a sandbox was lost. Ask
+**before** `destroy()`: afterwards the machine is no longer known, and the answer
+is `{}`.
+
+```typescript
+const sandbox = env.SANDBOX.get("agent-1");
+const record = await sandbox.resourceRecord?.().catch(() => undefined);
+
+console.log("Sandbox lost", record);
+await sandbox.destroy();
+```
+
+| Field             | Meaning                                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `memoryBytes`     | Size of the machine's memory.                                                                                         |
+| `peakMemoryBytes` | Highest memory use that was measured. `null` if there is no sample.                                                   |
+| `memoryKills`     | Number of commands that the provider's memory limit killed.                                                           |
+| `lastRestart`     | `{ at, crashed }` of the machine's last restart, with `at` in milliseconds since the epoch. `null` if there was none. |
+
+A field that is not known is left out, so the answer can be `{}`. It always is
+with self-hosted Docker and in local development.
+
+Read the numbers with care:
+
+- **`peakMemoryBytes` and `memoryKills` cover the whole life of the machine**, not
+  the moment it was lost.
+- **`peakMemoryBytes` is one sample every 30 seconds**, so a short peak can be
+  missing. A peak near `memoryBytes` makes memory a likely cause. A low one clears
+  nothing.
+- **`memoryKills: 0` does not mean that memory was not the cause.** As far
+  as we know, the limit covers only the part of the machine where the provider
+  starts commands. A process that moved to another control group is not counted,
+  and neither is one that the kernel killed there, nor a detached command on a
+  machine without monitoring.
+- **`crashed: true`** means that the machine's system log ended without a
+  shutdown. `false` includes a restart whose reason is not known.
+
+The call does not start or wake the sandbox, does not count as activity, and does
+not hold up `destroy()`, which never waits for it either.
+
+If there is no answer, the call rejects within about 5 seconds. The error has the
+`code` `timeout` if the sandbox service did not answer in time, and `unsupported`
+if the service is older than this method. On an older Ploy the method itself can
+be missing, which is why the example uses `?.()`.
 
 ## Background Processes
 

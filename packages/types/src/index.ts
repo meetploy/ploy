@@ -100,9 +100,15 @@ export type {
 	SandboxExecResult,
 	SandboxExecOptions,
 	SandboxFileEntry,
+	SandboxDeletion,
+	SandboxDeletionState,
 	SandboxGitCheckoutOptions,
 	SandboxProcessInfo,
 	SandboxProcessOptions,
+	SandboxResourceRecord,
+	SandboxStopOptions,
+	SandboxStopResult,
+	SandboxStartCheck,
 } from "./sandbox.js";
 
 // Service binding types

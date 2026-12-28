@@ -12,6 +12,7 @@ import {
 import { buildJobSchema, logSchema, resultSchema } from "@/agent/protocol.js";
 import { buildProject } from "@/services/build-project.js";
 import { resolveCloneCredentials } from "@/services/clone-credentials.js";
+import { compactsWorkers } from "@/services/compact-worker.js";
 import {
 	deploymentDeadline,
 	DEPLOYMENT_TIMEOUT_MINUTES,
@@ -422,6 +423,7 @@ export async function executeBuild(
 		installBase,
 		buildCommandInInstallBase,
 		ployConfigPath,
+		compactWorkers: compactsWorkers(),
 	});
 	const scope: SandboxScope = {
 		organizationId: deployment.project.organizationId,
@@ -705,10 +707,27 @@ export async function executeBuild(
 					);
 				}
 				let launching = Date.now();
+				let waiting = false;
 				const launchSandbox = () =>
 					retryTransient(
 						() => call("launch", { launch: sandboxLaunch }, 240_000),
 						signal,
+						{
+							onRetry: (error) => {
+								if (
+									!waiting &&
+									error instanceof SandboxControlError &&
+									error.code === "capacity"
+								) {
+									waiting = true;
+									addLogEntry(
+										deploymentId,
+										BuildLogLevel.INFO,
+										"Waiting for a free build machine.",
+									);
+								}
+							},
+						},
 					);
 				try {
 					await launchSandbox();

@@ -101,6 +101,7 @@ export function ProjectBreakdown({
 	);
 
 	const projects = data?.projects ?? [];
+	const off = projects.filter((project) => project.requestLogs === "off");
 	const buckets = data?.buckets ?? [];
 
 	// Rank by requests so colors stay stable between charts and the table.
@@ -188,6 +189,13 @@ export function ProjectBreakdown({
 						Compare traffic, bandwidth and compute across the projects in this
 						organization
 					</p>
+					{off.length > 0 && (
+						<p className="text-muted-foreground text-sm">
+							Request logs are off for{" "}
+							{off.map((project) => project.name).join(", ")}. Their newer
+							requests are only counted, without paths and response times.
+						</p>
+					)}
 				</div>
 				<Select value={selectedProject} onValueChange={setSelectedProject}>
 					<SelectTrigger className="w-[220px]">

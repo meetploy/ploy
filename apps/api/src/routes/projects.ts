@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requestLogsSchema } from "@/lib/analytics-hourly.js";
 import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
@@ -29,6 +30,10 @@ import {
 	getGitHubRepositoryAccess,
 	assertPloyGitEnabled,
 } from "@/services/repository-access.js";
+import {
+	changeRequestLogSetting,
+	readRequestLogSetting,
+} from "@/services/request-log-setting.js";
 import { createPloyRepository } from "@/services/storage-repository.js";
 import {
 	buildDeploymentUrls,
@@ -79,6 +84,7 @@ import type {
 	BuildLogLevel,
 	LiveLogLevel,
 	DeploymentProtection,
+	RequestLogs,
 } from "@meetploy/db";
 import type { Context } from "hono";
 
@@ -115,6 +121,7 @@ const projectSchema = z.object({
 	deployIgnoredBranches: z.string().nullable(),
 	deploySkipMarkers: z.array(z.string()),
 	deploymentProtection: z.enum(["none", "previews", "all"]),
+	requestLogs: z.enum(["full", "off"]),
 	urls: projectUrlsSchema.optional(),
 });
 
@@ -848,6 +855,141 @@ projects.openapi(updateDeploymentProtection, async (c) => {
 		},
 		200,
 	);
+});
+
+const requestLogSettingSchema = z.object({
+	requestLogs: z.enum(["full", "off"]),
+	available: z.boolean().openapi({
+		description: "Whether request logs can be turned off on this installation",
+	}),
+	retentionDays: z.number().openapi({
+		description:
+			"How many days the stored request logs of the project are kept, also after they are turned off",
+	}),
+	appliesAt: z.date().nullable().openapi({
+		description:
+			"When every request follows the last change; null once that time has passed",
+	}),
+	changes: z
+		.array(
+			z.object({
+				id: z.string(),
+				createdAt: z.date(),
+				oldValue: z.enum(["full", "off"]),
+				newValue: z.enum(["full", "off"]),
+				user: z
+					.object({ id: z.string(), name: z.string().nullable() })
+					.nullable(),
+			}),
+		)
+		.openapi({ description: "The last changes, newest first" }),
+});
+
+const requestLogSettingResponses = {
+	200: {
+		content: {
+			"application/json": { schema: requestLogSettingSchema.openapi({}) },
+		},
+		description: "The request logs setting and its changes.",
+	},
+	404: {
+		content: {
+			"application/json": { schema: z.object({ message: z.string() }) },
+		},
+		description: "Project not found.",
+	},
+};
+
+const getRequestLogSetting = createRoute({
+	method: "get",
+	path: "/{id}/request-log-setting",
+	description:
+		"Read whether the project keeps request logs, and who changed that. Every member of the organization may read it.",
+	request: { params: z.object({ id: z.string() }) },
+	responses: requestLogSettingResponses,
+});
+
+projects.openapi(getRequestLogSetting, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+	const { id } = c.req.valid("param");
+	const project = await db.query.project.findFirst({
+		where: {
+			id: { eq: id },
+			organization: {
+				status: { ne: OrganizationStatus.DELETED },
+				userOrganizations: { userId: { eq: user.id } },
+			},
+		},
+		columns: { id: true },
+	});
+	if (!project) {
+		throw new HTTPException(404, { message: "Project not found" });
+	}
+	return c.json(await readRequestLogSetting(id), 200);
+});
+
+const updateRequestLogSetting = createRoute({
+	method: "patch",
+	path: "/{id}/request-log-setting",
+	description:
+		"Choose whether the project keeps request logs. With `off`, requests are only counted for billing. Nothing stored is deleted: it is kept for `retentionDays` as before. Turning them off must be confirmed with `confirmRecordingStops`. Owners and admins only.",
+	request: {
+		params: z.object({ id: z.string() }),
+		body: {
+			required: true,
+			content: {
+				"application/json": {
+					schema: z
+						.strictObject({
+							requestLogs: z.enum(["full", "off"]),
+							confirmRecordingStops: z.literal(true).optional().openapi({
+								description:
+									"Required to turn request logs off: confirms that requests are no longer recorded from then on. Nothing stored is deleted.",
+							}),
+						})
+						.refine(
+							(body) =>
+								body.requestLogs === "full" ||
+								body.confirmRecordingStops === true,
+							{
+								path: ["confirmRecordingStops"],
+								message:
+									"With request logs off, requests are no longer recorded. Confirm it with true.",
+							},
+						),
+				},
+			},
+		},
+	},
+	responses: {
+		...requestLogSettingResponses,
+		409: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Request logs cannot be turned off on this installation.",
+		},
+	},
+});
+
+// Owner/admin access is enforced for every PATCH under /:id/* by the
+// requireProjectOrgRoleForMutations middleware above.
+projects.openapi(updateRequestLogSetting, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+	const { id } = c.req.valid("param");
+	const { requestLogs } = c.req.valid("json");
+	await changeRequestLogSetting({
+		projectId: id,
+		userId: user.id,
+		requestLogs: requestLogs as RequestLogs,
+	});
+	return c.json(await readRequestLogSetting(id), 200);
 });
 
 const updateProjectKind = createRoute({
@@ -2091,6 +2233,7 @@ const getProjectRequestLogsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						requestLogs: requestLogsSchema,
 						logs: z.array(requestLogSchema),
 						total: z.number(),
 						limit: z.number(),
@@ -2280,7 +2423,12 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	const deploymentIds = projectDeployments.map((d) => d.id);
 
 	if (deploymentIds.length === 0) {
-		return c.json({ logs: [], total: 0, limit });
+		return c.json({
+			requestLogs: project.requestLogs,
+			logs: [],
+			total: 0,
+			limit,
+		});
 	}
 
 	if (targetDeploymentId && !deploymentIds.includes(targetDeploymentId)) {
@@ -2299,6 +2447,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	});
 
 	return c.json({
+		requestLogs: project.requestLogs,
 		logs: page.logs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),

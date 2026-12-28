@@ -375,7 +375,8 @@ async function assertHumanChallenge(
 			"challenge_required",
 		);
 	}
-	if (!(await rt.humanChallenge.verify(token, rt.clientIp))) {
+	const ip = rt.anonymous ? null : rt.clientIp;
+	if (!(await rt.humanChallenge.verify(token, ip))) {
 		throw new AuthHttpError(
 			400,
 			"The verification challenge failed. Please try again.",
@@ -590,7 +591,12 @@ function hookEvent<T extends object>(
 	rt: AuthRuntime,
 	fields: T,
 ): AuthHookEventBase & T {
-	return { id: randomUUID(), occurredAt: now(), ip: rt.clientIp, ...fields };
+	return {
+		id: randomUUID(),
+		occurredAt: now(),
+		ip: rt.anonymous ? null : rt.clientIp,
+		...fields,
+	};
 }
 
 /** Send an after hook in the background; it never fails the request. */
@@ -1735,6 +1741,7 @@ function isScreeningExempt(rt: AuthRuntime, user: StoredUser): boolean {
 async function isClientIpBlocked(rt: AuthRuntime): Promise<boolean> {
 	return Boolean(
 		rt.settings.blockAbusiveIps === true &&
+			!rt.anonymous &&
 			rt.clientIp &&
 			rt.isAbusiveIp &&
 			(await rt.isAbusiveIp(rt.clientIp)),
@@ -2546,6 +2553,21 @@ export function createAuthRoutes(
 			);
 		}),
 	);
+
+	// The pages above send their forms with a script. A browser that has not run
+	// it, or does not, posts the form to the page itself: open the page again and
+	// read nothing. The address is relative, because the mount path varies.
+	for (const page of [
+		"sign-in",
+		"sign-up",
+		"forgot-password",
+		"reset-password",
+	]) {
+		app.post(`/${page}`, (c) => {
+			c.header("Cache-Control", "no-store");
+			return c.redirect(`${page}${new URL(c.req.url).search}`, 303);
+		});
+	}
 
 	app.post(
 		"/signup",
