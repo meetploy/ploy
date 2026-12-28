@@ -128,7 +128,7 @@ Required query parameters:
 | Parameter               | Value                                                         |
 | ----------------------- | ------------------------------------------------------------- |
 | `response_type`         | `code`                                                        |
-| `client_id`             | Registered public client, e.g. `acme-desktop`              |
+| `client_id`             | Registered public client, e.g. `acme-desktop`                 |
 | `redirect_uri`          | Registered HTTPS URI or exact loopback path with runtime port |
 | `state`                 | Client-generated unpredictable value, 16–512 characters       |
 | `code_challenge`        | Unpadded base64url SHA-256 of verifier, 43 characters         |

@@ -59,11 +59,11 @@ Launch a fresh sandbox through the staging worker namespace. Verify the selected
 
 An optional `capabilityProfile` selects what a policy-managed Docker sandbox may keep. Every policy-managed sandbox runs `--cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --ulimit nproc=-1:-1 --memory 4096m --memory-swap 4096m --cpus 2` (explicit `resources` replace the pids, memory and CPU defaults), mounts only its own named volume at `/sandbox`, and is never privileged. Capabilities are added only on top of that hardened baseline; adding them without it fails before Docker runs.
 
-| Profile              | Added capabilities                        | Use                                                                                                                                            |
-| -------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `isolated` (default) | none                                      | Ordinary sandboxes; the only profile Boat accepts                                                                                              |
+| Profile              | Added capabilities                        | Use                                                                                                                                  |
+| -------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `isolated` (default) | none                                      | Ordinary sandboxes; the only profile Boat accepts                                                                                    |
 | `minimal-supervisor` | CHOWN, SETUID, SETGID                     | A root task supervisor whose agent runs as a separate unprivileged UID. Measured minimum; production default for such task sandboxes |
-| `task-supervisor`    | CHOWN, SETUID, SETGID, KILL, DAC_OVERRIDE | Legacy superset kept for existing stored policies                                                                                              |
+| `task-supervisor`    | CHOWN, SETUID, SETGID, KILL, DAC_OVERRIDE | Legacy superset kept for existing stored policies                                                                                    |
 
 ```json
 {
