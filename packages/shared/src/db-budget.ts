@@ -46,6 +46,13 @@ export const DB_BUDGETS_MS = {
 const MAX_READ_ATTEMPT_MS = 15_000;
 /** Below this, splitting a budget in two leaves neither attempt a fair chance. */
 const MIN_READ_ATTEMPT_MS = 250;
+/**
+ * A new connection, with DNS and TLS, normally takes well under a second. One
+ * that takes longer than this hangs, and there is still time for another. A
+ * longer budget gives it more, up to what `fetch` allows by itself.
+ */
+const MIN_CONNECT_TIMEOUT_MS = 3_000;
+const MAX_CONNECT_TIMEOUT_MS = 10_000;
 
 export interface DbAttemptPlan {
 	/** Time the service has to answer, counted from the request's arrival. */
@@ -54,6 +61,8 @@ export interface DbAttemptPlan {
 	readAttempts: 1 | 2;
 	/** Silence after which the second read is sent. */
 	readAttemptMs: number;
+	/** When a connection that hangs is given up for another. */
+	connectTimeoutMs: number;
 }
 
 export function planDbAttempts(budgetMs: number): DbAttemptPlan {
@@ -62,9 +71,17 @@ export function planDbAttempts(budgetMs: number): DbAttemptPlan {
 		MAX_READ_ATTEMPT_MS,
 		Math.floor((answerWithinMs - DB_RETRY_DELAY_MAX_MS) / 2),
 	);
-	return readAttemptMs >= MIN_READ_ATTEMPT_MS
-		? { answerWithinMs, readAttempts: 2, readAttemptMs }
-		: { answerWithinMs, readAttempts: 1, readAttemptMs: answerWithinMs };
+	const connectTimeoutMs = Math.min(
+		MAX_CONNECT_TIMEOUT_MS,
+		Math.max(MIN_CONNECT_TIMEOUT_MS, Math.floor(answerWithinMs / 3)),
+	);
+	return {
+		answerWithinMs,
+		connectTimeoutMs,
+		...(readAttemptMs >= MIN_READ_ATTEMPT_MS
+			? { readAttempts: 2, readAttemptMs }
+			: { readAttempts: 1, readAttemptMs: answerWithinMs }),
+	};
 }
 
 /** The header and the abort signal of one DB request, from the same number. */

@@ -8,6 +8,7 @@ import { FactTable } from "@/components/marketing/fact-table";
 import { FaqSection } from "@/components/seo/faq-section";
 import { JsonLd } from "@/components/seo/json-ld";
 import {
+	AI_USAGE_TERMS,
 	PLAN_LIMIT_COLUMNS,
 	PLAN_LIMITS,
 	PRICING_PLANS,
@@ -27,12 +28,15 @@ import type { Metadata } from "next";
 
 const title = "Ploy pricing: free self-hosting, Pro from $10/month";
 const description =
-	"Ploy pricing in one place: free and open source to self-host, a free managed tier, Pro at $10 per month per organization, and Enterprise. Databases, queues, cron, and workflows are included on every plan.";
+	"Ploy is free to self-host. The managed cloud is $10 per month per organization after a 7-day free trial, with databases, queues, cron, and workflows included.";
 
 export const metadata: Metadata = {
 	title: `${title} | ${SITE_NAME}`,
 	description,
-	alternates: { canonical: canonical("/pricing") },
+	alternates: {
+		canonical: canonical("/pricing"),
+		types: { "text/markdown": canonical("/pricing.md") },
+	},
 	openGraph: {
 		title,
 		description,
@@ -60,8 +64,7 @@ const pricingGuides = [
 
 /** Plans with a fixed numeric price, as schema.org Offers. */
 const offers = PRICING_PLANS.flatMap((plan) => {
-	const price =
-		plan.price.monthly === "Free" ? "0" : plan.price.monthly.replace("$", "");
+	const price = plan.price === "Free" ? "0" : plan.price.replace("$", "");
 	if (Number.isNaN(Number(price))) {
 		return [];
 	}
@@ -109,9 +112,10 @@ export default function PricingPage() {
 						</h1>
 						<p className="text-lg leading-relaxed text-muted-foreground">
 							{SITE_ENTITY} It is free to self-host with no usage limits. The
-							managed cloud has a Free plan, a Pro plan at $10 per month per
-							organization, and an Enterprise plan. Databases, queues, cron,
-							durable workflows, storage, and auth are included on every plan.
+							managed cloud costs $10 per month per organization on the Pro
+							plan, after a 7-day free trial that needs a card. Databases,
+							queues, cron, durable workflows, storage, and auth are included on
+							every plan.
 						</p>
 					</div>
 				</section>
@@ -125,7 +129,8 @@ export default function PricingPage() {
 					<p className="mb-8 max-w-3xl leading-relaxed text-muted-foreground">
 						Plans differ mostly in limits. CPU time counts only the time your
 						code is running: waiting on a database query, a fetch, or a queue
-						send is free. Self-hosted installs have none of these limits.
+						send is free. Self-hosted installs have none of these limits.{" "}
+						{AI_USAGE_TERMS}
 					</p>
 					<FactTable
 						columns={PLAN_LIMIT_COLUMNS}

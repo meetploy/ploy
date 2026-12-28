@@ -2,7 +2,7 @@
 id: "10"
 slug: "telegram-bot-on-ploy"
 date: "2026-10-04"
-updated: "2026-11-18"
+updated: "2026-12-25"
 title: "How to make a Telegram bot with a webhook and memory"
 summary: "How to make a Telegram bot from scratch: create it with BotFather, receive messages on a webhook, reply through the Bot API, remember each chat, and send scheduled messages, all in one serverless worker that costs nothing while idle."
 categories: ["Guides"]
@@ -197,7 +197,7 @@ Use a `db` binding and a `messages` table with `chat_id`, `role`, `content`, and
 
 ### Does the cron run on the Free plan?
 
-Yes. Cron, state, and the AI gateway are platform features on every plan; each cron run has a CPU-time budget that depends on the plan (10 s on Free). Self-hosting removes the plan limits.
+Cron and state do; each cron run has a CPU-time budget that depends on the plan (10 s on Free). The AI gateway this bot uses for its replies needs a paid plan or the 7-day Pro trial every new account starts with. A price for model usage is not published yet. Self-hosting removes the plan limits.
 
 ## Get started
 

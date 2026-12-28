@@ -41,6 +41,9 @@ const nextConfig: NextConfig = {
 			"/blog/:path*",
 			"/changelog/:path*",
 			"/legal/:path*",
+			"/deploy/:path*",
+			"/use-cases/:path*",
+			"/learn/:path*",
 		].map((source) => ({ source, headers: [cacheControl] }));
 	},
 	async rewrites() {
@@ -48,8 +51,13 @@ const nextConfig: NextConfig = {
 		// served by one route handler, listed in /llms.txt.
 		return [
 			{
-				source: "/:section(features|compare|alternatives)/:slug.md",
+				source:
+					"/:section(features|compare|alternatives|blog|deploy|use-cases|learn)/:slug.md",
 				destination: "/md/:section/:slug",
+			},
+			{
+				source: "/:section(deploy|use-cases|learn).md",
+				destination: "/md/:section",
 			},
 		];
 	},

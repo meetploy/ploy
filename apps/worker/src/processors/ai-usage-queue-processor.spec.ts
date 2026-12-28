@@ -1,6 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { processAIUsageQueue } from "./ai-usage-queue-processor.js";
+import {
+	processAIUsageQueue,
+	startAIUsageQueueProcessor,
+	stopAIUsageQueueProcessor,
+} from "./ai-usage-queue-processor.js";
 
 const mocks = vi.hoisted(() => ({
 	consume: vi.fn(),
@@ -58,4 +62,38 @@ it("retries the same committed event after an ambiguous acknowledgement", async 
 	await processAIUsageQueue();
 	expect(mocks.persist.mock.calls).toEqual([[entry.event], [entry.event]]);
 	expect(mocks.ack.mock.calls).toEqual([[entry.streamId], [entry.streamId]]);
+});
+it("stops between two events once its time is used up", async () => {
+	vi.useFakeTimers();
+	try {
+		mocks.consume.mockResolvedValueOnce([]).mockResolvedValueOnce(
+			Array.from({ length: 100 }, (_, index) => ({
+				streamId: `${index}-0`,
+				event: { id: `request-${index}` },
+			})),
+		);
+		// A slow database: 100 events would take 50 seconds.
+		mocks.persist.mockImplementation(
+			async () =>
+				await new Promise((resolve) => {
+					setTimeout(resolve, 500);
+				}),
+		);
+		startAIUsageQueueProcessor();
+		await vi.advanceTimersByTimeAsync(1000);
+		let stopped = false;
+		void stopAIUsageQueueProcessor().then(() => {
+			stopped = true;
+		});
+		await vi.advanceTimersByTimeAsync(7000);
+		expect(stopped).toBe(false);
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(stopped).toBe(true);
+		// What was stored is acknowledged, the rest stays in the stream.
+		expect(mocks.ack.mock.calls.length).toBe(mocks.persist.mock.calls.length);
+		expect(mocks.persist.mock.calls.length).toBeLessThan(25);
+		expect(mocks.fail).not.toHaveBeenCalled();
+	} finally {
+		vi.useRealTimers();
+	}
 });

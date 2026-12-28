@@ -1,8 +1,11 @@
 import { featureList } from "@/app/features/[slug]/_data/features";
 import { alternatives } from "@/lib/alternatives";
 import { comparisons } from "@/lib/comparisons";
-import { PRICING_PLANS } from "@/lib/pricing";
+import { getGuides, guidePath } from "@/lib/guides";
+import { AI_USAGE_TERMS, PRICING_PLANS } from "@/lib/pricing";
 import { canonical, SITE_DESCRIPTION, SITE_ENTITY, SITE_NAME } from "@/lib/seo";
+
+import type { GuideSection } from "@/lib/guides";
 
 export const dynamic = "force-static";
 
@@ -22,29 +25,71 @@ export async function GET() {
 
 	const plans = PRICING_PLANS.map(
 		(plan) =>
-			`- ${plan.name}: ${plan.price.monthly}${plan.price.monthly.startsWith("$") && plan.price.monthly !== "$0" ? "/month" : ""}. ${plan.description}.`,
+			`- ${plan.name}: ${plan.price}${plan.perMonth ? "/month" : ""}. ${plan.description}.`,
 	).join("\n");
 
 	const link = (label: string, path: string, note: string) =>
 		`- [${label}](${canonical(path)}): ${note}`;
 
+	const guides = await getGuides();
+	const guideLinks = (section: GuideSection) =>
+		guides
+			.filter((guide) => guide.section === section)
+			.map((guide) =>
+				link(guide.title, `${guidePath(guide)}.md`, guide.description),
+			)
+			.join("\n");
+
 	const body = `# ${SITE_NAME}
 
 > ${SITE_DESCRIPTION}
 
-${SITE_ENTITY} It deploys Next.js, Vite, and TanStack Start apps, static sites, and TypeScript workers from git, and it is open source under AGPLv3: the managed cloud at meetploy.com and a self-hosted install run the same code. It does not run arbitrary Docker containers.
+${SITE_ENTITY} It deploys Next.js, Vite, and TanStack Start apps, static sites, and TypeScript workers from git, and it is open source under AGPLv3: the managed cloud at meetploy.com and a self-hosted install run the same code. It does not run arbitrary Docker containers, or languages other than TypeScript and JavaScript.
+
+## Start here
+
+Create a project and run it on this machine. No account is needed until you deploy:
+
+\`\`\`bash
+npx @meetploy/cli init my-app -t nextjs   # or: -t worker, -t nextjs-auth
+cd my-app && npm install && npm run dev
+\`\`\`
+
+Deploy it. A person needs an account first (${canonical("/signup")}: card, 7 free days, then $10 per month) and approves the login in a browser once:
+
+\`\`\`bash
+npx @meetploy/cli auth login
+npx @meetploy/cli api org list --json
+npx @meetploy/cli api project create my-app --source ploy --org <org-id> --json
+git init -b main && git add -A && git commit -m "First version"
+npx @meetploy/cli push --project <project-id>
+\`\`\`
+
+\`git init -b main\` is for a project that is not a git repository of its own yet; without it, \`git add\` fails or puts the files into a repository around the folder. The branch name matters: \`main\` goes live, and a push from any other branch gives only a preview.
+
+- [Docs index for agents](${DOCS_URL}/llms.txt): common tasks first, then every docs page as markdown
+- [Agent setup](${DOCS_URL}/agent-setup/prompt.md): installs the CLI and the Ploy skill, and sums up the platform in one page
+- [ploy.yaml reference](${DOCS_URL}/platform/configuration.md): every configuration key
+
+## Complete examples
+
+${guideLinks("use-cases")}
+
+## Hosting per framework
+
+${guideLinks("deploy")}
+
+## Explanations and price comparisons
+
+${guideLinks("learn")}
 
 ## Pricing
 
 ${plans}
 
+${AI_USAGE_TERMS}
+
 - [Pricing](${canonical("/pricing.md")}): plans, per-plan limits, and pricing FAQ
-
-## Docs
-
-- [Documentation](${DOCS_URL}): guides and API reference
-- [Docs index for agents](${DOCS_URL}/llms.txt): every docs page as markdown
-- [Self-hosting guide](${DOCS_URL}/self-host): run Ploy on your own infrastructure
 
 ## Features
 
@@ -78,15 +123,15 @@ ${alternatives
 	)
 	.join("\n")}
 
-## Guides
+## Tutorials
 
-${posts.map((post) => link(post.title, `/blog/${post.slug}`, post.summary)).join("\n")}
+${posts.map((post) => link(post.title, `/blog/${post.slug}.md`, post.summary)).join("\n")}
 
 ## Optional
 
 - [About](${canonical("/about")}): what Ploy is and who builds it
 - [Changelog](${canonical("/changelog")}): what shipped and when
-- [Source code](https://github.com/meetploy/ploy): the platform, under AGPLv3
+- [Self-hosting](${DOCS_URL}/self-host.md): run Ploy on your own infrastructure
 `;
 
 	return new Response(body, {

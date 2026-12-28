@@ -60,7 +60,7 @@ const platformServices = (competitor: {
 		{
 			title: "Databases",
 			description: "SQL storage attached to your project",
-			ploy: "SQLite per project, migrations from git",
+			ploy: "SQLite included, migrations from git",
 			competitor: competitor.databases,
 		},
 		{
@@ -95,8 +95,9 @@ const platformServices = (competitor: {
 		},
 		{
 			title: "AI gateway",
-			description: "Model access without provider keys",
-			ploy: "Included, OpenAI-compatible",
+			description:
+				"Model access without provider keys. A price for model usage is not published yet.",
+			ploy: "Part of Pro, OpenAI-compatible",
 			competitor: competitor.ai,
 		},
 		{
@@ -186,7 +187,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Free managed tier",
 						description: "What the free plan includes",
-						ploy: "3 repositories, unlimited previews",
+						ploy: "Free plan after a 7-day Pro trial (card needed)",
 						competitor: "Hobby, non-commercial use",
 					},
 					{
@@ -382,7 +383,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Free managed tier",
 						description: "What the free plan includes",
-						ploy: "3 repositories, unlimited previews",
+						ploy: "Free plan after a 7-day Pro trial (card needed)",
 						competitor: "300 credits/month, projects pause when spent",
 					},
 					{
@@ -573,7 +574,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Database",
 						description: "Where application data lives",
-						ploy: "SQLite per project, migrations from git",
+						ploy: "SQLite included, migrations from git",
 						competitor: "Supabase (Postgres)",
 					},
 					{
@@ -608,8 +609,9 @@ export const comparisons: Comparison[] = [
 					},
 					{
 						title: "AI gateway",
-						description: "Model access from your own backend",
-						ploy: "Included, OpenAI-compatible",
+						description:
+							"Model access from your own backend. A price for model usage is not published yet.",
+						ploy: "Part of Pro, OpenAI-compatible",
 						competitor: "Via integrations",
 					},
 				],
@@ -638,7 +640,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Pricing model",
 						description: "How you pay",
-						ploy: "Free tier, Pro at $10/month, self-host free",
+						ploy: "7-day trial, Pro at $10/month, self-host free",
 						competitor: "Credits per message",
 					},
 				],
@@ -778,7 +780,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Free managed tier",
 						description: "What the free plan includes",
-						ploy: "3 repositories, unlimited previews",
+						ploy: "Free plan after a 7-day Pro trial (card needed)",
 						competitor: "$1 credit/month after a 30-day trial",
 					},
 					{
@@ -945,7 +947,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Free managed tier",
 						description: "What the free plan includes",
-						ploy: "3 repositories, unlimited previews",
+						ploy: "Free plan after a 7-day Pro trial (card needed)",
 						competitor: "Free web services, 750 instance hours/month",
 					},
 					{
@@ -987,8 +989,8 @@ export const comparisons: Comparison[] = [
 				body: "The whole platform is AGPLv3 and runs on your own servers.",
 			},
 			{
-				title: "Free tier that does not sleep for a minute",
-				body: "A worker with no traffic starts again in milliseconds rather than spinning up a stopped instance.",
+				title: "No minute-long wake-up",
+				body: "A worker with no traffic starts again without booting a server rather than spinning up a stopped instance.",
 			},
 		],
 		fit: {
@@ -1008,7 +1010,7 @@ export const comparisons: Comparison[] = [
 			{
 				question: "Does Ploy have a free tier like Render?",
 				answer:
-					"Yes. Ploy's Free plan covers up to 3 repositories with unlimited preview deployments. Render's free web services spin down after 15 minutes without traffic and take about a minute to start again; Ploy workers scale to zero and start in milliseconds.",
+					"Not in the same way. Render lets you start on free web services. Ploy's managed cloud asks for a card at sign-up and starts with 7 free days of Pro; an organization that cancels moves to the Free plan, and self-hosting is free. Render's free web services spin down after 15 minutes without traffic and take about a minute to start again; Ploy workers scale to zero and start again without booting a server.",
 			},
 			{
 				question: "Can Ploy replace Render background workers and cron jobs?",
@@ -1036,7 +1038,12 @@ export const comparisons: Comparison[] = [
 		heading: "Ploy vs Heroku",
 		description:
 			"Ploy is an open-source serverless cloud for apps and AI agents, with databases, queues, cron, and durable workflows included in every project. Heroku runs apps in dynos and sells the database, key-value store, and scheduler as add-ons. Both deploy on git push; they differ in what is included and in which languages they run.",
-		badges: ["Open source", "Self-hostable", "Free tier", "Batteries included"],
+		badges: [
+			"Open source",
+			"Self-hostable",
+			"7-day trial",
+			"Batteries included",
+		],
 		metaTitle: "Ploy vs Heroku: built-in services vs dynos and add-ons",
 		metaDescription:
 			"Compare Ploy and Heroku: an open-source serverless cloud with databases, queues, and cron included against dynos plus add-ons. Covers pricing and what Ploy does not run.",
@@ -1107,7 +1114,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Free managed tier",
 						description: "What the free plan includes",
-						ploy: "3 repositories, unlimited previews",
+						ploy: "Free plan after a 7-day Pro trial (card needed)",
 						competitor: "None",
 					},
 					{
@@ -1137,8 +1144,8 @@ export const comparisons: Comparison[] = [
 		],
 		reasons: [
 			{
-				title: "A free plan",
-				body: "Start on the Free plan or self-host at no cost; Heroku's lowest tier is $5 per month.",
+				title: "One flat price",
+				body: "Pro is $10 per month per organization after a 7-day trial, with the database, queue, and scheduler included. Self-hosting costs nothing.",
 			},
 			{
 				title: "No add-ons to assemble",
@@ -1157,7 +1164,7 @@ export const comparisons: Comparison[] = [
 			ploy: [
 				"Your app is Node.js or TypeScript and can run as a serverless worker or a supported framework.",
 				"You want the database, jobs, and schedules included rather than billed as add-ons.",
-				"You want a free tier or the option to self-host.",
+				"You want one flat price per organization or the option to self-host.",
 			],
 			competitor: [
 				"Your app is Rails, Django, Spring, Laravel, or another stack that needs a long-running process.",
@@ -1179,7 +1186,7 @@ export const comparisons: Comparison[] = [
 			{
 				question: "Does Ploy have a free tier?",
 				answer:
-					"Yes. The managed Free plan covers up to 3 repositories with unlimited preview deployments, and self-hosting the open-source platform is free with no usage limits.",
+					"Self-hosting the open-source platform is free with no usage limits. The managed cloud starts with a 7-day free trial of Pro: you add a card at sign-up, and if you cancel before the trial ends nothing is charged and the organization moves to the Free plan, which covers up to 3 repositories.",
 			},
 		],
 	},
@@ -1238,7 +1245,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Database",
 						description: "Where application data lives",
-						ploy: "SQLite per project, migrations from git",
+						ploy: "SQLite included, migrations from git",
 						competitor: "Postgres",
 					},
 					{
@@ -1273,7 +1280,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Free managed tier",
 						description: "What the free plan includes",
-						ploy: "3 repositories, unlimited previews",
+						ploy: "Free plan after a 7-day Pro trial (card needed)",
 						competitor: "2 projects, paused after 1 week idle",
 					},
 					{
@@ -1316,7 +1323,7 @@ export const comparisons: Comparison[] = [
 		fit: {
 			ploy: [
 				"You want hosting and backend in one place, deployed from git.",
-				"SQLite covers your data model and you value a database per project with migrations in the repository.",
+				"SQLite covers your data model and you value migrations that live in the repository and run on deploy.",
 				"You need queues, cron, workflows, or sandboxes alongside auth and storage.",
 			],
 			competitor: [
@@ -1415,7 +1422,7 @@ export const comparisons: Comparison[] = [
 					{
 						title: "Free managed tier",
 						description: "What the free plan includes",
-						ploy: "3 repositories, unlimited previews",
+						ploy: "Free plan after a 7-day Pro trial (card needed)",
 						competitor: "Spark: 50K reads and 20K writes per day",
 					},
 					{
@@ -1449,8 +1456,8 @@ export const comparisons: Comparison[] = [
 				body: "The platform is AGPLv3 and your data is SQL you can export, not a proprietary document store.",
 			},
 			{
-				title: "Server code on the free plan",
-				body: "Workers, queues, and cron run on Ploy's Free plan; Cloud Functions need the pay-as-you-go Blaze plan.",
+				title: "Server code at a flat price",
+				body: "Workers, queues, and cron run on every Ploy plan; Cloud Functions need the pay-as-you-go Blaze plan.",
 			},
 			{
 				title: "A bill that does not follow reads",
@@ -1487,7 +1494,7 @@ export const comparisons: Comparison[] = [
 			{
 				question: "Can I run server-side code for free?",
 				answer:
-					"On Ploy, yes: workers, queues, and cron triggers are available on the Free plan within its CPU limits. On Firebase, Cloud Functions are not available on the free Spark plan and require Blaze.",
+					"On Ploy, yes when you self-host, and on the managed cloud during the 7-day Pro trial and on the Free plan an organization moves to after cancelling it, within that plan's CPU limits. Signing up needs a card. On Firebase, Cloud Functions are not available on the free Spark plan and require Blaze, which also needs a billing account.",
 			},
 		],
 	},
