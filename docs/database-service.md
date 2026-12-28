@@ -34,7 +34,8 @@ Every caller sends the time it is willing to wait in the `X-Ploy-Db-Budget-Ms` h
 - **The first answer releases everything that waits**, in order of arrival.
 - **A held back statement waits for as long as its caller does**, so it fails no earlier than one that was sent and got no answer. It is then never sent. The same goes for one whose caller hangs up.
 - **What counts:** `prepare`, `exec`, `batch`, `migrate`, `dump`, each statement of a `multi` script, sampled query plans, and the second copy of a read. A batch or a script sent as one request counts once.
-- **What does not count:** a statement whose connection failed or that got a 502 or 503, which a gateway sends when it cannot reach the database. A 504 is a statement without an answer. One that got no answer in time is no longer counted after five minutes.
+- **A connection that was given up counts too**, although nothing was sent. Otherwise a stall in which every connection hangs would open more and more of them.
+- **What does not count:** a statement whose connection was refused or reset or that got a 502 or 503, which a gateway sends when it cannot reach the database. A 504 is a statement without an answer. One that got no answer in time is no longer counted after five minutes.
 - Each database and each `ploy-db` replica counts for itself.
 
 A database that answers nothing gets at most 250 statements from each replica in five minutes, whatever the load: the first 100, and then one every 2 s.
@@ -64,14 +65,16 @@ The readiness probe of a new database (`waitForTursoDatabaseReady`) is not count
 
 Anything the check is not sure about counts as a write, for example a query with a semicolon before its end.
 
-**Writes** (everything else, including `WITH …`, `PRAGMA`, `exec`, and migrations) are sent once and may use the whole budget. A write is sent again only when the connection was never made (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `UND_ERR_CONNECT_TIMEOUT`). In every other case it may have been applied, and sending it again could apply it twice.
+**Writes** (everything else, including `WITH …`, `PRAGMA`, `exec`, and migrations) are sent once and may use the whole budget. A write is sent again only when the connection was never made (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `UND_ERR_CONNECT_TIMEOUT`), and only once. In every other case it may have been applied, and sending it again could apply it twice.
 
 - A write whose time is up before it was sent is not sent.
+- **A connection may take about 3 s**, DNS and TLS included, or a third of a longer budget, at most 10 s. Then the request is given up with `UND_ERR_CONNECT_TIMEOUT` and tried once more, reads and writes alike. A dump is included. If the second connection hangs too, a worker gets its error after about 7 s, and learns that nothing was sent.
+- `ploy-db` knows that nothing was sent because Node reports when it is about to write a request to a connection (`undici:client:sendHeaders`). A request that is aborted before that is never written, even if its connection still comes about. As soon as Node has reported it, the outcome of a write without an answer is `unknown`. That includes a write on a kept connection that has died.
 - A caller that hangs up does not cancel a write in flight. It runs to its end and its outcome is logged.
 
 ## What a caller sees
 
-When Turso stays silent, `ploy-db` answers 500 with `X-Ploy-Error-Code: timeout`. If the statement was held back until its time was up, it adds `X-Ploy-Db-Not-Sent: true`:
+When Turso stays silent, `ploy-db` answers 500 with `X-Ploy-Error-Code: timeout`. If the statement was held back until its time was up, or no connection came about in time, it adds `X-Ploy-Db-Not-Sent: true`:
 
 - **A worker** gets the same `PloyServiceUnavailableError` (503) as when the handler gives up. The message says so if a write may have been applied. `error.notSent` is `true` when the statement was not sent and can safely be repeated. The request is attributed as `dependency_timeout`.
 - **Ploy Auth** calls from a worker get the same 503, without `notSent`: one call runs several statements.
@@ -112,6 +115,8 @@ The two write lines carry the outcome:
 | `not_sent`  | `false`            | Never reached Turso. Safe to repeat.                 |
 
 A request that fails also logs `DB request failed` as an error, with `host`, `namespace` and `method`.
+
+`not_sent` with `errorCode: UND_ERR_CONNECT_TIMEOUT` points at the network, DNS or TLS on the way to Turso, not at the database.
 
 In all these lines `errorCode: DB_RESPONSE_MEMORY` means that the server refused the answer for lack of memory. Other errors that libSQL reports as `SQLITE_UNKNOWN` keep that code.
 
