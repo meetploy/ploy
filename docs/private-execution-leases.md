@@ -4,7 +4,7 @@ This is a generic platform resource, not provider subscription approval, JWT ver
 
 ## Trust and availability
 
-A trusted Phantom owner worker validates the selected provider's official identity/JWKS, issuer, audience, account, expiry and access-only codec. It sends only selected `auth.json` bytes privately to Ploy. Generic Ploy does not assert vendor approval or inspect JWTs. Phantom must separately enforce one task per canonical connection, account matching, native CLI compatibility and no prompt replay. A stolen access token remains usable until its actual provider expiry; stopping a lease does not cryptographically revoke that token.
+A trusted worker of the application validates the selected provider's official identity/JWKS, issuer, audience, account, expiry and access-only codec. It sends only selected `auth.json` bytes privately to Ploy. Generic Ploy does not assert vendor approval or inspect JWTs. The application must separately enforce one task per canonical connection, account matching, native CLI compatibility and no prompt replay. A stolen access token remains usable until its actual provider expiry; stopping a lease does not cryptographically revoke that token.
 
 Ploy encrypts profile payloads with AES-256-GCM and a domain-separated key derived from the platform `ENCRYPTION_KEY` keyring. There is no development fallback key for profiles. Authentication binds profile ID, organization/project, application owner issuer/subject/tenant, opaque connection, family/provider, provider issuer/account fingerprint, connection version, profile generation and expiry. No profile bytes enter Phantom KV, public metadata, logs, recipes, snapshots/templates or process arguments. Profile installation uses the provider's private file channel before any actor starts; staging contents are removed by the root installer. Never put profile content in a shell command or `--command`.
 
@@ -36,7 +36,7 @@ All responses are **flat JSON**, not `{data}` or `{profile}`. Public routes requ
 }
 ```
 
-Times are absolute epoch milliseconds. Profile lifetime is at most one hour, with more than the 60-second lease buffer remaining. Generic filenames must be safe single components, not paths; 1–16 unique files, at most 64 KiB decoded in total. Phantom's current codecs permit **exactly one `auth.json`**, no refresh credentials, HOME, history or configuration upload. `family` and `provider` remain separate (for example `opencode` / `openai`). Application `ownerId` is Phantom's canonical owner key, not an email or unverified request claim.
+Times are absolute epoch milliseconds. Profile lifetime is at most one hour, with more than the 60-second lease buffer remaining. Generic filenames must be safe single components, not paths; 1–16 unique files, at most 64 KiB decoded in total. The current codecs permit **exactly one `auth.json`**, no refresh credentials, HOME, history or configuration upload. `family` and `provider` remain separate (for example `opencode` / `openai`). Application `ownerId` is the application's canonical owner key, not an email or unverified request claim.
 
 The metadata response contains `profileId`, all binding fields above except file contents, server `generation`, `createdAt`, `revokedAt:null|ms`, and `files:[{name,readonly:true}]`. `GET /v1/projects/{projectId}/private-profiles/{profileId}?organizationId=...` returns the same metadata without starting/resuming a VM. Encrypted payloads are never returned.
 

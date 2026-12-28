@@ -62,7 +62,7 @@ An optional `capabilityProfile` selects what a policy-managed Docker sandbox may
 | Profile              | Added capabilities                        | Use                                                                                                                                            |
 | -------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `isolated` (default) | none                                      | Ordinary sandboxes; the only profile Boat accepts                                                                                              |
-| `minimal-supervisor` | CHOWN, SETUID, SETGID                     | A root task supervisor whose agent runs as a separate unprivileged UID (Phantom). Measured minimum; production default for such task sandboxes |
+| `minimal-supervisor` | CHOWN, SETUID, SETGID                     | A root task supervisor whose agent runs as a separate unprivileged UID. Measured minimum; production default for such task sandboxes |
 | `task-supervisor`    | CHOWN, SETUID, SETGID, KILL, DAC_OVERRIDE | Legacy superset kept for existing stored policies                                                                                              |
 
 ```json
@@ -75,9 +75,9 @@ An optional `capabilityProfile` selects what a policy-managed Docker sandbox may
 }
 ```
 
-Any non-`isolated` profile binds its policy generation: an existing sandbox created under another generation or profile is never adopted. Use a new sandbox id. Selecting a profile is not hardening attestation; the application must verify inside the sandbox that it is in effect. Phantom refuses launch otherwise.
+Any non-`isolated` profile binds its policy generation: an existing sandbox created under another generation or profile is never adopted. Use a new sandbox id. Selecting a profile is not hardening attestation; the application must verify inside the sandbox that it is in effect. It should refuse to launch otherwise.
 
-The pids limit is a per-container cgroup and is the process bound for Docker sandboxes. Do not rely on `RLIMIT_NPROC` (`ulimit -u`) instead: it is counted per kernel UID, and without userns-remap a UID such as Phantom's agent uid 10001 is the same kernel UID in every container on the host, so a per-UID cap there is shared across tenants, whether the application sets it or the container inherits it from the daemon (`--default-ulimit nproc`, dockerd `LimitNPROC`). The hardened container therefore sets `--ulimit nproc=-1:-1`, so the pids cgroup is the only process bound, and Phantom sets no per-UID process limit inside it. Phantom's in-sandbox probe refuses to launch when supervisor or agent report a finite `Max processes`.
+The pids limit is a per-container cgroup and is the process bound for Docker sandboxes. Do not rely on `RLIMIT_NPROC` (`ulimit -u`) instead: it is counted per kernel UID, and without userns-remap a UID such as an agent's uid 10001 is the same kernel UID in every container on the host, so a per-UID cap there is shared across tenants, whether the application sets it or the container inherits it from the daemon (`--default-ulimit nproc`, dockerd `LimitNPROC`). The hardened container therefore sets `--ulimit nproc=-1:-1`, so the pids cgroup is the only process bound, and the application should set no per-UID process limit inside it. Phantom's in-sandbox probe refuses to launch when supervisor or agent report a finite `Max processes`.
 
 ### What Boat must add
 
@@ -103,7 +103,7 @@ Commands run as a sudo-capable user. `BoatRuntime` therefore ignores the Docker-
 - `noEnv`;
 - no OCI image.
 
-The equivalent controls must be applied inside the guest by the trusted application. Phantom applies uid 10001, no-new-privs, zero agent capabilities and RLIMIT_NPROC 512 to the agent (safe there because each Boat sandbox is its own VM, so the kernel UID is not shared with other tenants). A root supervisor on Boat still holds full capabilities on its single-tenant VM.
+The equivalent controls must be applied inside the guest by the trusted application, for example uid 10001, no-new-privs, zero agent capabilities and RLIMIT_NPROC 512 to the agent (safe there because each Boat sandbox is its own VM, so the kernel UID is not shared with other tenants). A root supervisor on Boat still holds full capabilities on its single-tenant VM.
 
 Not applied on either provider:
 

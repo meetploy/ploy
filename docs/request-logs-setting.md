@@ -51,7 +51,7 @@ A change takes effect within 35 seconds: the resolver keeps a host for up to 30 
 
 If the setting cannot be read, it counts as `off`. The handler then answers the visitor from its cache as before. The tail asks for the setting again with nothing but the host, and drops the event if there is no answer: the internal API would have to take it anyway.
 
-This also applies to projects with `full`: if the setting cannot be read for longer than 35 seconds, for example because Postgres is down, their requests are counted and billed but not logged until it can be read again.
+This also applies to projects with `full`: if the setting cannot be read for longer than 35 seconds, for example because Postgres is down, their requests are counted but not logged until it can be read again.
 
 A request that reaches no deployment is treated the same for every project, because its host can belong to one that is off: a branch without a deployment, an expired pin, a deleted project. So is every file on the files origin.
 

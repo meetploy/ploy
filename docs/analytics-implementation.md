@@ -1,6 +1,6 @@
 # Product analytics implementation and rollout
 
-This is an implementation ledger, not a claim that the entire analytics roadmap is finished. The user-authorized generic brief is the scope reference: the discussion lane's full architecture was not available at implementation time. No production queries, migrations, configuration changes, or deployments are part of this change.
+This is an implementation ledger, not a claim that the entire analytics roadmap is finished. No production queries, migrations, configuration changes, or deployments are part of this change.
 
 ## Separate products and trust boundaries
 
