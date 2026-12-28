@@ -3,17 +3,26 @@ import type { FaqItem } from "@/lib/faq";
 export interface PricingPlan {
 	name: string;
 	description: string;
-	price: { monthly: string; annual: string };
+	price: string;
+	/** The price is charged every month, so it renders with a "/month" suffix. */
+	perMonth?: boolean;
 	features: string[];
 	popular: boolean;
 }
+
+/** How an account starts on the managed cloud, as the docs describe it (Sign up and free trial). */
+export const TRIAL_TERMS =
+	"New accounts add a card at sign-up and get 7 days of Pro free. Cancel before the trial ends and nothing is charged.";
+
+export const AI_USAGE_TERMS =
+	"The AI gateway is part of the Pro plan. A price for model usage is not published yet.";
 
 /** Single source of truth for the pricing page, /pricing.md, and /llms.txt. */
 export const PRICING_PLANS: PricingPlan[] = [
 	{
 		name: "Self-Host",
 		description: "Run the whole platform on your own infrastructure",
-		price: { monthly: "Free", annual: "Free" },
+		price: "Free",
 		features: [
 			"100% free forever",
 			"Full control over your data",
@@ -26,8 +35,9 @@ export const PRICING_PLANS: PricingPlan[] = [
 	},
 	{
 		name: "Free",
-		description: "Ship your first agent and see how it behaves",
-		price: { monthly: "$0", annual: "$0" },
+		description:
+			"Small projects, once you cancel the trial or join with an invite code",
+		price: "$0",
 		features: [
 			"Up to 3 repositories",
 			"1 concurrent deployment",
@@ -41,7 +51,8 @@ export const PRICING_PLANS: PricingPlan[] = [
 	{
 		name: "Pro",
 		description: "Agents running in production for real users",
-		price: { monthly: "$10", annual: "$100" },
+		price: "$10",
+		perMonth: true,
 		features: [
 			"Unlimited repositories",
 			"Higher concurrency limits",
@@ -55,7 +66,7 @@ export const PRICING_PLANS: PricingPlan[] = [
 	{
 		name: "Enterprise",
 		description: "Dedicated infrastructure, security review, and SLAs",
-		price: { monthly: "Custom", annual: "Custom" },
+		price: "Custom",
 		features: [
 			"Everything in Pro",
 			"Advanced security features",
@@ -68,10 +79,8 @@ export const PRICING_PLANS: PricingPlan[] = [
 	},
 ];
 
-export const ANNUAL_DISCOUNT_PERCENT = 20;
-
 /** Date the limits and answers below were last checked against the docs. */
-export const PRICING_REVIEWED = "2026-11-18";
+export const PRICING_REVIEWED = "2026-12-25";
 
 export const PLAN_LIMIT_COLUMNS = ["Limit", "Free", "Pro", "Enterprise"];
 
@@ -81,6 +90,7 @@ export const PLAN_LIMIT_COLUMNS = ["Limit", "Free", "Pro", "Enterprise"];
  */
 export const PLAN_LIMITS: string[][] = [
 	["Repositories", "3", "Unlimited", "Unlimited"],
+	["AI gateway", "Not included", "Included", "Included"],
 	["Custom domains", "Not included", "Included", "Included"],
 	["Data retention", "3 days", "90 days", "1 year, configurable"],
 	["CPU time per HTTP request", "1 s", "30 s", "5 min"],
@@ -98,17 +108,22 @@ export const pricingFaq: FaqItem[] = [
 	{
 		question: "How much does Ploy cost?",
 		answer:
-			"Ploy is free to self-host and has a free managed tier. The managed Pro plan costs $10 per month per organization, or $100 billed annually, and Enterprise pricing is quoted per organization. Self-hosting has no licence fee and no usage limits because you supply the infrastructure.",
+			"Ploy is free to self-host. On the managed cloud, Pro costs $10 per month per organization after a 7-day free trial, and Enterprise pricing is quoted per organization. Self-hosting has no licence fee and no usage limits because you supply the infrastructure.",
 	},
 	{
 		question: "Is Ploy free?",
 		answer:
-			"Yes, in two ways. The whole platform is open source under AGPLv3 and free to run on your own servers, and the managed cloud has a Free plan with up to 3 repositories, 1 concurrent deployment, and 3-day data retention. No credit card is required to start.",
+			"Self-hosting is: the whole platform is open source under AGPLv3 and free to run on your own servers, and it never asks for a card. The managed cloud starts with a 7-day free trial of Pro. You add a card at sign-up, nothing is charged until the trial ends, and if you cancel before that you are never charged and the organization moves to the Free plan.",
+	},
+	{
+		question: "Do I need a credit card to sign up?",
+		answer:
+			"On the managed cloud, yes. You add a card during sign-up and the 7-day Pro trial starts; $10 per month is charged from the day it ends. Three cases need no card: an invite code, an invitation to a team whose organization already has a subscription, and a self-hosted install.",
 	},
 	{
 		question: "What does the Pro plan add?",
 		answer:
-			"Pro adds unlimited repositories, custom domains, higher concurrency, advanced analytics, 90-day data retention, and priority support. Runtime limits rise too: 30 seconds of CPU time per HTTP request instead of 1 second, 5 minutes per cron run and workflow step, and 10 queue messages or workflow executions at once per project instead of 2.",
+			"Pro adds unlimited repositories, custom domains, the AI gateway, higher concurrency, advanced analytics, 90-day data retention, and priority support. Runtime limits rise too: 30 seconds of CPU time per HTTP request instead of 1 second, 5 minutes per cron run and workflow step, and 10 queue messages or workflow executions at once per project instead of 2. A price for model usage is not published yet.",
 	},
 	{
 		question: "Is Ploy priced per seat?",
@@ -118,7 +133,7 @@ export const pricingFaq: FaqItem[] = [
 	{
 		question: "Do databases, queues, cron, and workflows cost extra?",
 		answer:
-			"No. SQLite databases, queues, cron triggers, durable workflows, state, file storage, and auth are part of every plan, including Free and self-hosted. Plans differ in limits such as CPU time and concurrency, not in which services you can use.",
+			"No. SQLite databases, queues, cron triggers, durable workflows, state, file storage, and auth are part of every plan, including Free and self-hosted, and none of them has a meter of its own. Custom domains and the AI gateway need Pro or Enterprise on the managed cloud. A price for model usage is not published yet.",
 	},
 	{
 		question: "What are the limits on the Free plan?",

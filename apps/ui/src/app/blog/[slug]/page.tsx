@@ -177,7 +177,10 @@ export async function generateMetadata({
 	return {
 		title: `${entry.title} | Ploy`,
 		description: entry.summary ?? "Ploy blog post",
-		alternates: { canonical: canonical(`/blog/${slug}`) },
+		alternates: {
+			canonical: canonical(`/blog/${slug}`),
+			types: { "text/markdown": canonical(`/blog/${slug}.md`) },
+		},
 		// Drafts are unlisted and left out of the sitemap; keep them out of the index too.
 		...(entry.draft ? { robots: { index: false, follow: true } } : {}),
 		openGraph: {

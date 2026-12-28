@@ -2,6 +2,7 @@
 id: "18"
 slug: "netlify-pricing-explained"
 date: "2026-11-18"
+updated: "2026-12-25"
 title: "Netlify pricing explained: credits, plans, and the free tier"
 summary: "Netlify pricing in plain language: Free with 300 credits, Personal at $9, Pro at $20 with unlimited members, and one credit pool that pays for deploys, compute, bandwidth, and requests. Includes credit rates, three worked examples, and what happens when credits run out."
 categories: ["Pricing"]
@@ -76,14 +77,14 @@ A higher Pro tier may cost less than credit packs for the third case; Netlify sh
 
 [Ploy](/) is an open-source serverless cloud for apps and AI agents, and its pricing is deliberately short:
 
-| Plan       | Price                               | What it is                                              |
-| ---------- | ----------------------------------- | ------------------------------------------------------- |
-| Self-host  | Free                                | The whole platform on your own servers, no usage limits |
-| Free       | $0                                  | Up to 3 repositories, 1 concurrent deployment           |
-| Pro        | $10/month per organization, $100/yr | Unlimited repositories, custom domains, higher limits   |
-| Enterprise | Custom                              | Dedicated infrastructure, SLAs                          |
+| Plan       | Price                       | What it is                                              |
+| ---------- | --------------------------- | ------------------------------------------------------- |
+| Self-host  | Free                        | The whole platform on your own servers, no usage limits |
+| Free       | $0                          | Where an organization lands after cancelling the trial  |
+| Pro        | 7 days free, then $10/month | Unlimited repositories, custom domains, higher limits   |
+| Enterprise | Custom                      | Dedicated infrastructure, SLAs                          |
 
-There is no per-seat charge and no meter on requests or bandwidth. Plans differ by limits, such as CPU time per request, and databases, queues, cron, and durable workflows are included on every plan. The full table is on the [pricing page](/pricing). Ploy runs TypeScript and JavaScript apps, not arbitrary containers, so it is not a like-for-like replacement for every Netlify workload; the [Ploy vs Netlify comparison](/compare/netlify) says where each one fits. For a wider list, see [Netlify alternatives](/alternatives/netlify).
+Pro is priced per organization. A new account adds a card at sign-up, and nothing is charged if you cancel before the 7-day trial ends. There is no per-seat charge and no meter on requests or bandwidth. Plans differ by limits, such as CPU time per request, and databases, queues, cron, and durable workflows are included on every plan. The full table is on the [pricing page](/pricing). Ploy runs TypeScript and JavaScript apps, not arbitrary containers, so it is not a like-for-like replacement for every Netlify workload; the [Ploy vs Netlify comparison](/compare/netlify) says where each one fits. For a wider list, see [Netlify alternatives](/alternatives/netlify).
 
 ## Frequently Asked Questions
 
@@ -105,7 +106,7 @@ A production deploy costs 15 credits. Deploy previews and branch deploys cost 0.
 
 ### Is there an alternative to Netlify without usage credits?
 
-Yes. Ploy's plans are flat: a Free plan, and Pro at $10 per month per organization, with no meter on deploys, requests, or bandwidth, and the platform is free to self-host. [Netlify alternatives](/alternatives/netlify) compares six options.
+Yes. Ploy Pro is a flat $10 per month per organization after a 7-day trial, with no meter on deploys, requests, or bandwidth, and the platform is free to self-host. [Netlify alternatives](/alternatives/netlify) compares six options.
 
 ## Sources
 

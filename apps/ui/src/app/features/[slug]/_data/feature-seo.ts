@@ -41,6 +41,38 @@ const SELF_HOST_NOTE =
 	"Managed cloud limits. Self-hosted installs set their own.";
 
 const guide = {
+	website: {
+		label: "Create a website with a database",
+		href: "/use-cases/website-with-database",
+	},
+	nextjsJobs: {
+		label: "Next.js background jobs",
+		href: "/use-cases/nextjs-background-jobs",
+	},
+	mcp: {
+		label: "Host an MCP server",
+		href: "/use-cases/mcp-server",
+	},
+	backend: {
+		label: "Backend hosting for TypeScript APIs",
+		href: "/use-cases/backend-hosting",
+	},
+	agents: {
+		label: "Deploy an AI agent",
+		href: "/use-cases/ai-agents",
+	},
+	coding: {
+		label: "Deploy with a coding agent",
+		href: "/use-cases/coding-agents",
+	},
+	react: {
+		label: "React hosting",
+		href: "/deploy/react",
+	},
+	cheapDatabase: {
+		label: "Cheap database hosting compared",
+		href: "/learn/cheap-database-hosting",
+	},
 	nextjs: {
 		label: "Deploy Next.js on Ploy",
 		href: "/blog/deploy-nextjs-on-ploy",
@@ -155,7 +187,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 					"Yes. Every ploy.yaml in a repository becomes its own project, and projects in the same repository can share databases and queues by name.",
 			},
 		],
-		guides: [guide.nextjs, guide.vite, guide.tanstack],
+		guides: [guide.coding, guide.nextjs, guide.vite, guide.tanstack],
 		docs: [
 			{ label: "Configuration reference", href: "/platform/configuration" },
 			{ label: "Monorepos", href: "/platform/monorepos" },
@@ -217,7 +249,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 					"Yes. A service binding lets one project call another in the same organization inside the platform, without going over the public internet.",
 			},
 		],
-		guides: [guide.start, guide.services, guide.telegram],
+		guides: [guide.backend, guide.start, guide.services, guide.telegram],
 		docs: [
 			{ label: "Workers", href: "/workers" },
 			{ label: "CPU limits", href: "/workers#cpu-limits" },
@@ -232,7 +264,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			"Host static sites and single-page apps on Ploy: deploy from git, get a preview URL per branch, add a custom domain, and put an API next to the frontend when you need one.",
 		answer: {
 			question: "How do I host a static site on Ploy?",
-			text: "Add a three-line ploy.yaml with kind: static, the build command, and the output directory, then push. Ploy builds the site, serves the output from an edge cache, and gives every branch its own preview URL. It works with Vite, React, Vue, Svelte, Astro, and any generator that emits a directory of files.",
+			text: "Add a three-line ploy.yaml with kind: static, the build command, and the output directory, then push. Ploy builds the site, serves the output, and gives every branch its own preview URL. It works with Vite, React, Vue, Svelte, Astro, and any generator that emits a directory of files.",
 		},
 		howItWorks: [
 			{
@@ -265,7 +297,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			{
 				question: "Is static site hosting free on Ploy?",
 				answer:
-					"Yes. The Free plan hosts static sites from up to 3 repositories with unlimited preview deployments, and self-hosting Ploy is free with no limits. Custom domains are part of the Pro plan at $10 per month per organization.",
+					"Self-hosted, yes: there is no licence fee and no limit. On the managed cloud a new account adds a card and gets 7 days of Pro free, then Pro is $10 per month per organization with custom domains. Cancel before the trial ends and nothing is charged; the organization moves to the Free plan, which covers up to 3 repositories.",
 			},
 			{
 				question: "Which frameworks can I deploy as a static site?",
@@ -280,10 +312,10 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			{
 				question: "How are assets cached?",
 				answer:
-					"Assets are cached at the edge and invalidated automatically on every deployment, so a new release is visible as soon as it is live.",
+					"Files with a content hash in their name are cached for a year, images and fonts for an hour, and HTML, scripts, and styles are checked again on every request, so a new release is visible as soon as it is live.",
 			},
 		],
-		guides: [guide.vite, guide.fromNetlify],
+		guides: [guide.react, guide.vite, guide.fromNetlify],
 		docs: [
 			{ label: "Vite", href: "/vite" },
 			{ label: "Configuration reference", href: "/platform/configuration" },
@@ -292,9 +324,9 @@ export const featureSeo: Record<string, FeatureSeo> = {
 		alternatives: ["netlify", "vercel"],
 	},
 	database: {
-		seoTitle: "Serverless SQLite database hosting, per project",
+		seoTitle: "Serverless SQLite database hosting, included",
 		seoDescription:
-			"A serverless database for every Ploy project: hosted SQLite with migrations applied from git on deploy, a SQL editor, vector search, and nothing to provision.",
+			"A serverless database for your Ploy projects: hosted SQLite with migrations applied from git on deploy, a SQL editor, vector search, and nothing to provision.",
 		answer: {
 			question: "What is a serverless SQLite database?",
 			text: "It is a SQLite database the platform hosts and attaches to your app, so there is no server to size and no connection string to manage. On Ploy you declare it with one line of ploy.yaml, query it through a binding on env, and keep its schema in .sql migration files that are applied on every deploy.",
@@ -338,7 +370,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			{
 				question: "Is SQLite enough for a production app?",
 				answer:
-					"For most web apps, yes. Each project gets its own database that persists across deployments, reads and writes go through a binding rather than a network connection string, and every statement is checked against documented limits before it runs.",
+					"For most web apps, yes. The database belongs to your organization and persists across deployments, reads and writes go through a binding rather than a network connection string, and every statement is checked against documented limits before it runs.",
 			},
 			{
 				question: "Can I use an ORM such as Drizzle?",
@@ -351,7 +383,13 @@ export const featureSeo: Record<string, FeatureSeo> = {
 					"Yes. You can store embeddings with up to 65,536 dimensions and query them with vector distance functions. Search is an exact scan of the rows that match your WHERE clause, so plan for up to about 10,000 rows per partition; approximate nearest-neighbor indexes are not supported.",
 			},
 		],
-		guides: [guide.database, guide.start, guide.tanstack],
+		guides: [
+			guide.website,
+			guide.cheapDatabase,
+			guide.database,
+			guide.start,
+			guide.tanstack,
+		],
 		docs: [
 			{ label: "Databases", href: "/databases" },
 			{ label: "Databases in Next.js", href: "/nextjs/database" },
@@ -415,7 +453,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 					"No. The queue is a platform service and the consumer is a handler in your worker, so there is no broker to run and no always-on worker process to pay for.",
 			},
 		],
-		guides: [guide.jobs, guide.start],
+		guides: [guide.nextjsJobs, guide.jobs, guide.start],
 		docs: [
 			{ label: "Queues", href: "/queues" },
 			{ label: "Queues in Next.js", href: "/nextjs/queues" },
@@ -480,7 +518,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 					"Yes, and it is the recommended shape for long agent runs. Each model call or tool call becomes a step, so a failure halfway through does not repeat the calls that already succeeded.",
 			},
 		],
-		guides: [guide.jobs, guide.start],
+		guides: [guide.agents, guide.jobs, guide.start],
 		docs: [
 			{ label: "Workflows", href: "/workflows" },
 			{ label: "Workflows in Next.js", href: "/nextjs/workflows" },
@@ -547,7 +585,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 					"Trigger a durable workflow from the scheduled handler and split the work into steps. Each step has its own CPU budget and is retried independently.",
 			},
 		],
-		guides: [guide.jobs, guide.telegram],
+		guides: [guide.nextjsJobs, guide.jobs, guide.telegram],
 		docs: [
 			{ label: "Cron triggers", href: "/workers/cron" },
 			{ label: "Timers", href: "/workers/timers" },
@@ -800,7 +838,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 					"Yes. The gateway is part of the platform, so a self-hosted install serves it from its own API and deployments receive the same env.AI binding and variables.",
 			},
 		],
-		guides: [guide.ai, guide.telegram],
+		guides: [guide.agents, guide.mcp, guide.ai, guide.telegram],
 		docs: [
 			{ label: "AI", href: "/ai" },
 			{ label: "Agent SDK", href: "/agent-sdk" },

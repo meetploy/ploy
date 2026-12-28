@@ -10,6 +10,7 @@ import { Navbar } from "@/components/landing/navbar";
 import { FactTable } from "@/components/marketing/fact-table";
 import { JsonLd } from "@/components/seo/json-ld";
 import { getConfig } from "@/lib/config-server";
+import { AI_USAGE_TERMS } from "@/lib/pricing";
 import {
 	breadcrumbList,
 	canonical,
@@ -111,7 +112,7 @@ export default function AboutPage() {
 							],
 							[
 								"Pricing",
-								"Free to self-host; managed Free plan; Pro at $10 per month per organization",
+								`Free to self-host; managed cloud from $10 per month per organization after a 7-day free trial. ${AI_USAGE_TERMS}`,
 							],
 							["Deploys from", "GitHub, or Ploy Git with any git client"],
 							["Company", SITE_LEGAL_NAME],
