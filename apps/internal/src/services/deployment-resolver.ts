@@ -3,14 +3,16 @@ import { HTTPException } from "hono/http-exception";
 import { drainSWRCache, getSWRCache } from "@meetploy/cache";
 import {
 	db,
+	DeploymentProtection,
 	DeploymentStatus,
 	DnsManagementMode,
 	eq,
 	OrganizationStatus,
 	ProjectStatus,
+	RequestLogs,
 	tables,
 } from "@meetploy/db";
-import { logger } from "@meetploy/logger";
+import { decideRequestLogs, logger } from "@meetploy/logger";
 import {
 	constructPloyUrls,
 	domainAndParents,
@@ -134,6 +136,28 @@ interface ResolvedResult {
 	// The organization is over its monthly allowance and limits are enforced:
 	// the handler answers 402 instead of running the deployment.
 	usageLimited?: boolean;
+	// Set when this host requires a Ploy sign-in; the handler sends visitors
+	// without an access session to `signInUrl`.
+	accessProtection?: { signInUrl: string };
+	requestLogs: RequestLogs;
+	// The setting could not be read again in time, so it may have changed since.
+	requestLogsOutdated?: true;
+}
+
+/**
+ * What the bindings cache holds. It keeps entries for longer than a changed
+ * request logs setting may take, so the setting is added outside of it.
+ */
+type ResolvedBindings = Omit<
+	ResolvedResult,
+	"requestLogs" | "requestLogsOutdated"
+>;
+
+/** The request logs setting of a resolved project, and when it was read. */
+interface RequestLogsSource {
+	// Both are absent on entries cached before the setting existed.
+	requestLogs?: RequestLogs;
+	loadedAt?: number;
 }
 
 interface ResolvedTarget {
@@ -144,8 +168,15 @@ interface ResolvedTarget {
 		deploymentUrl: string;
 		ai: boolean | null;
 		logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
+		// Absent on targets cached before the column existed.
+		deploymentProtection?: DeploymentProtection;
+		requestLogs?: RequestLogs;
 	};
+	loadedAt?: number;
 	deploymentId: string;
+	// The host is a production surface (the production URL or a domain), as
+	// opposed to a branch or commit preview URL.
+	production?: boolean;
 	customDomainId?: string;
 	customDomain?: string;
 	// True when the host already pins an exact deployment (a SHA/commit URL).
@@ -159,7 +190,7 @@ interface ResolvedTarget {
  * logging and analytics keep working, but resolves no deployment or bindings —
  * which means a redirect domain works even on a project with no deployments.
  */
-interface RedirectTarget {
+interface RedirectTarget extends RequestLogsSource {
 	redirect: RedirectInstruction;
 	projectId: string;
 	organizationId: string;
@@ -167,7 +198,7 @@ interface RedirectTarget {
 	logContext: Record<string, unknown>;
 }
 
-interface BuildingTarget {
+interface BuildingTarget extends RequestLogsSource {
 	building: true;
 	deploymentId: string;
 	projectId: string;
@@ -221,13 +252,14 @@ function isBuildingStatus(status: DeploymentStatus): boolean {
 
 function buildBuildingTarget(
 	deployment: { id: string },
-	project: { id: string; organizationId: string },
+	project: { id: string; organizationId: string; requestLogs: RequestLogs },
 ): BuildingTarget {
 	return {
 		building: true,
 		deploymentId: deployment.id,
 		projectId: project.id,
 		organizationId: project.organizationId,
+		requestLogs: project.requestLogs,
 	};
 }
 
@@ -235,6 +267,7 @@ function buildBuildingResult(target: BuildingTarget): ResolvedResult {
 	return {
 		projectId: target.projectId,
 		organizationId: target.organizationId,
+		...requestLogsResult(target),
 		building: {
 			buildUrl: `${getUiUrl()}/dashboard/${encodeURIComponent(target.organizationId)}/${encodeURIComponent(target.projectId)}/deployments/${encodeURIComponent(target.deploymentId)}`,
 		},
@@ -277,7 +310,52 @@ function getBindingsCacheSeconds() {
 	};
 }
 
-const deploymentResolverCache = new MemorySWRCache<ResolvedResult>();
+/** Room for the lookup itself and for clocks that differ between processes. */
+const SETTING_AGE_TOLERANCE_MS = 5_000;
+
+/**
+ * Whether a setting is older than the resolver caches keep one while they can
+ * refresh it. Only a failed refresh returns such an entry, and by then the
+ * project may have turned its request logs off.
+ */
+function isOutdated({ loadedAt }: RequestLogsSource): boolean {
+	const { freshSeconds, staleSeconds } = getResolverCacheSeconds();
+	return (
+		loadedAt !== undefined &&
+		Date.now() - loadedAt >
+			(freshSeconds + staleSeconds) * 1000 + SETTING_AGE_TOLERANCE_MS
+	);
+}
+
+function requestLogsResult(
+	source: RequestLogsSource,
+): Pick<ResolvedResult, "requestLogs" | "requestLogsOutdated"> {
+	return {
+		requestLogs: source.requestLogs ?? RequestLogs.FULL,
+		...(isOutdated(source) ? { requestLogsOutdated: true } : {}),
+	};
+}
+
+function requestLogsSource(
+	target: ResolvedTargetOrRedirect,
+): RequestLogsSource {
+	return "project" in target
+		? { ...target.project, loadedAt: target.loadedAt }
+		: target;
+}
+
+/**
+ * Whether the project keeps request logs, which also decides whether our own
+ * lines about the request may name it.
+ */
+function decideKeepsRequestLogs(source: RequestLogsSource): boolean {
+	const { requestLogs, requestLogsOutdated } = requestLogsResult(source);
+	const keeps = requestLogs === RequestLogs.FULL && !requestLogsOutdated;
+	decideRequestLogs(keeps ? "full" : "off");
+	return keeps;
+}
+
+const deploymentResolverCache = new MemorySWRCache<ResolvedBindings>();
 
 export async function drainDeploymentResolver(): Promise<void> {
 	// The memory cache can start Redis-backed refreshes, so drain it first.
@@ -428,7 +506,7 @@ async function resolveProjectBindings(
 		customDomain?: string;
 		logContext: Record<string, unknown>;
 	},
-): Promise<ResolvedResult> {
+): Promise<ResolvedBindings> {
 	const [projectWithBindings, deployment] = await Promise.all([
 		getProjectWithBindings(project.id),
 		db.query.deployment.findFirst({
@@ -621,7 +699,7 @@ async function resolveCachedProjectBindings(
 		logContext: Record<string, unknown>;
 	},
 	cacheKey: string,
-): Promise<ResolvedResult> {
+): Promise<ResolvedBindings> {
 	const cacheOptions = getBindingsCacheSeconds();
 
 	return await deploymentResolverCache.get(
@@ -642,18 +720,20 @@ async function resolveCachedProjectBindings(
 }
 
 /**
- * The active project owning a successful deployment, or null. Returns null
- * rather than throwing so a refused deployment is cached too.
+ * The active project owning a deployment in the given status, or null.
+ * Returns null rather than throwing so a refused deployment is cached too.
  */
 async function findActiveRuntimeProject(
 	projectId: string,
 	deploymentId: string,
-): Promise<ResolvedTarget["project"] | null> {
+	status: DeploymentStatus = DeploymentStatus.SUCCESS,
+): Promise<(ResolvedTarget["project"] & RequestLogsSource) | null> {
+	const loadedAt = Date.now();
 	const deployment = await db.query.deployment.findFirst({
 		where: {
 			id: { eq: deploymentId },
 			projectId: { eq: projectId },
-			status: { eq: DeploymentStatus.SUCCESS },
+			status: { eq: status },
 		},
 		columns: { id: true },
 		with: {
@@ -666,6 +746,7 @@ async function findActiveRuntimeProject(
 					status: true,
 					ai: true,
 					logLevel: true,
+					requestLogs: true,
 				},
 				with: { organization: { columns: { status: true } } },
 			},
@@ -687,6 +768,34 @@ async function findActiveRuntimeProject(
 		deploymentUrl: deployment.project.deploymentUrl,
 		ai: deployment.project.ai,
 		logLevel: deployment.project.logLevel,
+		requestLogs: deployment.project.requestLogs,
+		loadedAt,
+	};
+}
+
+/**
+ * A deployment the builder has uploaded but not yet marked successful,
+ * resolved like a runtime deployment so the handler can load it for the build
+ * preflight. Uncached: nothing serves it yet, and the next lookup must see the
+ * deployment's current status.
+ */
+export async function resolvePreflightDeployment(
+	projectId: string,
+	deploymentId: string,
+): Promise<ResolvedResult | null> {
+	const project = await findActiveRuntimeProject(
+		projectId,
+		deploymentId,
+		DeploymentStatus.UPLOADING,
+	);
+	if (!project) {
+		return null;
+	}
+	return {
+		...(await resolveProjectBindings(project, deploymentId, {
+			logContext: { resolver: "preflight", projectId, deploymentId },
+		})),
+		...requestLogsResult(project),
 	};
 }
 
@@ -714,13 +823,21 @@ export async function resolveRuntimeDeployment(
 			message: "Runtime deployment not found",
 		});
 	}
-	const sourceTarget = sourceHost
+	decideKeepsRequestLogs(project);
+	const resolvedSource = sourceHost
 		? await getCachedDeploymentTarget(sourceHost.toLowerCase())
 		: undefined;
+	// The project and deployment ids are the delivery's authority; the host only
+	// adds custom-domain context. A host that no longer resolves (the project was
+	// renamed after the message was queued) is ignored rather than failing every
+	// pending delivery; one that now serves another project is still refused.
+	const sourceTarget =
+		resolvedSource && !isInactiveTarget(resolvedSource)
+			? resolvedSource
+			: undefined;
 	if (
 		sourceTarget &&
-		(isInactiveTarget(sourceTarget) ||
-			isRedirectTarget(sourceTarget) ||
+		(isRedirectTarget(sourceTarget) ||
 			isBuildingTarget(sourceTarget) ||
 			sourceTarget.project.id !== projectId)
 	) {
@@ -729,7 +846,7 @@ export async function resolveRuntimeDeployment(
 		});
 	}
 
-	return await resolveCachedProjectBindings(
+	const bindings = await resolveCachedProjectBindings(
 		project,
 		deploymentId,
 		{
@@ -741,8 +858,9 @@ export async function resolveRuntimeDeployment(
 				deploymentId,
 			},
 		},
-		`deployment-resolver:runtime:${projectId}:${deploymentId}:${sourceHost ?? "unknown"}`,
+		`deployment-resolver:runtime:${projectId}:${deploymentId}:${sourceTarget && sourceHost ? sourceHost : "unknown"}`,
 	);
+	return { ...bindings, ...requestLogsResult(project) };
 }
 
 async function resolveViaOrganizationDomain(
@@ -843,6 +961,7 @@ async function resolveViaOrganizationDomain(
 			project,
 			deploymentId,
 			customDomain: url,
+			production: true,
 			logContext: {
 				via: "organization domain",
 				domain: url,
@@ -1025,6 +1144,7 @@ async function resolveDeploymentTargetUncached(
 				},
 				projectId: project.id,
 				organizationId: project.organizationId,
+				requestLogs: project.requestLogs,
 				customDomainId: customDomainRecord.id,
 				logContext: {
 					via: "custom domain redirect",
@@ -1046,6 +1166,7 @@ async function resolveDeploymentTargetUncached(
 			deploymentId,
 			customDomainId: customDomainRecord.id,
 			customDomain: customDomainRecord.domain,
+			production: true,
 			logContext: { via: "custom domain", domain: url },
 		};
 	}
@@ -1107,6 +1228,7 @@ async function resolveDeploymentTargetUncached(
 			project,
 			deploymentId: deployment.id,
 			customDomain: branchCustomDomain?.domain,
+			production: false,
 			logContext: { via: "branch URL" },
 		};
 	} else if (url.includes("--")) {
@@ -1154,6 +1276,7 @@ async function resolveDeploymentTargetUncached(
 			deploymentId: deployment.id,
 			customDomain: shaCustomDomain?.domain,
 			immutable: true,
+			production: false,
 			logContext: { via: "SHA URL" },
 		};
 	} else {
@@ -1183,6 +1306,7 @@ async function resolveDeploymentTargetUncached(
 			project,
 			deploymentId,
 			customDomain: prodCustomDomain?.domain,
+			production: true,
 			logContext: { via: "production URL", hostname: url },
 		};
 	}
@@ -1199,6 +1323,7 @@ async function resolveDeploymentTargetUncached(
 async function resolveActiveDeploymentTarget(
 	url: string,
 ): Promise<ResolvedTargetOrRedirect | InactiveTarget> {
+	const loadedAt = Date.now();
 	let target: ResolvedTargetOrRedirect;
 	try {
 		target = await resolveDeploymentTargetUncached(url);
@@ -1219,7 +1344,7 @@ async function resolveActiveDeploymentTarget(
 		columns: { id: true },
 	});
 
-	return activeProject ? target : { inactive: true };
+	return activeProject ? { ...target, loadedAt } : { inactive: true };
 }
 
 function throwInactiveTarget(target: InactiveTarget): never {
@@ -1346,27 +1471,91 @@ function buildRedirectResult(target: RedirectTarget): ResolvedResult {
 		organizationId: target.organizationId,
 		customDomainId: target.customDomainId,
 		redirect: target.redirect,
+		...requestLogsResult(target),
+	};
+}
+
+export interface RequestLogsScope {
+	deploymentId: string;
+	/** Absent only if the project could not be looked up. */
+	organizationId?: string;
+	/** False also if the setting is unknown or may be outdated. */
+	keepsRequestLogs: boolean;
+}
+
+function requestLogsScope(
+	deploymentId: string,
+	organizationId: string,
+	source: RequestLogsSource,
+): RequestLogsScope {
+	return {
+		deploymentId,
+		organizationId,
+		keepsRequestLogs: decideKeepsRequestLogs(source),
 	};
 }
 
 /**
- * Resolve a host to just its deployment id.
+ * The deployment a host serves and whether its project keeps request logs, or
+ * undefined for a host that serves none.
  *
- * The log ingest routes need nothing else, and going through the full
+ * The ingest routes need nothing else, and going through the full
  * `resolveDeployment` made every ingested request and log line pay for the
  * project-bindings query — a sixteen-way lateral join whose result was
  * discarded. This stops at the (already cached) target resolution.
  */
-export async function resolveDeploymentId(
-	url: string,
-): Promise<string | undefined> {
-	const resolved = await getCachedDeploymentTarget(url.toLowerCase());
-
-	if (isInactiveTarget(resolved) || isRedirectTarget(resolved)) {
+export async function resolveHostRequestLogs(
+	host: string,
+): Promise<(RequestLogsScope & { projectId: string }) | undefined> {
+	const target = await getCachedDeploymentTarget(host.toLowerCase());
+	if (isInactiveTarget(target) || isRedirectTarget(target)) {
 		return undefined;
 	}
+	const project = isBuildingTarget(target)
+		? { ...target, id: target.projectId }
+		: { ...target.project, loadedAt: target.loadedAt };
+	return {
+		projectId: project.id,
+		...requestLogsScope(target.deploymentId, project.organizationId, project),
+	};
+}
 
-	return resolved.deploymentId;
+/**
+ * Whether the project of a deployment keeps request logs. Never throws: what
+ * cannot be read counts as "off".
+ */
+export async function resolveDeploymentRequestLogs(
+	deploymentId: string,
+): Promise<RequestLogsScope> {
+	try {
+		const load = async () => {
+			const loadedAt = Date.now();
+			const deployment = await db.query.deployment.findFirst({
+				where: { id: { eq: deploymentId } },
+				columns: {},
+				with: {
+					project: { columns: { organizationId: true, requestLogs: true } },
+				},
+			});
+			return deployment?.project ? { ...deployment.project, loadedAt } : null;
+		};
+		const project =
+			process.env.E2E_TEST === "true"
+				? await load()
+				: await getSWRCache(
+						`deployment-request-logs:${deploymentId}`,
+						load,
+						getResolverCacheSeconds(),
+					);
+		if (project) {
+			return requestLogsScope(deploymentId, project.organizationId, project);
+		}
+	} catch (error) {
+		logger.warn("Request logs setting unavailable; treating it as off", {
+			err: error,
+		});
+	}
+	return { deploymentId, keepsRequestLogs: false };
 }
 
 export async function resolveDeployment(
@@ -1387,6 +1576,7 @@ export async function resolveDeployment(
 		if (isInactiveTarget(resolved)) {
 			throwInactiveTarget(resolved);
 		}
+		decideKeepsRequestLogs(requestLogsSource(resolved));
 		if (isRedirectTarget(resolved)) {
 			return buildRedirectResult(resolved);
 		}
@@ -1394,11 +1584,14 @@ export async function resolveDeployment(
 			return buildBuildingResult(resolved);
 		}
 		const target = await applySkewPin(resolved, pin);
-		return await resolveProjectBindings(target.project, target.deploymentId, {
-			customDomainId: target.customDomainId,
-			customDomain: target.customDomain,
-			logContext: target.logContext,
-		});
+		return withProjectSettings(
+			target,
+			await resolveProjectBindings(target.project, target.deploymentId, {
+				customDomainId: target.customDomainId,
+				customDomain: target.customDomain,
+				logContext: target.logContext,
+			}),
+		);
 	}
 
 	const normalizedUrl = url.toLowerCase();
@@ -1407,6 +1600,7 @@ export async function resolveDeployment(
 	if (isInactiveTarget(resolved)) {
 		throwInactiveTarget(resolved);
 	}
+	decideKeepsRequestLogs(requestLogsSource(resolved));
 	// A redirect resolves no deployment, so neither the skew pin nor the
 	// binding cache applies.
 	if (isRedirectTarget(resolved)) {
@@ -1421,16 +1615,54 @@ export async function resolveDeployment(
 	// deployment id below.
 	const target = await applySkewPin(resolved, pin);
 
-	return await resolveCachedProjectBindings(
-		target.project,
-		target.deploymentId,
-		{
-			customDomainId: target.customDomainId,
-			customDomain: target.customDomain,
-			logContext: target.logContext,
-		},
-		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
+	return withProjectSettings(
+		target,
+		await resolveCachedProjectBindings(
+			target.project,
+			target.deploymentId,
+			{
+				customDomainId: target.customDomainId,
+				customDomain: target.customDomain,
+				logContext: target.logContext,
+			},
+			`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
+		),
 	);
+}
+
+/** Whether a host of this project requires signing in with Ploy. */
+export function requiresDeploymentAccess(
+	protection: DeploymentProtection | undefined,
+	production: boolean | undefined,
+): boolean {
+	return (
+		protection === DeploymentProtection.ALL ||
+		(protection === DeploymentProtection.PREVIEWS && !production)
+	);
+}
+
+// Applied outside the bindings cache, which is keyed by deployment and would
+// otherwise keep a changed setting until the next deploy.
+function withProjectSettings(
+	target: ResolvedTarget,
+	bindings: ResolvedBindings,
+): ResolvedResult {
+	const result = {
+		...bindings,
+		...requestLogsResult(requestLogsSource(target)),
+	};
+	if (
+		!requiresDeploymentAccess(
+			target.project.deploymentProtection,
+			target.production,
+		)
+	) {
+		return result;
+	}
+	return {
+		...result,
+		accessProtection: { signInUrl: `${getUiUrl()}/deployment-access` },
+	};
 }
 type ProjectServiceBindingRows = NonNullable<
 	Awaited<ReturnType<typeof getProjectWithBindings>>

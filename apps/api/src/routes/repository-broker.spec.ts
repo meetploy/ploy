@@ -48,6 +48,10 @@ vi.mock("../services/repository-broker.js", () => ({
 	revokeRepositoryLease: vi.fn(),
 	revokeRepositoryCommand: vi.fn(),
 }));
+const refs = vi.hoisted(() => vi.fn());
+vi.mock("../services/repository-broker-refs.js", () => ({
+	listRepositoryRefs: refs,
+}));
 vi.mock("@meetploy/db", () => ({ db: {} }));
 vi.mock("../middleware/organization-role.js", () => ({
 	assertOrganizationManager: vi.fn(),
@@ -191,6 +195,52 @@ describe("repository broker HTTP authority", () => {
 			).status,
 		).toBe(401);
 	});
+	it("serves ref lookups to the service credential only, with a strict bounded body", async () => {
+		const { publicRoutes } = fixture();
+		refs.mockReset().mockResolvedValue({
+			repositoryId: "github_99",
+			kind: "branches",
+			page: 1,
+			nextPage: null,
+			defaultBranch: "main",
+			refs: [{ name: "main", sha: "a".repeat(40) }],
+		});
+		const body = {
+			tenantId: "tenant",
+			repositoryId: "github_99",
+			authorizationId: "grant",
+			version: 1,
+			identity: { issuer: "http://localhost:4002", subject: "canonical-owner" },
+			kind: "branches",
+		};
+		expect(
+			(await publicRoutes.request("/broker/grants/refs", json(body))).status,
+			"a native login is not a service credential",
+		).toBe(403);
+		const ok = await publicRoutes.request(
+			"/broker/grants/refs",
+			json(body, "service-secret"),
+		);
+		expect(ok.status).toBe(200);
+		expect(ok.headers.get("cache-control")).toBe("no-store");
+		expect(refs).toHaveBeenCalledWith(f.b, { ...body, page: 1 });
+		for (const bad of [
+			{ ...body, page: 11 },
+			{ ...body, kind: "tags" },
+			{ ...body, perPage: 1000 },
+			{ ...body, repositoryId: "owner/private" },
+		]) {
+			expect(
+				(
+					await publicRoutes.request(
+						"/broker/grants/refs",
+						json(bad, "service-secret"),
+					)
+				).status,
+			).toBe(400);
+		}
+		expect(refs).toHaveBeenCalledTimes(1);
+	});
 	it("fails closed until the explicit instance flag is enabled", async () => {
 		vi.stubEnv("REPOSITORY_BROKER_ENABLED", "false");
 		const { publicRoutes } = fixture();
@@ -251,6 +301,28 @@ describe("repository broker HTTP authority", () => {
 			"canonical-owner",
 			"repo",
 		);
+	});
+	it("rejects consent links and forms without a valid ticket as bad requests", async () => {
+		const { publicRoutes } = fixture();
+		for (const path of ["/consent/consent", "/consent/consent?ticket=short"]) {
+			const page = await publicRoutes.request(path);
+			expect(page.status).toBe(400);
+			expect(await page.text()).toContain("invalid ticket");
+		}
+		const form = await publicRoutes.request("/consent/consent", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+				Origin: f.b.issuer,
+			},
+			body: new URLSearchParams({
+				repositoryId: "repo",
+				confirmation: "ALLOW",
+			}),
+		});
+		expect(form.status).toBe(400);
+		expect(f.pending).not.toHaveBeenCalled();
+		expect(f.approve).not.toHaveBeenCalled();
 	});
 	it("escapes repository labels and pins browser content security policy", async () => {
 		const { publicRoutes } = fixture();

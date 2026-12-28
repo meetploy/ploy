@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, type Mock, vi } from "vitest";
 
 import outboundHandler from "./outbound.js";
 
+type FetchFn = (url: string | Request, init?: RequestInit) => Promise<Response>;
+
 const createEnv = (
-	internetFetch: ReturnType<typeof vi.fn>,
-	aiFetch: ReturnType<typeof vi.fn> = vi.fn(),
+	internetFetch: Mock<FetchFn>,
+	aiFetch: Mock<FetchFn> = vi.fn<FetchFn>(),
 ) => {
 	return {
 		internet: { fetch: internetFetch },
@@ -16,7 +18,9 @@ const createEnv = (
 
 describe("outbound internet requests", () => {
 	it("adds the default Ploy user agent", async () => {
-		const internetFetch = vi.fn().mockResolvedValue(new Response(null));
+		const internetFetch = vi
+			.fn<FetchFn>()
+			.mockResolvedValue(new Response(null));
 
 		await outboundHandler.fetch(
 			new Request("https://api.github.com/repos/meetploy/ploy"),
@@ -28,7 +32,9 @@ describe("outbound internet requests", () => {
 	});
 
 	it("preserves a user-provided user agent", async () => {
-		const internetFetch = vi.fn().mockResolvedValue(new Response(null));
+		const internetFetch = vi
+			.fn<FetchFn>()
+			.mockResolvedValue(new Response(null));
 
 		await outboundHandler.fetch(
 			new Request("https://api.github.com/repos/meetploy/ploy", {
@@ -44,8 +50,8 @@ describe("outbound internet requests", () => {
 	});
 
 	it("routes the credential-gated AI URL through its private service", async () => {
-		const internetFetch = vi.fn();
-		const aiFetch = vi.fn().mockResolvedValue(new Response("ok"));
+		const internetFetch = vi.fn<FetchFn>();
+		const aiFetch = vi.fn<FetchFn>().mockResolvedValue(new Response("ok"));
 		const request = new Request("http://ai/v1/chat/completions", {
 			headers: { Authorization: "Bearer scoped-token" },
 		});
@@ -63,7 +69,7 @@ describe("outbound internet requests", () => {
 	it.each(["db", "broker", "internal", "sandbox", "s3"])(
 		"rejects the reserved %s service hostname",
 		async (hostname) => {
-			const internetFetch = vi.fn();
+			const internetFetch = vi.fn<FetchFn>();
 			const response = await outboundHandler.fetch(
 				new Request(`http://${hostname}/`),
 				createEnv(internetFetch),

@@ -123,6 +123,10 @@ vi.mock("@meetploy/db", () => ({
 	RepositoryProvider: { GITHUB: "github" },
 	RepositoryStatus: { ACTIVE: "active" },
 }));
+vi.mock("@/services/repository-access.js", () => ({
+	getGitHubRepositoryAccess: vi.fn(async () => ({ push: true })),
+	listGitHubRepositoryAccess: vi.fn(),
+}));
 vi.mock("@meetploy/source", () => ({
 	issueSelectedRepositoryCredential: vi.fn(),
 	revokeSelectedRepositoryCredential: vi.fn(),
@@ -255,7 +259,11 @@ describe("public owner consent without service organization membership", () => {
 			where: { userId: "owner", provider: "github", status: "active" },
 		});
 		expect(f.db.query.githubInstallation.findMany).toHaveBeenCalledWith({
-			where: { userId: "owner", deleted: false, suspendedAt: { isNull: true } },
+			where: {
+				id: { in: ["installation"] },
+				deleted: false,
+				suspendedAt: { isNull: true },
+			},
 		});
 		expect(assertOrganizationManager).not.toHaveBeenCalled();
 	});

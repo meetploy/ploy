@@ -1,57 +1,88 @@
-"use client";
 import { GithubIcon, TwitterIcon } from "lucide-react";
 import Link from "next/link";
 
+import { featureList } from "@/app/features/[slug]/_data/features";
+import { alternatives } from "@/lib/alternatives";
 import { comparisons } from "@/lib/comparisons";
-import { useAppConfig } from "@/lib/config";
+import { getConfig } from "@/lib/config-server";
 import Discord from "@/lib/icons/Discord";
 import Logo from "@/lib/icons/Logo";
+import { SITE_ENTITY } from "@/lib/seo";
 
+interface FooterLink {
+	label: string;
+	href: string;
+	external?: boolean;
+}
+
+/** Guides worth a sitewide link; everything else is reachable from /blog. */
+const guideLinks: FooterLink[] = [
+	{ label: "Deploy Next.js", href: "/blog/deploy-nextjs-on-ploy" },
+	{
+		label: "Deploy React and Vite",
+		href: "/blog/deploy-react-vite-app-on-ploy",
+	},
+	{
+		label: "Deploy TanStack Start",
+		href: "/blog/deploy-tanstack-start-on-ploy",
+	},
+	{
+		label: "App with a database",
+		href: "/blog/launch-app-with-database-included",
+	},
+	{
+		label: "Background jobs",
+		href: "/blog/background-jobs-queues-workflows",
+	},
+	{ label: "Build a Telegram bot", href: "/blog/telegram-bot-on-ploy" },
+	{
+		label: "Self-host Ploy",
+		href: "/blog/self-host-ploy-vercel-alternative",
+	},
+	{ label: "Vercel pricing explained", href: "/blog/vercel-pricing-explained" },
+	{
+		label: "Railway pricing explained",
+		href: "/blog/railway-pricing-explained",
+	},
+	{
+		label: "Netlify pricing explained",
+		href: "/blog/netlify-pricing-explained",
+	},
+];
+
+/**
+ * Sitewide footer. It links every feature, comparison, and alternatives page so
+ * no marketing page is more than two clicks from the homepage, and it renders
+ * on the server so those links are in the HTML without any client JavaScript.
+ */
 export default function Footer() {
-	const config = useAppConfig();
+	const config = getConfig();
 
-	const columns: {
-		heading: string;
-		links: { label: string; href: string; external?: boolean }[];
-	}[] = [
+	const columns: { heading: string; links: FooterLink[] }[] = [
 		{
 			heading: "Product",
 			links: [
-				{ label: "Features", href: "/features" },
-				{ label: "Pricing", href: "/#pricing" },
+				{ label: "All features", href: "/features" },
+				{ label: "Pricing", href: "/pricing" },
+				{ label: "Enterprise", href: "/enterprise" },
 				{ label: "Changelog", href: "/changelog" },
 				{ label: "Blog", href: "/blog" },
-				{ label: "Self-hosting", href: "/features/self-hosting" },
-			],
-		},
-		{
-			heading: "Resources",
-			links: [
-				{ label: "Docs", href: config.docsUrl ?? "", external: true },
+				{ label: "About", href: "/about" },
+				{ label: "Docs", href: config.docsUrl, external: true },
 				{
 					label: "Self-host guide",
-					href: `${config.docsUrl ?? ""}/self-host`,
+					href: `${config.docsUrl}/self-host`,
 					external: true,
 				},
-				{ label: "GitHub", href: config.githubUrl ?? "", external: true },
-				{ label: "Contact Us", href: "mailto:contact@meetploy.com" },
+				{ label: "GitHub", href: config.githubUrl, external: true },
 			],
 		},
 		{
-			heading: "Legal",
-			links: [
-				{ label: "Overview", href: "/legal" },
-				{ label: "Terms", href: "/legal/terms" },
-				{ label: "Privacy", href: "/legal/privacy" },
-				{ label: "Sub-processors", href: "/legal/sub-processors" },
-			],
-		},
-		{
-			heading: "Community",
-			links: [
-				{ label: "Twitter", href: config.twitterUrl, external: true },
-				{ label: "Discord", href: config.discordUrl, external: true },
-			],
+			heading: "Features",
+			links: featureList.map((feature) => ({
+				label: feature.title,
+				href: `/features/${feature.slug}`,
+			})),
 		},
 		{
 			heading: "Compare",
@@ -63,19 +94,42 @@ export default function Footer() {
 				})),
 			],
 		},
+		{
+			heading: "Alternatives",
+			links: [
+				{ label: "All alternatives", href: "/alternatives" },
+				...alternatives.map((entry) => ({
+					label: `${entry.competitor} alternatives`,
+					href: `/alternatives/${entry.slug}`,
+				})),
+			],
+		},
+		{ heading: "Guides", links: guideLinks },
+		{
+			heading: "Company",
+			links: [
+				{ label: "Contact us", href: "mailto:contact@meetploy.com" },
+				{ label: "Twitter", href: config.twitterUrl, external: true },
+				{ label: "Discord", href: config.discordUrl, external: true },
+				{ label: "Legal", href: "/legal" },
+				{ label: "Terms", href: "/legal/terms" },
+				{ label: "Privacy", href: "/legal/privacy" },
+				{ label: "Sub-processors", href: "/legal/sub-processors" },
+			],
+		},
 	];
 
 	return (
 		<footer className="border-t border-border py-12">
 			<div className="container mx-auto px-4">
-				<div className="flex flex-col md:flex-row md:items-start md:justify-between">
-					<div className="mb-6 md:mb-0">
+				<div className="grid gap-10 xl:grid-cols-[minmax(0,15rem)_1fr]">
+					<div>
 						<div className="flex items-center space-x-2">
 							<Logo className="h-8 w-8 rounded-none" />
 							<span className="text-lg font-bold tracking-tight">Ploy</span>
 						</div>
 						<p className="mt-2 max-w-xs text-sm text-muted-foreground">
-							The open serverless cloud for apps and AI agents.
+							{SITE_ENTITY}
 						</p>
 						<p className="mt-2 text-sm text-muted-foreground">
 							© {new Date().getFullYear()} Ploy. All rights reserved.
@@ -111,7 +165,10 @@ export default function Footer() {
 						</div>
 					</div>
 
-					<div className="grid w-full grid-cols-2 gap-8 md:w-auto md:grid-cols-5">
+					<nav
+						aria-label="Footer"
+						className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:grid-cols-6"
+					>
 						{columns.map((column) => (
 							<div key={column.heading}>
 								<h3 className="mb-3 text-xs font-semibold uppercase tracking-widest">
@@ -134,7 +191,7 @@ export default function Footer() {
 											) : (
 												<Link
 													href={link.href}
-													prefetch={true}
+													prefetch={false}
 													className="text-sm text-muted-foreground hover:text-foreground"
 												>
 													{link.label}
@@ -145,7 +202,7 @@ export default function Footer() {
 								</ul>
 							</div>
 						))}
-					</div>
+					</nav>
 				</div>
 			</div>
 		</footer>

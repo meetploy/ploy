@@ -10,6 +10,7 @@ import {
 	REFRESH_TOKEN_PREFIX,
 	verifySessionToken,
 } from "./tokens.js";
+import { insertForUser } from "./user-rows.js";
 
 import type { AuthRuntime, AuthSettings, StoredUser } from "./types.js";
 
@@ -103,10 +104,14 @@ async function mintTokens(
 	};
 }
 
-/** Start a native session for a user who just signed in. */
+/**
+ * Start a native session for a user who just signed in; `checkedHash` as in
+ * `insertForUser`.
+ */
 export async function issueNativeSession(
 	rt: AuthRuntime,
-	user: Pick<StoredUser, "id" | "email">,
+	user: Pick<StoredUser, "id" | "email" | "email_verified">,
+	checkedHash?: string,
 ): Promise<NativeSessionTokens> {
 	const now = Date.now();
 	const sessionId = randomId();
@@ -123,10 +128,19 @@ export async function issueNativeSession(
 		sessionId,
 		ttl,
 	);
-	await rt.store.execute(
-		`INSERT INTO ${rt.tables.sessions} (id, user_id, token_hash, expires_at, created_at, transport)
-		 VALUES (?, ?, ?, ?, ?, 'token')`,
-		[sessionId, user.id, hashToken(access.token), iso(expiresAt), iso(now)],
+	await insertForUser(
+		rt,
+		user,
+		rt.tables.sessions,
+		{
+			id: sessionId,
+			user_id: user.id,
+			token_hash: hashToken(access.token),
+			expires_at: iso(expiresAt),
+			created_at: iso(now),
+			transport: "token",
+		},
+		checkedHash,
 	);
 	const refreshToken = createRefreshToken();
 	await rt.store.execute(
@@ -179,7 +193,7 @@ function invalidGrant(): NativeSessionError {
 	);
 }
 
-async function revokeSessionById(
+export async function revokeSessionById(
 	rt: AuthRuntime,
 	sessionId: string,
 ): Promise<void> {
@@ -344,34 +358,34 @@ export async function rotateRefreshToken(
 }
 
 /**
- * Revoke the session of an access or refresh token. Returns the session's
- * user, or null when the token matched no live session.
+ * The session an access or refresh token belongs to, ended or not, or null
+ * when the token matches none. Takes one indexed query at most.
  */
-export async function revokeNativeSession(
+export async function findNativeSession(
 	rt: AuthRuntime,
 	token: string,
-): Promise<{ userId: string } | null> {
-	let sessionId: string | null = null;
+): Promise<{ id: string; userId: string; revoked: boolean } | null> {
 	if (token.startsWith(REFRESH_TOKEN_PREFIX)) {
-		sessionId =
-			(await findRefreshRow(rt, "token_hash", hashToken(token)))?.session_id ??
-			null;
-	} else {
-		// An expired access token still names its session; the signature is
-		// checked all the same.
-		sessionId =
-			verifySessionToken(token, rt.secret, { allowExpired: true })?.jti ?? null;
+		const row = await findRefreshRow(rt, "token_hash", hashToken(token));
+		return row
+			? {
+					id: row.session_id,
+					userId: row.user_id,
+					revoked: row.revoked === 1,
+				}
+			: null;
 	}
-	if (!sessionId) {
+	// An expired access token still names its session; the signature is
+	// checked all the same.
+	const id = verifySessionToken(token, rt.secret, { allowExpired: true })?.jti;
+	if (!id) {
 		return null;
 	}
 	const [session] = await rt.store.query<{ user_id: string; revoked: number }>(
 		`SELECT user_id, revoked FROM ${rt.tables.sessions} WHERE id = ?`,
-		[sessionId],
+		[id],
 	);
-	if (!session || session.revoked === 1) {
-		return null;
-	}
-	await revokeSessionById(rt, sessionId);
-	return { userId: session.user_id };
+	return session
+		? { id, userId: session.user_id, revoked: session.revoked === 1 }
+		: null;
 }

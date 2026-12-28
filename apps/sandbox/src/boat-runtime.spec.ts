@@ -1,7 +1,10 @@
 import { ResponseError } from "@boatdev/sdk";
 import { describe, expect, test, vi } from "vitest";
 
-import { SANDBOX_OUTPUT_LIMIT } from "@meetploy/sandbox-core";
+import {
+	SANDBOX_OUTPUT_LIMIT,
+	SandboxProviderError,
+} from "@meetploy/sandbox-core";
 
 import { BoatRuntime, isPrivateUrl } from "./boat-runtime.js";
 
@@ -22,7 +25,9 @@ describe("BoatRuntime with a handle from another provider", () => {
 
 	test("stop and destroy are no-ops", async () => {
 		await expect(runtime.stop(dockerContainerId)).resolves.toBeUndefined();
-		await expect(runtime.destroy(dockerContainerId)).resolves.toBeUndefined();
+		await expect(
+			runtime.destroy(dockerContainerId, "", "record"),
+		).resolves.toBeUndefined();
 	});
 });
 
@@ -697,6 +702,77 @@ describe("BoatRuntime resume size", () => {
 	});
 });
 
+describe("BoatRuntime start timeouts", () => {
+	const archived = {
+		sandbox: { state: "archived", snapshotAvailable: true },
+	};
+	const launch = (
+		overrides: Record<string, unknown>,
+		readyTimeoutMs?: number,
+	) => {
+		const { api } = fakeApi(overrides);
+		return new BoatRuntime({ api, readyTimeoutMs }).launch({
+			env: {},
+			previousHandle: "bx_cached",
+		} as never);
+	};
+
+	test("reports a resume Boat did not answer in time", async () => {
+		const unanswered = new Error("no response", {
+			cause: new DOMException("aborted due to timeout", "TimeoutError"),
+		});
+		await expect(
+			launch({
+				get: () => Promise.resolve(archived),
+				resume: () => Promise.reject(unanswered),
+			}),
+		).rejects.toMatchObject({
+			code: "start_timeout",
+			message: "boat resume failed: no answer within 120s",
+		});
+	});
+
+	test("reports a resumed machine that never becomes ready", async () => {
+		await expect(
+			launch(
+				{
+					get: vi
+						.fn()
+						.mockResolvedValueOnce(archived)
+						.mockResolvedValueOnce(archived)
+						.mockResolvedValue({
+							sandbox: { state: "provisioned", snapshotAvailable: true },
+						}),
+					resume: () => Promise.resolve({}),
+				},
+				-1,
+			),
+		).rejects.toMatchObject({
+			code: "start_timeout",
+			message:
+				"Timed out waiting for Boat sandbox bx_cached (state provisioned)",
+		});
+	});
+
+	test("does not report a rejected resume as a timeout", async () => {
+		const error = await launch({
+			get: () => Promise.resolve(archived),
+			resume: () =>
+				Promise.reject(
+					new ResponseError(
+						Response.json({ code: "unknown_error" }, { status: 500 }),
+					),
+				),
+		}).catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(SandboxProviderError);
+		expect(error).not.toHaveProperty("code");
+		expect(error).toHaveProperty(
+			"message",
+			"boat resume failed: HTTP 500 unknown_error",
+		);
+	});
+});
+
 describe("BoatRuntime start limits", () => {
 	const rateLimited = () =>
 		new ResponseError(Response.json({ code: "rate_limited" }, { status: 429 }));
@@ -853,13 +929,13 @@ describe("BoatRuntime start limits", () => {
 			day: { limit: 200, used: 200 - day, remaining: day },
 		},
 	});
-	const resume = (limits: unknown) => {
+	const resume = (limits: unknown, ask = () => Promise.resolve(limits)) => {
 		const { api } = fakeApi({
 			get: vi.fn().mockResolvedValue({
 				sandbox: { state: "archived", snapshotAvailable: true },
 			}),
 			resume: vi.fn().mockRejectedValue(rateLimited()),
-			limits: vi.fn().mockResolvedValue(limits),
+			limits: vi.fn(ask),
 		});
 		return new BoatRuntime({ api }).launch({
 			env: {},
@@ -886,6 +962,40 @@ describe("BoatRuntime start limits", () => {
 			code: "capacity",
 		});
 	});
+
+	test.each([
+		["every window has starts left", starts(12, 30, 120)],
+		["there are no numbers", {}],
+		["the windows are empty", { starts: { hour: {}, day: null } }],
+		["the answer is empty", null],
+	])("is retryable capacity when %s", async (_name, limits) => {
+		const error = await resume(limits).catch((cause: unknown) => cause);
+		expect(error).toHaveProperty("code", "capacity");
+		expect(error).not.toHaveProperty("startLimit");
+	});
+
+	test("reads the limits of the wallet that starts are billed to", async () => {
+		const { api } = fakeApi({
+			create: vi.fn().mockRejectedValue(rateLimited()),
+			limits: vi.fn((request?: { org?: string }) =>
+				Promise.resolve(
+					request?.org === "wallet" ? starts(3, 30, 120) : starts(3, 30, 0),
+				),
+			),
+		});
+		await expect(
+			new BoatRuntime({ api, org: "wallet" }).launch({
+				env: {},
+				reserveCreation: () => Promise.resolve("claim"),
+			} as never),
+		).rejects.toMatchObject({ code: "capacity" });
+	});
+
+	test("is retryable capacity when Boat does not say", async () => {
+		await expect(
+			resume(null, () => Promise.reject(new TypeError("fetch failed"))),
+		).rejects.toMatchObject({ code: "capacity" });
+	});
 });
 
 describe("BoatRuntime destroy", () => {
@@ -908,9 +1018,18 @@ describe("BoatRuntime destroy", () => {
 			.mockResolvedValueOnce({ sandbox: { state: "ready" } })
 			.mockResolvedValue({ sandbox: { state: "archived" } });
 		(api as unknown as { get: typeof get }).get = get;
+		const record = vi.fn(async () => {});
 		await expect(
-			new BoatRuntime({ api }).destroy("bx_otherkey"),
-		).resolves.toBeUndefined();
+			new BoatRuntime({
+				api,
+				deletionRefusals: {
+					record,
+					resolve: async () => {},
+					openSince: async () => undefined,
+				},
+			}).destroy("bx_otherkey", "", "record"),
+		).resolves.toBe("refused");
+		expect(record).toHaveBeenCalledExactlyOnceWith("bx_otherkey", "record");
 		expect(stop).toHaveBeenCalledWith({ sandboxId: "bx_otherkey" });
 	});
 
@@ -925,7 +1044,7 @@ describe("BoatRuntime destroy", () => {
 				),
 		});
 		await expect(
-			new BoatRuntime({ api }).destroy("bx_23456789"),
+			new BoatRuntime({ api }).destroy("bx_23456789", "", "record"),
 		).rejects.toThrow("boat delete failed");
 	});
 });

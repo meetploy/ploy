@@ -288,3 +288,25 @@ describe("validatePloyConfig nextjs cache", () => {
 		expect(() => validatePloyConfig(config)).toThrow("nextjs");
 	});
 });
+describe("validatePloyConfig nextjs isr cache", () => {
+	test("accepts isr without adding customer resource bindings", () => {
+		const config = validatePloyConfig({
+			kind: "nextjs",
+			nextjs: { cache: "isr" },
+		});
+		expect(config.nextjs).toEqual({ cache: "isr" });
+		expect(hasBindings(config)).toBe(false);
+	});
+	test.each(["ISR", "incremental", "r2"])(
+		"rejects %s and names isr",
+		(cache) => {
+			const config = {
+				kind: "nextjs",
+				nextjs: { cache },
+			} as unknown as PloyConfig;
+			expect(() => validatePloyConfig(config)).toThrow(
+				"must be 'disabled' or 'static' (read-only prerenders, no ISR), or 'isr' (incremental static regeneration)",
+			);
+		},
+	);
+});

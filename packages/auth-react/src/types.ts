@@ -106,10 +106,15 @@ export interface AuthContextValue {
 	 * `access_denied`, `account_exists`, `signups_disabled`.
 	 */
 	redirectError: string | null;
+	/**
+	 * Create a password account. When the project requires a verified email,
+	 * the verification link returns to `redirectTo` (default: current page).
+	 */
 	signUp: (
 		email: string,
 		password: string,
 		metadata?: Record<string, unknown>,
+		options?: { redirectTo?: string },
 	) => Promise<PloyUser>;
 	/**
 	 * Sign in with email and password. Rejects with a `PloyAuthError` with code
@@ -222,7 +227,11 @@ export interface SignUpFormProps {
 	onError?: (error: Error) => void;
 	redirectTo?: string;
 	className?: string;
-	/** Additional fields to include in the form */
+	/**
+	 * Additional fields to include in the form, saved as user metadata. A
+	 * required `name` field is added automatically when the project requires a
+	 * name.
+	 */
 	fields?: string[];
 	/** Callback when user clicks "Sign in" link */
 	onSignInClick?: () => void;

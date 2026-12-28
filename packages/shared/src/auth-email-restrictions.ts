@@ -12,6 +12,8 @@ export const AUTH_BLOCKED_EMAIL_DOMAIN_LIMITS = {
 	/** Longest domain name DNS allows. */
 	length: 253,
 	count: 10_000,
+	/** Domains one project may block on top of the platform's list. */
+	projectCount: 1_000,
 } as const;
 
 /**
@@ -131,6 +133,27 @@ export function sanitizeBlockedEmailDomains(
 }
 
 /**
+ * Domains typed or pasted into a list, split on commas, semicolons and
+ * whitespace, normalized and deduplicated, with an error for each invalid one.
+ */
+export function parseBlockedEmailDomainInput(value: string): {
+	domains: string[];
+	errors: string[];
+} {
+	const domains = new Set<string>();
+	const errors: string[] = [];
+	for (const entry of value.split(/[\s,;]+/).filter(Boolean)) {
+		const result = normalizeBlockedEmailDomain(entry);
+		if (result.ok) {
+			domains.add(result.domain);
+		} else {
+			errors.push(result.error);
+		}
+	}
+	return { domains: [...domains], errors };
+}
+
+/**
  * The blocked domains stored as a JSON array, or null when the value is
  * missing or unreadable so callers can fall back to the defaults.
  */
@@ -161,6 +184,11 @@ function splitEmail(email: string): { local: string; domain: string } | null {
 			.toLowerCase()
 			.replace(/\.$/, ""),
 	};
+}
+
+/** The address's domain, lowercased and without a trailing dot. */
+export function emailAddressDomain(email: string): string | null {
+	return splitEmail(email)?.domain ?? null;
 }
 
 /** Whether the address uses sub-addressing, e.g. `name+tag@example.com`. */
@@ -206,6 +234,95 @@ export const SIGNUP_EMAIL_RESTRICTION_MESSAGES: Record<
 	email_domain_blocked:
 		"Sign-ups from this email provider aren't allowed. Use a different email address.",
 };
+
+export const AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS = {
+	/** Longest email address SMTP allows. */
+	length: 254,
+	count: 1_000,
+} as const;
+
+export type AllowedSignupEmailResult =
+	| { ok: true; entry: string }
+	| { ok: false; error: string };
+
+/**
+ * Normalize an entry of a project's allowed sign-up emails: an exact address
+ * (`jane@example.com`) or a whole domain (`@example.com`), lowercased.
+ */
+export function normalizeAllowedSignupEmail(
+	input: string,
+): AllowedSignupEmailResult {
+	const value = input.trim().toLowerCase();
+	const invalid = {
+		ok: false as const,
+		error: `"${input.trim()}" is not an email address or @domain`,
+	};
+	if (value.length === 0) {
+		return { ok: false, error: "Enter an email address or @domain" };
+	}
+	if (value.length > AUTH_ALLOWED_SIGNUP_EMAIL_LIMITS.length) {
+		return {
+			ok: false,
+			error: "Entries are at most 254 characters long",
+		};
+	}
+	const at = value.lastIndexOf("@");
+	const local = value.slice(0, at);
+	if (at < 0 || /[\s<>()[\],;:"\\]/.test(local) || local.includes("@")) {
+		return invalid;
+	}
+	const domain = normalizeBlockedEmailDomain(value.slice(at + 1));
+	if (!domain.ok) {
+		return invalid;
+	}
+	return { ok: true, entry: `${local}@${domain.domain}` };
+}
+
+/**
+ * Allowed sign-up emails typed or pasted into a list, split on commas,
+ * semicolons and whitespace, normalized and deduplicated, with an error for
+ * each invalid one.
+ */
+export function parseAllowedSignupEmailInput(value: string): {
+	entries: string[];
+	errors: string[];
+} {
+	const entries = new Set<string>();
+	const errors: string[] = [];
+	for (const item of value.split(/[\s,;]+/).filter(Boolean)) {
+		const result = normalizeAllowedSignupEmail(item);
+		if (result.ok) {
+			entries.add(result.entry);
+		} else {
+			errors.push(result.error);
+		}
+	}
+	return { entries: [...entries], errors };
+}
+
+/**
+ * Whether the address is on a project's allowed sign-up emails, as itself or
+ * through an `@domain` entry for exactly its domain.
+ */
+export function isAllowedSignupEmail(
+	email: string,
+	allowed: Iterable<string> | null | undefined,
+): boolean {
+	if (!allowed) {
+		return false;
+	}
+	const entries = new Set([...allowed].map((entry) => entry.toLowerCase()));
+	if (entries.size === 0) {
+		return false;
+	}
+	const address = email.trim().toLowerCase();
+	const domain = emailAddressDomain(address);
+	return entries.has(address) || (domain !== null && entries.has(`@${domain}`));
+}
+
+/** Refusal of a sign-up from a client IP with an abusive reputation. */
+export const SIGNUP_IP_BLOCKED_MESSAGE =
+	"We couldn't create an account from this network. Try a different connection, or contact support if this keeps happening.";
 
 /**
  * Why a new account may not register with this address, or null when it may.

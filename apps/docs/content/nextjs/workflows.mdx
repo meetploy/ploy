@@ -1,6 +1,7 @@
 ---
 title: Workflows
-description: Build durable multi-step processes in your Next.js app with Ploy workflows.
+seoTitle: Durable Workflows in Next.js with Ploy
+description: "Build durable multi-step processes in your Next.js app on Ploy: bind workflows in ploy.yaml, trigger and cancel runs, and use step.run and step.sleep."
 icon: GitBranch
 ---
 
@@ -210,7 +211,7 @@ await step.sleep(5000); // Wait 5 seconds
 
 Callback retries and completion acknowledgements are separate. Once a callback succeeds, transient completion failures retry only the acknowledgement, at most twice more with the same serialized output. Every acknowledgement checks the HTTP status and success response. Exhausted or rejected acknowledgements surface an infrastructure error without rerunning successful callbacks, invoking `onError`, or marking the workflow failed. Workflow completion follows the same rule.
 
-This does not guarantee exactly-once effects across a crash: an external operation may succeed before its completion is persisted. Even with `retries: false`, a later replay can execute an uncommitted step again. Use provider idempotency keys or reconcile uncertain effects. Unique step names identify persisted results, not atomic external side effects. Reported acknowledgement uncertainty holds the running execution out of automatic failure/recovery until investigation or explicit cancellation. An unreported host failure or a lost entire execution response can still trigger best-effort recovery and replay uncommitted work.
+This does not guarantee exactly-once effects across a crash: an external operation may succeed before its completion is persisted. Even with `retries: false`, a later replay can execute an uncommitted step again. Use provider idempotency keys or reconcile uncertain effects. Unique step names identify persisted results, not atomic external side effects. A step whose connection is cut off is not started again; it fails at its [time limit](/workflows#step-time-limit), which covers all its attempts together. See [steps that are cut off](/workflows#steps-that-are-cut-off). Reported acknowledgement uncertainty holds the running execution out of automatic failure/recovery until investigation or explicit cancellation. An unreported host failure or a lost entire execution response can still trigger best-effort recovery and replay uncommitted work.
 
 With suspendable dispatch, sleep persists a wake-up deadline and returns control to the broker/emulator until that deadline. Replay reuses the persisted deadline and skips completed elapsed sleeps. Legacy non-suspendable dispatch still uses a process-local timer and is not host-failure durable.
 

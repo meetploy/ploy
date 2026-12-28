@@ -6,8 +6,10 @@ import { redisClient, streamsRedisClient } from "@meetploy/cache";
 import {
 	closeDatabase,
 	db,
+	eq,
 	organization,
 	project,
+	RequestLogs,
 	productAnalyticsEvent,
 	sql,
 } from "@meetploy/db";
@@ -208,6 +210,24 @@ describe("real Postgres and Redis analytics admission", () => {
 		expect(
 			await ingestProductAnalytics(browserKeyA.key, origin, payload(), now),
 		).toEqual({ accepted: 0, duplicates: 1 });
+	});
+	test("takes no event while the request logs of the project are off", async () => {
+		const id = randomUUID();
+		const setting = async (requestLogs: RequestLogs) =>
+			await db
+				.update(project)
+				.set({ requestLogs })
+				.where(eq(project.id, projectIds[1]));
+		await setting(RequestLogs.OFF);
+		await expect(
+			ingestProductAnalytics(serverKeyB.key, undefined, payload(id), now),
+		).rejects.toMatchObject({ status: 403 });
+		expect(
+			await db.query.productAnalyticsEvent.findFirst({
+				where: { projectId: projectIds[1], eventId: id },
+			}),
+		).toBeUndefined();
+		await setting(RequestLogs.FULL);
 	});
 	test("consent, origin, scope and identity rejections never persist rows", async () => {
 		await expect(

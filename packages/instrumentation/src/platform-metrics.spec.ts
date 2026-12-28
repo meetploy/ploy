@@ -4,12 +4,22 @@ import { connect as connectSocket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+	NEXTJS_CACHE_OPERATIONS,
+	NEXTJS_CACHE_OUTCOMES,
+	observeDbStatements,
+	recordDbResponseMemoryError,
+	recordDbStatement,
 	PLATFORM_OPERATION_KINDS,
+	recordNextjsCacheOperation,
 	recordPlatformHttpRequest,
 	recordPlatformOperation,
 	renderPlatformMetrics,
+	setNextjsCacheRedisMemory,
+	setNextjsCacheUsage,
 	startPlatformMetrics,
 	stopPlatformMetrics,
+	type NextjsCacheOperation,
+	type NextjsCacheOutcome,
 	type PlatformOperationKind,
 	type PlatformOperationOutcome,
 } from "./platform-metrics.js";
@@ -93,15 +103,21 @@ describe("platform metrics", () => {
 
 	it("serves only GET /metrics with heartbeat, uptime and memory", async () => {
 		const base = await enable();
+		const earliest = Math.floor(Date.now() / 1000);
 		const response = await fetch(`${base}/metrics`);
+		const body = await response.text();
+		const latest = Math.floor(Date.now() / 1000);
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toContain(
 			"text/plain; version=0.0.4",
 		);
-		const body = await response.text();
-		expect(body).toContain(
-			`ploy_platform_metrics_heartbeat ${Math.floor(Date.now() / 1000)}`,
-		);
+		const heartbeats = body.match(/^ploy_platform_metrics_heartbeat\b.*$/gm);
+		expect(heartbeats).toEqual([
+			expect.stringMatching(/^ploy_platform_metrics_heartbeat \d+$/),
+		]);
+		const heartbeat = Number(heartbeats![0].split(" ")[1]);
+		expect(heartbeat).toBeGreaterThanOrEqual(earliest);
+		expect(heartbeat).toBeLessThanOrEqual(latest);
 		expect(body).toMatch(/process_uptime_seconds \d/);
 		expect(body).toMatch(/process_resident_memory_bytes \d/);
 		expect(body).toMatch(/process_heap_bytes\{state="used"\} \d/);
@@ -210,4 +226,79 @@ it("exports zero-initialized last completion timestamps and updates polling live
 	expect(renderPlatformMetrics()).toContain(
 		'ploy_platform_operations_total{kind="timer_poll",outcome="failure"} 1',
 	);
+});
+
+it("exports Next.js ISR cache aggregates with fixed labels only once used", () => {
+	expect(renderPlatformMetrics()).not.toContain("ploy_nextjs_cache");
+
+	recordNextjsCacheOperation("set", "rejected");
+	recordNextjsCacheOperation("set", "rejected");
+	recordNextjsCacheOperation("get", "hit");
+	recordNextjsCacheOperation("project-secret" as NextjsCacheOperation, "hit");
+	recordNextjsCacheOperation("get", "project-secret" as NextjsCacheOutcome);
+	recordNextjsCacheOperation("get", "circuit_open");
+	recordNextjsCacheOperation("tags_revalidate", "degraded");
+	setNextjsCacheUsage(4096, 3);
+	setNextjsCacheUsage(Number.NaN, 1);
+	setNextjsCacheRedisMemory(700, 1000);
+	setNextjsCacheRedisMemory(Number.NaN, 1);
+
+	const body = renderPlatformMetrics();
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="get",outcome="circuit_open"} 1',
+	);
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="tags_revalidate",outcome="degraded"} 1',
+	);
+	expect(body).toContain("ploy_nextjs_cache_redis_used_memory_bytes 700");
+	expect(body).toContain("ploy_nextjs_cache_redis_maxmemory_bytes 1000");
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="set",outcome="rejected"} 2',
+	);
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="get",outcome="hit"} 1',
+	);
+	expect(body).toContain("ploy_nextjs_cache_bytes 4096");
+	expect(body).toContain("ploy_nextjs_cache_projects 3");
+	expect(body).not.toContain("project-secret");
+	for (const line of body
+		.split("\n")
+		.filter((entry) =>
+			entry.startsWith("ploy_nextjs_cache_operations_total"),
+		)) {
+		const [, op, outcome] =
+			/\{op="([^"]+)",outcome="([^"]+)"\}/.exec(line) ?? [];
+		expect(NEXTJS_CACHE_OPERATIONS).toContain(op);
+		expect(NEXTJS_CACHE_OUTCOMES).toContain(outcome);
+	}
+});
+
+it("exports DB statement aggregates only for the service that observes them", () => {
+	expect(renderPlatformMetrics()).not.toContain("ploy_db_");
+
+	observeDbStatements(() => ({
+		unanswered: 9,
+		waiting: 4,
+		mostUnanswered: 8,
+	}));
+	recordDbStatement("sent");
+	recordDbStatement("sent");
+	recordDbStatement("refused");
+	recordDbStatement("db-secret" as "sent");
+	recordDbResponseMemoryError("retried_answered");
+	recordDbResponseMemoryError("not_retried");
+	recordDbResponseMemoryError("not_retried");
+	recordDbResponseMemoryError("db-secret" as "not_retried");
+
+	const body = renderPlatformMetrics();
+	expect(body.match(/^ploy_db_.*$/gm)).toEqual([
+		'ploy_db_statements_total{outcome="sent"} 2',
+		'ploy_db_statements_total{outcome="refused"} 1',
+		'ploy_db_statements_open{state="unanswered"} 9',
+		'ploy_db_statements_open{state="waiting"} 4',
+		"ploy_db_statements_most_unanswered 8",
+		'ploy_db_response_memory_errors_total{outcome="retried_answered"} 1',
+		'ploy_db_response_memory_errors_total{outcome="retried_failed"} 0',
+		'ploy_db_response_memory_errors_total{outcome="not_retried"} 2',
+	]);
 });

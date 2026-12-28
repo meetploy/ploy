@@ -1,5 +1,10 @@
 import { withDiagnosticCause } from "@meetploy/instrumentation";
-import { logger, getRequestLogContext } from "@meetploy/logger";
+import { getRequestLogContext, logger, requestLogMode } from "@meetploy/logger";
+import {
+	DB_BUDGETS_MS,
+	dbRequestBudget,
+	REQUEST_LOGS_HEADER,
+} from "@meetploy/shared";
 
 /**
  * Service for interacting with databases via the DB service.
@@ -24,15 +29,22 @@ interface DBErrorResponse {
 
 async function requestDatabase(
 	body: Record<string, unknown>,
+	budgetMs: number = DB_BUDGETS_MS.platform,
 ): Promise<Response> {
 	const { requestId, attemptId } = getRequestLogContext();
+	const budget = dbRequestBudget(budgetMs);
 	try {
 		return await fetch(`${DB_URL}/`, {
 			method: "POST",
+			signal: budget.signal,
 			headers: {
 				"Content-Type": "application/json",
+				...budget.headers,
 				...(requestId ? { "X-Request-Id": requestId } : {}),
 				...(attemptId ? { "X-Ploy-Attempt-Id": attemptId } : {}),
+				...(requestLogMode() === "full"
+					? {}
+					: { [REQUEST_LOGS_HEADER]: "off" }),
 			},
 			body: JSON.stringify(body),
 		});
@@ -40,7 +52,7 @@ async function requestDatabase(
 		throw withDiagnosticCause(
 			error instanceof Error ? error : new Error(String(error)),
 			"db",
-			"connection_failed",
+			budget.signal.aborted ? "timeout" : "connection_failed",
 		);
 	}
 }
@@ -125,13 +137,19 @@ async function execute(
 
 /**
  * Execute raw SQL (multiple statements, DDL operations).
+ *
+ * Creates the auth tables. Requests share that work and it may outlast the one
+ * that started it, so it gets a longer budget than a query.
  */
 async function exec(databaseId: string, sql: string): Promise<void> {
-	const response = await requestDatabase({
-		databaseId,
-		method: "exec",
-		query: sql,
-	});
+	const response = await requestDatabase(
+		{
+			databaseId,
+			method: "exec",
+			query: sql,
+		},
+		DB_BUDGETS_MS.console,
+	);
 
 	if (!response.ok) {
 		const errorText = await response.text();

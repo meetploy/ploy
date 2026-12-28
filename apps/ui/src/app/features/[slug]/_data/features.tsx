@@ -1,6 +1,7 @@
 import {
 	BarChart3,
 	Bell,
+	BellRing,
 	Bot,
 	Box,
 	CheckCircle2,
@@ -762,9 +763,9 @@ cron:
 		title: "Auth",
 		tagline: "Managed user authentication",
 		summary:
-			"Email and password, passkeys, and Google, Apple, or GitHub sign-in, with sessions and React components, stored in your own database.",
+			"Email and password, passkeys, and Google, Apple, or GitHub sign-in, with sessions and React components, stored in a database attached to your project.",
 		description:
-			"Add user authentication with a single configuration option. Ploy Auth creates the user tables in a database you own, serves sign-in with email and password, passkeys, Google, Apple, and GitHub, each toggled per project from the dashboard, and ships React components for the forms, so your app can act on behalf of a signed-in user from the first deploy.",
+			"Add user authentication with a single configuration option. Ploy Auth creates the user tables in a database attached to your project, serves sign-in with email and password, passkeys, Google, Apple, and GitHub, each toggled per project from the dashboard, and ships React components for the forms, so your app can act on behalf of a signed-in user from the first deploy.",
 		demoTitle: "Authentication Dashboard",
 		icon: Lock,
 		color: "text-rose-500",
@@ -859,6 +860,126 @@ ploy push --project proj_123
 # Or keep a long-lived remote
 ploy git remote --project proj_123 --ttl 30d --add
 git push -u ploy main`,
+		},
+	},
+	"skew-protection": {
+		slug: "skew-protection",
+		title: "Skew Protection",
+		tagline: "Version skew protection for Next.js and any framework",
+		summary:
+			"Pin every client to the deployment that served its page, so a release mid-session never breaks a loaded app.",
+		description:
+			"Skew protection pins each client to the deployment that served its page, so a release mid-session never breaks a loaded app with a ChunkLoadError. It is on by default, automatic for Next.js, and works with any framework through the x-deployment-id header or the ?dpl= query parameter, on Ploy Cloud or self-hosted on your own servers.",
+		demoTitle: "Requests After a New Deploy",
+		icon: ShieldCheck,
+		color: "text-violet-500",
+		hex: "#8b5cf6",
+		category: "deploy",
+		docsPath: "/platform/skew-protection",
+		highlights: [
+			{
+				icon: <CheckCircle2 className="h-5 w-5 text-violet-500" />,
+				title: "On by Default",
+				description:
+					"Every project is protected without setup. Opt out with skew_protection: false in ploy.yaml.",
+			},
+			{
+				icon: <Zap className="h-5 w-5 text-violet-500" />,
+				title: "Zero-Config Next.js",
+				description:
+					"Ploy sets NEXT_DEPLOYMENT_ID at build time, so chunks, client navigations and prefetches stay on the deployment that served the page.",
+			},
+			{
+				icon: <Code className="h-5 w-5 text-violet-500" />,
+				title: "x-deployment-id Header",
+				description:
+					"Any framework or worker can pin a request by sending PLOY_DEPLOYMENT_ID as the x-deployment-id header or the ?dpl= query parameter.",
+			},
+			{
+				icon: <RefreshCw className="h-5 w-5 text-violet-500" />,
+				title: "Your Own Fetches",
+				description:
+					"ployFetch from @meetploy/nextjs pins the client fetch calls you write, not just the ones Next.js makes for you.",
+			},
+			{
+				icon: <Clock className="h-5 w-5 text-violet-500" />,
+				title: "Safe Fallback",
+				description:
+					"Pins resolve to successful deployments on the same project and branch for 24 hours. Anything else returns 404, so the app reloads to the latest version.",
+			},
+			{
+				icon: <Server className="h-5 w-5 text-violet-500" />,
+				title: "Self-Hosted Too",
+				description:
+					"Skew protection is part of the open-source platform, so on-premise installs get it without a separate service.",
+			},
+		],
+		codeExample: {
+			title: "Pin Your Own Requests",
+			description:
+				"Next.js needs nothing. For custom client fetches and other frameworks, attach the deployment id.",
+			filename: "client.ts",
+			code: `// Next.js: pin a custom client fetch
+import { ployFetch } from "@meetploy/nextjs/config";
+
+const profile = await ployFetch("/api/profile");
+
+// Any framework: send the deployment id yourself
+const data = await fetch("/api/data", {
+  headers: { "x-deployment-id": process.env.PLOY_DEPLOYMENT_ID },
+});`,
+		},
+	},
+	"error-alerts": {
+		slug: "error-alerts",
+		title: "Error Alerts",
+		tagline: "Know when a deploy breaks something",
+		summary:
+			"Get one email the first time your project throws a new error, with a daily limit and ignore rules so alerts stay worth reading.",
+		description:
+			"Ploy groups your project's errors by where they came from and emails you the first time a new one appears, so a bug introduced by a deploy reaches you without watching the logs. Each error is reported once, several new errors arrive together in one email, and a daily limit keeps a bad deploy from flooding your inbox. Error alerts are in beta and off until you turn them on.",
+		demoTitle: "New Errors, Once",
+		icon: BellRing,
+		color: "text-rose-500",
+		hex: "#f43f5e",
+		category: "platform",
+		docsPath: "/platform/error-alerts",
+		highlights: [
+			{
+				icon: <BellRing className="h-5 w-5 text-rose-500" />,
+				title: "Only New Errors",
+				description:
+					"An error alerts the first time it appears. The same error recurring a thousand times sends nothing more.",
+			},
+			{
+				icon: <Layers className="h-5 w-5 text-rose-500" />,
+				title: "One Digest per Deploy",
+				description:
+					"New errors that appear together are sent as one email that lists them all.",
+			},
+			{
+				icon: <Timer className="h-5 w-5 text-rose-500" />,
+				title: "Daily Limit",
+				description:
+					"Choose up to 10 alert emails per day. Errors past the limit are still listed in the dashboard.",
+			},
+			{
+				icon: <ShieldCheck className="h-5 w-5 text-rose-500" />,
+				title: "Ignore Rules",
+				description:
+					"Keep noisy errors out of alerts with patterns on the message, stack trace or request path.",
+			},
+		],
+		codeExample: {
+			title: "From the CLI",
+			description:
+				"Turn alerts on, set the daily limit and ignore a noisy error, then send a test alert.",
+			filename: "terminal",
+			code: `ploy api project error-alerts set <projectId> \\
+  --enable --daily-limit 5 \\
+  --ignore 'message:ResizeObserver loop*'
+
+ploy api project error-alerts test <projectId>`,
 		},
 	},
 	"self-hosting": {

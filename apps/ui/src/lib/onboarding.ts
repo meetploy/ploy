@@ -4,6 +4,7 @@ export type OnboardingIntent = "setup" | "join";
 
 interface OnboardingStep {
 	id:
+		| "billing"
 		| "welcome"
 		| "source"
 		| "github-auth"
@@ -16,6 +17,22 @@ interface OnboardingStep {
 }
 
 export function getOnboardingSteps({
+	paymentMethodRequired = false,
+	...options
+}: {
+	codeStorageEnabled: boolean;
+	source: SourceProviderChoice;
+	intent?: OnboardingIntent;
+	paymentMethodRequired?: boolean;
+}): OnboardingStep[] {
+	// A locked account sees nothing but the trial step until it pays or
+	// redeems an invite code.
+	return paymentMethodRequired
+		? [{ id: "billing", title: "Start trial" }]
+		: getSetupSteps(options);
+}
+
+function getSetupSteps({
 	codeStorageEnabled,
 	source,
 	intent = "setup",

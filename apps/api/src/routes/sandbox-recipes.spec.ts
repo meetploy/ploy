@@ -167,6 +167,64 @@ describe("authenticated project native recipe API", () => {
 	});
 });
 
+describe("recipe activation echoes the project's approved Boat TTL", () => {
+	const policy = (ttlSeconds: number) => ({
+		provider: "boat",
+		sourceKind: "boat-setup",
+		image: null,
+		templateName: "ploy-project-fixture",
+		templateSnapshotId: "snapshot-fixture",
+		capabilityProfile: "isolated",
+		revision: 3,
+		executionLimits: { machineType: "small", ttlSeconds },
+		verifiedImageIsolation: false,
+	});
+	function activate() {
+		return app().request(
+			"/projects/project-fixture/sandbox-recipes/operation-fixture/activate",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					organizationId: "org-fixture",
+					confirmation: "project-fixture",
+				}),
+			},
+		);
+	}
+	test.each([1800, 3600, 10800])(
+		"reactivation with a raised stored TTL of %i s succeeds and echoes it",
+		async (ttlSeconds) => {
+			mocks.fetch.mockResolvedValue(
+				Response.json({
+					operation: { ...operation, phase: "active" },
+					policy: policy(ttlSeconds),
+				}),
+			);
+			const response = await activate();
+			expect(response.status).toBe(200);
+			const body = await response.json();
+			expect(body.policy.executionLimits).toEqual({
+				machineType: "small",
+				ttlSeconds,
+			});
+			const [url] = mocks.fetch.mock.calls[0];
+			expect(String(url)).toBe(
+				"http://sandbox.internal/v1/recipes/operation-fixture/activate",
+			);
+		},
+	);
+	test("a stored TTL above 10800 s is still rejected", async () => {
+		mocks.fetch.mockResolvedValue(
+			Response.json({
+				operation: { ...operation, phase: "active" },
+				policy: policy(10801),
+			}),
+		);
+		expect((await activate()).status).toBe(503);
+	});
+});
+
 describe("native recipe failure receipt API projection", () => {
 	const failure = {
 		version: 1,

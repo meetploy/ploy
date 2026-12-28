@@ -69,6 +69,9 @@ async function incoming(
 			"@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nPrivate transport, public Caf=C3=A9 body.\r\n",
 	);
 	const { signatures } = await dkimSign(raw, {
+		// Without signTime the signer reads the clock twice, so a second ticking over
+		// between the two reads yields an invalid signature.
+		signTime: new Date(),
 		headerList: "from:to:subject:date:message-id",
 		signatureData: [
 			{
@@ -205,9 +208,11 @@ describe("compose durable dispatch", () => {
 	});
 	test("forged email cannot send and cannot create a claim", async () => {
 		const first = await incoming("forged", false);
-		expect(await composeInboundEmail(first.row, first.raw)).toHaveProperty(
-			"dropped",
-		);
+		// History names the failed check instead of one catch-all reason.
+		expect(await composeInboundEmail(first.row, first.raw)).toEqual({
+			dropped:
+				"Compose refused: Aligned DKIM signature required: the message is not DKIM-signed.",
+		});
 		expect(sendRawEmail).not.toHaveBeenCalled();
 		expect(
 			await db.query.emailComposeDispatch.findFirst({

@@ -2,12 +2,18 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { postToDbService } from "@/lib/db-service-client.js";
+import {
+	deleteDatabaseStorage,
+	postToDbService,
+} from "@/lib/db-service-client.js";
 
 import {
+	and,
 	db,
+	eq,
 	InternalUsageKind,
 	OrganizationPlan,
+	OrganizationStatus,
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
@@ -402,6 +408,18 @@ const dbQueryResponseSchema = z.union([
 	z.array(dbResultSchema),
 ]);
 
+const READ_ONLY_QUERY_MESSAGE =
+	"Only organization owners and admins can run statements that change data or schema. Your role can run read-only queries.";
+
+/**
+ * Members who cannot manage the organization query through a connection the
+ * database keeps read-only (a read-only SQLite connection or libSQL token), so
+ * the database itself refuses their writes, however the SQL is written.
+ */
+function queryMustBeReadOnly(organizationRole: string | undefined): boolean {
+	return !canManageOrganization(organizationRole);
+}
+
 const executeQueryRoute = createRoute({
 	method: "post",
 	path: "/{id}/db/{bindingName}/query",
@@ -450,6 +468,17 @@ const executeQueryRoute = createRoute({
 			},
 			description: "Unauthorized",
 		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description:
+				"The query would change the database and the caller is not an organization owner or admin",
+		},
 		404: {
 			content: {
 				"application/json": {
@@ -480,7 +509,12 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 	const { id, bindingName } = c.req.param();
 	const { query, multiple } = c.req.valid("json");
 
-	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
+	const { databaseId, organizationRole } = await verifyBindingAccessWithOrg(
+		user.id,
+		id,
+		bindingName,
+	);
+	const readOnly = queryMustBeReadOnly(organizationRole);
 
 	const method = multiple ? "multi" : "prepare";
 
@@ -490,6 +524,7 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 				databaseId,
 				method,
 				query,
+				readOnly,
 			},
 			{
 				databaseId,
@@ -500,6 +535,9 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 		);
 
 		const result = await response.json();
+		if (readOnly && response.status === 403) {
+			return c.json({ message: READ_ONLY_QUERY_MESSAGE }, 403);
+		}
 		return c.json(result);
 	} catch (error) {
 		return c.json(
@@ -1188,6 +1226,7 @@ async function verifyOrgDatabaseAccess(
 	databaseId: string,
 ): Promise<{
 	databaseId: string;
+	databaseName: string;
 	organizationId: string;
 	organizationPlan: string;
 	organizationRole: string;
@@ -1202,7 +1241,10 @@ async function verifyOrgDatabaseAccess(
 		},
 	});
 
-	if (!userOrg || !userOrg.organization) {
+	if (
+		!userOrg?.organization ||
+		userOrg.organization.status === OrganizationStatus.DELETED
+	) {
 		throw new HTTPException(403, {
 			message: "You do not have access to this organization",
 		});
@@ -1223,6 +1265,7 @@ async function verifyOrgDatabaseAccess(
 
 	return {
 		databaseId: database.id,
+		databaseName: database.name,
 		organizationId: orgId,
 		organizationPlan: userOrg.organization.plan,
 		organizationRole: userOrg.role,
@@ -1266,7 +1309,8 @@ const executeOrgQueryRoute = createRoute({
 					}),
 				},
 			},
-			description: "Access denied to organization",
+			description:
+				"Access denied to organization, or the query would change the database and the caller is not an organization owner or admin",
 		},
 		404: {
 			content: {
@@ -1298,7 +1342,12 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 	const { orgId, databaseId } = c.req.param();
 	const { query, multiple } = c.req.valid("json");
 
-	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+	const { organizationRole } = await verifyOrgDatabaseAccess(
+		user.id,
+		orgId,
+		databaseId,
+	);
+	const readOnly = queryMustBeReadOnly(organizationRole);
 
 	const method = multiple ? "multi" : "prepare";
 
@@ -1308,6 +1357,7 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 				databaseId,
 				method,
 				query,
+				readOnly,
 			},
 			{
 				databaseId,
@@ -1318,6 +1368,9 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 		);
 
 		const result = await response.json();
+		if (readOnly && response.status === 403) {
+			return c.json({ message: READ_ONLY_QUERY_MESSAGE }, 403);
+		}
 		return c.json(result);
 	} catch (error) {
 		return c.json(
@@ -2283,6 +2336,217 @@ dbRoutes.openapi(resetOrgDatabaseRoute, async (c) => {
 	const { droppedTables } = await resetDatabase(databaseId);
 
 	return c.json({ success: true, droppedTables }, 200);
+});
+
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+// Projects that still bind a database through ploy.yaml (`db` or `auth`).
+// Soft-deleted projects are skipped: the builder purges them and their bindings.
+async function findActiveDatabaseBindings(
+	tx: DbTransaction,
+	databaseId: string,
+): Promise<
+	{
+		projectId: string;
+		projectName: string;
+		bindingName: string;
+		kind: "db" | "auth";
+	}[]
+> {
+	const databaseBindings = await tx.query.projectDatabaseBinding.findMany({
+		where: { databaseId },
+		with: { project: true },
+	});
+	const authBindings = await tx.query.projectAuthBinding.findMany({
+		where: { databaseId },
+		with: { project: true },
+	});
+
+	return [
+		...databaseBindings.map((binding) => ({ binding, kind: "db" as const })),
+		...authBindings.map((binding) => ({ binding, kind: "auth" as const })),
+	].flatMap(({ binding, kind }) =>
+		binding.project && binding.project.status !== ProjectStatus.DELETED
+			? [
+					{
+						projectId: binding.project.id,
+						projectName: binding.project.name,
+						bindingName: binding.bindingName,
+						kind,
+					},
+				]
+			: [],
+	);
+}
+
+// Turso database deletes usually finish within seconds.
+const DATABASE_STORAGE_DELETE_TIMEOUT_MS = 60_000;
+
+const deleteOrgDatabaseRoute = createRoute({
+	method: "delete",
+	path: "/org/{orgId}/db/{databaseId}",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: resetConfirmationSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						id: z.string(),
+						name: z.string(),
+					}),
+				},
+			},
+			description: "Database and its storage deleted",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Only organization owners and admins can delete databases",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Database not found",
+		},
+		409: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "A project still binds the database",
+		},
+		502: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description:
+				"Dropping the storage failed; the database stays marked for deletion, retry",
+		},
+	},
+});
+
+dbRoutes.openapi(deleteOrgDatabaseRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId } = c.req.param();
+
+	const { organizationRole, databaseName } = await verifyOrgDatabaseAccess(
+		user.id,
+		orgId,
+		databaseId,
+	);
+
+	if (!canManageOrganization(organizationRole)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to delete a database",
+		});
+	}
+
+	await db.transaction(async (tx) => {
+		// Lock the row first. A deploy that binds the database meanwhile waits
+		// on this lock (foreign key check), so the binding check cannot go stale.
+		const [locked] = await tx
+			.select({ id: tables.database.id })
+			.from(tables.database)
+			.where(
+				and(
+					eq(tables.database.id, databaseId),
+					eq(tables.database.organizationId, orgId),
+				),
+			)
+			.for("update");
+		if (!locked) {
+			throw new HTTPException(404, {
+				message: "Database not found in this organization",
+			});
+		}
+
+		const bindings = await findActiveDatabaseBindings(tx, databaseId);
+		if (bindings.length > 0) {
+			const usedBy = bindings
+				.map(
+					(binding) =>
+						`${binding.projectName} (${binding.projectId}) as ${binding.kind} binding ${binding.bindingName}`,
+				)
+				.join(", ");
+			throw new HTTPException(409, {
+				message: `Database is still bound to ${usedBy}. Remove the binding from ploy.yaml and redeploy, or delete the project, first.`,
+			});
+		}
+
+		// Once committed, placement resolution (DB service, builder) refuses the
+		// database, so nothing recreates its storage while it is dropped.
+		await tx
+			.update(tables.database)
+			.set({ deletingAt: new Date() })
+			.where(eq(tables.database.id, databaseId));
+	});
+
+	// Storage before the row: if the drop fails, the marked row stays and the
+	// delete can be retried; the other order could orphan storage nothing
+	// points to anymore. The DB service resolves the namespace from the row.
+	try {
+		await deleteDatabaseStorage(databaseId, {
+			timeout: DATABASE_STORAGE_DELETE_TIMEOUT_MS,
+		});
+	} catch (error) {
+		logger.error("Failed to drop database storage", {
+			databaseId,
+			organizationId: orgId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw new HTTPException(502, {
+			message:
+				"Could not delete the database storage. The database is marked for deletion and can no longer be used; retry the delete.",
+		});
+	}
+	await db.delete(tables.database).where(eq(tables.database.id, databaseId));
+
+	logger.info("Deleted database", {
+		databaseId,
+		databaseName,
+		organizationId: orgId,
+		userId: user.id,
+	});
+
+	return c.json(
+		{ message: "Database deleted", id: databaseId, name: databaseName },
+		200,
+	);
 });
 
 export default dbRoutes;

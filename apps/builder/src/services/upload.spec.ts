@@ -10,6 +10,7 @@ import { addLogEntry } from "@/utils/add-log-entry.js";
 import {
 	ASSET_INDEX_OBJECT_NAME,
 	decodeModulePack,
+	DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES,
 	MAX_ASSET_INDEX_PATHS,
 	MAX_DYNAMIC_WORKER_CODE_BYTES,
 	MODULE_PACK_OBJECT_NAME,
@@ -275,6 +276,50 @@ describe("upload service", () => {
 				});
 			});
 
+			test.each(["..\\..\\index.js", "docs\\.\\index.html", "..?module"])(
+				"uploads no file named %s",
+				async (name) => {
+					const { outputDir, assetsDir } = await writeAssetBuild({
+						binding: "ASSETS",
+					});
+					await writeFile(join(assetsDir, name), "content");
+
+					const result = await uploadToS3(
+						outputDir,
+						testRepositoryId,
+						testDeploymentId,
+						"dynamic",
+						{ assetsDir },
+					);
+
+					expect(result.success).toBe(false);
+					expect(result.error).toContain(name);
+					expect(sentCommands()).toEqual([]);
+				},
+			);
+
+			test("names only an entrypoint within the build in the manifest", async () => {
+				await writeFile(join(testDir, "index.js"), "export default {};");
+				await writeFile(
+					join(testDir, "ploy-manifest.json"),
+					JSON.stringify({ version: 1, mainModule: "../server/index.js" }),
+				);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(true);
+				expect(
+					sentJson(
+						`sites/${testRepositoryId}/${testDeploymentId}/ploy-manifest.json`,
+					),
+				).toEqual({ version: 1, modulePack: MODULE_PACK_OBJECT_NAME });
+			});
+
 			test("fails the upload when an asset cannot be stored", async () => {
 				const { outputDir, assetsDir } = await writeAssetBuild({
 					binding: "ASSETS",
@@ -336,6 +381,29 @@ describe("upload service", () => {
 				expect(result.success).toBe(false);
 				expect(result.error).toContain("Worker bundle is too large");
 				expect(result.error).toContain("chunk.js (64.0 MiB)");
+				expect(s3Mocks.send).not.toHaveBeenCalled();
+			});
+
+			test("counts wasm twice, as the runtime loads it under two keys", async () => {
+				const limit =
+					MAX_DYNAMIC_WORKER_CODE_BYTES - DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES;
+				await writeFile(join(testDir, "worker.js"), "export default {};");
+				await writeFile(
+					join(testDir, "resvg.wasm"),
+					new Uint8Array(Math.ceil(limit / 2) + 1),
+				);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(false);
+				expect(result.error).toContain("Worker bundle is too large");
+				expect(result.error).toContain(`${String(limit)} bytes`);
+				expect(result.error).toContain("WebAssembly modules count twice");
 				expect(s3Mocks.send).not.toHaveBeenCalled();
 			});
 

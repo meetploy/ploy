@@ -2,5 +2,5 @@
 	"title": "Email",
 	"description": "Transactional email sending",
 	"icon": "Mail",
-	"pages": ["index", "workers"]
+	"pages": ["index", "workers", "dmarc-reports"]
 }

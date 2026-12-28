@@ -1,0 +1,90 @@
+/**
+ * The one place that says how long a DB request may take.
+ *
+ * Every caller of the DB service picks a budget here and sends it with the
+ * request ({@link dbRequestBudget}). The service derives its own limits from
+ * that number ({@link planDbAttempts}), so it always answers before the caller
+ * gives up and the two sides cannot drift apart.
+ */
+
+/** Milliseconds the caller waits for the whole DB request, retry included. */
+export const DB_BUDGET_HEADER = "X-Ploy-Db-Budget-Ms";
+
+/**
+ * Set to `true` on a DB error when no statement of the request was sent, so it
+ * is safe to send again. Without it, a write may have been applied.
+ */
+export const DB_NOT_SENT_HEADER = "X-Ploy-Db-Not-Sent";
+
+/** Kept back from every budget for the answer to travel to the caller. */
+export const DB_ANSWER_RESERVE_MS = 500;
+
+/** Longest pause before a read that failed outright is sent again. */
+export const DB_RETRY_DELAY_MAX_MS = 500;
+
+/**
+ * How long the handler waits for a customer worker's DB call, and how long a
+ * worker waits for the platform services that query a database on its behalf.
+ */
+export const DB_SERVICE_TIMEOUT_MS = 10_000;
+
+export const DB_BUDGETS_MS = {
+	/** A customer worker's own query, sent by the handler. */
+	worker: DB_SERVICE_TIMEOUT_MS,
+	/** Queries by services that must themselves answer a waiting worker. */
+	platform: DB_SERVICE_TIMEOUT_MS - DB_ANSWER_RESERVE_MS,
+	/**
+	 * Dashboard and API work (SQL console, table browser, user import, database
+	 * reset) and first-use table setup.
+	 */
+	console: 30_000,
+	/** Deploy-time schema changes and customer migrations. */
+	longRunning: 300_000,
+} as const;
+
+/** A read that got no answer for this long is sent again, however long the budget. */
+const MAX_READ_ATTEMPT_MS = 15_000;
+/** Below this, splitting a budget in two leaves neither attempt a fair chance. */
+const MIN_READ_ATTEMPT_MS = 250;
+
+export interface DbAttemptPlan {
+	/** Time the service has to answer, counted from the request's arrival. */
+	answerWithinMs: number;
+	/** How often a read is sent at most. A write is sent once. */
+	readAttempts: 1 | 2;
+	/** Silence after which the second read is sent. */
+	readAttemptMs: number;
+}
+
+export function planDbAttempts(budgetMs: number): DbAttemptPlan {
+	const answerWithinMs = Math.max(1, budgetMs - DB_ANSWER_RESERVE_MS);
+	const readAttemptMs = Math.min(
+		MAX_READ_ATTEMPT_MS,
+		Math.floor((answerWithinMs - DB_RETRY_DELAY_MAX_MS) / 2),
+	);
+	return readAttemptMs >= MIN_READ_ATTEMPT_MS
+		? { answerWithinMs, readAttempts: 2, readAttemptMs }
+		: { answerWithinMs, readAttempts: 1, readAttemptMs: answerWithinMs };
+}
+
+/** The header and the abort signal of one DB request, from the same number. */
+export function dbRequestBudget(budgetMs: number): {
+	headers: Record<string, string>;
+	signal: AbortSignal;
+} {
+	return {
+		headers: { [DB_BUDGET_HEADER]: String(budgetMs) },
+		signal: AbortSignal.timeout(budgetMs),
+	};
+}
+
+/** The budget a request declares, or `fallbackMs` when it declares none. */
+export function parseDbBudget(
+	header: string | null | undefined,
+	fallbackMs: number,
+): number {
+	const budgetMs = Number(header);
+	return Number.isSafeInteger(budgetMs) && budgetMs > 0
+		? Math.min(budgetMs, DB_BUDGETS_MS.longRunning)
+		: fallbackMs;
+}

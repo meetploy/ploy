@@ -1,7 +1,12 @@
 import { z } from "zod";
 
-import { db, DnsProvider, DnsRecordType, tables } from "@meetploy/db";
-import { queueDomainSync } from "@meetploy/dns";
+import { db, DnsProvider, DnsRecordType, inArray, tables } from "@meetploy/db";
+import {
+	isBrandedNameserver,
+	isDmarcRecord,
+	queueDomainSync,
+} from "@meetploy/dns";
+import { syncZoneDmarc } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import {
 	dnsRecordKey,
@@ -55,12 +60,46 @@ interface ExistingDnsRecord {
 	content: string;
 	priority: number | null;
 	flattenCname?: boolean;
+	emailDomainId?: string | null;
 }
 
 interface ConflictCandidate {
 	name: string;
 	type: string;
+	content?: string;
 	flattenCname?: boolean;
+}
+
+interface RecordAtName {
+	type: string;
+	content?: string;
+	flattenCname?: boolean;
+	/** Set on records Ploy Email writes for an email domain. */
+	emailDomainId?: string | null;
+}
+
+export const DUPLICATE_DMARC_ERROR =
+	"A DMARC record already exists at this name. Edit it instead: receivers ignore DMARC when a name has more than one.";
+
+/**
+ * A DMARC record may not join another DMARC record of the customer's at its
+ * name. Ploy Email's default DMARC record does not count: the customer's
+ * record replaces it (see `replaceManagedDmarc`).
+ */
+function isDuplicateDmarc(
+	record: { type: string; content?: string },
+	existingAtName: RecordAtName[],
+): boolean {
+	return (
+		record.content !== undefined &&
+		isDmarcRecord({ type: record.type, content: record.content }) &&
+		existingAtName.some(
+			(r) =>
+				!r.emailDomainId &&
+				r.content !== undefined &&
+				isDmarcRecord({ type: r.type, content: r.content }),
+		)
+	);
 }
 
 /**
@@ -82,13 +121,17 @@ function isPlainCname(record: { type: string; flattenCname?: boolean }) {
  * Returns the reason a record cannot be added next to `existing` records at
  * the same name, or null when it can. With `exclusiveCname`, an unflattened
  * CNAME may not share its name with anything and may not sit at the apex.
+ * A name also holds at most one customer DMARC record.
  */
 export function getDnsRecordConflict(
 	record: ConflictCandidate,
-	existingAtName: { type: string; flattenCname?: boolean }[],
+	existingAtName: RecordAtName[],
 	exclusiveCname = false,
 ): string | null {
 	const { type } = record;
+	if (isDuplicateDmarc(record, existingAtName)) {
+		return DUPLICATE_DMARC_ERROR;
+	}
 	if (
 		type === "cname" &&
 		existingAtName.some((r) => r.type === "a" || r.type === "aaaa")
@@ -127,34 +170,102 @@ export function getFlattenCnameError(input: {
 	return null;
 }
 
+/**
+ * Removes the default DMARC records Ploy Email wrote at `names`, so the
+ * customer's own DMARC record there takes over. Email domain rewrites leave a
+ * name alone once it has a customer DMARC record.
+ */
+export async function replaceManagedDmarc(
+	tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+	domainId: string,
+	names: string[],
+): Promise<string[]> {
+	if (names.length === 0) {
+		return [];
+	}
+	const managed = (
+		await tx.query.dnsRecord.findMany({
+			where: {
+				organizationDomainId: { eq: domainId },
+				name: { in: names },
+				type: DnsRecordType.TXT,
+				emailDomainId: { isNotNull: true },
+			},
+		})
+	).filter(isDmarcRecord);
+	if (managed.length === 0) {
+		return [];
+	}
+	await tx.delete(tables.dnsRecord).where(
+		inArray(
+			tables.dnsRecord.id,
+			managed.map((record) => record.id),
+		),
+	);
+	return managed.map((record) => record.name);
+}
+
+/**
+ * Detaches a Ploy Email DMARC record the customer edited, so it is theirs
+ * from now on and email domain rewrites no longer replace it.
+ */
+export function dmarcOwnershipUpdate(record: {
+	type: string;
+	content: string;
+	emailDomainId: string | null;
+}): { emailDomainId?: null } {
+	return record.emailDomainId !== null && isDmarcRecord(record)
+		? { emailDomainId: null }
+		: {};
+}
+
 /** Insert validated records for a domain; the single write path for dns_record. */
 export async function insertDnsRecords(
-	domain: { id: string; domain: string },
+	domain: { id: string; domain: string; organizationId: string },
 	inputs: CreateDnsRecordInput[],
 ) {
 	if (inputs.length === 0) {
 		return [];
 	}
 
-	const records = await db
-		.insert(tables.dnsRecord)
-		.values(
-			inputs.map((input) => ({
-				organizationDomainId: domain.id,
-				name: input.name.toLowerCase(),
-				type: DnsRecordType[
-					input.type.toUpperCase() as keyof typeof DnsRecordType
-				],
-				content: input.content,
-				ttl: input.ttl,
-				priority: input.priority ?? null,
-				flattenCname: input.flattenCname,
-				ployRouting: false,
-				proxied: input.proxied,
-			})),
-		)
-		.returning();
+	const { records, replacedDmarc } = await db.transaction(async (tx) => {
+		const replaced = await replaceManagedDmarc(
+			tx,
+			domain.id,
+			inputs
+				.filter((input) => isDmarcRecord(input))
+				.map((input) => input.name.toLowerCase()),
+		);
+		const inserted = await tx
+			.insert(tables.dnsRecord)
+			.values(
+				inputs.map((input) => ({
+					organizationDomainId: domain.id,
+					name: input.name.toLowerCase(),
+					type: DnsRecordType[
+						input.type.toUpperCase() as keyof typeof DnsRecordType
+					],
+					content: input.content,
+					ttl: input.ttl,
+					priority: input.priority ?? null,
+					flattenCname: input.flattenCname,
+					ployRouting: false,
+					proxied: input.proxied,
+				})),
+			)
+			.returning();
+		return { records: inserted, replacedDmarc: replaced };
+	});
 
+	if (replacedDmarc.length > 0) {
+		logger.info("Customer DMARC record replaced Ploy Email's default", {
+			domainId: domain.id,
+			domain: domain.domain,
+			names: replacedDmarc,
+		});
+	}
+
+	await syncZoneDmarc(domain);
 	queueDomainSync(domain.id);
 
 	for (const record of records) {
@@ -189,7 +300,7 @@ export function classifyImportCandidates(
 	exclusiveCname = false,
 ): ClassifiedImportCandidate[] {
 	const existingKeys = new Set(existing.map(dnsRecordKey));
-	const byName = new Map<string, { type: string; flattenCname?: boolean }[]>();
+	const byName = new Map<string, RecordAtName[]>();
 	for (const record of existing) {
 		const name = record.name.toLowerCase();
 		byName.set(name, [...(byName.get(name) ?? []), record]);
@@ -244,7 +355,8 @@ function isPloyNameserver(nameserver: string, assigned: string[]): boolean {
 	const customDomain = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	return (
 		assigned.some((ns) => normalizeHostname(ns) === nameserver) ||
-		nameserver.endsWith(`.ns.${normalizeHostname(customDomain)}`)
+		nameserver.endsWith(`.ns.${normalizeHostname(customDomain)}`) ||
+		isBrandedNameserver(nameserver)
 	);
 }
 
@@ -265,27 +377,49 @@ export async function lookupExternalNameservers(
 const ADDRESS_TYPES = new Set(["a", "aaaa", "cname"]);
 
 /**
- * Records the previous provider still serves that Ploy does not. An address
- * record (A/AAAA/CNAME) only counts as missing when Ploy has no address record
- * at that name at all, so deliberately re-pointing a name at Ploy is not
- * reported.
+ * Records the previous provider still serves that Ploy does not. Records that
+ * belong to a setup the user replaced in Ploy are not reported:
+ * - an address record (A/AAAA/CNAME) only counts as missing when Ploy has no
+ *   address record at that name, so re-pointing a name at Ploy is deliberate;
+ * - an MX only counts as missing when Ploy has no MX at that name, so moving
+ *   mail elsewhere does not bring the old mail servers back;
+ * - an SPF TXT only counts as missing when Ploy has neither an SPF TXT nor an
+ *   MX at that name, because SPF describes the mail setup that was replaced.
+ * Registrars often keep answering with leftovers such as email forwarding
+ * after the domain moved away, which the user cannot remove there.
  */
 export function findRecordsMissingInPloy(
 	previous: DnsRecordCandidate[],
 	ploy: ExistingDnsRecord[],
 ): DnsRecordCandidate[] {
 	const ployKeys = new Set(ploy.map(dnsRecordKey));
-	const namesWithAddress = new Set(
-		ploy
-			.filter((record) => ADDRESS_TYPES.has(record.type))
-			.map((record) => record.name.toLowerCase()),
+	const namesWith = (match: (record: ExistingDnsRecord) => boolean) =>
+		new Set(ploy.filter(match).map((record) => record.name.toLowerCase()));
+	const namesWithAddress = namesWith((record) =>
+		ADDRESS_TYPES.has(record.type),
 	);
+	const namesWithMx = namesWith((record) => record.type === "mx");
+	const namesWithSpf = namesWith(isSpfRecord);
 	return previous.filter((record) => {
 		if (ployKeys.has(dnsRecordKey(record))) {
 			return false;
 		}
-		return !(
-			ADDRESS_TYPES.has(record.type) && namesWithAddress.has(record.name)
-		);
+		const name = record.name.toLowerCase();
+		if (ADDRESS_TYPES.has(record.type)) {
+			return !namesWithAddress.has(name);
+		}
+		if (record.type === "mx") {
+			return !namesWithMx.has(name);
+		}
+		if (isSpfRecord(record)) {
+			return !namesWithSpf.has(name) && !namesWithMx.has(name);
+		}
+		return true;
 	});
+}
+
+function isSpfRecord(record: { type: string; content: string }): boolean {
+	return (
+		record.type === "txt" && /^"?v=spf1(\s|"|$)/i.test(record.content.trim())
+	);
 }

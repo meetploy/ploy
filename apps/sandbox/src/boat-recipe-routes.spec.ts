@@ -368,7 +368,10 @@ describe("confirmed native software recipe activation", () => {
 	});
 });
 
-async function activateBudgetFixture(executionLimits: unknown) {
+async function activateBudgetFixture(
+	executionLimits: unknown,
+	previous: Record<string, unknown> = {},
+) {
 	const row = readyFixture();
 	mocks.operation.mockResolvedValue(row);
 	const recipe = row.recipe as unknown as Parameters<
@@ -380,6 +383,7 @@ async function activateBudgetFixture(executionLimits: unknown) {
 	const provenance = {
 		...boatRecipeProvenance(recipe, state),
 		executionLimits,
+		...previous,
 	};
 	const existing = {
 		organizationId: row.organizationId,
@@ -439,11 +443,12 @@ async function activateBudgetFixture(executionLimits: unknown) {
 function nativeActivationBudgetTests() {
 	test.each([
 		undefined,
-		{ machineType: "small", ttlSeconds: 300 },
 		{ machineType: "large", ttlSeconds: 600 },
+		{ machineType: "small", ttlSeconds: 10801 },
 		{ machineType: "small", ttlSeconds: 86400 },
+		{ machineType: "small", ttlSeconds: "1800" },
 	])(
-		"explicit activation binds missing or different limits and increments generation %j",
+		"explicit activation rebinds missing or invalid limits to the 600s default and increments generation %j",
 		async (limits) => {
 			const { response, writes } = await activateBudgetFixture(limits);
 			expect(response.status).toBe(200);
@@ -464,6 +469,38 @@ function nativeActivationBudgetTests() {
 			});
 		},
 	);
+	test.each([300, 1800, 3600, 3601, 10800])(
+		"reactivating another recipe keeps the project's approved %is TTL",
+		async (ttlSeconds) => {
+			const { response, writes } = await activateBudgetFixture(
+				{ machineType: "small", ttlSeconds },
+				{ operationId: "previous-operation" },
+			);
+			expect(response.status).toBe(200);
+			expect(writes).toHaveLength(1);
+			expect(writes[0]).toMatchObject({
+				revision: 8,
+				provenance: {
+					operationId: "operation-fixture",
+					executionLimits: { machineType: "small", ttlSeconds },
+				},
+			});
+		},
+	);
+	test("repeated activation with a raised approved TTL stays idempotent", async () => {
+		const { response, writes } = await activateBudgetFixture({
+			machineType: "small",
+			ttlSeconds: 1800,
+		});
+		expect(response.status).toBe(200);
+		expect(writes).toHaveLength(0);
+		expect(await response.json()).toMatchObject({
+			policy: {
+				revision: 7,
+				executionLimits: { machineType: "small", ttlSeconds: 1800 },
+			},
+		});
+	});
 	test("matching approved limits make repeated activation idempotent", async () => {
 		const { response, writes } = await activateBudgetFixture({
 			machineType: "small",

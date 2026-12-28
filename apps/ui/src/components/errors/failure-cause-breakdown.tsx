@@ -1,6 +1,5 @@
 "use client";
 
-import { REQUEST_FAILURE_CAUSES } from "@meetploy/shared";
 import {
 	Card,
 	CardContent,
@@ -9,9 +8,8 @@ import {
 	Skeleton,
 } from "@meetploy/storybook";
 
-import { FAILURE_CAUSES } from "./failure-causes";
+import { FAILURE_CAUSES, shownCauses } from "./failure-causes";
 
-import type { RequestFailureCause } from "@meetploy/shared";
 import type { ReactNode } from "react";
 
 export function FailureCauseBreakdown({
@@ -19,12 +17,13 @@ export function FailureCauseBreakdown({
 	isLoading,
 	cpuLimitNote,
 }: {
-	causes: Record<RequestFailureCause, number> | undefined;
+	causes: Record<keyof typeof FAILURE_CAUSES, number> | undefined;
 	isLoading: boolean;
 	cpuLimitNote: ReactNode;
 }) {
+	const shown = shownCauses(causes ? [causes] : []);
 	const total = causes
-		? REQUEST_FAILURE_CAUSES.reduce((sum, cause) => sum + causes[cause], 0)
+		? shown.reduce((sum, cause) => sum + causes[cause], 0)
 		: 0;
 
 	return (
@@ -37,7 +36,7 @@ export function FailureCauseBreakdown({
 					<Skeleton className="h-[240px] w-full" />
 				) : (
 					<ul className="space-y-3">
-						{REQUEST_FAILURE_CAUSES.map((cause) => {
+						{shown.map((cause) => {
 							const count = causes?.[cause] ?? 0;
 							const share = total > 0 ? count / total : 0;
 							const info = FAILURE_CAUSES[cause];

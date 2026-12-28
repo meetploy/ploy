@@ -27,6 +27,9 @@ test("migration requests use a dedicated operation, never ordinary transactional
 		"http://db.test",
 	);
 	expect(JSON.parse(fetch.mock.calls[1][1].body).method).toBe("exec");
+	for (const [, init] of fetch.mock.calls) {
+		expect(init.headers["X-Ploy-Db-Budget-Ms"]).toBe("300000");
+	}
 });
 
 test("fails closed against older DB services instead of falling back to exec", async () => {
@@ -41,4 +44,14 @@ test("fails closed against older DB services instead of falling back to exec", a
 		),
 	).rejects.toThrow("HTTP 400");
 	expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("the readiness probe outlasts the DB service provisioning a new database", async () => {
+	// apps/db holds a new database's first query for up to 60s
+	// (TURSO_DATABASE_READY_TIMEOUT_MS) plus the Turso API calls before it; a 5s
+	// probe failed first deploys.
+	const { DATABASE_READY_PROBE_TIMEOUT_MS } = await import("./db-service.js");
+	expect(DATABASE_READY_PROBE_TIMEOUT_MS).toBeGreaterThanOrEqual(
+		60_000 + 15_000,
+	);
 });

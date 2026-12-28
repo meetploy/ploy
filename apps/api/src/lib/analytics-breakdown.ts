@@ -1,6 +1,4 @@
-import { db, sql } from "@meetploy/db";
-
-import type { AnalyticsDimension } from "@meetploy/db";
+import { AnalyticsDimension, db, readCountedHours, sql } from "@meetploy/db";
 
 export interface BreakdownRow {
 	key: string;
@@ -53,4 +51,26 @@ export async function sumBreakdown(
 	`);
 
 	return result.rows as unknown as BreakdownRow[];
+}
+
+/**
+ * Responses per status code. Requests that were only counted are known by the
+ * class of their status, such as "2xx".
+ */
+export async function sumStatusCodes(projectIds: string[], since: Date) {
+	const [logged, counted] = await Promise.all([
+		sumBreakdown(projectIds, AnalyticsDimension.STATUS_CODE, since),
+		readCountedHours(db, projectIds, since),
+	]);
+	const counts = new Map(logged.map((row) => [row.key, row.count]));
+	for (const { statusClasses } of counted) {
+		for (const [key, count] of Object.entries(statusClasses)) {
+			if (count > 0) {
+				counts.set(key, (counts.get(key) ?? 0) + count);
+			}
+		}
+	}
+	return [...counts]
+		.map(([statusCode, count]) => ({ statusCode, count }))
+		.sort((a, b) => a.statusCode.localeCompare(b.statusCode));
 }

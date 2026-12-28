@@ -4,6 +4,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
+import { assertSessionActive } from "@/auth/session-check.js";
 
 import { db, tables, sql } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -12,6 +13,19 @@ import { getClientIp } from "@meetploy/shared";
 import { nativeOauth } from "./oauth-native.js";
 
 import type { ServerTypes } from "@/vars.js";
+
+/** Compares digests so the time taken reveals nothing about the secret. */
+function clientSecretMatches(
+	provided: string | undefined,
+	expected: string | null,
+): boolean {
+	if (!provided || !expected) {
+		return false;
+	}
+	const digest = (value: string) =>
+		crypto.createHash("sha256").update(value).digest();
+	return crypto.timingSafeEqual(digest(provided), digest(expected));
+}
 
 interface OAuthClient {
 	clientId: string;
@@ -142,6 +156,8 @@ oauth.openapi(authorize, async (c) => {
 		state: state || null,
 	});
 
+	await assertSessionActive(session.session.id);
+
 	logger.info("OAuth authorization code generated", {
 		userId: session.user.id,
 		clientId: client_id,
@@ -229,7 +245,19 @@ oauth.openapi(token, async (c) => {
 		}
 		body = parseResult.data;
 	} else {
-		const parseResult = tokenRequestSchema.safeParse(await c.req.json());
+		let json: unknown;
+		try {
+			json = await c.req.json();
+		} catch {
+			return c.json(
+				{
+					error: "invalid_request",
+					error_description: "Request body must be valid JSON",
+				},
+				400 as const,
+			);
+		}
+		const parseResult = tokenRequestSchema.safeParse(json);
 		if (!parseResult.success) {
 			return c.json(
 				{
@@ -256,7 +284,10 @@ oauth.openapi(token, async (c) => {
 	}
 
 	// Only validate client_secret for non-public clients
-	if (!client.isPublic && client_secret !== client.clientSecret) {
+	if (
+		!client.isPublic &&
+		!clientSecretMatches(client_secret, client.clientSecret)
+	) {
 		return c.json(
 			{
 				error: "invalid_client",

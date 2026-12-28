@@ -1,9 +1,13 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { and, eq } from "drizzle-orm";
 
-import { eq, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-postgres";
-
-import { db, SandboxStatus, tables, pool, relations } from "@meetploy/db";
+import {
+	acquireLock,
+	db,
+	releaseLock,
+	renewLock,
+	SandboxStatus,
+	tables,
+} from "@meetploy/db";
 import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
@@ -17,10 +21,11 @@ import {
 	type SandboxRuntime,
 	type SandboxStore,
 } from "@meetploy/sandbox-core";
-import { createAIToken } from "@meetploy/shared";
+import { createAIToken, isSandboxCapabilityProfile } from "@meetploy/shared";
 
 import { resolveNativeProjectLaunch } from "./boat-project-policy.js";
 import { BoatRuntime, validateBoatEnv } from "./boat-runtime.js";
+import { deletionRefusals } from "./deletion-refusals.js";
 import {
 	ensureSandboxNetwork,
 	isolationEnabled,
@@ -35,6 +40,7 @@ import {
 
 import type { StoredExecutionLease } from "@meetploy/sandbox-core";
 import type {
+	SandboxCapabilityProfile,
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
 	SandboxScope,
@@ -51,7 +57,7 @@ function createRuntime(): SandboxRuntime {
 	const provider = (process.env.SANDBOX_PROVIDER ?? "docker").toLowerCase();
 	if (provider === "boat") {
 		logger.info("Sandbox provider: boat (hosted)");
-		return new BoatRuntime({ logger });
+		return new BoatRuntime({ logger, deletionRefusals });
 	}
 	if (provider !== "docker") {
 		logger.warn(
@@ -79,10 +85,10 @@ const AI_TOKEN_TTL_MS = Number(
 const aiTokenIssuedAt = new Map<string, number>();
 
 type SandboxRow = typeof tables.sandbox.$inferSelect;
-type SandboxDatabase = Omit<typeof db, "$client">;
-// Lifecycle queries share the lock's connection instead of acquiring a second one.
-const lifecycleDatabase = new AsyncLocalStorage<SandboxDatabase>();
-const database = () => lifecycleDatabase.getStore() ?? db;
+// Lifecycle work spans provider round-trips that can take minutes, so it is
+// fenced by a renewed lease row rather than a session lock that would pin a
+// pooled connection for the whole operation.
+const LIFECYCLE_LEASE_MS = 60_000;
 
 function toRecord(row: SandboxRow): SandboxRecord {
 	return {
@@ -96,6 +102,7 @@ function toRecord(row: SandboxRow): SandboxRecord {
 		protectedLease:
 			row.protectedLease as unknown as StoredExecutionLease | null,
 		creationAttempt: row.creationAttempt,
+		destroyedReason: row.destroyedReason,
 		lastActiveAt: row.lastActiveAt,
 		projectId: row.projectId,
 		organizationId: row.organizationId,
@@ -108,44 +115,35 @@ function toRecord(row: SandboxRow): SandboxRecord {
 export const dbStore: SandboxStore = {
 	async withLifecycleLock(scope, run) {
 		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
-		if (lifecycleDatabase.getStore()) {
-			throw new Error("Nested sandbox lifecycle locks are not supported");
+		const owner = await acquireLock(key, LIFECYCLE_LEASE_MS / 60_000);
+		if (!owner) {
+			throw new Error("Sandbox lifecycle operation in progress; retry later");
 		}
-		const client = await pool.connect();
-		let locked = false;
-		let discard = true;
-		try {
-			const scoped = drizzle({ client, relations });
-			const result = await scoped.execute<{ locked: boolean }>(
-				sql`select pg_try_advisory_lock(hashtextextended(${key}, 0)) as locked`,
+		const renewal = setInterval(() => {
+			renewLock(key, owner).then(
+				(held) => {
+					if (!held) {
+						logger.warn("Sandbox lifecycle lease lost", {
+							projectId: scope.projectId,
+						});
+					}
+				},
+				(err: unknown) => {
+					logger.warn("Sandbox lifecycle lease renewal failed", { err });
+				},
 			);
-			const acquired = result.rows[0]?.locked;
-			if (typeof acquired !== "boolean") {
-				throw new Error("Sandbox lifecycle lock unavailable");
-			}
-			locked = acquired;
-			discard = false;
-			if (!locked) {
-				throw new Error("Sandbox lifecycle operation in progress; retry later");
-			}
-			return await lifecycleDatabase.run(scoped, run);
+		}, LIFECYCLE_LEASE_MS / 3);
+		try {
+			return await run();
 		} finally {
-			if (locked) {
-				try {
-					const result = await client.query<{ unlocked: boolean }>(
-						"select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked",
-						[key],
-					);
-					discard = !result.rows[0]?.unlocked;
-				} catch {
-					discard = true;
-				}
-			}
-			client.release(discard);
+			clearInterval(renewal);
+			await releaseLock(key, owner).catch((err: unknown) => {
+				logger.warn("Sandbox lifecycle lease release failed", { err });
+			});
 		}
 	},
 	async find(scope) {
-		const row = await database().query.sandbox.findFirst({
+		const row = await db.query.sandbox.findFirst({
 			where: {
 				projectId: { eq: scope.projectId },
 				externalId: { eq: scope.externalId },
@@ -154,7 +152,7 @@ export const dbStore: SandboxStore = {
 		return row ? toRecord(row) : null;
 	},
 	async create(scope, init) {
-		const [row] = await database()
+		const [row] = await db
 			.insert(tables.sandbox)
 			.values({
 				organizationId: scope.organizationId,
@@ -169,11 +167,13 @@ export const dbStore: SandboxStore = {
 		return toRecord(row);
 	},
 	async update(id, patch) {
-		const set: Partial<typeof tables.sandbox.$inferInsert> = {
-			lastActiveAt: new Date(),
-		};
+		// Automatic retirement is not activity; keep the real last-active time.
+		const set: Partial<typeof tables.sandbox.$inferInsert> =
+			patch.destroyedReason ? {} : { lastActiveAt: new Date() };
 		if (patch.status !== undefined) {
 			set.status = patch.status as SandboxStatus;
+			set.destroyedReason =
+				patch.status === "destroyed" ? (patch.destroyedReason ?? null) : null;
 		}
 		if (patch.containerId !== undefined) {
 			set.containerId = patch.containerId;
@@ -196,7 +196,7 @@ export const dbStore: SandboxStore = {
 		if (patch.keepAlive !== undefined) {
 			set.keepAlive = patch.keepAlive;
 		}
-		const [row] = await database()
+		const [row] = await db
 			.update(tables.sandbox)
 			.set(set)
 			.where(eq(tables.sandbox.id, id))
@@ -204,16 +204,45 @@ export const dbStore: SandboxStore = {
 		return toRecord(row);
 	},
 	async touch(id) {
-		await database()
+		await db
 			.update(tables.sandbox)
 			.set({ lastActiveAt: new Date() })
 			.where(eq(tables.sandbox.id, id));
+	},
+	runs: {
+		async touch(id) {
+			const rows = await db
+				.update(tables.sandbox)
+				.set({ lastActiveAt: new Date() })
+				.where(
+					and(
+						eq(tables.sandbox.id, id),
+						eq(tables.sandbox.status, SandboxStatus.RUNNING),
+					),
+				)
+				.returning({ id: tables.sandbox.id });
+			return rows.length > 0;
+		},
+		async moveStatus(id, from, to, only) {
+			const rows = await db
+				.update(tables.sandbox)
+				.set({ status: to as SandboxStatus })
+				.where(
+					and(
+						eq(tables.sandbox.id, id),
+						eq(tables.sandbox.status, from as SandboxStatus),
+						only && eq(tables.sandbox.lastActiveAt, only.lastActiveAt),
+					),
+				)
+				.returning({ id: tables.sandbox.id });
+			return rows.length > 0;
+		},
 	},
 	async listIdle() {
 		// The number of running sandboxes is bounded, so fetch them and apply the
 		// per-sandbox `sleepAfterS` cutoff in JS rather than a column-expression
 		// SQL comparison. keepAlive sandboxes are never suspended.
-		const rows = await database().query.sandbox.findMany({
+		const rows = await db.query.sandbox.findMany({
 			where: {
 				status: { eq: SandboxStatus.RUNNING },
 				keepAlive: false,
@@ -302,7 +331,7 @@ async function mintAiToken(
 	) {
 		return undefined;
 	}
-	const project = await database().query.project.findFirst({
+	const project = await db.query.project.findFirst({
 		where: { id: { eq: scope.projectId } },
 		columns: { ai: true },
 	});
@@ -326,7 +355,7 @@ export async function refreshAiTokens(): Promise<number> {
 	if (!process.env.SANDBOX_AI_URL) {
 		return 0;
 	}
-	const rows = await database().query.sandbox.findMany({
+	const rows = await db.query.sandbox.findMany({
 		where: { status: { eq: SandboxStatus.RUNNING } },
 	});
 	let refreshed = 0;
@@ -432,7 +461,7 @@ async function hasProjectSandboxPolicy(
 	scope: Pick<SandboxScope, "projectId" | "organizationId">,
 ): Promise<boolean> {
 	const configured = projectSandboxPolicy(scope);
-	const stored = await database().query.sandboxProjectPolicy.findFirst({
+	const stored = await db.query.sandboxProjectPolicy.findFirst({
 		where: { projectId: scope.projectId },
 	});
 	if (stored && stored.organizationId !== scope.organizationId) {
@@ -448,7 +477,7 @@ export async function resolveBaseProjectLaunch(
 	if (scope.externalId.startsWith("ploy-build:")) {
 		return launch;
 	}
-	const stored = await database().query.sandboxProjectPolicy.findFirst({
+	const stored = await db.query.sandboxProjectPolicy.findFirst({
 		where: { projectId: scope.projectId },
 	});
 	if (stored?.provider === "boat") {
@@ -463,7 +492,7 @@ export async function resolveBaseProjectLaunch(
 			existing,
 			runtime.name,
 			stored,
-			database(),
+			db,
 		);
 	}
 	if (stored && (!stored.image || stored.provider !== "docker")) {
@@ -471,11 +500,7 @@ export async function resolveBaseProjectLaunch(
 			"Project recipe requires provider-native verification before execution",
 		);
 	}
-	if (
-		stored &&
-		stored.capabilityProfile !== "isolated" &&
-		stored.capabilityProfile !== "task-supervisor"
-	) {
+	if (stored && !isSandboxCapabilityProfile(stored.capabilityProfile)) {
 		throw new Error("Unsupported stored sandbox capability profile");
 	}
 	return resolveProjectLaunch(
@@ -488,9 +513,8 @@ export async function resolveBaseProjectLaunch(
 			? {
 					...stored,
 					image: stored.image!,
-					capabilityProfile: stored.capabilityProfile as
-						| "isolated"
-						| "task-supervisor",
+					capabilityProfile:
+						stored.capabilityProfile as SandboxCapabilityProfile,
 				}
 			: undefined,
 	);

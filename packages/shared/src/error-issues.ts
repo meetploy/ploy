@@ -71,6 +71,8 @@ export interface ErrorIssue {
 	timestamps: string[];
 	/** Distinct request paths; `paths` lists only the most frequent. */
 	pathCount: number;
+	/** `metadata.source` of the logs: `worker`, `email`, `cron`, …; null when unset. */
+	source: string | null;
 }
 
 export interface ErrorIssueGroups {
@@ -298,9 +300,15 @@ function hash(input: string): string {
 
 /**
  * The key two occurrences of the same error share. Line and column numbers
- * are left out, since they move with every deploy.
+ * are left out, since they move with every deploy. Logs Ploy writes for a
+ * failure outside a request (a cron run, a dead-lettered queue message, …)
+ * name what failed in `metadata.issueKey`, so the same error in two cron
+ * jobs is two issues.
  */
-export function errorFingerprint(error: ParsedError): string {
+export function errorFingerprint(
+	error: ParsedError,
+	issueKey: string | null = null,
+): string {
 	const appFrames = error.frames.filter((frame) => frame.inApp);
 	const frames = (appFrames.length > 0 ? appFrames : error.frames).slice(
 		0,
@@ -310,6 +318,7 @@ export function errorFingerprint(error: ParsedError): string {
 	// bundled deployment, so they alone can't tell two bugs apart.
 	const named = frames.some((frame) => frame.function !== null);
 	const parts = [
+		...(issueKey ? [issueKey] : []),
 		error.type ?? "",
 		...frames.map(frameLabel),
 		...(named ? [] : [normalizeErrorMessage(error.value)]),
@@ -338,6 +347,14 @@ function requestPath(requestUrl: string): string {
 	} catch {
 		return requestUrl;
 	}
+}
+
+function metadataString(metadata: unknown, key: string): string | null {
+	if (!isRecord(metadata)) {
+		return null;
+	}
+	const value = metadata[key];
+	return typeof value === "string" && value ? value : null;
 }
 
 function isDispatcherLog(metadata: unknown): boolean {
@@ -420,8 +437,14 @@ export function groupErrorEvents(events: ErrorEventInput[]): ErrorIssueGroups {
 
 	counted.sort((a, b) => b.event.timestamp.localeCompare(a.event.timestamp));
 	for (const { event, parsed, path } of counted) {
-		const fingerprint = errorFingerprint(parsed);
-		allPaths.add(path);
+		const fingerprint = errorFingerprint(
+			parsed,
+			metadataString(event.metadata, "issueKey"),
+		);
+		// Empty for a log stored while request logs of the project were off.
+		if (path) {
+			allPaths.add(path);
+		}
 
 		let issue = issues.get(fingerprint);
 		if (!issue) {
@@ -442,6 +465,7 @@ export function groupErrorEvents(events: ErrorEventInput[]): ErrorIssueGroups {
 				events: [],
 				timestamps: [],
 				pathCount: 0,
+				source: metadataString(event.metadata, "source"),
 			};
 			issues.set(fingerprint, issue);
 			pathCounts.set(fingerprint, new Map());
@@ -453,7 +477,9 @@ export function groupErrorEvents(events: ErrorEventInput[]): ErrorIssueGroups {
 		issue.timestamps.push(event.timestamp);
 		deployments.get(fingerprint)?.add(event.deploymentId);
 		const counts = pathCounts.get(fingerprint);
-		counts?.set(path, (counts.get(path) ?? 0) + 1);
+		if (path) {
+			counts?.set(path, (counts.get(path) ?? 0) + 1);
+		}
 		if (issue.events.length < MAX_ISSUE_EVENTS) {
 			issue.events.push({
 				id: event.id,

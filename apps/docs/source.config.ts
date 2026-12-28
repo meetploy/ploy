@@ -9,7 +9,9 @@ import {
 // see https://fumadocs.vercel.app/docs/mdx/collections#define-docs
 export const docs = defineDocs({
 	docs: {
-		schema: frontmatterSchema,
+		schema: frontmatterSchema.extend({
+			seoTitle: frontmatterSchema.shape.title.optional(),
+		}),
 		postprocess: {
 			includeProcessedMarkdown: true,
 		},

@@ -15,7 +15,7 @@
 	},
 	"dependencies": {
 		"@boatdev/sdk": "1.5.0",
-		"@hono/node-server": "^1.19.18",
+		"@hono/node-server": "^2.1.11",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
@@ -27,6 +27,6 @@
 		"zod": "4.6.7"
 	},
 	"devDependencies": {
-		"typescript": "^5.7.3"
+		"typescript": "7.1.2"
 	}
 }

@@ -1,6 +1,7 @@
 ---
 title: Databases
-description: Add SQLite databases to your workers with Ploy.
+seoTitle: SQLite Databases for Serverless Workers
+description: Add a SQLite database binding to your Ploy worker in ploy.yaml, generate types with ploy types, and query it with prepare(), all(), first(), and run().
 icon: Database
 ---
 
@@ -137,6 +138,26 @@ console.log(result.meta.changes); // 1
 console.log(result.meta.last_row_id); // 1
 ```
 
+### RETURNING - Read Back Written Rows
+
+Add a `RETURNING` clause to an `INSERT`, `UPDATE` or `DELETE` to get the rows it
+wrote in `results`, with `meta.changes` still counting the affected rows. ORMs
+rely on this for calls such as Drizzle's `.returning()`.
+
+```typescript
+const { results, meta } = await env.DB.prepare(
+	"INSERT INTO users (name) VALUES (?) RETURNING id, name",
+)
+	.bind("Carol")
+	.all<{ id: number; name: string }>();
+
+console.log(results); // [{ id: 2, name: "Carol" }]
+console.log(meta.changes); // 1
+```
+
+Any statement that produces rows returns them, including `WITH … SELECT`
+queries and statements preceded by a comment.
+
 ### exec() - Run Raw SQL
 
 ```typescript
@@ -173,8 +194,8 @@ const result = await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?")
 result.meta;
 // {
 //   duration: 0.42,     // milliseconds spent executing the statement
-//   rows_read: 0,       // rows the statement read
-//   rows_written: 1,    // rows the statement wrote
+//   rows_read: 1,       // rows the statement scanned
+//   rows_written: 1,    // rows the statement wrote, including index entries
 //   changes: 1,         // rows the statement affected
 //   last_row_id: 1,     // rowid of the last inserted row, 0 if none
 //   changed_db: true    // whether the statement modified the database
@@ -198,7 +219,12 @@ if (meta.changes === 0) {
 ```
 
 `rows_read` and `rows_written` are usage counters that drive billing, so treat
-them as metering data rather than as an affected-row count.
+them as metering data rather than as an affected-row count. `rows_read` counts
+every row the database scans to answer a query, not only the rows it returns: a
+`SELECT` that filters on a column without an index reads the whole table even
+when it matches nothing. `rows_written` also counts each index entry a write
+updates. Query Insights shows the same counters per query, so sort it by rows
+read to find the scans worth an index.
 
 ## Vector search
 
@@ -337,6 +363,40 @@ Exceeding a limit rejects the request before it reaches SQLite — a `batch()` t
 `exec()` gets its own, roomier caps because migrations run as a single script holding many statements. Each statement inside the script is still held to the per-statement limits, and migrations are checked during `ploy dev` too, so an oversized migration fails locally rather than at deploy time.
 
 Self-hosted deployments can raise or lower each cap with the `DB_MAX_SQL_LENGTH_BYTES`, `DB_MAX_SQL_BOUND_PARAMS`, `DB_MAX_BATCH_STATEMENTS`, `DB_MAX_EXEC_LENGTH_BYTES`, and `DB_MAX_EXEC_STATEMENTS` environment variables. Set the same values for the emulator to mirror a tuned deployment during development.
+
+With `DB_STORAGE_MODE=turso-cloud`, `DB_MAX_UNANSWERED_STATEMENTS` controls when the DB service stops sending statements to a database that no longer answers: after `100` in a row without a single answer. Any answer starts the count again. `off` removes the limit. Each instance of the service counts for itself.
+
+## Timeouts and retries
+
+A database call from your worker is answered within 10 seconds. If the database does not respond in that time, the call throws an error with `status` `503`; left uncaught, your worker answers with `503`.
+
+- **Reads** (a single `SELECT`) that get no response are sent a second time within those 10 seconds, so a short stall usually shows up only as a slower query. If the database answers nothing at all, the second attempt may have to wait for its next answer, and is left out when none comes in time.
+- **Everything else** counts as a write and is sent once. If a write times out, treat it as possibly applied unless the error has `notSent` set to `true`. Ploy never repeats it for you, because that could apply it twice.
+
+When many statements in a row get no answer at all, Ploy holds further ones back and sends only one from time to time until the database answers again. A statement whose 10 seconds end before it was sent fails with `status` `503` and `notSent` `true`, and nothing was applied.
+
+To repeat a write safely, make it idempotent, for example with an ID you create before the first attempt. Wait a moment before the repeat, so that a busy database can catch up:
+
+```typescript
+const id = crypto.randomUUID();
+const insert = env.DB.prepare(
+	"INSERT INTO orders (id, total) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
+).bind(id, total);
+
+try {
+	await insert.run();
+} catch (error) {
+	if ((error as { status?: number }).status !== 503) {
+		throw error;
+	}
+	await new Promise((resolve) =>
+		setTimeout(resolve, 1000 + Math.random() * 1000),
+	);
+	await insert.run();
+}
+```
+
+Migrations that run during a deployment have their own limit of 5 minutes per file.
 
 ## Next Steps
 

@@ -79,16 +79,15 @@ declare global {
 		| URLSearchParams
 		| ReadableStream;
 	type RequestInfo = string | Request | URL;
-	type RequestRedirect = "follow" | "error" | "manual";
+	// Ploy's runtime rejects `redirect: "error"` with a TypeError when the
+	// Request is built, so it is left out here. Use "manual" and check
+	// `response.status` (3xx) instead.
+	type RequestRedirect = "follow" | "manual";
 	type RequestMode = "navigate" | "same-origin" | "no-cors" | "cors";
 	type RequestCredentials = "omit" | "same-origin" | "include";
-	type RequestCache =
-		| "default"
-		| "no-store"
-		| "reload"
-		| "no-cache"
-		| "force-cache"
-		| "only-if-cached";
+	// Any other `cache` value (including "default") throws
+	// `TypeError: Unsupported cache mode`. Omit `cache` for the default.
+	type RequestCache = "no-store" | "no-cache";
 	type ReferrerPolicy =
 		| ""
 		| "no-referrer"
@@ -297,7 +296,7 @@ declare global {
 		readonly keepalive: boolean;
 		readonly mode: RequestMode;
 		readonly credentials: RequestCredentials;
-		readonly cache: RequestCache;
+		readonly cache: RequestCache | undefined;
 		readonly referrerPolicy: ReferrerPolicy;
 		readonly body: ReadableStream | null;
 		readonly bodyUsed: boolean;
@@ -633,7 +632,29 @@ declare global {
 	): T;
 	function atob(data: string): string;
 	function btoa(data: string): string;
+	/**
+	 * @deprecated `redirect: "error"` is not supported on Ploy: the call
+	 * rejects with `TypeError: Invalid redirect value`. Use
+	 * `redirect: "manual"` and treat a 3xx `response.status` as the error.
+	 *
+	 * Projects with the "dom" lib keep the DOM `RequestInit`, so narrowing
+	 * `RequestRedirect` alone cannot reject the literal there. This overload
+	 * is picked first instead: the editor flags it as deprecated, and using
+	 * the result fails to typecheck.
+	 */
+	function fetch(
+		input: RequestInfo | URL,
+		init: RequestInit & { redirect: "error" },
+	): Promise<PloyUnsupportedFetchRedirect>;
 	function fetch(input: RequestInfo, init?: RequestInit): Promise<Response>;
+
+	/**
+	 * What `fetch(url, { redirect: "error" })` resolves to in the types: not a
+	 * Response, because at runtime the call always rejects.
+	 */
+	interface PloyUnsupportedFetchRedirect {
+		readonly 'redirect: "error" is not supported on Ploy. Use "manual" and check response.status': never;
+	}
 
 	// --- Events (minimal, for AbortSignal) ---
 

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { registerVectorFunctions, splitSqlStatements } from "@meetploy/shared";
 
-import { executeMigration } from "./libsql.js";
+import { executeMigration, startDbDeadline } from "./libsql.js";
 import { executeBasicMigration } from "./migration.js";
 
 type Outcome = { value: unknown } | { error: string };
@@ -247,6 +247,7 @@ describe("migrations with vector columns and virtual tables", () => {
 			await executeMigration(
 				{ databaseId: randomUUID(), storageGroupId: "test", url },
 				VECTOR_MIGRATION,
+				startDbDeadline(30_000),
 			);
 
 			expect(

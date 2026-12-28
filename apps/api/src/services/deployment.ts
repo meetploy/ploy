@@ -5,6 +5,8 @@ import {
 	NumberDictionary,
 } from "unique-names-generator";
 
+import { assertProjectOrganizationActive } from "@/lib/billing.js";
+
 import { db, DeploymentStatus, ProjectStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { getMaxBranchLength, sanitizeBranchForUrl } from "@meetploy/shared";
@@ -138,6 +140,8 @@ export async function createPendingDeployment(
 	clearCache = false,
 ): Promise<string> {
 	try {
+		await assertProjectOrganizationActive(projectId);
+
 		// Check if a deployment already exists for this project + commit + branch
 		const existingDeployment = await db.query.deployment.findFirst({
 			where: {

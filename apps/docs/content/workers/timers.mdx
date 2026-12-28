@@ -1,6 +1,7 @@
 ---
 title: Timers
-description: Schedule durable one-shot and recurring timers that fire your worker at a specified time.
+seoTitle: "Durable Timers: One-Shot and Recurring"
+description: Schedule durable one-shot and recurring timers that fire your Ploy worker's timer handler at a set time, with optional payloads and intervalMs for repeats.
 icon: Bell
 ---
 
@@ -133,6 +134,14 @@ async timer(event, env, ctx) {
 	Timers that throw an error are automatically retried after a short backoff.
 	Make your timer handler idempotent to handle duplicate deliveries.
 </Callout>
+
+## Delivery
+
+A timer fires at least once, so make your handler safe to run more than once:
+
+- If your handler throws, the timer fires again, about a minute after it last fired or a few seconds after a longer run. This has no maximum number of attempts.
+- A handler can take up to 30 minutes. After that, the timer fires again, although your handler may still be running.
+- If a run is interrupted before its result is recorded, for example by a platform restart, the timer fires again about a minute later.
 
 ## Recurring Timers
 

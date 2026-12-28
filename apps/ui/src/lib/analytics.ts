@@ -24,6 +24,7 @@ export type CtaLocation =
 	| "pricing"
 	| "comparison"
 	| "features"
+	| "enterprise"
 	| "blog"
 	| "changelog";
 
@@ -57,6 +58,10 @@ export interface AnalyticsEventMap {
 		link_text?: string;
 		location: CtaLocation;
 	};
+	/** "Onboard your agent to Ploy" prompt copied to the clipboard. */
+	agent_setup_prompt_copied: {
+		location: CtaLocation | "dashboard";
+	};
 	/** Pricing section scrolled into view. Fires once per page load. */
 	pricing_viewed: {
 		source: string;
@@ -77,6 +82,9 @@ export interface AnalyticsEventMap {
 		position: number;
 	};
 	comparison_viewed: {
+		competitor: string;
+	};
+	alternatives_viewed: {
 		competitor: string;
 	};
 	blog_post_viewed: {
@@ -256,7 +264,17 @@ export interface AnalyticsEventMap {
 	checkout_started: {
 		plan: string;
 		billing_cycle: BillingCycle;
-		location: "pricing" | "billing_settings";
+		location: "pricing" | "billing_settings" | "onboarding";
+		trial?: boolean;
+	};
+	/** An invite code waived the card requirement during onboarding. */
+	invite_code_redeemed: {
+		location: "onboarding";
+	};
+	/** Checkout completed and the free trial started. */
+	trial_started: {
+		plan: string;
+		location: "onboarding";
 	};
 	checkout_failed: {
 		plan: string;

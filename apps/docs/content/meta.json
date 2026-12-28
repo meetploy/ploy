@@ -6,6 +6,7 @@
 	"pages": [
 		"---Getting Started---",
 		"index",
+		"sign-up",
 		"---Platform---",
 		"platform",
 		"---Workers---",
@@ -27,6 +28,7 @@
 		"---Tools---",
 		"cli",
 		"agent-sdk",
+		"agent-setup",
 		"ai-skills",
 		"---Self-Hosting---",
 		"self-host",

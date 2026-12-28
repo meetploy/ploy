@@ -1,6 +1,6 @@
 ---
 title: Social sign-in
-description: Let users sign in with Google, Apple, or GitHub.
+description: Set up Google, Apple, and GitHub sign-in for Ploy Auth with your own OAuth credentials, start sign-in from your app, and call provider APIs as the user.
 icon: Users
 ---
 
@@ -165,18 +165,20 @@ When the access token expires within a minute, Ploy refreshes it first if the pr
 
 When sign-in does not complete, the user is sent back to `redirectTo` with a `ploy_auth_error` parameter. `useAuth().redirectError` exposes it and removes it from the URL.
 
-| Code                       | Meaning                                                                                    |
-| -------------------------- | ------------------------------------------------------------------------------------------ |
-| `access_denied`            | The user cancelled at the provider                                                         |
-| `account_exists`           | An account with this email exists and the provider did not verify the email                |
-| `email_required`           | The provider did not share a verified email address                                        |
-| `signups_disabled`         | No account exists for this identity and sign-ups are off                                   |
-| `plus_address_not_allowed` | No account exists and the provider's email has a `+` tag the project refuses               |
-| `email_domain_blocked`     | No account exists and the provider's email is on a blocked disposable or forwarding domain |
-| `invalid_state`            | The sign-in attempt expired (after 10 minutes) or was tampered with                        |
-| `provider_disabled`        | The provider was turned off during sign-in                                                 |
-| `rate_limited`             | Too many attempts from this IP                                                             |
-| `oauth_failed`             | The provider rejected the code exchange                                                    |
+| Code                       | Meaning                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `access_denied`            | The user cancelled at the provider                                                                           |
+| `account_exists`           | An account with this email exists and the provider did not verify the email                                  |
+| `email_required`           | The provider did not share a verified email address                                                          |
+| `signups_disabled`         | No account exists for this identity and sign-ups are off                                                     |
+| `plus_address_not_allowed` | No account exists and the provider's email has a `+` tag the project refuses                                 |
+| `email_domain_blocked`     | No account exists and the provider's email is on a blocked, disposable or forwarding domain                  |
+| `ip_blocked`               | No account exists and the sign-up comes from an IP address with a record of abuse                            |
+| `invalid_state`            | The sign-in attempt expired (after 10 minutes) or was tampered with                                          |
+| `provider_disabled`        | The provider was turned off during sign-in                                                                   |
+| `rate_limited`             | Too many attempts from this IP                                                                               |
+| `unauthorized`             | The account changed during sign-in, for example because its owner reset the password. Signing in again works |
+| `oauth_failed`             | The provider rejected the code exchange                                                                      |
 
 ## Account linking
 
@@ -193,9 +195,9 @@ A provider email that is not verified is never linked to an existing account.
 	**Takeover protection.** Ploy does not verify emails for password and passkey
 	sign-ups, so anyone could register an address they don't own. When a verified
 	provider identity links to such an unverified account, Ploy first removes its
-	password and passkeys and revokes its sessions, then marks the email verified.
-	The owner of the email keeps the account; whoever registered it without owning
-	it loses access.
+	password, passkeys and linked providers and revokes its sessions, then marks
+	the email verified. The owner of the email keeps the account; whoever
+	registered it without owning it loses access.
 </Callout>
 
 ## Lifecycle hooks

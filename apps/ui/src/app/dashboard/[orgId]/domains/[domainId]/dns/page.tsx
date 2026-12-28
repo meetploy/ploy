@@ -71,6 +71,7 @@ interface DnsRecord {
 	projectId: string | null;
 	branch: string | null;
 	proxied: boolean;
+	emailDomainId: string | null;
 }
 
 interface OrganizationDomain {
@@ -658,6 +659,11 @@ export default function DnsRecordsPage() {
 											<TableCell>
 												<Tag>{record.type.toUpperCase()}</Tag>
 												{record.ployRouting && <Tag className="ml-1">Ploy</Tag>}
+												{record.emailDomainId && (
+													<span title="Managed by Ploy Email. Ploy rewrites this record; editing a DMARC record makes it yours.">
+														<Tag className="ml-1">Email</Tag>
+													</span>
+												)}
 												{record.flattenCname && (
 													<Tag className="ml-1">Flattened</Tag>
 												)}

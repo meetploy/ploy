@@ -13,7 +13,7 @@
 		"validate:libsql": "tsx scripts/validate-libsql.ts"
 	},
 	"dependencies": {
-		"@hono/node-server": "^1.19.18",
+		"@hono/node-server": "^2.1.11",
 		"@libsql/client": "^0.17.3",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
@@ -21,11 +21,10 @@
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"better-sqlite3": "^12.6.2",
-		"decimal.js": "^10.5.0",
 		"hono": "^4.13.16"
 	},
 	"devDependencies": {
 		"@types/better-sqlite3": "^7.6.13",
-		"typescript": "^5.7.3"
+		"typescript": "7.1.2"
 	}
 }

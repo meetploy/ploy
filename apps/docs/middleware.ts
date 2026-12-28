@@ -9,6 +9,12 @@ const rewritePathResult = rewritePath("/{/*path}", "/llms.mdx/{/*path}");
 const rewriteLLM = rewritePathResult.rewrite.bind(rewritePathResult);
 
 export function middleware(request: NextRequest) {
+	// Plain-text files (llms.txt, agent-setup/prompt.md) are already
+	// agent-readable; rewriting them to /llms.mdx would 404.
+	if (/\.(md|txt)$/.test(request.nextUrl.pathname)) {
+		return NextResponse.next();
+	}
+
 	if (isMarkdownPreferred(request)) {
 		if (request.nextUrl.pathname === "/") {
 			return NextResponse.rewrite(new URL("/llms.mdx/index", request.nextUrl));

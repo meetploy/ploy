@@ -1,6 +1,7 @@
 ---
 title: Next.js
-description: Deploy Next.js applications with Ploy's serverless runtime.
+seoTitle: Deploy Next.js on Ploy's Serverless Runtime
+description: "Deploy Next.js apps on Ploy: install the CLI and @meetploy/nextjs, configure ploy.yaml and next.config.ts, and use getPloyContext() to reach your bindings."
 icon: Box
 ---
 
@@ -110,6 +111,16 @@ Without custom configuration, omit `nextjs.cache` or set it to `disabled` to ret
 the default behavior. `ploy dev` continues to use Next.js's development server;
 validate production caching with a deployment preview.
 
+## Images
+
+`next/image` requests are served without resizing or format conversion.
+Local images (for example files in `public/`) are read from your deployment's
+assets. Remote images are fetched from their origin and must be served with an
+`image/*` content type; any other response, including one without a content
+type, returns `400`. Remote images are delivered with `X-Content-Type-Options:
+nosniff` and a sandboxing `Content-Security-Policy`, so scripts inside SVGs do
+not run.
+
 ## Usage
 
 Use `getPloyContext()` to access Ploy bindings in Server Components or API routes:
@@ -143,7 +154,9 @@ export default {
 } satisfies Ploy;
 ```
 
-In production, Ploy bundles that module alongside your app and routes deliveries to it. Locally, they arrive over HTTP instead, so the app needs a route that re-exports the handlers:
+In production, Ploy bundles that module alongside your app and routes deliveries to it. If the module does not bundle and the project depends on it (`ploy.yaml` declares `cron`, `queue`, `workflow`, `timer` or email receiving, or the module exports handlers or auth hooks), the deployment fails with the bundler's error. Otherwise the deployment goes live without the module and lists the error under **Build Warnings** on the deployment page.
+
+Locally, deliveries arrive over HTTP instead, so the app needs a route that re-exports the handlers:
 
 ```typescript title="app/ploy-handler/[[...path]]/route.ts"
 export { GET, POST } from "@meetploy/nextjs/handler";

@@ -1,6 +1,6 @@
 ---
 title: React components
-description: Drop-in sign-in, sign-up, and account components for React with @meetploy/auth-react.
+description: Add drop-in SignInForm, SignUpForm, UserButton, and UserProfile components from @meetploy/auth-react to a React app on Ploy, and theme them to match.
 icon: Component
 ---
 
@@ -79,7 +79,7 @@ export default function LoginPage() {
 }
 ```
 
-`SignUpForm` takes the same props plus `fields`, a list of extra metadata fields such as `["name", "company"]`.
+`SignUpForm` takes the same props plus `fields`, a list of extra metadata fields such as `["name", "company"]`. When the project has **Require name** on, `SignUpForm` always shows a required **Name** field, even if `fields` leaves it out. When **Require email verification** is on, the verification link returns to `redirectTo`; without it, the link returns to the sign-up page.
 
 | Prop                              | Description                                       |
 | --------------------------------- | ------------------------------------------------- |

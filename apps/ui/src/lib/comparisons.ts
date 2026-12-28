@@ -1,5 +1,11 @@
 import type { FaqItem } from "@/lib/faq";
 
+/**
+ * Date every competitor fact below was last checked against that competitor's
+ * own pricing and docs pages. Re-verify each quarter and bump this.
+ */
+export const COMPARISONS_REVIEWED = "2026-11-18";
+
 export type ComparisonValue = boolean | string;
 
 export interface ComparisonRow {
@@ -187,13 +193,13 @@ export const comparisons: Comparison[] = [
 						title: "Paid plan",
 						description: "First paid tier",
 						ploy: "Pro at $10/month per organization",
-						competitor: "Pro at $20/month per member",
+						competitor: "Pro at $20/month, plus $20 per extra seat",
 					},
 					{
-						title: "Build minutes",
-						description: "Free tier build time",
-						ploy: "Unlimited when self-hosted",
-						competitor: "6,000 min/month (Hobby)",
+						title: "Commercial use on the free tier",
+						description: "Whether a business can start for free",
+						ploy: "Allowed",
+						competitor: "Hobby is personal, non-commercial only",
 					},
 					{
 						title: "Bandwidth",
@@ -360,7 +366,7 @@ export const comparisons: Comparison[] = [
 						title: "Long-running work",
 						description: "Jobs that outlive a request",
 						ploy: "Queues and durable workflows",
-						competitor: "Background Functions (Pro)",
+						competitor: "Background Functions",
 					},
 				],
 			},
@@ -377,25 +383,25 @@ export const comparisons: Comparison[] = [
 						title: "Free managed tier",
 						description: "What the free plan includes",
 						ploy: "3 repositories, unlimited previews",
-						competitor: "Free plan with monthly limits",
+						competitor: "300 credits/month, projects pause when spent",
 					},
 					{
 						title: "Paid plan",
 						description: "First paid tier",
 						ploy: "Pro at $10/month per organization",
-						competitor: "Pro, billed per member",
+						competitor: "Personal $9/month, Pro $20/month",
 					},
 					{
-						title: "Build minutes",
-						description: "Free tier build time",
-						ploy: "Unlimited when self-hosted",
-						competitor: "300 min/month (Free)",
+						title: "Production deploys",
+						description: "What a deploy costs",
+						ploy: "Not metered",
+						competitor: "15 credits each",
 					},
 					{
 						title: "Bandwidth",
-						description: "Free tier data transfer",
+						description: "What data transfer costs",
 						ploy: "Unlimited when self-hosted",
-						competitor: "100 GB/month (Free)",
+						competitor: "20 credits per GB",
 					},
 				],
 			},
@@ -441,7 +447,7 @@ export const comparisons: Comparison[] = [
 				],
 			},
 			platformServices({
-				databases: "Netlify DB (beta, Postgres)",
+				databases: "Netlify Database (Postgres)",
 				queues: "Bring your own",
 				cron: "Scheduled Functions",
 				workflows: "Bring your own",
@@ -496,7 +502,7 @@ export const comparisons: Comparison[] = [
 			{
 				question: "What about background jobs?",
 				answer:
-					"Ploy includes queues with automatic retries and durable workflows whose steps are persisted as they complete. On Netlify, long-running work means Background Functions on a paid plan or an external job system.",
+					"Ploy includes queues with automatic retries and durable workflows whose steps are persisted as they complete. On Netlify, long-running work means Background Functions or an external job system.",
 			},
 		],
 	},
@@ -684,6 +690,804 @@ export const comparisons: Comparison[] = [
 				question: "What happens to the Supabase backend?",
 				answer:
 					"You can keep it and deploy only the frontend to Ploy, or move server-side logic into a worker with a Ploy SQLite database, auth, queues, and cron so the whole app lives on one platform. Which one makes sense depends on how much backend the app has.",
+			},
+		],
+	},
+	{
+		slug: "railway",
+		competitor: "Railway",
+		competitorUrl: "https://railway.com",
+		competitorDescription:
+			"Proprietary hosted platform that runs containers and databases with usage-based pricing.",
+		competitorLabel: "Container platform",
+		competitorPrice: "From $0",
+		competitorPriceNote: "Free plan with $1 monthly credit",
+		summary:
+			"Serverless workers with the backend built in against containers billed by the second: what each runs, what each costs when idle, and which one you can self-host.",
+		heading: "Ploy vs Railway",
+		description:
+			"Ploy is an open-source serverless cloud for apps and AI agents: TypeScript workers and JavaScript frameworks that scale to zero, with databases, queues, cron, and workflows included. Railway is a proprietary platform that runs any container and bills for the CPU and memory it holds. They overlap for JavaScript apps and differ everywhere else.",
+		badges: ["Open source", "Self-hostable", "Scale to zero", "Flat pricing"],
+		metaTitle: "Ploy vs Railway: serverless workers vs containers",
+		metaDescription:
+			"Compare Ploy and Railway: an open-source serverless cloud with built-in databases, queues, and cron against a container platform with usage-based pricing. Includes what Ploy does not run.",
+		angle: {
+			title: "Workers or containers",
+			paragraphs: [
+				"Railway deploys containers. Anything that fits in a Docker image runs there, in any language, next to a Postgres, MySQL, Redis, or MongoDB service, and you pay per second for the memory and CPU those containers hold.",
+				"Ploy deploys serverless workers and JavaScript frameworks. Nothing runs between requests, and the database, queue, scheduler, and workflow engine are platform services rather than containers you operate. The trade is real: Ploy does not run Python, Go, or Rails services, arbitrary Docker images, or Postgres.",
+			],
+		},
+		categories: [
+			{
+				category: "Deployment & infrastructure",
+				rows: [
+					{
+						title: "Self-hosting option",
+						description: "Deploy on your own infrastructure",
+						ploy: "Run the full platform yourself",
+						competitor: false,
+					},
+					{
+						title: "Open source",
+						description: "Full access to source code",
+						ploy: "AGPLv3",
+						competitor: false,
+					},
+					{
+						title: "What it runs",
+						description: "The unit you deploy",
+						ploy: "TypeScript workers, Next.js, Vite, TanStack Start, static sites",
+						competitor: "Containers in any language, Docker images",
+					},
+					{
+						title: "Long-running containers",
+						description: "Arbitrary Docker images and always-on processes",
+						ploy: false,
+						competitor: true,
+					},
+					{
+						title: "Scale to zero",
+						description: "Nothing running when there is no traffic",
+						ploy: "By default",
+						competitor: "Optional serverless mode",
+					},
+					{
+						title: "Preview deployments",
+						description: "A URL for every branch",
+						ploy: true,
+						competitor: "Preview environments",
+					},
+					{
+						title: "Git sources",
+						description: "Where your code can live",
+						ploy: "GitHub, or Ploy Git with no GitHub account",
+						competitor: "GitHub, Docker images, CLI",
+					},
+				],
+			},
+			{
+				category: "Pricing",
+				rows: [
+					{
+						title: "Free self-hosting",
+						description: "Host unlimited projects for free",
+						ploy: "Forever free",
+						competitor: false,
+					},
+					{
+						title: "Free managed tier",
+						description: "What the free plan includes",
+						ploy: "3 repositories, unlimited previews",
+						competitor: "$1 credit/month after a 30-day trial",
+					},
+					{
+						title: "Paid plan",
+						description: "First paid tier",
+						ploy: "Pro at $10/month per organization",
+						competitor: "Hobby $5/month, Pro $20/month minimum usage",
+					},
+					{
+						title: "Pricing model",
+						description: "What the bill follows",
+						ploy: "Flat plan price, limits by plan",
+						competitor: "Per-second vCPU and memory",
+					},
+				],
+			},
+			platformServices({
+				databases: "Postgres, MySQL, Redis, MongoDB services",
+				queues: "Bring your own",
+				cron: "Cron jobs",
+				workflows: "Bring your own",
+				storage: "Storage buckets and volumes",
+				sandboxes: "Sandboxes",
+				ai: "Bring your own",
+				auth: "Bring your own",
+			}),
+		],
+		reasons: [
+			{
+				title: "Nothing runs when idle",
+				body: "Workers scale to zero, so a quiet app is not holding memory you pay for.",
+			},
+			{
+				title: "The backend is a platform service",
+				body: "Queues, cron, durable workflows, and auth are declared in ploy.yaml instead of deployed as extra containers.",
+			},
+			{
+				title: "Open source and self-hostable",
+				body: "Run the whole platform on your own servers under AGPLv3, with no licence fee.",
+			},
+			{
+				title: "Flat plan pricing",
+				body: "Pro is $10 per month per organization, not a meter on CPU and memory.",
+			},
+		],
+		fit: {
+			ploy: [
+				"Your app is TypeScript or JavaScript: an API, a Next.js or Vite app, or an agent.",
+				"Traffic is uneven and you do not want to pay for idle containers.",
+				"You want queues, cron, workflows, and auth without running them yourself.",
+				"You need the option to self-host the platform.",
+			],
+			competitor: [
+				"Your backend is Python, Go, Ruby, Rust, or anything else that ships as a container.",
+				"You need Postgres, MySQL, Redis, or MongoDB running next to the app.",
+				"You run long-lived processes such as WebSocket servers or workers that never stop.",
+			],
+		},
+		faq: [
+			{
+				question: "Can Ploy run a Docker container like Railway?",
+				answer:
+					"No. Ploy runs TypeScript workers, Next.js, Vite, and TanStack Start apps, and static sites. It does not run arbitrary Docker images or long-lived containers, so a service that needs one should stay on a container platform such as Railway.",
+			},
+			{
+				question: "Is Ploy cheaper than Railway?",
+				answer:
+					"It depends on the workload. Railway bills per second for the vCPU and memory a container holds, $20 per vCPU and $10 per GB per month, whether or not it is serving traffic. Ploy's Pro plan is a flat $10 per month per organization and workers scale to zero, which favors apps with uneven traffic.",
+			},
+			{
+				question: "Can I use Postgres with Ploy?",
+				answer:
+					"Ploy's built-in databases are SQLite. An app that depends on Postgres can keep its database on another provider and call it from a worker, or stay on a platform that runs Postgres as a service.",
+			},
+		],
+	},
+	{
+		slug: "render",
+		competitor: "Render",
+		competitorUrl: "https://render.com",
+		competitorDescription:
+			"Proprietary hosted cloud for web services, background workers, cron jobs, and managed databases.",
+		competitorLabel: "Managed cloud",
+		competitorPrice: "From $0",
+		competitorPriceNote: "Hobby workspace plus compute",
+		summary:
+			"A serverless platform with the backend included against per-instance services: scale to zero, pricing, and what each one runs.",
+		heading: "Ploy vs Render",
+		description:
+			"Ploy is an open-source serverless cloud for apps and AI agents, where a TypeScript app and its database, queue, and schedules deploy from one ploy.yaml and scale to zero. Render is a proprietary cloud where each web service, worker, cron job, and database is its own instance with its own monthly price.",
+		badges: [
+			"Open source",
+			"Self-hostable",
+			"Scale to zero",
+			"One config file",
+		],
+		metaTitle: "Ploy vs Render: serverless cloud vs managed services",
+		metaDescription:
+			"Compare Ploy and Render: open-source serverless workers with built-in SQLite, queues, and cron against managed web services and Postgres priced per instance.",
+		angle: {
+			title: "One project or several services",
+			paragraphs: [
+				"On Render an app is a set of services: a web service, perhaps a background worker, a cron job, a Postgres database, and a key-value store, each sized and billed separately. That model runs any language and any container.",
+				"On Ploy the same app is one project. The fetch handler, the queue consumer, the scheduled handler, and the workflow live in one worker, and the database and storage are bindings. It only works for TypeScript and JavaScript, which is the honest limit of the comparison.",
+			],
+		},
+		categories: [
+			{
+				category: "Deployment & infrastructure",
+				rows: [
+					{
+						title: "Self-hosting option",
+						description: "Deploy on your own infrastructure",
+						ploy: "Run the full platform yourself",
+						competitor: false,
+					},
+					{
+						title: "Open source",
+						description: "Full access to source code",
+						ploy: "AGPLv3",
+						competitor: false,
+					},
+					{
+						title: "What it runs",
+						description: "The unit you deploy",
+						ploy: "TypeScript workers, Next.js, Vite, TanStack Start, static sites",
+						competitor: "Node, Python, Go, Rust, Ruby, Elixir, Docker",
+					},
+					{
+						title: "Long-running containers",
+						description: "Arbitrary Docker images and always-on processes",
+						ploy: false,
+						competitor: true,
+					},
+					{
+						title: "Scale to zero",
+						description: "Nothing running when there is no traffic",
+						ploy: "By default",
+						competitor: "Free web services only, after 15 minutes idle",
+					},
+					{
+						title: "Preview deployments",
+						description: "A URL for every branch",
+						ploy: true,
+						competitor: "Single-service on Hobby, full-stack on Pro",
+					},
+					{
+						title: "Git sources",
+						description: "Where your code can live",
+						ploy: "GitHub, or Ploy Git with no GitHub account",
+						competitor: "Git providers and Docker images",
+					},
+				],
+			},
+			{
+				category: "Pricing",
+				rows: [
+					{
+						title: "Free self-hosting",
+						description: "Host unlimited projects for free",
+						ploy: "Forever free",
+						competitor: false,
+					},
+					{
+						title: "Free managed tier",
+						description: "What the free plan includes",
+						ploy: "3 repositories, unlimited previews",
+						competitor: "Free web services, 750 instance hours/month",
+					},
+					{
+						title: "Paid plan",
+						description: "First paid tier",
+						ploy: "Pro at $10/month per organization",
+						competitor: "Pro workspace $25/month plus compute",
+					},
+					{
+						title: "Pricing model",
+						description: "What the bill follows",
+						ploy: "Flat plan price, limits by plan",
+						competitor: "Monthly price per instance",
+					},
+				],
+			},
+			platformServices({
+				databases: "Managed Postgres, from $6/month",
+				queues: "Background workers, bring your own queue",
+				cron: "Cron jobs, billed per minute",
+				workflows: "Render Workflows",
+				storage: "Key Value store, persistent disks",
+				sandboxes: "Sandboxes (beta)",
+				ai: "Bring your own",
+				auth: "Bring your own",
+			}),
+		],
+		reasons: [
+			{
+				title: "No instance to size",
+				body: "Workers start in milliseconds and scale to zero, so there is no plan to pick per service.",
+			},
+			{
+				title: "Background work without a worker service",
+				body: "Queues, cron, and workflows run in the same project instead of on separately billed instances.",
+			},
+			{
+				title: "Open source and self-hostable",
+				body: "The whole platform is AGPLv3 and runs on your own servers.",
+			},
+			{
+				title: "Free tier that does not sleep for a minute",
+				body: "A worker with no traffic starts again in milliseconds rather than spinning up a stopped instance.",
+			},
+		],
+		fit: {
+			ploy: [
+				"Your app is TypeScript or JavaScript and can run serverless.",
+				"You want one config file for the app, its database, its queue, and its schedules.",
+				"You want to self-host, or keep that option open.",
+				"You are building agents and want sandboxes, workflows, and model access together.",
+			],
+			competitor: [
+				"Your services are written in Python, Go, Ruby, Rust, or Elixir, or ship as Docker images.",
+				"You need managed Postgres with point-in-time recovery.",
+				"You want always-on instances with a fixed, predictable monthly price.",
+			],
+		},
+		faq: [
+			{
+				question: "Does Ploy have a free tier like Render?",
+				answer:
+					"Yes. Ploy's Free plan covers up to 3 repositories with unlimited preview deployments. Render's free web services spin down after 15 minutes without traffic and take about a minute to start again; Ploy workers scale to zero and start in milliseconds.",
+			},
+			{
+				question: "Can Ploy replace Render background workers and cron jobs?",
+				answer:
+					"For TypeScript workloads, yes. A queue consumer, a scheduled handler, and durable workflows run inside the same Ploy project, so there is no separate worker or cron service to deploy and pay for.",
+			},
+			{
+				question: "Does Ploy offer managed Postgres?",
+				answer:
+					"No. Ploy's databases are SQLite, one or more per project, with migrations applied from git. If you need Postgres, Render's managed Postgres is the better fit.",
+			},
+		],
+	},
+	{
+		slug: "heroku",
+		competitor: "Heroku",
+		competitorUrl: "https://www.heroku.com",
+		competitorDescription:
+			"Proprietary platform as a service that runs apps in dynos with data services sold as add-ons.",
+		competitorLabel: "Platform as a service",
+		competitorPrice: "From $5",
+		competitorPriceNote: "Eco dynos, no free plan",
+		summary:
+			"Built-in databases, queues, and cron against dynos and add-ons: what is included, what is extra, and what each platform can run.",
+		heading: "Ploy vs Heroku",
+		description:
+			"Ploy is an open-source serverless cloud for apps and AI agents, with databases, queues, cron, and durable workflows included in every project. Heroku runs apps in dynos and sells the database, key-value store, and scheduler as add-ons. Both deploy on git push; they differ in what is included and in which languages they run.",
+		badges: ["Open source", "Self-hostable", "Free tier", "Batteries included"],
+		metaTitle: "Ploy vs Heroku: built-in services vs dynos and add-ons",
+		metaDescription:
+			"Compare Ploy and Heroku: an open-source serverless cloud with databases, queues, and cron included against dynos plus add-ons. Covers pricing and what Ploy does not run.",
+		angle: {
+			title: "Included or added on",
+			paragraphs: [
+				"Heroku made git push the way to deploy. An app is a set of dynos, and almost everything else, Postgres, a key-value store, a scheduler, is an add-on with its own plan.",
+				"Ploy keeps the git push and folds those services into the platform. The limit is language: Heroku's buildpacks run Ruby, Python, Java, PHP, Go, and Node.js, while Ploy runs TypeScript and JavaScript only.",
+			],
+		},
+		categories: [
+			{
+				category: "Deployment & infrastructure",
+				rows: [
+					{
+						title: "Self-hosting option",
+						description: "Deploy on your own infrastructure",
+						ploy: "Run the full platform yourself",
+						competitor: false,
+					},
+					{
+						title: "Open source",
+						description: "Full access to source code",
+						ploy: "AGPLv3",
+						competitor: false,
+					},
+					{
+						title: "What it runs",
+						description: "The unit you deploy",
+						ploy: "TypeScript workers, Next.js, Vite, TanStack Start, static sites",
+						competitor: "Dynos via buildpacks or Docker, most languages",
+					},
+					{
+						title: "Long-running containers",
+						description: "Arbitrary Docker images and always-on processes",
+						ploy: false,
+						competitor: true,
+					},
+					{
+						title: "Scale to zero",
+						description: "Nothing running when there is no traffic",
+						ploy: "By default",
+						competitor: "Eco dynos sleep after 30 minutes idle",
+					},
+					{
+						title: "Preview deployments",
+						description: "A URL for every branch",
+						ploy: true,
+						competitor: "Review Apps",
+					},
+					{
+						title: "Git sources",
+						description: "Where your code can live",
+						ploy: "GitHub, or Ploy Git with no GitHub account",
+						competitor: "Heroku Git, GitHub",
+					},
+				],
+			},
+			{
+				category: "Pricing",
+				rows: [
+					{
+						title: "Free self-hosting",
+						description: "Host unlimited projects for free",
+						ploy: "Forever free",
+						competitor: false,
+					},
+					{
+						title: "Free managed tier",
+						description: "What the free plan includes",
+						ploy: "3 repositories, unlimited previews",
+						competitor: "None",
+					},
+					{
+						title: "Paid plan",
+						description: "First paid tier",
+						ploy: "Pro at $10/month per organization",
+						competitor: "Eco $5/month, Basic dyno $7/month",
+					},
+					{
+						title: "Pricing model",
+						description: "What the bill follows",
+						ploy: "Flat plan price, limits by plan",
+						competitor: "Per dyno, plus add-ons",
+					},
+				],
+			},
+			platformServices({
+				databases: "Heroku Postgres add-on, from $5/month",
+				queues: "Worker dynos plus an add-on",
+				cron: "Scheduler add-on",
+				workflows: "Bring your own",
+				storage: "Key-Value Store add-on, from $3/month",
+				sandboxes: false,
+				ai: "Managed inference add-on",
+				auth: "Add-ons",
+			}),
+		],
+		reasons: [
+			{
+				title: "A free plan",
+				body: "Start on the Free plan or self-host at no cost; Heroku's lowest tier is $5 per month.",
+			},
+			{
+				title: "No add-ons to assemble",
+				body: "The database, queue, scheduler, and workflow engine are part of every project.",
+			},
+			{
+				title: "No worker dyno",
+				body: "Background work runs in queue and workflow handlers that scale to zero.",
+			},
+			{
+				title: "Open source",
+				body: "Read the code and run the whole platform on your own infrastructure.",
+			},
+		],
+		fit: {
+			ploy: [
+				"Your app is Node.js or TypeScript and can run as a serverless worker or a supported framework.",
+				"You want the database, jobs, and schedules included rather than billed as add-ons.",
+				"You want a free tier or the option to self-host.",
+			],
+			competitor: [
+				"Your app is Rails, Django, Spring, Laravel, or another stack that needs a long-running process.",
+				"You depend on Heroku Postgres or a specific add-on.",
+				"Your team's release process is built around Heroku Pipelines.",
+			],
+		},
+		faq: [
+			{
+				question: "Can I move a Heroku app to Ploy?",
+				answer:
+					"A Node.js or TypeScript app can move if it fits a serverless worker or is a Next.js, Vite, or TanStack Start app. Apps in Ruby, Python, Java, PHP, or Go, or apps that need an always-on process, are not a fit; a container platform is the right destination for those.",
+			},
+			{
+				question: "What replaces Heroku Scheduler and worker dynos on Ploy?",
+				answer:
+					"Cron triggers declared in ploy.yaml replace the scheduler, and queues and durable workflows replace worker dynos. They run in the same project as the web handler and cost nothing while idle.",
+			},
+			{
+				question: "Does Ploy have a free tier?",
+				answer:
+					"Yes. The managed Free plan covers up to 3 repositories with unlimited preview deployments, and self-hosting the open-source platform is free with no usage limits.",
+			},
+		],
+	},
+	{
+		slug: "supabase",
+		competitor: "Supabase",
+		competitorUrl: "https://supabase.com",
+		competitorDescription:
+			"Open-source backend platform built on Postgres with auth, storage, edge functions, and realtime.",
+		competitorLabel: "Postgres backend",
+		competitorPrice: "From $0",
+		competitorPriceNote: "2 free projects, Pro from $25/month",
+		summary:
+			"A serverless cloud that hosts the app and its backend against a Postgres backend platform: SQLite or Postgres, and whether you need a second host.",
+		heading: "Ploy vs Supabase",
+		description:
+			"Ploy is an open-source serverless cloud for apps and AI agents: it hosts the app and gives it a SQLite database, auth, file storage, queues, and cron. Supabase is an open-source backend built on Postgres that you pair with a separate host for the app. Both are open source and self-hostable; they solve overlapping but different problems.",
+		badges: [
+			"Open source",
+			"Self-hostable",
+			"App hosting included",
+			"No pausing",
+		],
+		metaTitle: "Ploy vs Supabase: serverless cloud vs Postgres backend",
+		metaDescription:
+			"Compare Ploy and Supabase: an open-source serverless cloud that hosts your app with SQLite, auth, and queues against a Postgres backend platform. Honest about SQLite vs Postgres.",
+		angle: {
+			title: "A platform or a backend",
+			paragraphs: [
+				"Supabase gives an app a Postgres database, auth, storage, and edge functions behind an API. The frontend and its deploy pipeline live somewhere else, usually on a frontend host.",
+				"Ploy hosts the whole app: the frontend, the server-side code, and the data, from one git push. Its database is SQLite, not Postgres, so row-level security policies, Postgres extensions, and realtime subscriptions are not part of it. Many teams use both: Supabase for data, Ploy to run the app.",
+			],
+		},
+		categories: [
+			{
+				category: "What each one does",
+				rows: [
+					{
+						title: "Hosts your app",
+						description: "Frontend and server-side rendering",
+						ploy: "Next.js, Vite, TanStack Start, static sites",
+						competitor: "Not included",
+					},
+					{
+						title: "Server-side code",
+						description: "APIs, webhooks, and jobs",
+						ploy: "Workers and full-stack frameworks",
+						competitor: "Edge Functions",
+					},
+					{
+						title: "Deploys from git",
+						description: "Push to deploy with previews",
+						ploy: "GitHub or Ploy Git, preview per branch",
+						competitor: "Branching on Pro and above",
+					},
+					{
+						title: "Database",
+						description: "Where application data lives",
+						ploy: "SQLite per project, migrations from git",
+						competitor: "Postgres",
+					},
+					{
+						title: "Realtime subscriptions",
+						description: "Push database changes to clients",
+						ploy: "Not built in",
+						competitor: true,
+					},
+					{
+						title: "Vector search",
+						description: "Store and query embeddings",
+						ploy: "Built into the database",
+						competitor: "Vector module",
+					},
+				],
+			},
+			{
+				category: "Ownership & pricing",
+				rows: [
+					{
+						title: "Open source",
+						description: "Full access to source code",
+						ploy: "AGPLv3",
+						competitor: true,
+					},
+					{
+						title: "Self-hosting",
+						description: "Run it on your own infrastructure",
+						ploy: "Run the full platform yourself",
+						competitor: "Docker setup",
+					},
+					{
+						title: "Free managed tier",
+						description: "What the free plan includes",
+						ploy: "3 repositories, unlimited previews",
+						competitor: "2 projects, paused after 1 week idle",
+					},
+					{
+						title: "Paid plan",
+						description: "First paid tier",
+						ploy: "Pro at $10/month per organization",
+						competitor: "Pro from $25/month",
+					},
+				],
+			},
+			platformServices({
+				databases: "Postgres",
+				queues: "Supabase Queues",
+				cron: "Supabase Cron",
+				workflows: "Bring your own",
+				storage: "Supabase Storage",
+				sandboxes: "Private alpha",
+				ai: "Bring your own",
+				auth: "Supabase Auth",
+			}),
+		],
+		reasons: [
+			{
+				title: "One platform for app and backend",
+				body: "The frontend, API, database, auth, and jobs deploy together, with a preview of all of them per branch.",
+			},
+			{
+				title: "No paused projects",
+				body: "Apps scale to zero between requests and answer the next one, rather than being paused after a week.",
+			},
+			{
+				title: "Background work included",
+				body: "Queues, cron, and durable workflows are part of the runtime your code already runs in.",
+			},
+			{
+				title: "Built for agents",
+				body: "Sandboxes and an AI gateway sit next to the database and auth.",
+			},
+		],
+		fit: {
+			ploy: [
+				"You want hosting and backend in one place, deployed from git.",
+				"SQLite covers your data model and you value a database per project with migrations in the repository.",
+				"You need queues, cron, workflows, or sandboxes alongside auth and storage.",
+			],
+			competitor: [
+				"You need Postgres: row-level security, extensions, or an existing schema.",
+				"You need realtime subscriptions on database changes.",
+				"Your app is mobile-first and talks to the backend directly through client SDKs.",
+			],
+		},
+		faq: [
+			{
+				question: "Is Ploy a Supabase alternative?",
+				answer:
+					"Partly. Ploy covers a database, auth, file storage, and server-side code, and adds app hosting, queues, cron, and workflows. It uses SQLite rather than Postgres, so it replaces Supabase only when you do not need Postgres-specific features or realtime subscriptions.",
+			},
+			{
+				question: "Can I use Supabase with Ploy?",
+				answer:
+					"Yes. Host the app on Ploy and call Supabase from a worker or from your framework's server code with the Supabase client. Store the keys as environment variables in the Ploy dashboard.",
+			},
+			{
+				question: "Does Ploy pause inactive projects?",
+				answer:
+					"No. Ploy apps scale to zero when idle and start again on the next request. Supabase pauses Free plan projects after one week of inactivity.",
+			},
+		],
+	},
+	{
+		slug: "firebase",
+		competitor: "Firebase",
+		competitorUrl: "https://firebase.google.com",
+		competitorDescription:
+			"Google's proprietary app development platform with Firestore, authentication, hosting, and mobile services.",
+		competitorLabel: "Proprietary & hosted",
+		competitorPrice: "From $0",
+		competitorPriceNote: "Spark plan with daily quotas",
+		summary:
+			"Open source and SQL against proprietary and document-based: where a web app's backend should live, and what Firebase still does best.",
+		heading: "Ploy vs Firebase",
+		description:
+			"Ploy is an open-source serverless cloud for apps and AI agents, with SQL databases, auth, file storage, and background jobs you can also run on your own servers. Firebase is Google's proprietary platform built around a document database and mobile SDKs. For web apps they overlap; for native mobile apps Firebase goes further.",
+		badges: ["Open source", "Self-hostable", "SQL", "No per-read billing"],
+		metaTitle: "Ploy vs Firebase: open-source SQL vs Google's platform",
+		metaDescription:
+			"Compare Ploy and Firebase: an open-source, self-hostable serverless cloud with SQL databases and built-in jobs against Google's proprietary document-database platform.",
+		categories: [
+			{
+				category: "What each one does",
+				rows: [
+					{
+						title: "Web app hosting",
+						description: "Frontend and server-side rendering",
+						ploy: "Next.js, Vite, TanStack Start, static sites",
+						competitor: "Hosting and App Hosting",
+					},
+					{
+						title: "Server-side code",
+						description: "APIs, webhooks, and jobs",
+						ploy: "Workers, on every plan",
+						competitor: "Cloud Functions, Blaze plan only",
+					},
+					{
+						title: "Database",
+						description: "Where application data lives",
+						ploy: "SQLite, SQL with migrations from git",
+						competitor: "Firestore documents, Realtime Database",
+					},
+					{
+						title: "Realtime sync and offline",
+						description: "Client SDKs that sync data",
+						ploy: "Not built in",
+						competitor: true,
+					},
+					{
+						title: "Native mobile SDKs and push messaging",
+						description: "iOS and Android services",
+						ploy: false,
+						competitor: true,
+					},
+				],
+			},
+			{
+				category: "Ownership & pricing",
+				rows: [
+					{
+						title: "Open source",
+						description: "Full access to source code",
+						ploy: "AGPLv3",
+						competitor: false,
+					},
+					{
+						title: "Self-hosting",
+						description: "Run it on your own infrastructure",
+						ploy: "Run the full platform yourself",
+						competitor: false,
+					},
+					{
+						title: "Free managed tier",
+						description: "What the free plan includes",
+						ploy: "3 repositories, unlimited previews",
+						competitor: "Spark: 50K reads and 20K writes per day",
+					},
+					{
+						title: "Paid plan",
+						description: "First paid tier",
+						ploy: "Pro at $10/month per organization",
+						competitor: "Blaze, pay as you go",
+					},
+					{
+						title: "Pricing model",
+						description: "What the bill follows",
+						ploy: "Flat plan price, limits by plan",
+						competitor: "Per read, write, and GB",
+					},
+				],
+			},
+			platformServices({
+				databases: "Firestore, Realtime Database",
+				queues: "Via Google Cloud",
+				cron: "Scheduled functions",
+				workflows: "Via Google Cloud",
+				storage: "Cloud Storage",
+				sandboxes: false,
+				ai: "Firebase AI Logic",
+				auth: "Firebase Authentication",
+			}),
+		],
+		reasons: [
+			{
+				title: "Open source, no lock-in",
+				body: "The platform is AGPLv3 and your data is SQL you can export, not a proprietary document store.",
+			},
+			{
+				title: "Server code on the free plan",
+				body: "Workers, queues, and cron run on Ploy's Free plan; Cloud Functions need the pay-as-you-go Blaze plan.",
+			},
+			{
+				title: "A bill that does not follow reads",
+				body: "Plans are flat, so an inefficient query does not turn into a per-read charge.",
+			},
+			{
+				title: "Self-host when you need to",
+				body: "Run everything on your own infrastructure for data residency or cost.",
+			},
+		],
+		fit: {
+			ploy: [
+				"You are building a web app and want relational data with SQL and migrations.",
+				"You want an open-source platform you can self-host.",
+				"You need background jobs, schedules, and workflows without wiring up a second cloud.",
+			],
+			competitor: [
+				"You are building a native iOS or Android app and want SDKs, push messaging, and crash reporting.",
+				"You rely on realtime sync with offline support in the client.",
+				"Your stack already lives in Google Cloud.",
+			],
+		},
+		faq: [
+			{
+				question: "Is Ploy an open-source alternative to Firebase?",
+				answer:
+					"For web apps, yes. Ploy is open source under AGPLv3 and provides hosting, server-side workers, SQLite databases, auth, and file storage, all self-hostable. It does not provide native mobile SDKs, push messaging, or realtime sync, which are Firebase's strengths.",
+			},
+			{
+				question: "How is Ploy's database different from Firestore?",
+				answer:
+					"Ploy's databases are SQLite: relational tables queried with SQL, with schema changes kept as migration files in git. Firestore is a document database queried through its SDK and billed per document read, write, and delete.",
+			},
+			{
+				question: "Can I run server-side code for free?",
+				answer:
+					"On Ploy, yes: workers, queues, and cron triggers are available on the Free plan within its CPU limits. On Firebase, Cloud Functions are not available on the free Spark plan and require Blaze.",
 			},
 		],
 	},

@@ -8,6 +8,7 @@
 		"state",
 		"cache",
 		"file-storage",
-		"service-bindings"
+		"service-bindings",
+		"runtime-differences"
 	]
 }

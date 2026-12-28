@@ -1,6 +1,7 @@
 ---
 title: Queues
-description: Add message queues to your workers for background processing.
+seoTitle: Message Queues for Serverless Workers
+description: Add a message queue binding to your Ploy worker in ploy.yaml, send single, delayed, or batched messages, and process them in the background in a queue handler.
 icon: ListTodo
 ---
 
@@ -101,10 +102,34 @@ async message(event) {
 }
 ```
 
-<Callout type="info">
-	Messages that throw an error are automatically retried with exponential
-	backoff.
-</Callout>
+### Retries and Dead Letters
+
+Delivery is at least once, so make your handler idempotent:
+
+- A message whose handler throws is retried with exponential backoff: 1 s after the first failure, then 2 s, 4 s and so on, up to 60 s between attempts.
+- Each queue delivers a message at most 3 times, shown as **Max attempts** on the queue's dashboard page. After its last failed attempt the message is dead-lettered: it is not delivered again, its last error is kept, and Ploy raises an [error alert](/platform/error-alerts).
+- A delivery can take up to 30 minutes. After that it counts as failed and is retried, although your handler may still be running. Until then it counts towards the number of messages your project processes at once.
+- If a delivery is interrupted before its result is recorded, for example by a platform restart, the message is delivered again about 15 minutes after that delivery started, or within about 3 minutes if it was running for longer than that. It is dead-lettered instead if that was its last attempt. The interrupted delivery counts as an attempt, and a result it reports later is ignored.
+
+A handler can also choose what happens to a message by returning a result instead of throwing:
+
+```typescript
+async message(event) {
+  if (!isValid(event.payload)) {
+    // Dead-letter now, with this reason as the last error, and raise an error alert.
+    return { action: "deadLetter", reason: "Invalid payload" };
+  }
+  if (!(await isUpstreamReady())) {
+    // Retry in 30 seconds instead of after the backoff.
+    return { action: "retry", delayMs: 30_000, reason: "Upstream not ready" };
+  }
+  await processTask(event.payload);
+}
+```
+
+A retry delay replaces the backoff for that attempt and can be at most 12 hours; longer delays are shortened to 12 hours. The attempt still counts toward **Max attempts**, so a retry on the last attempt dead-letters the message. Ploy Start handlers get the same control through [`ctx.retry()` and `ctx.deadLetter()`](/start/queues#retry-later).
+
+`ploy dev` follows the same retry and dead-letter policy, so a handler that keeps failing locally stops after 3 attempts instead of retrying forever. The local dashboard lists each message's attempt count and last error, and counts dead-lettered messages.
 
 <Callout type="info">
 	Each message can spend 5 s (Free), 30 s (Pro), or 5 min (Enterprise) of CPU

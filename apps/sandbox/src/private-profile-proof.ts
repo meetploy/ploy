@@ -266,7 +266,7 @@ export async function advancePrivateProfileProof(
 				if (Date.now() + 5000 >= state.hardNotAfter) {
 					throw new PrivateProfileError("LEASE_EXPIRED");
 				}
-				await manager.ensureRunning(sandboxScope);
+				await manager.ensureRunning(sandboxScope, undefined);
 				record = await store.find(sandboxScope);
 				if (!record?.containerId) {
 					throw new PrivateProfileError("PROTECTION_UNAVAILABLE");

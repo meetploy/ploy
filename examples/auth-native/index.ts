@@ -33,12 +33,12 @@ export default {
 			// POST /sign-in/google { idToken, nonce? }
 			const signIn = /^\/sign-in\/(apple|google)$/.exec(url.pathname);
 			if (signIn && request.method === "POST") {
-				const body = (await request.json()) as {
+				const body = await request.json<{
 					idToken: string;
 					nonce?: string;
 					authorizationCode?: string;
 					name?: string;
-				};
+				}>();
 				const result = await env.PLOY_AUTH.signInWithIdToken(
 					{ provider: signIn[1] as "apple" | "google", ...body },
 					{ ip },
@@ -48,9 +48,9 @@ export default {
 
 			// POST /refresh { refreshToken }
 			if (url.pathname === "/refresh" && request.method === "POST") {
-				const { refreshToken } = (await request.json()) as {
+				const { refreshToken } = await request.json<{
 					refreshToken: string;
-				};
+				}>();
 				return json({
 					session: await env.PLOY_AUTH.refreshSession(refreshToken, { ip }),
 				});

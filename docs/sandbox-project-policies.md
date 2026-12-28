@@ -55,6 +55,61 @@ Point the isolated staging handler's existing `SANDBOX_URL` at `127.0.0.1:4406` 
 
 Launch a fresh sandbox through the staging worker namespace. Verify the selected image/digest and the application's actual privilege separation with staging operator/runtime checks. Test launch, lost-response retry, process logs, cancellation and credential expiry before allowing external task input. A health check alone is not that verification.
 
+## Capability profiles and the hardened container
+
+An optional `capabilityProfile` selects what a policy-managed Docker sandbox may keep. Every policy-managed sandbox runs `--cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --ulimit nproc=-1:-1 --memory 4096m --memory-swap 4096m --cpus 2` (explicit `resources` replace the pids, memory and CPU defaults), mounts only its own named volume at `/sandbox`, and is never privileged. Capabilities are added only on top of that hardened baseline; adding them without it fails before Docker runs.
+
+| Profile              | Added capabilities                        | Use                                                                                                                                            |
+| -------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isolated` (default) | none                                      | Ordinary sandboxes; the only profile Boat accepts                                                                                              |
+| `minimal-supervisor` | CHOWN, SETUID, SETGID                     | A root task supervisor whose agent runs as a separate unprivileged UID (Phantom). Measured minimum; production default for such task sandboxes |
+| `task-supervisor`    | CHOWN, SETUID, SETGID, KILL, DAC_OVERRIDE | Legacy superset kept for existing stored policies                                                                                              |
+
+```json
+{
+  "staging-project-id": {
+    "organizationId": "staging-organization-id",
+    "image": "ghcr.io/example/hardened-runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "capabilityProfile": "minimal-supervisor"
+  }
+}
+```
+
+Any non-`isolated` profile binds its policy generation: an existing sandbox created under another generation or profile is never adopted. Use a new sandbox id. Selecting a profile is not hardening attestation; the application must verify inside the sandbox that it is in effect. Phantom refuses launch otherwise.
+
+The pids limit is a per-container cgroup and is the process bound for Docker sandboxes. Do not rely on `RLIMIT_NPROC` (`ulimit -u`) instead: it is counted per kernel UID, and without userns-remap a UID such as Phantom's agent uid 10001 is the same kernel UID in every container on the host, so a per-UID cap there is shared across tenants, whether the application sets it or the container inherits it from the daemon (`--default-ulimit nproc`, dockerd `LimitNPROC`). The hardened container therefore sets `--ulimit nproc=-1:-1`, so the pids cgroup is the only process bound, and Phantom sets no per-UID process limit inside it. Phantom's in-sandbox probe refuses to launch when supervisor or agent report a finite `Max processes`.
+
+### What Boat must add
+
+Boat guests keep full capabilities for root, so on Boat the hardening is the application's in-guest UID separation only. To match the Docker hardened profile, Boat's create/command APIs need, per sandbox and reported back for verification: a capability allowlist for guest root (bounding set) plus no-new-privileges for command processes; a non-root (or non-sudo) command user; a pids limit; memory and CPU limits; a read-only root filesystem with declared writable paths; a seccomp profile; an egress policy; and inspection of the applied settings.
+
+### What Boat cannot express
+
+Boat's create API (`@boatdev/sdk` 1.5.0 `CreateSandboxRequest`: `type`, `ttlSeconds`, `env`, `environment`, `noEnv`, `snapshots`, `failFast`, `setupScript`, `org`, `teamId`, `from`) and command API (`command`, `cwd`, `timeoutSeconds`, `detached`, `stream`) have no field for:
+
+- capability bounds;
+- no-new-privileges;
+- a pids limit;
+- a read-only root filesystem;
+- mounts;
+- seccomp;
+- egress.
+
+Commands run as a sudo-capable user. `BoatRuntime` therefore ignores the Docker-only `harden`/network fields and **refuses** every supervisor capability profile, accepting only `isolated`. Native Boat policies additionally pin:
+
+- the completed recipe snapshot;
+- machine type `small` for a launch or resume that names no size; a call may [name](sandbox-operations.md#machine-sizes) `small`, `default` or `large` for itself;
+- the project's approved TTL: 600 s unless an organization owner/admin sets another value from 1 to 10800 s (3 h) with `ploy api project sandbox-policy set-ttl` ([details](boat-native-recipes.md#approved-ttl-per-project)); a launch without a TTL gets at most 600 s, and no launch can exceed the approved value;
+- `noEnv`;
+- no OCI image.
+
+The equivalent controls must be applied inside the guest by the trusted application. Phantom applies uid 10001, no-new-privs, zero agent capabilities and RLIMIT_NPROC 512 to the agent (safe there because each Boat sandbox is its own VM, so the kernel UID is not shared with other tenants). A root supervisor on Boat still holds full capabilities on its single-tenant VM.
+
+Not applied on either provider:
+
+- a read-only root filesystem. Policies cannot declare writable tmpfs paths yet.
+- custom seccomp/AppArmor profiles.
+
 ## Boat and future binding configuration
 
 Ordinary `ploy.yaml` sandbox image strings remain reserved/ignored. Per-binding image authorization is not implemented. Existing Boat control-plane support uses `SANDBOX_PROVIDER=boat`, `BOAT_TEMPLATE` and `BOAT_TEMPLATE_SNAPSHOT_ID` with snapshot verification. A hardened Boat template needs its own independently provisioned, pinned and verified staging resource; a Docker digest policy cannot be translated to Boat or silently fall back to its stock template.

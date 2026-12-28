@@ -32,14 +32,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gpg-agent \
     python3 \
     python3-pip \
-    && wget --quiet -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | apt-key add - \
+    && wget --quiet --tries=5 --waitretry=5 --retry-connrefused --retry-on-http-error=429,500,502,503,504 -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | apt-key add - \
     && echo "deb http://apt.postgresql.org/pub/repos/apt/ $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends \
     postgresql-17 \
     postgresql-contrib-17 \
     postgresql-client-17 \
     && cd /usr/src \
-    && wget -O redis-stable.tar.gz https://github.com/redis/redis/archive/refs/tags/8.2.1.tar.gz \
+    && curl -fsSL --retry 5 --retry-all-errors -o redis-stable.tar.gz https://github.com/redis/redis/archive/refs/tags/8.2.1.tar.gz \
     && tar xf redis-stable.tar.gz \
     && cd redis-8.2.1 \
     && export BUILD_TLS=yes \
@@ -54,7 +54,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     if [ "$ARCH" = "x86_64" ]; then ARCH="amd64"; fi && \
     ASDF_VERSION=v0.18.0 && \
     ASDF_DIR=/root/.asdf && \
-    wget -q https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-${ARCH}.tar.gz -O /tmp/asdf.tar.gz && \
+    curl -fsSL --retry 5 --retry-all-errors -o /tmp/asdf.tar.gz https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-${ARCH}.tar.gz && \
     mkdir -p $ASDF_DIR && \
     tar -xzf /tmp/asdf.tar.gz -C $ASDF_DIR && \
     rm /tmp/asdf.tar.gz \
@@ -67,13 +67,15 @@ ENV ASDF_DIR=/root/.asdf
 ENV ASDF_DATA_DIR=${ASDF_DIR}
 ENV PATH="${ASDF_DIR}:${ASDF_DATA_DIR}/shims:$PATH"
 
+COPY infra/asdf-install.sh /usr/local/bin/asdf-install
+
 WORKDIR /app
 
 COPY .tool-versions ./
 
 # Install asdf plugins and tools
 RUN cat .tool-versions | cut -d' ' -f1 | grep "^[^\#]" | xargs -i asdf plugin add  {} && \
-    asdf install && \
+    asdf-install && \
     asdf reshim && \
     echo "Final versions installed:" && \
     node -v && \
@@ -105,7 +107,7 @@ RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter='!./exam
 
 # Ploy's workerd build: enforces per-request CPU limits for deployments.
 RUN sh infra/install-workerd.sh /usr/local/bin/workerd
-RUN sh infra/configure-workerd-loader.sh apps/handler/workerd.capnp
+RUN sh infra/configure-workerd-loader.sh apps/handler/workerd.capnp /usr/local/bin/workerd
 
 # Clean up build dependencies to reduce image size
 RUN apt-get remove -y build-essential wget gnupg lsb-release dpkg-dev gcc g++ libc6-dev libssl-dev make cmake python3-pip \

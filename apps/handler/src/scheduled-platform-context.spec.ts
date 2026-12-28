@@ -40,7 +40,8 @@ function scheduledFixture() {
 		.split("\n")
 		.filter((line) => !line.trimStart().startsWith("import "))
 		.join("\n")
-		.replace("export default {", "moduleExports.handler = {");
+		.replace("export default {", "moduleExports.handler = {")
+		.replaceAll(/^export const (\w+) =/gm, "moduleExports.$1 =");
 	const moduleExports: {
 		handler?: {
 			fetch: (
@@ -55,6 +56,7 @@ function scheduledFixture() {
 		userWorkerModule: { fetch, scheduled },
 		initializeDB: database,
 		initializeCache: cache,
+		runAsDelivery: (handler: () => unknown) => handler(),
 		withDiagnosticContext: (service: unknown) => service,
 		runWithPloyContext: (_context: unknown, callback: () => unknown) =>
 			callback(),

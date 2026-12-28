@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createSandboxToken } from "@meetploy/shared";
 
+import { SandboxLaunchError, SandboxProviderError } from "./launch-error.js";
 import { createSandboxRoutes, isProviderUnavailable } from "./routes.js";
 
 import type { SandboxManager } from "./manager.js";
@@ -11,6 +12,9 @@ import type { SandboxManager } from "./manager.js";
 // SDK depends on. `launch` records the options it receives.
 const launches: unknown[] = [];
 const stubManager = {
+	// As on Boat: the runtime enforces a per-launch TTL and applies a size.
+	launchTtlSeconds: true,
+	launchMachineType: true,
 	launch: (scope: { externalId: string }, launch?: unknown) => {
 		launches.push(launch);
 		return Promise.resolve({
@@ -315,6 +319,110 @@ describe("sandbox HTTP routing", () => {
 		expect(launches[0]).toEqual({ envVars: { FOO: "bar" }, sleepAfterS: 600 });
 	});
 
+	test.each([
+		[undefined, 120, 120],
+		[undefined, 999999, 86400],
+		["900", 600, 600],
+		["900", 3600, 900],
+	])(
+		"a worker can shorten, never extend, the sandbox TTL (BOAT_TTL_SECONDS=%s, %s -> %s)",
+		async (configured, requested, expected) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			if (configured === undefined) {
+				delete process.env.BOAT_TTL_SECONDS;
+			} else {
+				process.env.BOAT_TTL_SECONDS = configured;
+			}
+			try {
+				const token = await createSandboxToken("org", "proj");
+				const res = await app.request("/v1/sandboxes/demo/launch", {
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						authorization: `Bearer ${token}`,
+					},
+					body: JSON.stringify({ scope, launch: { ttlSeconds: requested } }),
+				});
+				expect(res.status).toBe(200);
+				expect(launches[0]).toEqual({ ttlSeconds: expected });
+			} finally {
+				delete process.env.BOAT_TTL_SECONDS;
+			}
+		},
+	);
+
+	test.each([0, -5, 1.5, "60"])(
+		"an invalid launch ttlSeconds (%s) is a 400 and never launches",
+		async (ttlSeconds) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const token = await createSandboxToken("org", "proj");
+			const res = await app.request("/v1/sandboxes/demo/launch", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({ scope, launch: { ttlSeconds } }),
+			});
+			expect(res.status).toBe(400);
+			expect(launches).toEqual([]);
+		},
+	);
+
+	test.each(["xlarge", "", 4, null, ["large"], { type: "large" }])(
+		"an unknown launch machineType (%j) is a readable 400 and never launches",
+		async (machineType) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const token = await createSandboxToken("org", "proj");
+			for (const action of ["launch", "resume", "exec"]) {
+				const res = await app.request(`/v1/sandboxes/demo/${action}`, {
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						authorization: `Bearer ${token}`,
+					},
+					body: JSON.stringify({
+						scope,
+						command: "true",
+						launch: { machineType },
+					}),
+				});
+				expect(res.status).toBe(400);
+				expect(await res.text()).toContain(
+					"launch.machineType must be one of: small, default, large",
+				);
+			}
+			expect(launches).toEqual([]);
+		},
+	);
+
+	test.each(["small", "default", "large", "xlarge"])(
+		"a build still starts on %s",
+		async (machineType) => {
+			process.env.NODE_ENV = "production";
+			process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+			const res = await app.request(
+				`/v1/sandboxes/${encodeURIComponent("ploy-build:abc")}/launch`,
+				{
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						authorization: "Bearer a-long-static-shared-secret",
+					},
+					body: JSON.stringify({
+						scope: { ...scope, externalId: "ploy-build:abc" },
+						launch: { machineType },
+					}),
+				},
+			);
+			expect(res.status).toBe(200);
+			expect(launches).toEqual([{ machineType }]);
+		},
+	);
+
 	test("a trusted caller keeps its launch options", async () => {
 		process.env.NODE_ENV = "production";
 		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
@@ -480,5 +588,492 @@ describe("sandbox start limits", () => {
 			limit: 200,
 			used: 200,
 		});
+	});
+});
+
+/**
+ * Every route whose manager method reaches `ensureRunning` (and so can launch
+ * or resume the sandbox), the method it calls and the body it needs.
+ */
+const WAKING_ROUTES: [string, string, Record<string, unknown>][] = [
+	["launch", "launch", {}],
+	["resume", "launch", {}],
+	["sessions", "createSession", {}],
+	["exec", "exec", { command: "true" }],
+	["exec-stream", "execStream", { command: "true" }],
+	["files/write", "writeFile", { path: "/a", content: "x" }],
+	["files/read", "readFile", { path: "/a" }],
+	["files/delete", "deleteFile", { path: "/a" }],
+	["files/mkdir", "mkdir", { path: "/d" }],
+	["files/list", "listFiles", { path: "/" }],
+	["git-checkout", "gitCheckout", { repoUrl: "https://example.test/r.git" }],
+	["env", "setEnvVars", { vars: { A: "1" } }],
+	["processes/start", "startProcess", { command: "agent" }],
+	["processes/list", "listProcesses", {}],
+	["processes/get", "getProcess", { processId: "p" }],
+	["processes/logs", "getProcessLogs", { processId: "p" }],
+	["processes/logs-stream", "streamProcessLogs", { processId: "p" }],
+	["processes/kill", "killProcess", { processId: "p" }],
+];
+
+/**
+ * Routes whose manager method never reaches `ensureRunning`: they read or end
+ * state, or (build/*, files/download) are trusted-only and never wake a
+ * sleeping sandbox. A new route must be listed in one of the two tables.
+ */
+const NON_WAKING_ROUTES = [
+	"capabilities",
+	"can-start",
+	"active",
+	"info",
+	"inspect",
+	"resource-record",
+	"deletion-state",
+	"files/download",
+	"processes/peek",
+	"stop",
+	"stop-run",
+	"build/reuse",
+	"build/release",
+	"destroy",
+];
+
+test("every sandbox route is classified as waking (carries the TTL) or not", () => {
+	const registered = createSandboxRoutes(stubManager)
+		.routes.filter((route) => route.method !== "ALL")
+		.map((route) => route.path.replace(/^\/(:externalId\/)?/, ""));
+	const classified = [
+		...WAKING_ROUTES.map(([action]) => action),
+		...NON_WAKING_ROUTES,
+	];
+	expect([...new Set(registered)].sort()).toEqual([...classified].sort());
+});
+
+describe("a failed start in production", () => {
+	const PRIVATE = "private-provider-text";
+	const call = async (
+		action: string,
+		method: string,
+		body: Record<string, unknown>,
+		failure: Error,
+	) => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const response = await createSandboxRoutes(
+			{
+				[method]: () => Promise.reject(failure),
+			} as unknown as SandboxManager,
+			{ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
+		).request(`/demo/${action}`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${await createSandboxToken("org", "proj")}`,
+			},
+			body: JSON.stringify({ scope, ...body }),
+		});
+		return { status: response.status, body: await response.json() };
+	};
+
+	test.each(WAKING_ROUTES)(
+		"%s names it by code and gives away nothing of the cause",
+		async (action, method, body) => {
+			const failure = new SandboxLaunchError(
+				new SandboxProviderError(PRIVATE, { cause: new Error(PRIVATE) }),
+				{
+					sandboxId: "private-sandbox",
+					projectId: "private-project",
+					containerId: "private-container",
+					provider: "private-provider",
+					phase: "readiness",
+				},
+			);
+			expect(await call(action, method, body, failure)).toEqual({
+				status: 500,
+				body: {
+					error: `Sandbox ${action} failed`,
+					code: "sandbox_initialization_failed",
+					requestId: expect.any(String),
+				},
+			});
+		},
+	);
+
+	test.each(
+		WAKING_ROUTES.flatMap(([action, method, body]) => [
+			[action, "a plain error", method, body, new Error(PRIVATE)] as const,
+			[
+				action,
+				"a provider error with a code",
+				method,
+				body,
+				Object.assign(new SandboxProviderError(PRIVATE), { code: PRIVATE }),
+			] as const,
+		]),
+	)("%s has no code for %s", async (action, _name, method, body, failure) => {
+		expect(await call(action, method, body, failure)).toEqual({
+			status: 500,
+			body: {
+				error: `Sandbox ${action} failed`,
+				requestId: expect.any(String),
+			},
+		});
+	});
+});
+
+describe("launch TTL on every route that can wake the sandbox", () => {
+	const calls: { method: string; args: unknown[] }[] = [];
+	/** A manager whose every method records its arguments. */
+	const recording = (enforces: boolean, appliesSizes = enforces) =>
+		new Proxy(
+			{},
+			{
+				get(_target, method: string) {
+					if (method === "launchTtlSeconds") {
+						return enforces;
+					}
+					if (method === "launchMachineType") {
+						return appliesSizes;
+					}
+					return (...args: unknown[]) => {
+						calls.push({ method, args });
+						return Promise.resolve(
+							method === "execStream" || method === "streamProcessLogs"
+								? new ReadableStream()
+								: { id: "x", externalId: "demo", status: "running" },
+						);
+					};
+				},
+			},
+		) as unknown as SandboxManager;
+	const worker = async () =>
+		`Bearer ${await createSandboxToken("org", "proj")}`;
+	const post = (
+		routes: Hono,
+		action: string,
+		authorization: string,
+		body: Record<string, unknown>,
+	) =>
+		routes.request(`/demo/${action}`, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization },
+			body: JSON.stringify({ scope, ...body }),
+		});
+
+	afterEach(() => {
+		calls.length = 0;
+		delete process.env.BOAT_TTL_SECONDS;
+	});
+
+	test.each(WAKING_ROUTES)(
+		"%s passes a worker's launch TTL to manager.%s",
+		async (action, method, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const routes = createSandboxRoutes(recording(true));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { ttlSeconds: 120 },
+			});
+			expect(res.status).toBe(200);
+			expect(calls).toHaveLength(1);
+			expect(calls[0].method).toBe(method);
+			expect(calls[0].args).toContainEqual(
+				expect.objectContaining({ ttlSeconds: 120 }),
+			);
+		},
+	);
+
+	test.each(
+		WAKING_ROUTES.flatMap(([action, method, body]) => [
+			[action, method, 120, 120, body] as const,
+			[action, method, 86400, 600, body] as const,
+		]),
+	)(
+		"%s gives manager.%s min(worker TTL %s, BOAT_TTL_SECONDS=600) = %s",
+		async (action, method, requested, expected, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			process.env.BOAT_TTL_SECONDS = "600";
+			const routes = createSandboxRoutes(recording(true));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { ttlSeconds: requested },
+			});
+			expect(res.status).toBe(200);
+			expect(calls.map((call) => call.method)).toEqual([method]);
+			expect(calls[0].args).toContainEqual(
+				expect.objectContaining({ ttlSeconds: expected }),
+			);
+		},
+	);
+
+	test.each(WAKING_ROUTES)(
+		"%s refuses a worker's launch TTL with 400 when the provider cannot enforce it",
+		async (action, _method, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const routes = createSandboxRoutes(recording(false));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { ttlSeconds: 120 },
+			});
+			expect(res.status).toBe(400);
+			await expect(res.text()).resolves.toContain("not supported");
+			expect(calls).toEqual([]);
+			// Without a TTL the same call still works on that provider.
+			const plain = await post(routes, action, await worker(), body);
+			expect(plain.status).toBe(200);
+		},
+	);
+
+	test("a trusted caller's TTL is kept on any provider (the builder sets its own)", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const routes = createSandboxRoutes(recording(false));
+		const res = await post(
+			routes,
+			"launch",
+			"Bearer a-long-static-shared-secret",
+			{
+				launch: { ttlSeconds: 4200 },
+			},
+		);
+		expect(res.status).toBe(200);
+		expect(calls[0].args[1]).toEqual({ ttlSeconds: 4200 });
+	});
+
+	test.each([true, false])(
+		"GET /capabilities reports launchTtlSeconds=%s from the runtime",
+		async (enforces) => {
+			const res = await createSandboxRoutes(recording(enforces)).request(
+				"/capabilities",
+			);
+			expect(res.status).toBe(200);
+			await expect(res.json()).resolves.toEqual({
+				launchTtlSeconds: enforces,
+				launchMachineType: enforces,
+			});
+		},
+	);
+
+	test("GET /capabilities reports each option on its own", async () => {
+		const res = await createSandboxRoutes(recording(true, false)).request(
+			"/capabilities",
+		);
+		await expect(res.json()).resolves.toEqual({
+			launchTtlSeconds: true,
+			launchMachineType: false,
+		});
+	});
+
+	test.each(
+		WAKING_ROUTES.flatMap(([action, method, body]) =>
+			["small", "default", "large"].map(
+				(machineType) => [action, machineType, method, body] as const,
+			),
+		),
+	)(
+		"%s passes a worker's machine size %s to manager.%s",
+		async (action, machineType, method, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const routes = createSandboxRoutes(recording(true));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { machineType },
+			});
+			expect(res.status).toBe(200);
+			expect(calls.map((call) => call.method)).toEqual([method]);
+			expect(calls[0].args).toContainEqual(
+				expect.objectContaining({ machineType }),
+			);
+		},
+	);
+
+	test.each(WAKING_ROUTES)(
+		"%s refuses a worker's machine size with 400 when the provider has no sizes",
+		async (action, _method, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const routes = createSandboxRoutes(recording(true, false));
+			const res = await post(routes, action, await worker(), {
+				...body,
+				launch: { machineType: "small" },
+			});
+			expect(res.status).toBe(400);
+			await expect(res.text()).resolves.toContain(
+				"launch.machineType is not supported",
+			);
+			expect(calls).toEqual([]);
+		},
+	);
+
+	test.each([
+		["3600.5", 3600],
+		["0.5", 1],
+	])(
+		"a fractional BOAT_TTL_SECONDS=%s caps a worker at %s, never the 24 h fallback",
+		async (configured, ceiling) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			process.env.BOAT_TTL_SECONDS = configured;
+			const routes = createSandboxRoutes(recording(true));
+			await post(routes, "launch", await worker(), {
+				launch: { ttlSeconds: 86400 },
+			});
+			expect(calls[0].args[1]).toMatchObject({ ttlSeconds: ceiling });
+		},
+	);
+});
+
+describe("a start that the provider refuses, in production", () => {
+	const PRIVATE = "private-provider-text";
+	const refuse = async (
+		action: string,
+		method: string,
+		body: Record<string, unknown>,
+		fields: Record<string, unknown>,
+		status = 429,
+	) => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+		const failure = new SandboxLaunchError(
+			Object.assign(
+				new SandboxProviderError(PRIVATE, {
+					cause: Object.assign(new Error(PRIVATE), { response: { status } }),
+				}),
+				fields,
+			),
+			{
+				sandboxId: "private-sandbox",
+				projectId: "private-project",
+				containerId: "private-container",
+				provider: "private-provider",
+				phase: "creation",
+			},
+		);
+		const response = await createSandboxRoutes(
+			{
+				[method]: () => Promise.reject(failure),
+			} as unknown as SandboxManager,
+			{ logger },
+		).request(`/demo/${action}`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${await createSandboxToken("org", "proj")}`,
+			},
+			body: JSON.stringify({ scope, ...body }),
+		});
+		return { status: response.status, body: await response.json(), logger };
+	};
+	const startLimit = { window: "day", limit: 200, used: 199 };
+
+	test.each(["launch", "resume"])(
+		"%s answers 429 start_limit, with the account's numbers only in the log",
+		async (action) => {
+			const { status, body, logger } = await refuse(
+				action,
+				"launch",
+				{},
+				{ code: "start_limit", startLimit },
+			);
+			expect({ status, body }).toEqual({
+				status: 429,
+				body: {
+					error:
+						"Sandbox start limit reached. The sandbox provider's plan limit on sandbox starts is exhausted; retry after it resets.",
+					code: "start_limit",
+				},
+			});
+			expect(logger.error).toHaveBeenCalledWith(
+				"Sandbox start limit reached",
+				expect.objectContaining({
+					action,
+					...startLimit,
+					sandboxId: "private-sandbox",
+				}),
+			);
+		},
+	);
+
+	test.each([429, 503])(
+		"launch answers 503 capacity when the provider said %i",
+		async (providerStatus) => {
+			const { status, body, logger } = await refuse(
+				"launch",
+				"launch",
+				{},
+				{ code: "capacity" },
+				providerStatus,
+			);
+			expect({ status, body }).toEqual({
+				status: 503,
+				body: {
+					error: "Build capacity temporarily unavailable",
+					code: "capacity",
+				},
+			});
+			expect(logger.warn).toHaveBeenCalledWith(
+				"Sandbox launch failed: no capacity",
+				expect.objectContaining({ sandboxId: "private-sandbox" }),
+			);
+		},
+	);
+
+	test.each(
+		WAKING_ROUTES.filter(([, method]) => method !== "launch").flatMap(
+			([action, method, body]) =>
+				["start_limit", "capacity"].map(
+					(code) => [action, code, method, body] as const,
+				),
+		),
+	)(
+		"%s keeps status and text and names %s",
+		async (action, code, method, body) => {
+			const answer = await refuse(action, method, body, { code, startLimit });
+			expect({ status: answer.status, body: answer.body }).toEqual({
+				status: 500,
+				body: {
+					error: `Sandbox ${action} failed`,
+					code,
+					requestId: expect.any(String),
+				},
+			});
+			expect(answer.logger.error).toHaveBeenCalledWith(
+				`Sandbox ${action} failed`,
+				expect.objectContaining({ code, sandboxId: "private-sandbox" }),
+			);
+		},
+	);
+
+	test("an answer that already had a code keeps it", async () => {
+		const { status, body } = await refuse(
+			"exec",
+			"exec",
+			{ command: "true" },
+			{ code: "capacity" },
+			503,
+		);
+		expect({ status, body }).toEqual({
+			status: 503,
+			body: {
+				error: "Sandbox provider temporarily unavailable",
+				code: "unavailable",
+				requestId: expect.any(String),
+			},
+		});
+	});
+
+	test("a code of the cause that Ploy does not know stays inside", async () => {
+		const { body } = await refuse(
+			"exec",
+			"exec",
+			{ command: "true" },
+			{ code: PRIVATE },
+		);
+		expect(JSON.stringify(body)).not.toContain("private");
 	});
 });

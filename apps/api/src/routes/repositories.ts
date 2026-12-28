@@ -6,6 +6,7 @@ import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { getGitHubInstallationForStatus } from "@/services/github-installation.js";
 import { scanRepositoryForPloyProjects } from "@/services/repo-scan.js";
 import {
+	getGitHubRepositoryAccess,
 	assertPloyGitEnabled,
 	findAuthorizedRepository,
 	getAuthorizedRepository,
@@ -21,6 +22,7 @@ import {
 	and,
 	desc,
 	getGitHubConnectionStatus,
+	ProjectStatus,
 	RepositoryProvider,
 	tables,
 } from "@meetploy/db";
@@ -216,6 +218,23 @@ repositories.openapi(updateDefaultBranchRoute, async (c) => {
 			);
 		}
 
+		// A GitHub repository row is shared by every organization that deploys
+		// it, and one user holds the row. The default branch
+		// decides what each of those organizations treats as production, so the
+		// caller must be able to change every one of them.
+		const dependentProjects = await db.query.project.findMany({
+			where: {
+				repositoryId: { eq: existingRepository.id },
+				status: { ne: ProjectStatus.DELETED },
+			},
+			columns: { organizationId: true },
+		});
+		for (const organizationId of new Set(
+			dependentProjects.map((project) => project.organizationId),
+		)) {
+			await assertOrganizationMember(user.id, organizationId);
+		}
+
 		const [updatedRepository] = await db
 			.update(tables.repository)
 			.set({ defaultBranch })
@@ -409,6 +428,22 @@ const getDetectedProjects = createRoute({
 			description:
 				"Returns ploy.yaml files detected in the repo with their resolved name and whether they are already enabled or pending.",
 		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: z.string() }),
+				},
+			},
+			description: "The GitHub account is not connected.",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: z.string() }),
+				},
+			},
+			description: "GitHub did not allow access to the repository.",
+		},
 		404: {
 			content: {
 				"application/json": {
@@ -437,6 +472,10 @@ repositories.openapi(getDetectedProjects, async (c) => {
 
 		if (!repository) {
 			return c.json({ error: "Repository not found" }, 404);
+		}
+
+		if (repository.provider === RepositoryProvider.GITHUB) {
+			await getGitHubRepositoryAccess(user.id, repository.githubId);
 		}
 
 		const provider = getSourceProvider(repository, { userId: user.id });
@@ -511,6 +550,9 @@ repositories.openapi(getDetectedProjects, async (c) => {
 			200,
 		);
 	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
 		logger.error(
 			"Failed to scan repository for ploy.yaml files",
 			error instanceof Error ? error : new Error(String(error)),

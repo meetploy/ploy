@@ -4,6 +4,7 @@ import { Check, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
 
+import { ENTERPRISE_HREF } from "@/components/enterprise/book-call-button";
 import { useToast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { useAnalytics } from "@/lib/analytics";
@@ -240,13 +241,13 @@ export function PricingPlans() {
 				router.push("https://docs.meetploy.com");
 				return;
 			case "Enterprise":
-				capture("outbound_link_clicked", {
-					destination: "email",
-					link_url: "mailto:contact@meetploy.com",
-					link_text: "Contact Sales",
+				capture("cta_clicked", {
+					cta_id: "book_a_call",
+					cta_text: "Book a call",
 					location: "pricing",
+					destination: ENTERPRISE_HREF,
 				});
-				router.push("mailto:contact@meetploy.com");
+				router.push(ENTERPRISE_HREF);
 				return;
 			case "Pro":
 				void handleCreateProSubscription();
@@ -266,7 +267,7 @@ export function PricingPlans() {
 			plan.name === "Self-Host"
 				? "View Docs"
 				: plan.name === "Enterprise"
-					? "Contact Sales"
+					? "Book a call"
 					: plan.name === "Pro"
 						? subscriptionStatus?.plan === "pro"
 							? subscriptionStatus.subscriptionCancelled

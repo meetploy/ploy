@@ -30,10 +30,12 @@ ENV PATH="${ASDF_DIR}:${ASDF_DATA_DIR}/shims:$PATH"
 RUN ARCH=$(uname -m) && \
     if [ "$ARCH" = "aarch64" ]; then ARCH="arm64"; fi && \
     if [ "$ARCH" = "x86_64" ]; then ARCH="amd64"; fi && \
-    wget -q https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-${ARCH}.tar.gz -O /tmp/asdf.tar.gz && \
+    curl -fsSL --retry 5 --retry-all-errors -o /tmp/asdf.tar.gz https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-${ARCH}.tar.gz && \
     mkdir -p $ASDF_DIR && \
     tar -xzf /tmp/asdf.tar.gz -C $ASDF_DIR && \
     rm /tmp/asdf.tar.gz
+
+COPY infra/asdf-install.sh /usr/local/bin/asdf-install
 
 # Create app directory
 WORKDIR /app
@@ -42,7 +44,7 @@ COPY .tool-versions ./
 
 # Install asdf plugins and tools
 RUN cat .tool-versions | cut -d' ' -f1 | grep "^[^\#]" | xargs -i asdf plugin add  {} && \
-    asdf install && \
+    asdf-install && \
     asdf reshim && \
     echo "Final versions installed:" && \
     node -v && \
@@ -164,6 +166,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends bash && rm -rf 
 # copy asdf, nodejs, pnpm, and tini from base-builder stage
 COPY --from=base-builder /root/.asdf /root/.asdf
 COPY --from=base-builder /usr/bin/tini /tini
+COPY --from=base-builder /usr/local/bin/asdf-install /usr/local/bin/asdf-install
 COPY --from=base-builder /app/.tool-versions ./.tool-versions
 ENV ASDF_DIR=/root/.asdf
 ENV ASDF_DATA_DIR=${ASDF_DIR}
@@ -261,7 +264,7 @@ COPY --from=base-builder /app/.tool-versions /tmp/.tool-versions
 COPY infra/builder-tool-versions /tmp/builder-tool-versions
 RUN grep -v '^#' /tmp/builder-tool-versions | grep -v '^$' | while read tool version; do \
     echo "Installing $tool $version..." && \
-    asdf install "$tool" "$version" || echo "Warning: Failed to install $tool $version"; \
+    asdf-install "$tool" "$version" || echo "Warning: Failed to install $tool $version"; \
     done && \
     asdf reshim && \
     rm /tmp/builder-tool-versions
@@ -292,7 +295,7 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handler --prod deploy --legacy /app/handler-dist
 
 RUN sh infra/install-workerd.sh /app/workerd
-RUN sh infra/configure-workerd-loader.sh /app/handler-dist/workerd.capnp
+RUN sh infra/configure-workerd-loader.sh /app/handler-dist/workerd.capnp /app/workerd
 
 # Handler runtime stage
 FROM runtime AS handler
@@ -305,7 +308,9 @@ ENV NODE_ENV=production
 ENV WORKERD_BIN=/usr/local/bin/workerd
 EXPOSE 8080
 COPY --chmod=755 infra/handler-entrypoint.sh /app/handler-entrypoint.sh
+COPY --chmod=755 infra/handler-listen.pl /app/handler-listen.pl
 COPY --chmod=755 infra/configure-workerd-loader.sh /app/configure-workerd-loader.sh
+COPY infra/handler-output.sh infra/handler-output.sed /app/
 CMD ["/app/handler-entrypoint.sh"]
 
 # Internal preparation stage
@@ -357,6 +362,10 @@ CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 FROM broker-builder AS broker-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker --prod deploy --legacy /app/broker-dist
+# pnpm also installs optional peers (Next.js, drizzle-kit) and the packages of the
+# workspace root (workerd). The broker loads none of them, and a deploy waits for
+# the image to be pulled.
+RUN node infra/prune-optional-peers.mts /app/broker-dist
 
 # Broker Service runtime stage
 FROM runtime AS broker
@@ -373,6 +382,8 @@ CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 FROM sandbox-builder AS sandbox-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbox --prod deploy --legacy /app/sandbox-dist
+# As for the broker: optional peers and the packages of the workspace root.
+RUN node infra/prune-optional-peers.mts /app/sandbox-dist
 
 # Sandbox Control Plane runtime stage
 FROM runtime AS sandbox
@@ -385,12 +396,12 @@ COPY .tool-versions /.tool-versions
 # wget is also kept so the compose healthcheck (wget --spider) works.
 RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certificates && \
     ARCH=$(uname -m) && \
-    wget -q https://download.docker.com/linux/static/stable/${ARCH}/docker-27.5.1.tgz -O /tmp/docker.tgz && \
+    wget -q --tries=5 --waitretry=5 --retry-connrefused --retry-on-http-error=429,500,502,503,504 https://download.docker.com/linux/static/stable/${ARCH}/docker-27.5.1.tgz -O /tmp/docker.tgz && \
     tar -xzf /tmp/docker.tgz -C /tmp docker/docker && \
     mv /tmp/docker/docker /usr/local/bin/docker && \
     rm -rf /tmp/docker /tmp/docker.tgz && \
     rm -rf /var/lib/apt/lists/*
-WORKDIR /app
+# No WORKDIR: the runtime stage sets it, and a second one only adds an empty layer.
 COPY --from=sandbox-prep /app/sandbox-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 EXPOSE 80

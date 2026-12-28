@@ -21,6 +21,7 @@ import {
 	createInboundEmailMessage,
 } from "./email-inbound-runtime.js";
 import { importPloyHandlers } from "./handlers-source.js";
+import { queueMessageFailureBody } from "./queue-delivery.js";
 import {
 	createWorkflowRuntime,
 	formatErrorForStorage,
@@ -35,6 +36,7 @@ import type {
 	QueueMessageEvent,
 	ScheduledEvent,
 	WorkflowStep,
+	QueueMessageResult,
 } from "@meetploy/types";
 
 // Global storage for handlers imported from ploy.ts
@@ -56,7 +58,8 @@ interface PloyHandlers {
 		event: QueueMessageEvent,
 		env: PloyEnv,
 		ctx: ExecutionContext,
-	) => Promise<void>;
+		// eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+	) => void | QueueMessageResult | Promise<void | QueueMessageResult>;
 	workflows?: Record<string, StructuredWorkflowEntry>;
 	scheduled?: (
 		event: ScheduledEvent,
@@ -155,7 +158,13 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 			passThroughOnException: () => {},
 		};
 
-		await handlers.message(event, env, ctx);
+		const failure = queueMessageFailureBody(
+			await handlers.message(event, env, ctx),
+			false,
+		);
+		if (failure) {
+			return createResponse(failure, { status: 500 });
+		}
 
 		return createResponse({
 			success: true,
@@ -163,6 +172,10 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 			messageId,
 		});
 	} catch (error) {
+		const failure = queueMessageFailureBody(error, true);
+		if (failure) {
+			return createResponse(failure, { status: 500 });
+		}
 		// eslint-disable-next-line no-console
 		console.error("[Ploy Handler] Queue error:", error);
 		return createResponse(
@@ -458,6 +471,7 @@ async function handleEmailTrigger(request: Request): Promise<Response> {
 		return createResponse(
 			{
 				success: false,
+				code: inbound.errorCode(error),
 				error: error instanceof Error ? error.message : String(error),
 			},
 			{ status: 500 },

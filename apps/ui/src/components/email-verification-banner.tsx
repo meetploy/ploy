@@ -36,7 +36,14 @@ export function EmailVerificationBanner() {
 			);
 
 			if (!response.ok) {
-				throw new Error("Failed to send verification email");
+				const body = (await response.json().catch(() => null)) as {
+					message?: unknown;
+				} | null;
+				throw new Error(
+					typeof body?.message === "string" && body.message
+						? body.message
+						: "Failed to send verification email",
+				);
 			}
 
 			toast({

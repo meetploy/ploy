@@ -7,7 +7,14 @@ import { PricingPlans } from "@/components/landing/pricing-plans";
 import { JsonLd } from "@/components/seo/json-ld";
 import { getConfig } from "@/lib/config-server";
 import { faqItems } from "@/lib/faq";
-import { canonical, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/seo";
+import {
+	canonical,
+	faqPage,
+	SITE_DESCRIPTION,
+	SITE_LEGAL_NAME,
+	SITE_NAME,
+	SITE_URL,
+} from "@/lib/seo";
 
 import type { Metadata } from "next";
 
@@ -32,6 +39,8 @@ export default function Home() {
 					"@context": "https://schema.org",
 					"@type": "Organization",
 					name: SITE_NAME,
+					alternateName: ["Ploy Cloud", "meetploy", "Ploy serverless cloud"],
+					legalName: SITE_LEGAL_NAME,
 					url: SITE_URL,
 					logo: canonical("/logo.png"),
 					description: SITE_DESCRIPTION,
@@ -72,18 +81,7 @@ export default function Home() {
 					],
 				}}
 			/>
-			<JsonLd
-				id="ld-faq"
-				data={{
-					"@context": "https://schema.org",
-					"@type": "FAQPage",
-					mainEntity: faqItems.map((item) => ({
-						"@type": "Question",
-						name: item.question,
-						acceptedAnswer: { "@type": "Answer", text: item.answer },
-					})),
-				}}
-			/>
+			<JsonLd id="ld-faq" data={faqPage(faqItems)} />
 
 			<HeroRSC />
 			<Features />

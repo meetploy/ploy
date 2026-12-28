@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertOrganizationActive } from "@/lib/billing.js";
 import {
 	DEV_AI_SANDBOX_BRANCH,
 	DEV_AI_SANDBOX_COMMIT_MESSAGE,
@@ -15,6 +16,7 @@ import {
 import {
 	db,
 	DeploymentStatus,
+	OrganizationRole,
 	ProjectKind,
 	ProjectStatus,
 	ProjectVisibility,
@@ -144,6 +146,7 @@ async function findProjectMatchForCheckout(
 }
 
 async function ensureDevSandboxProject(organizationId: string) {
+	await assertOrganizationActive(organizationId);
 	const deploymentUrl = getDevAiSandboxDeploymentUrl(organizationId);
 	const existingProject = await db.query.project.findFirst({
 		where: {
@@ -343,6 +346,16 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 	if (!targetOrganization) {
 		throw new HTTPException(404, {
 			message: "Organization not found",
+		});
+	}
+
+	const targetMembership = userOrgs.find(
+		(userOrganization) =>
+			userOrganization.organizationId === targetOrganizationId,
+	);
+	if (targetMembership?.role === OrganizationRole.VIEWER) {
+		throw new HTTPException(403, {
+			message: "Viewers cannot use AI in local dev for this organization",
 		});
 	}
 

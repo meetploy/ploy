@@ -2,7 +2,7 @@ import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "@octokit/rest";
 
 import { getSWRCache } from "@meetploy/cache";
-import { db, eq, RepositoryStatus, tables } from "@meetploy/db";
+import { and, db, eq, isNull, RepositoryStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { isPloyRepository } from "@meetploy/shared";
 
@@ -37,9 +37,35 @@ function getRequestStatus(error: unknown): number | null {
 	return null;
 }
 
+export async function findUserByGitHubAccount(
+	githubAccountId: number,
+): Promise<string | null> {
+	try {
+		const account = await db.query.account.findFirst({
+			where: {
+				providerId: {
+					eq: "github",
+				},
+				accountId: {
+					eq: githubAccountId.toString(),
+				},
+			},
+		});
+
+		return account?.userId || null;
+	} catch (error) {
+		logger.error(
+			"Failed to find user by GitHub account",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
+}
+
+/** `userId` is who installed the app, or null when that is not known. */
 export async function upsertGitHubInstallation(
 	installation: GitHubInstallationPayload,
-	userId: string,
+	userId: string | null,
 ): Promise<GitHubInstallation> {
 	const installationMetadata = {
 		githubInstallationId: installation.id,
@@ -64,7 +90,21 @@ export async function upsertGitHubInstallation(
 			set: { ...installationMetadata, updatedAt: new Date() },
 		})
 		.returning();
-	return installationRecord;
+	if (installationRecord.userId || !userId) {
+		return installationRecord;
+	}
+
+	const [ownedInstallation] = await db
+		.update(tables.githubInstallation)
+		.set({ userId })
+		.where(
+			and(
+				eq(tables.githubInstallation.id, installationRecord.id),
+				isNull(tables.githubInstallation.userId),
+			),
+		)
+		.returning();
+	return ownedInstallation ?? installationRecord;
 }
 
 async function findRepositoryInstallation(
@@ -153,7 +193,7 @@ export async function reconcileGitHubInstallation(
 
 	const installation = await upsertGitHubInstallation(
 		remoteInstallation,
-		repository.userId,
+		await findUserByGitHubAccount(remoteInstallation.account.id),
 	);
 	if (
 		repository.githubInstallationId !== installation.id ||

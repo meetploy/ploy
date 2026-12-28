@@ -28,14 +28,14 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
-		"@hono/node-server": "^1.19.18",
+		"@hono/node-server": "^2.1.11",
 		"@meetploy/nextjs": "workspace:*",
 		"@meetploy/sandbox-core": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/tools": "workspace:*",
 		"@meetploy/types": "workspace:*",
 		"chokidar": "^4.0.0",
-		"esbuild": "^0.24.0",
+		"esbuild": "^0.25.12",
 		"hono": "^4.13.16",
 		"workerd": "1.20260317.1"
 	},

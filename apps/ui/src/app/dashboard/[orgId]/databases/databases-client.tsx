@@ -399,6 +399,7 @@ export function OrganizationDatabasesClient({
 									orgId={selectedOrganization.id}
 									databaseId={selectedDatabaseId}
 									databaseName={currentDatabase.name}
+									onDeleted={() => setActiveTab("insights")}
 								/>
 							)}
 						</TabsContent>

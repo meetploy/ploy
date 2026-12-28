@@ -39,6 +39,12 @@ const binding = {
 	bindingName: "PLOY_AUTH",
 	allowSignups: true,
 	requireName: false,
+	displayName: null as string | null,
+	allowPlusAddresses: false,
+	blockDisposableEmails: true,
+	blockAbusiveIps: true,
+	blockedEmailDomains: ["competitor.example"],
+	allowedSignupEmails: ["@corp.example"],
 	passwordEnabled: true,
 	passkeyEnabled: false,
 	magicLinkEnabled: false,
@@ -182,6 +188,44 @@ describe("auth command", () => {
 		expect(output.join("\n")).toContain("Auth settings updated.");
 	});
 
+	it("sets and clears the display name", async () => {
+		mockClient.GET.mockResolvedValue(ok({ authBindings: [binding] }));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({
+				message: "Updated",
+				authBinding: { ...binding, displayName: "Acme & Co" },
+			}),
+		);
+		const update = (...args: string[]) =>
+			runAuth(["update", "ab1", "--org", "org1", ...args]);
+
+		await update("--display-name", "Acme & Co");
+		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
+			body: { displayName: "Acme & Co" },
+		});
+		expect(output.join("\n")).toContain("Display name:         Acme & Co");
+
+		output.length = 0;
+		mockClient.PATCH.mockResolvedValue(
+			ok({ message: "Updated", authBinding: binding }),
+		);
+		await update("--no-display-name");
+		await update("--display-name", "");
+		await update("--require-name");
+		expect(
+			mockClient.PATCH.mock.calls
+				.slice(1)
+				.map(([, options]) => (options as { body: unknown }).body),
+		).toEqual([
+			{ displayName: null },
+			{ displayName: null },
+			{ requireName: true },
+		]);
+		expect(output.join("\n")).toContain(
+			"Display name:         none (shows my-app)",
+		);
+	});
+
 	it("clears the sender domain with 'none'", async () => {
 		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
 		mockClient.PATCH.mockResolvedValueOnce(
@@ -236,6 +280,101 @@ describe("auth command", () => {
 			},
 		});
 		expect(output.join("\n")).toContain("azp ios-client");
+	});
+
+	it("updates the sign-up screening settings", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({ message: "Updated", authBinding: binding }),
+		);
+
+		await runAuth([
+			"update",
+			"ab1",
+			"--org",
+			"org1",
+			"--no-block-abusive-ips",
+			"--blocked-email-domains",
+			"A.example, b.example,a.example",
+		]);
+
+		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
+			body: {
+				blockAbusiveIps: false,
+				blockedEmailDomains: ["a.example", "b.example"],
+			},
+		});
+		const text = output.join("\n");
+		expect(text).toContain("Abusive IPs:          refused at sign-up");
+		expect(text).toContain("Blocked domains:      competitor.example");
+	});
+
+	it("clears the blocked domains with 'none' and refuses invalid ones", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({ message: "Updated", authBinding: binding }),
+		);
+		await runAuth([
+			"update",
+			"ab1",
+			"--org",
+			"org1",
+			"--blocked-email-domains",
+			"none",
+		]);
+		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
+			body: { blockedEmailDomains: [] },
+		});
+
+		const command = createAuthCommand();
+		command.exitOverride();
+		for (const sub of command.commands) {
+			sub.exitOverride();
+			sub.configureOutput({ writeErr: () => undefined });
+		}
+		await expect(
+			command.parseAsync(
+				[
+					"update",
+					"ab1",
+					"--org",
+					"org1",
+					"--blocked-email-domains",
+					"not a domain",
+				],
+				{ from: "user" },
+			),
+		).rejects.toThrow("is not a valid domain");
+	});
+
+	it("updates and clears the allowed sign-up emails", async () => {
+		mockClient.GET.mockResolvedValue(ok({ authBindings: [binding] }));
+		mockClient.PATCH.mockResolvedValue(
+			ok({ message: "Updated", authBinding: binding }),
+		);
+		await runAuth([
+			"update",
+			"ab1",
+			"--org",
+			"org1",
+			"--allowed-signup-emails",
+			"Jane@X.com,@corp.example",
+		]);
+		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
+			body: { allowedSignupEmails: ["jane@x.com", "@corp.example"] },
+		});
+		expect(output.join("\n")).toContain("Allowed sign-ups:     @corp.example");
+		await runAuth([
+			"update",
+			"ab1",
+			"--org",
+			"org1",
+			"--allowed-signup-emails",
+			"none",
+		]);
+		expect(mockClient.PATCH.mock.calls[1][1]).toMatchObject({
+			body: { allowedSignupEmails: [] },
+		});
 	});
 
 	it("refuses an update without settings", async () => {

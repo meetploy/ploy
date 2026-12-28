@@ -4,7 +4,10 @@ import {
 	CreateTenantCommand,
 	CreateTenantResourceAssociationCommand,
 	DeleteEmailIdentityCommand,
+	DeleteSuppressedDestinationCommand,
+	DeleteTenantResourceAssociationCommand,
 	GetEmailIdentityCommand,
+	GetSuppressedDestinationCommand,
 	PutEmailIdentityMailFromAttributesCommand,
 	SendEmailCommand,
 	SESv2Client,
@@ -81,6 +84,9 @@ function checkState(status: string | undefined): DomainCheckState {
 	return "pending";
 }
 
+/** Bounds a suppression list call, retries included; callers wait for it. */
+const SUPPRESSION_TIMEOUT_MS = 8_000;
+
 export function createSesProvider(): EmailProvider {
 	const config = { region: sesRegion(), credentials: sesCredentials() };
 	const client = new SESv2Client(config);
@@ -102,6 +108,21 @@ export function createSesProvider(): EmailProvider {
 		await ignoring(["AlreadyExistsException"], () =>
 			client.send(
 				new CreateTenantResourceAssociationCommand({
+					TenantName: tenant,
+					ResourceArn: resourceArn,
+				}),
+			),
+		);
+	}
+
+	async function disassociate(tenant: string, resource: string): Promise<void> {
+		const resourceArn = arn(resource);
+		if (!resourceArn) {
+			return;
+		}
+		await ignoring(["NotFoundException"], () =>
+			client.send(
+				new DeleteTenantResourceAssociationCommand({
 					TenantName: tenant,
 					ResourceArn: resourceArn,
 				}),
@@ -270,9 +291,40 @@ export function createSesProvider(): EmailProvider {
 			return status;
 		},
 
-		async deleteDomainIdentity(domain) {
+		async deleteDomainIdentity(domain, { tenant }) {
+			// SES refuses to delete an identity a tenant is still associated with.
+			if (tenant) {
+				await disassociate(tenant, `identity/${domain}`);
+			}
 			await ignoring(["NotFoundException"], () =>
 				client.send(new DeleteEmailIdentityCommand({ EmailIdentity: domain })),
+			);
+		},
+
+		// Without a TenantName both calls use the account-level list, which is
+		// the one Ploy's tenants send through.
+		async getSuppression(email) {
+			const result = await ignoring(["NotFoundException"], () =>
+				client.send(
+					new GetSuppressedDestinationCommand({ EmailAddress: email }),
+					{ abortSignal: AbortSignal.timeout(SUPPRESSION_TIMEOUT_MS) },
+				),
+			);
+			const entry = result?.SuppressedDestination;
+			return entry
+				? {
+						reason: entry.Reason === "COMPLAINT" ? "complaint" : "bounce",
+						messageId: entry.Attributes?.MessageId ?? null,
+					}
+				: null;
+		},
+
+		async removeSuppression(email) {
+			await ignoring(["NotFoundException"], () =>
+				client.send(
+					new DeleteSuppressedDestinationCommand({ EmailAddress: email }),
+					{ abortSignal: AbortSignal.timeout(SUPPRESSION_TIMEOUT_MS) },
+				),
 			);
 		},
 	};

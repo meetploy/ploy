@@ -81,6 +81,7 @@ export interface QueueMessage {
 	status: string;
 	payload?: unknown;
 	attempt: number;
+	lastError: string | null;
 	createdAt: string;
 }
 

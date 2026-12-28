@@ -3,7 +3,10 @@ import { describe, expect, test } from "vitest";
 import {
 	DEFAULT_AUTH_BLOCKED_EMAIL_DOMAINS,
 	findBlockedEmailDomain,
+	isAllowedSignupEmail,
 	isPlusAddress,
+	normalizeAllowedSignupEmail,
+	parseAllowedSignupEmailInput,
 	normalizeBlockedEmailDomain,
 	parseBlockedEmailDomains,
 	sanitizeBlockedEmailDomains,
@@ -163,5 +166,47 @@ describe("signupEmailRestriction", () => {
 				blockDisposableEmails: false,
 			}),
 		).toBeNull();
+	});
+});
+
+describe("allowed sign-up emails", () => {
+	test("normalizes addresses and @domain entries", () => {
+		expect(normalizeAllowedSignupEmail(" Jane+Test@Example.COM ")).toEqual({
+			ok: true,
+			entry: "jane+test@example.com",
+		});
+		expect(normalizeAllowedSignupEmail("@Corp.Example")).toEqual({
+			ok: true,
+			entry: "@corp.example",
+		});
+		for (const invalid of [
+			"",
+			"jane",
+			"jane@",
+			"a@b@c.com",
+			"@",
+			"x y@a.com",
+		]) {
+			expect(normalizeAllowedSignupEmail(invalid).ok).toBe(false);
+		}
+	});
+
+	test("parses lists and reports invalid entries", () => {
+		expect(
+			parseAllowedSignupEmailInput("a@x.com, @corp.example\nA@X.com;nope"),
+		).toEqual({
+			entries: ["a@x.com", "@corp.example"],
+			errors: ['"nope" is not an email address or @domain'],
+		});
+	});
+
+	test("matches exact addresses and exactly the listed domains", () => {
+		const allowed = ["jane@example.com", "@corp.example"];
+		expect(isAllowedSignupEmail("JANE@example.com", allowed)).toBe(true);
+		expect(isAllowedSignupEmail("bob@corp.example", allowed)).toBe(true);
+		expect(isAllowedSignupEmail("bob@eu.corp.example", allowed)).toBe(false);
+		expect(isAllowedSignupEmail("bob@example.com", allowed)).toBe(false);
+		expect(isAllowedSignupEmail("bob@example.com", [])).toBe(false);
+		expect(isAllowedSignupEmail("bob@example.com", undefined)).toBe(false);
 	});
 });

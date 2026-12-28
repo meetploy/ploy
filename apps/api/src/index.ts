@@ -26,12 +26,11 @@ import { emailEvents } from "./routes/email-events.js";
 import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
-import { inviteCodesPublic } from "./routes/invite-codes-public.js";
 import { localGit } from "./routes/local-git.js";
 import { oauth } from "./routes/oauth.js";
 import { productAnalyticsIngest } from "./routes/product-analytics.js";
 import { storageWebhook } from "./routes/storage-webhook.js";
-import { whitelistPublic } from "./routes/whitelist-public.js";
+import { stripeWebhook } from "./routes/stripe-webhook.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -84,12 +83,20 @@ app.use(
 
 app.onError((error, c) => {
 	if (error instanceof EmailError) {
-		const status = error.status as 400 | 403 | 409 | 422 | 429 | 502;
+		const status = error.status as 400 | 403 | 404 | 409 | 422 | 429 | 502;
 		if (status >= 500) {
 			logger.error("EmailError", error);
 		}
 		return c.json(
-			{ error: true, status, code: error.code, message: error.message },
+			{
+				error: true,
+				status,
+				code: error.code,
+				message: error.message,
+				...(error.availableAt
+					? { availableAt: error.availableAt.toISOString() }
+					: {}),
+			},
 			status,
 		);
 	}
@@ -208,16 +215,13 @@ app.openapi(root, async (c) => {
 
 app.route("/github", githubWebhook);
 app.route("/storage", storageWebhook);
+app.route("/stripe", stripeWebhook);
 app.route("/email", emailEvents);
 app.route("/git", localGit);
 
 app.route("/", beacon);
 
-app.route("/invite-codes", inviteCodesPublic);
-
 app.route("/invitations", invitationsPublic);
-
-app.route("/whitelist", whitelistPublic);
 
 app.route("/oauth", oauth);
 app.route("/ai", aiRoutes);

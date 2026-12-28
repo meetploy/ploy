@@ -1,10 +1,20 @@
 import { Hono } from "hono";
 
-import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
+import {
+	BUILD_SANDBOX_PREFIX,
+	isSandboxMachineType,
+	SANDBOX_MACHINE_TYPES,
+	verifySandboxToken,
+} from "@meetploy/shared";
 
 import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { validateInspectionOptions } from "./inspection.js";
-import { SandboxLaunchError } from "./launch-error.js";
+import {
+	describeLaunchCause,
+	isStartTimeout,
+	SandboxCreationPendingError,
+	SandboxLaunchError,
+} from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 import { ProcessStartError } from "./process-start.js";
 
@@ -63,6 +73,28 @@ export function isProviderUnavailable(error: unknown): boolean {
 	return false;
 }
 
+interface StartRefusal {
+	code: "start_limit" | "capacity";
+	startLimit?: { window: string; limit: number; used: number };
+}
+
+/**
+ * The provider's refusal to start a machine that a caller can act on. The
+ * manager wraps every failed start, so the refusal is its cause.
+ */
+function startRefusal(error: unknown): StartRefusal | undefined {
+	const failure = error instanceof SandboxLaunchError ? error.cause : error;
+	if (!(failure instanceof Error) || !("code" in failure)) {
+		return undefined;
+	}
+	return failure.code === "start_limit" || failure.code === "capacity"
+		? (failure as Error & StartRefusal)
+		: undefined;
+}
+
+/** Invalid caller launch options: a 400, never a provider error. */
+export class SandboxLaunchOptionsError extends Error {}
+
 /**
  * Log the failure with a request id and, in production, return only that id:
  * error text can carry paths, provider responses or command output.
@@ -74,7 +106,18 @@ function serverError(
 	isBuild = false,
 ) {
 	const launchContext =
-		error instanceof SandboxLaunchError ? error.context : {};
+		error instanceof SandboxLaunchError
+			? { ...error.context, cause: describeLaunchCause(error) }
+			: {};
+	if (error instanceof SandboxLaunchOptionsError) {
+		return badRequest(error.message);
+	}
+	if (isBuild && error instanceof SandboxCreationPendingError) {
+		return Response.json(
+			{ error: error.message, code: "creation_pending" },
+			{ status: 409 },
+		);
+	}
 	if (error instanceof ProcessStartError) {
 		const status =
 			error.code === "invalid_process_id"
@@ -87,24 +130,25 @@ function serverError(
 			{ status },
 		);
 	}
+	const refusal = startRefusal(error);
 	if (
 		(action === "launch" || action === "resume") &&
-		error instanceof Error &&
-		"code" in error &&
-		error.code === "start_limit"
+		refusal?.code === "start_limit"
 	) {
-		const startLimit = (
-			error as { startLimit?: { window: string; limit: number; used: number } }
-		).startLimit;
+		const { startLimit } = refusal;
 		const subject = isBuild ? "Build sandbox" : "Sandbox";
-		const window = startLimit
-			? ` (${String(startLimit.used)}/${String(startLimit.limit)} starts this ${startLimit.window})`
-			: "";
+		// The numbers are those of Ploy's own account with the provider, and this
+		// text reaches build logs and the dashboard.
+		const window =
+			startLimit && !isProduction()
+				? ` (${String(startLimit.used)}/${String(startLimit.limit)} starts this ${startLimit.window})`
+				: "";
 		// Logged as an error so operators are notified: every launch fails until
 		// the provider's start window resets or the plan is raised.
 		logger.error(`${subject} start limit reached`, {
 			action,
 			...startLimit,
+			...launchContext,
 		});
 		return Response.json(
 			{
@@ -114,12 +158,8 @@ function serverError(
 			{ status: 429 },
 		);
 	}
-	if (
-		action === "launch" &&
-		error instanceof Error &&
-		"code" in error &&
-		error.code === "capacity"
-	) {
+	if (action === "launch" && refusal?.code === "capacity") {
+		logger.warn("Sandbox launch failed: no capacity", launchContext);
 		return Response.json(
 			{ error: "Build capacity temporarily unavailable", code: "capacity" },
 			{ status: 503 },
@@ -148,11 +188,30 @@ function serverError(
 		error: message,
 		requestId,
 		...launchContext,
+		...(refusal ? { code: refusal.code } : {}),
 	});
+	// On every other call that starts the sandbox, status and text stay those of
+	// any failed call; the code tells the caller to wait, not to try again at once.
+	if (error instanceof SandboxLaunchError && refusal) {
+		return Response.json(
+			{
+				error: isProduction() ? `Sandbox ${action} failed` : message,
+				code: refusal.code,
+				requestId,
+			},
+			{ status: 500 },
+		);
+	}
 	return Response.json(
-		isProduction()
-			? { error: `Sandbox ${action} failed`, requestId }
-			: { error: message, requestId },
+		{
+			error: isProduction() ? `Sandbox ${action} failed` : message,
+			...(action === "launch" && isStartTimeout(error)
+				? { code: "start_timeout" }
+				: error instanceof SandboxLaunchError
+					? { code: error.code }
+					: {}),
+			requestId,
+		},
 		{ status: 500 },
 	);
 }
@@ -169,17 +228,58 @@ interface ResolvedScope {
 	trusted: boolean;
 }
 
+/** Body of the process routes; `launch` applies if the call wakes the sandbox. */
+interface ProcessRequest {
+	scope: SandboxScope;
+	processId: string;
+	launch?: SandboxLaunchOptions;
+}
+
 /**
  * Launch options a customer worker may set. Image, AI credentials and
  * keepAlive are reserved for trusted callers, and the idle timeout is clamped
  * so a worker can't keep a machine (and its billing) alive indefinitely.
+ * `ttlSeconds` can only shorten the absolute sandbox lifetime: it is capped at
+ * the provider default a launch without it gets, and project recipe policies
+ * bound it again by their approved TTL. A worker may set it only where the
+ * runtime enforces it (`enforcesTtl`, the advertised `launchTtlSeconds`); on
+ * any other provider it is refused rather than silently ignored. The same goes
+ * for `machineType` (`appliesMachineType`), which is limited to the sizes open
+ * to workers; trusted callers such as builds may use others.
  */
-function launchFor(
+function workerLaunch(
 	resolved: ResolvedScope,
 	launch: SandboxLaunchOptions | undefined,
+	enforcesTtl: boolean,
+	appliesMachineType: boolean,
 ): SandboxLaunchOptions | undefined {
+	if (
+		launch?.ttlSeconds !== undefined &&
+		(!Number.isSafeInteger(launch.ttlSeconds) || launch.ttlSeconds < 1)
+	) {
+		throw new SandboxLaunchOptionsError(
+			"launch.ttlSeconds must be a positive integer",
+		);
+	}
 	if (!launch || resolved.trusted) {
 		return launch;
+	}
+	if (launch.ttlSeconds !== undefined && !enforcesTtl) {
+		throw new SandboxLaunchOptionsError(
+			"launch.ttlSeconds is not supported by this sandbox provider",
+		);
+	}
+	if (launch.machineType !== undefined) {
+		if (!isSandboxMachineType(launch.machineType)) {
+			throw new SandboxLaunchOptionsError(
+				`launch.machineType must be one of: ${SANDBOX_MACHINE_TYPES.join(", ")}`,
+			);
+		}
+		if (!appliesMachineType) {
+			throw new SandboxLaunchOptionsError(
+				"launch.machineType is not supported by this sandbox provider",
+			);
+		}
 	}
 	const maxSleepAfterS = Number(process.env.SANDBOX_SLEEP_AFTER_S ?? 600);
 	return {
@@ -188,7 +288,25 @@ function launchFor(
 			typeof launch.sleepAfterS === "number"
 				? Math.min(Math.max(launch.sleepAfterS, 60), maxSleepAfterS)
 				: undefined,
+		ttlSeconds:
+			launch.ttlSeconds === undefined
+				? undefined
+				: Math.min(launch.ttlSeconds, workerTtlCeilingSeconds()),
+		machineType: launch.machineType,
 	};
+}
+
+/**
+ * Longest TTL a worker may request: the absolute TTL a launch without one gets
+ * (`BOAT_TTL_SECONDS`, else the 24 h provider default), so the option never
+ * extends a sandbox's lifetime. Parsed as `BoatRuntime` parses it (any value
+ * above 0) and rounded down, so a fractional setting cannot fall back to 24 h.
+ */
+export function workerTtlCeilingSeconds(): number {
+	const configured = Number(process.env.BOAT_TTL_SECONDS);
+	return Number.isFinite(configured) && configured > 0
+		? Math.max(1, Math.floor(configured))
+		: 24 * 60 * 60;
 }
 
 function hasScope(scope: unknown): scope is SandboxScope {
@@ -377,6 +495,27 @@ export function createSandboxRoutes(
 ): Hono {
 	const routes = new Hono();
 	const log = options.logger ?? defaultLogger;
+	// Every route that can launch or resume the sandbox (anything reaching
+	// `ensureRunning`) takes the caller's launch options through this, so a
+	// worker's TTL and machine size apply however the sandbox is woken.
+	const launchFor = (
+		resolved: ResolvedScope,
+		launch: SandboxLaunchOptions | undefined,
+	) =>
+		workerLaunch(
+			resolved,
+			launch,
+			manager.launchTtlSeconds,
+			manager.launchMachineType,
+		);
+
+	// What this provider applies, for the worker binding's `capabilities`.
+	routes.get("/capabilities", (c: Context) =>
+		c.json({
+			launchTtlSeconds: manager.launchTtlSeconds,
+			launchMachineType: manager.launchMachineType,
+		}),
+	);
 
 	async function resolveScope(
 		c: Context,
@@ -407,6 +546,16 @@ export function createSandboxRoutes(
 		}
 		return resolved;
 	}
+
+	// Whether the provider could start a sandbox now. An older service answers 404
+	// here, which the worker binding reports as "unsupported".
+	routes.post("/can-start", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		if (!(await resolveScope(c, body.scope))) {
+			return unauthorized(c);
+		}
+		return Response.json(await manager.canStart());
+	});
 
 	// Given candidate sandbox ids, return the subset with a command in flight.
 	// Used by the management API to show a true active/idle state.
@@ -451,14 +600,19 @@ export function createSandboxRoutes(
 	});
 
 	routes.post("/:externalId/resume", async (c: Context) => {
-		const body = await c.req.json<{ scope: SandboxScope }>();
+		const body = await c.req.json<{
+			scope: SandboxScope;
+			launch?: SandboxLaunchOptions;
+		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
 			return unauthorized(c);
 		}
 		const { scope } = resolved;
 		try {
-			return Response.json(await manager.launch(scope));
+			return Response.json(
+				await manager.launch(scope, launchFor(resolved, body.launch)),
+			);
 		} catch (error) {
 			return serverError(
 				"resume",
@@ -487,6 +641,7 @@ export function createSandboxRoutes(
 		const body = await c.req.json<{
 			scope: SandboxScope;
 			options?: { cwd?: string; env?: Record<string, string> };
+			launch?: SandboxLaunchOptions;
 		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -494,7 +649,13 @@ export function createSandboxRoutes(
 		}
 		const { scope } = resolved;
 		try {
-			return Response.json(await manager.createSession(scope, body.options));
+			return Response.json(
+				await manager.createSession(
+					scope,
+					body.options,
+					launchFor(resolved, body.launch),
+				),
+			);
 		} catch (error) {
 			return serverError("sessions", error, log);
 		}
@@ -587,7 +748,12 @@ export function createSandboxRoutes(
 		}
 		try {
 			return Response.json(
-				await manager.readFile(scope, body.path, body.sessionId),
+				await manager.readFile(
+					scope,
+					body.path,
+					body.sessionId,
+					launchFor(resolved, body.launch),
+				),
 			);
 		} catch (error) {
 			return serverError("files/read", error, log);
@@ -605,7 +771,12 @@ export function createSandboxRoutes(
 			return badRequest("path is required");
 		}
 		try {
-			await manager.deleteFile(scope, body.path, body.sessionId);
+			await manager.deleteFile(
+				scope,
+				body.path,
+				body.sessionId,
+				launchFor(resolved, body.launch),
+			);
 			return Response.json({ ok: true });
 		} catch (error) {
 			return serverError("files/delete", error, log);
@@ -630,6 +801,7 @@ export function createSandboxRoutes(
 				body.path,
 				{ recursive: body.recursive },
 				body.sessionId,
+				launchFor(resolved, body.launch),
 			);
 			return Response.json({ ok: true });
 		} catch (error) {
@@ -648,7 +820,12 @@ export function createSandboxRoutes(
 			return badRequest("path is required");
 		}
 		try {
-			const entries = await manager.listFiles(scope, body.path, body.sessionId);
+			const entries = await manager.listFiles(
+				scope,
+				body.path,
+				body.sessionId,
+				launchFor(resolved, body.launch),
+			);
 			return Response.json({ entries });
 		} catch (error) {
 			return serverError("files/list", error, log);
@@ -690,6 +867,7 @@ export function createSandboxRoutes(
 			scope: SandboxScope;
 			vars: Record<string, string>;
 			sessionId?: string;
+			launch?: SandboxLaunchOptions;
 		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -700,7 +878,12 @@ export function createSandboxRoutes(
 			return badRequest("vars are required");
 		}
 		try {
-			await manager.setEnvVars(scope, body.vars, body.sessionId);
+			await manager.setEnvVars(
+				scope,
+				body.vars,
+				body.sessionId,
+				launchFor(resolved, body.launch),
+			);
 			return Response.json({ ok: true });
 		} catch (error) {
 			return serverError("env", error, log);
@@ -737,6 +920,7 @@ export function createSandboxRoutes(
 			scope: SandboxScope;
 			processId?: unknown;
 			markerPath?: unknown;
+			run?: unknown;
 		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -748,9 +932,13 @@ export function createSandboxRoutes(
 		if (body.markerPath !== undefined && typeof body.markerPath !== "string") {
 			return badRequest("markerPath must be an absolute string");
 		}
+		if (body.run !== undefined && typeof body.run !== "boolean") {
+			return badRequest("run must be a boolean");
+		}
 		const inspectionOptions: SandboxInspectOptions = {
 			processId: body.processId,
 			markerPath: body.markerPath,
+			run: body.run,
 		};
 		try {
 			validateInspectionOptions(inspectionOptions);
@@ -768,22 +956,59 @@ export function createSandboxRoutes(
 		}
 	});
 
-	routes.post("/:externalId/processes/list", async (c: Context) => {
+	// Reads what the provider recorded; an older service answers 404 here, which
+	// the worker binding reports as "unsupported".
+	routes.post("/:externalId/resource-record", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		try {
+			return Response.json(await manager.resourceRecord(resolved.scope));
+		} catch (error) {
+			return serverError("resource-record", error, log);
+		}
+	});
+
+	// Answers from Ploy's own data; an older service answers 404 here as well.
+	routes.post("/:externalId/deletion-state", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		try {
+			return Response.json(await manager.deletionState(resolved.scope));
+		} catch (error) {
+			return serverError("deletion-state", error, log);
+		}
+	});
+
+	routes.post("/:externalId/processes/list", async (c: Context) => {
+		const body = await c.req.json<{
+			scope: SandboxScope;
+			launch?: SandboxLaunchOptions;
+		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
 			return unauthorized(c);
 		}
 		const { scope } = resolved;
 		try {
-			return Response.json({ processes: await manager.listProcesses(scope) });
+			return Response.json({
+				processes: await manager.listProcesses(
+					scope,
+					launchFor(resolved, body.launch),
+				),
+			});
 		} catch (error) {
 			return serverError("processes/list", error, log);
 		}
 	});
 
 	routes.post("/:externalId/processes/get", async (c: Context) => {
-		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
+		const body = await c.req.json<ProcessRequest>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
 			return unauthorized(c);
@@ -794,7 +1019,11 @@ export function createSandboxRoutes(
 		}
 		try {
 			return Response.json({
-				process: await manager.getProcess(scope, body.processId),
+				process: await manager.getProcess(
+					scope,
+					body.processId,
+					launchFor(resolved, body.launch),
+				),
 			});
 		} catch (error) {
 			return serverError("processes/get", error, log);
@@ -858,6 +1087,7 @@ export function createSandboxRoutes(
 			processId: string;
 			offset?: number;
 			maxBytes?: number;
+			launch?: SandboxLaunchOptions;
 		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -881,14 +1111,20 @@ export function createSandboxRoutes(
 					),
 				);
 			}
-			return Response.json(await manager.getProcessLogs(scope, body.processId));
+			return Response.json(
+				await manager.getProcessLogs(
+					scope,
+					body.processId,
+					launchFor(resolved, body.launch),
+				),
+			);
 		} catch (error) {
 			return serverError("processes/logs", error, log);
 		}
 	});
 
 	routes.post("/:externalId/processes/logs-stream", async (c: Context) => {
-		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
+		const body = await c.req.json<ProcessRequest>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
 			return unauthorized(c);
@@ -898,7 +1134,11 @@ export function createSandboxRoutes(
 			return badRequest("processId is required");
 		}
 		try {
-			const stream = await manager.streamProcessLogs(scope, body.processId);
+			const stream = await manager.streamProcessLogs(
+				scope,
+				body.processId,
+				launchFor(resolved, body.launch),
+			);
 			return new Response(stream, {
 				headers: { "Content-Type": "application/octet-stream" },
 			});
@@ -908,7 +1148,7 @@ export function createSandboxRoutes(
 	});
 
 	routes.post("/:externalId/processes/kill", async (c: Context) => {
-		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
+		const body = await c.req.json<ProcessRequest>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
 			return unauthorized(c);
@@ -918,7 +1158,11 @@ export function createSandboxRoutes(
 			return badRequest("processId is required");
 		}
 		try {
-			await manager.killProcess(scope, body.processId);
+			await manager.killProcess(
+				scope,
+				body.processId,
+				launchFor(resolved, body.launch),
+			);
 			return Response.json({ ok: true });
 		} catch (error) {
 			return serverError("processes/kill", error, log);
@@ -937,6 +1181,24 @@ export function createSandboxRoutes(
 			return Response.json({ ok: true });
 		} catch (error) {
 			return serverError("stop", error, log);
+		}
+	});
+
+	// A route of its own: an older service would ignore the run on `/stop` and
+	// stop whatever runs now. Here it answers 404 and stops nothing.
+	routes.post("/:externalId/stop-run", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope; run?: unknown }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		if (typeof body.run !== "string" || body.run === "") {
+			return badRequest("run must be the string that inspect returned");
+		}
+		try {
+			return Response.json(await manager.stopRun(resolved.scope, body.run));
+		} catch (error) {
+			return serverError("stop-run", error, log);
 		}
 	});
 
@@ -990,10 +1252,15 @@ export function createSandboxRoutes(
 		}
 		const { scope } = resolved;
 		try {
-			await manager.destroy(scope);
-			return Response.json({ ok: true });
+			const { deletion } = await manager.requestDeletion(scope);
+			return Response.json({ ok: true, deletion });
 		} catch (error) {
-			return serverError("destroy", error, log);
+			return serverError(
+				"destroy",
+				error,
+				log,
+				scope.externalId.startsWith(BUILD_SANDBOX_PREFIX),
+			);
 		}
 	});
 

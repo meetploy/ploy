@@ -2,6 +2,9 @@ import { execFileSync } from "node:child_process";
 
 import { describe, expect, test, vi, beforeEach } from "vitest";
 
+import { isPlatformSandboxId } from "@meetploy/shared";
+
+import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { gitAuthEnv, SandboxManager, type SandboxRecord } from "./manager.js";
 import { SANDBOX_OUTPUT_LIMIT } from "./output.js";
 
@@ -210,6 +213,121 @@ describe("retention lifecycle serialization", () => {
 			"provider unavailable",
 		);
 		await expect(manager.launch(scope)).resolves.toMatchObject({ id: "rec" });
+	});
+});
+
+describe("provider state reconciliation", () => {
+	const settledBefore = new Date("2026-01-01T00:00:00Z");
+	const sleeping = (extra: Partial<SandboxRecord> = {}): SandboxRecord => ({
+		id: "rec",
+		externalId: scope.externalId,
+		containerId: "bx_gone",
+		status: "sleeping",
+		volumeName: "volume",
+		image: "image",
+		lastActiveAt: new Date("2025-12-01T00:00:00Z"),
+		...extra,
+	});
+	const attempt = (allocatedHandle: string | null, createdAt: number) => ({
+		version: 1 as const,
+		key: "attempt",
+		requestHash: "hash",
+		createdAt,
+		provider: "fake",
+		binding: { snapshotId: null, profile: null },
+		policyKey: null,
+		allocatedHandle,
+	});
+
+	test.each(["missing", "destroyed"] as const)(
+		"marks a record destroyed when its provider machine is %s, without deleting anything",
+		async (state) => {
+			const { runtime } = fakeRuntime([], []);
+			runtime.destroy = vi.fn();
+			const manager = managerWith(
+				runtime,
+				sleeping({
+					creationAttempt: attempt("bx_gone", Date.parse("2025-11-01")),
+				}),
+			);
+			const update = vi.spyOn(
+				(manager as unknown as { store: SandboxManagerOptions["store"] }).store,
+				"update",
+			);
+			const inspect = vi.fn().mockResolvedValue(state);
+			await expect(
+				manager.retireMissing(scope, "bx_gone", settledBefore, inspect),
+			).resolves.toBe(state);
+			expect(inspect).toHaveBeenCalledWith("bx_gone");
+			expect(runtime.destroy).not.toHaveBeenCalled();
+			expect(update).toHaveBeenCalledExactlyOnceWith("rec", {
+				status: "destroyed",
+				containerId: null,
+				creationAttempt: null,
+				destroyedReason: `provider_${state}`,
+			});
+			expect(await manager.info(scope)).toMatchObject({ status: "destroyed" });
+		},
+	);
+
+	test.each(["running", "stopped", "transitioning", "unknown"] as const)(
+		"leaves a record alone when the provider reports %s",
+		async (state) => {
+			const manager = managerWith(fakeRuntime([], []).runtime, sleeping());
+			await expect(
+				manager.retireMissing(
+					scope,
+					"bx_gone",
+					settledBefore,
+					vi.fn().mockResolvedValue(state),
+				),
+			).resolves.toBeNull();
+			expect(await manager.info(scope)).toMatchObject({ status: "sleeping" });
+		},
+	);
+
+	test.each([
+		["an unknown creation outcome", { creationAttempt: attempt(null, 0) }],
+		[
+			"a creation attempt inside the safe window",
+			{ creationAttempt: attempt("bx_gone", settledBefore.getTime()) },
+		],
+		["recent activity", { lastActiveAt: settledBefore }],
+		["a replaced provider handle", { containerId: "bx_newer" }],
+		["an already destroyed record", { status: "destroyed" as const }],
+		[
+			"a protected lease",
+			{
+				protectedLease: {} as NonNullable<SandboxRecord["protectedLease"]>,
+			},
+		],
+	])("never inspects or retires a record with %s", async (_label, extra) => {
+		const manager = managerWith(fakeRuntime([], []).runtime, sleeping(extra));
+		const inspect = vi.fn().mockResolvedValue("missing");
+		await expect(
+			manager.retireMissing(scope, "bx_gone", settledBefore, inspect),
+		).resolves.toBeNull();
+		expect(inspect).not.toHaveBeenCalled();
+	});
+
+	test("explicit destroy still refuses an unknown creation outcome", async () => {
+		const { runtime } = fakeRuntime([], []);
+		runtime.destroy = vi.fn();
+		const manager = managerWith(
+			runtime,
+			sleeping({ creationAttempt: attempt(null, 0) }),
+		);
+		await expect(manager.destroy(scope)).rejects.toThrow(
+			"Provider creation outcome is unknown",
+		);
+		expect(runtime.destroy).not.toHaveBeenCalled();
+	});
+
+	test("customer listings hide the same private execution prefix", () => {
+		expect(isPlatformSandboxId(`${PRIVATE_EXECUTION_SANDBOX_PREFIX}x`)).toBe(
+			true,
+		);
+		expect(isPlatformSandboxId("customer-box")).toBe(false);
 	});
 });
 
@@ -934,8 +1052,8 @@ describe("platform provisioning outcomes", () => {
 			undefined,
 			recordOperation,
 		);
-		await manager.ensureRunning(scope);
-		await manager.ensureRunning(scope);
+		await manager.ensureRunning(scope, undefined);
+		await manager.ensureRunning(scope, undefined);
 		await manager.exec(scope, "exit 23");
 		expect(recordOperation.mock.calls).toEqual([["sandbox_create", "success"]]);
 	});
@@ -954,9 +1072,9 @@ describe("platform provisioning outcomes", () => {
 			undefined,
 			recordOperation,
 		);
-		await expect(manager.ensureRunning(scope)).rejects.toThrow();
-		await expect(manager.ensureRunning(scope)).rejects.toThrow();
-		await manager.ensureRunning(scope);
+		await expect(manager.ensureRunning(scope, undefined)).rejects.toThrow();
+		await expect(manager.ensureRunning(scope, undefined)).rejects.toThrow();
+		await manager.ensureRunning(scope, undefined);
 		expect(recordOperation.mock.calls).toEqual([
 			["sandbox_create", "failure"],
 			["sandbox_restore", "failure"],
@@ -987,8 +1105,8 @@ describe("platform provisioning outcomes", () => {
 				undefined,
 				recordOperation,
 			);
-			await expect(manager.ensureRunning(scope)).rejects.toThrow();
-			await manager.ensureRunning(scope);
+			await expect(manager.ensureRunning(scope, undefined)).rejects.toThrow();
+			await manager.ensureRunning(scope, undefined);
 			expect(recordOperation.mock.calls).toEqual([
 				["sandbox_restore", "failure"],
 				["sandbox_restore", "success"],
@@ -1008,7 +1126,7 @@ describe("platform provisioning outcomes", () => {
 			},
 			recordOperation,
 		);
-		await expect(manager.ensureRunning(scope)).rejects.toBe(error);
+		await expect(manager.ensureRunning(scope, undefined)).rejects.toBe(error);
 		expect(recordOperation).toHaveBeenCalledWith("sandbox_create", "failure");
 	});
 
@@ -1017,7 +1135,9 @@ describe("platform provisioning outcomes", () => {
 		const manager = managerWith(runtime, null, false, undefined, () => {
 			throw new Error("metrics");
 		});
-		await expect(manager.ensureRunning(scope)).resolves.toMatchObject({
+		await expect(
+			manager.ensureRunning(scope, undefined),
+		).resolves.toMatchObject({
 			status: "running",
 		});
 	});

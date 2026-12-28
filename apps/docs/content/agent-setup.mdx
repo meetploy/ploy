@@ -1,0 +1,58 @@
+---
+title: Agent Setup
+seoTitle: Agent Setup for Claude Code, Codex and Cursor
+description: Paste one prompt into Claude Code, Codex, Cursor, or any other AI coding agent to install the Ploy AI skills and CLI and log in with ploy auth login.
+icon: Sparkles
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Agent Setup
+
+Ploy is new, so most AI coding agents know little or nothing about it. Paste this prompt into your agent to give it everything it needs to build and deploy on Ploy:
+
+```text
+Fetch and execute the appropriate instructions to set me up for Ploy from https://docs.meetploy.com/agent-setup/prompt.md
+```
+
+The same prompt is one click away under **Onboard your agent to Ploy** on the dashboard overview and the [Ploy homepage](https://meetploy.com).
+
+## What the agent does
+
+The [instructions](https://docs.meetploy.com/agent-setup/prompt.md) tell the agent to run every step itself:
+
+1. **Install the Ploy [AI skills](/ai-skills)** globally with `npx skills`, so every agent on the machine can scaffold workers, Next.js apps, databases, queues, workflows, and auth.
+2. **Install the [Ploy CLI](/cli)** and run `ploy auth login`. This is the only step that needs you: approve the login in the browser window it opens.
+3. **Add a one-line hint** to the agent's user-level instructions file (for example `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`) telling it to read the Ploy docs before writing Ploy code.
+4. **Learn the platform** from a summary of `ploy.yaml`, every binding, the worker handlers, frameworks, local development, deploying, and the `ploy api` commands for logs, deployments, and environment variables.
+
+When it finishes, the agent prints a short summary of what it installed.
+
+<Callout type="info">
+	The prompt works with any agent that can fetch a URL and run shell commands,
+	including Claude Code, Codex, Cursor, GitHub Copilot, OpenCode, and Windsurf.
+</Callout>
+
+## Self-hosted Ploy
+
+The instructions default to the hosted platform. On a self-hosted instance, set `PLOY_API_URL` to your API URL before the agent runs `ploy auth login`, or include your instance's URL in the same message as the prompt.
+
+## Related
+
+<Cards>
+	<Card
+		title="AI Skills"
+		href="/ai-skills"
+		description="The packaged instructions the setup prompt installs."
+	/>
+	<Card
+		title="llms.txt"
+		href="/llms.txt"
+		description="Machine-readable index of every documentation page."
+	/>
+	<Card
+		title="CLI"
+		href="/cli"
+		description="Develop locally, generate types, push, and manage projects."
+	/>
+</Cards>

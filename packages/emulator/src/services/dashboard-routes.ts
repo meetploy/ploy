@@ -21,6 +21,7 @@ import {
 	parseEmulatorEmailTemplates,
 } from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
+import { executeStatement } from "./db-service.js";
 import {
 	clearEmulatorEmails,
 	getEmulatorEmail,
@@ -703,29 +704,9 @@ export function createDashboardRoutes(
 		try {
 			const db = dbManager.getDatabase(resourceName);
 			const startTime = Date.now();
-			const stmt = db.prepare(query);
-			const isSelect = query.trim().toUpperCase().startsWith("SELECT");
-
-			let results: unknown[] = [];
-			let changes = 0;
-
-			if (isSelect) {
-				results = stmt.all();
-			} else {
-				const info = stmt.run();
-				changes = info.changes;
-			}
-
-			const duration = Date.now() - startTime;
-			return c.json({
-				results,
-				success: true,
-				meta: {
-					duration,
-					rows_read: results.length,
-					rows_written: changes,
-				},
-			});
+			const result = executeStatement(db, query);
+			result.meta.duration = Date.now() - startTime;
+			return c.json(result);
 		} catch (err) {
 			return c.json(
 				{
@@ -925,7 +906,7 @@ export function createDashboardRoutes(
 
 			const messages = db
 				.prepare(
-					`SELECT id, status, payload, attempt, created_at
+					`SELECT id, status, payload, attempt, last_error, created_at
 					 FROM queue_messages
 					 WHERE queue_name = ?
 					 ORDER BY created_at DESC
@@ -936,6 +917,7 @@ export function createDashboardRoutes(
 				status: string;
 				payload: string;
 				attempt: number;
+				last_error: string | null;
 				created_at: number;
 			}>;
 
@@ -945,6 +927,7 @@ export function createDashboardRoutes(
 					status: m.status.toUpperCase(),
 					payload: JSON.parse(m.payload) as unknown,
 					attempt: m.attempt,
+					lastError: m.last_error,
 					createdAt: new Date(m.created_at * 1000).toISOString(),
 				})),
 			});

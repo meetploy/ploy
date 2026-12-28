@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { logger } from "@meetploy/logger";
+import { DB_BUDGETS_MS, dbRequestBudget } from "@meetploy/shared";
 
 const DEFAULT_DB_SERVICE_URL = "http://localhost:4004";
 
@@ -38,21 +39,40 @@ function isNamespaceNotReady(error: unknown): boolean {
 	}
 }
 
+/**
+ * The DB service creates a database on its first query and answers only once
+ * the new database serves queries, which takes up to 60s
+ * (TURSO_DATABASE_READY_TIMEOUT_MS in @meetploy/db). The probe must outlast
+ * that (plus the Turso API calls before it), or a first deploy aborts while
+ * its database is being provisioned.
+ */
+export const DATABASE_READY_PROBE_TIMEOUT_MS = 90_000;
+/** Bounds all probes together, so retries cannot stack probe timeouts. */
+const DATABASE_READY_DEADLINE_MS = 120_000;
+
 /** Retry only a read-only namespace probe, never customer SQL or auth DDL. */
 export async function waitForDatabaseReady(
 	databaseId: string,
 	dbServiceUrl: string,
 ): Promise<void> {
+	const deadline = Date.now() + DATABASE_READY_DEADLINE_MS;
 	for (let attempt = 0; ; attempt++) {
 		try {
 			await postToDbService(
 				{ databaseId, method: "prepare", query: "SELECT 1" },
 				dbServiceUrl,
-				AbortSignal.timeout(5_000),
+				Math.max(
+					1_000,
+					Math.min(DATABASE_READY_PROBE_TIMEOUT_MS, deadline - Date.now()),
+				),
 			);
 			return;
 		} catch (error) {
-			if (attempt >= 7 || !isNamespaceNotReady(error)) {
+			if (
+				attempt >= 7 ||
+				Date.now() >= deadline ||
+				!isNamespaceNotReady(error)
+			) {
 				throw error;
 			}
 			await sleep(Math.min(250 * 2 ** attempt, 2_000));
@@ -89,16 +109,19 @@ function getDbServiceUrl(configuredDbUrl = process.env.DB_URL): string {
 async function postToDbService<T>(
 	payload: DbServicePayload,
 	dbServiceUrl = getDbServiceUrl(),
-	signal?: AbortSignal,
+	// Migrations rebuild whole tables, so deploy work is never held to the
+	// limits of a worker's query.
+	budgetMs: number = DB_BUDGETS_MS.longRunning,
 ): Promise<T> {
 	const url = `${dbServiceUrl}/`;
+	const budget = dbRequestBudget(budgetMs);
 	let response: Response;
 	try {
 		response = await fetch(url, {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: { "Content-Type": "application/json", ...budget.headers },
 			body: JSON.stringify(payload),
-			signal,
+			signal: budget.signal,
 		});
 	} catch (error) {
 		const cause = error instanceof Error ? error : new Error(String(error));

@@ -11,6 +11,7 @@ import {
 	getWorkflowStepTimeout,
 	getWorkflowTimeout,
 } from "@/config/ploy-config.js";
+import { seedAuthSettings } from "@/utils/auth-settings.js";
 import { getDataDir } from "@/utils/paths.js";
 
 import { createSandboxRoutes } from "@meetploy/sandbox-core";
@@ -27,6 +28,7 @@ import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createEmulatorEmailRoutes } from "./email-service.js";
 import { createFsRoutes } from "./fs-service.js";
+import { localOnly } from "./local-only.js";
 import { createQueueHandlers } from "./queue-service.js";
 import { createEmulatorSandboxManager } from "./sandbox-service.js";
 import { createStateHandlers } from "./state-service.js";
@@ -86,6 +88,8 @@ export interface MockServerOptions {
 	 */
 	cronWorkerUrl?: string;
 	port?: number;
+	/** Accept requests from other machines; only when the developer chose a non-local host. */
+	allowRemote?: boolean;
 	dashboardEnabled?: boolean;
 	/**
 	 * Workspace projects served by this mock server. When provided, the
@@ -163,6 +167,7 @@ export async function startMockServer(
 	const workspace = options.workspace;
 	const effectiveConfig = workspace ? unionConfigs(workspace) : config;
 	const app = new Hono();
+	app.use("*", localOnly({ allowRemote: options.allowRemote }));
 
 	if (effectiveConfig.db) {
 		const dbHandler = createDbHandler(dbManager.getDatabase);
@@ -289,6 +294,7 @@ export async function startMockServer(
 	}
 
 	if (effectiveConfig.auth) {
+		seedAuthSettings(dbManager.emulatorDb, effectiveConfig.auth);
 		// A Next.js app answers auth hooks on its /ploy-handler route.
 		const authProject = workspace?.find((p) => p.config.auth);
 		app.route(

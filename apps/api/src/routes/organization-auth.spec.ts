@@ -45,7 +45,12 @@ interface AuthBindingBody {
 		magicLinkEnabled: boolean;
 		emailCodeEnabled: boolean;
 		hooksEnabled: boolean;
+		blockAbusiveIps: boolean;
+		blockDisposableEmails: boolean;
+		blockedEmailDomains: string[];
+		allowedSignupEmails: string[];
 		emailTemplates: Record<string, Record<string, string>> | null;
+		displayName: string | null;
 		sessionExpiry: number;
 		sessionUpdateAge: number;
 		sessionMaxLifetime: number | null;
@@ -64,6 +69,7 @@ describe("organization auth binding settings", () => {
 	let ownerId: string;
 	let adminId: string;
 	let developerId: string;
+	let outsiderId: string;
 	let organizationId: string;
 	let otherOrganizationId: string;
 	let authBindingId: string;
@@ -79,17 +85,19 @@ describe("organization auth binding settings", () => {
 		});
 
 	beforeAll(async () => {
-		const [owner, admin, developer] = await db
+		const [owner, admin, developer, outsider] = await db
 			.insert(tables.user)
 			.values([
 				{ email: `auth-owner-${key}@example.com` },
 				{ email: `auth-admin-${key}@example.com` },
 				{ email: `auth-dev-${key}@example.com` },
+				{ email: `auth-outsider-${key}@example.com` },
 			])
 			.returning();
 		ownerId = owner.id;
 		adminId = admin.id;
 		developerId = developer.id;
+		outsiderId = outsider.id;
 
 		const [org] = await db
 			.insert(tables.organization)
@@ -131,6 +139,11 @@ describe("organization auth binding settings", () => {
 			.values({ name: `Auth other ${key}` })
 			.returning();
 		otherOrganizationId = other.id;
+		await db.insert(tables.userOrganization).values({
+			userId: outsiderId,
+			organizationId: otherOrganizationId,
+			role: OrganizationRole.OWNER,
+		});
 		const [verified, pending, foreign] = await db
 			.insert(tables.emailDomain)
 			.values([
@@ -199,7 +212,7 @@ describe("organization auth binding settings", () => {
 		await db
 			.delete(tables.organization)
 			.where(eq(tables.organization.id, otherOrganizationId));
-		for (const userId of [ownerId, adminId, developerId]) {
+		for (const userId of [ownerId, adminId, developerId, outsiderId]) {
 			await db.delete(tables.user).where(eq(tables.user.id, userId));
 		}
 	});
@@ -491,6 +504,67 @@ describe("organization auth binding settings", () => {
 		).toMatchObject({ hooksEnabled: false });
 	});
 
+	test("screens sign-ups by default and saves the screening settings", async () => {
+		const initial = await patch(ownerId, {});
+		expect(
+			((await initial.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({
+			blockAbusiveIps: true,
+			blockDisposableEmails: true,
+			blockedEmailDomains: [],
+			allowedSignupEmails: [],
+		});
+
+		const saved = await patch(adminId, {
+			blockAbusiveIps: false,
+			blockedEmailDomains: [" B.example ", "@a.example", "b.example"],
+		});
+		expect(saved.status).toBe(200);
+		expect(((await saved.json()) as AuthBindingBody).authBinding).toMatchObject(
+			{
+				blockAbusiveIps: false,
+				blockedEmailDomains: ["a.example", "b.example"],
+			},
+		);
+
+		const invalid = await patch(adminId, {
+			blockedEmailDomains: ["not a domain"],
+		});
+		expect(invalid.status).toBe(400);
+
+		const denied = await patch(developerId, { blockedEmailDomains: [] });
+		expect(denied.status).toBe(403);
+
+		const allowed = await patch(adminId, {
+			allowedSignupEmails: [
+				" Jane@Example.com ",
+				"@Corp.Example",
+				"jane@example.com",
+			],
+		});
+		expect(
+			((await allowed.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({
+			allowedSignupEmails: ["@corp.example", "jane@example.com"],
+		});
+		expect(
+			(await patch(adminId, { allowedSignupEmails: ["nope"] })).status,
+		).toBe(400);
+
+		const cleared = await patch(ownerId, {
+			blockAbusiveIps: true,
+			blockedEmailDomains: [],
+			allowedSignupEmails: [],
+		});
+		expect(
+			((await cleared.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({
+			blockAbusiveIps: true,
+			blockedEmailDomains: [],
+			allowedSignupEmails: [],
+		});
+	});
+
 	test("saves email templates, dropping empty fields, and resets them", async () => {
 		const response = await patch(adminId, {
 			emailTemplates: {
@@ -587,6 +661,157 @@ describe("organization auth binding settings", () => {
 			},
 		);
 		expect(invalid.status).toBe(400);
+	});
+
+	test("saves the display name, trimmed, and keeps it without the field", async () => {
+		for (const userId of [ownerId, adminId]) {
+			const saved = await patch(userId, { displayName: "  Acme & Söhne 🚀 " });
+			expect(saved.status).toBe(200);
+			expect(
+				((await saved.json()) as AuthBindingBody).authBinding.displayName,
+			).toBe("Acme & Söhne 🚀");
+
+			const oldClient = await patch(userId, { requireName: false });
+			expect(
+				((await oldClient.json()) as AuthBindingBody).authBinding.displayName,
+			).toBe("Acme & Söhne 🚀");
+
+			for (const empty of [null, "", "  "]) {
+				await patch(userId, { displayName: "Acme" });
+				const cleared = await patch(userId, { displayName: empty });
+				expect(cleared.status).toBe(200);
+				expect(
+					((await cleared.json()) as AuthBindingBody).authBinding.displayName,
+				).toBeNull();
+			}
+		}
+	});
+
+	test("refuses display names that are not a plain name", async () => {
+		await patch(adminId, { displayName: "Acme" });
+		for (const displayName of [
+			"a".repeat(61),
+			"Acme\nShop",
+			"Acme\u0000",
+			"Ac\u200bme",
+			"Acme \u202eemca",
+			"Acme \ud83d",
+			"<b>Acme</b>",
+			"Acme @ home",
+			"https://acme",
+			"{{link}}",
+			"www.acme",
+			"acme.example/login",
+			"Acme.com",
+		]) {
+			const response = await patch(adminId, { displayName });
+			expect(response.status, JSON.stringify(displayName)).toBe(400);
+			expect(await response.text()).toMatch(/^The display name /);
+		}
+		expect((await patch(adminId, { displayName: 7 })).status).toBe(400);
+		const kept = await patch(adminId, {});
+		expect(
+			((await kept.json()) as AuthBindingBody).authBinding.displayName,
+		).toBe("Acme");
+		await patch(adminId, { displayName: null });
+	});
+
+	test("names what a display name cannot contain", async () => {
+		await patch(adminId, { displayName: "Acme" });
+		const markup =
+			"The display name cannot contain <, >, @, =?, \\, ://, {{ or }}";
+		const link =
+			"The display name cannot look like a web address or phone number, because mail programs turn those into links. Write Example instead of example.com";
+		for (const [displayName, error] of [
+			["=?utf-8?q?Acme?=", markup],
+			["Acme \\ Shop", markup],
+			["＜Acme＞", markup],
+			["Ａｃｍｅ．ｃｏｍ", link],
+			["acme。com", link],
+			["tel:911", link],
+			["030/1234567", link],
+			["０３０／１２３４５６７", link],
+			["+49 30 1234567", link],
+		]) {
+			const response = await patch(adminId, { displayName });
+			expect(response.status, displayName).toBe(400);
+			expect(await response.text(), displayName).toBe(error);
+		}
+		const kept = await patch(adminId, {});
+		expect(
+			((await kept.json()) as AuthBindingBody).authBinding.displayName,
+		).toBe("Acme");
+		await patch(adminId, { displayName: null });
+	});
+
+	test("saves ordinary display names as typed", async () => {
+		for (const displayName of [
+			"Hotel:Nord",
+			"Profile:One",
+			"Season 2025/2026",
+			"Ａｃｍｅ",
+		]) {
+			const saved = await patch(adminId, { displayName });
+			expect(saved.status, displayName).toBe(200);
+			expect(
+				((await saved.json()) as AuthBindingBody).authBinding.displayName,
+			).toBe(displayName);
+		}
+		await patch(adminId, { displayName: null });
+	});
+
+	test("only owners and admins of the organization set the display name", async () => {
+		expect((await patch(developerId, { displayName: "Acme" })).status).toBe(
+			403,
+		);
+		expect((await patch(outsiderId, { displayName: "Acme" })).status).toBe(403);
+		const foreign = await testApp.request(
+			`/orgs/${otherOrganizationId}/auth-bindings/${authBindingId}`,
+			{
+				method: "PATCH",
+				headers: {
+					"x-test-user-id": outsiderId,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ displayName: "Acme" }),
+			},
+		);
+		expect(foreign.status).toBe(404);
+		const kept = await patch(adminId, {});
+		expect(
+			((await kept.json()) as AuthBindingBody).authBinding.displayName,
+		).toBeNull();
+	});
+
+	test("previews emails with the display name, else the project name", async () => {
+		const preview = async () => {
+			const response = await testApp.request(
+				`/orgs/${organizationId}/auth-bindings/${authBindingId}/email-preview`,
+				{
+					method: "POST",
+					headers: {
+						"x-test-user-id": developerId,
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({
+						kind: "verify_email",
+						template: { heading: "Hi from {{app_name}}" },
+					}),
+				},
+			);
+			expect(response.status).toBe(200);
+			return (await response.json()) as { subject: string; text: string };
+		};
+		const before = await preview();
+		expect(before.subject).toBe(`Verify your email for Auth ${key}`);
+		expect(before.text).toContain(`Hi from Auth ${key}\n`);
+
+		await patch(adminId, { displayName: "Acme" });
+		const after = await preview();
+		expect(after.subject).toBe("Verify your email for Acme");
+		expect(after.text).toContain("Hi from Acme\n");
+		expect(after.text).not.toContain(key);
+		await patch(adminId, { displayName: null });
 	});
 
 	test("saves the auth email sender settings", async () => {

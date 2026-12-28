@@ -5,9 +5,11 @@ import Image from "next/image";
 
 import heroDark from "@/assets/hero-dark.png";
 import heroLight from "@/assets/hero-light.png";
+import { AgentSetupPill } from "@/components/shared/agent-setup-pill";
 import { AuthLink } from "@/components/shared/auth-link";
 import { TrackedLink } from "@/components/shared/tracked-link";
 import { useAppConfig } from "@/lib/config";
+import { SITE_ENTITY } from "@/lib/seo";
 
 import { Button, Tag } from "@meetploy/storybook";
 
@@ -61,7 +63,10 @@ export function Hero({
 									{/* Column 1: Content */}
 									<div className="text-center lg:text-left space-y-8">
 										{/* Open source badge */}
-										<AnimatedGroup variants={transitionVariants}>
+										<AnimatedGroup
+											variants={transitionVariants}
+											animateOnMount={false}
+										>
 											<TrackedLink
 												href={config.githubUrl ?? ""}
 												location="hero"
@@ -78,7 +83,10 @@ export function Hero({
 											</TrackedLink>
 										</AnimatedGroup>
 
-										<AnimatedGroup variants={transitionVariants}>
+										<AnimatedGroup
+											variants={transitionVariants}
+											animateOnMount={false}
+										>
 											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-5xl sm:text-6xl font-bold tracking-tight leading-[1.05]">
 												Deploy anything. <br />
 												<span className="text-muted-foreground">
@@ -86,26 +94,16 @@ export function Hero({
 												</span>
 											</h1>
 											<p className="mx-auto lg:mx-0 mt-8 max-w-xl text-lg text-muted-foreground leading-relaxed">
-												Git push to ship apps and agents on one serverless
-												cloud. Databases, queues, cron, durable workflows,
-												sandboxes, and built-in model access are included, and
-												the whole platform is open source, so you can run it
-												yourself or build your own platform on top.
+												{SITE_ENTITY} Git push to deploy, with databases,
+												queues, cron, durable workflows, sandboxes, and model
+												access included, on our cloud or on infrastructure you
+												run yourself.
 											</p>
 										</AnimatedGroup>
 
 										<AnimatedGroup
-											variants={{
-												container: {
-													visible: {
-														transition: {
-															staggerChildren: 0.05,
-															delayChildren: 0.75,
-														},
-													},
-												},
-												...transitionVariants,
-											}}
+											variants={transitionVariants}
+											animateOnMount={false}
 											className="flex flex-wrap items-center justify-center lg:justify-start gap-4"
 										>
 											<Button
@@ -141,6 +139,14 @@ export function Hero({
 												<span className="text-nowrap">Read the docs</span>
 											</Button>
 										</AnimatedGroup>
+
+										<AnimatedGroup
+											variants={transitionVariants}
+											animateOnMount={false}
+											className="-mt-4 flex justify-center lg:justify-start"
+										>
+											<AgentSetupPill location="hero" />
+										</AnimatedGroup>
 									</div>
 
 									{/* Column 2: Code Example */}
@@ -165,17 +171,8 @@ export function Hero({
 							</div>
 
 							<AnimatedGroup
-								variants={{
-									container: {
-										visible: {
-											transition: {
-												staggerChildren: 0.05,
-												delayChildren: 0.75,
-											},
-										},
-									},
-									...transitionVariants,
-								}}
+								variants={transitionVariants}
+								animateOnMount={false}
 							>
 								<div className="relative -mr-56 mt-8 overflow-hidden px-2 sm:mr-0 sm:mt-12 md:mt-20">
 									<div

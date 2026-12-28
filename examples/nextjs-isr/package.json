@@ -1,0 +1,25 @@
+{
+	"name": "nextjs-isr",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "next build",
+		"format": "eslint --fix . && prettier --write .",
+		"lint-all": "eslint . && prettier --check .",
+		"start": "next start -H 0.0.0.0"
+	},
+	"dependencies": {
+		"next": "16.4.5",
+		"react": "19.3.0",
+		"react-dom": "19.3.0"
+	},
+	"devDependencies": {
+		"@opennextjs/cloudflare": "1.20.10",
+		"@types/node": "22.15.30",
+		"@types/react": "19.2.9",
+		"@types/react-dom": "19.2.3",
+		"typescript": "7.1.2",
+		"wrangler": "4.149.0"
+	}
+}

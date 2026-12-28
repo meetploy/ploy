@@ -485,6 +485,7 @@ function ProjectSettingsSection({
 	const { buildUrl } = useDashboardNavigation();
 	const settingsActive =
 		isActive("settings/preferences") ||
+		isActive("settings/request-logs") ||
 		isActive("settings/source") ||
 		isActive("settings/domains") ||
 		isActive("settings/variables");

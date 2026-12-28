@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
 	findPloyHandlersFile,
+	ployHandlersRequirement,
 	NEXTJS_WRANGLER_VERSION,
 	OPENNEXT_CLOUDFLARE_VERSION,
 	patchOpenNextOnMatchHeaders,
@@ -809,6 +810,350 @@ describe("trusted prerender cache methods", () => {
 						);
 					}
 				}
+			} finally {
+				await rm(root, { recursive: true, force: true });
+			}
+		},
+	);
+});
+
+describe("ployHandlersRequirement", () => {
+	it("requires handlers when ploy.yaml declares deliveries", () => {
+		expect(ployHandlersRequirement({ cron: { TICK: "* * * * *" } }, "")).toBe(
+			"ploy.yaml declares cron",
+		);
+		expect(
+			ployHandlersRequirement(
+				{ queue: { JOBS: "jobs" }, email: { receive: ["a@b.c"] } },
+				"",
+			),
+		).toBe("ploy.yaml declares queue, email receive");
+	});
+
+	it("requires handlers when the file exports them", () => {
+		for (const source of [
+			"export default { async scheduled(event) {} };",
+			"const handlers = { email: async (message) => {} };",
+			"export default { auth: { async afterSignIn() {} } };",
+			"export default { workflows: { sync } };",
+		]) {
+			expect(ployHandlersRequirement(null, source)).not.toBeNull();
+		}
+	});
+
+	it("does not require handlers for unrelated files", () => {
+		expect(
+			ployHandlersRequirement(
+				{ db: { DB: "main" } },
+				"export const email: string = 'a'; export function format() {}",
+			),
+		).toBeNull();
+	});
+});
+
+describe("Ploy handlers bundle", () => {
+	async function buildWithHandlers(
+		source: string,
+		ployConfig: Parameters<typeof ployHandlersRequirement>[0],
+		esbuildExitCode: number,
+	) {
+		const root = await mkdtemp(join(tmpdir(), "ploy-next-handlers-"));
+		try {
+			await mkdir(join(root, "dist"));
+			await mkdir(join(root, ".next"));
+			await mkdir(join(root, ".open-next"));
+			await mkdir(join(root, "worker"));
+			await writeFile(join(root, "worker/index.ts"), source);
+			await writeFile(join(root, "dist/worker.js"), "export default {};");
+			await writeFile(join(root, "package.json"), "{}");
+			await writeFile(
+				join(root, "next.config.mjs"),
+				"export default { output: 'standalone' };",
+			);
+			await writeFile(join(root, ".next/BUILD_ID"), "test-build");
+			await writeFile(
+				join(root, ".next/prerender-manifest.json"),
+				JSON.stringify({ routes: {} }),
+			);
+			const { execStream } = await import("@/utils/exec-stream.js");
+			vi.mocked(execStream).mockClear();
+			vi.mocked(execStream).mockImplementation(async (command) =>
+				String(command).includes("esbuild")
+					? {
+							exitCode: esbuildExitCode,
+							stdout: "",
+							stderr: 'Could not resolve "ipaddr.js"',
+						}
+					: { exitCode: 0, stdout: "", stderr: "" },
+			);
+			const result = await buildNextJsProject(
+				{
+					workingDir: root,
+					buildCommandDir: root,
+					projectDir: root,
+					packageManager: {
+						name: "pnpm",
+						installCommand: "pnpm install",
+						lockfile: "pnpm-lock.yaml",
+					},
+					ployConfig,
+				},
+				"next.config.mjs",
+			);
+			const esbuild = vi
+				.mocked(execStream)
+				.mock.calls.find(([command]) => String(command).includes("--bundle"));
+			return { result, command: String(esbuild?.[0]) };
+		} finally {
+			const { execStream } = await import("@/utils/exec-stream.js");
+			vi.mocked(execStream).mockImplementation(async () => ({
+				exitCode: 0,
+				stdout: "",
+				stderr: "",
+			}));
+			await rm(root, { recursive: true, force: true });
+		}
+	}
+
+	it("resolves packages that only declare a main field", async () => {
+		const { result, command } = await buildWithHandlers(
+			"export default { async scheduled() {} };",
+			null,
+			0,
+		);
+		expect(result.hasHandlers).toBe(true);
+		expect(command).toContain("--main-fields=module,main");
+	});
+
+	// Regression: a Next.js app whose worker/index.ts failed to bundle deployed
+	// as a success without handlers.js, so every cron tick failed with "No
+	// scheduled handler found in this deployment".
+	it("fails the build when the deployment needs its handlers", async () => {
+		await expect(
+			buildWithHandlers(
+				"export default { async scheduled() {} };",
+				{ cron: { TICK: "*/20 * * * * *" } },
+				1,
+			),
+		).rejects.toThrow(
+			/Failed to bundle Ploy handlers from worker\/index\.ts, which this deployment needs because ploy\.yaml declares cron/,
+		);
+	});
+
+	it("only warns when the handlers file is unrelated", async () => {
+		const { result } = await buildWithHandlers(
+			"export const value = 1;",
+			null,
+			1,
+		);
+		expect(result.hasHandlers).toBe(false);
+	});
+});
+
+describe("Next.js isr cache configuration", () => {
+	let testDir: string;
+	beforeEach(async () => {
+		testDir = await mkdtemp(join(tmpdir(), "nextjs-isr-config-"));
+		await mkdir(join(testDir, "node_modules/@opennextjs/cloudflare"), {
+			recursive: true,
+		});
+		await mkdir(join(testDir, "node_modules/wrangler"), { recursive: true });
+	});
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+	async function setup(cache?: "static" | "disabled" | "isr") {
+		await setupNextJsProject({
+			workingDir: testDir,
+			buildCommandDir: testDir,
+			projectDir: testDir,
+			packageManager: {
+				name: "pnpm",
+				installCommand: "pnpm install",
+				lockfile: "pnpm-lock.yaml",
+			},
+			ployConfig:
+				cache === undefined
+					? { kind: "nextjs" }
+					: { kind: "nextjs", nextjs: { cache } },
+		});
+		return await readFile(join(testDir, "open-next.config.ts"), "utf-8");
+	}
+	const generatedHeader =
+		"// Generated by Ploy. Modified configurations are preserved.\n";
+	const legacyConfigs = [
+		`${generatedHeader}import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+
+export default defineCloudflareConfig({});
+`,
+		`${generatedHeader}import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+import staticAssetsIncrementalCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
+
+export default defineCloudflareConfig({
+  incrementalCache: staticAssetsIncrementalCache,
+  enableCacheInterception: true,
+});
+`,
+	];
+
+	// The snapshots are the configs origin/main generates (checked byte for
+	// byte when isr was added); isr must never change them.
+	it.each([
+		["default", undefined],
+		["disabled", "disabled"],
+		["static", "static"],
+	] as const)(
+		"generates the %s config exactly as before isr existed",
+		async (name, cache) => {
+			const config = await setup(cache);
+			await expect(config).toMatchFileSnapshot(
+				`__snapshots__/open-next-config-${name}.ts.snap`,
+			);
+			expect(config).not.toMatch(/isr|__PLOY_NEXT_CACHE|\.ploy\//);
+			await expect(
+				readFile(join(testDir, ".ploy/nextjs-isr-overrides.mjs")),
+			).rejects.toThrow();
+		},
+	);
+
+	it("imports Ploy's overrides from a sibling file, not a package", async () => {
+		const config = await setup("isr");
+		expect(config.startsWith(generatedHeader)).toBe(true);
+		expect(config).toContain(
+			'import { createPloyIsrOverrides } from "./.ploy/nextjs-isr-overrides.mjs";',
+		);
+		expect(config).not.toContain("@meetploy/");
+		expect(config).toContain("tagCache,");
+		expect(config).toContain("queue,");
+		expect(config).toContain("enableCacheInterception: true");
+		const overrides = await readFile(
+			join(testDir, ".ploy/nextjs-isr-overrides.mjs"),
+			"utf-8",
+		);
+		expect(overrides).toContain("export function createPloyIsrOverrides");
+		expect(overrides).not.toMatch(/^import /m);
+		expect(
+			await readFile(
+				join(testDir, ".ploy/nextjs-isr-overrides.d.mts"),
+				"utf-8",
+			),
+		).toContain("export declare function createPloyIsrOverrides");
+	});
+
+	it("still recognises every earlier template and switches between modes", async () => {
+		const configPath = join(testDir, "open-next.config.ts");
+		const isrConfig = await setup("isr");
+		const staticConfig = await setup("static");
+		const defaultConfig = await setup();
+		for (const previous of [
+			...legacyConfigs,
+			staticConfig,
+			defaultConfig,
+			isrConfig,
+		]) {
+			await writeFile(configPath, previous);
+			expect(await setup("isr")).toBe(isrConfig);
+			await writeFile(configPath, previous);
+			expect(await setup("static")).toBe(staticConfig);
+			await writeFile(configPath, previous);
+			expect(await setup()).toBe(defaultConfig);
+		}
+	});
+
+	it("refuses isr together with a project-owned OpenNext config", async () => {
+		const custom = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+export default defineCloudflareConfig({});
+`;
+		await writeFile(join(testDir, "open-next.config.ts"), custom);
+		await expect(setup("isr")).rejects.toThrow("Remove nextjs.cache");
+		expect(await readFile(join(testDir, "open-next.config.ts"), "utf-8")).toBe(
+			custom,
+		);
+	});
+
+	it("keeps the build-time seed and allows revalidation only for isr", async () => {
+		await mkdir(join(testDir, ".next"), { recursive: true });
+		await writeFile(
+			join(testDir, ".next/prerender-manifest.json"),
+			JSON.stringify({
+				routes: { "/time": { initialRevalidateSeconds: 60 } },
+				dynamicRoutes: { "/post/[id]": { fallbackRevalidate: 30 } },
+			}),
+		);
+		await mkdir(join(testDir, ".open-next/cache/build-id"), {
+			recursive: true,
+		});
+		await writeFile(
+			join(testDir, ".open-next/cache/build-id/time.cache"),
+			'{"type":"app","html":"seed"}',
+		);
+		await expect(prepareNextJsStaticCache(testDir)).rejects.toThrow(
+			"does not support ISR (/time)",
+		);
+		await expect(prepareNextJsStaticCache(testDir, "static")).rejects.toThrow(
+			"does not support ISR",
+		);
+		await prepareNextJsStaticCache(testDir, "isr");
+		expect(
+			await readFile(
+				join(
+					testDir,
+					".open-next/assets/cdn-cgi/_next_cache/build-id/time.cache",
+				),
+				"utf-8",
+			),
+		).toBe('{"type":"app","html":"seed"}');
+	});
+
+	it.each([
+		[undefined, undefined],
+		["disabled", undefined],
+		["static", undefined],
+		["isr", { cache: "isr" }],
+	] as const)(
+		"records nextjs.cache %s in ploy-manifest.json as %j",
+		async (cache, recorded) => {
+			const root = await mkdtemp(join(tmpdir(), "ploy-next-manifest-"));
+			try {
+				await mkdir(join(root, "dist"));
+				await mkdir(join(root, ".next"));
+				await mkdir(join(root, ".open-next/cache"), { recursive: true });
+				await writeFile(join(root, "dist/worker.js"), "export default {};");
+				await writeFile(
+					join(root, "next.config.mjs"),
+					"export default { output: 'standalone' };",
+				);
+				await writeFile(join(root, ".next/BUILD_ID"), "test-build");
+				await writeFile(
+					join(root, ".next/prerender-manifest.json"),
+					JSON.stringify({ routes: {}, dynamicRoutes: {} }),
+				);
+				await buildNextJsProject(
+					{
+						workingDir: root,
+						buildCommandDir: root,
+						projectDir: root,
+						packageManager: {
+							name: "pnpm",
+							installCommand: "pnpm install",
+							lockfile: "pnpm-lock.yaml",
+						},
+						ployConfig:
+							cache === undefined
+								? { kind: "nextjs" }
+								: { kind: "nextjs", nextjs: { cache } },
+					},
+					"next.config.mjs",
+				);
+				const manifest = JSON.parse(
+					await readFile(join(root, "dist/ploy-manifest.json"), "utf8"),
+				) as Record<string, unknown>;
+				expect(Object.keys(manifest).sort()).toEqual(
+					recorded
+						? ["assets", "mainModule", "nextjs", "version"]
+						: ["assets", "mainModule", "version"],
+				);
+				expect(manifest.nextjs).toEqual(recorded);
 			} finally {
 				await rm(root, { recursive: true, force: true });
 			}

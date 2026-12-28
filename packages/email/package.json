@@ -32,6 +32,7 @@
 		"@meetploy/dns": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
+		"fast-xml-parser": "5.12.1",
 		"google-auth-library": "11.2.0",
 		"mailauth": "4.13.3",
 		"nodemailer": "^10.3.1"

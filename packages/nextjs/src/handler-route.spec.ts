@@ -1,10 +1,13 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { ensurePloyHandlerRoute } from "./handler-route.js";
+import {
+	ensurePloyHandlerRoute,
+	hasPloyHandlerRoute,
+} from "./handler-route.js";
 
 describe("ensurePloyHandlerRoute", () => {
 	const originalCwd = process.cwd();
@@ -85,5 +88,21 @@ describe("ensurePloyHandlerRoute", () => {
 		await mkdir(join(scratchDir, "pages"), { recursive: true });
 
 		expect(await ensurePloyHandlerRoute()).toEqual({ status: "skipped" });
+	});
+
+	it.each([
+		["app/ploy-handler/route.ts", true],
+		["app/ploy-handler/[[...path]]/route.mjs", true],
+		["src/app/(internal)/ploy-handler/route.js", true],
+		["pages/ploy-handler.ts", true],
+		["src/pages/ploy-handler/[[...path]].tsx", true],
+		["app/components/ploy-handler.tsx", false],
+		["app/ploy-handler/helpers.ts", false],
+		["pages/api/ploy-handler.ts", false],
+		["ploy-handler/route.ts", false],
+	])("looks for the route in %s: %s", async (file, expected) => {
+		await mkdir(dirname(join(scratchDir, file)), { recursive: true });
+		await writeFile(join(scratchDir, file), "");
+		expect(await hasPloyHandlerRoute()).toBe(expected);
 	});
 });

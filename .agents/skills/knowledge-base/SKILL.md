@@ -15,7 +15,7 @@ Write a docs page that documents one surface of the product — a dashboard page
 
 - Load `.agents/skills/local-test-environment/SKILL.md`; run `pnpm local:setup` then `pnpm local:dev` for an isolated UI (:3002) and API (:4002), with local Ploy Git source storage and MinIO deployment storage. Do not reset the shared stack with `pnpm setup`. Start Docs separately on :3005 only if needed.
 - Playwright MCP for screenshots. If the browser is unavailable, report that limitation; do not invent screenshots or confuse it with an auth blocker.
-- **A local account**: sign in at `http://localhost:3002/login` with `admin@example.com` / `ploy-local-password`. The seed provides a verified owner account with a real password credential; no GitHub or email delivery is needed. For a fresh signup, `pnpm local:invite` prints a new one-use signup link. Do not rely on invite `555` remaining unused. Run `pnpm local:check` before browser work to verify login/signup and storage readiness.
+- **A local account**: sign in at `http://localhost:3002/login` with `admin@example.com` / `ploy-local-password`. The seed provides a verified owner account with a real password credential; no GitHub or email delivery is needed. For a fresh account, sign up at `http://localhost:3002/signup`; signup is open. Run `pnpm local:check` before browser work to verify login/signup and storage readiness.
 - URL patterns: org-level pages are `/dashboard/<orgId>/<page>` (e.g. `databases`, `domains`, `logs`, `workflows`, `settings`), project pages are `/dashboard/<orgId>/<projectId>/...`, and deployments live at `/deployment/<deploymentId>`. The seeded org is `test-org-id` with project `test-project-id`.
 
 ## Step 1 — Understand the page

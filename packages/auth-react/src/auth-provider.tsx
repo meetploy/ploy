@@ -142,6 +142,7 @@ export function AuthProvider({
 			email: string,
 			password: string,
 			metadata?: Record<string, unknown>,
+			options?: { redirectTo?: string },
 		): Promise<PloyUser> => {
 			const data = await request<{
 				user: PloyUser;
@@ -154,7 +155,7 @@ export function AuthProvider({
 						email,
 						password,
 						metadata,
-						redirect: absoluteUrl(undefined),
+						redirect: absoluteUrl(options?.redirectTo),
 					}),
 				},
 				"Sign up failed",

@@ -1,6 +1,7 @@
 ---
 title: Queues
-description: Handle queue messages with type-safe payload validation.
+seoTitle: Type-Safe Queue Handlers — Ploy Start
+description: Define Ploy Start queue handlers with Zod payload validation, send single, delayed, and batch messages, and retry or dead-letter messages that fail.
 icon: ListOrdered
 ---
 
@@ -41,7 +42,7 @@ import { ploy, z } from "@meetploy/start";
 
 const worker = ploy<PloyEnv>()
 	.queue(
-		"TASKS",
+		"tasks",
 		{
 			payload: z.object({
 				task: z.string(),
@@ -60,8 +61,11 @@ export default worker;
 ```
 
 <Callout type="info">
-	The queue name in `.queue()` must match the binding name in your `ploy.yaml`
-	(e.g., "TASKS").
+	`.queue()` takes the queue name, the value in your `ploy.yaml` (`tasks` for
+	`TASKS: tasks`), not the binding name. Names are matched case-insensitively,
+	so `.queue("TASKS")` also handles `tasks`. A message for a queue without a
+	matching handler throws, so it is retried and then dead-lettered instead of
+	being dropped.
 </Callout>
 
 ## Queue Context
@@ -80,20 +84,26 @@ interface QueueContext<Env, State, Payload> {
 	env: Env; // Environment bindings
 	state: State; // State from .state() calls
 	ctx: ExecutionContext;
-	ack: () => void; // Acknowledge success
-	retry: (delayMs?: number) => void; // Retry later
-	deadLetter: (reason?: string) => void; // Send to DLQ
+	ack: () => void; // Mark as processed, even if the handler throws later
+	retry: (delayMs?: number) => void; // Fail this attempt and redeliver after delayMs
+	deadLetter: (reason?: string) => void; // Dead-letter the message right away
 }
 ```
 
 ## Message Handling
 
+A message is acknowledged when the handler returns, and retried when it throws.
+Failed messages are redelivered with the queue's backoff and dead-lettered after
+the queue's **Max attempts**, as described in
+[Retries and Dead Letters](/queues#retries-and-dead-letters).
+
 ### Acknowledge Success
 
-Call `ctx.ack()` to mark the message as processed:
+Call `ctx.ack()` to mark the message as processed. An error thrown after
+`ctx.ack()` no longer causes a retry:
 
 ```typescript
-.queue("TASKS", {...}, async (ctx) => {
+.queue("tasks", {...}, async (ctx) => {
   await processTask(ctx.message.payload);
   ctx.ack(); // Message processed successfully
 })
@@ -101,29 +111,44 @@ Call `ctx.ack()` to mark the message as processed:
 
 ### Retry Later
 
-Call `ctx.retry()` to requeue the message:
+Let the error propagate to retry the message. It is redelivered with the queue's
+backoff (1 s, 2 s, 4 s and so on, up to 60 s) and dead-lettered after its last
+attempt:
 
 ```typescript
-.queue("TASKS", {...}, async (ctx) => {
-  try {
-    await processTask(ctx.message.payload);
-    ctx.ack();
-  } catch (error) {
-    if (ctx.message.attempt < 3) {
-      ctx.retry(5000); // Retry in 5 seconds
-    } else {
-      ctx.deadLetter("Max retries exceeded");
-    }
-  }
+.queue("tasks", {...}, async (ctx) => {
+  await processTask(ctx.message.payload); // throws → retried
 })
 ```
 
-### Dead Letter Queue
-
-Call `ctx.deadLetter()` to stop processing and log the failure:
+`ctx.retry(delayMs)` fails the current attempt without throwing and redelivers
+the message after `delayMs` milliseconds instead of the queue's backoff. Without
+`delayMs` the queue's backoff applies. Delays longer than 12 hours are shortened
+to 12 hours. The attempt still counts toward the queue's **Max attempts**, so a
+message retried on its last attempt is dead-lettered. Once
+`ctx.message.attempt` reaches the handler's `maxRetries` (default `3`),
+`ctx.retry()` only logs and the message is acknowledged.
 
 ```typescript
-.queue("TASKS", {...}, async (ctx) => {
+.queue("tasks", { payload, maxRetries: 3 }, async (ctx) => {
+  if (!(await isUpstreamReady())) {
+    ctx.retry(30_000); // Try again in 30 seconds
+    return;
+  }
+  await processTask(ctx.message.payload);
+})
+```
+
+### Dead-Letter a Message
+
+Call `ctx.deadLetter(reason)` to stop processing a message that can never
+succeed. The message moves to the dead-letter state right away, without using
+its remaining attempts, with `reason` as its last error, and Ploy raises the
+same [error alert](/platform/error-alerts) as for a message that used up its
+attempts. An error thrown after `ctx.deadLetter()` is ignored.
+
+```typescript
+.queue("tasks", {...}, async (ctx) => {
   if (!isValidPayload(ctx.message.payload)) {
     ctx.deadLetter("Invalid payload");
     return;
@@ -183,10 +208,16 @@ Send messages to queues via the binding in your HTTP routes:
 
 Handle multiple queues by calling `.queue()` multiple times:
 
+```yaml title="ploy.yaml"
+queue:
+  EMAILS: emails
+  TASKS: tasks
+```
+
 ```typescript
 const worker = ploy<PloyEnv>()
 	.queue(
-		"EMAILS",
+		"emails",
 		{
 			payload: z.object({
 				to: z.string().email(),
@@ -201,7 +232,7 @@ const worker = ploy<PloyEnv>()
 	)
 
 	.queue(
-		"TASKS",
+		"tasks",
 		{
 			payload: z.object({
 				task: z.string(),
@@ -228,7 +259,7 @@ const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 
 	.queue(
-		"ORDERS",
+		"orders",
 		{
 			payload: z.object({ orderId: z.string() }),
 		},
@@ -251,6 +282,11 @@ const worker = ploy<PloyEnv>()
 ```
 
 ## Full Example
+
+```yaml title="ploy.yaml"
+queue:
+  ORDER_QUEUE: orders
+```
 
 ```typescript
 import { ploy, withDrizzle, z } from "@meetploy/start";
@@ -296,7 +332,7 @@ const worker = ploy<PloyEnv>()
 
 	// Queue handler
 	.queue(
-		"ORDER_QUEUE",
+		"orders",
 		{
 			payload: z.object({
 				action: z.enum(["process", "cancel", "refund"]),
@@ -317,26 +353,20 @@ const worker = ploy<PloyEnv>()
 
 			console.log(`Processing ${action} for order ${orderId}`);
 
-			try {
-				switch (action) {
-					case "process":
-						await processOrder(orderId, ctx.message.payload.items!);
-						break;
-					case "cancel":
-						await cancelOrder(orderId);
-						break;
-					case "refund":
-						await refundOrder(orderId);
-						break;
-				}
-				ctx.ack();
-			} catch (error) {
-				if (ctx.message.attempt < 3) {
-					ctx.retry(ctx.message.attempt * 1000);
-				} else {
-					ctx.deadLetter(`Failed after ${ctx.message.attempt} attempts`);
-				}
+			// A thrown error retries the message and dead-letters it after the
+			// queue's last attempt.
+			switch (action) {
+				case "process":
+					await processOrder(orderId, ctx.message.payload.items!);
+					break;
+				case "cancel":
+					await cancelOrder(orderId);
+					break;
+				case "refund":
+					await refundOrder(orderId);
+					break;
 			}
+			ctx.ack();
 		},
 	)
 

@@ -89,6 +89,15 @@ import {
 	getServiceProject,
 } from "./ploy-config.js";
 import {
+	DeploymentPreflightError,
+	verifyDeploymentStarts,
+} from "./preflight.js";
+import {
+	writeForOrganization,
+	type ProjectOwner,
+	type Transaction,
+} from "./project-organization.js";
+import {
 	parseServiceBindingTargetId,
 	resolveServiceBindingTargets,
 	serviceBindingTargetId,
@@ -204,15 +213,20 @@ interface DesiredBinding {
 	targetId: string;
 }
 
-async function syncBindings(
+export async function syncBindings(
 	deploymentId: string,
-	projectId: string,
+	project: ProjectOwner,
 	bindingType: string,
 	existingBindings: BindingRecord[],
 	desiredBindings: DesiredBinding[],
 	getExistingTargetId: (binding: BindingRecord) => string,
-	createBinding: (bindingName: string, targetId: string) => Promise<void>,
+	createBinding: (
+		tx: Transaction,
+		bindingName: string,
+		targetId: string,
+	) => Promise<void>,
 	updateBinding: (
+		tx: Transaction,
 		bindingId: string,
 		bindingName: string,
 		targetId: string,
@@ -229,9 +243,15 @@ async function syncBindings(
 		);
 
 		if (!existingBinding) {
-			await createBinding(desiredBinding.bindingName, desiredBinding.targetId);
+			await writeForOrganization(project, async (tx) => {
+				await createBinding(
+					tx,
+					desiredBinding.bindingName,
+					desiredBinding.targetId,
+				);
+			});
 			logger.info(`Created ${bindingType} from ploy.yaml`, {
-				projectId,
+				projectId: project.id,
 				bindingName: desiredBinding.bindingName,
 				targetId: desiredBinding.targetId,
 			});
@@ -239,13 +259,16 @@ async function syncBindings(
 		}
 
 		if (getExistingTargetId(existingBinding) !== desiredBinding.targetId) {
-			await updateBinding(
-				existingBinding.id,
-				desiredBinding.bindingName,
-				desiredBinding.targetId,
-			);
+			await writeForOrganization(project, async (tx) => {
+				await updateBinding(
+					tx,
+					existingBinding.id,
+					desiredBinding.bindingName,
+					desiredBinding.targetId,
+				);
+			});
 			logger.info(`Updated ${bindingType} from ploy.yaml`, {
-				projectId,
+				projectId: project.id,
 				bindingName: desiredBinding.bindingName,
 				targetId: desiredBinding.targetId,
 			});
@@ -260,7 +283,7 @@ async function syncBindings(
 		await deleteBinding(existingBinding.id);
 
 		logger.info(`Deleted ${bindingType} removed from ploy.yaml`, {
-			projectId,
+			projectId: project.id,
 			bindingName: existingBinding.bindingName,
 		});
 
@@ -763,7 +786,7 @@ async function performDeployment(
 
 			await syncBindings(
 				deploymentId,
-				projectId,
+				project,
 				"queue binding",
 				await db.query.projectQueueBinding.findMany({
 					where: {
@@ -773,15 +796,15 @@ async function performDeployment(
 				desiredQueueBindings,
 				(binding) =>
 					(binding as typeof tables.projectQueueBinding.$inferSelect).queueId,
-				async (bindingName, targetId) => {
-					await db.insert(tables.projectQueueBinding).values({
+				async (tx, bindingName, targetId) => {
+					await tx.insert(tables.projectQueueBinding).values({
 						projectId,
 						queueId: targetId,
 						bindingName,
 					});
 				},
-				async (bindingId, _bindingName, targetId) => {
-					await db
+				async (tx, bindingId, _bindingName, targetId) => {
+					await tx
 						.update(tables.projectQueueBinding)
 						.set({ queueId: targetId })
 						.where(eq(tables.projectQueueBinding.id, bindingId));
@@ -859,7 +882,7 @@ async function performDeployment(
 
 			await syncBindings(
 				deploymentId,
-				projectId,
+				project,
 				"workflow binding",
 				await db.query.projectWorkflowBinding.findMany({
 					where: {
@@ -870,15 +893,15 @@ async function performDeployment(
 				(binding) =>
 					(binding as typeof tables.projectWorkflowBinding.$inferSelect)
 						.workflowId,
-				async (bindingName, targetId) => {
-					await db.insert(tables.projectWorkflowBinding).values({
+				async (tx, bindingName, targetId) => {
+					await tx.insert(tables.projectWorkflowBinding).values({
 						projectId,
 						workflowId: targetId,
 						bindingName,
 					});
 				},
-				async (bindingId, _bindingName, targetId) => {
-					await db
+				async (tx, bindingId, _bindingName, targetId) => {
+					await tx
 						.update(tables.projectWorkflowBinding)
 						.set({ workflowId: targetId })
 						.where(eq(tables.projectWorkflowBinding.id, bindingId));
@@ -942,7 +965,7 @@ async function performDeployment(
 
 			await syncBindings(
 				deploymentId,
-				projectId,
+				project,
 				"timer binding",
 				await db.query.projectTimerBinding.findMany({
 					where: {
@@ -952,15 +975,15 @@ async function performDeployment(
 				desiredTimerBindings,
 				(binding) =>
 					(binding as typeof tables.projectTimerBinding.$inferSelect).timerId,
-				async (bindingName, targetId) => {
-					await db.insert(tables.projectTimerBinding).values({
+				async (tx, bindingName, targetId) => {
+					await tx.insert(tables.projectTimerBinding).values({
 						projectId,
 						timerId: targetId,
 						bindingName,
 					});
 				},
-				async (bindingId, _bindingName, targetId) => {
-					await db
+				async (tx, bindingId, _bindingName, targetId) => {
+					await tx
 						.update(tables.projectTimerBinding)
 						.set({ timerId: targetId })
 						.where(eq(tables.projectTimerBinding.id, bindingId));
@@ -1112,7 +1135,7 @@ async function performDeployment(
 
 			await syncBindings(
 				deploymentId,
-				projectId,
+				project,
 				"state binding",
 				await db.query.projectStateBinding.findMany({
 					where: {
@@ -1122,15 +1145,15 @@ async function performDeployment(
 				desiredStateBindings,
 				(binding) =>
 					(binding as typeof tables.projectStateBinding.$inferSelect).stateId,
-				async (bindingName, targetId) => {
-					await db.insert(tables.projectStateBinding).values({
+				async (tx, bindingName, targetId) => {
+					await tx.insert(tables.projectStateBinding).values({
 						projectId,
 						stateId: targetId,
 						bindingName,
 					});
 				},
-				async (bindingId, _bindingName, targetId) => {
-					await db
+				async (tx, bindingId, _bindingName, targetId) => {
+					await tx
 						.update(tables.projectStateBinding)
 						.set({ stateId: targetId })
 						.where(eq(tables.projectStateBinding.id, bindingId));
@@ -1211,7 +1234,7 @@ async function performDeployment(
 
 			await syncBindings(
 				deploymentId,
-				projectId,
+				project,
 				"sandbox binding",
 				await db.query.projectSandboxBinding.findMany({
 					where: {
@@ -1222,8 +1245,8 @@ async function performDeployment(
 				(binding) =>
 					(binding as typeof tables.projectSandboxBinding.$inferSelect)
 						.bindingName,
-				async (bindingName) => {
-					await db.insert(tables.projectSandboxBinding).values({
+				async (tx, bindingName) => {
+					await tx.insert(tables.projectSandboxBinding).values({
 						projectId,
 						bindingName,
 					});
@@ -1245,7 +1268,7 @@ async function performDeployment(
 			if (isProduction) {
 				await syncBindings(
 					deploymentId,
-					projectId,
+					project,
 					"service binding",
 					await db.query.projectServiceBinding.findMany({
 						where: {
@@ -1261,20 +1284,20 @@ async function performDeployment(
 							row.targetBranch,
 						);
 					},
-					async (bindingName, targetId) => {
+					async (tx, bindingName, targetId) => {
 						const { targetProjectId, targetBranch } =
 							parseServiceBindingTargetId(targetId);
-						await db.insert(tables.projectServiceBinding).values({
+						await tx.insert(tables.projectServiceBinding).values({
 							projectId,
 							bindingName,
 							targetProjectId,
 							targetBranch,
 						});
 					},
-					async (bindingId, _bindingName, targetId) => {
+					async (tx, bindingId, _bindingName, targetId) => {
 						const { targetProjectId, targetBranch } =
 							parseServiceBindingTargetId(targetId);
-						await db
+						await tx
 							.update(tables.projectServiceBinding)
 							.set({ targetProjectId, targetBranch })
 							.where(eq(tables.projectServiceBinding.id, bindingId));
@@ -1289,7 +1312,7 @@ async function performDeployment(
 
 			await syncBindings(
 				deploymentId,
-				projectId,
+				project,
 				"cache binding",
 				await db.query.projectCacheBinding.findMany({
 					where: {
@@ -1299,15 +1322,15 @@ async function performDeployment(
 				desiredCacheBindings,
 				(binding) =>
 					(binding as typeof tables.projectCacheBinding.$inferSelect).cacheId,
-				async (bindingName, targetId) => {
-					await db.insert(tables.projectCacheBinding).values({
+				async (tx, bindingName, targetId) => {
+					await tx.insert(tables.projectCacheBinding).values({
 						projectId,
 						cacheId: targetId,
 						bindingName,
 					});
 				},
-				async (bindingId, _bindingName, targetId) => {
-					await db
+				async (tx, bindingId, _bindingName, targetId) => {
+					await tx
 						.update(tables.projectCacheBinding)
 						.set({ cacheId: targetId })
 						.where(eq(tables.projectCacheBinding.id, bindingId));
@@ -1375,7 +1398,7 @@ async function performDeployment(
 
 			await syncBindings(
 				deploymentId,
-				projectId,
+				project,
 				"file storage binding",
 				await db.query.projectFileStorageBinding.findMany({
 					where: {
@@ -1386,15 +1409,15 @@ async function performDeployment(
 				(binding) =>
 					(binding as typeof tables.projectFileStorageBinding.$inferSelect)
 						.fileStorageId,
-				async (bindingName, targetId) => {
-					await db.insert(tables.projectFileStorageBinding).values({
+				async (tx, bindingName, targetId) => {
+					await tx.insert(tables.projectFileStorageBinding).values({
 						projectId,
 						fileStorageId: targetId,
 						bindingName,
 					});
 				},
-				async (bindingId, _bindingName, targetId) => {
-					await db
+				async (tx, bindingId, _bindingName, targetId) => {
+					await tx
 						.update(tables.projectFileStorageBinding)
 						.set({ fileStorageId: targetId })
 						.where(eq(tables.projectFileStorageBinding.id, bindingId));
@@ -1464,14 +1487,14 @@ async function performDeployment(
 			if (isProduction) {
 				await syncAuthBinding({
 					isProduction,
-					projectId,
+					project,
 					auth: ployConfig.auth,
 					databaseId: desiredAuthBindings[0]?.targetId,
 					schemaReady: migrationExecutor() !== "migrator",
 				});
 				await syncBindings(
 					deploymentId,
-					projectId,
+					project,
 					"database binding",
 					await db.query.projectDatabaseBinding.findMany({
 						where: {
@@ -1482,15 +1505,15 @@ async function performDeployment(
 					(binding) =>
 						(binding as typeof tables.projectDatabaseBinding.$inferSelect)
 							.databaseId,
-					async (bindingName, targetId) => {
-						await db.insert(tables.projectDatabaseBinding).values({
+					async (tx, bindingName, targetId) => {
+						await tx.insert(tables.projectDatabaseBinding).values({
 							projectId,
 							databaseId: targetId,
 							bindingName,
 						});
 					},
-					async (bindingId, _bindingName, targetId) => {
-						await db
+					async (tx, bindingId, _bindingName, targetId) => {
+						await tx
 							.update(tables.projectDatabaseBinding)
 							.set({ databaseId: targetId })
 							.where(eq(tables.projectDatabaseBinding.id, bindingId));
@@ -1686,6 +1709,11 @@ async function performDeployment(
 			uploadDirSize: uploadResult.uploadDirSize,
 			baseUrl: uploadResult.baseUrl,
 		});
+
+		// Only a deployment that starts may replace the one serving traffic.
+		if (effectiveProjectKind === "dynamic") {
+			await verifyDeploymentStarts({ projectId, deploymentId });
+		}
 
 		await throwIfCancelled(deploymentId);
 		const completed = await db
@@ -2118,7 +2146,10 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				? builderShutdownMessage()
 				: reason;
 		const errorStack =
-			!interrupted && !redeployed && error instanceof Error
+			!interrupted &&
+			!redeployed &&
+			error instanceof Error &&
+			!(error instanceof DeploymentPreflightError)
 				? error.stack
 				: undefined;
 

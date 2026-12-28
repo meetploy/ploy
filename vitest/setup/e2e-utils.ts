@@ -151,6 +151,10 @@ export interface E2ETestContext {
 	handlerEnv?: Record<string, string>;
 	/** Extra environment for the internal process (e.g. WORKER_CPU_LIMIT_MS_PRO). */
 	internalEnv?: Record<string, string>;
+	/** Start the broker even without broker bindings (e.g. for the ISR cache). */
+	startBroker?: boolean;
+	/** Extra environment for the broker process (e.g. REDIS_PORT). */
+	brokerEnv?: Record<string, string>;
 }
 
 export function waitForService(url: string, timeout = 30000): Promise<boolean> {
@@ -868,7 +872,10 @@ export async function killRemainingProcesses(ports: number[]): Promise<void> {
 
 	for (const port of ports) {
 		try {
-			await execAsync(`lsof -ti:${port} | xargs kill -9 2>/dev/null || true`);
+			// Only the server: this process may still hold a connection to it.
+			await execAsync(
+				`lsof -ti:${port} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true`,
+			);
 		} catch {
 			// Ignore errors - port might already be free
 		}
@@ -883,7 +890,7 @@ export async function waitForPortFree(
 	while (Date.now() - start < timeout) {
 		try {
 			const { stdout } = await execAsync(
-				`lsof -ti:${port} 2>/dev/null || echo ""`,
+				`lsof -ti:${port} -sTCP:LISTEN 2>/dev/null || echo ""`,
 			);
 			if (!stdout.trim()) {
 				return true;
@@ -902,6 +909,8 @@ export function createE2EContext(options: {
 	projectDirname: string;
 	handlerEnv?: Record<string, string>;
 	internalEnv?: Record<string, string>;
+	startBroker?: boolean;
+	brokerEnv?: Record<string, string>;
 }): E2ETestContext {
 	const projectDir = options.projectDirname;
 	const distDir = join(projectDir, "dist");
@@ -935,6 +944,8 @@ export function createE2EContext(options: {
 		testConfig,
 		handlerEnv: options.handlerEnv,
 		internalEnv: options.internalEnv,
+		startBroker: options.startBroker,
+		brokerEnv: options.brokerEnv,
 	};
 }
 
@@ -1144,6 +1155,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	const hasTimerBindings =
 		ctx.testConfig.timerBindings && ctx.testConfig.timerBindings.length > 0;
 	if (
+		ctx.startBroker ||
 		hasQueueBindings ||
 		hasWorkflowBindings ||
 		hasStateBindings ||
@@ -1162,6 +1174,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 				S3_REGION: "us-east-1",
 				S3_ACCESS_KEY_ID: "minioadmin",
 				S3_SECRET_ACCESS_KEY: "minioadmin",
+				...ctx.brokerEnv,
 			},
 			logPrefix: "[broker]",
 		});

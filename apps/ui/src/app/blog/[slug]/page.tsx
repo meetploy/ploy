@@ -8,7 +8,15 @@ import Footer from "@/components/landing/footer";
 import { HeroRSC } from "@/components/landing/hero-rsc";
 import { JsonLd } from "@/components/seo/json-ld";
 import { TrackEvent } from "@/components/shared/track-event";
-import { canonical, SITE_NAME } from "@/lib/seo";
+import { BLOG_DEFAULT_AUTHOR, extractFaq } from "@/lib/blog";
+import {
+	breadcrumbList,
+	canonical,
+	faqPage,
+	formatReviewDate,
+	SITE_NAME,
+	SITE_URL,
+} from "@/lib/seo";
 import { getMarkdownOptions } from "@/lib/utils/markdown";
 
 import type { Blog } from "content-collections";
@@ -29,6 +37,16 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 		notFound();
 	}
 
+	const faq = extractFaq(entry.content);
+	const modified = entry.updated ?? entry.date;
+	const author = entry.author ?? BLOG_DEFAULT_AUTHOR;
+	const organization = {
+		"@type": "Organization",
+		name: SITE_NAME,
+		url: SITE_URL,
+		logo: { "@type": "ImageObject", url: canonical("/logo.png") },
+	};
+
 	return (
 		<>
 			<TrackEvent
@@ -47,19 +65,29 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 					headline: entry.title,
 					description: entry.summary,
 					datePublished: entry.date,
-					dateModified: entry.date,
+					dateModified: modified,
+					author: {
+						"@type": "Person",
+						name: author.name,
+						...(author.url ? { url: author.url } : {}),
+						worksFor: organization,
+					},
 					url: canonical(`/blog/${slug}`),
 					mainEntityOfPage: canonical(`/blog/${slug}`),
 					image: entry.image
 						? canonical(entry.image.src)
 						: canonical("/opengraph.png"),
-					publisher: {
-						"@type": "Organization",
-						name: SITE_NAME,
-						logo: { "@type": "ImageObject", url: canonical("/logo.png") },
-					},
+					publisher: organization,
 				}}
 			/>
+			<JsonLd
+				id="ld-blog-breadcrumb"
+				data={breadcrumbList([
+					{ name: "Blog", path: "/blog" },
+					{ name: entry.title, path: `/blog/${slug}` },
+				])}
+			/>
+			{faq.length > 0 && <JsonLd id="ld-blog-faq" data={faqPage(faq)} />}
 			<HeroRSC navbarOnly />
 			<div className="min-h-screen bg-white text-black dark:bg-black dark:text-white pt-30">
 				<main className="container mx-auto px-4 py-8">
@@ -82,13 +110,20 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 									{entry.summary && (
 										<p className="text-lg mb-2">{entry.summary}</p>
 									)}
-									<time dateTime={entry.date} className="text-sm italic">
-										{new Date(entry.date).toLocaleDateString("en-US", {
-											year: "numeric",
-											month: "long",
-											day: "numeric",
-										})}
-									</time>
+									<p className="text-sm italic">
+										<span>{author.name} · </span>
+										<time dateTime={entry.date}>
+											{formatReviewDate(entry.date)}
+										</time>
+										{modified !== entry.date && (
+											<>
+												{" · Updated "}
+												<time dateTime={modified}>
+													{formatReviewDate(modified)}
+												</time>
+											</>
+										)}
+									</p>
 								</div>
 							</header>
 
@@ -149,6 +184,8 @@ export async function generateMetadata({
 			title: `${entry.title} - Blog - Ploy`,
 			description: entry.summary ?? "Ploy blog post",
 			type: "article",
+			publishedTime: entry.date,
+			modifiedTime: entry.updated ?? entry.date,
 			images: entry.image
 				? [
 						{

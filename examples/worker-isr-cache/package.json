@@ -1,0 +1,21 @@
+{
+	"name": "worker-isr-cache",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"main": "index.ts",
+	"scripts": {
+		"build": "tsc --noEmit && ploy build",
+		"dev:test": "pnpm exec ploy dev",
+		"format": "eslint --fix . && prettier --write .",
+		"lint-all": "eslint . && prettier --check .",
+		"types": "ploy types -o env.d.ts"
+	},
+	"dependencies": {
+		"@meetploy/cli": "workspace:*",
+		"@meetploy/types": "workspace:*"
+	},
+	"devDependencies": {
+		"typescript": "7.1.2"
+	}
+}

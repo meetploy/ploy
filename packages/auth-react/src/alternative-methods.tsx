@@ -26,6 +26,8 @@ const REDIRECT_ERRORS: Record<string, string> = {
 		"Email addresses with a plus sign (+) can't be used to sign up. Use your address without the +tag.",
 	email_domain_blocked:
 		"Sign-ups from this email provider aren't allowed. Use a different email address.",
+	ip_blocked:
+		"We couldn't create an account from this network. Try a different connection, or contact support if this keeps happening.",
 	signin_blocked: "Sign-in is not allowed for this account.",
 	hook_failed: "Sign-in is temporarily unavailable. Please try again.",
 	email_required: "The provider did not share a verified email address.",

@@ -1,6 +1,8 @@
 import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+import { logger } from "@meetploy/logger";
+
 import { failAbandonedCronRuns } from "./cron-polling.js";
 import {
 	recordQueueOutcome,
@@ -17,6 +19,8 @@ const mocks = vi.hoisted(() => ({
 	returning: vi.fn(),
 	record: vi.fn(),
 	fetch: vi.fn(),
+	failure: vi.fn(),
+	queue: vi.fn(),
 }));
 vi.mock("@meetploy/instrumentation", () => ({
 	recordPlatformOperation: mocks.record,
@@ -27,6 +31,7 @@ vi.mock("@meetploy/logger", () => ({
 }));
 vi.mock("@meetploy/tools", () => ({
 	handlerInternalFetch: mocks.fetch,
+	recordProjectFailure: mocks.failure,
 	startPollingLoop: vi.fn(),
 }));
 vi.mock("@meetploy/db", async () => {
@@ -40,7 +45,12 @@ vi.mock("@meetploy/db", async () => {
 		lt,
 		db: {
 			update: mocks.update,
-			query: { workflowStepExecution: { findMany: async () => [] } },
+			query: {
+				workflow: { findFirst: async () => undefined },
+				workflowStepExecution: { findMany: async () => [] },
+				queue: { findFirst: mocks.queue },
+				cronExecution: { findMany: async () => [] },
+			},
 		},
 		tables: {
 			queueMessage: pgTable("queue_message", {
@@ -136,6 +146,69 @@ function registerOperationMetricsTests() {
 			expect(mocks.record).not.toHaveBeenCalled();
 		},
 	);
+	test("a failed workflow is logged for its project once", async () => {
+		mocks.returning.mockResolvedValue([
+			{
+				id: "execution",
+				workflowId: "workflow",
+				workflowName: "orders",
+				sourceProjectId: "project",
+				traceId: null,
+			},
+		]);
+		await recordWorkflowOutcome("execution", "failure", {
+			errorMessage: "TypeError: boom",
+		});
+		expect(mocks.failure).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				projectId: "project",
+				source: "workflow",
+				type: "WorkflowExecutionError",
+				subject: "orders",
+				error: "TypeError: boom",
+				traceId: "execution",
+			}),
+		);
+		mocks.failure.mockClear();
+		await recordWorkflowOutcome("execution", "success", {});
+		mocks.returning.mockResolvedValue([]);
+		await recordWorkflowOutcome("execution", "failure", {});
+		expect(mocks.failure).not.toHaveBeenCalled();
+	});
+	test("only a dead-lettered queue message is logged for its project", async () => {
+		mocks.queue.mockResolvedValue({ name: "emails" });
+		mocks.returning.mockResolvedValue([
+			{
+				id: "message",
+				queueId: "queue",
+				sourceProjectId: "project",
+				attempt: 3,
+			},
+		]);
+		await recordQueueOutcome(
+			"message",
+			"failure",
+			{ status: "pending" as never, lastError: "retry" },
+			3,
+		);
+		expect(mocks.failure).not.toHaveBeenCalled();
+		await recordQueueOutcome(
+			"message",
+			"failure",
+			{ status: "dead_letter" as never, lastError: "Handler returned 500" },
+			3,
+		);
+		expect(mocks.failure).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				projectId: "project",
+				source: "queue",
+				type: "QueueDeadLetterError",
+				subject: "emails",
+				error: "Handler returned 500",
+				traceId: "message",
+			}),
+		);
+	});
 	test("abandoned cron recovery counts only rows it transitions", async () => {
 		mocks.returning
 			.mockResolvedValueOnce([{ id: "a" }, { id: "b" }])
@@ -194,6 +267,102 @@ function registerOperationMetricsTests() {
 			["workflow_attempt", "failure"],
 			["workflow", "failure"],
 		]);
+	});
+	test("a workflow handler failure is logged without the broker's stack", async () => {
+		mocks.returning.mockResolvedValue([
+			{
+				id: "operation",
+				workflowId: "workflow",
+				workflowName: "orders",
+				sourceProjectId: "project",
+				traceId: "trace",
+			},
+		]);
+		mocks.fetch.mockResolvedValue(
+			Response.json({ success: false, error: "handler failure" }),
+		);
+		await processWorkflowExecution({
+			id: "operation",
+			deploymentHost: "local.test",
+		} as Parameters<typeof processWorkflowExecution>[0]);
+		expect(mocks.failure).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				source: "workflow",
+				subject: "orders",
+				error: "handler failure",
+				traceId: "trace",
+			}),
+		);
+	});
+	test.each([
+		[
+			"a workflow that threw",
+			() =>
+				Response.json(
+					{ success: false, error: "Error: boom\n    at run (index.js:1:1)" },
+					{ status: 500 },
+				),
+			"warn",
+		],
+		[
+			"a failure reported with a 200",
+			() => Response.json({ success: false, error: "boom" }),
+			"warn",
+		],
+		[
+			"a handler crash",
+			() => new Response("Internal Server Error", { status: 500 }),
+			"error",
+		],
+		[
+			"JSON that is not a workflow result",
+			() => Response.json({ error: "boom" }, { status: 500 }),
+			"error",
+		],
+		["an unreadable success", () => new Response("<html>"), "error"],
+	] as const)("%s is logged at the right level", async (_, reply, level) => {
+		mocks.returning.mockResolvedValue([
+			{
+				id: "operation",
+				workflowId: "workflow",
+				workflowName: "orders",
+				sourceProjectId: "project",
+				traceId: "trace",
+			},
+		]);
+		mocks.fetch.mockResolvedValue(reply());
+		await processWorkflowExecution({
+			id: "operation",
+			deploymentHost: "local.test",
+		} as Parameters<typeof processWorkflowExecution>[0]);
+		expect(logger[level]).toHaveBeenCalledExactlyOnceWith(
+			expect.any(String),
+			expect.objectContaining({ executionId: "operation" }),
+		);
+		expect(logger[level === "warn" ? "error" : "warn"]).not.toHaveBeenCalled();
+		// Either way the run fails and the project hears about it.
+		expect(mocks.set).toHaveBeenCalledWith(
+			expect.objectContaining({ status: "failed" }),
+		);
+		expect(mocks.failure).toHaveBeenCalledTimes(1);
+	});
+	test("a persistent gateway error stays a broker error", async () => {
+		vi.useFakeTimers();
+		try {
+			mocks.fetch.mockImplementation(async () =>
+				Response.json({ success: false, error: "down" }, { status: 503 }),
+			);
+			const run = processWorkflowExecution({
+				id: "operation",
+				deploymentHost: "local.test",
+			} as Parameters<typeof processWorkflowExecution>[0]);
+			await vi.runAllTimersAsync();
+			await run;
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(mocks.fetch).toHaveBeenCalledTimes(4);
+		expect(logger.error).toHaveBeenCalledTimes(1);
 	});
 	test("cancelled workflow is not dispatched or counted", async () => {
 		mocks.returning.mockResolvedValue([]);

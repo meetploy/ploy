@@ -116,7 +116,188 @@ export function renderPlatformMetrics(): string {
 		`process_heap_bytes{state="used"} ${memory.heapUsed}`,
 		`process_heap_bytes{state="total"} ${memory.heapTotal}`,
 	);
+	lines.push(...renderNextjsCacheMetrics(), ...renderDbStatementMetrics());
 	return `${lines.join("\n")}\n`;
+}
+
+// Next.js ISR cache aggregates. Per-project usage is logged, never a label.
+export const NEXTJS_CACHE_OPERATIONS = [
+	"get",
+	"set",
+	"delete",
+	"tags_get",
+	"tags_revalidate",
+	"lock",
+] as const;
+export type NextjsCacheOperation = (typeof NEXTJS_CACHE_OPERATIONS)[number];
+export const NEXTJS_CACHE_OUTCOMES = [
+	"hit",
+	"miss",
+	"ok",
+	"stored",
+	"rejected",
+	"acquired",
+	"busy",
+	"error",
+	"degraded",
+	"circuit_open",
+] as const;
+export type NextjsCacheOutcome = (typeof NEXTJS_CACHE_OUTCOMES)[number];
+
+let nextjsCacheActive = false;
+const nextjsCacheOperations = new Map<string, number>();
+const nextjsCacheUsage = {
+	bytes: 0,
+	projects: 0,
+	redisUsedMemory: 0,
+	redisMaxMemory: 0,
+};
+
+/** Fail-open, like {@link recordPlatformOperation}: unknown labels are dropped. */
+export function recordNextjsCacheOperation(
+	operation: NextjsCacheOperation,
+	outcome: NextjsCacheOutcome,
+): void {
+	if (
+		!NEXTJS_CACHE_OPERATIONS.includes(operation) ||
+		!NEXTJS_CACHE_OUTCOMES.includes(outcome)
+	) {
+		return;
+	}
+	nextjsCacheActive = true;
+	const key = `${operation}:${outcome}`;
+	nextjsCacheOperations.set(key, (nextjsCacheOperations.get(key) ?? 0) + 1);
+}
+
+export function setNextjsCacheUsage(bytes: number, projects: number): void {
+	if (!Number.isFinite(bytes) || !Number.isFinite(projects)) {
+		return;
+	}
+	nextjsCacheActive = true;
+	nextjsCacheUsage.bytes = bytes;
+	nextjsCacheUsage.projects = projects;
+}
+
+/** Only services that run the ISR cache (the broker) export these series. */
+function renderNextjsCacheMetrics(): string[] {
+	if (!nextjsCacheActive) {
+		return [];
+	}
+	const lines = [
+		"# HELP ploy_nextjs_cache_operations_total Next.js ISR cache operations by outcome.",
+		"# TYPE ploy_nextjs_cache_operations_total counter",
+	];
+	for (const operation of NEXTJS_CACHE_OPERATIONS) {
+		for (const outcome of NEXTJS_CACHE_OUTCOMES) {
+			const value = nextjsCacheOperations.get(`${operation}:${outcome}`);
+			if (value !== undefined) {
+				lines.push(
+					`ploy_nextjs_cache_operations_total{op="${operation}",outcome="${outcome}"} ${value}`,
+				);
+			}
+		}
+	}
+	lines.push(
+		"# HELP ploy_nextjs_cache_bytes Bytes accounted to the Next.js ISR cache.",
+		"# TYPE ploy_nextjs_cache_bytes gauge",
+		`ploy_nextjs_cache_bytes ${nextjsCacheUsage.bytes}`,
+		"# HELP ploy_nextjs_cache_projects Projects with Next.js ISR cache entries.",
+		"# TYPE ploy_nextjs_cache_projects gauge",
+		`ploy_nextjs_cache_projects ${nextjsCacheUsage.projects}`,
+		"# HELP ploy_nextjs_cache_redis_used_memory_bytes used_memory of the Redis holding the Next.js ISR cache.",
+		"# TYPE ploy_nextjs_cache_redis_used_memory_bytes gauge",
+		`ploy_nextjs_cache_redis_used_memory_bytes ${nextjsCacheUsage.redisUsedMemory}`,
+		"# HELP ploy_nextjs_cache_redis_maxmemory_bytes maxmemory of the Redis holding the Next.js ISR cache (0: unlimited).",
+		"# TYPE ploy_nextjs_cache_redis_maxmemory_bytes gauge",
+		`ploy_nextjs_cache_redis_maxmemory_bytes ${nextjsCacheUsage.redisMaxMemory}`,
+	);
+	return lines;
+}
+
+// Statements of the DB service, over all databases. The database that refuses is
+// logged, never a label.
+export const DB_STATEMENT_OUTCOMES = ["sent", "refused"] as const;
+export type DbStatementOutcome = (typeof DB_STATEMENT_OUTCOMES)[number];
+
+export interface DbStatementCounts {
+	/** Statements sent since their database last answered. */
+	unanswered: number;
+	/** Statements held back until their database answers. */
+	waiting: number;
+	/** The most unanswered statements of one database. */
+	mostUnanswered: number;
+}
+
+const dbStatements = new Map<DbStatementOutcome, number>(
+	DB_STATEMENT_OUTCOMES.map((outcome) => [outcome, 0]),
+);
+let readDbStatementCounts: (() => DbStatementCounts) | undefined;
+
+/** Exports the statement series, reading the gauges at every scrape. */
+export function observeDbStatements(counts: () => DbStatementCounts): void {
+	readDbStatementCounts = counts;
+}
+
+export function recordDbStatement(outcome: DbStatementOutcome): void {
+	const total = dbStatements.get(outcome);
+	if (total !== undefined) {
+		dbStatements.set(outcome, total + 1);
+	}
+}
+
+/**
+ * Requests to the DB service that a database server refused to answer for lack
+ * of memory. `not_retried` means that the statement was sent once; otherwise a
+ * read was sent twice and got an answer, or did not.
+ */
+export const DB_RESPONSE_MEMORY_ERROR_OUTCOMES = [
+	"retried_answered",
+	"retried_failed",
+	"not_retried",
+] as const;
+export type DbResponseMemoryErrorOutcome =
+	(typeof DB_RESPONSE_MEMORY_ERROR_OUTCOMES)[number];
+
+const dbResponseMemoryErrors = new Map<DbResponseMemoryErrorOutcome, number>(
+	DB_RESPONSE_MEMORY_ERROR_OUTCOMES.map((outcome) => [outcome, 0]),
+);
+
+export function recordDbResponseMemoryError(
+	outcome: DbResponseMemoryErrorOutcome,
+): void {
+	const total = dbResponseMemoryErrors.get(outcome);
+	if (total !== undefined) {
+		dbResponseMemoryErrors.set(outcome, total + 1);
+	}
+}
+
+/** Only the DB service exports these series. */
+function renderDbStatementMetrics(): string[] {
+	if (!readDbStatementCounts) {
+		return [];
+	}
+	const { unanswered, waiting, mostUnanswered } = readDbStatementCounts();
+	return [
+		"# HELP ploy_db_statements_total Statements sent to a database, or refused because it did not answer.",
+		"# TYPE ploy_db_statements_total counter",
+		...[...dbStatements].map(
+			([outcome, total]) =>
+				`ploy_db_statements_total{outcome="${outcome}"} ${total}`,
+		),
+		"# HELP ploy_db_statements_open Statements sent since the last answer of their database, and those held back.",
+		"# TYPE ploy_db_statements_open gauge",
+		`ploy_db_statements_open{state="unanswered"} ${unanswered}`,
+		`ploy_db_statements_open{state="waiting"} ${waiting}`,
+		"# HELP ploy_db_statements_most_unanswered Most statements one database has left without an answer since its last one.",
+		"# TYPE ploy_db_statements_most_unanswered gauge",
+		`ploy_db_statements_most_unanswered ${mostUnanswered}`,
+		"# HELP ploy_db_response_memory_errors_total Statements whose answer the database server refused for lack of memory.",
+		"# TYPE ploy_db_response_memory_errors_total counter",
+		...[...dbResponseMemoryErrors].map(
+			([outcome, total]) =>
+				`ploy_db_response_memory_errors_total{outcome="${outcome}"} ${total}`,
+		),
+	];
 }
 
 let server: Server | undefined;
@@ -221,4 +402,16 @@ export async function stopPlatformMetrics(): Promise<void> {
 		stopping = undefined;
 	});
 	return await stopping;
+}
+/** Last `INFO memory` sample of the ISR cache's Redis. */
+export function setNextjsCacheRedisMemory(
+	usedMemory: number,
+	maxMemory: number,
+): void {
+	if (!Number.isFinite(usedMemory) || !Number.isFinite(maxMemory)) {
+		return;
+	}
+	nextjsCacheActive = true;
+	nextjsCacheUsage.redisUsedMemory = usedMemory;
+	nextjsCacheUsage.redisMaxMemory = maxMemory;
 }

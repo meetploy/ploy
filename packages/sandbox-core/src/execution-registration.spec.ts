@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 
 import { expect, it } from "vitest";
 
@@ -633,4 +634,46 @@ function publicTrustHasNoServerAlias() {
 it(
 	"uses exact source-owned CURRENT public trust without Ploy server keystore aliases or fabricated defaults",
 	publicTrustHasNoServerAlias,
+);
+async function gatewayRelaysFetchResponses() {
+	const f = fixture();
+	const server = createServer((_req, res) => {
+		res.writeHead(409, { "content-type": "application/json" });
+		res.end(JSON.stringify({ code: "FIRST_DESCRIPTOR_MISSING" }));
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		const address = server.address();
+		if (!address || typeof address === "string") {
+			throw new Error("no server address");
+		}
+		// A real fetch() response has immutable headers, unlike app.request().
+		const routes = createExecutionRegistrationGateway(
+			async () =>
+				await fetch(`http://127.0.0.1:${String(address.port)}/`, {
+					method: "POST",
+				}),
+		);
+		const request = signExecutionRegistrationRequest(
+			f.requestInput,
+			f.backendPrivate,
+		);
+		const response = await routes.request(`/${request.issuerId}/initial`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(request),
+		});
+		expect(response.status).toBe(409);
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(response.headers.get("content-type")).toBe("application/json");
+		expect(await response.json()).toEqual({
+			code: "FIRST_DESCRIPTOR_MISSING",
+		});
+	} finally {
+		await new Promise((resolve) => server.close(resolve));
+	}
+}
+it(
+	"relays fetch responses with immutable headers instead of throwing",
+	gatewayRelaysFetchResponses,
 );

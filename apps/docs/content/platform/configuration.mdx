@@ -1,6 +1,7 @@
 ---
 title: Configuration
-description: Configure your Ploy projects with ploy.yaml
+seoTitle: ploy.yaml Configuration Reference
+description: Reference for every ploy.yaml option, from project kind, build command, and output directory to the settings that control how Ploy builds and deploys.
 icon: Settings
 ---
 
@@ -245,7 +246,14 @@ out: .next
 
 Ploy detects monorepos automatically — there is no `monorepo` field. A repository is treated as a monorepo when it contains workspace indicators (`pnpm-workspace.yaml`, `package.json` with `workspaces`, `turbo.json`, etc.) **or** when more than one `ploy.yaml` is present in the repository.
 
-When a monorepo is detected and a project has a `base` field, Ploy installs dependencies from the repository root (so workspace dependencies resolve) and runs the build command from `base`.
+The build command runs from the app directory (`base`, or the **Base Directory** project setting). Ploy picks the directory it installs dependencies from in this order:
+
+1. The **Install Base Directory** project setting, when it is set.
+2. The repository root, for projects created from one of several `ploy.yaml` files in the repository.
+3. The repository root, when workspace indicators are detected, the app directory has no lockfile of its own and the repository root has one (so workspace dependencies resolve).
+4. Otherwise the app directory itself, so an app with its own lockfile is installed in place.
+
+Ploy reads the package manager from the lockfile: `pnpm-lock.yaml`, `yarn.lock` or `package-lock.json`. Bun lockfiles (`bun.lock`, `bun.lockb`) are not supported; commit one of the supported lockfiles instead.
 
 ```
 my-monorepo/

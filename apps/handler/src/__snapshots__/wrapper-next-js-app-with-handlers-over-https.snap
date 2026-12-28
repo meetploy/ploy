@@ -1,0 +1,303 @@
+import "./__ploy_runtime/worker-console.js";
+import { runWithPloyContext, runWithWorkflowLogContext, withDiagnosticContext } from "./__ploy_runtime/context-runtime.js";
+
+import userWorkerModule from "./sites/project/deployment/worker.js";
+import ployHandlers from "./sites/project/deployment/handlers.js";
+
+var formatErrorForStorage = function formatErrorForStorage(error) {
+    const maxCauseDepth = 10;
+    if (!(error instanceof Error)) {
+        return String(error);
+    };
+    let result = error.stack ?? `${error.name}: ${error.message}`;
+    let cause = error.cause;
+    const seen = new Set();
+    let depth = 0;
+    while (cause !== null && cause !== undefined && depth < maxCauseDepth) {
+        if (seen.has(cause)) {
+            result += "\n\nCaused by: [cycle detected in error causes]";
+            break;
+        };
+        seen.add(cause);
+        if (cause instanceof Error) {
+            result += `\n\nCaused by: ${cause.stack ?? `${cause.name}: ${cause.message}`}`;
+            cause = cause.cause;
+        }
+        else {
+            result += `\n\nCaused by: ${String(cause)}`;
+            break;
+        };
+        depth++;
+    };
+    if (cause !== null && cause !== undefined && depth >= maxCauseDepth) {
+        result += "\n\nCaused by: [additional error causes truncated]";
+    };
+    return result;
+};
+
+function isServiceUnavailableError(error) {
+	return error instanceof Error && error.name === "PloyServiceUnavailableError" && error.status === 503;
+}
+
+// TLS is terminated at the platform edge, so workerd always receives plain HTTP
+// and every request URL reads http:// no matter how the client connected. When
+// the edge is configured for HTTPS, hand user code a request that reflects the
+// protocol the client actually used — otherwise absolute URLs derived from
+// request.url (redirects, OAuth callbacks, canonical links) are wrong in
+// production. Platform-internal hops stay on plain HTTP via
+// __ployInternalRequest below.
+function __ployRequestWithProtocol(request, protocol, headers) {
+	const url = new URL(request.url);
+	if (url.protocol === protocol) {
+		return headers ? new Request(request, { headers }) : request;
+	}
+	url.protocol = protocol;
+	const requestHeaders = headers || new Headers(request.headers);
+	const hasBody = request.method !== "GET" && request.method !== "HEAD";
+	return new Request(url.toString(), {
+		method: request.method,
+		headers: requestHeaders,
+		redirect: request.redirect,
+		signal: request.signal,
+		...(request.cf ? { cf: request.cf } : {}),
+		...(hasBody ? { body: request.body, duplex: "half" } : {}),
+	});
+}
+
+function __ployPublicRequest(request, headers) {
+	headers.set("X-Forwarded-Proto", "https");
+	return __ployRequestWithProtocol(request, "https:", headers);
+}
+
+// Service bindings to platform services speak plain HTTP, so a request handed
+// back to one (e.g. env.ASSETS.fetch(request)) must be downgraded again.
+function __ployInternalRequest(request) {
+	return __ployRequestWithProtocol(request, "http:");
+}
+
+// The assets facade. A function of its own, because one created inside the
+// fetch handler would keep the handler's request, see ployContext below.
+function __ployAssets(service, requestUrl, runtimeHost, deploymentId) {
+	return { fetch: async (input, init) => {
+		const assetRequest = input instanceof Request
+			? new Request(input, init)
+			: new Request(new URL(input instanceof URL ? input.toString() : String(input), requestUrl), init);
+		const headers = new Headers(assetRequest.headers);
+		for (const name of Array.from(headers.keys())) {
+			if (name.toLowerCase().startsWith("x-ploy-")) headers.delete(name);
+		}
+		headers.set("X-Ploy-Asset-Fetch", deploymentId);
+		headers.set("X-Ploy-Host", runtimeHost);
+		return service.fetch(__ployInternalRequest(new Request(assetRequest, { headers })));
+	} };
+}
+
+function createServiceUnavailableResponse(error, request) {
+	const serviceName = error.serviceName || "internal";
+	const message = error.message || (serviceName + " service is temporarily unavailable");
+	const accept = request?.headers.get("Accept") || "";
+	const prefersJson = accept.includes("application/json") || request?.headers.get("X-Requested-With") === "XMLHttpRequest";
+	if (prefersJson) {
+		return new Response(JSON.stringify({
+			error: message,
+			service: serviceName,
+		}), {
+			status: 503,
+			headers: { "Content-Type": "application/json" },
+		});
+	}
+	return new Response(message, {
+		status: 503,
+		headers: { "Content-Type": "text/plain; charset=utf-8" },
+	});
+}
+
+function extractPloyTraceId(request) {
+	const existingTraceId =
+		request.headers.get("X-Trace-Id") ||
+		request.headers.get("x-trace-id");
+	if (existingTraceId) {
+		return existingTraceId;
+	}
+	const cloudTraceContext =
+		request.headers.get("X-Cloud-Trace-Context") ||
+		request.headers.get("x-cloud-trace-context");
+	if (cloudTraceContext) {
+		const slashIndex = cloudTraceContext.indexOf("/");
+		const traceId =
+			slashIndex === -1
+				? cloudTraceContext
+				: cloudTraceContext.slice(0, slashIndex);
+		if (traceId) {
+			return traceId;
+		}
+	}
+	const traceparent = request.headers.get("traceparent");
+	if (!traceparent) {
+		return crypto.randomUUID().replaceAll("-", "");
+	}
+	const parts = traceparent.split("-");
+	if (parts.length >= 2 && parts[1] && parts[1].length === 32) {
+		return parts[1];
+	}
+	return crypto.randomUUID().replaceAll("-", "");
+}
+
+// Invoked only by the build preflight. Loading the worker evaluates every
+// module above, including the customer's; this answers without running any of
+// the customer's handlers.
+export const PloyPreflight = {
+	async fetch() {
+		return new Response(null, { status: 204 });
+	}
+};
+
+// Next.js parses the router state header of every RSC request before it
+// renders, and answers one it cannot parse with a 500 it logs as a server
+// error. Browsers never send such a header; scanners probing for Server Action
+// bugs do. Those requests are answered 400 here, so they show as client errors
+// instead of opening error issues and alerts. The checks mirror Next's own:
+// the same size limit, URI-encoded JSON, and the tuple's first two members.
+const __PLOY_MAX_ROUTER_STATE_CHARS = 20 * 2000;
+function __ployHasMalformedRouterState(request) {
+	if (request.headers.get("RSC") !== "1") {
+		return false;
+	}
+	const header = request.headers.get("Next-Router-State-Tree");
+	if (header === null) {
+		return false;
+	}
+	if (header.length > __PLOY_MAX_ROUTER_STATE_CHARS) {
+		return true;
+	}
+	let state;
+	try {
+		state = JSON.parse(decodeURIComponent(header));
+	} catch {
+		return true;
+	}
+	return (
+		!Array.isArray(state) ||
+		(typeof state[0] !== "string" && !Array.isArray(state[0])) ||
+		typeof state[1] !== "object" ||
+		state[1] === null ||
+		Array.isArray(state[1])
+	);
+}
+
+function ensureTraceRequest(request) {
+	if (request.headers.get("X-Trace-Id") || request.headers.get("x-trace-id")) {
+		return request;
+	}
+	const headers = new Headers(request.headers);
+	headers.set("X-Trace-Id", extractPloyTraceId(request));
+	return new Request(request, { headers });
+}
+
+export default {
+	async fetch(request, platformEnv, ctx) {
+		request = ensureTraceRequest(request);
+		const trustedInternal = request.headers.get("X-Ploy-Trusted-Internal") === "true";
+		const runtimeHost = trustedInternal
+			? request.headers.get("X-Ploy-Host") || new URL(request.url).host
+			: new URL(request.url).host;
+		const userEnv = { vars: platformEnv.vars ?? {} };
+		
+		userEnv.ASSETS = __ployAssets(withDiagnosticContext(platformEnv.__ployPrimary, request), request.url, runtimeHost, "deployment");
+		
+		
+		
+		
+		if (trustedInternal && request.headers.get("X-Ploy-Email-Trigger") === "true") {
+			return new Response(JSON.stringify({ success: false, code: "no_email_handler", error: "No email handler found in this deployment. Export an email(message, env, ctx) handler to receive email." }), {
+				status: 501,
+				headers: { "Content-Type": "application/json" },
+			});
+		}
+		
+
+		// Handle internal cron trigger delivery requests. These must never fall
+		// through to the user fetch handler — a framework fetch (e.g. Next.js)
+		// would render an HTML page instead of running the scheduled handler.
+		if (request.headers.get("X-Ploy-Cron-Trigger") === "true") {
+			const cronHandlerModule = (ployHandlers && typeof ployHandlers.scheduled === "function" ? ployHandlers : userWorkerModule);
+			if (!cronHandlerModule || typeof cronHandlerModule.scheduled !== "function") {
+				return new Response(JSON.stringify({ success: false, error: "No scheduled handler found in this deployment. Export a scheduled(event, env, ctx) handler to process cron triggers." }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			const cronExpression = request.headers.get("X-Ploy-Cron-Expression");
+			if (!cronExpression) {
+				return new Response(JSON.stringify({ success: false, error: "Missing X-Ploy-Cron-Expression header" }), {
+					status: 400,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			const scheduledTime = parseInt(request.headers.get("X-Ploy-Cron-Scheduled-Time") || String(Date.now()), 10);
+			let noRetryFlag = false;
+			const event = {
+				cron: cronExpression,
+				scheduledTime,
+				noRetry() { noRetryFlag = true; }
+			};
+			const cronBindingId = request.headers.get("X-Ploy-Cron-Binding-Id");
+			const cronBindingName = request.headers.get("X-Ploy-Cron-Name");
+			const cronExecutionId = request.headers.get("X-Ploy-Cron-Execution-Id");
+			if (trustedInternal && cronBindingId && cronBindingName && cronExecutionId) {
+				// Public identity metadata only: consumers must still verify their signed pins.
+				event.platformContext = {
+					...{"organizationId":"org","projectId":"project","deploymentId":"deployment","databaseBindings":[],"cacheBindings":[]},
+					cronBindingId, cronBindingName, cronExecutionId,
+				};
+			}
+			try {
+				await cronHandlerModule.scheduled(event, userEnv, ctx);
+				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
+					headers: { "Content-Type": "application/json" },
+				});
+			} catch (error) {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
+				}
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+		}
+
+		if (__ployHasMalformedRouterState(request)) {
+			return new Response("Invalid Next-Router-State-Tree header", {
+				status: 400,
+				headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+			});
+		}
+
+		// Wrap with Ploy context for getPloyContext() support in Next.js
+		const userHeaders = new Headers(request.headers);
+		for (const name of Array.from(userHeaders.keys())) {
+			if (name.toLowerCase().startsWith("x-ploy-")) userHeaders.delete(name);
+		}
+		const userRequest = __ployPublicRequest(request, userHeaders);
+		// Nothing in this context, env included, may reach the request itself: a
+		// response keeps the context it was created in, so the two would keep each
+		// other in memory. The headers are the request's own, so changes to them show.
+		const ployContext = {
+			env: userEnv,
+			cf: userRequest.cf,
+			ctx,
+			request: { url: userRequest.url, method: userRequest.method, headers: userRequest.headers },
+		};
+		try {
+			return await runWithPloyContext(ployContext, async () => {
+				return await userWorkerModule.fetch(userRequest, userEnv, ctx);
+			});
+		} catch (error) {
+			if (isServiceUnavailableError(error)) {
+				return createServiceUnavailableResponse(error, request);
+			}
+			throw error;
+		}
+	}
+};

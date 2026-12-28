@@ -2,24 +2,32 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
+	Clock,
+	Mail,
 	MoreHorizontal,
+	RefreshCw,
 	Trash2,
 	UserCog,
-	Mail,
-	RefreshCw,
 	X,
-	Clock,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { toast } from "@/components/ui/use-toast";
+import { useUser } from "@/hooks/useUser";
 import { useAnalytics } from "@/lib/analytics";
-import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 import { canManageOrganization } from "@meetploy/shared";
 import {
+	AlertDialog,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
 	Avatar,
 	AvatarFallback,
 	AvatarImage,
@@ -56,39 +64,54 @@ import {
 	Tag,
 } from "@meetploy/storybook";
 
+import {
+	assignableRoles,
+	memberActionState,
+	type TeamRole,
+	isSoleOwner,
+} from "./team-permissions";
+
 import type { paths } from "@/lib/api/v1";
 
 export type MembersResponse =
 	paths["/orgs/{id}/members"]["get"]["responses"][200]["content"]["application/json"];
 
-type Role = "owner" | "admin" | "developer" | "viewer";
+type Member = MembersResponse["members"][number];
 
-const roleVariants: Record<Role, "purple" | "blue" | "success" | "default"> = {
+type Invitation =
+	paths["/orgs/{id}/invitations"]["get"]["responses"][200]["content"]["application/json"]["invitations"][number];
+
+const roleVariants: Record<
+	TeamRole,
+	"purple" | "blue" | "success" | "default"
+> = {
 	owner: "purple",
 	admin: "blue",
 	developer: "success",
 	viewer: "default",
 };
 
-const roleLabels: Record<Role, string> = {
+const roleLabels: Record<TeamRole, string> = {
 	owner: "Owner",
 	admin: "Admin",
 	developer: "Developer",
 	viewer: "Viewer",
 };
 
-interface Invitation {
-	id: string;
-	email: string;
-	role: Role;
-	status: string;
-	createdAt: string;
-	expiresAt: string;
-	invitedBy: {
-		id: string;
-		name: string | null;
-		email: string;
-	};
+function memberName(member: Member): string {
+	return member.user.name ?? member.user.email;
+}
+
+function getInitials(name: string | null, email: string): string {
+	if (name) {
+		return name
+			.split(" ")
+			.map((n) => n[0])
+			.join("")
+			.toUpperCase()
+			.slice(0, 2);
+	}
+	return email[0]?.toUpperCase() ?? "U";
 }
 
 interface Props {
@@ -98,87 +121,98 @@ interface Props {
 
 export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 	const { selectedOrganization } = useDashboardContext();
+	const { user } = useUser();
 	const api = useApi();
+	const router = useRouter();
 	const { capture } = useAnalytics();
-	const config = useAppConfig();
 	const queryClient = useQueryClient();
 	const [isInviteMemberOpen, setIsInviteMemberOpen] = useState(false);
 	const [newMemberEmail, setNewMemberEmail] = useState("");
-	const [newMemberRole, setNewMemberRole] = useState<Role>("developer");
-	const [isChangeRoleOpen, setIsChangeRoleOpen] = useState(false);
-	const [selectedMember, setSelectedMember] = useState<
-		NonNullable<typeof data>["members"][0] | null
-	>(null);
-	const [newRole, setNewRole] = useState<Role>("developer");
-	const [isInviting, setIsInviting] = useState(false);
-	const [invitations, setInvitations] = useState<Invitation[]>([]);
-	const [isLoadingInvitations, setIsLoadingInvitations] = useState(false);
+	const [newMemberRole, setNewMemberRole] = useState<TeamRole>("developer");
+	const [roleTarget, setRoleTarget] = useState<Member | null>(null);
+	const [newRole, setNewRole] = useState<TeamRole>("developer");
+	const [removeTarget, setRemoveTarget] = useState<Member | null>(null);
+	const [revokeTarget, setRevokeTarget] = useState<Invitation | null>(null);
 
-	const { data, isLoading } = api.useQuery(
+	const currentUserRole = selectedOrganization?.userRole;
+	const canManageMembers = canManageOrganization(currentUserRole);
+	const roleOptions = assignableRoles(currentUserRole);
+	const orgParams = { path: { id: orgId } };
+	const removingSelf = !!removeTarget && removeTarget.user.id === user?.id;
+
+	const membersQuery = api.useQuery(
 		"get",
 		"/orgs/{id}/members",
-		{
-			params: {
-				path: {
-					id: orgId,
-				},
-			},
+		{ params: orgParams },
+		{ initialData: initialMembersData ?? undefined },
+	);
+	const members = membersQuery.data?.members ?? [];
+
+	const invitationsQuery = api.useQuery(
+		"get",
+		"/orgs/{id}/invitations",
+		{ params: orgParams },
+		{ enabled: canManageMembers },
+	);
+	const invitations = invitationsQuery.data?.invitations ?? [];
+
+	const refetch = (path: "/orgs/{id}/members" | "/orgs/{id}/invitations") =>
+		queryClient.invalidateQueries({
+			queryKey: api.queryOptions("get", path, { params: orgParams }).queryKey,
+		});
+
+	const refetchOwnMembership = () =>
+		Promise.all(
+			[
+				api.queryOptions("get", "/orgs").queryKey,
+				api.queryOptions("get", "/user/me").queryKey,
+			].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+		);
+
+	const inviteMutation = api.useMutation("post", "/orgs/{id}/invitations", {
+		onSuccess: (_data, variables) => {
+			capture("team_member_invited", {
+				role: variables.body?.role ?? newMemberRole,
+			});
+			setIsInviteMemberOpen(false);
+			setNewMemberEmail("");
+			setNewMemberRole("developer");
+			toast({ title: "Invitation sent" });
+			void refetch("/orgs/{id}/invitations");
 		},
+	});
+
+	const resendInvitationMutation = api.useMutation(
+		"post",
+		"/orgs/{id}/invitations/{invitationId}/resend",
 		{
-			enabled: !!orgId,
-			initialData: initialMembersData ?? undefined,
+			onSuccess: () => {
+				toast({ title: "Invitation resent" });
+			},
 		},
 	);
 
-	const currentUserRole = selectedOrganization?.userRole;
-
-	const canManageMembers = canManageOrganization(currentUserRole);
-
-	// Fetch invitations
-	async function fetchInvitations() {
-		if (!selectedOrganization?.id || !canManageMembers) {
-			return;
-		}
-
-		setIsLoadingInvitations(true);
-		try {
-			const response = await fetch(
-				`${config.apiUrl}/orgs/${selectedOrganization.id}/invitations`,
-				{ credentials: "include" },
-			);
-			if (response.ok) {
-				const data = await response.json();
-				setInvitations(data.invitations);
-			}
-		} catch {
-			// Silently fail
-		} finally {
-			setIsLoadingInvitations(false);
-		}
-	}
-
-	// Load invitations when component mounts or org changes
-	useState(() => {
-		void fetchInvitations();
-	});
+	const revokeInvitationMutation = api.useMutation(
+		"delete",
+		"/orgs/{id}/invitations/{invitationId}",
+		{
+			onSuccess: () => {
+				setRevokeTarget(null);
+				toast({ title: "Invitation revoked" });
+			},
+			onSettled: () => refetch("/orgs/{id}/invitations"),
+		},
+	);
 
 	const updateMemberMutation = api.useMutation(
 		"patch",
 		"/orgs/{id}/members/{memberId}",
 		{
 			onSuccess: () => {
-				void queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/orgs/{id}/members",
-						{ params: { path: { id: selectedOrganization?.id ?? "" } } },
-					],
-				});
-				toast({
-					title: "Success",
-					description: "Member role updated successfully",
-				});
+				setRoleTarget(null);
+				toast({ title: "Member role updated" });
 			},
+			onSettled: () => refetch("/orgs/{id}/members"),
 		},
 	);
 
@@ -186,24 +220,13 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 		"delete",
 		"/orgs/{id}/members/{memberId}",
 		{
-			onSuccess: () => {
-				void queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/orgs/{id}/members",
-						{ params: { path: { id: selectedOrganization?.id ?? "" } } },
-					],
-				});
-				toast({
-					title: "Success",
-					description: "Member removed successfully",
-				});
-			},
+			onSettled: () => refetch("/orgs/{id}/members"),
 		},
 	);
 
-	const handleInviteMember = async () => {
-		if (!newMemberEmail || !selectedOrganization?.id) {
+	const handleInviteMember = () => {
+		const email = newMemberEmail.trim();
+		if (!email) {
 			toast({
 				title: "Error",
 				description: "Please enter an email address",
@@ -211,172 +234,54 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 			});
 			return;
 		}
-
-		setIsInviting(true);
-		try {
-			const response = await fetch(
-				`${config.apiUrl}/orgs/${selectedOrganization.id}/invitations`,
-				{
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					credentials: "include",
-					body: JSON.stringify({
-						email: newMemberEmail,
-						role: newMemberRole,
-					}),
-				},
-			);
-
-			const data = await response.json();
-
-			if (response.ok) {
-				capture("team_member_invited", { role: newMemberRole });
-				setIsInviteMemberOpen(false);
-				setNewMemberEmail("");
-				setNewMemberRole("developer");
-				toast({
-					title: "Success",
-					description: "Invitation sent successfully",
-				});
-				void fetchInvitations();
-			} else {
-				toast({
-					title: "Error",
-					description: data.message ?? "Failed to send invitation",
-					variant: "destructive",
-				});
-			}
-		} catch {
-			toast({
-				title: "Error",
-				description: "Failed to send invitation",
-				variant: "destructive",
-			});
-		} finally {
-			setIsInviting(false);
-		}
-	};
-
-	const handleResendInvitation = async (invitationId: string) => {
-		if (!selectedOrganization?.id) {
-			return;
-		}
-
-		try {
-			const response = await fetch(
-				`${config.apiUrl}/orgs/${selectedOrganization.id}/invitations/${invitationId}/resend`,
-				{
-					method: "POST",
-					credentials: "include",
-				},
-			);
-
-			if (response.ok) {
-				toast({
-					title: "Success",
-					description: "Invitation resent successfully",
-				});
-			} else {
-				const data = await response.json();
-				toast({
-					title: "Error",
-					description: data.message ?? "Failed to resend invitation",
-					variant: "destructive",
-				});
-			}
-		} catch {
-			toast({
-				title: "Error",
-				description: "Failed to resend invitation",
-				variant: "destructive",
-			});
-		}
-	};
-
-	const handleRevokeInvitation = async (invitationId: string) => {
-		if (!selectedOrganization?.id) {
-			return;
-		}
-
-		try {
-			const response = await fetch(
-				`${config.apiUrl}/orgs/${selectedOrganization.id}/invitations/${invitationId}`,
-				{
-					method: "DELETE",
-					credentials: "include",
-				},
-			);
-
-			if (response.ok) {
-				toast({
-					title: "Success",
-					description: "Invitation revoked",
-				});
-				void fetchInvitations();
-			} else {
-				const data = await response.json();
-				toast({
-					title: "Error",
-					description: data.message ?? "Failed to revoke invitation",
-					variant: "destructive",
-				});
-			}
-		} catch {
-			toast({
-				title: "Error",
-				description: "Failed to revoke invitation",
-				variant: "destructive",
-			});
-		}
-	};
-
-	const canModifyMember = (member: NonNullable<typeof data>["members"][0]) => {
-		if (currentUserRole === "owner") {
-			return true;
-		}
-		if (currentUserRole === "admin" && member.role !== "owner") {
-			return true;
-		}
-		return false;
-	};
-
-	const handleOpenChangeRole = (
-		member: NonNullable<typeof data>["members"][0],
-	) => {
-		setSelectedMember(member);
-		setNewRole(member.role);
-		setIsChangeRoleOpen(true);
+		inviteMutation.mutate({
+			params: orgParams,
+			body: { email, role: newMemberRole },
+		});
 	};
 
 	const handleChangeRole = () => {
-		if (!selectedMember || !selectedOrganization?.id) {
+		if (!roleTarget) {
 			return;
 		}
-
-		updateMemberMutation.mutate({
-			params: {
-				path: {
-					id: selectedOrganization.id,
-					memberId: selectedMember.id,
+		const changingOwnRole = roleTarget.user.id === user?.id;
+		updateMemberMutation.mutate(
+			{
+				params: { path: { id: orgId, memberId: roleTarget.id } },
+				body: { role: newRole },
+			},
+			{
+				onSuccess: () => {
+					if (changingOwnRole) {
+						void refetchOwnMembership();
+					}
 				},
 			},
-			body: {
-				role: newRole,
-			},
-		});
-		setIsChangeRoleOpen(false);
+		);
 	};
 
-	const getInitials = (name: string | null, email: string) => {
-		if (name) {
-			return name
-				.split(" ")
-				.map((n) => n[0])
-				.join("")
-				.toUpperCase()
-				.slice(0, 2);
+	const handleRemoveMember = () => {
+		if (!removeTarget) {
+			return;
 		}
-		return email[0]?.toUpperCase() ?? "U";
+		const member = removeTarget;
+		const leaving = removingSelf;
+		removeMemberMutation.mutate(
+			{ params: { path: { id: orgId, memberId: member.id } } },
+			{
+				onSuccess: () => {
+					capture("team_member_removed", { role: member.role });
+					setRemoveTarget(null);
+					if (leaving) {
+						toast({ title: "You left the organization" });
+						void refetchOwnMembership();
+						router.push("/dashboard");
+						return;
+					}
+					toast({ title: `${memberName(member)} removed` });
+				},
+			},
+		);
 	};
 
 	return (
@@ -399,68 +304,89 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 							Invite Member
 						</DialogTrigger>
 						<DialogContent>
-							<DialogHeader>
-								<DialogTitle>Invite Team Member</DialogTitle>
-								<DialogDescription>
-									Send an invitation email to add someone to your organization.
-								</DialogDescription>
-							</DialogHeader>
-							<div className="space-y-4 py-4">
-								<div className="space-y-2">
-									<Label htmlFor="email">Email</Label>
-									<Input
-										id="email"
-										type="email"
-										placeholder="user@example.com"
-										value={newMemberEmail}
-										onChange={(e) => {
-											setNewMemberEmail(e.target.value);
-										}}
-									/>
+							<form
+								onSubmit={(event) => {
+									event.preventDefault();
+									handleInviteMember();
+								}}
+							>
+								<DialogHeader>
+									<DialogTitle>Invite Team Member</DialogTitle>
+									<DialogDescription>
+										Send an invitation email to add someone to your
+										organization.
+									</DialogDescription>
+								</DialogHeader>
+								<div className="space-y-4 py-4">
+									<div className="space-y-2">
+										<Label htmlFor="email">Email</Label>
+										<Input
+											id="email"
+											type="email"
+											placeholder="user@example.com"
+											value={newMemberEmail}
+											onChange={(e) => {
+												setNewMemberEmail(e.target.value);
+											}}
+										/>
+									</div>
+									<div className="space-y-2">
+										<Label htmlFor="role">Role</Label>
+										<Select
+											value={newMemberRole}
+											onValueChange={(value) => {
+												setNewMemberRole(value as TeamRole);
+											}}
+										>
+											<SelectTrigger id="role">
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												{roleOptions.map((role) => (
+													<SelectItem key={role} value={role}>
+														{roleLabels[role]}
+													</SelectItem>
+												))}
+											</SelectContent>
+										</Select>
+									</div>
 								</div>
-								<div className="space-y-2">
-									<Label htmlFor="role">Role</Label>
-									<Select
-										value={newMemberRole}
-										onValueChange={(value) => {
-											setNewMemberRole(value as Role);
+								<DialogFooter>
+									<Button
+										type="button"
+										variant="outline"
+										onClick={() => {
+											setIsInviteMemberOpen(false);
 										}}
 									>
-										<SelectTrigger>
-											<SelectValue />
-										</SelectTrigger>
-										<SelectContent>
-											{currentUserRole === "owner" && (
-												<SelectItem value="owner">Owner</SelectItem>
-											)}
-											<SelectItem value="admin">Admin</SelectItem>
-											<SelectItem value="developer">Developer</SelectItem>
-											<SelectItem value="viewer">Viewer</SelectItem>
-										</SelectContent>
-									</Select>
-								</div>
-							</div>
-							<DialogFooter>
-								<Button
-									variant="outline"
-									onClick={() => {
-										setIsInviteMemberOpen(false);
-									}}
-								>
-									Cancel
-								</Button>
-								<Button
-									onClick={() => void handleInviteMember()}
-									disabled={isInviting}
-								>
-									{isInviting ? "Sending..." : "Send Invitation"}
-								</Button>
-							</DialogFooter>
+										Cancel
+									</Button>
+									<Button type="submit" disabled={inviteMutation.isPending}>
+										{inviteMutation.isPending
+											? "Sending..."
+											: "Send Invitation"}
+									</Button>
+								</DialogFooter>
+							</form>
 						</DialogContent>
 					</Dialog>
 				</div>
 
-				{/* Pending Invitations */}
+				{canManageMembers && invitationsQuery.isError && (
+					<Card>
+						<CardContent className="flex flex-wrap items-center justify-between gap-2 py-4 text-sm text-muted-foreground">
+							Pending invitations could not be loaded.
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={() => void invitationsQuery.refetch()}
+							>
+								Retry
+							</Button>
+						</CardContent>
+					</Card>
+				)}
+
 				{canManageMembers && invitations.length > 0 && (
 					<Card>
 						<CardHeader>
@@ -473,67 +399,69 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
-							{isLoadingInvitations ? (
-								<div className="text-center py-4 text-muted-foreground">
-									Loading invitations...
-								</div>
-							) : (
-								<Table>
-									<TableHeader>
-										<TableRow>
-											<TableHead>Email</TableHead>
-											<TableHead>Role</TableHead>
-											<TableHead>Sent</TableHead>
-											<TableHead>Expires</TableHead>
-											<TableHead className="w-[100px]">Actions</TableHead>
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead>Email</TableHead>
+										<TableHead>Role</TableHead>
+										<TableHead>Sent</TableHead>
+										<TableHead>Expires</TableHead>
+										<TableHead className="w-[100px]">Actions</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{invitations.map((invitation) => (
+										<TableRow key={invitation.id}>
+											<TableCell className="font-medium">
+												{invitation.email}
+											</TableCell>
+											<TableCell>
+												<Tag variant={roleVariants[invitation.role]}>
+													{roleLabels[invitation.role]}
+												</Tag>
+											</TableCell>
+											<TableCell className="text-muted-foreground">
+												{new Date(invitation.createdAt).toLocaleDateString()}
+											</TableCell>
+											<TableCell className="text-muted-foreground">
+												{new Date(invitation.expiresAt).toLocaleDateString()}
+											</TableCell>
+											<TableCell>
+												<div className="flex items-center gap-1">
+													<Button
+														variant="ghost"
+														size="icon"
+														disabled={resendInvitationMutation.isPending}
+														onClick={() =>
+															resendInvitationMutation.mutate({
+																params: {
+																	path: {
+																		id: orgId,
+																		invitationId: invitation.id,
+																	},
+																},
+															})
+														}
+														title="Resend invitation"
+														aria-label={`Resend invitation to ${invitation.email}`}
+													>
+														<RefreshCw className="h-4 w-4" />
+													</Button>
+													<Button
+														variant="ghost"
+														size="icon"
+														onClick={() => setRevokeTarget(invitation)}
+														title="Revoke invitation"
+														aria-label={`Revoke invitation to ${invitation.email}`}
+													>
+														<X className="h-4 w-4" />
+													</Button>
+												</div>
+											</TableCell>
 										</TableRow>
-									</TableHeader>
-									<TableBody>
-										{invitations.map((invitation) => (
-											<TableRow key={invitation.id}>
-												<TableCell className="font-medium">
-													{invitation.email}
-												</TableCell>
-												<TableCell>
-													<Tag variant={roleVariants[invitation.role]}>
-														{roleLabels[invitation.role]}
-													</Tag>
-												</TableCell>
-												<TableCell className="text-muted-foreground">
-													{new Date(invitation.createdAt).toLocaleDateString()}
-												</TableCell>
-												<TableCell className="text-muted-foreground">
-													{new Date(invitation.expiresAt).toLocaleDateString()}
-												</TableCell>
-												<TableCell>
-													<div className="flex items-center gap-1">
-														<Button
-															variant="ghost"
-															size="icon"
-															onClick={() =>
-																void handleResendInvitation(invitation.id)
-															}
-															title="Resend invitation"
-														>
-															<RefreshCw className="h-4 w-4" />
-														</Button>
-														<Button
-															variant="ghost"
-															size="icon"
-															onClick={() =>
-																void handleRevokeInvitation(invitation.id)
-															}
-															title="Revoke invitation"
-														>
-															<X className="h-4 w-4" />
-														</Button>
-													</div>
-												</TableCell>
-											</TableRow>
-										))}
-									</TableBody>
-								</Table>
-							)}
+									))}
+								</TableBody>
+							</Table>
 						</CardContent>
 					</Card>
 				)}
@@ -546,11 +474,22 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 						</CardDescription>
 					</CardHeader>
 					<CardContent>
-						{isLoading ? (
+						{membersQuery.isLoading ? (
 							<div className="text-center py-8 text-muted-foreground">
 								Loading members...
 							</div>
-						) : data?.members.length === 0 ? (
+						) : membersQuery.isError ? (
+							<div className="flex flex-col items-center gap-2 py-8 text-muted-foreground">
+								Members could not be loaded.
+								<Button
+									variant="outline"
+									size="sm"
+									onClick={() => void membersQuery.refetch()}
+								>
+									Retry
+								</Button>
+							</div>
+						) : members.length === 0 ? (
 							<div className="text-center py-8 text-muted-foreground">
 								No members found
 							</div>
@@ -565,105 +504,122 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 									</TableRow>
 								</TableHeader>
 								<TableBody>
-									{data?.members.map((member) => (
-										<TableRow key={member.id}>
-											<TableCell>
-												<div className="flex items-center gap-3">
-													<Avatar className="h-8 w-8">
-														<AvatarImage src={member.user.image ?? undefined} />
-														<AvatarFallback>
-															{getInitials(member.user.name, member.user.email)}
-														</AvatarFallback>
-													</Avatar>
-													<div>
-														<div className="font-medium">
-															{member.user.name ?? member.user.email}
-														</div>
-														{member.user.name && (
-															<div className="text-sm text-muted-foreground">
-																{member.user.email}
-															</div>
-														)}
-													</div>
-												</div>
-											</TableCell>
-											<TableCell>
-												<Tag variant={roleVariants[member.role]}>
-													{roleLabels[member.role]}
-												</Tag>
-											</TableCell>
-											<TableCell className="text-muted-foreground">
-												{new Date(member.createdAt).toLocaleDateString()}
-											</TableCell>
-											<TableCell>
-												<DropdownMenu>
-													<DropdownMenuTrigger
-														render={
-															<Button
-																variant="ghost"
-																size="icon"
-																disabled={
-																	!canManageMembers || !canModifyMember(member)
-																}
+									{members.map((member) => {
+										const actions = memberActionState(
+											currentUserRole,
+											member,
+											members,
+										);
+										const isSelf = member.user.id === user?.id;
+										return (
+											<TableRow key={member.id}>
+												<TableCell>
+													<div className="flex items-center gap-3">
+														<Avatar className="h-8 w-8">
+															<AvatarImage
+																src={member.user.image ?? undefined}
 															/>
-														}
-													>
-														<MoreHorizontal className="h-4 w-4" />
-													</DropdownMenuTrigger>
-													<DropdownMenuContent align="end">
-														<DropdownMenuItem
-															onClick={() => {
-																handleOpenChangeRole(member);
-															}}
+															<AvatarFallback>
+																{getInitials(
+																	member.user.name,
+																	member.user.email,
+																)}
+															</AvatarFallback>
+														</Avatar>
+														<div>
+															<div className="font-medium">
+																{memberName(member)}
+																{isSelf && (
+																	<span className="ml-2 text-xs font-normal text-muted-foreground">
+																		(you)
+																	</span>
+																)}
+															</div>
+															{member.user.name && (
+																<div className="text-sm text-muted-foreground">
+																	{member.user.email}
+																</div>
+															)}
+														</div>
+													</div>
+												</TableCell>
+												<TableCell>
+													<Tag variant={roleVariants[member.role]}>
+														{roleLabels[member.role]}
+													</Tag>
+												</TableCell>
+												<TableCell className="text-muted-foreground">
+													{new Date(member.createdAt).toLocaleDateString()}
+												</TableCell>
+												<TableCell>
+													<DropdownMenu>
+														<DropdownMenuTrigger
+															render={
+																<Button
+																	variant="ghost"
+																	size="icon"
+																	aria-label={`Manage ${memberName(member)}`}
+																	title={actions.lockedReason ?? undefined}
+																	disabled={
+																		!actions.canChangeRole && !actions.canRemove
+																	}
+																/>
+															}
 														>
-															<UserCog className="mr-2 h-4 w-4" />
-															Change Role
-														</DropdownMenuItem>
-														<DropdownMenuItem
-															className="text-destructive"
-															onClick={() => {
-																if (
-																	confirm(
-																		`Are you sure you want to remove ${member.user.name ?? member.user.email}?`,
-																	)
-																) {
-																	capture("team_member_removed", {
-																		role: member.role,
-																	});
-																	removeMemberMutation.mutate({
-																		params: {
-																			path: {
-																				id: selectedOrganization?.id ?? "",
-																				memberId: member.id,
-																			},
-																		},
-																	});
-																}
-															}}
-														>
-															<Trash2 className="mr-2 h-4 w-4" />
-															Remove
-														</DropdownMenuItem>
-													</DropdownMenuContent>
-												</DropdownMenu>
-											</TableCell>
-										</TableRow>
-									))}
+															<MoreHorizontal className="h-4 w-4" />
+														</DropdownMenuTrigger>
+														<DropdownMenuContent align="end">
+															<DropdownMenuItem
+																disabled={!actions.canChangeRole}
+																onClick={() => {
+																	setRoleTarget(member);
+																	setNewRole(member.role);
+																}}
+															>
+																<UserCog className="mr-2 h-4 w-4" />
+																Change Role
+															</DropdownMenuItem>
+															<DropdownMenuItem
+																className="text-destructive"
+																disabled={!actions.canRemove}
+																onClick={() => setRemoveTarget(member)}
+															>
+																<Trash2 className="mr-2 h-4 w-4" />
+																{isSelf ? "Leave organization" : "Remove"}
+															</DropdownMenuItem>
+														</DropdownMenuContent>
+													</DropdownMenu>
+												</TableCell>
+											</TableRow>
+										);
+									})}
 								</TableBody>
 							</Table>
 						)}
+						{currentUserRole === "owner" &&
+							members.some((member) => isSoleOwner(member, members)) && (
+								<p className="mt-4 text-sm text-muted-foreground">
+									The only owner cannot be removed or demoted. Make another
+									member an owner first.
+								</p>
+							)}
 					</CardContent>
 				</Card>
 			</div>
 
-			{/* Change Role Dialog */}
-			<Dialog open={isChangeRoleOpen} onOpenChange={setIsChangeRoleOpen}>
+			<Dialog
+				open={!!roleTarget}
+				onOpenChange={(open) => {
+					if (!open) {
+						setRoleTarget(null);
+					}
+				}}
+			>
 				<DialogContent>
 					<DialogHeader>
 						<DialogTitle>Change Member Role</DialogTitle>
 						<DialogDescription>
-							Update the role for{" "}
-							{selectedMember?.user.name ?? selectedMember?.user.email}
+							Update the role for {roleTarget ? memberName(roleTarget) : ""}
 						</DialogDescription>
 					</DialogHeader>
 					<div className="space-y-4 py-4">
@@ -672,22 +628,18 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 							<Select
 								value={newRole}
 								onValueChange={(value) => {
-									setNewRole(value as Role);
+									setNewRole(value as TeamRole);
 								}}
 							>
-								<SelectTrigger>
+								<SelectTrigger id="change-role">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									{currentUserRole === "owner" && (
-										<SelectItem value="owner">Owner</SelectItem>
-									)}
-									{(currentUserRole === "owner" ||
-										currentUserRole === "admin") && (
-										<SelectItem value="admin">Admin</SelectItem>
-									)}
-									<SelectItem value="developer">Developer</SelectItem>
-									<SelectItem value="viewer">Viewer</SelectItem>
+									{roleOptions.map((role) => (
+										<SelectItem key={role} value={role}>
+											{roleLabels[role]}
+										</SelectItem>
+									))}
 								</SelectContent>
 							</Select>
 						</div>
@@ -696,20 +648,102 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 						<Button
 							variant="outline"
 							onClick={() => {
-								setIsChangeRoleOpen(false);
+								setRoleTarget(null);
 							}}
 						>
 							Cancel
 						</Button>
 						<Button
 							onClick={handleChangeRole}
-							disabled={updateMemberMutation.isPending}
+							disabled={
+								updateMemberMutation.isPending || newRole === roleTarget?.role
+							}
 						>
 							{updateMemberMutation.isPending ? "Updating..." : "Update Role"}
 						</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
+
+			<AlertDialog
+				open={!!removeTarget}
+				onOpenChange={(open) => {
+					if (!open) {
+						setRemoveTarget(null);
+					}
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>
+							{removingSelf
+								? "Leave this organization?"
+								: `Remove ${removeTarget ? memberName(removeTarget) : ""}?`}
+						</AlertDialogTitle>
+						<AlertDialogDescription>
+							{removingSelf
+								? "You lose access to its projects immediately. An owner or admin has to invite you again to rejoin."
+								: "They lose access to this organization and its projects immediately. You can invite them again later."}
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel disabled={removeMemberMutation.isPending}>
+							Cancel
+						</AlertDialogCancel>
+						<Button
+							variant="destructive"
+							disabled={removeMemberMutation.isPending}
+							onClick={handleRemoveMember}
+						>
+							{removeMemberMutation.isPending
+								? "Removing..."
+								: removingSelf
+									? "Leave"
+									: "Remove"}
+						</Button>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+
+			<AlertDialog
+				open={!!revokeTarget}
+				onOpenChange={(open) => {
+					if (!open) {
+						setRevokeTarget(null);
+					}
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Revoke invitation?</AlertDialogTitle>
+						<AlertDialogDescription>
+							The invitation link sent to {revokeTarget?.email} stops working.
+							You can invite them again later.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel disabled={revokeInvitationMutation.isPending}>
+							Cancel
+						</AlertDialogCancel>
+						<Button
+							variant="destructive"
+							disabled={revokeInvitationMutation.isPending}
+							onClick={() => {
+								if (!revokeTarget) {
+									return;
+								}
+								revokeInvitationMutation.mutate({
+									params: {
+										path: { id: orgId, invitationId: revokeTarget.id },
+									},
+								});
+							}}
+						>
+							{revokeInvitationMutation.isPending ? "Revoking..." : "Revoke"}
+						</Button>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</div>
 	);
 }

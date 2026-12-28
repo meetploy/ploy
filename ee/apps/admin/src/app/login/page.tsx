@@ -9,18 +9,12 @@ import { toast } from "sonner";
 
 import { useAuth } from "@/lib/auth-client";
 
+import { getSafeCallbackUrl } from "@meetploy/shared";
 import { Button, Input, Label } from "@meetploy/storybook";
 
 interface LoginFormValues {
 	email: string;
 	password: string;
-}
-
-function safeReturnUrl(url: string | null): string {
-	if (url?.startsWith("/") && !url.startsWith("//")) {
-		return url;
-	}
-	return "/";
 }
 
 function LoginForm() {
@@ -30,7 +24,7 @@ function LoginForm() {
 	const { signIn } = useAuth();
 	const [isLoading, setIsLoading] = useState(false);
 
-	const returnUrl = safeReturnUrl(searchParams.get("returnUrl"));
+	const returnUrl = getSafeCallbackUrl(searchParams.get("returnUrl"), "/");
 
 	const {
 		register,
@@ -69,7 +63,7 @@ function LoginForm() {
 				</p>
 			</div>
 
-			<form onSubmit={onSubmit} className="flex flex-col gap-4">
+			<form method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
 				<div className="flex flex-col gap-2">
 					<Label htmlFor="email">Email</Label>
 					<Input

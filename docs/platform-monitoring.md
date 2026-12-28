@@ -14,6 +14,8 @@ The in-process collector has no metrics SDK/exporter dependency. `startPlatformM
 
 Register `createPlatformMetricsMiddleware()` before every route and other middleware in each Hono application, including API's early product-analytics ingestion route. It awaits downstream handling, including Hono's error handler, and records only the final HTTP status. It does not read logs or request bodies. The exact paths `/`, `/livez`, `/readyz`, `/health`, `/healthz` and `/metrics` are excluded, independent of query strings and status, so dependency probes cannot dilute application failure ratios. Only GET and HEAD health probes are excluded; POST business requests, including legacy DB requests to `/`, are measured. Prefixes such as `/health/details` are not excluded.
 
+For the DB service's time limits, retries and stall log lines, see [database-service.md](database-service.md).
+
 DB starts its collector after the application listener boots. On SIGTERM or SIGINT it stops accepting requests, drains active HTTP requests and stops the collector before exiting; repeated signals do not interrupt that drain. Other services attach collection to their existing boot/shutdown lifecycle.
 
 ## Metric contract and cardinality
@@ -24,6 +26,13 @@ Only finite, reviewed label values are allowed:
 - `ploy_platform_operations_total{kind,outcome}`: the fixed kinds listed below and outcomes `success` or `failure`.
 - `ploy_platform_last_operation_timestamp_seconds{kind}`: Unix time of the last completed operation, or zero before the first completion. This is a progress gauge, not an event counter.
 - `ploy_platform_metrics_heartbeat`: scrape-time Unix time, plus `process_uptime_seconds`, `process_resident_memory_bytes`, `process_external_memory_bytes` and `process_heap_bytes{state="used"|"total"}`.
+
+Only the DB service adds these eight series, summed over all databases:
+
+- `ploy_db_statements_total{outcome}`: statements `sent`, or `refused` because their database did not answer for as long as the caller could wait.
+- `ploy_db_statements_open{state}`: statements that are `unanswered` since the last answer of their database, and those `waiting` for one.
+- `ploy_db_statements_most_unanswered`: the most unanswered statements of one database. At the limit, its next statement waits.
+- `ploy_db_response_memory_errors_total{outcome}`: statements, batches and migrations whose answer the server refused for lack of memory. A read that was sent twice counts once, as `retried_answered` or `retried_failed`; anything that was sent once counts as `not_retried`. See [database-service.md](database-service.md#what-is-sent-again).
 
 Fixed operation kinds are `deployment`, `sandbox_create`, `sandbox_restore`, `sandbox_restore_attempt`, `cron`, `workflow`, `queue`, `cron_attempt`, `workflow_attempt`, `queue_attempt`, `background_task`, `cron_poll`, `workflow_poll`, `queue_poll` and `timer_poll`.
 
@@ -37,7 +46,7 @@ The retry and scheduler-progress contract exports **56 series per target**: 30 o
 - **Sandbox create:** count the manager's completed create lifecycle, not intermediate provider steps.
 - **Sandbox restore:** count a manager's terminal recovery lifecycle, including recovery that falls back to creating a new sandbox. `sandbox_restore_attempt` separately counts physical provider restore calls; a failed attempt followed by successful fallback is not a terminal restore failure.
 - **Cron/workflow/queue:** logical terminal completion is separate from dispatch/delivery attempts. A successful workflow dispatch or acknowledgement-pending response is not a completed workflow. Count the terminal database transition once; cancelled workflows are excluded.
-- **Retries:** `_attempt` series describe physical work and may exceed logical operations. A retryable queue failure increments `queue_attempt{outcome="failure"}` but does not increment terminal `queue` failure until dead-lettering. Never sum attempt kinds into the logical-operation success denominator.
+- **Retries:** `_attempt` series describe physical work and may exceed logical operations. A retryable queue failure increments `queue_attempt{outcome="failure"}` but does not increment terminal `queue` failure until dead-lettering. A delivery whose broker stopped before recording a result is swept back once it is past its visibility timeout and 15 minutes after its claim; the sweep counts it the same way, as a `queue_attempt` failure, plus a terminal `queue` failure if that was its last attempt. Never sum attempt kinds into the logical-operation success denominator.
 - **Background tasks:** record completion at the execution wrapper, independent of error logging. Do not label task names. Use this aggregate as a diagnostic signal, not a deduplicated business-operation total.
 - **Scheduler loops:** `cron_poll`, `workflow_poll`, `queue_poll` and `timer_poll` record completed polling iterations, including successful empty polls. Their last-completion gauges detect stalled loops even without queued work; the collector heartbeat alone only proves the listener can answer.
 

@@ -65,14 +65,17 @@ export async function generateMetadata({
 
 	// The root page's frontmatter title composes to a very short <title> via the
 	// layout template, so it gets an absolute, keyword-carrying title instead.
-	// The visible page H1 (frontmatter title) is unchanged.
+	// Other pages can set `seoTitle` in frontmatter when the short sidebar title
+	// (plus its section) is too thin for search results. The visible page H1
+	// (frontmatter title) is unchanged.
 	const isRoot = page.url === "/";
 	const section = sectionTitle(slug, page.url);
 	const metaTitle = isRoot
 		? "Ploy Documentation — Open-Source Serverless Deployment Platform"
-		: section && section !== page.data.title
-			? `${page.data.title} — ${section}`
-			: page.data.title;
+		: (page.data.seoTitle ??
+			(section && section !== page.data.title
+				? `${page.data.title} — ${section}`
+				: page.data.title));
 	const description = page.data.description;
 
 	return {

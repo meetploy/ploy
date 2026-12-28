@@ -54,3 +54,17 @@ describe("generateWorkerWrapperCode email", () => {
 		expect(code).not.toContain("X-Ploy-Email-Trigger");
 	});
 });
+
+describe("generateWorkerWrapperCode queue", () => {
+	it("answers a handler's retry or dead-letter result to the emulator", () => {
+		const code = generateWorkerWrapperCode(
+			{ queue: { TASKS: "tasks" } },
+			"http://localhost:4003",
+		);
+		expect(code).toContain(
+			"const __ployQueueMessageFailureBody = function queueMessageFailureBody(",
+		);
+		expect(code).toContain("__ployQueueMessageFailureBody(result, false)");
+		expect(code).toContain("__ployQueueMessageFailureBody(error, true)");
+	});
+});
