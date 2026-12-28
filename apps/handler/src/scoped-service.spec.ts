@@ -23,6 +23,7 @@ import {
 	scopeDeploymentRequest,
 	serviceInvocationDepth,
 	type DeploymentServiceProps,
+	type ScopedServiceProps,
 	type ScopedServiceTargets,
 	sandboxScopeToken,
 } from "./scoped-service.js";
@@ -303,6 +304,35 @@ describe("fetchScopedService", () => {
 		expect(t.calls[0]?.service).toBe("db");
 	});
 
+	it.each<[string, Partial<ScopedServiceProps>, Record<string, string>]>([
+		["the binding", { requestLogs: "off" }, {}],
+		["the request", {}, { "X-Ploy-Request-Logs": "off" }],
+	])(
+		"hides the request from the service if %s says so",
+		async (_what, props, headers) => {
+			const t = targets();
+			await fetchScopedService(
+				new Request("http://db/runtime/org/db-1", {
+					method: "POST",
+					body: "{}",
+					headers: {
+						"X-Request-Id": "request",
+						"X-Ploy-Attempt-Id": "attempt",
+						traceparent: "trace",
+						...headers,
+					},
+				}),
+				t,
+				scopes.db && { ...scopes.db, ...props },
+			);
+			const sent = t.calls[0].request.headers;
+			expect(sent.get("X-Ploy-Request-Logs")).toBe("off");
+			for (const name of ["X-Request-Id", "X-Ploy-Attempt-Id", "traceparent"]) {
+				expect(sent.has(name), name).toBe(false);
+			}
+		},
+	);
+
 	it("refuses out-of-scope requests without contacting any service", async () => {
 		const t = targets();
 		for (const url of [
@@ -440,7 +470,7 @@ describe("service bindings", () => {
 			'import { initializeService } from "./__ploy_runtime/service-runtime.js";',
 		);
 		expect(wrapper).toContain(
-			'userEnv.API = initializeService(platformEnv.__ployService_API, "http://api.ploy.dev/", { context: request });',
+			'userEnv.API = initializeService(platformEnv.__ployService_API, "http://api.ploy.dev/", { context: { headers: request.headers } });',
 		);
 		expect(wrapper).not.toContain("userEnv.__ployService_API");
 	});

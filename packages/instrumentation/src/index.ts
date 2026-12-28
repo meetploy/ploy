@@ -11,7 +11,9 @@ import { NodeSDK } from "@opentelemetry/sdk-node";
 import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
 
 import { createLogger } from "@meetploy/logger";
+import { REQUEST_LOGS_HEADER } from "@meetploy/shared";
 
+import { initialRequestLogs } from "./diagnostics.js";
 import {
 	startPlatformMetrics,
 	stopPlatformMetrics,
@@ -24,6 +26,11 @@ const logger = createLogger({ name: "instrumentation" });
 export interface InstrumentationConfig {
 	serviceName: string;
 	projectId?: string;
+	/**
+	 * Leaves requests out that carry `X-Ploy-Request-Logs`. Only for a service
+	 * that nobody else can call: a caller could hide from its traces with it.
+	 */
+	followRequestLogs?: boolean;
 }
 
 export function initializeInstrumentation(
@@ -59,6 +66,14 @@ export function initializeInstrumentation(
 			getNodeAutoInstrumentations({
 				"@opentelemetry/instrumentation-fs": {
 					enabled: false,
+				},
+				"@opentelemetry/instrumentation-http": {
+					ignoreIncomingRequestHook: ({ url = "/", headers }) =>
+						config.followRequestLogs === true &&
+						initialRequestLogs(
+							url,
+							headers[REQUEST_LOGS_HEADER.toLowerCase()],
+						) !== "full",
 				},
 			}),
 		],

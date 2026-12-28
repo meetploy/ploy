@@ -130,7 +130,7 @@ export interface GetPloyContextOptions {
 export interface PloyDevConfig {
 	/**
 	 * Path to ploy.yaml or binding configuration.
-	 * @default "./ploy.yaml"
+	 * @default the file `ploy dev -c` names, else "./ploy.yaml"
 	 */
 	configPath?: string;
 	/**

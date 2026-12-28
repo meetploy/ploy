@@ -43,17 +43,17 @@ curl -s -X POST localhost:4006/v1/sandboxes/demo/exec   -H 'content-type: applic
 | `SANDBOX_NETWORK_ISOLATION`  | `true` (dev: `false`) | Route egress through the filtering proxy; deny local/private IPs                                                                                                           |
 | `SANDBOX_DEFAULT_IMAGE`      | `ploy-sandbox:latest` | Image used when a launch doesn't specify one; auto-built from the default Dockerfile                                                                                       |
 | `SANDBOX_DEFAULT_DOCKERFILE` | (repo Dockerfile)     | Override the default image's Dockerfile path (requires `SANDBOX_BUILD_CONTEXT`)                                                                                            |
-| `SANDBOX_AI_URL`             | —                     | Network-reachable Ploy AI proxy base; injected as `PLOY_AI_URL` / `ANTHROPIC_BASE_URL`                                                                                     |
+| `SANDBOX_AI_URL`             | —                     | Network-reachable Ploy AI proxy base; injected as `PLOY_AI_URL` / `ANTHROPIC_BASE_URL`. The egress proxy opens only its path (see [Egress proxy](#egress-proxy))           |
 | `SANDBOX_SLEEP_AFTER_S`      | `600`                 | Idle sleep hint (stored on the sandbox)                                                                                                                                    |
 | `SANDBOX_AI_TOKEN_TTL_MS`    | `86400000`            | TTL for the injected AI token                                                                                                                                              |
-| `SANDBOX_EGRESS_ALLOW`       | —                     | Extra `host:port` allowlist for the egress proxy                                                                                                                           |
+| `SANDBOX_EGRESS_ALLOW`       | —                     | Extra `host:port` allowlist for the egress proxy; opens every path, also on the AI host                                                                                    |
 
 ## Production
 
 Keep `SANDBOX_NETWORK_ISOLATION` on (default): sandboxes run on an internal
 Docker network whose only egress is the filtering proxy (`egress-proxy.cjs`),
-which denies private/loopback/link-local/metadata addresses and allowlists the
-AI endpoint. Point `apps/api` at this service via `SANDBOX_URL`.
+which denies private/loopback/link-local/metadata addresses except for the
+destinations below. Point `apps/api` at this service via `SANDBOX_URL`.
 
 A sandbox starts only once the proxy accepts connections and has a default
 route. The check runs inside the proxy container, so it opens no port. If the
@@ -65,6 +65,45 @@ the check itself could not run, because other sandboxes may be using it.
 If the proxy container disappears while a launch waits for it, that launch
 creates a new one. Two launches at the same moment share one proxy, also while
 Docker is still creating its container.
+
+### Egress proxy
+
+`SANDBOX_AI_URL` opens its path on its host and port: with
+`http://internal:80/ai`, the proxy allows `/ai` and everything below `/ai/`, and
+answers 403 for any other path on that host and port. The proxy decides on the
+normalised path and forwards that same path. On this host it refuses backslashes
+and percent-encoded dots, slashes and backslashes (also encoded more than once),
+so AI paths that contain `%2F`, such as `/ai/v1/models/openai%2Fgpt`, are
+answered with 403.
+
+- **A URL without a path** (`http://gateway:80`) opens nothing, because there is
+  no path to hold requests to. The host follows the general rule: public
+  addresses are reachable, private ones are not.
+- **An `https://` URL** opens nothing either: its requests travel in a `CONNECT`
+  tunnel, where the proxy cannot see the path. A public address works under the
+  general rule. A private address is refused. Use an `http://` URL there, or list
+  the host in `SANDBOX_EGRESS_ALLOW`.
+- **`CONNECT` to a private AI host** is refused for the same reason, also when the
+  URL is `http://`.
+
+`SANDBOX_EGRESS_ALLOW` is the operator's own list and opens the whole `host:port`,
+for plain requests and for `CONNECT`. **It wins over the path rule:** if it names
+the AI host and port, every path there is reachable. Remove that entry to allow
+only the AI path.
+
+The proxy runs as a container (`ploy-sandbox-egress`, and
+`ploy-sandbox-egress-build` for build sandboxes) that outlives this service. **A
+container that exists already keeps the script and the settings it was created
+with.** After an update of this service, or a change to `SANDBOX_AI_URL` or
+`SANDBOX_EGRESS_ALLOW`, remove both containers and restart this service:
+
+```bash
+docker rm -f ploy-sandbox-egress ploy-sandbox-egress-build
+```
+
+This cuts the connections that are open through the proxy. Running sandboxes keep
+their files but have no egress until they are suspended and resumed, which gives
+them the address of the new proxy.
 
 Set `SANDBOX_AUTH_TOKEN` to a long random secret (the same value on `apps/api`):
 the control plane rejects any request that doesn't present it as

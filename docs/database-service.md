@@ -46,6 +46,7 @@ A stall cannot always be told from slowness. In these cases statements of a work
 - More than 100 statements that all take longer than about 4.5 s are started, and nothing at all is answered before the first of them is done.
 - After a stall, the database needs longer than about 3.5 s for each statement. The first ones may then have waited too long.
 - More than 100 queries in a row time out while nothing else runs. The next query waits up to 2 s for its turn, or longer when the text of the slow ones is different every time.
+- As many statements of any kind as the limit got no answer, and nothing follows them. Nothing finds out that the database is back, so a read among them that was lost gets no second copy. It fails once with a 503 after about 9.5 seconds, and the next query works at once.
 
 What databases still share is the `ploy-db` process itself: its CPU, its memory (a waiting request keeps its body), and DNS lookups for new connections. Connections are pooled per database host without a common limit.
 
@@ -140,8 +141,25 @@ One customer database on Turso stalled from 23:50 to 00:04 UTC.
 | The same retries in the 2.5 days before | 86, on 5 databases: single reads that stay silent for 30 s are routine, not limited to this incident |
 | `ploy-db` health                        | Both pods up, under 0.1 CPU core, almost no 5xx                                                      |
 
-**Cause of the stall:** not known. It was behind `ploy-db`, in Turso or on the way to it. Turso's own metrics for the window have not been checked. Load on the database rose at the same time (from about 5 to 25 requests per second), and slow or queued writes are a possible explanation, not a confirmed one.
+**Cause of the stall:** most likely queued writes inside Turso. Turso's own analytics for that database, in 5-minute steps (UTC):
+
+| Time  | Rows written | Rows read | p50     | p95    | p99     |
+| ----- | ------------ | --------- | ------- | ------ | ------- |
+| 23:25 | 412          | 444,919   | 0.27 ms | 36 ms  | 0.14 s  |
+| 23:45 | 6,743        | 127,559   | 0.38 ms | 224 ms | 1.47 s  |
+| 23:55 | 12,005       | 143,823   | 0.66 ms | 695 ms | 4.33 s  |
+| 00:00 | 14,586       | 159,461   | 4.60 ms | 7.28 s | 21.03 s |
+| 00:05 | 7,954        | 136,483   | 3.86 ms | 4.27 s | 23.51 s |
+| 00:10 | 722          | 132,144   | 2.73 ms | 3.83 s | 22.60 s |
+| 00:25 | 1,542        | 149,431   | 0.39 ms | 52 ms  | 0.27 s  |
+
+- Latency rose with the rows written, not with the rows read. The slowness shows in Turso's own numbers, so it was not only on the way there.
+- SQLite runs one write at a time. The most frequent single-row `INSERT` took 195 ms on average on 22 December and about 640 ms on 23 December up to 09:00, which fits writes waiting for each other.
+- Turso shows no lock-wait metric, so the queue is a conclusion from these numbers, not a measurement.
+- Neither the time limits nor the limit on unanswered statements, which came later, removes this cause. A similar burst of writes can stall the database again.
 
 **Why callers were not protected:** the limits did not fit together. `ploy-db` waited 30 s for a read and 120 s for a write, while the handler gave up after 10 s. The retry started 20 s after the caller had left, and a write that stalled for less than 120 s left no log line.
 
 **Fixed by** the single budget above. A read is now repeated within the caller's 10 s, and every stalled or abandoned write is logged. If both attempts stall, or a write does, the caller still gets a 503.
+
+**Found on the way:** the check that tells reads from writes could block a `ploy-db` process for minutes on a statement with about 35 leading comments. It now runs in linear time. We know of no case in production.

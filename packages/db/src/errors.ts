@@ -94,3 +94,18 @@ function check(error: unknown, seen: Set<unknown>, depth: number): boolean {
 export function isDatabaseUnavailableError(error: unknown): boolean {
 	return check(error, new Set(), 0);
 }
+
+/**
+ * A table that this code already knows and the database does not: the API
+ * applies migrations when it starts, so other services can run ahead of them.
+ */
+export function isUndefinedTableError(error: unknown): boolean {
+	let current: unknown = error;
+	for (let depth = 0; depth < MAX_CAUSE_DEPTH && current; depth++) {
+		if ((current as { code?: unknown }).code === "42P01") {
+			return true;
+		}
+		current = (current as { cause?: unknown }).cause;
+	}
+	return false;
+}

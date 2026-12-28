@@ -48,6 +48,11 @@ export interface SandboxLaunchContext {
 	phase: "creation" | "receipt" | "environment" | "readiness";
 }
 
+/**
+ * The sandbox did not become ready. Thrown only before the caller's command or
+ * file operation is sent, and callers are told so: the same call may be sent
+ * again for the same sandbox.
+ */
 export class SandboxLaunchError extends Error {
 	public readonly code = "sandbox_initialization_failed";
 	public constructor(

@@ -16,21 +16,35 @@ import {
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
+	CRON_RUN_LIMIT_MS,
 	mostRecentTick,
+	nextTick,
 	parseCronExpression,
 	usageLimitsEnforced,
 	type CronField,
 } from "@meetploy/shared";
-import { deliverCronRun, startPollingLoop } from "@meetploy/tools";
+import {
+	cronFailure,
+	deliverCronRun,
+	insertProjectFailure,
+	startPollingLoop,
+} from "@meetploy/tools";
 
 import { jobConcurrency } from "./admission.js";
+import { withRenewedClaim } from "./claim-renewal.js";
 import { InFlightWork, type StopPolling } from "./in-flight.js";
 import { PROCESS_STARTED_AT, type PollingOptions } from "./other-brokers.js";
 import { measureBrokerPoll } from "./poll-metrics.js";
 
 // A run whose broker stops mid-flight (deploy, crash) never records its outcome
-// and would read as running forever. No run legitimately lasts this long.
-export const ABANDONED_CRON_RUN_MS = 60 * 60 * 1000;
+// and would read as running forever. A live broker records a run that reaches
+// its limit itself, so the sweep starts a little later.
+export const ABANDONED_CRON_RUN_MS = CRON_RUN_LIMIT_MS + 5 * 60 * 1000;
+/**
+ * An older run is marked without a report: the first sweep after a long outage
+ * must not alert on runs that nobody can act on any more.
+ */
+const REPORTED_CRON_RUN_AGE_MS = 24 * 60 * 60 * 1000;
 const ABANDONED_CRON_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 const CRON_POLL_INTERVAL_MS = Number(process.env.CRON_POLL_INTERVAL) || 1_000;
@@ -65,12 +79,16 @@ const runs = new InFlightWork();
 
 /**
  * How long a run that another broker started holds its binding here, counted
- * from the later of its start and this process's start. It covers the time two
- * brokers run side by side, up to the end of the old one's shutdown. It is
- * bounded because a broker that died leaves its runs recorded as running, and
- * those must not hold back the schedule until they are swept.
+ * from the last time that broker renewed it, or from this process's start if
+ * that is later: a broker of an earlier version renews nothing. It is bounded
+ * because a broker that died leaves its runs recorded as running, and those must
+ * not hold back the schedule until they are swept.
  */
 const OTHER_BROKER_RUN_HOLD_MS = 2 * 60 * 1000;
+const CRON_CLAIM_RENEWAL_MS = 20 * 1000;
+
+const isHeldByOtherBroker = (binding: typeof tables.projectCronBinding) =>
+	sql`${binding.updatedAt} > NOW() - MAKE_INTERVAL(secs => ${OTHER_BROKER_RUN_HOLD_MS / 1000})`;
 
 /**
  * The bindings whose latest claimed tick is still recorded as running although
@@ -82,17 +100,10 @@ export async function findOtherBrokersRuns(
 	processStartedAt = PROCESS_STARTED_AT,
 	tx: Pick<typeof db, "query"> = db,
 ): Promise<{ id: string; projectId: string }[]> {
-	const holdStart = now - OTHER_BROKER_RUN_HOLD_MS;
 	const running = await tx.query.cronExecution.findMany({
 		where: {
 			status: CronExecutionStatus.RUNNING,
-			triggeredAt: {
-				gt: new Date(
-					processStartedAt > holdStart
-						? now - ABANDONED_CRON_RUN_MS
-						: holdStart,
-				),
-			},
+			triggeredAt: { gt: new Date(now - ABANDONED_CRON_RUN_MS) },
 		},
 		columns: { projectCronBindingId: true, scheduledTime: true },
 	});
@@ -109,7 +120,12 @@ export async function findOtherBrokersRuns(
 		return [];
 	}
 	const bindings = await tx.query.projectCronBinding.findMany({
-		where: { id: { in: [...bindingIds] } },
+		where: {
+			id: { in: [...bindingIds] },
+			...(processStartedAt > now - OTHER_BROKER_RUN_HOLD_MS
+				? {}
+				: { RAW: isHeldByOtherBroker }),
+		},
 		columns: { id: true, projectId: true, lastTriggeredTick: true },
 	});
 	return bindings.filter(
@@ -273,7 +289,13 @@ export async function claimCronRuns(
 		// A tick that is not admitted stays unclaimed, so it fires on a later poll
 		// if the run in flight finishes inside the lookback window; otherwise it is
 		// skipped.
-		const admitted = due.filter(({ binding }) => {
+		// The trigger that ran longest ago goes first: one that hangs whenever it
+		// runs must not take the only slot of its project again and again.
+		const byLastRun = [...due].sort(
+			(a, b) =>
+				(a.binding.lastTriggeredTick ?? 0) - (b.binding.lastTriggeredTick ?? 0),
+		);
+		const admitted = byLastRun.filter(({ binding }) => {
 			const cap = jobConcurrency("cron", binding.project?.organization?.plan);
 			if (
 				heldElsewhere.has(binding.id) ||
@@ -312,6 +334,35 @@ export async function claimCronRuns(
 			return run ? [{ ...run, execution }] : [];
 		});
 	});
+}
+
+/** Delivers a claimed run and renews its claim, `updated_at`, until it ends. */
+export async function deliverClaimedRun({
+	binding,
+	tick,
+	tickSecond,
+	execution,
+}: Awaited<ReturnType<typeof claimCronRuns>>[number]) {
+	const { project, ...row } = binding;
+	return await withRenewedClaim(
+		CRON_CLAIM_RENEWAL_MS,
+		async () =>
+			await db
+				.update(tables.projectCronBinding)
+				.set({ updatedAt: sql`NOW()` })
+				.where(
+					and(
+						eq(tables.projectCronBinding.id, binding.id),
+						eq(tables.projectCronBinding.lastTriggeredTick, tickSecond),
+					),
+				),
+		() =>
+			deliverCronRun(row, execution, {
+				deploymentHost: project?.deploymentUrl ?? "",
+				scheduledTime: tick,
+				plan: project?.organization?.plan,
+			}),
+	);
 }
 
 async function pollCronBindings(otherBrokers: boolean): Promise<void> {
@@ -374,15 +425,10 @@ async function pollCronBindings(otherBrokers: boolean): Promise<void> {
 	// claim: no broker fires it again.
 	const claimed = await claimCronRuns(due, otherBrokers);
 
-	for (const { binding, tick, execution } of claimed) {
-		const { project, ...row } = binding;
+	for (const run of claimed) {
+		const { binding } = run;
 		runs.track(
-			trackCronRun(binding, () =>
-				deliverCronRun(row, execution, {
-					deploymentHost: project?.deploymentUrl ?? "",
-					scheduledTime: tick,
-				}),
-			).catch((err) => {
+			trackCronRun(binding, () => deliverClaimedRun(run)).catch((err) => {
 				logger.error("Unexpected cron trigger error", {
 					bindingId: binding.id,
 					err: err instanceof Error ? err : new Error(String(err)),
@@ -432,33 +478,118 @@ export function startCronPolling({
 	};
 }
 
-/** Marks abandoned running executions as failed. Late completions cannot overwrite this terminal outcome or count it again. */
+/** The next time comes early, because an alert email shortens a long error. */
+function cutOffReport(
+	cronExpression: string,
+	scheduledTime: Date,
+	now: Date,
+): string {
+	let next: Date | null = null;
+	try {
+		next = nextTick(parseCronExpression(cronExpression), now);
+	} catch {
+		// An expression that cannot be parsed never comes due.
+	}
+	return [
+		"Cut off, most likely by a Ploy release or restart.",
+		next
+			? `The job runs again at its next scheduled time, ${utcTime(next)}.`
+			: "Its schedule has no next time.",
+		`The run of ${utcTime(scheduledTime)} is not started again, and whether it finished is not known.`,
+	].join(" ");
+}
+
+/** `2026-03-10 03:00 UTC`, with seconds only if there are any. */
+function utcTime(date: Date): string {
+	const [day, time] = date.toISOString().split("T");
+	return `${day} ${time.slice(0, date.getUTCSeconds() ? 8 : 5)} UTC`;
+}
+
+/**
+ * Marks abandoned running executions as failed, and logs the failure of those
+ * that are recent, which is what error alerts are sent from. Late completions
+ * cannot overwrite this terminal outcome or count it again.
+ */
 export async function failAbandonedCronRuns(now = new Date()): Promise<number> {
-	const abandoned = await db
+	const { status, triggeredAt } = tables.cronExecution;
+	const outcome = {
+		status: CronExecutionStatus.FAILED,
+		completedAt: now,
+		errorMessage:
+			"Cut off, most likely by a Ploy release or restart. Whether the run ended is not known. It is not started again; the trigger goes on at its next scheduled time.",
+	};
+	const unreportedBefore = new Date(now.getTime() - REPORTED_CRON_RUN_AGE_MS);
+	const unreported = await db
 		.update(tables.cronExecution)
-		.set({
-			status: CronExecutionStatus.FAILED,
-			completedAt: now,
-			errorMessage: "Abandoned: the run never reported an outcome",
-		})
+		.set(outcome)
 		.where(
 			and(
-				eq(tables.cronExecution.status, CronExecutionStatus.RUNNING),
-				lt(
-					tables.cronExecution.triggeredAt,
-					new Date(now.getTime() - ABANDONED_CRON_RUN_MS),
-				),
+				eq(status, CronExecutionStatus.RUNNING),
+				lt(triggeredAt, unreportedBefore),
 			),
 		)
 		.returning({ id: tables.cronExecution.id });
-	for (let i = 0; i < abandoned.length; i++) {
+	let abandoned = unreported.length;
+
+	const recent = await db.query.cronExecution.findMany({
+		where: {
+			status: CronExecutionStatus.RUNNING,
+			triggeredAt: {
+				gte: unreportedBefore,
+				lt: new Date(now.getTime() - ABANDONED_CRON_RUN_MS),
+			},
+		},
+		with: {
+			binding: {
+				with: {
+					project: {
+						columns: { status: true },
+						with: { organization: { columns: { status: true } } },
+					},
+				},
+			},
+		},
+	});
+	for (const { binding, ...run } of recent) {
+		// One transaction, so that neither a second broker nor a restart in
+		// between can report a run twice or not at all.
+		const isMarked = await db.transaction(async (tx) => {
+			const marked = await tx
+				.update(tables.cronExecution)
+				.set(outcome)
+				.where(
+					and(
+						eq(tables.cronExecution.id, run.id),
+						eq(status, CronExecutionStatus.RUNNING),
+					),
+				)
+				.returning({ id: tables.cronExecution.id });
+			if (
+				marked.length > 0 &&
+				binding?.project?.status === ProjectStatus.ACTIVE &&
+				binding.project.organization?.status === OrganizationStatus.ACTIVE
+			) {
+				const report = cutOffReport(
+					binding.cronExpression,
+					run.scheduledTime,
+					now,
+				);
+				await insertProjectFailure(
+					{ ...cronFailure(binding, run, report), occurrence: run.id },
+					tx,
+				);
+			}
+			return marked.length > 0;
+		});
+		abandoned += isMarked ? 1 : 0;
+	}
+
+	for (let i = 0; i < abandoned; i++) {
 		recordPlatformOperation("cron", "failure");
 		recordPlatformOperation("cron_attempt", "failure");
 	}
-	if (abandoned.length > 0) {
-		logger.warn("Marked abandoned cron runs as failed", {
-			count: abandoned.length,
-		});
+	if (abandoned > 0) {
+		logger.warn("Marked abandoned cron runs as failed", { count: abandoned });
 	}
-	return abandoned.length;
+	return abandoned;
 }

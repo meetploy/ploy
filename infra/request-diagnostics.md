@@ -22,7 +22,9 @@ A successful final response does not become a failed request because an earlier 
 
 `request_diagnostic` holds one mutable summary per external request, independent of `request_log` billing and analytics. Events preserve individual attempts. Scope is verified against the deployment/project/organization before customer exposure. The API uses the same persisted classifier result as monitoring; a late normal request log replaces a diagnostic-only row through `request_log_correlation`. Edge-only failures without verified ownership remain operations-only. Legacy logs remain unclassified.
 
-Successes and unowned summaries expire after 24 hours; scoped failures follow request-log retention (free: 3 days; pro: 90 days; enterprise: unlimited). Deleted tenants/projects are cleaned up. Cleanup continues when diagnostic producers are switched off. The additive migration adds only a nullable column to the historical request table; its correlation index is a separate new table.
+Successes and unowned summaries expire after 24 hours; scoped failures follow request-log retention (free: 3 days; pro: 90 days; enterprise: 365 days; or the organization's own setting). Deleted tenants/projects are cleaned up. Cleanup continues when diagnostic producers are switched off. The additive migration adds only a nullable column to the historical request table; its correlation index is a separate new table.
+
+A row in `request_log_correlation` is deleted in the same statement as its log. It can only be left behind if a retried stream entry meets the deletion of its own log, or if a log is deleted by hand. Such an orphan changes no result, because the API joins the link to the log, and takes under 200 bytes. The hourly sweep removes it once it is older than the longest retention of any organization (at least 365 days), plus the time the sweep needs to come round (144,000 links a day). Until then it stays. The sweep reads `request_log` only for links of that age.
 
 ## Rollout
 

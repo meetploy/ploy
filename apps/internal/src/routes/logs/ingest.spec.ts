@@ -4,10 +4,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@meetploy/logger";
 
 const publishLiveLogEntry = vi.fn();
-const resolveDeploymentId = vi.fn();
+const resolveHostRequestLogs = vi.fn();
+const SCOPE = {
+	projectId: "project_1",
+	organizationId: "organization_1",
+	deploymentId: "deployment_123",
+	keepsRequestLogs: true,
+};
 
 vi.mock("@/services/deployment-resolver.js", () => ({
-	resolveDeploymentId,
+	resolveHostRequestLogs,
 }));
 
 vi.mock("@meetploy/cache", async (importOriginal) => {
@@ -32,7 +38,7 @@ vi.mock("@meetploy/logger", async (importOriginal) => {
 describe("logs ingestion workflow metadata", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		resolveDeploymentId.mockResolvedValue("deployment_123");
+		resolveHostRequestLogs.mockResolvedValue(SCOPE);
 		publishLiveLogEntry.mockResolvedValue(undefined);
 	});
 
@@ -210,7 +216,7 @@ describe("log ingestion from an older handler", () => {
 	});
 
 	it("stores no value of a sensitive parameter", async () => {
-		resolveDeploymentId.mockResolvedValue("deployment_123");
+		resolveHostRequestLogs.mockResolvedValue(SCOPE);
 		expect((await ingest()).status).toBe(200);
 
 		expect(JSON.stringify(publishLiveLogEntry.mock.calls)).not.toContain(
@@ -223,7 +229,7 @@ describe("log ingestion from an older handler", () => {
 					"https://example.ploy.dev//login?email=REDACTED&page=2&projectkey=REDACTED",
 			}),
 		);
-		expect(resolveDeploymentId).toHaveBeenCalledWith("example.ploy.dev");
+		expect(resolveHostRequestLogs).toHaveBeenCalledWith("example.ploy.dev");
 	});
 
 	it("does not log a value when the lines cannot be stored", async () => {
@@ -232,7 +238,7 @@ describe("log ingestion from an older handler", () => {
 			new HTTPException(503, { message: "unavailable" }),
 			new HTTPException(404, { message: "Deployment not found" }),
 		]) {
-			resolveDeploymentId.mockRejectedValueOnce(error);
+			resolveHostRequestLogs.mockRejectedValueOnce(error);
 			expect((await ingest()).status).toBeGreaterThanOrEqual(400);
 		}
 

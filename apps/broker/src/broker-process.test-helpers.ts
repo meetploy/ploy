@@ -81,7 +81,9 @@ export async function startServices(deploymentHost: string) {
 	const services = {
 		calls,
 		/** Answers the handler's calls; a returned number is an HTTP status. */
-		respond: async (_call: HandlerCall): Promise<object | number> => ({
+		respond: async (
+			_call: HandlerCall,
+		): Promise<object | number | Response> => ({
 			success: true,
 		}),
 		dbDelayMs: 0,
@@ -128,6 +130,11 @@ export async function startServices(deploymentHost: string) {
 			call.endedAt ??= Date.now();
 			if (answer === CUT_OFF) {
 				incoming.socket.destroy();
+				return;
+			}
+			if (answer instanceof Response) {
+				outgoing.writeHead(answer.status, Object.fromEntries(answer.headers));
+				outgoing.end(await answer.text());
 				return;
 			}
 			outgoing.statusCode = typeof answer === "number" ? answer : 200;

@@ -7,6 +7,7 @@ import {
 	sandboxOperatorOutput,
 } from "./sandbox.js";
 
+import type { SandboxOperatorAction } from "./sandbox.js";
 import type * as ApiClientModule from "@/lib/api-client.js";
 
 const mocks = vi.hoisted(() => ({
@@ -81,6 +82,76 @@ function sandboxCliTests() {
 			"process-logs",
 		]);
 		expect(command.helpInformation()).not.toContain("cap-add");
+	});
+	test.each(["launch", "resume"] as const)(
+		"%s sends --machine-type, and nothing without it",
+		async (action) => {
+			const run = createSandboxCommand();
+			vi.spyOn(console, "log").mockImplementation(() => undefined);
+			const args = [
+				action,
+				"project-fixture",
+				"task-fixture",
+				"--org",
+				options.org,
+				"--confirm",
+				options.confirm,
+				"--sandbox-confirm",
+				options.sandboxConfirm,
+			];
+			await run.parseAsync([...args, "--machine-type", "large"], {
+				from: "user",
+			});
+			await createSandboxCommand().parseAsync(args, { from: "user" });
+			expect(mocks.post.mock.calls.map(([, { body }]) => body)).toEqual([
+				{
+					organizationId: options.org,
+					confirmation: options.confirm,
+					sandboxConfirmation: options.sandboxConfirm,
+					machineType: "large",
+				},
+				{
+					organizationId: options.org,
+					confirmation: options.confirm,
+					sandboxConfirmation: options.sandboxConfirm,
+				},
+			]);
+		},
+	);
+	test.each(["xlarge", "", "Large"])(
+		"a wrong --machine-type %j fails locally with the allowed sizes",
+		async (machineType) => {
+			await expect(
+				runSandboxOperator("launch", "project-fixture", "task-fixture", {
+					...options,
+					machineType,
+				}),
+			).rejects.toMatchObject({
+				status: 400,
+				message: "--machine-type must be one of: small, default, large",
+			});
+			expect(mocks.client).not.toHaveBeenCalled();
+		},
+	);
+	test("every other action refuses --machine-type", async () => {
+		for (const command of createSandboxCommand().commands) {
+			const hasOption = command.options.some(
+				({ long }) => long === "--machine-type",
+			);
+			const starts = ["launch", "resume"].includes(command.name());
+			expect([command.name(), hasOption]).toEqual([command.name(), starts]);
+			if (!starts && command.name() !== "list") {
+				await expect(
+					runSandboxOperator(
+						command.name() as SandboxOperatorAction,
+						"project-fixture",
+						"task-fixture",
+						{ ...options, confirmation: "DELETE", machineType: "large" },
+					),
+				).rejects.toThrow("only for launch and resume");
+			}
+		}
+		expect(mocks.client).not.toHaveBeenCalled();
 	});
 	test("wrong target confirmation is rejected before auth or consuming stdin", async () => {
 		const stdin = vi.fn().mockResolvedValue("private-stdin");
@@ -264,6 +335,46 @@ function sandboxCliTests() {
 		expect(mocks.post).toHaveBeenCalledOnce();
 		expect(process.exitCode).toBe(1);
 	});
+	test.each([
+		["refused", 1],
+		["accepted", 0],
+		["none", 0],
+		["private-provider-text", 0],
+	])(
+		"destroy with deletion %s: %i line(s) on stderr, exit 0",
+		async (deletion, lines) => {
+			mocks.post.mockResolvedValueOnce({
+				response: new Response(null, { status: 200 }),
+				data: { ok: true, action: "destroy", deletion },
+			});
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const log = vi.spyOn(console, "log").mockImplementation(() => {});
+			await createSandboxCommand().parseAsync(
+				[
+					"destroy",
+					"project-fixture",
+					"task-fixture",
+					"--org",
+					"org-fixture",
+					"--confirm",
+					"project-fixture",
+					"--sandbox-confirm",
+					"task-fixture",
+					"--confirmation",
+					"DELETE",
+					"--json",
+				],
+				{ from: "user" },
+			);
+			expect(JSON.parse(String(log.mock.calls[0][0]))).toEqual({
+				ok: true,
+				action: "destroy",
+				...(deletion === "private-provider-text" ? {} : { deletion }),
+			});
+			expect(error).toHaveBeenCalledTimes(lines);
+			expect(process.exitCode).toBeUndefined();
+		},
+	);
 	test("bounded stdin reader never returns an oversized secret payload", async () => {
 		async function* input() {
 			yield "abc";

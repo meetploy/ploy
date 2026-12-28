@@ -80,6 +80,12 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.organization.id,
 		}),
 	},
+	projectRequestLogsChange: {
+		user: r.one.user({
+			from: r.projectRequestLogsChange.userId,
+			to: r.user.id,
+		}),
+	},
 	project: {
 		organization: r.one.organization({
 			from: r.project.organizationId,
@@ -768,6 +774,12 @@ export const relations = defineRelations(schema, (r) => ({
 		binding: r.one.projectCronBinding({
 			from: r.cronExecution.projectCronBindingId,
 			to: r.projectCronBinding.id,
+		}),
+	},
+	requestCounterHourly: {
+		deployment: r.one.deployment({
+			from: r.requestCounterHourly.deploymentId,
+			to: r.deployment.id,
 		}),
 	},
 	webAnalyticsSite: {

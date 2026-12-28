@@ -107,7 +107,7 @@ RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter='!./exam
 
 # Ploy's workerd build: enforces per-request CPU limits for deployments.
 RUN sh infra/install-workerd.sh /usr/local/bin/workerd
-RUN sh infra/configure-workerd-loader.sh apps/handler/workerd.capnp
+RUN sh infra/configure-workerd-loader.sh apps/handler/workerd.capnp /usr/local/bin/workerd
 
 # Clean up build dependencies to reduce image size
 RUN apt-get remove -y build-essential wget gnupg lsb-release dpkg-dev gcc g++ libc6-dev libssl-dev make cmake python3-pip \

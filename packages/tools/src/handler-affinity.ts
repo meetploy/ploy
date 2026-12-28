@@ -1,7 +1,11 @@
 import dns from "node:dns";
 
+import Agent from "undici/lib/dispatcher/agent.js";
+import Dispatcher1Wrapper from "undici/lib/dispatcher/dispatcher1-wrapper.js";
+
 import { logger } from "@meetploy/logger";
 
+import { callFailureCause, wasNeverSent } from "./call-failure.js";
 import { xxhash64 } from "./xxhash64.js";
 
 /**
@@ -27,6 +31,19 @@ const DEFAULT_INTERNAL_PORT = 8081;
 const DEFAULT_CUSTOM_DOMAIN = "ploy.localtest.me";
 const DNS_CACHE_TTL_MS = 1_000;
 const POD_ATTEMPTS = 2;
+
+/**
+ * Without the 300 s that Node's own fetch waits for a response: work may run
+ * longer, and only the caller knows its limit. The classes are imported by path
+ * because undici's main entry replaces the connections of every other fetch in
+ * the process.
+ *
+ * `pipelining: 0` opens a connection per call. On a kept one, a call can meet a
+ * pod that is just closing it, which looks like work that was cut off.
+ */
+const dispatcher = new Dispatcher1Wrapper(
+	new Agent({ headersTimeout: 0, bodyTimeout: 0, pipelining: 0 }),
+);
 
 export interface HandlerAffinityConfig {
 	handlerUrl: string;
@@ -178,8 +195,10 @@ export async function resolveHandlerInternalUrl(host: string): Promise<string> {
 
 /**
  * `fetch` against the handler's internal socket with pod affinity for `host`.
- * A connection-level failure (refused, unreachable, connect timeout — anything
- * that rejects before a response) moves on to the next candidate; an HTTP
+ * There is no time limit but the caller's abort signal, so every caller has to
+ * pass one. A failure to connect (refused, unreachable, connect timeout) moves
+ * on to the next candidate. Any later failure is thrown: the request may have
+ * been sent, and a second one could start the same work again. An HTTP
  * response of any status is returned as-is. The caller's own abort signal is
  * honoured and never retried. `onNextCandidate` is called before each move, as
  * the candidate left behind may have received the request.
@@ -197,17 +216,30 @@ export async function handlerInternalFetch(
 		const url = `${urls[index]}${path}`;
 		const startedAt = Date.now();
 		try {
-			return await fetch(url, init);
+			return await fetch(url, { ...init, dispatcher } as RequestInit);
 		} catch (error) {
 			lastError = error;
-			if (init.signal?.aborted || index === urls.length - 1) {
+			const { code } = callFailureCause(error);
+			const elapsedMs = Date.now() - startedAt;
+			if (
+				init.signal?.aborted ||
+				index === urls.length - 1 ||
+				!wasNeverSent(error)
+			) {
+				logger.warn("Handler call failed", {
+					host,
+					url,
+					code,
+					elapsedMs,
+					error: error instanceof Error ? error.message : String(error),
+				});
 				throw error;
 			}
 			logger.warn("Handler pod unreachable, trying next candidate", {
 				host,
 				url,
-				code: (error as { cause?: { code?: string } }).cause?.code,
-				elapsedMs: Date.now() - startedAt,
+				code,
+				elapsedMs,
 				next: urls[index + 1],
 				error: error instanceof Error ? error.message : String(error),
 			});

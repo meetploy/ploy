@@ -534,7 +534,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 				question:
 					"What happens if a run is still going when the next one is due?",
 				answer:
-					"A cron trigger never overlaps with itself. The next run waits for the current one, and it is skipped if the earlier run is still going more than a minute past the scheduled time.",
+					"The next run waits for the current one, and it is skipped if the earlier run is still going more than a minute past the scheduled time. A run can take up to 15 minutes on Free, and 60 minutes on Pro, Enterprise and self-hosted Ploy. After that it is recorded as failed and is not started again. The schedule continues, although the code of that run may still be running.",
 			},
 			{
 				question: "What is the difference between cron and timers?",
