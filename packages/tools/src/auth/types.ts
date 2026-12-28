@@ -189,6 +189,8 @@ export interface AuthRuntime {
 	 */
 	cookieDomain?: string | null;
 	clientIp: string | null;
+	/** Request logs of the project are off: only the limits use the address. */
+	anonymous?: boolean;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
 	/** Displayed on hosted pages, in passkey prompts and in auth emails. */

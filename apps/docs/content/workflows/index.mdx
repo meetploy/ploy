@@ -55,6 +55,20 @@ const result = await step.run(
 );
 ```
 
+### Step time limit
+
+A step may run for 2 minutes by default. The limit counts from the first attempt and covers **all attempts together**, including the waits between them. Set it in seconds with `step_timeout`, up to 3600 and not above the workflow's `timeout`:
+
+```yaml title="ploy.yaml"
+workflow:
+  ORDER_FLOW:
+    name: order_processing
+    timeout: 1800 # The whole workflow
+    step_timeout: 600 # Each step, with all its retries
+```
+
+When a step reaches its limit, the step and its workflow fail. A result that arrives later is ignored.
+
 Run `ploy types` to generate TypeScript types:
 
 ```typescript title="env.d.ts"
@@ -197,13 +211,27 @@ handler: async ({ input, step }) => {
 	// Runs on every replay: keep it cheap and side-effect free.
 	const orderId = input.orderId;
 
-	// Runs once; replays return the saved result.
+	// Once it has completed, replays return the saved result.
 	const charge = await step.run("charge", async () => chargeCard(orderId));
 	await step.run("email", async () => sendReceipt(orderId, charge.id));
 },
 ```
 
 Don't wrap `step.run` in a `try`/`catch` that swallows every error. Ploy ends the current run by throwing from the next step, and it treats a workflow that catches this as still paused.
+
+#### Steps that are cut off
+
+Ploy can lose the connection to a running step, for example when the server that runs it is restarted. The step's code may have done its work by then, so Ploy does **not** start it again. The step shows a note that it was cut off, or that Ploy was restarted while it ran. It can still finish while its code runs on. If no result arrives within the [step time limit](#step-time-limit), the step and its workflow fail with that reason.
+
+Steps are **not exactly-once**: a step can fail although its side effect happened, and in rare cases its code can run twice. Give every call with a side effect an idempotency key of your own, made from your data and the same on every run:
+
+```typescript
+await step.run("charge", async () =>
+	payments.charge({ orderId, idempotencyKey: `charge-${orderId}` }),
+);
+```
+
+With such a key you can also trigger a failed workflow again without charging twice.
 
 ### step.sleep
 
@@ -217,8 +245,8 @@ A sleeping workflow uses no CPU and holds no connection: Ploy records when the s
 
 <Callout type="info">
 	Steps that throw are automatically retried up to 3 times by default
-	(configurable in `ploy.yaml` or per-step via options). Use unique step names
-	to ensure idempotency.
+	(configurable in `ploy.yaml` or per-step via options). Use unique step names,
+	so that each saved result belongs to one step.
 </Callout>
 
 ## Error Handling

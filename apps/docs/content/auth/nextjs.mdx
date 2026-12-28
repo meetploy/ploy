@@ -101,4 +101,4 @@ Add `auth` to the default handler export in `ploy.ts` for [before/after auth hoo
 
 ## Local development
 
-With `initPloyForDev()` in `next.config`, `ploy dev` provides the `PLOY_AUTH` binding and points the helpers and React components at the local emulator. See the [Next.js auth guide](/start/auth) for the full setup.
+With `initPloyForDev()` in `next.config`, `ploy dev` provides the `PLOY_AUTH` binding and answers `/_ploy/auth/*` on your app's own address, so the helpers, hosted pages, and React components work as in production. You need no rewrite for it; a production build contains none of this. See the [Next.js auth guide](/start/auth) for the full setup.

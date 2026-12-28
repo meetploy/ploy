@@ -186,6 +186,18 @@ export async function failedDeployEvents(
 	}));
 }
 
+/**
+ * A failure that alerts every time names its occurrence in `alertKey`, so that
+ * it is a new error here although the Issues tab groups it with earlier ones.
+ */
+function alertMetadata(metadata: unknown): unknown {
+	return typeof metadata === "object" &&
+		metadata !== null &&
+		"alertKey" in metadata
+		? { ...metadata, issueKey: metadata.alertKey }
+		: metadata;
+}
+
 async function detectNewIssues(
 	settings: Settings,
 	project: AlertProject,
@@ -233,6 +245,7 @@ async function detectNewIssues(
 	const { issues } = groupErrorEvents([
 		...rows.map(({ text, ...row }) => ({
 			...row,
+			metadata: alertMetadata(row.metadata),
 			message: { message: text },
 			timestamp: row.timestamp.toISOString(),
 		})),

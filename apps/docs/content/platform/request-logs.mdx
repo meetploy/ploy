@@ -1,0 +1,72 @@
+---
+title: Request Logs
+seoTitle: "Request Logs: Stop Recording Requests per Project"
+description: Choose per project whether Ploy records every request or only counts them, and what changes when you turn request logs off
+icon: EyeOff
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Request Logs
+
+By default, Ploy records every request a project receives, with its URL, browser and IP address. You can turn this off for a project. From then on, Ploy only counts its requests per hour, for your bill and the charts.
+
+<Callout type="info">
+	This setting is being rolled out. If you don't see it under **Settings →
+	Preferences**, it is not available for your project yet.
+</Callout>
+
+<ThemedImage
+	alt="The request logs setting of a project"
+	lightSrc="/guides/request-logs/overview.png"
+	darkSrc="/guides/request-logs/overview-dark.png"
+/>
+
+## Turning request logs off
+
+Open your project, go to **Settings → Preferences** and choose **View request logs setting**. Only organization owners and admins can change it; every member can see the setting and who changed it when.
+
+A change takes up to 35 seconds to take effect. Requests in between can still be recorded.
+
+With the CLI:
+
+```bash
+ploy api project request-logs get <projectId>
+ploy api project request-logs set <projectId> off
+```
+
+`set … off` shows what changes and asks you to confirm. In a script, pass `--confirm-recording-stops`.
+
+## What Ploy no longer records
+
+- The request itself: IP address, URL, browser, visitor, request ID and trace ID.
+- Single requests, paths, visitors and response times on the Logs and Analytics pages.
+- The cause of a failed request. 5xx responses are still counted.
+- Which request a console line belongs to.
+- [Web analytics](/platform/web-analytics) and [product analytics](/platform/product-analytics). Both keep their settings and continue once request logs are on again.
+
+[Ploy Auth](/auth) passes no IP address to auth hooks and cannot block abusive IP addresses. Sign-in limits work as before.
+
+## What stays the same
+
+Your bill is calculated in the same way. Console lines, queue messages, workflow and cron runs, email, AI usage, accounts and sessions are still recorded with their exact time, because they are the work of your app. If your app writes something about a caller, for example to a console line or a database, it stays there.
+
+Providers outside Ploy, such as file storage, mail and AI providers, keep their own records.
+
+## What is stored already
+
+**Turning request logs off deletes nothing.** What was recorded before stays until its normal retention ends:
+
+| Data                                               | Kept for                                                        |
+| -------------------------------------------------- | --------------------------------------------------------------- |
+| Request logs, console lines and web analytics      | 3 days on Free, 90 on Pro, 365 on Enterprise, or your own limit |
+| Product analytics                                  | The retention in its settings                                   |
+| Content of received email                          | 30 days                                                         |
+| Queue messages, workflow and cron runs, sent email | No end date                                                     |
+| Backups                                            | Up to seven more days                                           |
+
+The setting's page shows the number of days for your project.
+
+## Turning them on again
+
+Choose **Turn request logs on**, or run `ploy api project request-logs set <projectId> full`. Requests are recorded from then on. Those in between stay counts.

@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
+	connectPageRenderer,
 	expectCached,
 	getPage,
 	isrEnvironment,
 	revalidatePrices,
-	waitForPage,
+	type PageRenderer,
 } from "./e2e/helpers.js";
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
@@ -33,8 +34,10 @@ describe("nextjs-isr tag cap", () => {
 		([key, value]) => ({ key, value }),
 	);
 	const base = () => ctx.testConfig.deploymentBaseUrl;
+	let pages: PageRenderer;
 
 	beforeAll(async () => {
+		pages = await connectPageRenderer();
 		await setupE2EServices(ctx);
 		const build = await buildFromDirectory({
 			projectDir: ctx.projectDir,
@@ -52,14 +55,12 @@ describe("nextjs-isr tag cap", () => {
 	}, 600_000);
 
 	afterAll(async () => {
+		pages?.close();
 		await teardownE2EServices(ctx);
 	}, 120_000);
 
 	test("revalidateTag past the tag cap still makes /prices stale on the next GET", async () => {
-		const prices = await waitForPage(
-			`${base()}/prices`,
-			(page) => page.ploy === "hit",
-		);
+		const prices = await getPage(`${base()}/prices`);
 		expectCached(prices);
 
 		// The one tag record the project may hold.
@@ -73,14 +74,10 @@ describe("nextjs-isr tag cap", () => {
 		expect(revalidated.status).toBe(200);
 		expect(await revalidated.json()).toEqual({ revalidated: true });
 
-		const fresh = await getPage(`${base()}/prices`);
-		expect(fresh.status).toBe(200);
-		expect(fresh.ploy).not.toBe("hit");
+		const fresh = await pages.render(`${base()}/prices`, ctx.testConfig);
 		expect(fresh.nonce).not.toBe(prices.nonce);
-		const settled = await waitForPage(
-			`${base()}/prices`,
-			(page) => page.ploy === "hit",
-		);
+		const settled = await getPage(`${base()}/prices`);
+		expectCached(settled);
 		expect(settled.nonce).toBe(fresh.nonce);
 	}, 90_000);
 });

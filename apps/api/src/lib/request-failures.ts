@@ -8,7 +8,7 @@ import {
 	type RequestFailureCause,
 } from "@meetploy/shared";
 
-import type { tables } from "@meetploy/db";
+import type { CountedHour, tables } from "@meetploy/db";
 
 type FailureHour = Pick<
 	typeof tables.projectAnalyticsHourly.$inferSelect,
@@ -22,7 +22,30 @@ type FailureHour = Pick<
 	| "failedTimeout"
 	| "failedApplication"
 	| "failedPlatform"
->;
+> & {
+	/** Failures of requests that were only counted. */
+	failedUnknown?: number;
+};
+
+/**
+ * An hour of requests that were only counted. The counters have no cause, only
+ * the class of the status, so the failures are the 5xx responses.
+ */
+export function countedFailureHour(hour: CountedHour) {
+	return {
+		periodStart: hour.periodStart,
+		deploymentId: hour.deploymentId,
+		totalRequests: hour.requests,
+		failedRequests: hour.statusClasses["5xx"],
+		failedUnknown: hour.statusClasses["5xx"],
+		failedCpuLimit: 0,
+		failedMemoryLimit: 0,
+		failedException: 0,
+		failedTimeout: 0,
+		failedApplication: 0,
+		failedPlatform: 0,
+	};
+}
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -38,11 +61,17 @@ const MAX_FAILURE_BUCKETS = 48;
 
 export const requestFailureCauseSchema = z.enum(REQUEST_FAILURE_CAUSES);
 
-const causeCountsSchema = z.object(
-	Object.fromEntries(
-		REQUEST_FAILURE_CAUSES.map((cause) => [cause, z.number()]),
-	) as Record<RequestFailureCause, z.ZodNumber>,
-);
+const causeCountsSchema = z
+	.object(
+		Object.fromEntries(
+			REQUEST_FAILURE_CAUSES.map((cause) => [cause, z.number()]),
+		) as Record<RequestFailureCause, z.ZodNumber>,
+	)
+	.extend({
+		unknown: z
+			.number()
+			.describe("5xx responses to requests that were only counted"),
+	});
 
 export type FailureCauseCounts = z.infer<typeof causeCountsSchema>;
 
@@ -86,6 +115,7 @@ function causeCounts(hour: FailureHour): FailureCauseCounts {
 		timeout: hour.failedTimeout,
 		application: hour.failedApplication,
 		platform: hour.failedPlatform,
+		unknown: hour.failedUnknown ?? 0,
 	};
 }
 
@@ -97,6 +127,7 @@ function emptyCauseCounts(): FailureCauseCounts {
 		timeout: 0,
 		application: 0,
 		platform: 0,
+		unknown: 0,
 	};
 }
 
@@ -112,7 +143,7 @@ export function summarizeFailureHours(
 		totalRequests += hour.totalRequests;
 		failedRequests += hour.failedRequests;
 		const counts = causeCounts(hour);
-		for (const cause of REQUEST_FAILURE_CAUSES) {
+		for (const cause of [...REQUEST_FAILURE_CAUSES, "unknown"] as const) {
 			causes[cause] += counts[cause];
 		}
 	}

@@ -1,0 +1,119 @@
+import { trace } from "@opentelemetry/api";
+import { NodeSDK } from "@opentelemetry/sdk-node";
+import {
+	InMemorySpanExporter,
+	SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base";
+import { Hono } from "hono";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
+
+import { decideRequestLogs, logger } from "@meetploy/logger";
+import { REQUEST_LOGS_HEADER } from "@meetploy/shared";
+
+import { createDiagnosticMiddleware } from "./diagnostics.js";
+import { createTracingMiddleware } from "./middleware.js";
+
+// A service as they are all built, with real spans.
+
+const exporter = new InMemorySpanExporter();
+const app = new Hono();
+app.use("*", createDiagnosticMiddleware("internal"));
+app.use("*", createTracingMiddleware({ serviceName: "fixture" }));
+
+/** A span as the Redis and Postgres instrumentation makes them. */
+function query(): void {
+	trace
+		.getTracer("fixture")
+		.startSpan("redis get", { attributes: { key: "limit:203.0.113.77" } })
+		.end();
+}
+
+app.get("/runtime/:projectId", (c) => {
+	query();
+	return c.text("failed", 503);
+});
+app.get("/deployment-resolver/:setting", (c) => {
+	query();
+	const setting = c.req.param("setting");
+	if (setting === "off" || setting === "full") {
+		decideRequestLogs(setting);
+	}
+	return c.text("failed", 503);
+});
+
+const requestId = "338384dc-f3ce-4356-af5d-d967191aab5c";
+const visit = async (path: string, headers: Record<string, string> = {}) =>
+	await app.request(path, {
+		headers: { "X-Request-Id": requestId, ...headers },
+	});
+
+const sdk = new NodeSDK({
+	spanProcessors: [new SimpleSpanProcessor(exporter)],
+	instrumentations: [],
+	autoDetectResources: false,
+});
+beforeAll(() => sdk.start());
+afterAll(async () => await sdk.shutdown());
+
+const diagnostics = vi.fn();
+beforeEach(() => {
+	vi.stubEnv("PLOY_DIAGNOSTICS_ENABLED", "true");
+	vi.spyOn(logger, "info").mockImplementation(diagnostics);
+	diagnostics.mockClear();
+	exporter.reset();
+});
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.unstubAllEnvs();
+});
+
+const spans = () => exporter.getFinishedSpans().map((span) => span.name);
+
+describe("a request of a project with request logs off", () => {
+	it("leaves neither a span nor a diagnostic event", async () => {
+		const response = await visit("/runtime/project", {
+			[REQUEST_LOGS_HEADER]: "off",
+		});
+		expect(response.status).toBe(503);
+		expect(spans()).toEqual([]);
+		expect(diagnostics).not.toHaveBeenCalled();
+		expect(response.headers.has("X-Ploy-Cause-Event-Id")).toBe(false);
+	});
+
+	it("leaves neither if only the lookup finds out", async () => {
+		await visit("/deployment-resolver/off");
+		expect(spans()).toEqual([]);
+		expect(diagnostics).not.toHaveBeenCalled();
+	});
+
+	it("leaves neither if the lookup fails before it finds out", async () => {
+		await visit("/deployment-resolver/failed");
+		expect(spans()).toEqual([]);
+		expect(diagnostics).not.toHaveBeenCalled();
+	});
+});
+
+describe("other requests", () => {
+	it("are traced and reported as before", async () => {
+		await visit("/runtime/project");
+		expect(spans()).toEqual(["redis get", "GET /runtime/:projectId"]);
+		expect(diagnostics).toHaveBeenCalledWith("Request diagnostic", {
+			diagnostic: expect.objectContaining({ requestId, status: 503 }),
+		});
+	});
+
+	it("are reported once the lookup says so, but a lookup is never traced", async () => {
+		await visit("/deployment-resolver/full");
+		expect(spans()).toEqual([]);
+		expect(diagnostics).toHaveBeenCalledOnce();
+	});
+});

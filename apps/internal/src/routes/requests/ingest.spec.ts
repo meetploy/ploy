@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@meetploy/logger";
 
 const publishRequestLogEntry = vi.fn();
-const resolveDeploymentId = vi.fn();
+const resolveHostRequestLogs = vi.fn();
+const SCOPE = {
+	projectId: "project_1",
+	organizationId: "organization_1",
+	deploymentId: "deployment_123",
+	keepsRequestLogs: true,
+};
 const recordAnalyticsRequestLink = vi.fn();
 const findDeployment = vi.fn();
 
@@ -20,7 +26,7 @@ vi.mock("@meetploy/db", async (importOriginal) => {
 });
 
 vi.mock("@/services/deployment-resolver.js", () => ({
-	resolveDeploymentId,
+	resolveHostRequestLogs,
 }));
 
 vi.mock("@meetploy/cache", async (importOriginal) => {
@@ -52,7 +58,7 @@ async function ingest(body: Record<string, unknown>): Promise<unknown> {
 describe("request log ingestion", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		resolveDeploymentId.mockResolvedValue("deployment_123");
+		resolveHostRequestLogs.mockResolvedValue(SCOPE);
 		publishRequestLogEntry.mockResolvedValue(undefined);
 		findDeployment.mockResolvedValue({ projectId: "project_1" });
 		recordAnalyticsRequestLink.mockResolvedValue(true);
@@ -136,7 +142,7 @@ describe("request log ingestion from an older handler", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		resolveDeploymentId.mockResolvedValue("deployment_123");
+		resolveHostRequestLogs.mockResolvedValue(SCOPE);
 		publishRequestLogEntry.mockResolvedValue(undefined);
 	});
 
@@ -156,7 +162,7 @@ describe("request log ingestion from an older handler", () => {
 			url: `https://example.ploy.dev${path}`,
 			origin: "https://example.ploy.dev//login",
 		});
-		expect(resolveDeploymentId).toHaveBeenCalledWith("example.ploy.dev");
+		expect(resolveHostRequestLogs).toHaveBeenCalledWith("example.ploy.dev");
 	});
 
 	it.each([
@@ -192,7 +198,7 @@ describe("request log ingestion from an older handler", () => {
 
 	it("does not log a value when the request cannot be stored", async () => {
 		const log = vi.spyOn(logger, "error").mockReturnValue(undefined);
-		resolveDeploymentId.mockRejectedValue(new Error("db down"));
+		resolveHostRequestLogs.mockRejectedValue(new Error("db down"));
 		const { requestsRoutes } = await import("./ingest.js");
 		const response = await requestsRoutes.request("/ingest", {
 			method: "POST",

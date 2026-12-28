@@ -364,7 +364,11 @@ Also built in:
 
 ## Local development
 
-`ploy dev` runs the same endpoints against a local SQLite database. Email and password, sign-in links, and passkeys work on `localhost` out of the box; emails land in the dev dashboard's local inbox. To try social sign-in locally, put the provider credentials in your project's `.env`; see [Social sign-in](/auth/social#local-development).
+`ploy dev` runs the same endpoints against a local SQLite database, at `/_ploy/auth/*` on your app's own address. Email and password, sign-in links, and passkeys work on `localhost` out of the box; emails land in the dev dashboard's local inbox. To try social sign-in locally, put the provider credentials in your project's `.env`; see [Social sign-in](/auth/social#local-development).
+
+`allow_signups` and `require_email_verification` in `ploy.yaml` apply the first time a project runs locally with `auth`. After that, the dev dashboard's auth settings decide, and later edits in `ploy.yaml` have no effect. When you leave `allow_signups` out, sign-up is open locally, but closed in production. A local database from an earlier version takes the values from `ploy.yaml` once, unless you changed its auth settings in the dashboard. Local databases from before November 2026 keep their settings; change them in the dev dashboard. Local accounts stay in every case.
+
+Browsers share cookies between all ports of a host. If you run two projects at once and want to be signed in to both, open each on its own name, such as `http://shop.localhost:3000` and `http://admin.localhost:3100`.
 
 ## Integrations
 

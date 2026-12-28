@@ -1,4 +1,7 @@
-import type { SandboxCapabilityProfile } from "./sandbox-policy.js";
+import type {
+	SandboxCapabilityProfile,
+	SandboxMachineType,
+} from "./sandbox-policy.js";
 
 export const BUILD_SANDBOX_PREFIX = "ploy-build:";
 // Same value as sandbox-core's PRIVATE_EXECUTION_SANDBOX_PREFIX.
@@ -84,6 +87,10 @@ export interface SandboxProcessInfo {
 
 /**
  * Client handle for a single sandbox instance. Returned by env.<binding>.get(id).
+ *
+ * If the sandbox does not become ready, an operation can reject with `code`
+ * "sandbox_initialization_failed": the call ran no command, and the same call
+ * may be sent again for the same sandbox.
  */
 export interface SandboxClient {
 	/** The user-supplied sandbox identifier. */
@@ -140,6 +147,16 @@ export interface SandboxClient {
 	 * sandbox service is older; then nothing was stopped.
 	 */
 	stop?: (options: SandboxStopOptions) => Promise<SandboxStopResult>;
+	/**
+	 * What became of the deletion that `destroy()` asked for, also days later:
+	 * `destroy()` resolves even if the sandbox provider refuses to delete the
+	 * machine. Answers from Ploy's own data; launches, resumes and touches nothing,
+	 * and no other call waits for it. Absent on a Ploy that does not know the
+	 * question. Rejects if there is no answer: with `code` "unsupported" when the
+	 * sandbox service is older, and "timeout" when it did not answer within 5
+	 * seconds.
+	 */
+	deletionState?: () => Promise<SandboxDeletionState>;
 }
 
 export interface SandboxSessionOptions {
@@ -210,6 +227,11 @@ export interface SandboxLaunchOptions {
 	/** Trusted operator recipe only; customer worker launch options cannot set this. */
 	capabilityProfile?: SandboxCapabilityProfile;
 	launchPolicyKey?: string;
+	/**
+	 * Set by the project policy only: go on with the existing machine in the size
+	 * it has, or fail. Never create one, and leave the record as it was on failure.
+	 */
+	resumeOnly?: boolean;
 	sleepAfterS?: number;
 	keepAlive?: boolean;
 	envVars?: Record<string, string>;
@@ -252,19 +274,42 @@ export interface SandboxInspectionCapabilities {
 	 * cannot enforce it refuses the call.
 	 */
 	readonly launchTtlSeconds?: true;
+	/**
+	 * True only when the platform knows that the sandbox provider applies
+	 * `machineType` (Boat). Absent otherwise, for example on Docker or while the
+	 * platform does not know it yet. Read it again on each request instead of
+	 * storing it. `get(id, { machineType })` sends the size either way, and a
+	 * provider that cannot apply it refuses the call.
+	 */
+	readonly launchMachineType?: true;
 }
 /** Options of `get(id, options)`, applied when an action launches the sandbox. */
 export interface SandboxGetOptions {
 	/**
 	 * Absolute lifetime of the sandbox VM in seconds if a call through this
 	 * client launches or resumes it (any call except `inspect`,
-	 * `resourceRecord`, `stop` and `destroy`).
+	 * `resourceRecord`, `deletionState`, `stop` and `destroy`).
 	 * Can only shorten the default: project recipe policies refuse values above
 	 * their approved TTL. Does not change a sandbox that is already running.
 	 * A provider that cannot enforce a TTL refuses every such call with status
 	 * 400; only local development ignores the option there.
 	 */
 	ttlSeconds?: number;
+	/**
+	 * Machine size if a call through this client launches or resumes the sandbox:
+	 * `small` (2 CPUs, 4 GB), `default` (4 CPUs, 8 GB) or `large` (8 CPUs, 16 GB).
+	 * It belongs to the call, like `ttlSeconds`, and is not remembered: send it
+	 * with every `get`. Without it, a project with a sandbox recipe gets `small`,
+	 * also when a bigger sandbox is resumed; any other project gets the
+	 * provider's default, and a resumed sandbox keeps its size. One from before
+	 * the project's present recipe always keeps its size, and a resume that names
+	 * another one fails. Does not change a sandbox that is already running.
+	 *
+	 * If the provider refuses the size, the launch or resume fails; no other size
+	 * is used instead. A provider that cannot apply a size refuses every such
+	 * call with status 400; only local development ignores the option there.
+	 */
+	machineType?: SandboxMachineType;
 }
 /** Answer of `canStart()`, at most 60 seconds old. */
 export type SandboxStartCheck =
@@ -329,6 +374,25 @@ export interface SandboxStopResult {
 	 */
 	outcome: "accepted" | "already_stopped" | "not_found" | "refused" | "unclear";
 }
+/**
+ * "accepted": the provider took the deletion, or no longer has the machine. It
+ * erases in the background, and Ploy does not record when that ends, so this
+ * never says that the files are gone. "refused": a machine of this sandbox is
+ * stopped, but the provider refused to delete it and its files; Ploy keeps
+ * trying. "none": there was nothing to delete, or a private lease deals with it.
+ */
+export type SandboxDeletion = "accepted" | "refused" | "none";
+/** Answer of `deletionState()`. */
+export interface SandboxDeletionState {
+	/**
+	 * "refused" also if the sandbox was started again since. "accepted" only for a
+	 * sandbox that was destroyed on request and is not in use again, also if it
+	 * never had a machine. Only refusals that Ploy recorded are known.
+	 */
+	state: SandboxDeletion;
+	/** With "refused": when the first refusal came, in milliseconds since the epoch. */
+	refusedSince?: number;
+}
 export type SandboxInspectionState =
 	| "running"
 	| "stopped"
@@ -362,6 +426,13 @@ export interface SandboxNamespace {
 	 * not answer within 1750 ms.
 	 */
 	canStart?: () => Promise<SandboxStartCheck>;
+	/**
+	 * A call on the client starts the sandbox if needed. If the provider refuses
+	 * that start, the call ran no command and can reject with `code` "capacity"
+	 * (no room right now: wait up to a minute, then send the same call again) or
+	 * "start_limit" (the hourly or daily limit is used up: give up for now, every
+	 * try fails until it resets).
+	 */
 	get: (id: string, options?: SandboxGetOptions) => SandboxClient;
 }
 

@@ -1,0 +1,26 @@
+/** A project's request logs setting: every request stored, or only counted. */
+export type RequestLogsSetting = "full" | "off";
+
+/**
+ * On a response, `off` tells the edge not to keep a record of the request. On
+ * the request a deployment's worker receives, it tells the tail worker how to
+ * treat what that worker logs; it is absent while request logs are "full".
+ */
+export const REQUEST_LOGS_HEADER = "X-Ploy-Request-Logs";
+
+/** `system_setting` row that lets projects turn their request logs off. */
+export const REQUEST_LOGS_SETTING_ID = "project_request_logs";
+
+/**
+ * How long a change takes at most until every request follows it, with the
+ * default cache times: 30 seconds in the deployment resolver and 5 in the
+ * handler.
+ */
+export const REQUEST_LOGS_CHANGE_SECONDS = 35;
+
+const HOUR_MS = 3_600_000;
+
+/** The full hour a time falls into. */
+export function fullHour(time: Date | number): Date {
+	return new Date(Math.floor(Number(time) / HOUR_MS) * HOUR_MS);
+}

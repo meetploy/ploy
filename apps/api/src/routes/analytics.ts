@@ -2,18 +2,20 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { sumBreakdown } from "@/lib/analytics-breakdown.js";
+import { sumBreakdown, sumStatusCodes } from "@/lib/analytics-breakdown.js";
 import {
 	analyticsMetricSchema,
 	analyticsSummarySchema,
 	analyticsTimeRangeSchema,
 	analyticsTimeSeries,
+	readAnalyticsHours,
+	requestLogsSchema,
 	summarizeAnalyticsHours,
 } from "@/lib/analytics-hourly.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
 import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
 
-import { AnalyticsDimension, db } from "@meetploy/db";
+import { AnalyticsDimension } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -63,6 +65,7 @@ const getSummaryRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						requestLogs: requestLogsSchema,
 						summary: analyticsSummarySchema,
 					}),
 				},
@@ -81,7 +84,7 @@ analyticsRoutes.openapi(getSummaryRoute, async (c) => {
 	const { id } = c.req.param();
 	const { timeRange } = c.req.valid("query");
 
-	await verifyProjectAccess(user.id, id);
+	const { requestLogs } = await verifyProjectAccess(user.id, id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
@@ -89,15 +92,12 @@ analyticsRoutes.openapi(getSummaryRoute, async (c) => {
 	}
 
 	// Aggregate from hourly buckets
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-	});
+	const hourlyData = await readAnalyticsHours([id], threshold);
 
-	return c.json({ summary: summarizeAnalyticsHours(hourlyData) });
+	return c.json({
+		requestLogs,
+		summary: summarizeAnalyticsHours(hourlyData),
+	});
 });
 
 // ============================================================================
@@ -149,14 +149,7 @@ analyticsRoutes.openapi(getTimeSeriesRoute, async (c) => {
 	// Generate all hourly buckets for the time range
 	const buckets = generateHourlyBuckets(timeRange);
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-		orderBy: { periodStart: "asc" },
-	});
+	const hourlyData = await readAnalyticsHours([id], threshold);
 
 	const data = analyticsTimeSeries(buckets, hourlyData, metric);
 
@@ -324,17 +317,7 @@ analyticsRoutes.openapi(getStatusCodesRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const rows = await sumBreakdown(
-		[id],
-		AnalyticsDimension.STATUS_CODE,
-		threshold,
-	);
-
-	const statusCodes = rows
-		.map((row) => ({ statusCode: row.key, count: row.count }))
-		.sort((a, b) => a.statusCode.localeCompare(b.statusCode));
-
-	return c.json({ statusCodes });
+	return c.json({ statusCodes: await sumStatusCodes([id], threshold) });
 });
 
 export default analyticsRoutes;

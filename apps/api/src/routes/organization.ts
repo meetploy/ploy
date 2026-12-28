@@ -122,6 +122,7 @@ const projectSchema = z.object({
 	deployIgnoredBranches: z.string().nullable(),
 	deploySkipMarkers: z.array(z.string()),
 	deploymentProtection: z.enum(["none", "previews", "all"]),
+	requestLogs: z.enum(["full", "off"]),
 	latestDeployment: z
 		.object({
 			id: z.string(),

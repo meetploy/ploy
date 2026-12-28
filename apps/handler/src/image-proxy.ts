@@ -1,4 +1,3 @@
-import { formatError } from "@/error.js";
 import {
 	assetObjectKey,
 	createS3Client,
@@ -8,6 +7,8 @@ import {
 	type S3EnvBindings,
 	isPrivateNextJsCachePath,
 } from "@/load.js";
+
+import { report } from "./report.js";
 
 interface InternetBinding {
 	fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
@@ -230,9 +231,7 @@ export async function handleImageProxy(
 				},
 			});
 		} catch (error) {
-			const formattedError = formatError(error);
-			// eslint-disable-next-line no-console
-			console.error("Failed to fetch external image:", formattedError);
+			report("error", "Failed to fetch external image:", error);
 			return new Response("Failed to fetch external image", { status: 500 });
 		}
 	}
@@ -264,9 +263,7 @@ export async function handleImageProxy(
 			contentEncoding = response.headers.get("content-encoding");
 		}
 	} catch (error) {
-		const formattedError = formatError(error);
-		// eslint-disable-next-line no-console
-		console.error("Failed to fetch image from S3:", formattedError);
+		report("error", "Failed to fetch image from S3:", error);
 	}
 
 	if (!body) {

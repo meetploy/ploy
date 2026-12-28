@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 
-import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
+import {
+	BUILD_SANDBOX_PREFIX,
+	isSandboxMachineType,
+	SANDBOX_MACHINE_TYPES,
+	verifySandboxToken,
+} from "@meetploy/shared";
 
 import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { validateInspectionOptions } from "./inspection.js";
@@ -68,13 +73,32 @@ export function isProviderUnavailable(error: unknown): boolean {
 	return false;
 }
 
+interface StartRefusal {
+	code: "start_limit" | "capacity";
+	startLimit?: { window: string; limit: number; used: number };
+}
+
+/**
+ * The provider's refusal to start a machine that a caller can act on. The
+ * manager wraps every failed start, so the refusal is its cause.
+ */
+function startRefusal(error: unknown): StartRefusal | undefined {
+	const failure = error instanceof SandboxLaunchError ? error.cause : error;
+	if (!(failure instanceof Error) || !("code" in failure)) {
+		return undefined;
+	}
+	return failure.code === "start_limit" || failure.code === "capacity"
+		? (failure as Error & StartRefusal)
+		: undefined;
+}
+
+/** Invalid caller launch options: a 400, never a provider error. */
+export class SandboxLaunchOptionsError extends Error {}
+
 /**
  * Log the failure with a request id and, in production, return only that id:
  * error text can carry paths, provider responses or command output.
  */
-/** Invalid caller launch options: a 400, never a provider error. */
-export class SandboxLaunchOptionsError extends Error {}
-
 function serverError(
 	action: string,
 	error: unknown,
@@ -106,24 +130,25 @@ function serverError(
 			{ status },
 		);
 	}
+	const refusal = startRefusal(error);
 	if (
 		(action === "launch" || action === "resume") &&
-		error instanceof Error &&
-		"code" in error &&
-		error.code === "start_limit"
+		refusal?.code === "start_limit"
 	) {
-		const startLimit = (
-			error as { startLimit?: { window: string; limit: number; used: number } }
-		).startLimit;
+		const { startLimit } = refusal;
 		const subject = isBuild ? "Build sandbox" : "Sandbox";
-		const window = startLimit
-			? ` (${String(startLimit.used)}/${String(startLimit.limit)} starts this ${startLimit.window})`
-			: "";
+		// The numbers are those of Ploy's own account with the provider, and this
+		// text reaches build logs and the dashboard.
+		const window =
+			startLimit && !isProduction()
+				? ` (${String(startLimit.used)}/${String(startLimit.limit)} starts this ${startLimit.window})`
+				: "";
 		// Logged as an error so operators are notified: every launch fails until
 		// the provider's start window resets or the plan is raised.
 		logger.error(`${subject} start limit reached`, {
 			action,
 			...startLimit,
+			...launchContext,
 		});
 		return Response.json(
 			{
@@ -133,12 +158,8 @@ function serverError(
 			{ status: 429 },
 		);
 	}
-	if (
-		action === "launch" &&
-		error instanceof Error &&
-		"code" in error &&
-		error.code === "capacity"
-	) {
+	if (action === "launch" && refusal?.code === "capacity") {
+		logger.warn("Sandbox launch failed: no capacity", launchContext);
 		return Response.json(
 			{ error: "Build capacity temporarily unavailable", code: "capacity" },
 			{ status: 503 },
@@ -167,13 +188,28 @@ function serverError(
 		error: message,
 		requestId,
 		...launchContext,
+		...(refusal ? { code: refusal.code } : {}),
 	});
+	// On every other call that starts the sandbox, status and text stay those of
+	// any failed call; the code tells the caller to wait, not to try again at once.
+	if (error instanceof SandboxLaunchError && refusal) {
+		return Response.json(
+			{
+				error: isProduction() ? `Sandbox ${action} failed` : message,
+				code: refusal.code,
+				requestId,
+			},
+			{ status: 500 },
+		);
+	}
 	return Response.json(
 		{
 			error: isProduction() ? `Sandbox ${action} failed` : message,
 			...(action === "launch" && isStartTimeout(error)
 				? { code: "start_timeout" }
-				: {}),
+				: error instanceof SandboxLaunchError
+					? { code: error.code }
+					: {}),
 			requestId,
 		},
 		{ status: 500 },
@@ -207,12 +243,15 @@ interface ProcessRequest {
  * the provider default a launch without it gets, and project recipe policies
  * bound it again by their approved TTL. A worker may set it only where the
  * runtime enforces it (`enforcesTtl`, the advertised `launchTtlSeconds`); on
- * any other provider it is refused rather than silently ignored.
+ * any other provider it is refused rather than silently ignored. The same goes
+ * for `machineType` (`appliesMachineType`), which is limited to the sizes open
+ * to workers; trusted callers such as builds may use others.
  */
 function workerLaunch(
 	resolved: ResolvedScope,
 	launch: SandboxLaunchOptions | undefined,
 	enforcesTtl: boolean,
+	appliesMachineType: boolean,
 ): SandboxLaunchOptions | undefined {
 	if (
 		launch?.ttlSeconds !== undefined &&
@@ -230,6 +269,18 @@ function workerLaunch(
 			"launch.ttlSeconds is not supported by this sandbox provider",
 		);
 	}
+	if (launch.machineType !== undefined) {
+		if (!isSandboxMachineType(launch.machineType)) {
+			throw new SandboxLaunchOptionsError(
+				`launch.machineType must be one of: ${SANDBOX_MACHINE_TYPES.join(", ")}`,
+			);
+		}
+		if (!appliesMachineType) {
+			throw new SandboxLaunchOptionsError(
+				"launch.machineType is not supported by this sandbox provider",
+			);
+		}
+	}
 	const maxSleepAfterS = Number(process.env.SANDBOX_SLEEP_AFTER_S ?? 600);
 	return {
 		envVars: launch.envVars,
@@ -241,6 +292,7 @@ function workerLaunch(
 			launch.ttlSeconds === undefined
 				? undefined
 				: Math.min(launch.ttlSeconds, workerTtlCeilingSeconds()),
+		machineType: launch.machineType,
 	};
 }
 
@@ -445,15 +497,24 @@ export function createSandboxRoutes(
 	const log = options.logger ?? defaultLogger;
 	// Every route that can launch or resume the sandbox (anything reaching
 	// `ensureRunning`) takes the caller's launch options through this, so a
-	// worker's TTL applies however the sandbox is woken.
+	// worker's TTL and machine size apply however the sandbox is woken.
 	const launchFor = (
 		resolved: ResolvedScope,
 		launch: SandboxLaunchOptions | undefined,
-	) => workerLaunch(resolved, launch, manager.launchTtlSeconds);
+	) =>
+		workerLaunch(
+			resolved,
+			launch,
+			manager.launchTtlSeconds,
+			manager.launchMachineType,
+		);
 
-	// What this provider enforces, for the worker binding's `capabilities`.
+	// What this provider applies, for the worker binding's `capabilities`.
 	routes.get("/capabilities", (c: Context) =>
-		c.json({ launchTtlSeconds: manager.launchTtlSeconds }),
+		c.json({
+			launchTtlSeconds: manager.launchTtlSeconds,
+			launchMachineType: manager.launchMachineType,
+		}),
 	);
 
 	async function resolveScope(
@@ -910,6 +971,20 @@ export function createSandboxRoutes(
 		}
 	});
 
+	// Answers from Ploy's own data; an older service answers 404 here as well.
+	routes.post("/:externalId/deletion-state", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		try {
+			return Response.json(await manager.deletionState(resolved.scope));
+		} catch (error) {
+			return serverError("deletion-state", error, log);
+		}
+	});
+
 	routes.post("/:externalId/processes/list", async (c: Context) => {
 		const body = await c.req.json<{
 			scope: SandboxScope;
@@ -1177,8 +1252,8 @@ export function createSandboxRoutes(
 		}
 		const { scope } = resolved;
 		try {
-			await manager.destroy(scope);
-			return Response.json({ ok: true });
+			const { deletion } = await manager.requestDeletion(scope);
+			return Response.json({ ok: true, deletion });
 		} catch (error) {
 			return serverError(
 				"destroy",

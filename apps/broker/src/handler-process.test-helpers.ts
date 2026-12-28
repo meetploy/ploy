@@ -24,6 +24,7 @@ export interface Effect {
 }
 
 export interface Handler {
+	publicPort: number;
 	preflightPort: number;
 	kill: (signal: NodeJS.Signals) => void;
 	isRunning: () => boolean;
@@ -120,25 +121,25 @@ export async function startHandlers(deployment: Deployment) {
 		return `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
 	}
 
-	/** Starts a handler on an address of its own, such as 127.0.0.2. */
-	async function start(
+	/** Starts a handler, but does not wait until it can answer. */
+	async function launch(
 		name: string,
 		ip: string,
 		brokerUrl: string,
-	): Promise<Handler> {
+	): Promise<Handler & { output: () => string }> {
 		const platform = await startPlatform(name);
 		const publicPort = await freePort();
 		const workerd =
 			process.env.WORKERD_BIN ??
 			join(REPOSITORY, "apps/handler/node_modules/workerd/bin/workerd");
 		const preflightPort = await freePort();
-		// The image has one handler per container, so these ports are fixed.
-		const withOwnPorts = join(directory, name);
+		// The image has one handler per container, so this port is fixed.
+		const withOwnPort = join(directory, name);
 		writeFileSync(
-			withOwnPorts,
-			`#!/bin/sh\nexec "${workerd}" "$@" --socket-addr "http=${ip}:${String(publicPort)}" --socket-addr "preflight=${ip}:${String(preflightPort)}"\n`,
+			withOwnPort,
+			`#!/bin/sh\nexec "${workerd}" "$@" --socket-addr "preflight=${ip}:${String(preflightPort)}"\n`,
 		);
-		chmodSync(withOwnPorts, 0o755);
+		chmodSync(withOwnPort, 0o755);
 
 		let output = "";
 		const child = spawn(
@@ -149,7 +150,8 @@ export async function startHandlers(deployment: Deployment) {
 				env: {
 					PATH: process.env.PATH,
 					NODE_ENV: "production",
-					WORKERD_BIN: withOwnPorts,
+					WORKERD_BIN: withOwnPort,
+					HANDLER_HTTP_ADDR: `${ip}:${String(publicPort)}`,
 					HANDLER_INTERNAL_ADDR: `${ip}:${String(internalPort)}`,
 					PRIMARY_HANDLER_URL: `http://${ip}:${String(internalPort)}`,
 					BROKER_URL: brokerUrl,
@@ -177,33 +179,44 @@ export async function startHandlers(deployment: Deployment) {
 				signal: signal as NodeJS.Signals | null,
 			};
 		});
-		const isRunning = () => children.has(child);
+		return {
+			publicPort,
+			preflightPort,
+			kill: (signal) => child.kill(signal),
+			isRunning: () => children.has(child),
+			exited,
+			output: () => output,
+		};
+	}
+
+	/** Starts a handler on an address of its own, such as 127.0.0.2. */
+	async function start(
+		name: string,
+		ip: string,
+		brokerUrl: string,
+	): Promise<Handler> {
+		const handler = await launch(name, ip, brokerUrl);
 		for (;;) {
-			const up = await fetch(`http://${ip}:${String(publicPort)}/`, {
+			const up = await fetch(`http://${ip}:${String(handler.publicPort)}/`, {
 				headers: { Host: "localhost" },
 			}).then(
 				() => true,
 				() => false,
 			);
 			if (up) {
-				break;
+				return handler;
 			}
-			if (!isRunning()) {
-				throw new Error(`Handler exited while starting: ${output}`);
+			if (!handler.isRunning()) {
+				throw new Error(`Handler exited while starting: ${handler.output()}`);
 			}
 			await wait(50);
 		}
-		return {
-			preflightPort,
-			kill: (signal) => child.kill(signal),
-			isRunning,
-			exited,
-		};
 	}
 
 	return {
 		effects,
 		internalPort,
+		launch,
 		start,
 		close() {
 			for (const child of children) {
