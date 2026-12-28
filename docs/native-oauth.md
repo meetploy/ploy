@@ -22,7 +22,7 @@ Registrations have exactly `clientId`, `redirectUris` and `scopes`. Client IDs
 must be unique. Scopes are registered app-defined OAuth scope tokens (1–128
 printable ASCII characters, excluding spaces, double quotes and backslashes);
 `openid` is mandatory. `profile`/`email` control optional identity claims; other
-scopes are opaque to Ploy auth. `phantom` above is an example app scope, not a
+scopes are opaque to Ploy auth. `projects` above is an example app scope, not a
 platform permission. Invalid registrations fail closed. Removing a client or
 one of its granted scopes denies existing credentials on their next use.
 Registration removal is not durable grant revocation: restoring the same
@@ -44,8 +44,8 @@ organizations where you are an owner/admin. Members, viewers and non-members
 cannot list, read or mutate registrations.
 
 ```sh
-ploy api native-oauth client create --org <orgId> --name suneiro-desktop \
-  --redirect-uri http://127.0.0.1/callback --scope openid profile email phantom --json
+ploy api native-oauth client create --org <orgId> --name acme-desktop \
+  --redirect-uri http://127.0.0.1/callback --scope openid profile email projects --json
 ploy api native-oauth client list --org <orgId> --json
 ploy api native-oauth client get <clientId> --org <orgId> --json
 ploy api native-oauth client update <clientId> --org <orgId> \
@@ -60,7 +60,7 @@ Creation returns the immutable, globally unique audience
 characters. A caller cannot choose another organization's audience, claim an
 operator/env ID, rename an audience, or reuse a retired ID. The exact returned
 `clientId` must be configured in the native app and the relying service's
-issuer/client allowlist; it is not necessarily `suneiro-desktop`. These
+issuer/client allowlist; it is not necessarily `acme-desktop`. These
 commands do not alter local app settings, global credentials or deployments.
 
 API (all owner/admin-authorized):
@@ -89,7 +89,7 @@ immutable. CLI update uses `--redirect-uri`, `--scope`, `--public-login true|fal
 
 Registry clients are private by default: only members of the owning
 organization may authorize them. An owner/admin must explicitly enable
-`allowPublicLogin` for an external-user application such as Suneiro. Then new
+`allowPublicLogin` for an external-user application such as Acme. Then new
 Ploy users may sign up/sign in through the normal browser login and authorize
 the application, without joining its operator's organization.
 
@@ -97,7 +97,7 @@ the application, without joining its operator's organization.
 organization members. The page displays the application slug, owning
 organization name/ID, exact client ID, requested identity/application scopes,
 and callback address as escaped text. Approval only releases scoped identity:
-it does not create organization membership, platform permissions, or Phantom
+it does not create organization membership, platform permissions, or Acme
 tenant access. The relying application separately authorizes its own resources.
 
 The browser submits `POST /oauth/native/authorize` with form fields
@@ -128,7 +128,7 @@ Required query parameters:
 | Parameter               | Value                                                         |
 | ----------------------- | ------------------------------------------------------------- |
 | `response_type`         | `code`                                                        |
-| `client_id`             | Registered public client, e.g. `suneiro-desktop`              |
+| `client_id`             | Registered public client, e.g. `acme-desktop`                 |
 | `redirect_uri`          | Registered HTTPS URI or exact loopback path with runtime port |
 | `state`                 | Client-generated unpredictable value, 16–512 characters       |
 | `code_challenge`        | Unpadded base64url SHA-256 of verifier, 43 characters         |
@@ -152,7 +152,7 @@ Authorization-code form:
 
 ```text
 grant_type=authorization_code
-client_id=suneiro-desktop
+client_id=acme-desktop
 code=<callback-code>
 redirect_uri=http://127.0.0.1:49152/callback
 code_verifier=<original-verifier>
@@ -167,7 +167,7 @@ Refresh form:
 
 ```text
 grant_type=refresh_token
-client_id=suneiro-desktop
+client_id=acme-desktop
 refresh_token=<latest-refresh-token>
 ```
 
@@ -179,7 +179,7 @@ Success JSON:
   "token_type": "Bearer",
   "expires_in": 600,
   "refresh_token": "<opaque-refresh-token>",
-  "scope": "openid profile email phantom"
+  "scope": "openid profile email projects"
 }
 ```
 
@@ -205,9 +205,9 @@ Send `Authorization: Bearer <native-access-token>`. Success:
 ```json
 {
   "sub": "<stable-ploy-user-id>",
-  "aud": "suneiro-desktop",
-  "client_id": "suneiro-desktop",
-  "scope": "openid profile email phantom",
+  "aud": "acme-desktop",
+  "client_id": "acme-desktop",
+  "scope": "openid profile email projects",
   "name": "Example User",
   "picture": null,
   "email": "example@example.test",
@@ -221,12 +221,12 @@ sessions, refresh tokens, nor codes are accepted. Invalid/expired/revoked
 access tokens return HTTP 401 with `WWW-Authenticate: Bearer
 error="invalid_token"`.
 
-A consuming app such as Phantom must call this endpoint at its configured
+A consuming app such as Acme must call this endpoint at its configured
 trusted issuer and validate **both** `aud` and `client_id` against its pinned
-client allowlist, plus require `phantom` in the space-separated scope. It
+client allowlist, plus require `projects` in the space-separated scope. It
 must not accept caller-selected issuers, trust unvalidated profile claims, or
-reuse Ploy platform-session validation. `phantom` does not grant platform API
-access or select a tenant: Phantom independently maps the verified subject to
+reuse Ploy platform-session validation. `projects` does not grant platform API
+access or select a tenant: Acme independently maps the verified subject to
 its tenant membership/authorization. This is an identity exchange, not a full
 OpenID Connect provider: there is no ID token, discovery or JWKS endpoint.
 

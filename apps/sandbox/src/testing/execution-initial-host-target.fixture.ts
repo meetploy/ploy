@@ -3,7 +3,8 @@ export const INITIAL_HOST_PG_DOCKER_DSN =
 export const INITIAL_HOST_PG_NATIVE_DSN =
 	"postgres://postgres:PUBLIC-fixture-only@127.0.0.1:32849/ploytest_initial_host";
 export const INITIAL_HOST_PG_NATIVE_DIRECTORY =
-	"/Users/steebchen/projects/suneiro/suneiro-app/.empryo/tmp/tabs/t_mvuxslp5_4a3o312l1s04_13/initial-native-pg17-32849";
+	process.env.INITIAL_HOST_PG_NATIVE_DIRECTORY ??
+	"/opt/ploy-fixtures/initial-native-pg17-32849";
 export function initialHostPgPins(databaseUrl = INITIAL_HOST_PG_DOCKER_DSN) {
 	if (
 		databaseUrl !== INITIAL_HOST_PG_DOCKER_DSN &&

@@ -1,6 +1,6 @@
 # Request counters
 
-Every request is billed from its row in `request_log`. Request counters bill the same requests without such a row: they hold numbers only and nothing about a caller. They are used for projects whose [request logs are off](request-logs-setting.md). As long as no project turned them off, all tables and Redis keys below stay empty.
+Every request is counted from its row in `request_log`. Request counters count the same requests without such a row: they hold numbers only and nothing about a caller. They are used for projects whose [request logs are off](request-logs-setting.md). As long as no project turned them off, all tables and Redis keys below stay empty.
 
 ## What is kept
 
@@ -36,7 +36,7 @@ Redis is shared with the caches. The counters are one hash with up to ten fields
 - Both together stay below 50 MB.
 - No key expires, so the policy `volatile-lru` never drops a counter to make room. If nothing can be dropped, a request is counted whole or not at all.
 
-## Same bill
+## Same count
 
 Both prices are linear and are not rounded, so the price of a sum is the sum of the prices. `apps/worker/src/services/request-counters.spec.ts` sends the same traffic through the request log and through the counters and compares credits, CPU usage and the monthly limit. This holds for whole milliseconds of CPU time, which is what the runtime reports. `request_log.cpu_time` is a single-precision number, so it would round a value with more than about seven digits, while the counters would not.
 
