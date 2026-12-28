@@ -179,7 +179,7 @@ All endpoints are served on your app's domain at `/_ploy/auth/*` and use the `pl
 | `/me`                       | GET       | The current user                                            |
 | `/signout`                  | POST      | Revoke the current session                                  |
 | `/email/verify/request`     | POST      | Send the verification email again                           |
-| `/email/verify`             | GET       | Verification link target                                    |
+| `/email/verify`             | GET, POST | Verification link, and its **Verify** button                |
 | `/email/verify/continue`    | POST      | Sign in the waiting sign-up browser once verified           |
 | `/password/forgot`          | POST      | Email a password reset link                                 |
 | `/password/reset`           | POST      | Set a new password with a reset token                       |

@@ -2646,6 +2646,8 @@ export const projectAuthBinding = snakeCase.table(
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(true), // Require email verification
+		// Sign in from the email verification link only in the sign-up browser.
+		verificationLinkSameBrowser: boolean().notNull().default(false),
 		requireName: boolean().notNull().default(false), // Require name during signup
 		// Shown to the app's users instead of the project name; null shows that.
 		displayName: text(),

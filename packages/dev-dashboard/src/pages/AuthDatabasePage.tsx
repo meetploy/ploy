@@ -99,6 +99,8 @@ function AuthSettingsPanel({
 	const [requireEmailVerification, setRequireEmailVerification] = useState(
 		settings.requireEmailVerification,
 	);
+	const [verificationLinkSameBrowser, setVerificationLinkSameBrowser] =
+		useState(settings.verificationLinkSameBrowser);
 	const [requireName, setRequireName] = useState(settings.requireName);
 	const [cookieDomain, setCookieDomain] = useState(settings.cookieDomain ?? "");
 
@@ -117,6 +119,7 @@ function AuthSettingsPanel({
 			...sessions,
 			allowSignups,
 			requireEmailVerification,
+			verificationLinkSameBrowser,
 			requireName,
 			cookieDomain: cookieDomain.trim() || null,
 		});
@@ -129,6 +132,7 @@ function AuthSettingsPanel({
 		sessions.sessionCookieCacheMaxAge !== settings.sessionCookieCacheMaxAge ||
 		allowSignups !== settings.allowSignups ||
 		requireEmailVerification !== settings.requireEmailVerification ||
+		verificationLinkSameBrowser !== settings.verificationLinkSameBrowser ||
 		requireName !== settings.requireName ||
 		(cookieDomain.trim() || null) !== settings.cookieDomain;
 
@@ -242,6 +246,20 @@ function AuthSettingsPanel({
 					<Switch
 						checked={requireEmailVerification}
 						onCheckedChange={setRequireEmailVerification}
+					/>
+				</div>
+
+				<div className="flex items-center justify-between">
+					<div className="space-y-0.5">
+						<Label>Sign In Only in the Sign-up Browser</Label>
+						<p className="text-sm text-muted-foreground">
+							Elsewhere the verification link asks before it verifies the
+							address and does not sign in
+						</p>
+					</div>
+					<Switch
+						checked={verificationLinkSameBrowser}
+						onCheckedChange={setVerificationLinkSameBrowser}
 					/>
 				</div>
 

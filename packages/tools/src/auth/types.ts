@@ -130,6 +130,12 @@ export interface AuthSettings {
 	 * enforced while an email sender is configured.
 	 */
 	requireEmailVerification: boolean;
+	/**
+	 * Sign in from the email verification link only in the browser that signed
+	 * up; elsewhere the link asks for a click and only verifies the address. Off,
+	 * the first browser to open the link is signed in.
+	 */
+	verificationLinkSameBrowser?: boolean;
 	/** Enabled social providers with their credentials. */
 	providers: Partial<Record<AuthProviderId, OAuthCredentials>>;
 	/** Per-email wording overrides. */

@@ -41,10 +41,32 @@ Users who sign in with Google, Apple, or GitHub are verified when the provider c
 - Password and passkey sign-in for an unverified password account fail with `403` and code `email_not_verified`. The error only appears after the correct password, so it does not reveal which emails have accounts.
 - The [hosted sign-in page](/auth/hosted-pages) and `SignInForm` then offer **Resend verification email**.
 - Opening the verification link also signs the user in, so they never type their password twice. It does so on any device the first time it verifies the address. After that, only in the browser that signed up or was refused with `email_not_verified`, so the link is not a lasting login for anyone it is forwarded to; elsewhere it just reports the address as verified.
+- To sign in only in the browser that signed up, see [Where the link signs in](#where-the-link-signs-in).
 - A page waiting in the sign-up browser can poll `POST /email/verify/continue`: it answers `403 email_not_verified` until the address is verified, wherever that happens, then starts the session. Without the browser's pending-verification cookie it answers `401 no_pending_verification`.
 - A [sign-in link](#sign-in-links) or [code](#sign-in-codes) always works: using it proves the address.
 
 The setting has no effect while auth emails are off, so users are never locked out by an email that can't be sent.
+
+### Where the link signs in
+
+**Sign in only in the browser that signed up** under **Auth → Settings → Emails** decides what the verification link does elsewhere. It is off by default.
+
+|                             | Off                                                               | On                                                         |
+| --------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------- |
+| Browser that signed up      | Verifies the address and signs in                                 | Verifies the address and signs in                          |
+| Any other browser or device | Verifies the address and signs in the first browser that opens it | Shows a **Verify** button; the user then signs in normally |
+
+With the setting on, opening the link elsewhere changes nothing until someone clicks the button, so email scanners don't use it up, and the link never signs in another browser.
+
+The browser that signed up gets no button. It is recognized by a cookie that Ploy sets after sign-up, or after a sign-in that was refused with `email_not_verified` for the correct password. A browser that is already signed in to the same account verifies the address without the button too.
+
+For a new production setup, `ploy.yaml` can seed the setting. Change an existing one in the dashboard or with `ploy api auth update <project> --org <organization-id> --verification-link-same-browser`.
+
+```yaml
+auth:
+  binding: AUTH_DB
+  verification_link_same_browser: true
+```
 
 ## Sign-in links
 
@@ -174,20 +196,21 @@ If your own server requests codes or resets for visitors, use the `PLOY_AUTH` bi
 
 ## Endpoints
 
-| Endpoint                | Method | Body                                | Description                                             |
-| ----------------------- | ------ | ----------------------------------- | ------------------------------------------------------- |
-| `/email/verify/request` | POST   | `{ email, redirect? }`              | Send the verification email again. Always returns `200` |
-| `/email/verify`         | GET    | `?token=&redirect=`                 | The link in the verification email                      |
-| `/magic-link`           | POST   | `{ email, redirect?, metadata? }`   | Email a sign-in link. Always returns `200`              |
-| `/magic-link/verify`    | GET    | `?token=&redirect=`                 | The link in the email: a page to confirm the sign-in    |
-| `/magic-link/verify`    | POST   | `{ token }`                         | Use the link and start a session. Returns `{ user }`    |
-| `/email-code`           | POST   | `{ email, redirect?, metadata? }`   | Email a sign-in code. Always returns `200`              |
-| `/email-code/verify`    | POST   | `{ email, code }`                   | Use the code and start a session. Returns `{ user }`    |
-| `/password/forgot`      | POST   | `{ email, redirect? }`              | Send a password reset email. Always returns `200`       |
-| `/password/reset`       | POST   | `{ token, password }`               | Set a new password with the token from the reset link   |
-| `/password/change`      | POST   | `{ currentPassword?, newPassword }` | Change or set the signed-in user's password             |
-| `/forgot-password`      | GET    | `?redirectTo=`                      | Hosted page to request a reset link                     |
-| `/reset-password`       | GET    | `?token=&redirectTo=`               | Hosted page to choose a new password                    |
+| Endpoint                | Method | Body                                | Description                                                                                                |
+| ----------------------- | ------ | ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `/email/verify/request` | POST   | `{ email, redirect? }`              | Send the verification email again. Always returns `200`                                                    |
+| `/email/verify`         | GET    | `?token=&redirect=`                 | The link in the verification email                                                                         |
+| `/email/verify`         | POST   | Form: `token`, `redirect?`          | The **Verify** button: verifies the address without signing in another browser, then goes on to `redirect` |
+| `/magic-link`           | POST   | `{ email, redirect?, metadata? }`   | Email a sign-in link. Always returns `200`                                                                 |
+| `/magic-link/verify`    | GET    | `?token=&redirect=`                 | The link in the email: a page to confirm the sign-in                                                       |
+| `/magic-link/verify`    | POST   | `{ token }`                         | Use the link and start a session. Returns `{ user }`                                                       |
+| `/email-code`           | POST   | `{ email, redirect?, metadata? }`   | Email a sign-in code. Always returns `200`                                                                 |
+| `/email-code/verify`    | POST   | `{ email, code }`                   | Use the code and start a session. Returns `{ user }`                                                       |
+| `/password/forgot`      | POST   | `{ email, redirect? }`              | Send a password reset email. Always returns `200`                                                          |
+| `/password/reset`       | POST   | `{ token, password }`               | Set a new password with the token from the reset link                                                      |
+| `/password/change`      | POST   | `{ currentPassword?, newPassword }` | Change or set the signed-in user's password                                                                |
+| `/forgot-password`      | GET    | `?redirectTo=`                      | Hosted page to request a reset link                                                                        |
+| `/reset-password`       | GET    | `?token=&redirectTo=`               | Hosted page to choose a new password                                                                       |
 
 `redirect` and `redirectTo` accept a path or a URL on your app's origin, like everywhere else in Ploy Auth. `/email/verify/request`, `/magic-link`, `/email-code`, and `/password/forgot` return `403` with code `email_unavailable` while auth emails are off, `/magic-link` returns `magic_link_disabled` while sign-in links are off, and `/email-code` returns `email_code_disabled` while sign-in codes are off. `GET /config` reports `emailVerificationRequired`, `passwordResetEnabled`, `magicLink`, and `emailCode` so you can adapt your own UI.
 
