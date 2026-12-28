@@ -118,10 +118,10 @@ export function BackgroundTriggers({ docsUrl }: { docsUrl: string }) {
 					<div>
 						<h3 className="text-xl font-bold tracking-tight">Email</h3>
 						<p className="mt-3 text-pretty leading-relaxed text-muted-foreground">
-							Send from your own domain or a ploy.email address, and receive
-							mail in code that can reply in the same thread. Sending is
-							switched on after we review what you plan to send. A receive-only
-							inbox works right away.
+							On our cloud, send from your own domain or a ploy.email address,
+							and receive mail in code that can reply in the same thread.
+							Sending is switched on after we review what you plan to send. A
+							receive-only inbox works right away.
 						</p>
 						<a href={`${docsUrl}/email`} className={linkClassName}>
 							Email docs

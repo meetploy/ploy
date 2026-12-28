@@ -22,12 +22,12 @@ export const faqItems: FaqItem[] = [
 	{
 		question: "How is Ploy different from Vercel or Netlify?",
 		answer:
-			"Ploy is an open-source deployment platform with the backend included: databases, queues, crons, email, durable workflows, state, file storage, sandboxes, auth, and model access ship with every project, and you can self-host the entire platform for free. Vercel and Netlify focus on hosting request/response frontends on proprietary platforms, with the backend left to add-ons. That difference matters most for apps with real backends and for agents, which run long, call tools, hold state, and fail halfway through.",
+			"Ploy is an open-source deployment platform with the backend included: databases, queues, crons, durable workflows, state, file storage, sandboxes, auth, and model access ship with every project, and you can self-host it for free. The managed cloud adds email. Vercel and Netlify focus on hosting request/response frontends on proprietary platforms, with the backend left to add-ons. That difference matters most for apps with real backends and for agents, which run long, call tools, hold state, and fail halfway through.",
 	},
 	{
 		question: "Can Ploy run crons and send email?",
 		answer:
-			"Yes, both are part of the platform. Crons are named schedules in ploy.yaml with up to one-second precision, evaluated in UTC. Workers send email from your own domain or a ploy.email address and receive it in an email() handler that can reply or forward. Sending is enabled per organization after a manual review; a receive-only inbox needs no approval.",
+			"Yes. Crons work on the managed cloud and when you self-host: they are named schedules in ploy.yaml with up to one-second precision, evaluated in UTC. Email is part of the managed cloud. Workers send email from your own domain or a ploy.email address and receive it in an email() handler that can reply or forward. Sending is enabled per organization after a manual review; a receive-only inbox needs no approval.",
 	},
 	{
 		question: "What happens when a job fails halfway through?",
