@@ -572,7 +572,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 				question:
 					"What happens if a run is still going when the next one is due?",
 				answer:
-					"A cron trigger never overlaps with itself. The next run waits for the current one, and it is skipped if the earlier run is still going more than a minute past the scheduled time.",
+					"The next run waits for the current one, and it is skipped if the earlier run is still going more than a minute past the scheduled time. A run can take up to 15 minutes on Free, and 60 minutes on Pro, Enterprise and self-hosted Ploy. After that it is recorded as failed and is not started again. The schedule continues, although the code of that run may still be running.",
 			},
 			{
 				question: "What is the difference between cron and timers?",
@@ -850,7 +850,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 	auth: {
 		seoTitle: "User authentication for React and Next.js apps",
 		seoDescription:
-			"Ploy Auth adds sign-up and sign-in with email, passkeys, Google, Apple, and GitHub in one line of ploy.yaml, with users stored in a database you own.",
+			"Ploy Auth adds sign-up and sign-in with email, passkeys, Google, Apple, and GitHub in one line of ploy.yaml, with users stored in a database attached to your project.",
 		answer: {
 			question: "How do I add user authentication to my app?",
 			text: "Add auth: with a database binding to ploy.yaml and deploy. Ploy Auth creates the user tables in a SQLite database attached to your project, serves sign-up, sign-in, and session endpoints on your own domain, and ships React components for the forms. Email and password, passkeys, Google, Apple, and GitHub sign-in are toggled per project in the dashboard.",
@@ -870,7 +870,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			},
 			{
 				title: "Read the user on the server",
-				body: "Server-side helpers verify the session and return the user, who is a row in your own database that you can join against.",
+				body: "Server-side helpers verify the session and return the user, who is a row in a database attached to your project that you can join against.",
 			},
 		],
 		limits: {
@@ -905,7 +905,7 @@ export const featureSeo: Record<string, FeatureSeo> = {
 			{
 				question: "Is Ploy Auth an alternative to a hosted auth service?",
 				answer:
-					"Yes, when your app runs on Ploy. It covers sign-up, sign-in, sessions, passkeys, social providers, and React components, and it is included on every plan, with the data in your own database rather than a third party's.",
+					"Yes, when your app runs on Ploy. It covers sign-up, sign-in, sessions, passkeys, social providers, and React components, and it is included on every plan, with the data in a database attached to your project that you can query yourself.",
 			},
 		],
 		guides: [guide.start, guide.nextjs],

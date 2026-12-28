@@ -15,11 +15,35 @@ const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 const STACKED_MARKS = /\p{M}{10}/u;
 
-const MARKUP = /[<>@]|:\/\/|\{\{|\}\}/;
+/** Markup, addresses, placeholders and the start of a mail encoded word. */
+const MARKUP = /[<>@\\]|=\?|:\/\/|\{\{|\}\}/;
 
-/** Text mail programs link: domains, IP addresses, schemes, phone numbers. */
+/** Text mail programs link: domains, IP addresses, schemes that start a word. */
 const LINK =
-	/\bwww\.\S|[^\s.]\.\p{L}[\p{L}\p{M}]|\d+(?:\.\d+){3}|(?:mailto|tel|sms|file|https?):\S|\d(?:[\s().+/-]*\d){6}/iu;
+	/\bwww\.\S|[^\s.]\.\p{L}[\p{L}\p{M}]|\d+(?:\.\d+){3}|(?:^|\P{Script=Latin})(?:mailto|tel|sms|file|https?):\S/iu;
+
+/** Seven or more digits, with the marks phone numbers are written with. */
+const DIGIT_RUN = /(?:\+[\s(]*)?\d(?:[\s().+/-]*\d){6,}/g;
+
+const YEAR_RANGE = /^((?:19|20)\d{2}) ?[/-] ?((?:19|20)\d{2})$/;
+
+/**
+ * The name as a reader sees it, for the checks only: full-width and styled
+ * characters, dots and dashes as plain ones. ™ and ℠ are signs, not letters.
+ */
+function asRead(name: string): string {
+	return name
+		.replace(/[^™℠]+/gu, (part) => part.normalize("NFKC"))
+		.replace(/。/g, ".")
+		.replace(/\p{Dash}/gu, "-");
+}
+
+function hasPhoneNumber(text: string): boolean {
+	return (text.match(DIGIT_RUN) ?? []).some((run) => {
+		const years = YEAR_RANGE.exec(run);
+		return !years || years[1] >= years[2];
+	});
+}
 
 export type AuthDisplayNameResult =
 	| { ok: true; name: string | null }
@@ -57,13 +81,14 @@ export function normalizeAuthDisplayName(
 				"The display name must be a single line without invisible characters",
 		};
 	}
-	if (MARKUP.test(name)) {
+	const read = asRead(name);
+	if (MARKUP.test(name) || MARKUP.test(read)) {
 		return {
 			ok: false,
-			error: "The display name cannot contain <, >, @, ://, {{ or }}",
+			error: "The display name cannot contain <, >, @, =?, \\, ://, {{ or }}",
 		};
 	}
-	if (LINK.test(name)) {
+	if (LINK.test(read) || hasPhoneNumber(read)) {
 		return {
 			ok: false,
 			error:

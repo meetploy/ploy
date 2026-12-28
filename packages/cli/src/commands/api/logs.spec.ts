@@ -315,6 +315,20 @@ describe("logs command", () => {
 			);
 		});
 
+		it("says that request logs are off", async () => {
+			mockClient.GET.mockResolvedValue({
+				data: { requestLogs: "off", logs: [], total: 0, limit: 100 },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runLogs(["proj123", "--type", "request", "--json"]);
+			expect(consoleOutput).toEqual(["[]"]);
+			expect(consoleErrorOutput).toEqual([
+				"Request logs are off: new requests are not recorded.",
+			]);
+		});
+
 		it("normalizes --type requests to request", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: { logs: [], total: 0, limit: 100 },

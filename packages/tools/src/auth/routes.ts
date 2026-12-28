@@ -38,7 +38,11 @@ import {
 	resetPasswordMessage,
 	verifyEmailMessage,
 } from "./emails.js";
-import { accountChangedError, AuthHttpError } from "./errors.js";
+import {
+	accountChangedError,
+	AuthHttpError,
+	invalidCredentialsError,
+} from "./errors.js";
 import {
 	AUTH_METADATA_MAX_BYTES,
 	AuthHookFailedError,
@@ -371,7 +375,8 @@ async function assertHumanChallenge(
 			"challenge_required",
 		);
 	}
-	if (!(await rt.humanChallenge.verify(token, rt.clientIp))) {
+	const ip = rt.anonymous ? null : rt.clientIp;
+	if (!(await rt.humanChallenge.verify(token, ip))) {
 		throw new AuthHttpError(
 			400,
 			"The verification challenge failed. Please try again.",
@@ -534,10 +539,8 @@ async function startSession(
 	c: AuthContext,
 	rt: AuthRuntime,
 	user: StoredUser,
+	checkedHash?: string,
 ): Promise<void> {
-	const previous = verifySessionToken(sessionToken(c, rt) ?? "", rt.secret);
-	clearPreviousCookieScope(c, rt, SESSION_COOKIE, previous?.cookieDomain);
-	clearSessionFresh(c, rt);
 	const { token, sessionId, expiresAt } = createSessionToken(
 		user.id,
 		user.email,
@@ -546,13 +549,23 @@ async function startSession(
 		rt.cookieDomain,
 		sessionLifetime(rt.settings),
 	);
-	await insertForUser(rt, user, rt.tables.sessions, {
-		id: sessionId,
-		user_id: user.id,
-		token_hash: hashToken(token),
-		expires_at: expiresAt.toISOString(),
-		created_at: now(),
-	});
+	await insertForUser(
+		rt,
+		user,
+		rt.tables.sessions,
+		{
+			id: sessionId,
+			user_id: user.id,
+			token_hash: hashToken(token),
+			expires_at: expiresAt.toISOString(),
+			created_at: now(),
+		},
+		checkedHash,
+	);
+	// Only now, so a refused sign-in leaves the browser's cookies alone.
+	const previous = verifySessionToken(sessionToken(c, rt) ?? "", rt.secret);
+	clearPreviousCookieScope(c, rt, SESSION_COOKIE, previous?.cookieDomain);
+	clearSessionFresh(c, rt);
 	if (rt.cookieDomain) {
 		// A host-only cookie from before the domain was set would shadow this one.
 		deleteCookie(c, SESSION_COOKIE, { path: "/" });
@@ -578,7 +591,12 @@ function hookEvent<T extends object>(
 	rt: AuthRuntime,
 	fields: T,
 ): AuthHookEventBase & T {
-	return { id: randomUUID(), occurredAt: now(), ip: rt.clientIp, ...fields };
+	return {
+		id: randomUUID(),
+		occurredAt: now(),
+		ip: rt.anonymous ? null : rt.clientIp,
+		...fields,
+	};
 }
 
 /** Send an after hook in the background; it never fails the request. */
@@ -790,7 +808,8 @@ async function createUser(
 
 /**
  * Start a session after `beforeSignIn` allowed it; a sign-up approved by
- * `beforeSignUp` skips that check.
+ * `beforeSignUp` skips that check. For a password sign-in, `user` must carry the
+ * hash the password was checked against, see `insertForUser`.
  */
 async function signIn(
 	c: AuthContext,
@@ -811,10 +830,14 @@ async function signIn(
 			},
 		);
 	}
+	const checkedHash =
+		source.method === "password" ? (user.password_hash ?? "") : undefined;
 	const tokens =
-		transport === "token" ? await issueNativeSession(rt, user) : null;
+		transport === "token"
+			? await issueNativeSession(rt, user, checkedHash)
+			: null;
 	if (!tokens) {
-		await startSession(c, rt, user);
+		await startSession(c, rt, user, checkedHash);
 	}
 	notify(rt, "afterSignIn", { user: publicUser, ...source });
 	return tokens;
@@ -1398,10 +1421,11 @@ async function sendSignInEmail(
  */
 async function requestSignInEmail(
 	c: AuthContext,
-	rt: AuthRuntime,
+	requestRt: AuthRuntime,
 	kind: "magic_link" | "email_code",
 ): Promise<Response> {
 	const body = await readJson(c);
+	const rt = withClientIp(c, requestRt, body);
 	const email = readEmail(body);
 	await assertHumanChallenge(c, rt, body);
 	const metadata = readMetadata(body, false);
@@ -1578,6 +1602,33 @@ function assertFormOrigin(c: AuthContext, rt: AuthRuntime): void {
 	}
 }
 
+/**
+ * Replace an outdated hash of `password` unless the stored one changed since it
+ * was checked, and return the user's current hash. A concurrent sign-in may
+ * have upgraded it first; after a reset or change `password` no longer matches
+ * and the sign-in fails like a wrong password.
+ */
+async function upgradePasswordHash(
+	rt: AuthRuntime,
+	userId: string,
+	password: string,
+	checkedHash: string,
+): Promise<string> {
+	const upgraded = await hashPassword(password);
+	await rt.store.execute(
+		`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
+		[upgraded, now(), userId, checkedHash],
+	);
+	const current = (await findUserById(rt, userId))?.password_hash;
+	if (
+		!current ||
+		(current !== upgraded && !(await verifyPassword(password, current)).valid)
+	) {
+		throw invalidCredentialsError();
+	}
+	return current;
+}
+
 /** The user a reset token belongs to, while it is unexpired and unused. */
 async function findResetUser(
 	rt: AuthRuntime,
@@ -1690,6 +1741,7 @@ function isScreeningExempt(rt: AuthRuntime, user: StoredUser): boolean {
 async function isClientIpBlocked(rt: AuthRuntime): Promise<boolean> {
 	return Boolean(
 		rt.settings.blockAbusiveIps === true &&
+			!rt.anonymous &&
 			rt.clientIp &&
 			rt.isAbusiveIp &&
 			(await rt.isAbusiveIp(rt.clientIp)),
@@ -2502,13 +2554,33 @@ export function createAuthRoutes(
 		}),
 	);
 
+	// The pages above send their forms with a script. A browser that has not run
+	// it, or does not, posts the form to the page itself: open the page again and
+	// read nothing. The address is relative, because the mount path varies.
+	for (const page of [
+		"sign-in",
+		"sign-up",
+		"forgot-password",
+		"reset-password",
+	]) {
+		app.post(`/${page}`, (c) => {
+			c.header("Cache-Control", "no-store");
+			return c.redirect(`${page}${new URL(c.req.url).search}`, 303);
+		});
+	}
+
 	app.post(
 		"/signup",
-		handle(async (c, rt) => {
-			requirePassword(rt);
-			requireSignups(rt);
-			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+		handle(async (c, requestRt) => {
+			requirePassword(requestRt);
+			requireSignups(requestRt);
 			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			// Public sign-ups always use the cookie, whatever they ask for.
+			const transport = isBrowserRequest(c)
+				? "cookie"
+				: requestedTransport(c, body);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const email = readEmail(body);
 			await assertHumanChallenge(c, rt, body);
 			await assertSignupAllowed(rt, email);
@@ -2537,14 +2609,22 @@ export function createAuthRoutes(
 			);
 			await sendVerificationEmail(rt, user, optionalString(body, "redirect"));
 			if (requiresVerification(rt, user)) {
-				rememberPendingVerification(c, rt, user);
+				if (transport === "cookie") {
+					rememberPendingVerification(c, rt, user);
+				}
 				return c.json({
 					user: toPublicUser(user),
 					emailVerificationRequired: true,
 				});
 			}
-			await signIn(c, rt, user, { ...source, newUser: true });
-			return c.json({ user: toPublicUser(user) });
+			const session = await signIn(
+				c,
+				rt,
+				user,
+				{ ...source, newUser: true },
+				transport,
+			);
+			return c.json(sessionResponse(c, toPublicUser(user), session));
 		}),
 	);
 
@@ -2562,30 +2642,21 @@ export function createAuthRoutes(
 			const user = await findUserByEmail(rt, email);
 			if (!user?.password_hash) {
 				await verifyDummyPassword(password);
-				throw new AuthHttpError(
-					401,
-					"Invalid credentials",
-					"invalid_credentials",
-				);
+				throw invalidCredentialsError();
 			}
 			const result = await verifyPassword(password, user.password_hash);
 			if (!result.valid) {
-				throw new AuthHttpError(
-					401,
-					"Invalid credentials",
-					"invalid_credentials",
-				);
+				throw invalidCredentialsError();
 			}
 			if (result.needsRehash) {
-				const passwordHash = await hashPassword(password);
-				await rt.store.execute(
-					`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
-					[passwordHash, now(), user.id, user.password_hash],
+				// The session and the pending verification cookie below are tied to
+				// the stored hash.
+				user.password_hash = await upgradePasswordHash(
+					rt,
+					user.id,
+					password,
+					user.password_hash,
 				);
-				// The pending verification cookie below is tied to the stored hash. If
-				// the password changed meanwhile, this one was not stored and matches
-				// nothing.
-				user.password_hash = passwordHash;
 			}
 			if (transport === "cookie" && requiresVerification(rt, user)) {
 				rememberPendingVerification(c, rt, user);
@@ -2656,9 +2727,9 @@ export function createAuthRoutes(
 			// address. After that, only in the browser that proved the password
 			// (sign-up or a refused sign-in), so a forwarded or leaked mail is not
 			// a lasting login.
-			const samePasswordBrowser = takePendingVerification(c, rt, user);
+			const verified = (await findUserById(rt, user.id)) ?? user;
+			const samePasswordBrowser = takePendingVerification(c, rt, verified);
 			if (firstUse || samePasswordBrowser) {
-				const verified = (await findUserById(rt, user.id)) ?? user;
 				try {
 					await signIn(c, rt, verified, {
 						method: samePasswordBrowser ? "password" : "magic_link",
@@ -2709,10 +2780,11 @@ export function createAuthRoutes(
 
 	app.post(
 		"/password/forgot",
-		handle(async (c, rt) => {
-			requirePassword(rt);
-			requireEmailSender(rt);
+		handle(async (c, requestRt) => {
+			requirePassword(requestRt);
+			requireEmailSender(requestRt);
 			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
 			const email = readEmail(body);
 			await rateLimitEmailRequest(rt, email);
 			const user = await findUserByEmail(rt, email);
@@ -2726,10 +2798,11 @@ export function createAuthRoutes(
 
 	app.post(
 		"/password/reset",
-		handle(async (c, rt) => {
-			requirePassword(rt);
-			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+		handle(async (c, requestRt) => {
+			requirePassword(requestRt);
 			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const token = requireString(body, "token", "Token");
 			const password = requireString(body, "password", "Password");
 			const invalid = new AuthHttpError(

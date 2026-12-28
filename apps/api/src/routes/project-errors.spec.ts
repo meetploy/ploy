@@ -300,6 +300,7 @@ describe("project errors", () => {
 				timeout: 1,
 				application: 2,
 				platform: 0,
+				unknown: 0,
 			},
 		});
 		expect(body.plan).toBe("pro");

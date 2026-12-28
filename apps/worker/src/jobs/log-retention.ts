@@ -1,10 +1,7 @@
 import {
 	and,
 	db,
-	eq,
-	inArray,
 	isNotNull,
-	lt,
 	sql,
 	tables,
 	withStatementTimeout,
@@ -18,22 +15,30 @@ import {
 	cleanupWebAnalyticsBeyondRetention,
 } from "@meetploy/tools/web-analytics";
 
-import type { SQLWrapper } from "@meetploy/db";
+import type { SQL, SQLWrapper, Table } from "@meetploy/db";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Rows deleted per statement. Kept small so each delete stays cheap. */
-const DELETE_BATCH_SIZE = 2000;
+/** Rows deleted per statement. Kept small so that no delete is slow. */
+const DELETE_BATCH_SIZE = 500;
 /**
- * Max delete batches per table per job run. Bounds how much cleanup work a
+ * Deployments or organizations one statement looks at. Finding out that a
+ * deployment has nothing to delete costs an index probe, so a statement over
+ * all of them is slow even if it deletes nothing.
+ */
+const OWNER_PAGE_SIZE = 500;
+/**
+ * Rows deleted per table and group in one run. Bounds how much cleanup work a
  * single run performs so the job never monopolizes the database; the hourly
  * schedule drains any backlog over subsequent runs.
  */
-const MAX_BATCHES_PER_TABLE = 25;
+const MAX_ROWS_PER_TABLE = 50_000;
+/** Web analytics deletes from two tables at once and counts both. */
+const MAX_WEB_ANALYTICS_ROWS = 2 * MAX_ROWS_PER_TABLE;
 /** Per-statement timeout so a slow delete fails fast instead of piling up. */
 const DELETE_TIMEOUT_MS = 30_000;
 /** Pause between delete batches to leave room for foreground queries. */
-const BATCH_PAUSE_MS = 250;
+const BATCH_PAUSE_MS = 50;
 
 interface RetentionGroup {
 	/** The plan, suffixed with the window when organizations override it. */
@@ -45,6 +50,9 @@ interface RetentionGroup {
 
 type RetentionTx = Parameters<Parameters<typeof withStatementTimeout>[1]>[0];
 type LogTable = typeof tables.requestLog | typeof tables.liveLog;
+type AnalyticsTable =
+	| typeof tables.analyticsVisitor
+	| typeof tables.analyticsBreakdown;
 
 async function sleep(ms: number): Promise<void> {
 	await new Promise<void>((resolve) => {
@@ -57,7 +65,7 @@ async function sleep(ms: number): Promise<void> {
  * organization's own `logRetentionDays`. Shortest windows run first.
  *
  * Deployment ids are deliberately *not* materialised here — the deployment-
- * scoped deletes below reach them through a subquery instead. Fetching every
+ * scoped deletes below read them a page at a time instead. Fetching every
  * deployment of every organization on a plan grew linearly and forever.
  */
 async function getRetentionGroups(): Promise<RetentionGroup[]> {
@@ -93,31 +101,88 @@ async function getRetentionGroups(): Promise<RetentionGroup[]> {
 }
 
 /**
- * Delete rows in bounded batches via an id subquery so each statement stays
- * small. Returns the number of deleted rows and whether more work remains.
+ * Delete rows in bounded batches so each statement stays small: for every page
+ * of owners, until none of their rows are left or the run's share of the table
+ * is used up. Every batch commits on its own and nothing is remembered between
+ * runs, so a run that breaks off is continued by the next one.
  */
+async function deletePaged<Page>(
+	label: string,
+	pages: AsyncIterable<Page> | Iterable<Page>,
+	deleteBatch: (page: Page) => Promise<number>,
+	maxRows = MAX_ROWS_PER_TABLE,
+): Promise<number> {
+	let deleted = 0;
+
+	for await (const page of pages) {
+		let rowCount: number;
+		do {
+			if (deleted >= maxRows) {
+				logger.info("Log retention reached batch limit for this run", {
+					table: label,
+					deleted,
+				});
+				return deleted;
+			}
+			rowCount = await deleteBatch(page);
+			deleted += rowCount;
+			await sleep(BATCH_PAUSE_MS);
+		} while (rowCount >= DELETE_BATCH_SIZE);
+	}
+
+	return deleted;
+}
+
 async function deleteBatched(
 	label: string,
 	deleteBatch: () => Promise<number>,
-): Promise<{ deleted: number; hasMore: boolean }> {
-	let deleted = 0;
+	maxRows?: number,
+): Promise<number> {
+	return await deletePaged(label, [undefined], deleteBatch, maxRows);
+}
 
-	for (let batch = 0; batch < MAX_BATCHES_PER_TABLE; batch++) {
-		const rowCount = await deleteBatch();
-		deleted += rowCount;
+/** A list as one parameter, however long it is. */
+function textArray(values: readonly string[]): SQL {
+	return sql`${sql.param(values)}::text[]`;
+}
 
-		if (rowCount < DELETE_BATCH_SIZE) {
-			return { deleted, hasMore: false };
+/** The ids of the group's deployments, a page at a time. */
+async function* deploymentPages(
+	group: RetentionGroup,
+): AsyncGenerator<string[]> {
+	let after = "";
+	for (;;) {
+		const deployments = await db.query.deployment.findMany({
+			columns: { id: true },
+			where: {
+				id: { gt: after },
+				project: {
+					RAW: (project) =>
+						sql`${project.organizationId} = any(${textArray(group.organizationIds)})`,
+				},
+			},
+			orderBy: { id: "asc" },
+			limit: OWNER_PAGE_SIZE,
+		});
+		const ids = deployments.map((deployment) => deployment.id);
+		if (ids.length > 0) {
+			yield ids;
 		}
-
-		await sleep(BATCH_PAUSE_MS);
+		if (ids.length < OWNER_PAGE_SIZE) {
+			return;
+		}
+		after = ids[ids.length - 1];
 	}
+}
 
-	logger.info("Log retention reached batch limit for this run", {
-		table: label,
-		deleted,
-	});
-	return { deleted, hasMore: true };
+function* organizationPages(organizationIds: string[]): Generator<string[]> {
+	for (
+		let start = 0;
+		start < organizationIds.length;
+		start += OWNER_PAGE_SIZE
+	) {
+		yield organizationIds.slice(start, start + OWNER_PAGE_SIZE);
+	}
 }
 
 function logTableName(table: LogTable): string {
@@ -160,10 +225,32 @@ async function deleteLogRows(
 }
 
 /**
- * Probe expired logs per deployment using its retention-time index. Ordering
- * and limiting inside the lateral subquery avoids scanning retained rows;
- * the outer limit bounds the whole delete batch.
+ * Selects up to a batch of the owners' rows from before the cutoff. The probe
+ * per owner walks an index on owner and time from the oldest row on, so
+ * retained rows are not read; the outer limit bounds the whole batch.
  */
+function expiredRows(options: {
+	table: Table;
+	key: SQLWrapper;
+	owner: SQLWrapper;
+	time: SQLWrapper;
+	ownerIds: string[];
+	cutoff: Date;
+	where?: SQL;
+}): SQL {
+	const { table, key, owner, time, ownerIds, cutoff, where } = options;
+	return sql`
+		select expired.key from unnest(${textArray(ownerIds)}) as owner(id)
+		cross join lateral (
+			select ${key} as key from ${table}
+			where ${owner} = owner.id
+				and ${time} < ${cutoff.toISOString()}::timestamp
+				${where ? sql`and ${where}` : sql``}
+			order by ${time} limit ${DELETE_BATCH_SIZE}
+		) expired
+		limit ${DELETE_BATCH_SIZE}`;
+}
+
 async function cleanupDeploymentLogs(
 	group: RetentionGroup,
 	table: LogTable,
@@ -171,37 +258,25 @@ async function cleanupDeploymentLogs(
 		| typeof tables.requestLog.timestamp
 		| typeof tables.liveLog.createdAt,
 ): Promise<number> {
-	const { deleted } = await deleteBatched(logTableName(table), async () => {
-		return await withStatementTimeout(DELETE_TIMEOUT_MS, async (tx) => {
-			const expired = tx
-				.select({ id: table.id })
-				.from(table)
-				.where(
-					and(
-						eq(table.deploymentId, tables.deployment.id),
-						lt(retentionColumn, group.cutoff),
-					),
-				)
-				.orderBy(retentionColumn)
-				.limit(DELETE_BATCH_SIZE)
-				.as("expired");
-
-			const expiredIds = tx
-				.select({ id: expired.id })
-				.from(tables.deployment)
-				.innerJoin(
-					tables.project,
-					eq(tables.project.id, tables.deployment.projectId),
-				)
-				.crossJoinLateral(expired)
-				.where(inArray(tables.project.organizationId, group.organizationIds))
-				.limit(DELETE_BATCH_SIZE);
-
-			return await deleteLogRows(tx, table, expiredIds);
-		});
-	});
-
-	return deleted;
+	return await deletePaged(
+		logTableName(table),
+		deploymentPages(group),
+		async (deploymentIds) =>
+			await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+				deleteLogRows(
+					tx,
+					table,
+					expiredRows({
+						table,
+						key: table.id,
+						owner: table.deploymentId,
+						time: retentionColumn,
+						ownerIds: deploymentIds,
+						cutoff: group.cutoff,
+					}),
+				),
+			),
+	);
 }
 
 /**
@@ -211,53 +286,63 @@ async function cleanupDeploymentLogs(
  * reaches logs only through a deployment's organization, so these rows would
  * otherwise be kept forever. The recursive query is a loose index scan: one
  * descent of the deployment-leading index per distinct deployment, instead of
- * reading every log row.
+ * reading every log row. Each statement takes a page of them.
  */
-async function findOrphanedLogDeployments(table: LogTable): Promise<string[]> {
-	return await withStatementTimeout(DELETE_TIMEOUT_MS, async (tx) => {
-		const result = await tx.execute<{ deployment_id: string }>(sql`
-			with recursive owners as (
-				(select ${table.deploymentId} as id from ${table} order by ${table.deploymentId} limit 1)
-				union all
-				select (
-					select ${table.deploymentId} from ${table}
-					where ${table.deploymentId} > owners.id
-					order by ${table.deploymentId} limit 1
+async function* orphanedLogDeploymentPages(
+	table: LogTable,
+): AsyncGenerator<string[]> {
+	let after = "";
+	for (;;) {
+		const { rows } = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+			tx.execute<{ id: string; orphaned: boolean }>(sql`
+				with recursive owners as (
+					(
+						select ${table.deploymentId} as id, 1 as position from ${table}
+						where ${table.deploymentId} > ${after}
+						order by ${table.deploymentId} limit 1
+					)
+					union all
+					select (
+						select ${table.deploymentId} from ${table}
+						where ${table.deploymentId} > owners.id
+						order by ${table.deploymentId} limit 1
+					), owners.position + 1
+					from owners
+					where owners.id is not null and owners.position < ${OWNER_PAGE_SIZE}
 				)
-				from owners where owners.id is not null
-			)
-			select owners.id as deployment_id from owners
-			where owners.id is not null
-				and not exists (
+				select owners.id, not exists (
 					select 1 from ${tables.deployment} where ${tables.deployment.id} = owners.id
-				)`);
-		return result.rows.map((row) => row.deployment_id);
-	});
+				) as orphaned
+				from owners where owners.id is not null
+				order by owners.position`),
+		);
+		const orphaned = rows.filter((row) => row.orphaned).map((row) => row.id);
+		if (orphaned.length > 0) {
+			yield orphaned;
+		}
+		if (rows.length < OWNER_PAGE_SIZE) {
+			return;
+		}
+		after = rows[rows.length - 1].id;
+	}
 }
 
 async function cleanupOrphanedLogs(table: LogTable): Promise<number> {
-	const deploymentIds = await findOrphanedLogDeployments(table);
-	if (deploymentIds.length === 0) {
-		return 0;
-	}
-
-	const { deleted } = await deleteBatched(
+	return await deletePaged(
 		`${logTableName(table)}:orphaned`,
-		async () =>
+		orphanedLogDeploymentPages(table),
+		async (deploymentIds) =>
 			await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
 				deleteLogRows(
 					tx,
 					table,
-					tx
-						.select({ id: table.id })
-						.from(table)
-						.where(inArray(table.deploymentId, deploymentIds))
-						.limit(DELETE_BATCH_SIZE),
+					sql`
+						select ${table.id} from ${table}
+						where ${table.deploymentId} = any(${textArray(deploymentIds)})
+						limit ${DELETE_BATCH_SIZE}`,
 				),
 			),
 	);
-
-	return deleted;
 }
 
 async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
@@ -280,33 +365,29 @@ async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
 	// Only delete entries that billing and insights aggregation have both
 	// fully handled, so no usage is ever dropped before it is accounted for.
 	// Billing is tracked by billedAt; processedAt only means "ingested".
-	const { deleted } = await deleteBatched("db_usage_log", async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
-			tx.delete(tables.dbUsageLog).where(
-				inArray(
-					tables.dbUsageLog.id,
-					tx
-						.select({ id: tables.dbUsageLog.id })
-						.from(tables.dbUsageLog)
-						.where(
-							and(
-								inArray(
-									tables.dbUsageLog.organizationId,
-									group.organizationIds,
-								),
-								lt(tables.dbUsageLog.createdAt, group.cutoff),
-								isNotNull(tables.dbUsageLog.billedAt),
-								isNotNull(tables.dbUsageLog.insightsProcessedAt),
-							),
-						)
-						.limit(DELETE_BATCH_SIZE),
+	return await deletePaged(
+		"db_usage_log",
+		organizationPages(group.organizationIds),
+		async (organizationIds) => {
+			const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+				tx.delete(tables.dbUsageLog).where(
+					sql`${tables.dbUsageLog.id} = any(array(${expiredRows({
+						table: tables.dbUsageLog,
+						key: tables.dbUsageLog.id,
+						owner: tables.dbUsageLog.organizationId,
+						time: tables.dbUsageLog.createdAt,
+						ownerIds: organizationIds,
+						cutoff: group.cutoff,
+						where: and(
+							isNotNull(tables.dbUsageLog.billedAt),
+							isNotNull(tables.dbUsageLog.insightsProcessedAt),
+						),
+					})}))`,
 				),
-			),
-		);
-		return result.rowCount ?? 0;
-	});
-
-	return deleted;
+			);
+			return result.rowCount ?? 0;
+		},
+	);
 }
 
 /**
@@ -318,46 +399,28 @@ async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
  */
 async function cleanupAnalyticsRows(
 	group: RetentionGroup,
-	table: typeof tables.analyticsVisitor | typeof tables.analyticsBreakdown,
+	table: AnalyticsTable,
 ): Promise<number> {
-	const label =
+	return await deletePaged(
 		table === tables.analyticsVisitor
 			? "analytics_visitor"
-			: "analytics_breakdown";
-	const { deleted } = await deleteBatched(label, async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) => {
-			const expired = tx
-				.select({ rowId: sql<string>`${table}.ctid`.as("row_id") })
-				.from(table)
-				.where(
-					and(
-						eq(table.deploymentId, tables.deployment.id),
-						lt(table.periodStart, group.cutoff),
-					),
-				)
-				.orderBy(table.periodStart)
-				.limit(DELETE_BATCH_SIZE)
-				.as("expired");
-
-			const expiredRowIds = tx
-				.select({ rowId: expired.rowId })
-				.from(tables.deployment)
-				.innerJoin(
-					tables.project,
-					eq(tables.project.id, tables.deployment.projectId),
-				)
-				.crossJoinLateral(expired)
-				.where(inArray(tables.project.organizationId, group.organizationIds))
-				.limit(DELETE_BATCH_SIZE);
-
-			return tx
-				.delete(table)
-				.where(sql`${table}.ctid = ANY(ARRAY(${expiredRowIds}))`);
-		});
-		return result.rowCount ?? 0;
-	});
-
-	return deleted;
+			: "analytics_breakdown",
+		deploymentPages(group),
+		async (deploymentIds) => {
+			const expired = expiredRows({
+				table,
+				key: sql`${table}.ctid`,
+				owner: table.deploymentId,
+				time: table.periodStart,
+				ownerIds: deploymentIds,
+				cutoff: group.cutoff,
+			});
+			const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+				tx.delete(table).where(sql`${table}.ctid = any(array(${expired}))`),
+			);
+			return result.rowCount ?? 0;
+		},
+	);
 }
 
 /**
@@ -381,67 +444,76 @@ async function cleanupAnalyticsBreakdowns(
 async function cleanupWebAnalyticsRetention(
 	group: RetentionGroup,
 ): Promise<number> {
-	const { deleted } = await deleteBatched("web_analytics_retention", () =>
-		cleanupWebAnalyticsBeyondRetention(
-			group.organizationIds,
-			group.cutoff,
-			DELETE_BATCH_SIZE,
-		),
+	return await deletePaged(
+		"web_analytics_retention",
+		organizationPages(group.organizationIds),
+		(organizationIds) =>
+			cleanupWebAnalyticsBeyondRetention(
+				organizationIds,
+				group.cutoff,
+				DELETE_BATCH_SIZE,
+			),
+		MAX_WEB_ANALYTICS_ROWS,
 	);
-	return deleted;
 }
 
 /** Received email is kept for this long on every plan. */
 const EMAIL_INBOUND_RETENTION_DAYS = 30;
 
-async function cleanupEmailInbound(): Promise<number> {
-	const cutoff = new Date(Date.now() - EMAIL_INBOUND_RETENTION_DAYS * DAY_MS);
-	const { deleted } = await deleteBatched("email_inbound", async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
-			tx
-				.delete(tables.emailInbound)
-				.where(
-					inArray(
-						tables.emailInbound.id,
-						tx
-							.select({ id: tables.emailInbound.id })
-							.from(tables.emailInbound)
-							.where(lt(tables.emailInbound.createdAt, cutoff))
-							.limit(DELETE_BATCH_SIZE),
-					),
-				),
-		);
-		return result.rowCount ?? 0;
-	});
-	return deleted;
+/** The organizations' email received more than `days` ago, up to a batch. */
+function receivedBefore(
+	organizationIds: string[],
+	days: number,
+	where?: SQL,
+): SQL {
+	return sql`${tables.emailInbound.id} = any(array(${expiredRows({
+		table: tables.emailInbound,
+		key: tables.emailInbound.id,
+		owner: tables.emailInbound.organizationId,
+		time: tables.emailInbound.createdAt,
+		ownerIds: organizationIds,
+		cutoff: new Date(Date.now() - days * DAY_MS),
+		where,
+	})}))`;
 }
 
-async function expireEmailInboundObjects(): Promise<number> {
-	const cutoff = new Date(Date.now() - EMAIL_INBOUND_OBJECT_DAYS * DAY_MS);
-	const { deleted } = await deleteBatched("email_inbound.s3_key", async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
-			tx
-				.update(tables.emailInbound)
-				.set({ s3Key: null })
-				.where(
-					inArray(
-						tables.emailInbound.id,
-						tx
-							.select({ id: tables.emailInbound.id })
-							.from(tables.emailInbound)
-							.where(
-								and(
-									lt(tables.emailInbound.createdAt, cutoff),
-									isNotNull(tables.emailInbound.s3Key),
-								),
-							)
-							.limit(DELETE_BATCH_SIZE),
+async function cleanupEmailInbound(organizationIds: string[]): Promise<number> {
+	return await deletePaged(
+		"email_inbound",
+		organizationPages(organizationIds),
+		async (page) => {
+			const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+				tx
+					.delete(tables.emailInbound)
+					.where(receivedBefore(page, EMAIL_INBOUND_RETENTION_DAYS)),
+			);
+			return result.rowCount ?? 0;
+		},
+	);
+}
+
+async function expireEmailInboundObjects(
+	organizationIds: string[],
+): Promise<number> {
+	return await deletePaged(
+		"email_inbound.s3_key",
+		organizationPages(organizationIds),
+		async (page) => {
+			const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+				tx
+					.update(tables.emailInbound)
+					.set({ s3Key: null })
+					.where(
+						receivedBefore(
+							page,
+							EMAIL_INBOUND_OBJECT_DAYS,
+							isNotNull(tables.emailInbound.s3Key),
+						),
 					),
-				),
-		);
-		return result.rowCount ?? 0;
-	});
-	return deleted;
+			);
+			return result.rowCount ?? 0;
+		},
+	);
 }
 
 /**
@@ -451,6 +523,7 @@ async function expireEmailInboundObjects(): Promise<number> {
  */
 export async function processLogRetentionJob(): Promise<void> {
 	const groups = await getRetentionGroups();
+	const organizationIds = groups.flatMap((group) => group.organizationIds);
 	const failures: { step: string; error: unknown }[] = [];
 
 	// A failing table (e.g. a statement timeout) must not block cleanup of the
@@ -529,24 +602,22 @@ export async function processLogRetentionJob(): Promise<void> {
 		["live_log:orphaned", () => cleanupOrphanedLogs(tables.liveLog)],
 		[
 			"product_analytics_event",
-			async () =>
-				(
-					await deleteBatched("product_analytics_event", () =>
-						cleanupExpiredProductAnalytics(DELETE_BATCH_SIZE),
-					)
-				).deleted,
+			() =>
+				deleteBatched("product_analytics_event", () =>
+					cleanupExpiredProductAnalytics(DELETE_BATCH_SIZE),
+				),
 		],
 		[
 			"web_analytics",
-			async () =>
-				(
-					await deleteBatched("web_analytics", () =>
-						cleanupExpiredWebAnalytics(DELETE_BATCH_SIZE),
-					)
-				).deleted,
+			() =>
+				deleteBatched(
+					"web_analytics",
+					() => cleanupExpiredWebAnalytics(DELETE_BATCH_SIZE),
+					MAX_WEB_ANALYTICS_ROWS,
+				),
 		],
-		["email_inbound", cleanupEmailInbound],
-		["email_inbound.s3_key", expireEmailInboundObjects],
+		["email_inbound", () => cleanupEmailInbound(organizationIds)],
+		["email_inbound.s3_key", () => expireEmailInboundObjects(organizationIds)],
 	] as const) {
 		try {
 			const count = await cleanup();

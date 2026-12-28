@@ -573,7 +573,7 @@ To deploy your worker to Ploy:
 - **Use async/await** - Handle asynchronous operations properly
 - **Set appropriate headers** - Include `Content-Type` and caching headers
 - **Handle errors gracefully** - Always wrap code in try/catch blocks
-- **Log important events** - Use `console.log()` for debugging (visible in deployment logs)
+- **Log important events** - Use `console.log()` for debugging (visible in deployment logs). In the address of a request, Ploy stores `REDACTED` instead of the value of every parameter whose name says it is sensitive, such as `password`, `access_token`, `code` or `email`; what your code logs itself is stored unchanged.
 - **Validate input** - Check query parameters and request bodies
 - **Return proper status codes** - Use 200 for success, 404 for not found, 500 for errors
 

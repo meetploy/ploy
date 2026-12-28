@@ -1,6 +1,7 @@
-import { db } from "@meetploy/db";
+import { db, sql } from "@meetploy/db";
 import {
 	isNativeBoatPolicyTtl,
+	isSandboxMachineType,
 	NATIVE_BOAT_POLICY_DEFAULT_TTL_SECONDS,
 } from "@meetploy/shared";
 
@@ -13,6 +14,88 @@ import type { SandboxRecord } from "@meetploy/sandbox-core";
 import type { SandboxLaunchOptions, SandboxScope } from "@meetploy/shared";
 
 type NativePolicy = typeof tables.sandboxProjectPolicy.$inferSelect;
+type AllocatedSandbox = SandboxRecord & { containerId: string };
+
+const IMAGE_PREFIX = "boat-template:";
+
+/**
+ * `small` is what a launch gets that asks for no size, not the size of this
+ * machine. That stays out of the key: a sandbox must remain usable whatever
+ * size a call names, also after a rollback to a Ploy that knows only `small`.
+ */
+function nativePolicyKey(
+	projectId: string,
+	revision: number,
+	approvedTtlSeconds: number,
+): string {
+	return `db:${projectId}:${revision}:boat:small:${approvedTtlSeconds}`;
+}
+
+/** Whether `key` is, character for character, one an earlier revision gave out. */
+function isEarlierPolicyKey(
+	key: string,
+	projectId: string,
+	presentRevision: number,
+): boolean {
+	const [ttl, , , revision] = key.split(":").reverse().map(Number);
+	return (
+		Number.isSafeInteger(revision) &&
+		revision >= 1 &&
+		revision < presentRevision &&
+		isNativeBoatPolicyTtl(ttl) &&
+		key === nativePolicyKey(projectId, revision, ttl)
+	);
+}
+
+/**
+ * Whether this machine was made under an earlier native generation of the
+ * project. The key must name the project and an earlier revision, the receipt of
+ * the machine's own creation must carry the same key and snapshot, and the
+ * snapshot must come from a completed recipe operation of the project. Ploy
+ * keeps those operations as long as the project, also when the template is
+ * deleted at the provider.
+ */
+async function isEarlierGeneration(
+	scope: SandboxScope,
+	existing: AllocatedSandbox,
+	presentRevision: number,
+	database: Pick<typeof db, "query">,
+): Promise<boolean> {
+	const { launchPolicyKey: key, creationAttempt: receipt, image } = existing;
+	const snapshotId = image.slice(IMAGE_PREFIX.length);
+	if (
+		existing.organizationId !== scope.organizationId ||
+		existing.projectId !== scope.projectId ||
+		// Protection of a lease is proven for the present image only.
+		existing.protectedLease ||
+		!key ||
+		!isEarlierPolicyKey(key, scope.projectId, presentRevision) ||
+		!snapshotId ||
+		image !== `${IMAGE_PREFIX}${snapshotId}` ||
+		receipt?.provider !== "boat" ||
+		receipt.allocatedHandle !== existing.containerId ||
+		receipt.policyKey !== key ||
+		receipt.binding.snapshotId !== snapshotId
+	) {
+		return false;
+	}
+	const operation = await database.query.sandboxRecipeOperation.findFirst({
+		where: {
+			organizationId: scope.organizationId,
+			projectId: scope.projectId,
+			phase: "ready",
+			RAW: (table) => sql`${table.state}->>'snapshotId' = ${snapshotId}`,
+		},
+		columns: { id: true },
+	});
+	return operation !== undefined;
+}
+
+function isAllocated(
+	existing: SandboxRecord | null,
+): existing is AllocatedSandbox {
+	return Boolean(existing?.containerId) && existing?.status !== "destroyed";
+}
 
 /** A policy can select only a completed platform operation, never a caller-asserted snapshot. */
 export async function resolveNativeProjectLaunch(
@@ -70,7 +153,8 @@ export async function resolveNativeProjectLaunch(
 	}
 	const approvedTtlSeconds = executionLimits.ttlSeconds as number;
 	if (
-		(launch?.machineType !== undefined && launch.machineType !== "small") ||
+		(launch?.machineType !== undefined &&
+			!isSandboxMachineType(launch.machineType)) ||
 		(launch?.ttlSeconds !== undefined &&
 			(!Number.isInteger(launch.ttlSeconds) ||
 				launch.ttlSeconds < 1 ||
@@ -112,27 +196,54 @@ export async function resolveNativeProjectLaunch(
 			"Native sandbox policy does not match the completed snapshot provenance",
 		);
 	}
-	const image = `boat-template:${stored.templateSnapshotId}`;
+	const presentImage = `${IMAGE_PREFIX}${stored.templateSnapshotId}`;
+	const presentKey = nativePolicyKey(
+		scope.projectId,
+		stored.revision,
+		approvedTtlSeconds,
+	);
+	const earlier =
+		isAllocated(existing) &&
+		(existing.launchPolicyKey !== presentKey || existing.image !== presentImage)
+			? existing
+			: null;
+	if (
+		earlier &&
+		!(await isEarlierGeneration(scope, earlier, stored.revision, database))
+	) {
+		deny(
+			"Existing sandbox policy generation is incompatible; reconcile and use a new sandbox id",
+		);
+	}
+	const image = earlier?.image ?? presentImage;
 	if (
 		(launch?.image && launch.image !== image) ||
-		(launch?.template && launch.template !== stored.templateName) ||
+		(launch?.template &&
+			(earlier || launch.template !== stored.templateName)) ||
 		(launch?.templateSnapshotId &&
-			launch.templateSnapshotId !== stored.templateSnapshotId) ||
+			`${IMAGE_PREFIX}${launch.templateSnapshotId}` !== image) ||
 		launch?.aiToken ||
 		launch?.aiUrl
 	) {
 		deny("Requested sandbox options conflict with the approved native recipe");
 	}
-	const launchPolicyKey = `db:${scope.projectId}:${stored.revision}:boat:small:${approvedTtlSeconds}`;
-	if (
-		existing &&
-		existing.status !== "destroyed" &&
-		existing.containerId &&
-		(existing.launchPolicyKey !== launchPolicyKey || existing.image !== image)
-	) {
-		deny(
-			"Existing sandbox policy generation is incompatible; reconcile and use a new sandbox id",
-		);
+	const ttlSeconds = nativeLaunchTtlSeconds(
+		launch?.ttlSeconds,
+		approvedTtlSeconds,
+	);
+	if (earlier) {
+		// It has its software and its size on its own disk. The template may be
+		// gone by now, and without that disk there is nothing to go on with.
+		return {
+			...launch,
+			image,
+			template: undefined,
+			templateSnapshotId: undefined,
+			capabilityProfile: "isolated",
+			ttlSeconds,
+			launchPolicyKey: earlier.launchPolicyKey!,
+			resumeOnly: true,
+		};
 	}
 	return {
 		...launch,
@@ -140,9 +251,9 @@ export async function resolveNativeProjectLaunch(
 		template: stored.templateName!,
 		templateSnapshotId: stored.templateSnapshotId!,
 		capabilityProfile: "isolated",
-		machineType: "small",
-		ttlSeconds: nativeLaunchTtlSeconds(launch?.ttlSeconds, approvedTtlSeconds),
-		launchPolicyKey,
+		machineType: launch?.machineType ?? "small",
+		ttlSeconds,
+		launchPolicyKey: presentKey,
 	};
 }
 /**

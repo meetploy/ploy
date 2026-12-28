@@ -217,13 +217,14 @@ describe("workflow admission", () => {
 	test("returns a suspended execution to the pending pool", async () => {
 		await seed("admission-suspend", PROJECT_A, WorkflowExecutionStatus.RUNNING);
 		const startedAt = new Date(Date.now() - 60_000);
+		const dispatchedAt = new Date();
 		await db
 			.update(tables.workflowExecution)
-			.set({ startedAt, dispatchedAt: new Date() })
+			.set({ startedAt, dispatchedAt })
 			.where(eq(tables.workflowExecution.id, "admission-suspend"));
 		const resumeAt = Date.now() + 30_000;
 
-		await suspendExecution("admission-suspend", resumeAt);
+		await suspendExecution("admission-suspend", resumeAt, dispatchedAt);
 
 		const row = await db.query.workflowExecution.findFirst({
 			where: { id: { eq: "admission-suspend" } },
@@ -241,12 +242,13 @@ describe("workflow admission", () => {
 	test("keeps the start time of an execution suspended between steps", async () => {
 		await seed("admission-between", PROJECT_A, WorkflowExecutionStatus.RUNNING);
 		const startedAt = new Date(Date.now() - 60_000);
+		const dispatchedAt = new Date();
 		await db
 			.update(tables.workflowExecution)
-			.set({ startedAt })
+			.set({ startedAt, dispatchedAt })
 			.where(eq(tables.workflowExecution.id, "admission-between"));
 
-		await suspendExecution("admission-between", null);
+		await suspendExecution("admission-between", null, dispatchedAt);
 
 		const row = await db.query.workflowExecution.findFirst({
 			where: { id: { eq: "admission-between" } },
@@ -261,7 +263,13 @@ describe("workflow admission", () => {
 			WorkflowExecutionStatus.CANCELLED,
 		);
 
-		await suspendExecution("admission-cancelled", null);
+		const dispatchedAt = new Date();
+		await db
+			.update(tables.workflowExecution)
+			.set({ dispatchedAt })
+			.where(eq(tables.workflowExecution.id, "admission-cancelled"));
+
+		await suspendExecution("admission-cancelled", null, dispatchedAt);
 
 		const row = await db.query.workflowExecution.findFirst({
 			where: { id: { eq: "admission-cancelled" } },

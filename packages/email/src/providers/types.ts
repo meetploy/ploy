@@ -70,6 +70,13 @@ export interface SendBounceInput {
 	reason: "mailbox_missing" | "delivery_failed";
 }
 
+/** An entry of the provider's own list of addresses it refuses to deliver to. */
+export interface ProviderSuppression {
+	reason: "bounce" | "complaint";
+	/** The provider's ID of the message that put the address on the list. */
+	messageId: string | null;
+}
+
 export interface EmailProvider {
 	readonly name: string;
 	/** Whether domains need DNS records the provider verifies. */
@@ -84,5 +91,13 @@ export interface EmailProvider {
 		options: { tenant: string | null; mailFromDomain: string },
 	) => Promise<DomainIdentity>;
 	getDomainIdentityStatus: (domain: string) => Promise<DomainIdentityStatus>;
-	deleteDomainIdentity: (domain: string) => Promise<void>;
+	/** `tenant` is the one the identity was created with. */
+	deleteDomainIdentity: (
+		domain: string,
+		options: { tenant: string | null },
+	) => Promise<void>;
+	/** The address's entry on the provider's suppression list, if it has one. */
+	getSuppression: (email: string) => Promise<ProviderSuppression | null>;
+	/** Takes the address off the list; one that is not on it is not an error. */
+	removeSuppression: (email: string) => Promise<void>;
 }

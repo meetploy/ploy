@@ -716,6 +716,50 @@ describe("organization auth binding settings", () => {
 		await patch(adminId, { displayName: null });
 	});
 
+	test("names what a display name cannot contain", async () => {
+		await patch(adminId, { displayName: "Acme" });
+		const markup =
+			"The display name cannot contain <, >, @, =?, \\, ://, {{ or }}";
+		const link =
+			"The display name cannot look like a web address or phone number, because mail programs turn those into links. Write Example instead of example.com";
+		for (const [displayName, error] of [
+			["=?utf-8?q?Acme?=", markup],
+			["Acme \\ Shop", markup],
+			["＜Acme＞", markup],
+			["Ａｃｍｅ．ｃｏｍ", link],
+			["acme。com", link],
+			["tel:911", link],
+			["030/1234567", link],
+			["０３０／１２３４５６７", link],
+			["+49 30 1234567", link],
+		]) {
+			const response = await patch(adminId, { displayName });
+			expect(response.status, displayName).toBe(400);
+			expect(await response.text(), displayName).toBe(error);
+		}
+		const kept = await patch(adminId, {});
+		expect(
+			((await kept.json()) as AuthBindingBody).authBinding.displayName,
+		).toBe("Acme");
+		await patch(adminId, { displayName: null });
+	});
+
+	test("saves ordinary display names as typed", async () => {
+		for (const displayName of [
+			"Hotel:Nord",
+			"Profile:One",
+			"Season 2025/2026",
+			"Ａｃｍｅ",
+		]) {
+			const saved = await patch(adminId, { displayName });
+			expect(saved.status, displayName).toBe(200);
+			expect(
+				((await saved.json()) as AuthBindingBody).authBinding.displayName,
+			).toBe(displayName);
+		}
+		await patch(adminId, { displayName: null });
+	});
+
 	test("only owners and admins of the organization set the display name", async () => {
 		expect((await patch(developerId, { displayName: "Acme" })).status).toBe(
 			403,

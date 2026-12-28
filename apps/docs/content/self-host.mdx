@@ -315,6 +315,14 @@ Set `EMAIL_BOUNCE_DOMAIN_AUTOBLOCK=true` on the API to add sign-up domains to th
 
 Without an explicit URL, the local-development fallback is `http://localhost:8081`, which does not reach a separate handler container or pod. Optional pod affinity also requires `HANDLER_HEADLESS_HOST`, the correct `HANDLER_INTERNAL_PORT`, DNS access, and connectivity to discovered handler pods. Use the same `CUSTOM_DOMAIN` as the handler for calls without a public origin. Deploy and verify this connectivity before enabling hooks on a project; failed before-hook calls return `503 hook_failed`.
 
+## Broker shutdown
+
+On `SIGTERM` the broker claims no new cron runs, queue messages, timers, or workflows, waits up to 30 seconds for running workflow steps, and exits after at most 45 seconds.
+
+If a new broker starts before the old one stops, as in a rolling update, set `BROKER_DRAIN_SECONDS=10` on the broker and give it 60 seconds before it is killed: on Kubernetes, set `terminationGracePeriodSeconds` to `60`. The broker then keeps answering calls for 10 seconds after `SIGTERM`, while callers move to the new address, and also waits for open calls, cron runs, queue deliveries, and timers. A workflow step that is still running when the wait ends is not started a second time: the workflow continues after about 5 minutes. It fails if the step was cut off, and says that Ploy was restarted while it ran, or if the workflow's own time limit ends before that. The value is a whole number from `0` to `30`, and a higher one counts as `30`. The default, `0`, closes the listener at once and suits setups where the old broker stops first, such as Docker Compose.
+
+Always set the two together. Without `BROKER_DRAIN_SECONDS`, keep the time before the broker is killed at 30 seconds or less. The defaults are fine: 30 seconds on Kubernetes and 10 seconds with Docker Compose. With more time and no `BROKER_DRAIN_SECONDS`, the broker hands back a workflow step that is still running after 30 seconds, and the step is started a second time while the first run goes on.
+
 ## Deployment startup check
 
 Before a dynamic deployment goes live, the builder has the handler load it and run its top-level code. A deployment that cannot start fails with the startup error in its build log, and the previous deployment keeps serving. Set `HANDLER_PREFLIGHT_URL` on the builder to the handler's preflight listener on port `8082`, for example `http://handler:8082`, and allow only the builder to reach that port. Without the variable the check is off. When the handler cannot be reached or answers with a server error, the deployment proceeds and its build log shows a warning.
@@ -327,6 +335,18 @@ run on a pluggable backend, selected with `SANDBOX_PROVIDER`:
 - `docker` is the default and the runtime Ploy ships. Each sandbox is a
   Docker container on the sandbox host, with per-project network isolation.
   This requires the sandbox service to have access to a Docker daemon.
+  Docker cannot enforce a sandbox lifetime, so calls through
+  `env.<binding>.get(id, { ttlSeconds })` fail with status 400. Earlier versions
+  ignored `ttlSeconds` here; remove it from your workers when you upgrade, or
+  use `boat`.
+  Sandboxes reach private addresses only where you allow it: `SANDBOX_AI_URL`
+  opens its path on its host (use an `http://` URL with a path for a private
+  address; a private `https://` address is refused), and `SANDBOX_EGRESS_ALLOW`
+  opens whole `host:port` entries. The egress proxy container keeps the version
+  and the settings it was created with. After an update or a change to these
+  settings, run `docker rm -f ploy-sandbox-egress ploy-sandbox-egress-build` on
+  the sandbox host and restart the sandbox service. Running sandboxes have no
+  egress until they are suspended and resumed.
 - `boat` runs sandboxes on the hosted [Boat](https://docs.boat.dev) provider
   instead. No local Docker daemon or network-isolation setup is needed — Boat
   manages the machines. Set `BOAT_API_KEY` (from the Boat dashboard; a paid
@@ -989,6 +1009,12 @@ snapshots only after no deployment configuration references them.
 | `BUILD_SANDBOX_PIDS`       | `512`        | Docker process limit.              |
 | `BUILD_ARTIFACT_MAX_BYTES` | `2147483648` | Maximum extracted artifact bytes.  |
 | `BUILD_ARTIFACT_MAX_FILES` | `100000`     | Maximum artifact entries.          |
+
+After bundling a Next.js app, the builder removes spaces and comments from its
+worker code, so that every running copy uses less memory. Set
+`BUILD_COMPACT_WORKER=false` on the builder and restart it to deploy the code as
+the bundlers print it. The setting covers local and sandbox builds, from the next
+build on; redeploy an app to change one that is already live.
 
 The builder sends project environment variables to the build job, never its own
 platform credentials. Platform-created job and credential files are removed

@@ -11,6 +11,8 @@ import {
 	PROVISION_TIMEOUT_MS,
 } from "./boat-runtime.js";
 
+import type { AddressInfo } from "node:net";
+
 let server: Server | undefined;
 const timers: ReturnType<typeof setTimeout>[] = [];
 
@@ -150,6 +152,50 @@ test("sandbox creation stays bounded by the provisioning deadline", async () => 
 	await expect(
 		api.create({ org: "org_fixture", createSandboxRequest: {} }),
 	).rejects.toThrow();
+});
+
+// Regression (25 Dec 2026): resumes of two archived build sandboxes ran into
+// the provisioning deadline, which callers could not tell from other failures.
+test("a resume cut off by the provisioning deadline is a start timeout", async () => {
+	server = createServer((request, response) => {
+		const answer = () => {
+			response.writeHead(200, { "Content-Type": "application/json" });
+			response.end(
+				JSON.stringify({
+					ok: true,
+					sandbox: {
+						id: "bx_fixture",
+						state: "archived",
+						snapshotAvailable: true,
+					},
+				}),
+			);
+		};
+		timers.push(setTimeout(answer, request.method === "POST" ? 500 : 0));
+	});
+	await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address() as AddressInfo;
+	const api = createBoatApi({
+		apiKey: "synthetic-test-key",
+		basePath: `http://127.0.0.1:${String(port)}`,
+	});
+	const timeout = AbortSignal.timeout.bind(AbortSignal);
+	vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+		timeout(ms === PROVISION_TIMEOUT_MS ? 50 : ms),
+	);
+	await expect(
+		new BoatRuntime({ api }).launch({
+			id: "record",
+			projectId: "project",
+			image: "",
+			volumeName: "",
+			env: {},
+			previousHandle: "bx_fixture",
+		}),
+	).rejects.toMatchObject({
+		code: "start_timeout",
+		message: "boat resume failed: no answer within 120s",
+	});
 });
 
 // Regression: a Boat call that never got a response was logged only as the

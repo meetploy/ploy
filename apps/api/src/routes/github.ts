@@ -256,7 +256,7 @@ const createGithubRepository = createRoute({
 						cloneUrl: z.string(),
 						sshUrl: z.string().nullable(),
 						pushedAt: z.string().nullable(),
-						userId: z.string(),
+						userId: z.string().nullable(),
 						status: z.enum(["active", "archived", "removed"]),
 						syncEnabled: z.boolean(),
 						lastSyncAt: z.string().nullable(),

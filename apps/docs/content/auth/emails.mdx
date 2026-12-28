@@ -168,7 +168,9 @@ Your text is always placed into the standard email layout and escaped, so HTML i
 
 ## Rate limits
 
-To protect your users' inboxes, verification, sign-in link, sign-in code, and reset emails are limited to 3 per hour per email address and 10 per hour per IP address. Further requests return `429` with `code: "rate_limited"` and a `Retry-After` header. Password changes share the sign-in limits. Emails also count toward your project's daily email limit.
+To protect your users' inboxes, verification, sign-in link, sign-in code, and reset emails are limited to 3 per hour per email address, and to 3 per 15 minutes and 10 per hour per IP address. Further requests return `429` with `code: "rate_limited"` and a `Retry-After` header. Password changes share the sign-in limits. Emails also count toward your project's daily email limit.
+
+If your own server requests codes or resets for visitors, use the `PLOY_AUTH` binding and pass the visitor's address, so that each visitor has their own limit per IP address. See [Sign up and sign in from your server](/auth#sign-up-and-sign-in-from-your-server).
 
 ## Endpoints
 
@@ -188,6 +190,8 @@ To protect your users' inboxes, verification, sign-in link, sign-in code, and re
 | `/reset-password`       | GET    | `?token=&redirectTo=`               | Hosted page to choose a new password                    |
 
 `redirect` and `redirectTo` accept a path or a URL on your app's origin, like everywhere else in Ploy Auth. `/email/verify/request`, `/magic-link`, `/email-code`, and `/password/forgot` return `403` with code `email_unavailable` while auth emails are off, `/magic-link` returns `magic_link_disabled` while sign-in links are off, and `/email-code` returns `email_code_disabled` while sign-in codes are off. `GET /config` reports `emailVerificationRequired`, `passwordResetEnabled`, `magicLink`, and `emailCode` so you can adapt your own UI.
+
+In server code, [`PLOY_AUTH`](/auth#sign-up-and-sign-in-from-your-server) has methods for sign-in codes and password resets. Sign-in links and `/email/verify/request` have none: call them from the browser.
 
 With `@meetploy/auth-react`, use the hook instead of calling the endpoints:
 
@@ -233,4 +237,4 @@ await changePassword({
 
 Under `ploy dev` nothing is sent. Every auth email lands in a local inbox instead: open the dev dashboard and choose **Auth → Emails** to read it and click its links. The terminal also prints each email's link.
 
-Sign-in links and sign-in codes are always on locally, next to passwords and passkeys, so local sign-in emails carry both the link and the code. Email verification is required by default for new local setups; turn off **Require email verification** in the dev dashboard's auth settings to opt out. Existing local settings are preserved.
+Sign-in links and sign-in codes are always on locally, next to passwords and passkeys, so local sign-in emails carry both the link and the code. Email verification is required by default for new local setups; set `require_email_verification: false` in `ploy.yaml` before the first run, or turn off **Require email verification** in the dev dashboard's auth settings, to opt out. See [how local settings start](/auth#local-development).

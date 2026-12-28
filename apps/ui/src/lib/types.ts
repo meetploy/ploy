@@ -11,6 +11,7 @@ import type {
 	ProjectKind,
 	Repository as DbRepository,
 	RepositoryStatus,
+	RequestLogs,
 	User as DbUser,
 } from "@meetploy/db";
 
@@ -30,7 +31,9 @@ type SerializeEnum<T> = T extends OrganizationStatus
 							? `${BuildMachineType}`
 							: T extends DeploymentProtection
 								? `${DeploymentProtection}`
-								: T;
+								: T extends RequestLogs
+									? `${RequestLogs}`
+									: T;
 
 type Serialize<T> = T extends Date
 	? string

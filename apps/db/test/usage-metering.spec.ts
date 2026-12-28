@@ -2,13 +2,12 @@ import { createServer, type Server } from "node:http";
 
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-const { DB_SERVICE_URL, upstream, published } = vi.hoisted(() => {
-	const port = "41518";
-	process.env.PORT = port;
+import { startDbService } from "./start-db-service.js";
+
+const { upstream, published } = vi.hoisted(() => {
 	process.env.HOST = "127.0.0.1";
 	process.env.QUERY_PLAN_SAMPLE_RATE = "0";
 	return {
-		DB_SERVICE_URL: `http://127.0.0.1:${port}`,
 		upstream: { url: "", requests: 0, failingStep: -1 },
 		published: vi.fn(async (_entry: Record<string, unknown>) => undefined),
 	};
@@ -42,6 +41,7 @@ const STEP_RESULT = {
 const BEGIN_RESULT = { ...STEP_RESULT, rows_read: 0, rows_written: 0 };
 
 let server: Server;
+let dbServiceUrl: string;
 
 beforeAll(async () => {
 	server = createServer((request, response) => {
@@ -88,10 +88,7 @@ beforeAll(async () => {
 		throw new Error("Missing upstream address");
 	}
 	upstream.url = `http://127.0.0.1:${String(address.port)}`;
-	await import("../src/serve.js");
-	await vi.waitFor(async () => {
-		expect((await fetch(DB_SERVICE_URL)).ok).toBe(true);
-	});
+	dbServiceUrl = await startDbService();
 });
 
 afterAll(() => {
@@ -106,7 +103,7 @@ beforeEach(() => {
 });
 
 function request(body: Record<string, unknown>, path = "/runtime/org_1/db_1") {
-	return fetch(DB_SERVICE_URL + path, {
+	return fetch(dbServiceUrl + path, {
 		method: "POST",
 		body: JSON.stringify(body),
 	});

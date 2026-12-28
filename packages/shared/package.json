@@ -9,6 +9,10 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
+		"./analytics-address": {
+			"types": "./dist/analytics-address.d.ts",
+			"import": "./dist/analytics-address.js"
+		},
 		"./build-enums": {
 			"types": "./dist/build-enums.d.ts",
 			"import": "./dist/build-enums.js",

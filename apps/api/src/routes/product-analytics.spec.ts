@@ -115,6 +115,7 @@ vi.mock("@meetploy/db", () => ({
 		month: "budget.month",
 	},
 	ProjectStatus: { DELETED: "deleted" },
+	RequestLogs: { OFF: "off" },
 	OrganizationStatus: { DELETED: "deleted" },
 	OrganizationRole: {
 		OWNER: "owner",
