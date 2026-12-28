@@ -6,35 +6,15 @@ Internal. Do not publish or quote competitor data from here in public content.
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | [`seo-geo-plan.md`](./seo-geo-plan.md)                                     | Baseline, competitor analysis, architecture, technical fixes, GEO, rollout                  |
 | [`content-backlog.md`](./content-backlog.md)                               | Every page and article to produce, by wave, with keyword data                               |
-| [`data/keywords.csv`](./data/keywords.csv)                                 | 1,338 keywords: volume, difficulty, CPC, intent, yearly trend, top-10 links, day pulled     |
+| [`data/keywords.csv`](./data/keywords.csv)                                 | 1,147 keywords: volume, difficulty, CPC, intent, yearly trend, top-10 links                 |
 | [`data/competitor-domains.csv`](./data/competitor-domains.csv)             | 36 domains: ranking keywords, traffic, top-10 counts, LLM mentions                          |
 | [`data/competitor-easy-rankings.csv`](./data/competitor-easy-rankings.csv) | Non-brand keywords where 24 competitors rank top 10 at KD 35 or lower, with the ranking URL |
-| [`data/serp-snapshots.csv`](./data/serp-snapshots.csv)                     | 62 result pages with the day pulled: who ranks, AI Overview, what it cites, our position    |
+| [`data/serp-snapshots.csv`](./data/serp-snapshots.csv)                     | 38 target queries: who ranks, whether an AI Overview shows, what it cites                   |
 | [`data/llm-citations.csv`](./data/llm-citations.csv)                       | Domains ChatGPT and Google AI Overviews cite for 12 topics                                  |
-
-| [`data/our-rankings.csv`](./data/our-rankings.csv) | What our two hosts rank for, one column per reading |
-| [`data/index-check.csv`](./data/index-check.csv) | Every sitemap URL and whether Google showed it in a `site:` query |
-| [`data/competitor-prices.csv`](./data/competitor-prices.csv) | Competitor prices behind the public pages, with source link and day read |
-| [`data/api-costs.csv`](./data/api-costs.csv) | What each paid data pull cost |
-
-## Where things live
-
-| What                              | Where                                                                                                                                                                                                                                   |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| meetploy.com                      | `apps/ui` (Next.js). Both sites are deployed on Ploy itself                                                                                                                                                                             |
-| docs.meetploy.com                 | `apps/docs` (Next.js and Fumadocs), text in `apps/docs/content`                                                                                                                                                                         |
-| Titles and descriptions           | meetploy.com: `metadata` in each route, or the data file behind it (`feature-seo.ts`, `comparisons.ts`, `alternatives.ts`, frontmatter in `src/content`). Docs: frontmatter of each page                                                |
-| Use cases, deploy and learn pages | `apps/ui/src/content/guides/<section>/<slug>.md`, rendered by `src/components/marketing/guide-page.tsx`. A new file adds the page, its markdown version, the hub, sitemap, `llms.txt`, and footer entry                                 |
-| Sitemap and robots                | `apps/ui/src/app/sitemap.ts` and `robots.ts`; `apps/docs/app/sitemap.ts` and `robots.ts`                                                                                                                                                |
-| `llms.txt`                        | `apps/ui/src/app/llms.txt/route.ts`; `apps/docs/app/llms.txt/route.ts` and `llms-full.txt/route.ts`                                                                                                                                     |
-| Markdown versions                 | Add `.md` to the address. meetploy.com: `src/app/md`, with rewrites in `next.config.ts`. Docs: `app/llms.mdx`, with rewrites in `next.config.mjs`. Each page links to its own in the head                                               |
-| Agent skill                       | `apps/docs/skills/ploy/SKILL.md`, served under `/.well-known/agent-skills/`                                                                                                                                                             |
-| Prices and limits                 | `apps/ui/src/lib/pricing.ts`, limits enforced from `packages/shared/src/plan.ts`                                                                                                                                                        |
-| The checks that guard all of it   | `apps/ui/src/public-sites.spec.ts` starts both built sites and crawls them without JavaScript. `apps/docs/platform-build.e2e.ts` builds the docs as a deployment does: there, route handlers run on every request and cannot read files |
 
 ## Method
 
-First pulled on 2026-11-18, extended on 2026-12-25, through the DataForSEO API. Location United States (`location_code` 2840), language English.
+Pulled on 2026-11-18 through the DataForSEO API. Location United States (`location_code` 2840), language English.
 
 | Question                            | Endpoint                                                      |
 | ----------------------------------- | ------------------------------------------------------------- |

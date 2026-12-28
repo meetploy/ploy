@@ -1,7 +1,0 @@
-date,endpoint,what,cost_usd
-2026-12-25,/v3/dataforseo_labs/google/ranked_keywords/live,rankings of meetploy.com and docs.meetploy.com,0.011 (estimate; the answer had no cost field)
-2026-12-25,/v3/dataforseo_labs/google/keyword_overview/live,191 keywords,0.03492
-2026-12-25,/v3/serp/google/organic/task_post,"24 result pages, depth 20",0.0576
-2026-12-25,/v3/serp/google/organic/task_post,4 site: queries,0.051
-2026-12-25,/v3/dataforseo_labs/google/domain_rank_overview/live,size of meetploy.com,0.01212
-2026-12-25,/v3/serp/google/organic/task_get,reading the results,0

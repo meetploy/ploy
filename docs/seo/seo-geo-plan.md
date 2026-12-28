@@ -2,7 +2,7 @@
 
 Internal document. Scope is on-site work only: site architecture, on-page, structured data, content. Off-site work (links, community, directories) is listed at the end as a later extension.
 
-- Research date: 2026-11-18. Sections 1, 8a, and 10a updated 2026-12-25
+- Research date: 2026-11-18
 - Data: DataForSEO Labs, Google US, English, desktop. Raw exports are in [`data/`](./data).
 - Companion: [`content-backlog.md`](./content-backlog.md) holds every page and article to produce, with keyword, volume and wave.
 
@@ -10,69 +10,17 @@ Volumes are US monthly searches. KD is DataForSEO keyword difficulty (0 to 100);
 
 ## 1. Where we are
 
-| Metric                                |             2026-11-18 |         2026-12-25 |
-| ------------------------------------- | ---------------------: | -----------------: |
-| Keywords ranking in Google US top 100 |                      9 |                  7 |
-| Keywords in the top 10                |                      0 |                  0 |
-| Estimated organic visits per month    |                about 2 |            about 2 |
-| Referring domains to the homepage     |                     64 |                 92 |
-| URLs in the two sitemaps              | 41 (meetploy.com only) |          66 and 77 |
-| Of these, seen in a `site:` query     |           not measured |          54 and 34 |
-| Mentions in ChatGPT and AI Overviews  |                      0 | not measured again |
+| Metric                                | meetploy.com today                                     |
+| ------------------------------------- | ------------------------------------------------------ |
+| Keywords ranking in Google US top 100 | 9                                                      |
+| Keywords in the top 10                | 0                                                      |
+| Estimated organic visits per month    | about 2                                                |
+| Mentions in ChatGPT answers           | 0                                                      |
+| Mentions in Google AI Overviews       | 0                                                      |
+| URLs in the sitemap                   | 41 (14 features, 3 comparisons, 14 posts, 3 changelog) |
+| Referring domains to the homepage     | 64                                                     |
 
-Positions, both hosts ([`data/our-rankings.csv`](./data/our-rankings.csv)):
-
-| Keyword                  | Volume | November | December | Page                  |
-| ------------------------ | -----: | -------: | -------: | --------------------- |
-| ropilot coding agent     |     20 |       11 |       11 | docs `/ai-skills`     |
-| ai sdk openai compatible |    170 |     none |       25 | `/features/ai`        |
-| ploy app                 |     40 |       28 |       28 | `/`                   |
-| durable workflows        |    140 |       73 |       50 | `/features/workflows` |
-| npx skills               |  1,900 |       60 |       54 | docs `/ai-skills`     |
-| cron trigger             |    110 |     none |       57 | docs `/workers/cron`  |
-| npx skills add           |    390 |       58 |       61 | docs `/ai-skills`     |
-
-Lost since November: `de ploy` (18), `ploy website` (31), `ai sdk skills` (59), `npx skills update` (57).
-
-**Did wave 1 move anything?** It is too early to say. The pages have been live since 2026-12-01, 24 days at the time of this reading, and the ranking database refreshes only every few weeks. What the data shows:
-
-- Google knows the wave 1 pages. All wave 1 sections turn up in the `site:` query. Missing from it on meetploy.com: `/about`, four blog posts, and seven changelog entries. A `site:` query is a hint and not a full index report; Search Console has the real number.
-- The two feature pages rewritten in wave 1 are the two that moved: `/features/ai` is new at 25 and `/features/workflows` went from 73 to 50.
-- None of the alternatives, comparison, or pricing pages ranks yet. They were live for three weeks on a site with few links.
-- In 24 result pages checked live, we appear for `meetploy` (1) and `open source vercel alternative` (17). Google's AI Overview for `serverless cron jobs` cites docs `/workers/cron` as its second source. That is our first seen citation, and it is a docs page.
-- For the plain word `ploy` we are not in the top 20. Dictionaries hold it.
-
-### What an agent sees
-
-Read on 2026-12-25 without JavaScript. "Tokens" is the visible text divided by four.
-
-| Page                                   |   HTML | Text tokens |  h1 | Link to a markdown version |
-| -------------------------------------- | -----: | ----------: | --: | -------------------------- |
-| vercel.com/docs/cron-jobs              | 719 KB |       1,825 |   1 | yes                        |
-| neon.com/docs/guides/nextjs            | 819 KB |       6,068 |   1 | yes                        |
-| render.com/docs/cronjobs               | 335 KB |       1,779 |   1 | yes                        |
-| nextjs.org background jobs guide       | 864 KB |       3,320 |   1 | yes                        |
-| supabase.com/pricing                   | 411 KB |       5,128 |   1 | yes                        |
-| meetploy.com/features/database, before | 137 KB |       1,504 |   1 | no                         |
-| docs.meetploy.com/databases, before    | 435 KB |       4,171 |   2 | no                         |
-
-What was wrong on our side before this change:
-
-- `.md` answered 404 on the docs, and no page told an agent that a markdown version exists. Vercel, Neon, Supabase, Render, Railway, Netlify, and Upstash all do.
-- Our `llms.txt` files were lists of links. Neon and Render start with commands and common tasks.
-- Commands failed when copied: the skill install and every link into the source repository.
-- The answers in the FAQ of the homepage and `/enterprise` were not in the HTML until a reader opened them.
-
-### What the pages that rank do and ours did not
-
-| Query group                             | Who ranks                                                  | What their page has                                                  |
-| --------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------- |
-| nextjs hosting, react hosting           | vercel.com, netlify.com, nextjs.org, render.com, Reddit    | One page per framework with a command and a config                   |
-| nextjs background jobs                  | vercel.com, nextjs.org, dbos.dev, inngest.com, upstash.com | A complete example, not a feature list                               |
-| cheap database hosting                  | Reddit, small list sites, a GitHub gist                    | Prices side by side. No vendor page compares fairly at the same size |
-| host mcp server                         | AWS, Google Cloud, Cloudflare, Microsoft docs              | Step by step with full code                                          |
-| serverless database, serverless hosting | AWS, Cloudflare, CockroachDB, GeeksforGeeks                | A definition in the first lines, then drawbacks                      |
-| how to deploy ai agent                  | OpenAI, IBM, Reddit, blaxel.ai                             | Long guides, few with code that runs                                 |
+The nine rankings: `ropilot coding agent` (#11, docs), `de ploy` (#18, 480/mo), `ploy app` (#28), `ploy website` (#31), `npx skills` (#60, 1,600/mo), `npx skills add` (#58, 390/mo), `ai sdk skills` (#59), `npx skills update` (#57), `durable workflows` (#73, 110/mo). We do not yet own our own brand SERP, and the only non-brand traction comes from one docs page about agent skills.
 
 The site is technically sound (canonicals, sitemap, robots with AI crawlers allowed, Organization, SoftwareApplication, FAQPage and BreadcrumbList schema, a docs `llms.txt`). The gap is breadth: there are too few pages, and the pages that exist target phrases nobody searches.
 
@@ -262,30 +210,6 @@ Cadence after week 12: four pieces a week (one comparison or alternatives page, 
 
 Order inside each wave follows [`content-backlog.md`](./content-backlog.md), which is sorted by ease, then volume, then fit.
 
-## 8a. Ranked plan, 2026-12-25
-
-Sorted by worth: volume and ease of the query, how well Ploy really answers it, and how much an agent gains.
-
-| Rank | Work                                                                                                                          | Why                                                                                                                                          | State   |
-| ---: | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-|    1 | Make every public claim true: trial and card, prices, dead buttons, regions, backups, commands                                | A wrong price or a failing command loses the reader and gets repeated by models                                                              | Done    |
-|    2 | Agent surface: markdown for every page, a link to it in the head, `llms.txt` that starts with commands, a skill that installs | Every strong competitor has it, and docs pages are what gets cited                                                                           | Done    |
-|    3 | `/use-cases/website-with-database`                                                                                            | hosting with database 1,600 (18), how to create a website with a database 70 (3)                                                             | Done    |
-|    4 | `/learn/serverless-database`, `/learn/cheap-database-hosting`                                                                 | serverless database 590 (13), cheap database 210 (22), cheap database hosting 50 (35)                                                        | Done    |
-|    5 | `/learn/build-a-web-app`, `/use-cases/coding-agents`                                                                          | how to build a web app 880 (7), how to make a website with claude 140 (10)                                                                   | Done    |
-|    6 | `/use-cases/mcp-server`                                                                                                       | how to build an mcp server 480 (5), host mcp server 140 (9), typescript mcp server 70 (15)                                                   | Done    |
-|    7 | `/deploy/nextjs`, `/deploy/react`                                                                                             | nextjs hosting 210 (37), react hosting 90 (1)                                                                                                | Done    |
-|    8 | `/use-cases/backend-hosting`, `/use-cases/ai-agents`, `/use-cases/nextjs-background-jobs`, `/learn/serverless-hosting`        | nodejs hosting 390 (15), backend hosting 140 (12), how to deploy ai agent 90 (11), serverless hosting 50 (22), nextjs background jobs 20 (0) | Done    |
-|    9 | A test that crawls both built sites                                                                                           | Titles, canonicals, markdown, and links break silently                                                                                       | Done    |
-|   10 | temporal alternatives 210 (0), supabase vs neon 390 (0), vercel queues 210 (17), job scheduler 880 (19)                       | Easy, but each needs its own competitor reading                                                                                              | Waits   |
-|   11 | `/deploy/tanstack-start`                                                                                                      | 20, growing. The blog post covers it until a page has more to say                                                                            | Waits   |
-|   12 | More `/learn` definitions, `/templates`, `/tools/cron`                                                                        | High volume, weaker fit, many pages. First see whether these twelve get indexed and rank                                                     | Waits   |
-|   13 | how to make a website 33,100 (72), static website hosting 880 (65)                                                            | Too hard for a site with 92 referring domains                                                                                                | Not now |
-
-Rule for the new pages: one query group per page. `/features/*` sells a capability, `/use-cases/*` holds the full example, `/deploy/*` answers "where do I host X", `/learn/*` explains and compares, and the blog holds tutorials and news. The section "How to create a website with a database" moved out of the blog post so that it does not compete with the use case page.
-
-Next reading: 2027-01-22 (four weeks after release) and 2027-02-19 (eight weeks). By then a new page that is not in the top 30 for its query gets rewritten or merged.
-
 ### Targets
 
 Targets, not forecasts. Benchmarked against dokploy.com and coolify.io.
@@ -324,14 +248,14 @@ Recorded 2026-11-18.
 
 ## 10a. Implementation status
 
-| Wave | Status               | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ---- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | Shipped              | Search Console has the `sc-domain:meetploy.com` domain property, with `meetploy.com/sitemap.xml` and `docs.meetploy.com/sitemap.xml` submitted. Bing Webmaster Tools verifies `meetploy.com` through the CNAME `ed5262a2b610431f38de3fc88cee31bf.meetploy.com → verify.bing.com.` in Cloud DNS (project `polar-lights-llc`, zone `meetploy-com`); keep that record, because Bing re-checks it. Both sitemaps are submitted there too. The `GOOGLE_SITE_VERIFICATION` and `BING_SITE_VERIFICATION` meta tag env vars are optional fallbacks and can stay unset. Posts carry a default byline from `BLOG_DEFAULT_AUTHOR` in `apps/ui/src/lib/blog.ts`; change it there or set `author` in a post's frontmatter. |
-| 1    | Shipped in code      | Six alternatives pages, five comparisons, four pricing posts, all fourteen feature pages, U1 to U5. The pricing post images are drawn by a script in the house palette rather than rendered by an image model; replace them if a glossier render is wanted.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 2    | Part shipped in code | Twelve pages (`/deploy` 2, `/use-cases` 6, `/learn` 4) with three hubs, the agent surface, and the corrections in section 8a. The rest of wave 2 waits for the first readings.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 3    | Not started          |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Wave | Status          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Shipped         | Search Console has the `sc-domain:meetploy.com` domain property, with `meetploy.com/sitemap.xml` and `docs.meetploy.com/sitemap.xml` submitted. Bing Webmaster Tools verifies `meetploy.com` through the CNAME `ed5262a2b610431f38de3fc88cee31bf.meetploy.com → verify.bing.com.` in Cloud DNS (project `polar-lights-llc`, zone `meetploy-com`); keep that record, because Bing re-checks it. Both sitemaps are submitted there too. The `GOOGLE_SITE_VERIFICATION` and `BING_SITE_VERIFICATION` meta tag env vars are optional fallbacks and can stay unset. Posts carry a default byline from `BLOG_DEFAULT_AUTHOR` in `apps/ui/src/lib/blog.ts`; change it there or set `author` in a post's frontmatter. |
+| 1    | Shipped in code | Six alternatives pages, five comparisons, four pricing posts, all fourteen feature pages, U1 to U5. The pricing post images are drawn by a script in the house palette rather than rendered by an image model; replace them if a glossier render is wanted.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 2    | Not started     |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 3    | Not started     |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
-Competitor prices on the new pages were read on 2026-12-25 and are in [`data/competitor-prices.csv`](./data/competitor-prices.csv). Every competitor fact added in waves 0 and 1 was read from the competitor's own pages on 2026-11-18. The review dates live in code (`COMPARISONS_REVIEWED`, `ALTERNATIVES_REVIEWED`, `FEATURES_REVIEWED`, `PRICING_REVIEWED`) and in each pricing post's `updated` field; the next review is due 2027-02-18.
+Every competitor fact added in waves 0 and 1 was read from the competitor's own pages on 2026-11-18. The review dates live in code (`COMPARISONS_REVIEWED`, `ALTERNATIVES_REVIEWED`, `FEATURES_REVIEWED`, `PRICING_REVIEWED`) and in each pricing post's `updated` field; the next review is due 2027-02-18.
 
 ## 11. Later: off-site extension
 

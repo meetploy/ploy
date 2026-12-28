@@ -60,11 +60,9 @@ Format: the plans in one table with source link and date, what the usage-based p
 | U2  | `/blog/ploy-vs-vercel`, `-netlify`, `-lovable` | Retitle as migration guides ("Moving from Vercel to Ploy"), keep the URLs, link to `/compare/*` as the comparison.                                                                                                                               |
 | U3  | `docs.meetploy.com/ai-skills`                  | Our only ranking page: #57 to #60 for `npx skills` (1,600), `npx skills add` (390), `ai sdk skills` (110). Add install and update sections that answer those queries literally, plus an FAQ.                                                     |
 | U4  | `/blog/telegram-bot-on-ploy`                   | Retarget to `how to make a telegram bot` (1,600, KD 9 to 20): lead with BotFather setup, then the webhook, memory and cron parts that already exist.                                                                                             |
-| U5  | `/blog/launch-app-with-database-included`      | Done, then reversed: S1 now owns `how to create a website with a database`, and the post links to it.                                                                                                                                            |
+| U5  | `/blog/launch-app-with-database-included`      | Add a section answering `how to create a website with a database` (70, KD 3, about ten variants) and link to S1.                                                                                                                                 |
 
 ## Wave 2, weeks 5 to 8: use cases, frameworks, glossary
-
-Status on 2026-12-25: shipped in code are S1, S5, S6 (as `/use-cases/mcp-server`), S7, F1, F2, and L7, plus five pages that were not in this list: `/use-cases/nextjs-background-jobs`, `/use-cases/coding-agents`, `/learn/build-a-web-app`, `/learn/cheap-database-hosting`, and `/learn/serverless-hosting`. S7 also covers B6. F3 waits, because the blog post already covers TanStack Start. Everything else is open; the order is in section 8a of the plan.
 
 ### Use-case pages (new section `/use-cases`)
 
