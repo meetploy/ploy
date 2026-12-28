@@ -62,6 +62,20 @@ const grantDeploymentAccess = createRoute({
 	},
 });
 
+/**
+ * Plain HTTP only where the dashboard itself is served over it: a self-hosted
+ * instance without TLS. There the visitor's Ploy session already travels
+ * unencrypted, so refusing the deployment would protect nothing.
+ */
+function isAllowedProtocol(protocol: string): boolean {
+	return (
+		protocol === "https:" ||
+		(protocol === "http:" &&
+			(process.env.NODE_ENV !== "production" ||
+				process.env.UI_URL?.startsWith("http://") === true))
+	);
+}
+
 function isReturnPath(path: string): boolean {
 	return path.startsWith("/") && !path.startsWith("//") && !path.includes("\\");
 }
@@ -80,11 +94,8 @@ deploymentAccess.openapi(grantDeploymentAccess, async (c) => {
 		});
 
 	const originUrl = new URL(origin);
-	const allowedProtocol =
-		originUrl.protocol === "https:" ||
-		(originUrl.protocol === "http:" && process.env.NODE_ENV !== "production");
 	if (
-		!allowedProtocol ||
+		!isAllowedProtocol(originUrl.protocol) ||
 		originUrl.username ||
 		originUrl.password ||
 		originUrl.origin !== origin.replace(/\/$/, "")

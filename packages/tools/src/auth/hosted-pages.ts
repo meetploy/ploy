@@ -95,7 +95,7 @@ form{display:flex;flex-direction:column;gap:16px}
 label{display:block;font-weight:500;color:var(--label);margin-bottom:6px}
 input{width:100%;padding:10px 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--card);color:var(--fg);font:inherit}
 input:focus{outline:none;border-color:var(--fg)}
-.primary{width:100%;padding:10px 16px;border:none;border-radius:8px;background:var(--primary);color:var(--primary-fg);font:inherit;font-weight:500;cursor:pointer;margin-top:8px}
+.primary{width:100%;padding:10px 16px;border:none;border-radius:8px;background:var(--primary);color:var(--primary-fg);font:inherit;font-weight:500;overflow-wrap:anywhere;cursor:pointer;margin-top:8px}
 .primary:hover:not(:disabled){background:var(--primary-hover)}
 button:disabled{opacity:.6;cursor:not-allowed}
 .error{color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:8px;padding:8px 12px;margin-bottom:16px}
@@ -229,6 +229,7 @@ if (codeForm) {
     codeForm.reset(); showCodeStep(false); errorBox.hidden = true; noticeBox.hidden = true;
   });
 }
+if (cfg.mode === "verified") location.replace(cfg.redirectTo);
 const magicButton = document.getElementById("magic");
 if (magicButton) magicButton.addEventListener("click", sendMagicLink);
 const magicForm = document.getElementById("magic-form");
@@ -278,7 +279,11 @@ function jsonForScript(value: unknown): string {
 
 export function hostedPageHeaders(
 	nonce: string,
-	options: { turnstile?: boolean } = {},
+	options: {
+		turnstile?: boolean;
+		/** The page URL holds a token: keep it out of every referrer. */
+		secretUrl?: boolean;
+	} = {},
 ): Record<string, string> {
 	// Turnstile loads its script and runs its challenge in a frame from Cloudflare.
 	const turnstile = options.turnstile ? ` ${TURNSTILE_ORIGIN}` : "";
@@ -295,7 +300,8 @@ export function hostedPageHeaders(
 			"base-uri 'none'",
 		].join("; "),
 		"Cache-Control": "no-store",
-		"Referrer-Policy": "same-origin",
+		// `no-referrer` would also blank the Origin the form routes check.
+		"Referrer-Policy": options.secretUrl ? "strict-origin" : "same-origin",
 		"X-Content-Type-Options": "nosniff",
 		"X-Frame-Options": "DENY",
 	};
@@ -501,6 +507,51 @@ export function renderMagicLinkPage(
 		body,
 		footer: backToSignIn(options.redirectTo, "../sign-in"),
 		config: { mode: "magic-link", redirectTo: options.redirectTo },
+		nonce: options.nonce,
+	});
+}
+
+/**
+ * `/_ploy/auth/email/verify?token=` outside the browser that signed up: the
+ * address is verified by the button, so opening the link changes nothing.
+ */
+export function renderVerifyEmailPage(
+	options: PasswordPageOptions & { token: string; email: string },
+): string {
+	return renderDocument({
+		title: "Verify your email",
+		heading: "Verify your email",
+		subtitle: "to continue to",
+		appName: options.appName,
+		error: null,
+		notice: null,
+		body: `<p class="subtitle">Only continue if you created this account. If you did not sign up, close this page.</p><form id="magic-form" method="post" action="verify"><input type="hidden" name="token" value="${escapeHtml(options.token)}"><input type="hidden" name="redirect" value="${escapeHtml(options.redirectTo)}"><button type="submit" class="primary">Verify ${escapeHtml(options.email)}</button></form>`,
+		footer: backToSignIn(options.redirectTo, "../sign-in"),
+		config: { mode: "verify-email", redirectTo: options.redirectTo },
+		nonce: options.nonce,
+	});
+}
+
+/**
+ * The outcome of that button. Goes on to the app by itself; the link is for
+ * browsers without scripts.
+ */
+export function renderVerifiedPage(
+	options: PasswordPageOptions & { error: string | null },
+): string {
+	return renderDocument({
+		title: "Verify your email",
+		heading: "Verify your email",
+		subtitle: "to continue to",
+		appName: options.appName,
+		error: options.error
+			? (ERROR_MESSAGES[options.error] ??
+				"Something went wrong. Please try again.")
+			: null,
+		notice: options.error ? null : "Your email address is verified.",
+		body: "",
+		footer: `<p class="footer"><a href="${escapeHtml(options.redirectTo)}">Continue</a></p>`,
+		config: { mode: "verified", redirectTo: options.redirectTo },
 		nonce: options.nonce,
 	});
 }

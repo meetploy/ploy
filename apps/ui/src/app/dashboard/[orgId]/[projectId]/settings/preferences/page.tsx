@@ -67,7 +67,7 @@ export default async function PreferencesPage({
 							</CardContent>
 						</Card>
 
-						<Card>
+						<Card id="deployment-protection" className="scroll-mt-20">
 							<CardHeader>
 								<CardTitle>Deployment Protection</CardTitle>
 								<CardDescription>

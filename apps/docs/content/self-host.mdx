@@ -603,6 +603,32 @@ PUBLIC_PROTOCOL=https
 It defaults to `https` when `NODE_ENV=production` and `http` otherwise. Set
 `PUBLIC_PROTOCOL=http` if your deployments are served without TLS.
 
+#### Private previews
+
+New projects start with [private previews](/platform/deployment-protection), on
+your own server too: the production URL is public, and branch and commit URLs
+send visitors to your dashboard to sign in. Projects you already have keep their
+setting. For the sign-in to work:
+
+- **`UI_URL`** is the address of your dashboard as a browser sees it. The `api`
+  and `internal` services both need it. The split Compose files set it on
+  `internal` since this default was introduced, so update your copy of the file.
+  Without it, visitors are sent to `http://localhost:3002`.
+- **`PUBLIC_PROTOCOL`** on the handler matches how visitors open deployments. If
+  nothing terminates TLS, set it to `http`.
+- **HTTPS on both or HTTP on both.** Ploy hands a sign-in to a deployment over
+  plain HTTP only if `UI_URL` starts with `http://`. On a server reachable from
+  the internet, use HTTPS for both.
+- **`CUSTOM_DOMAIN`**, if you changed it, has the same value on `api`, `internal`
+  and every other service.
+- **The deployment domain and the dashboard** are both reachable from the
+  visitor's browser.
+
+If one of these is missing, private previews stay closed: nobody can open them,
+and nothing is exposed. Production URLs and custom domains keep working. Until
+the sign-in works, an owner or admin can set a project to **Public** under
+**Project → Settings → Preferences → Deployment Protection**.
+
 #### Client IP addresses
 
 `X-Forwarded-For` is a list that every proxy appends to and clients can

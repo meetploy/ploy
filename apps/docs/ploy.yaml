@@ -1,3 +1,5 @@
 kind: nextjs
 base: apps/docs
 build: pnpm build --filter docs
+nextjs:
+  cache: static

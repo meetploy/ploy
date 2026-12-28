@@ -2241,6 +2241,74 @@ describe("trusted deployment resolution", () => {
 		expect(api.status).toBe(401);
 	});
 
+	it.each([
+		[
+			"a cron run",
+			{
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Cron-Trigger": "true",
+				"X-Ploy-Cron-Expression": "* * * * *",
+			},
+			{},
+		],
+		[
+			"a queue message",
+			{
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Queue-Message": "true",
+			},
+			{},
+		],
+		[
+			"a service binding call",
+			{},
+			{
+				props: {
+					targetDeploymentId: "deployment",
+					callerOrganizationId: "org",
+				},
+			},
+		],
+	])(
+		"never asks %s to sign in on a protected host",
+		async (_, headers, ctx) => {
+			const env = {
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							deploymentId: "deployment",
+							projectKind: "dynamic",
+							accessProtection: {
+								signInUrl: "https://ui.example/deployment-access",
+							},
+						},
+					}),
+				},
+			};
+			// This path answers without a worker, so a 404 from it proves that the
+			// request came past the sign-in.
+			const url = "https://private.example/_ploy/auth/me";
+			const visitor = await serveModule.default.fetch(
+				new Request(url),
+				env as never,
+				{} as never,
+			);
+			expect(visitor.status).toBe(401);
+
+			const internal = await serveModule.default.fetch(
+				new Request(url, { headers: headers as HeadersInit }),
+				env as never,
+				ctx as never,
+			);
+			expect(internal.status).toBe(404);
+			expect(await internal.json()).toEqual({
+				error: "Auth is not configured for this project",
+			});
+		},
+	);
+
 	it("serves a refreshing build page for HTML navigation", async () => {
 		const response = await serveModule.default.fetch(
 			new Request("https://preview.example/path?mode=preview", {
@@ -3097,6 +3165,9 @@ describe("Next.js ISR cache wiring", () => {
 		"return await userWorkerModule.fetch(userRequest, userEnv, ctx);";
 	const isrUserFetch =
 		"return applyNextjsCacheHeaders(await settleNextjsCacheRevalidations(await userWorkerModule.fetch(userRequest, userEnv, ctx), __ployNextCacheObserver), userRequest, __ployNextCacheObserver);";
+	// The calls into cron, queue, workflow and timer handlers.
+	const handlerCall =
+		/\.(scheduled|message|timer)\(event, userEnv, ctx\)|executeWorkflow\(workflowExecutionId/;
 
 	// Each snapshot is the wrapper as generated before the ISR cache existed
 	// (on feat/nextjs-isr-plan). An intended change to the non-ISR wrapper
@@ -3139,11 +3210,25 @@ describe("Next.js ISR cache wiring", () => {
 			);
 			expect(plain).not.toMatch(/nextjs-cache|__ployNext|__PLOY_NEXT_CACHE/);
 
-			// Opting in only adds the import, the observer, the facade and
-			// WORKER_SELF_REFERENCE definitions, and labels the user response.
+			// Opting in only adds the import, the observer, the facade,
+			// WORKER_SELF_REFERENCE and handler context definitions, labels the
+			// user response and runs each handler call inside the context.
 			const isr = generateWrapperCode({ ...config, nextjsCache: true });
 			const added = isrLines(isr);
-			expect(added).toHaveLength(6);
+			const plainHandlerCalls = plain
+				.split("\n")
+				.filter((line) => handlerCall.test(line));
+			const wrappedHandlerCalls = added.filter((line) =>
+				handlerCall.test(line),
+			);
+			expect(plainHandlerCalls.length).toBeGreaterThan(0);
+			expect(wrappedHandlerCalls).toHaveLength(plainHandlerCalls.length);
+			for (const line of wrappedHandlerCalls) {
+				expect(line).toContain(
+					"runWithPloyContext(__ployNextCacheHandlerContext, () => ",
+				);
+			}
+			expect(added).toHaveLength(7 + plainHandlerCalls.length);
 			expect(added.map((line) => line.trim())).toContain(isrUserFetch);
 			const withoutBlankLines = (lines: string[]) =>
 				lines.filter((line) => line.trim() !== "").join("\n");
@@ -3153,11 +3238,221 @@ describe("Next.js ISR cache wiring", () => {
 				),
 			).toBe(
 				withoutBlankLines(
-					plain.split("\n").filter((line) => line.trim() !== plainUserFetch),
+					plain
+						.split("\n")
+						.filter(
+							(line) =>
+								line.trim() !== plainUserFetch &&
+								!plainHandlerCalls.includes(line),
+						),
 				),
 			);
 		},
 	);
+
+	describe("handler context", () => {
+		const PLOY_CONTEXT = Symbol.for("__ploy-context__");
+		const handlerBindings = {
+			queueBindings: [
+				{ bindingName: "QUEUE", queueId: "queue-id", queueName: "orders" },
+			],
+			workflowBindings: [
+				{
+					bindingName: "WORKFLOW",
+					workflowId: "workflow-id",
+					workflowName: "orders",
+				},
+			],
+			timerBindings: [
+				{ bindingName: "TIMER", timerId: "timer-id", timerName: "cleanup" },
+			],
+		};
+		interface Seen {
+			kind: string;
+			env: unknown;
+			ctx?: unknown;
+			context: unknown;
+		}
+
+		// The real context runtime (with a synchronous ALS stand-in), so a
+		// handler reads the context the way @meetploy/nextjs does: through
+		// the global symbol, at the start of its call.
+		function loadHandlers(nextjsCache: boolean) {
+			const runtime = loadPloyContextRuntime();
+			const runWithPloyContext = vi.fn(runtime.runWithPloyContext);
+			const seen: Seen[] = [];
+			const record =
+				(kind: string) =>
+				async (_event: unknown, env: unknown, ctx: unknown) => {
+					seen.push({
+						kind,
+						env,
+						ctx,
+						context: runtime.globalThis[PLOY_CONTEXT],
+					});
+				};
+			const userWorkerModule: WorkerModuleLike = {
+				fetch: async () => new Response("ok"),
+				scheduled: record("scheduled"),
+				message: record("message"),
+				timer: record("timer"),
+				workflows: {
+					orders: {
+						handler: async ({ env }) => {
+							seen.push({
+								kind: "workflow",
+								env,
+								context: runtime.globalThis[PLOY_CONTEXT],
+							});
+							return "done";
+						},
+					},
+				},
+			};
+			const source = generateWrapperCode(
+				baseWrapperConfig({ ...handlerBindings, nextjsCache }),
+			)
+				.split("\n")
+				.filter((line) => !line.trimStart().startsWith("import "))
+				.join("\n")
+				.replace("export default {", "moduleExports.handler = {")
+				.replaceAll(/^export const (\w+) =/gm, "moduleExports.$1 =");
+			const nextjsCacheRuntime = runInNewContext(
+				`${NEXTJS_CACHE_RUNTIME_CODE.replaceAll("export function ", "function ")}\n({ initializeNextjsCache, createNextjsCacheObserver, createWorkerSelfReference, applyNextjsCacheHeaders });`,
+				{
+					AbortController,
+					Headers,
+					Request,
+					Response,
+					URL,
+					clearTimeout,
+					console,
+					setTimeout,
+				},
+			) as Record<string, unknown>;
+			const sandbox: Record<string, unknown> = {
+				moduleExports: {},
+				userWorkerModule,
+				withDiagnosticContext: (service: unknown) => service,
+				runWithPloyContext,
+				...nextjsCacheRuntime,
+				initializeQueue: () => ({ send: vi.fn() }),
+				initializeWorkflow: () => ({ trigger: vi.fn() }),
+				initializeTimer: () => ({ set: vi.fn() }),
+				executeWorkflow: async (
+					_executionId: string,
+					workflow: (context: {
+						env: unknown;
+						input: unknown;
+					}) => Promise<unknown>,
+					input: unknown,
+					env: unknown,
+				) => await workflow({ env, input }),
+				Response,
+				Request,
+				Headers,
+				URL,
+				crypto,
+			};
+			runInNewContext(source, sandbox);
+			const handler = (
+				sandbox.moduleExports as {
+					handler: {
+						fetch: (
+							request: Request,
+							env: unknown,
+							ctx: unknown,
+						) => Promise<Response>;
+					};
+				}
+			).handler;
+			const platformEnv = {
+				vars: {},
+				__ployBroker: { fetch: vi.fn() },
+				__ployNextCache: { fetch: vi.fn() },
+				__ployNextSelf: { fetch: vi.fn() },
+			};
+			const ctx = { waitUntil: vi.fn() };
+			const deliver = async (headers: Record<string, string>, body?: unknown) =>
+				await handler.fetch(
+					new Request("http://handler-internal/_ploy/deliver", {
+						method: "POST",
+						headers,
+						body: body === undefined ? undefined : JSON.stringify(body),
+					}),
+					platformEnv,
+					ctx,
+				);
+			const deliverAll = async () => {
+				const responses = [
+					await deliver({
+						"X-Ploy-Cron-Trigger": "true",
+						"X-Ploy-Cron-Expression": "* * * * *",
+					}),
+					await deliver(
+						{
+							"X-Ploy-Queue-Message": "message-id",
+							"X-Ploy-Queue-Name": "orders",
+						},
+						{ payload: { ok: true } },
+					),
+					await deliver(
+						{
+							"X-Ploy-Workflow-Execute": "execution-id",
+							"X-Ploy-Workflow-Id": "workflow-id",
+							"X-Ploy-Workflow-Name": "orders",
+						},
+						{ input: {} },
+					),
+					await deliver(
+						{ "X-Ploy-Timer-Fire": "true", "X-Ploy-Timer-Id": "timer-id" },
+						{ scheduledTime: 1 },
+					),
+				];
+				return responses.map((response) => response.status);
+			};
+			return { deliverAll, runWithPloyContext, seen, ctx };
+		}
+
+		it("runs cron, queue, workflow and timer handlers inside the Ploy context under isr", async () => {
+			const { deliverAll, runWithPloyContext, seen, ctx } = loadHandlers(true);
+			expect(await deliverAll()).toEqual([200, 200, 200, 200]);
+			expect(seen.map((entry) => entry.kind)).toEqual([
+				"scheduled",
+				"message",
+				"workflow",
+				"timer",
+			]);
+			expect(runWithPloyContext).toHaveBeenCalledTimes(4);
+			for (const entry of seen) {
+				const context = entry.context as {
+					env: Record<string, unknown>;
+					ctx: unknown;
+				};
+				// getPloyContext().env is the env the handler was given, with the
+				// non-enumerable facade revalidateTag writes through.
+				expect(context.env, entry.kind).toBe(entry.env);
+				expect(context.ctx, entry.kind).toBe(ctx);
+				expect(context.env[NEXTJS_CACHE_FACADE_NAME], entry.kind).toBeDefined();
+				expect(Object.keys(context.env), entry.kind).not.toContain(
+					NEXTJS_CACHE_FACADE_NAME,
+				);
+			}
+		});
+
+		it("leaves handler calls of every other deployment outside the context, as before", async () => {
+			const { deliverAll, runWithPloyContext, seen } = loadHandlers(false);
+			expect(await deliverAll()).toEqual([200, 200, 200, 200]);
+			expect(seen).toHaveLength(4);
+			expect(runWithPloyContext).not.toHaveBeenCalled();
+			for (const entry of seen) {
+				expect(entry.context, entry.kind).toBeUndefined();
+				expect(
+					(entry.env as Record<string, unknown>)[NEXTJS_CACHE_FACADE_NAME],
+				).toBeUndefined();
+			}
+		});
+	});
 
 	function instantiateIsrWrapper(
 		userWorkerModule: WorkerModuleLike,

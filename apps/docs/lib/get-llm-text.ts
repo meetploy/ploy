@@ -9,7 +9,7 @@ const DOCS_URL = "https://docs.meetploy.com";
 // Navigation-card components whose target pages are already concatenated in
 // full elsewhere in llms-full.txt.
 const MDX_COMPONENT_REPLACEMENTS: Record<string, string> = {
-	FeatureCards: `All features are documented under ${DOCS_URL}/features; each feature page is included in full in this file.`,
+	FeatureCards: `Every product has its own section; the index is ${DOCS_URL}/llms.txt.`,
 	GettingStartedCards: `Getting started: ${DOCS_URL}/cli (CLI), ${DOCS_URL}/start (Ploy Start SDK), ${DOCS_URL}/nextjs (Next.js), ${DOCS_URL}/vite (Vite), ${DOCS_URL}/self-host (self-hosting).`,
 	AIToolingCards: `AI tooling: ${DOCS_URL}/llms.txt (docs index for LLMs), ${DOCS_URL}/llms-full.txt (this file), ${DOCS_URL}/ai-skills (agent skills), and ${DOCS_URL}/agent-sdk (Agent SDK).`,
 };
@@ -70,8 +70,10 @@ export async function getLLMText(page: InferPageType<typeof source>) {
 	// serves this text, so make them absolute docs URLs.
 	const absolute = processed.replace(/\]\((\/[^)\s]*)\)/g, `](${DOCS_URL}$1)`);
 
-	return `# ${page.data.title}
-URL: ${DOCS_URL}${page.url}
-
-${replaceMdxComponents(absolute).trim()}`;
+	return [
+		`# ${page.data.title}`,
+		`URL: ${DOCS_URL}${page.url}`,
+		...(page.data.description ? [`> ${page.data.description}`] : []),
+		replaceMdxComponents(absolute).trim(),
+	].join("\n\n");
 }

@@ -115,6 +115,50 @@ describe("deployment command", () => {
 			);
 		});
 
+		it.each([
+			["previews", "Commit and branch URLs are private."],
+			["all", "Every URL is private"],
+			["none", undefined],
+			// A server from before the setting was reported.
+			[undefined, undefined],
+		])(
+			"says who can open a deployment with protection %s",
+			async (protection, text) => {
+				mockClient.GET.mockResolvedValueOnce({
+					data: {
+						deployment: {
+							id: "deploy123",
+							status: "success",
+							branch: "feature",
+							commitSha: "abc12345678",
+							createdAt: "2024-01-15T10:30:00Z",
+							updatedAt: "2024-01-15T10:35:00Z",
+							project: { id: "proj456", name: "my-project" },
+							urls: {
+								sha: "https://web--abc1234.ploy.app",
+								branch: "https://web---feature.ploy.app",
+								production: null,
+								domains: [],
+								protection,
+							},
+						},
+					},
+					error: undefined,
+					response: { status: 200 },
+				});
+
+				await runDeployment(["view", "deploy123"]);
+
+				const output = consoleOutput.join("\n");
+				expect(output).toContain("https://web---feature.ploy.app");
+				if (text) {
+					expect(output).toContain(`  Access:      ${text}`);
+				} else {
+					expect(output).not.toContain("Access:");
+				}
+			},
+		);
+
 		it("handles deployment not found error", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: undefined,

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 
 import {
 	generateAuthenticationOptions,
@@ -11,6 +11,7 @@ import {
 } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { createMiddleware } from "hono/factory";
 
 import {
 	canonicalIp,
@@ -54,6 +55,8 @@ import {
 	renderHostedPage,
 	renderMagicLinkPage,
 	renderResetPasswordPage,
+	renderVerifiedPage,
+	renderVerifyEmailPage,
 } from "./hosted-pages.js";
 import {
 	IdTokenError,
@@ -140,6 +143,8 @@ import {
 	type AuthRuntime,
 	type OAuthCredentials,
 	type PublicUser,
+	type SignInAttempt,
+	type SignInResult,
 	type StoredUser,
 } from "./types.js";
 import { findUserOf, insertForUser } from "./user-rows.js";
@@ -176,7 +181,13 @@ export interface CreateAuthRoutesOptions {
 }
 
 export interface AuthEnv {
-	Variables: { authRuntime: AuthRuntime };
+	Variables: {
+		authRuntime: AuthRuntime;
+		/** The error `handle` answered with, if any. */
+		authError?: AuthHttpError;
+		/** Set by `reportSignIn`. */
+		signInAttempt: SignInTrace;
+	};
 }
 
 type AuthContext = Context<AuthEnv>;
@@ -426,12 +437,18 @@ async function rateLimit(
 	// Per-IP rules key on the client's bucket (IPv6 by /64). Without a known
 	// client address they use one shared "unknown" bucket (as auth emails do)
 	// instead of being skipped.
-	const key = name.endsWith("PerIp")
-		? (clientIpRateLimitKey(subject) ?? "unknown")
-		: subject;
-	if (!key) {
+	const perIp = name.endsWith("PerIp");
+	const bucket = perIp ? clientIpRateLimitKey(subject) : subject;
+	if (!bucket && !perIp) {
 		return;
 	}
+	// Addresses and emails only as keyed hashes, so the limiter's store cannot
+	// tell who signed in.
+	const key = !bucket
+		? "unknown"
+		: perIp || name === "signinPerEmail"
+			? createHmac("sha256", rt.secret).update(bucket).digest("hex")
+			: bucket;
 	const rule = AUTH_RATE_LIMITS[name];
 	const result = await rt.rateLimiter.hit(
 		`ploy-auth:${rt.scope}:${name}:${key}`,
@@ -911,6 +928,68 @@ function withClientIp(
 	}
 	return { ...rt, clientIp: ip };
 }
+
+/** What a password sign-in learned about itself before it ended. */
+interface SignInTrace extends Pick<SignInAttempt, "email" | "clientIp"> {
+	unknownEmail: boolean;
+}
+
+const REFUSED_SIGN_IN_CODES = new Set([
+	"rate_limited",
+	"email_not_verified",
+	"signin_blocked",
+]);
+
+/** Null for requests that were no sign-in attempt, e.g. a missing password. */
+function failedSignInResult(
+	error: AuthHttpError,
+	attempt: SignInTrace,
+): SignInResult | null {
+	if (error.code === "invalid_credentials") {
+		return attempt.unknownEmail ? "unknown_email" : "wrong_password";
+	}
+	return REFUSED_SIGN_IN_CODES.has(error.code) ? "refused" : null;
+}
+
+/**
+ * Report how a password sign-in ended to `rt.onSignInAttempt`. The response
+ * passes through untouched, also when reporting fails.
+ */
+const reportSignIn = createMiddleware<AuthEnv>(async (c, next) => {
+	const rt = c.get("authRuntime");
+	const attempt: SignInTrace = {
+		email: null,
+		clientIp: rt.clientIp,
+		unknownEmail: false,
+	};
+	c.set("signInAttempt", attempt);
+	await next();
+	const error = c.get("authError");
+	const result = error
+		? failedSignInResult(error, attempt)
+		: c.res.ok
+			? "success"
+			: null;
+	if (!result) {
+		return;
+	}
+	try {
+		rt.onSignInAttempt?.({
+			result,
+			email: attempt.email,
+			// Without request logs, the address serves the rate limits only.
+			clientIp: rt.anonymous ? null : attempt.clientIp,
+			seenByEdge: c.req.header("X-Ploy-Auth-Transport") === "browser",
+		});
+	} catch (reportError) {
+		rt.onWarning?.("Sign-in attempt not counted", {
+			error:
+				reportError instanceof Error
+					? reportError.message
+					: String(reportError),
+		});
+	}
+});
 
 function sessionToken(c: AuthContext, rt: AuthRuntime): string | undefined {
 	const selected = cookieSessionToken(c, rt);
@@ -2395,6 +2474,88 @@ function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
 }
 
 /**
+ * Open an email verification link: verifies the address and signs in the
+ * browser that signed up. The first open signs in any other browser too, unless
+ * `verificationLinkSameBrowser` is on: then the link changes nothing there and
+ * returns the address to confirm, and the confirmation (`confirmed`) only
+ * verifies it.
+ */
+async function openVerificationLink(
+	c: AuthContext,
+	rt: AuthRuntime,
+	link: { token: string | undefined; confirmed: boolean },
+): Promise<{ error: string | null; confirm?: string }> {
+	const sameBrowserOnly = rt.settings.verificationLinkSameBrowser === true;
+	await rateLimit(
+		rt,
+		sameBrowserOnly && !link.confirmed ? "sessionPerIp" : "credentialPerIp",
+		rt.clientIp,
+	);
+	const payload = verifyEmailVerificationToken(link.token, rt.secret);
+	const user = payload ? await findUserById(rt, payload.sub) : undefined;
+	if (!payload || user?.email !== payload.email) {
+		return { error: "invalid_token" };
+	}
+	const firstUse = user.email_verified !== 1;
+	if (
+		firstUse &&
+		sameBrowserOnly &&
+		!link.confirmed &&
+		!readPendingVerification(c, rt).validFor(user) &&
+		(await currentUser(c, rt))?.id !== user.id
+	) {
+		return { error: null, confirm: user.email };
+	}
+	if (
+		firstUse &&
+		!isScreeningExempt(rt, user) &&
+		(await isClientIpBlocked(rt))
+	) {
+		return { error: "ip_blocked" };
+	}
+	if (firstUse) {
+		await rt.store.execute(
+			`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
+			[now(), user.id, user.email],
+		);
+		clearSessionCache(c, rt);
+		const verified = await findUserById(rt, user.id);
+		if (verified) {
+			notify(rt, "afterEmailVerified", { user: toPublicUser(verified) });
+		}
+	}
+	// Following the link signs in, so nobody types their password twice: once as
+	// a sign-in link, on the open that verifies the address, and otherwise only
+	// in the browser that proved the password (sign-up or a refused sign-in), so
+	// a forwarded or leaked mail is not a lasting login.
+	const verified = (await findUserById(rt, user.id)) ?? user;
+	const samePasswordBrowser = takePendingVerification(c, rt, verified);
+	const firstOpenSignsIn = firstUse && !sameBrowserOnly && !link.confirmed;
+	if (firstOpenSignsIn || samePasswordBrowser) {
+		try {
+			await signIn(c, rt, verified, {
+				method: samePasswordBrowser ? "password" : "magic_link",
+				provider: null,
+				newUser: false,
+			});
+		} catch (error) {
+			// A refused or unavailable sign-in still leaves the email verified.
+			if (!(error instanceof AuthHttpError)) {
+				throw error;
+			}
+		}
+	}
+	return { error: null };
+}
+
+/** Where a verification link leads, with its outcome for the app to show. */
+function verificationTarget(target: string, error: string | null): string {
+	return error
+		? withError(target, error)
+		: withStatus(target, "email_verified");
+}
+
+/**
  * Ploy Auth HTTP routes. Mounted at `/_ploy/auth` on deployments (through the
  * internal service) and at `/auth` on the local emulator.
  */
@@ -2449,6 +2610,7 @@ export function createAuthRoutes(
 				return await fn(c, rt);
 			} catch (error) {
 				if (error instanceof AuthHttpError) {
+					c.set("authError", error);
 					return c.json(errorBody(error), error.status, error.headers);
 				}
 				throw error;
@@ -2630,17 +2792,22 @@ export function createAuthRoutes(
 
 	app.post(
 		"/signin",
+		reportSignIn,
 		handle(async (c, requestRt) => {
 			requirePassword(requestRt);
 			const body = await readJson(c);
 			const rt = withClientIp(c, requestRt, body);
+			const attempt = c.get("signInAttempt");
+			attempt.clientIp = rt.clientIp;
 			const transport = requestedTransport(c, body);
 			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const email = normalizeEmail(requireString(body, "email", "Email"));
 			const password = requireString(body, "password", "Password");
+			attempt.email = email;
 			await rateLimit(rt, "signinPerEmail", email);
 			const user = await findUserByEmail(rt, email);
 			if (!user?.password_hash) {
+				attempt.unknownEmail = true;
 				await verifyDummyPassword(password);
 				throw invalidCredentialsError();
 			}
@@ -2693,57 +2860,65 @@ export function createAuthRoutes(
 	app.get(
 		"/email/verify",
 		handle(async (c, rt) => {
-			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+			const token = c.req.query("token");
+			const { error, confirm } = await openVerificationLink(c, rt, {
+				token,
+				confirmed: false,
+			});
 			const target = resolveRedirect(rt, c.req.query("redirect"));
-			const payload = verifyEmailVerificationToken(
-				c.req.query("token"),
-				rt.secret,
+			if (!confirm || !token) {
+				return c.redirect(verificationTarget(target, error), 302);
+			}
+			const nonce = randomId();
+			return c.html(
+				renderVerifyEmailPage({
+					appName: rt.rpName,
+					redirectTo: target,
+					token,
+					email: confirm,
+					nonce,
+				}),
+				200,
+				hostedPageHeaders(nonce, { secretUrl: true }),
 			);
-			const user = payload ? await findUserById(rt, payload.sub) : undefined;
-			if (!payload || user?.email !== payload.email) {
-				return c.redirect(withError(target, "invalid_token"), 302);
-			}
-			const firstUse = user.email_verified !== 1;
-			if (
-				firstUse &&
-				!isScreeningExempt(rt, user) &&
-				(await isClientIpBlocked(rt))
-			) {
-				return c.redirect(withError(target, "ip_blocked"), 302);
-			}
-			if (firstUse) {
-				await rt.store.execute(
-					`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
-					[now(), user.id, user.email],
-				);
-				clearSessionCache(c, rt);
-				const verified = await findUserById(rt, user.id);
-				if (verified) {
-					notify(rt, "afterEmailVerified", { user: toPublicUser(verified) });
+		}),
+	);
+
+	// The button of that page. Browsers apply the page's `form-action 'self'` to
+	// redirects of the form too, so the answer is a page that moves on by itself:
+	// the app may be on another origin than these pages.
+	app.post(
+		"/email/verify",
+		handle(async (c, rt) => {
+			const form = await readForm(c);
+			let error: string | null;
+			let refused: AuthHttpError | null = null;
+			try {
+				({ error } = await openVerificationLink(c, rt, {
+					token: form.token,
+					confirmed: true,
+				}));
+			} catch (cause) {
+				if (!(cause instanceof AuthHttpError)) {
+					throw cause;
 				}
+				refused = cause;
+				error = cause.code;
 			}
-			// Following the link signs in, so nobody types their password twice.
-			// It does so once as a sign-in link: the open that verifies the
-			// address. After that, only in the browser that proved the password
-			// (sign-up or a refused sign-in), so a forwarded or leaked mail is not
-			// a lasting login.
-			const verified = (await findUserById(rt, user.id)) ?? user;
-			const samePasswordBrowser = takePendingVerification(c, rt, verified);
-			if (firstUse || samePasswordBrowser) {
-				try {
-					await signIn(c, rt, verified, {
-						method: samePasswordBrowser ? "password" : "magic_link",
-						provider: null,
-						newUser: false,
-					});
-				} catch (error) {
-					// A refused or unavailable sign-in still leaves the email verified.
-					if (!(error instanceof AuthHttpError)) {
-						throw error;
-					}
-				}
-			}
-			return c.redirect(withStatus(target, "email_verified"), 302);
+			const nonce = randomId();
+			return c.html(
+				renderVerifiedPage({
+					appName: rt.rpName,
+					redirectTo: verificationTarget(
+						resolveRedirect(rt, form.redirect),
+						error,
+					),
+					error,
+					nonce,
+				}),
+				refused?.status ?? 200,
+				{ ...hostedPageHeaders(nonce), ...refused?.headers },
+			);
 		}),
 	);
 

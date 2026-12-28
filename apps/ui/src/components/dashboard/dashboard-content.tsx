@@ -22,6 +22,7 @@ import {
 	getDeploymentStatusStyle,
 	LastBuildCard,
 } from "@/components/dashboard/deployment-status-cards";
+import { PreviewNotice } from "@/components/dashboard/preview-notice";
 import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
 import { PushToDeployEmptyState } from "@/components/repository/push-to-deploy-empty-state";
 import { formatBytes } from "@/lib/analytics-format";
@@ -45,6 +46,7 @@ import {
 	Time,
 } from "@meetploy/storybook";
 
+import type { PreviewNotice as Notice } from "@/lib/preview-notice";
 import type { Project, Repository } from "@/lib/types";
 
 interface DashboardContentProps {
@@ -68,6 +70,7 @@ interface DashboardContentProps {
 			fullName: string;
 		} | null;
 	}> | null;
+	previewNotice: Notice | null;
 }
 
 export function DashboardContent({
@@ -77,6 +80,7 @@ export function DashboardContent({
 	repository: initialRepository,
 	hasInstallation: initialHasInstallation,
 	deployments: initialDeployments,
+	previewNotice,
 }: DashboardContentProps) {
 	const api = useApi();
 	const config = useAppConfig();
@@ -303,6 +307,13 @@ export function DashboardContent({
 					repositoryStatus={repository?.status}
 					repositoryProvider={repository?.provider}
 					initialHasInstallation={initialHasInstallation}
+				/>
+
+				<PreviewNotice
+					key={projectId}
+					orgId={orgId}
+					projectId={projectId}
+					initialNotice={previewNotice}
 				/>
 			</div>
 

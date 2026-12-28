@@ -265,6 +265,21 @@ export function isScopedPathAllowed(
 // Correlation IDs only; they convey no access rights.
 const PRESERVED_PRIMARY_HEADERS = new Set(["x-ploy-host", "x-ploy-attempt-id"]);
 
+// Set by `authProxyHeaders` on public traffic; they vouch for the address.
+const EDGE_AUTH_HEADERS = ["X-Ploy-Client-Ip", "X-Ploy-Auth-Transport"];
+
+/** Worker code must not pass an auth request off as one the edge proxied. */
+function withoutEdgeAuthHeaders(request: Request): Request {
+	if (!EDGE_AUTH_HEADERS.some((name) => request.headers.has(name))) {
+		return request;
+	}
+	const headers = new Headers(request.headers);
+	for (const name of EDGE_AUTH_HEADERS) {
+		headers.delete(name);
+	}
+	return new Request(request, { headers });
+}
+
 export function scopeServiceRequest(
 	request: Request,
 	props: ScopedServiceProps,
@@ -274,7 +289,9 @@ export function scopeServiceRequest(
 		return null;
 	}
 	if (!props.headers) {
-		return request;
+		return props.service === "internal"
+			? withoutEdgeAuthHeaders(request)
+			: request;
 	}
 	const headers = new Headers(request.headers);
 	for (const name of Array.from(headers.keys())) {

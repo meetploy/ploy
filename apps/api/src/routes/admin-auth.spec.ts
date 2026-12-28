@@ -115,6 +115,17 @@ describe("admin blocked registration domains", () => {
 		);
 	});
 
+	test("shows the sign-in counts of all projects to admins only", async () => {
+		const path = "/admin/auth/sign-in-counts";
+		expect((await call(memberId, "GET", path)).status).toBe(403);
+		const { status, body } = await call(adminId, "GET", path);
+		expect(status).toBe(200);
+		expect(body).toEqual({
+			projects: expect.any(Array),
+			addresses: expect.any(Array),
+		});
+	});
+
 	test("lists the starter domains, including duck.com", async () => {
 		const { status, body } = await call(adminId, "GET", PATH);
 		expect(status).toBe(200);

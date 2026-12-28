@@ -309,7 +309,7 @@ describe("deployment auth runtime", () => {
 		expect(res.status).toBe(403);
 	});
 
-	it("sends auth emails through Ploy Email once the organization is approved", async () => {
+	function approveEmail() {
 		findDeployment.mockResolvedValue({
 			id: "dep_1",
 			branch: "main",
@@ -324,6 +324,10 @@ describe("deployment auth runtime", () => {
 				},
 			},
 		});
+	}
+
+	it("sends auth emails through Ploy Email once the organization is approved", async () => {
+		approveEmail();
 		findBinding.mockResolvedValue(
 			binding({
 				databaseId: `db_${Math.random().toString(36).slice(2)}`,
@@ -362,6 +366,40 @@ describe("deployment auth runtime", () => {
 			}),
 		);
 	});
+
+	it.each([true, false])(
+		"applies the stored same-browser setting to verification links (%s)",
+		async (sameBrowser) => {
+			approveEmail();
+			findBinding.mockResolvedValue(
+				binding({
+					databaseId: `db_${Math.random().toString(36).slice(2)}`,
+					requireEmailVerification: true,
+					verificationLinkSameBrowser: sameBrowser,
+				}),
+			);
+			const origin = { "X-Ploy-Public-Origin": "https://shop.example.com" };
+			await app.request("/runtime/proj_1/dep_1/auth/signup", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", ...origin },
+				body: JSON.stringify({
+					email: "a@example.com",
+					password: "password123",
+				}),
+			});
+			const { text } = sendEmail.mock.lastCall?.[0] as { text: string };
+			const query = /email\/verify(\?\S+)/.exec(text)?.[1];
+
+			const opened = await app.request(
+				`/runtime/proj_1/dep_1/auth/email/verify${query}`,
+				{ headers: origin },
+			);
+			expect(opened.status).toBe(sameBrowser ? 200 : 302);
+			expect(
+				sqlite.db!.prepare("SELECT email_verified FROM ploy_users").get(),
+			).toEqual({ email_verified: sameBrowser ? 0 : 1 });
+		},
+	);
 });
 
 describe("shared session domain", () => {

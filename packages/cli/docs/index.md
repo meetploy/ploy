@@ -19,7 +19,7 @@ Run `ploy types` after changing bindings. It generates the project's environment
 - Use `ploy vite` or `@meetploy/vite` for Vite-based applications.
 - Keep framework and binding configuration in `ploy.yaml` rather than duplicating it in tool-specific files.
 
-## Next.js build-time caching
+## Next.js page caching
 
 Ploy generates `open-next.config.ts` on deployment and overwrites project copies. Use `ploy.yaml`, not OpenNext imports or provider-specific dependencies, to configure its adapter:
 
@@ -29,9 +29,11 @@ nextjs:
   cache: static
 ```
 
-`nextjs.cache` accepts `disabled` (the default) or `static`. `static` opts into read-only build-time prerenders and cache interception through the existing asset binding. It does not cache arbitrary authenticated HTTP responses. Middleware and dynamic routes still run normally, and Ploy's response instrumentation still applies. Keep user-specific pages dynamic.
+`nextjs.cache` accepts `disabled` (the default), `static` or `isr`. `static` opts into read-only build-time prerenders and cache interception through the existing asset binding. It does not cache arbitrary authenticated HTTP responses. Middleware and dynamic routes still run normally, and Ploy's response instrumentation still applies. Keep user-specific pages dynamic.
 
-Do not opt in if the app needs ISR, `revalidatePath` / `revalidateTag`, mutable cached fetches, or runtime cache writes. Timed page revalidation fails the build; runtime revalidation is unsupported. Cache contents change only with a new deployment. No writable cache or revalidation queue is provisioned. `ploy dev` uses the Next.js development server; verify production caching on a preview deployment. Remove the setting or use `disabled` to revert.
+Do not use `static` if the app needs ISR, `revalidatePath` / `revalidateTag`, mutable cached fetches, or runtime cache writes. Under `static`, timed page revalidation fails the build; runtime revalidation is unsupported. Cache contents change only with a new deployment. No writable cache or revalidation queue is provisioned. `ploy dev` uses the Next.js development server; verify production caching on a preview deployment. Remove the setting or use `disabled` to revert.
+
+`isr` adds a platform-managed writable cache on top of the build-time prerenders: `export const revalidate = N`, `revalidateTag` / `revalidatePath` from `next/cache` in route handlers and server actions, and Pages Router `res.revalidate` (only supported under `isr`). Each deployment has its own entries; tags are per project. In cron, queue, workflow and timer handlers, use `revalidateTag(tag)` / `revalidatePath(path, type?)` from `@meetploy/nextjs`; they resolve to `false` instead of throwing (and log an error) when the revalidation could not be recorded or the deployment is not `isr`, and log a no-op in `ploy dev`. Responses carry `x-ploy-cache: hit|stale|miss|bypass` and, on hits and stale answers, `age`. Limits: 1 MiB per entry (larger pages render every time), 64 MiB per project, 10,000 tags. Cache failures render the page instead of failing the request; only a `revalidateTag`/`revalidatePath` in a route handler or server action that could not be recorded answers `503`, so it can be retried.
 
 ## Canonical packages
 

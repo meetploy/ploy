@@ -10,14 +10,29 @@ export interface FaqItem {
  */
 export const faqItems: FaqItem[] = [
 	{
-		question: "How is Ploy different from Vercel or Netlify?",
-		answer:
-			"Ploy is an open-source serverless cloud with the whole stack included: databases, queues, cron, durable workflows, state, file storage, sandboxes, auth, and model access ship with every project, and you can self-host the entire platform for free. Vercel and Netlify focus on hosting request/response frontends on proprietary platforms, with the backend left to add-ons. That difference matters most for apps with real backends and for agents, which run long, call tools, hold state, and fail halfway through: Ploy's durable workflows outlive a single request and retry failed steps, sandboxes execute code an agent wrote, and each project gets its own SQLite database.",
-	},
-	{
 		question: "What can I deploy on Ploy?",
 		answer:
-			"Next.js, Vite, and TanStack Start apps, static sites, and plain serverless workers written in TypeScript. A ploy.yaml in the repository describes the build and the resources the project needs, and every push builds and deploys it: the production branch goes live, every other branch gets its own preview URL.",
+			"Websites, apps, and AI agents. Ploy runs Next.js, Vite, and TanStack Start apps, static sites, and plain TypeScript workers, plus agents built with the Ploy Agent SDK or your own code. A ploy.yaml in the repository describes the build and the resources the project needs, and every push builds and deploys it: the production branch goes live, every other branch gets its own preview URL.",
+	},
+	{
+		question: "What does agent-first mean?",
+		answer:
+			"Two things. Coding agents can operate Ploy themselves: one setup prompt installs the CLI, and from the terminal an agent can create a project, push, read logs, query a database, and set secrets, with JSON output where it needs to parse the result. And Ploy has what an agent needs to run in production: durable workflows, queues, sandboxes, model access, and schedules. Neither requires you to use AI: a plain website deploys the same way.",
+	},
+	{
+		question: "How is Ploy different from Vercel or Netlify?",
+		answer:
+			"Ploy is an open-source deployment platform with the backend included: databases, queues, crons, durable workflows, state, file storage, sandboxes, auth, and model access ship with every project, and you can self-host it for free. The managed cloud adds email. Vercel and Netlify focus on hosting request/response frontends on proprietary platforms, with the backend left to add-ons. That difference matters most for apps with real backends and for agents, which run long, call tools, hold state, and fail halfway through.",
+	},
+	{
+		question: "Can Ploy run crons and send email?",
+		answer:
+			"Yes. Crons work on the managed cloud and when you self-host: they are named schedules in ploy.yaml with up to one-second precision, evaluated in UTC. Email is part of the managed cloud. Workers send email from your own domain or a ploy.email address and receive it in an email() handler that can reply or forward. Sending is enabled per organization after a manual review; a receive-only inbox needs no approval.",
+	},
+	{
+		question: "What happens when a job fails halfway through?",
+		answer:
+			"In a workflow, only the step that failed runs again, three times by default with exponential backoff, and the steps before it are not repeated. In a queue, a message whose handler throws is delivered up to three times, then moved to a dead-letter state with its last error. Both are visible in the dashboard, and Ploy can email you about them once you turn on error alerts.",
 	},
 	{
 		question: "Do I need a GitHub account?",
@@ -47,7 +62,7 @@ export const faqItems: FaqItem[] = [
 	{
 		question: "How much does Ploy cost?",
 		answer:
-			"Self-hosting is free and open source forever. The managed cloud has a free tier for prototypes and side projects including unlimited preview deployments, a Pro plan at $10 per month for production agents with custom domains, higher concurrency, and 90-day retention, and an Enterprise plan with dedicated infrastructure, SLAs, and volume pricing.",
+			"Self-hosting is free and open source forever. The managed cloud starts with a 7-day free trial of the Pro plan: you add a card at sign-up and nothing is charged until the trial ends. Pro is then $10 per month per organization with custom domains, higher concurrency, and 90-day retention. Cancel before the trial ends and the organization moves to the Free plan, for prototypes and side projects. Enterprise adds dedicated infrastructure, SLAs, and volume pricing.",
 	},
 ];
 

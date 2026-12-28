@@ -12,6 +12,20 @@ export interface ProjectDeploymentInfo {
 	shaPreviewUrl: string;
 	deploymentPageUrl?: string;
 	deploymentId: string;
+	/** Whether the preview URLs ask for a Ploy sign-in. */
+	isPrivate: boolean;
+}
+
+function formatPrivatePreviewsNote(projects: ProjectDeploymentInfo[]): string {
+	const privateProjects = projects.filter((project) => project.isPrivate);
+	if (privateProjects.length === 0) {
+		return "";
+	}
+	const subject =
+		privateProjects.length === projects.length
+			? "These previews are private"
+			: `Previews of ${privateProjects.map((project) => project.projectName).join(", ")} are private`;
+	return `🔒 ${subject}: they open after signing in to Ploy as a member of the project's organization. [Learn more](https://docs.meetploy.com/platform/deployment-protection)\n\n`;
 }
 
 export function formatPrCommentBody(
@@ -129,6 +143,12 @@ export function formatConsolidatedPrCommentBody(
 		}
 		body += `\n`;
 	}
+
+	const note = formatPrivatePreviewsNote(projects);
+	if (note && projects.length === 1) {
+		body += `\n`;
+	}
+	body += note;
 
 	body += `---\n*Deployed with [Ploy](https://meetploy.com)*`;
 

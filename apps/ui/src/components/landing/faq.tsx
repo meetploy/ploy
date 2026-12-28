@@ -24,7 +24,7 @@ function faqIndexFromValue(value: unknown): number | null {
 export function Faq({
 	items = defaultFaqItems,
 	title = "Questions teams ask before they commit",
-	description = "How agents run, where your data lives, and what it costs.",
+	description = "What you can deploy, what happens when it fails, and what it costs.",
 }: {
 	items?: FaqItem[];
 	title?: string;
@@ -55,6 +55,7 @@ export function Faq({
 				<div className="mx-auto mt-8 max-w-3xl">
 					<Accordion
 						multiple={false}
+						hiddenUntilFound
 						className="w-full"
 						defaultValue={["item-0"]}
 						onValueChange={(value: unknown[]) => {
