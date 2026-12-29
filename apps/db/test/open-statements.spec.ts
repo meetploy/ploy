@@ -20,7 +20,7 @@ const LIMIT = 100;
 const TEST_INTERVAL_MS = 2_000;
 /** What a statement of a worker may take, waiting included. */
 const ANSWER_WITHIN_MS = 9_500;
-/** When a read without an answer is due to be sent again. */
+/** When a read without an answer is due to be sent for the last time. */
 const READ_AGAIN_AFTER_MS = 4_500;
 
 const { upstream } = vi.hoisted(() => {
@@ -409,7 +409,7 @@ describe.concurrent("the limit on unanswered statements", () => {
 				query: `SELECT ${String(index)} FROM t`,
 			}));
 
-			// Only a read whose second copy was due in the stall can lose both.
+			// Only a read whose last copy was due in the stall can lose them all.
 			const tooEarly = answers.filter(
 				(_answer, index) =>
 					(index * 1_000) / perSecond + READ_AGAIN_AFTER_MS < seconds * 1_000,
@@ -422,7 +422,7 @@ describe.concurrent("the limit on unanswered statements", () => {
 					reads.filter((sql) => sql === `SELECT ${String(index)} FROM t`)
 						.length,
 			);
-			expect(Math.max(...copies)).toBe(2);
+			expect(Math.max(...copies)).toBe(3);
 		},
 		30_000,
 	);

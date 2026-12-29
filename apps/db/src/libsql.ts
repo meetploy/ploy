@@ -537,12 +537,13 @@ function logRetry(
 	options: QueryOptions,
 	readOnly: boolean,
 	error: unknown,
+	attempt = 1,
 ): void {
 	logger.warn("Retrying libSQL request", {
 		databaseId: options.databaseId,
 		request_id: options.deadline.requestId,
 		readOnly,
-		attempt: 1,
+		attempt,
 		durationMs: Math.round(performance.now() - options.deadline.startedAt),
 		budgetMs: options.deadline.budgetMs,
 		errorCode: extractErrorCode(error),
@@ -557,8 +558,12 @@ async function retryDelay(): Promise<void> {
 /**
  * Runs a read, sending it a second time when the first attempt fails in
  * transit or stays silent for the budget's attempt limit. A single statement is
- * also sent again when the server refuses its answer for lack of memory. No
- * read is sent more than twice.
+ * also sent again when the server refuses its answer for lack of memory.
+ *
+ * For a waiting worker, a silent read gets an early copy on top. It changes
+ * nothing about when the second attempt is sent, so a stall that swallows the
+ * early copy costs no read its second attempt. No read is sent more than three
+ * times.
  *
  * A silent first attempt keeps running next to the second and the first answer
  * wins: a query that is merely slow still gets the whole budget, instead of
@@ -571,7 +576,10 @@ export async function runLibsqlRead<T>(
 	run: RunAttempt<T>,
 ): Promise<T> {
 	const { deadline } = options;
-	const { readAttempts, readAttemptMs } = planDbAttempts(deadline.budgetMs);
+	const { readAttempts, readAttemptMs, earlyReadCopyMs } = planDbAttempts(
+		deadline.budgetMs,
+	);
+	const answerBy = deadline.answerBy - SECOND_COPY_MIN_MS;
 	const isRefused = (settled: Settled<T>) =>
 		!settled.ok && isResponseMemoryError(settled.error);
 	const isAnswer = (settled: Settled<T>) =>
@@ -598,14 +606,27 @@ export async function runLibsqlRead<T>(
 	const endFirst = await openStatement(options);
 	const cancel = new AbortController();
 	const stopSecond = new AbortController();
+	/** Drops the early copy, unless it was sent. */
+	const stopEarly = new AbortController();
+	const openCopy = async (stop: AbortSignal) =>
+		await statementLimit
+			.openSecond(
+				options.databaseId,
+				{ ...deadline, answerBy },
+				stop,
+				options.sql,
+			)
+			.catch(() => undefined);
 	try {
-		const attempt = async (end: EndStatement) => {
+		const attempt = async (end: EndStatement, onResult?: () => void) => {
 			const settled = await settleAttempt(
 				deadline,
 				end,
 				async (timeoutMs, signal) => {
 					requests++;
-					return await run(timeoutMs, signal);
+					const value = await run(timeoutMs, signal);
+					onResult?.();
+					return value;
 				},
 				cancel.signal,
 			);
@@ -617,6 +638,7 @@ export async function runLibsqlRead<T>(
 			// copy that ended without one still leaves the second to be sent.
 			if (outcome === "answered") {
 				stopSecond.abort();
+				stopEarly.abort();
 			}
 			endFirst(outcome);
 		});
@@ -629,61 +651,118 @@ export async function runLibsqlRead<T>(
 				return failed;
 			}
 			await retryDelay();
-			if (deadline.callerLeft()) {
+			if (deadline.callerLeft() || cancel.signal.aborted) {
 				return failed;
 			}
 			const end = await openStatement(options).catch(() => undefined);
 			if (!end) {
 				return failed;
 			}
-			logRetry(options, true, failed.ok ? undefined : failed.error);
+			if (cancel.signal.aborted) {
+				end("failed");
+				return failed;
+			}
+			logRetry(options, true, failed.ok ? undefined : failed.error, requests);
 			const again = await attempt(end);
 			// The first one was sent, so the read as a whole was.
 			return !again.ok && isNotSentError(again.error) ? failed : again;
 		};
 
-		const early = await Promise.race([
-			first,
-			sleep(readAttemptMs, undefined, { signal: cancel.signal }),
-		]);
-		if (early) {
-			return finish(isAnswer(early) ? early : await sendAgain(early));
-		}
-
-		const answerBy = deadline.answerBy - SECOND_COPY_MIN_MS;
-		if (deadline.callerLeft() || performance.now() >= answerBy) {
-			return finish(await first);
-		}
+		const sendEarly = async (
+			afterMs: number,
+		): Promise<Settled<T> | undefined> => {
+			await sleep(afterMs, undefined, { signal: stopEarly.signal }).catch(
+				() => undefined,
+			);
+			if (
+				stopEarly.signal.aborted ||
+				deadline.callerLeft() ||
+				performance.now() >= answerBy
+			) {
+				return undefined;
+			}
+			const end = await openCopy(stopEarly.signal);
+			if (!end) {
+				return undefined;
+			}
+			logRetry(options, true, new LibsqlTimeoutError(afterMs), requests);
+			const settled = await attempt(end, () => {
+				// Before its answer releases what waits: the read is done.
+				cancel.abort();
+				stopSecond.abort();
+			});
+			return !settled.ok && settled.error instanceof LibsqlNotSentError
+				? undefined
+				: settled;
+		};
 		const sendSecond = async () => {
-			const end = await statementLimit
-				.openSecond(
-					options.databaseId,
-					{ ...deadline, answerBy },
-					stopSecond.signal,
-					options.sql,
-				)
-				.catch(() => undefined);
+			const end = await openCopy(stopSecond.signal);
 			if (!end) {
 				const settled = await first;
 				return isRefused(settled) && !isAnswer(settled)
 					? await sendAgain(settled)
 					: settled;
 			}
-			logRetry(options, true, new LibsqlTimeoutError(readAttemptMs));
+			logRetry(options, true, new LibsqlTimeoutError(readAttemptMs), requests);
 			const settled = await attempt(end);
 			// The first one was sent, so the read as a whole was.
 			return !settled.ok && isNotSentError(settled.error)
 				? await first
 				: settled;
 		};
-		const second = sendSecond();
-		const winner = await Promise.race([first, second]);
-		if (isAnswer(winner)) {
+		const twoAttempts = async (): Promise<Settled<T>> => {
+			const settled = await Promise.race([
+				first,
+				sleep(readAttemptMs, undefined, { signal: cancel.signal }).catch(
+					() => undefined,
+				),
+			]);
+			// From here on, the second attempt takes the place of an early copy that
+			// was not sent.
+			stopEarly.abort();
+			if (settled) {
+				return isAnswer(settled) ? settled : await sendAgain(settled);
+			}
+			if (
+				cancel.signal.aborted ||
+				deadline.callerLeft() ||
+				performance.now() >= answerBy
+			) {
+				return await first;
+			}
+			const second = sendSecond();
+			const winner = await Promise.race([first, second]);
+			if (isAnswer(winner)) {
+				return winner;
+			}
+			const [firstResult, secondResult] = await Promise.all([first, second]);
+			return isAnswer(firstResult) ? firstResult : secondResult;
+		};
+
+		const attempts = twoAttempts();
+		if (earlyReadCopyMs === undefined) {
+			return finish(await attempts);
+		}
+		const early = sendEarly(earlyReadCopyMs);
+		const winner = await Promise.race([attempts, early]);
+		if (winner && isAnswer(winner)) {
 			return finish(winner);
 		}
-		const [firstResult, secondResult] = await Promise.all([first, second]);
-		return finish(isAnswer(firstResult) ? firstResult : secondResult);
+		const settled = await attempts;
+		if (isAnswer(settled)) {
+			return finish(settled);
+		}
+		const earlySettled = await early;
+		if (!earlySettled) {
+			return finish(settled);
+		}
+		// When only the early copy was sent, the read as a whole was.
+		const onlyEarlySent = !settled.ok && isNotSentError(settled.error);
+		return finish(
+			isAnswer(earlySettled) || onlyEarlySent ? earlySettled : settled,
+		);
 	} finally {
+		stopEarly.abort();
 		cancel.abort();
 	}
 }
