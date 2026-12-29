@@ -21,7 +21,7 @@ const TEST_INTERVAL_MS = 2_000;
 /** What a statement of a worker may take, waiting included. */
 const ANSWER_WITHIN_MS = 9_500;
 /** When a read without an answer is due to be sent again. */
-const READ_AGAIN_AFTER_MS = 4_500;
+const READ_AGAIN_AFTER_MS = 1_500;
 
 const { upstream } = vi.hoisted(() => {
 	process.env.HOST = "127.0.0.1";

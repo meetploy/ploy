@@ -52,10 +52,14 @@ const NEVER = Number.POSITIVE_INFINITY;
 
 const delays = new Map<string, Delay>();
 const received = new Map<string, number>();
+/** When each request for a statement arrived. */
+const arrivals = new Map<string, number[]>();
 const timers = new Set<NodeJS.Timeout>();
 
 interface PipelineRequest {
 	type: string;
+	/** Sent ahead of a batch, whose steps then refer to it. */
+	sql?: string;
 	stmt?: { sql: string };
 	batch?: { steps: Array<{ stmt: { sql?: string } }> };
 }
@@ -87,6 +91,7 @@ function startUpstream(): Server {
 			const { requests } = JSON.parse(body) as { requests: PipelineRequest[] };
 			const sql = requests
 				.flatMap((entry) => [
+					entry.sql,
 					entry.stmt?.sql,
 					...(entry.batch?.steps.map((step) => step.stmt.sql) ?? []),
 				])
@@ -94,6 +99,7 @@ function startUpstream(): Server {
 			const key = [...delays.keys()].find((table) => sql.includes(table)) ?? "";
 			const attempt = (received.get(key) ?? 0) + 1;
 			received.set(key, attempt);
+			arrivals.set(key, [...(arrivals.get(key) ?? []), performance.now()]);
 			const delayMs = delays.get(key)?.(attempt) ?? 0;
 			if (delayMs === NEVER) {
 				return;
@@ -214,6 +220,60 @@ describe.concurrent("a database that stops answering", () => {
 		expect(failures.failure("attempt")).toBeUndefined();
 	});
 
+	it("sends a silent read again after 1.5 s, never a third time, and then fails", async () => {
+		delays.set("silent_read", () => NEVER);
+		const { db, failures } = workerDatabase("db_silent_read");
+
+		const start = performance.now();
+		const error = (await db
+			.prepare("SELECT * FROM silent_read")
+			.run()
+			.catch((caught: unknown) => caught)) as Error & { status?: number };
+		const ms = performance.now() - start;
+
+		expect(error.name).toBe("PloyServiceUnavailableError");
+		expect(error.status).toBe(503);
+		expect(ms).toBeGreaterThan(9_400);
+		expect(ms).toBeLessThan(DB_SERVICE_TIMEOUT_MS);
+		expect(failures.failure("attempt")).toEqual({
+			service: "db",
+			code: "timeout",
+		});
+		const [first, second, ...more] = arrivals.get("silent_read") ?? [];
+		expect(second - first).toBeGreaterThan(1_450);
+		expect(second - first).toBeLessThan(2_000);
+		expect(more).toEqual([]);
+	});
+
+	it("answers a stalled read for a caller that waits only 2 s", async () => {
+		delays.set("impatient_read", (attempt) => (attempt === 1 ? NEVER : 0));
+
+		const response = await fetch(`${dbServiceUrl}/runtime/org_1/db_impatient`, {
+			method: "POST",
+			body: JSON.stringify({
+				method: "prepare",
+				query: "SELECT * FROM impatient_read",
+			}),
+			signal: AbortSignal.timeout(2_000),
+		});
+
+		expect(response.ok).toBe(true);
+		expect(received.get("impatient_read")).toBe(2);
+	});
+
+	it("takes the second answer when the first one comes later", async () => {
+		delays.set("late_read", (attempt) => (attempt === 1 ? 2_500 : 0));
+		const { db } = workerDatabase("db_late_read");
+
+		const start = performance.now();
+		const { results } = await db.prepare("SELECT * FROM late_read").run();
+
+		expect(results).toEqual([{ value: 1 }]);
+		expect(performance.now() - start).toBeLessThan(2_300);
+		await new Promise((resolve) => setTimeout(resolve, 1_500));
+		expect(received.get("late_read")).toBe(2);
+	});
+
 	it("does not cut off a read that is slow but alive", async () => {
 		delays.set("slow_scan", () => 7_000);
 		const { db } = workerDatabase("db_slow");
@@ -276,6 +336,52 @@ describe.concurrent("a database that stops answering", () => {
 			expect(received.get(table)).toBe(1);
 		},
 	);
+
+	it("never sends a silent write again, whatever its kind", async () => {
+		const writes = [
+			["w_insert", "INSERT INTO w_insert VALUES (1)"],
+			["w_returning", "INSERT INTO w_returning VALUES (1) RETURNING id"],
+			["w_update", "UPDATE w_update SET x = 1"],
+			["w_delete", "DELETE FROM w_delete"],
+			["w_replace", "REPLACE INTO w_replace VALUES (1)"],
+			["w_cte", "WITH c AS (SELECT 1) INSERT INTO w_cte SELECT * FROM c"],
+			["w_with", "WITH c AS (SELECT 1) SELECT * FROM c, w_with"],
+			["w_pragma", "PRAGMA table_info(w_pragma)"],
+			["w_comment", "/* SELECT 1 */ DELETE FROM w_comment"],
+		];
+
+		await Promise.all(
+			writes.map(async ([table, sql]) => {
+				delays.set(table, () => NEVER);
+				await expect(
+					workerDatabase(`db_${table}`).db.prepare(sql).run(),
+				).rejects.toMatchObject({ status: 503 });
+			}),
+		);
+
+		expect(writes.map(([table]) => [table, received.get(table)])).toEqual(
+			writes.map(([table]) => [table, 1]),
+		);
+	});
+
+	it("never sends a silent batch again when one of its statements writes", async () => {
+		delays.set("mixed_batch", () => NEVER);
+
+		const response = await fetch(`${dbServiceUrl}/runtime/org_1/db_mixed`, {
+			method: "POST",
+			body: JSON.stringify({
+				method: "batch",
+				statements: [
+					{ query: "SELECT * FROM mixed_batch" },
+					{ query: "DELETE FROM mixed_batch" },
+					{ query: "SELECT * FROM mixed_batch" },
+				],
+			}),
+		});
+
+		expect(response.status).toBe(500);
+		expect(received.get("mixed_batch")).toBe(1);
+	});
 
 	it("reports a dump that stalls in the middle as unavailable", async () => {
 		const { db, failures } = workerDatabase("db_dump");

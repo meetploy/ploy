@@ -12,8 +12,8 @@ import {
 
 describe("planDbAttempts", () => {
 	it.each([
-		["worker", 9_500, 4_500, 3_166],
-		["platform", 9_000, 4_250, 3_000],
+		["worker", 9_500, 1_500, 3_166],
+		["platform", 9_000, 1_500, 3_000],
 		["console", 29_500, 14_500, 9_833],
 		["longRunning", 299_500, 15_000, 10_000],
 	] as const)(

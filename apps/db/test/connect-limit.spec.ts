@@ -17,6 +17,8 @@ import { startDbService } from "./start-db-service.js";
 
 /** For the budget of a worker. */
 const CONNECT_LIMIT_MS = 3_166;
+/** A read does not wait for that: silence is enough. */
+const READ_AGAIN_AFTER_MS = 1_500;
 const HANGS = 60_000;
 
 const { upstream, lookups } = vi.hoisted(() => {
@@ -217,11 +219,11 @@ describe.concurrent("a connection that hangs", () => {
 	}, 20_000);
 
 	it.each([
-		["write", WRITE],
-		["read", READ],
+		["write", WRITE, CONNECT_LIMIT_MS],
+		["read", READ, READ_AGAIN_AFTER_MS],
 	])(
-		"costs a %s three seconds when the next one works, and it runs once",
-		async (kind, body) => {
+		"is replaced for a %s by one that works, and it runs once",
+		async (kind, body, replacedAfterMs) => {
 			const id = `once-${kind}`;
 			// The first connection still comes about, after it was given up.
 			lookups.set(id, [CONNECT_LIMIT_MS + 2_000]);
@@ -229,13 +231,27 @@ describe.concurrent("a connection that hangs", () => {
 			const answer = await send(id, body);
 
 			expect(answer).toMatchObject({ ok: true });
-			expect(answer.ms).toBeLessThan(CONNECT_LIMIT_MS + 1_500);
-			await sleep(2_500);
+			expect(answer.ms).toBeGreaterThan(replacedAfterMs - 50);
+			expect(answer.ms).toBeLessThan(replacedAfterMs + 1_500);
+			await sleep(CONNECT_LIMIT_MS + 1_000);
 			expect(timesReceived(id)).toBe(1);
 			expect(lines(id, "DB write stalled")).toEqual([]);
 		},
 		20_000,
 	);
+
+	it("is not given a third try for a read, which fails sooner than a write", async () => {
+		lookups.set("hangs-read", [HANGS, HANGS]);
+
+		const answer = await send("hangs-read", READ);
+
+		expect(answer).toMatchObject({ ok: false, notSent: true, code: "timeout" });
+		const failsAfterMs = READ_AGAIN_AFTER_MS + CONNECT_LIMIT_MS;
+		expect(answer.ms).toBeGreaterThan(failsAfterMs - 100);
+		expect(answer.ms).toBeLessThan(failsAfterMs + 1_000);
+		expect(lines("hangs-read", "Retrying libSQL request")).toHaveLength(1);
+		expect(timesReceived("hangs-read")).toBe(0);
+	}, 20_000);
 
 	it("has more time when the caller has more", async () => {
 		lookups.set("patient", [7_000, HANGS]);

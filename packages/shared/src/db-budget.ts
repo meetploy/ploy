@@ -42,7 +42,13 @@ export const DB_BUDGETS_MS = {
 	longRunning: 300_000,
 } as const;
 
-/** A read that got no answer for this long is sent again, however long the budget. */
+/**
+ * A read that got no answer for this long is sent again when a worker waits for
+ * it. Turso answers nearly every read far sooner, so one still open by then is
+ * most likely lost.
+ */
+const WORKER_READ_ATTEMPT_MS = 1_500;
+/** The same for longer budgets, whose queries are often slow for good reasons. */
 const MAX_READ_ATTEMPT_MS = 15_000;
 /** Below this, splitting a budget in two leaves neither attempt a fair chance. */
 const MIN_READ_ATTEMPT_MS = 250;
@@ -68,7 +74,9 @@ export interface DbAttemptPlan {
 export function planDbAttempts(budgetMs: number): DbAttemptPlan {
 	const answerWithinMs = Math.max(1, budgetMs - DB_ANSWER_RESERVE_MS);
 	const readAttemptMs = Math.min(
-		MAX_READ_ATTEMPT_MS,
+		budgetMs <= DB_SERVICE_TIMEOUT_MS
+			? WORKER_READ_ATTEMPT_MS
+			: MAX_READ_ATTEMPT_MS,
 		Math.floor((answerWithinMs - DB_RETRY_DELAY_MAX_MS) / 2),
 	);
 	const connectTimeoutMs = Math.min(
