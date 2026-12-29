@@ -2,7 +2,7 @@
 id: "21"
 slug: "vendor-breach-blast-radius-self-hosting"
 date: "2026-12-29"
-title: "When your vendor gets breached: Okta, Snowflake, Vercel, and the case for owning the boundary"
+title: "When your vendor gets breached: Okta, Snowflake, Vercel, and self-hosting"
 summary: "Okta in 2023, Snowflake customers in 2024, Vercel in 2026: three incidents where companies were exposed through a platform they relied on. What each one teaches about third-party risk, and how self-hosting your deployment platform takes you out of someone else's blast radius."
 categories: ["Security", "Enterprise"]
 ---

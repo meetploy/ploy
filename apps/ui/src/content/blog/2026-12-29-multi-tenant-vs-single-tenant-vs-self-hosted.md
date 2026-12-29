@@ -2,7 +2,7 @@
 id: "24"
 slug: "multi-tenant-vs-single-tenant-vs-self-hosted"
 date: "2026-12-29"
-title: "Multi-tenant, dedicated, or self-hosted: choosing where your deployment platform runs"
+title: "Multi-tenant, dedicated, or self-hosted: where your deployment platform runs"
 summary: "A security comparison of the three ways to run a deployment platform: shared multi-tenant cloud, dedicated single-tenant infrastructure, and self-hosted in your own accounts. Who can reach your code and secrets in each, what each protects against, and how to choose."
 categories: ["Security", "Enterprise", "Comparisons"]
 ---
