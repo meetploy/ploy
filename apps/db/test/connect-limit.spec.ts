@@ -240,16 +240,27 @@ describe.concurrent("a connection that hangs", () => {
 		20_000,
 	);
 
-	it("is not given a third try for a read, which fails sooner than a write", async () => {
-		lookups.set("hangs-read", [HANGS, HANGS]);
+	it("costs a read nothing when the early copy hangs as well", async () => {
+		lookups.set("hangs-twice", [HANGS, HANGS]);
+
+		const answer = await send("hangs-twice", READ);
+
+		// The replacement of the first connection, as soon as without that copy.
+		expect(answer).toMatchObject({ ok: true });
+		expect(answer.ms).toBeGreaterThan(CONNECT_LIMIT_MS);
+		expect(answer.ms).toBeLessThan(CONNECT_LIMIT_MS + 1_000);
+		expect(timesReceived("hangs-twice")).toBe(1);
+	}, 20_000);
+
+	it("is given up three times for a read, which was certainly not sent", async () => {
+		lookups.set("hangs-read", [HANGS, HANGS, HANGS]);
 
 		const answer = await send("hangs-read", READ);
 
 		expect(answer).toMatchObject({ ok: false, notSent: true, code: "timeout" });
-		const failsAfterMs = READ_AGAIN_AFTER_MS + CONNECT_LIMIT_MS;
-		expect(answer.ms).toBeGreaterThan(failsAfterMs - 100);
-		expect(answer.ms).toBeLessThan(failsAfterMs + 1_000);
-		expect(lines("hangs-read", "Retrying libSQL request")).toHaveLength(1);
+		expect(answer.ms).toBeGreaterThan(2 * CONNECT_LIMIT_MS);
+		expect(answer.ms).toBeLessThan(2 * CONNECT_LIMIT_MS + 1_500);
+		expect(lines("hangs-read", "Retrying libSQL request")).toHaveLength(2);
 		expect(timesReceived("hangs-read")).toBe(0);
 	}, 20_000);
 

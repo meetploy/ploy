@@ -220,7 +220,7 @@ describe.concurrent("a database that stops answering", () => {
 		expect(failures.failure("attempt")).toBeUndefined();
 	});
 
-	it("sends a silent read again after 1.5 s, never a third time, and then fails", async () => {
+	it("sends a silent read again after 1.5 s and 4.5 s, never a fourth time, and then fails", async () => {
 		delays.set("silent_read", () => NEVER);
 		const { db, failures } = workerDatabase("db_silent_read");
 
@@ -239,10 +239,38 @@ describe.concurrent("a database that stops answering", () => {
 			service: "db",
 			code: "timeout",
 		});
-		const [first, second, ...more] = arrivals.get("silent_read") ?? [];
+		const [first, second, third, ...more] = arrivals.get("silent_read") ?? [];
 		expect(second - first).toBeGreaterThan(1_450);
 		expect(second - first).toBeLessThan(2_000);
+		expect(third - first).toBeGreaterThan(4_450);
+		expect(third - first).toBeLessThan(5_000);
 		expect(more).toEqual([]);
+	});
+
+	it("answers a read from its third copy when the stall swallowed two", async () => {
+		delays.set("swallowed_twice", (attempt) => (attempt < 3 ? NEVER : 0));
+		const { db, failures } = workerDatabase("db_swallowed_twice");
+
+		const start = performance.now();
+		const { results } = await db.prepare("SELECT * FROM swallowed_twice").run();
+
+		expect(results).toEqual([{ value: 1 }]);
+		expect(performance.now() - start).toBeLessThan(5_000);
+		expect(received.get("swallowed_twice")).toBe(3);
+		expect(failures.failure("attempt")).toBeUndefined();
+	});
+
+	it("still takes a late answer to the early copy", async () => {
+		delays.set("early_slow", (attempt) => (attempt === 2 ? 5_000 : NEVER));
+		const { db } = workerDatabase("db_early_slow");
+
+		const start = performance.now();
+		const { results } = await db.prepare("SELECT * FROM early_slow").run();
+
+		expect(results).toEqual([{ value: 1 }]);
+		expect(performance.now() - start).toBeGreaterThan(6_400);
+		expect(performance.now() - start).toBeLessThan(7_500);
+		expect(received.get("early_slow")).toBe(3);
 	});
 
 	it("answers a stalled read for a caller that waits only 2 s", async () => {
@@ -270,7 +298,8 @@ describe.concurrent("a database that stops answering", () => {
 
 		expect(results).toEqual([{ value: 1 }]);
 		expect(performance.now() - start).toBeLessThan(2_300);
-		await new Promise((resolve) => setTimeout(resolve, 1_500));
+		// Nor is the third copy sent once the read is answered.
+		await new Promise((resolve) => setTimeout(resolve, 3_500));
 		expect(received.get("late_read")).toBe(2);
 	});
 

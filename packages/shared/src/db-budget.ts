@@ -42,14 +42,15 @@ export const DB_BUDGETS_MS = {
 	longRunning: 300_000,
 } as const;
 
-/**
- * A read that got no answer for this long is sent again when a worker waits for
- * it. Turso answers nearly every read far sooner, so one still open by then is
- * most likely lost.
- */
-const WORKER_READ_ATTEMPT_MS = 1_500;
-/** The same for longer budgets, whose queries are often slow for good reasons. */
+/** A read that got no answer for this long is sent again, however long the budget. */
 const MAX_READ_ATTEMPT_MS = 15_000;
+/**
+ * When a worker waits, one more copy of a silent read is sent this early. Turso
+ * answers nearly every read far sooner, so it is most likely lost. A stall can
+ * outlast this copy too, so it comes on top of the later one. Longer budgets
+ * have none, because their queries are often slow for good reasons.
+ */
+const EARLY_READ_COPY_MS = 1_500;
 /** Below this, splitting a budget in two leaves neither attempt a fair chance. */
 const MIN_READ_ATTEMPT_MS = 250;
 /**
@@ -63,10 +64,12 @@ const MAX_CONNECT_TIMEOUT_MS = 10_000;
 export interface DbAttemptPlan {
 	/** Time the service has to answer, counted from the request's arrival. */
 	answerWithinMs: number;
-	/** How often a read is sent at most. A write is sent once. */
+	/** How often a read is sent at most, early copy aside. A write is sent once. */
 	readAttempts: 1 | 2;
 	/** Silence after which the second read is sent. */
 	readAttemptMs: number;
+	/** Silence after which an extra copy of the read is sent before that. */
+	earlyReadCopyMs?: number;
 	/** When a connection that hangs is given up for another. */
 	connectTimeoutMs: number;
 }
@@ -74,9 +77,7 @@ export interface DbAttemptPlan {
 export function planDbAttempts(budgetMs: number): DbAttemptPlan {
 	const answerWithinMs = Math.max(1, budgetMs - DB_ANSWER_RESERVE_MS);
 	const readAttemptMs = Math.min(
-		budgetMs <= DB_SERVICE_TIMEOUT_MS
-			? WORKER_READ_ATTEMPT_MS
-			: MAX_READ_ATTEMPT_MS,
+		MAX_READ_ATTEMPT_MS,
 		Math.floor((answerWithinMs - DB_RETRY_DELAY_MAX_MS) / 2),
 	);
 	const connectTimeoutMs = Math.min(
@@ -89,6 +90,10 @@ export function planDbAttempts(budgetMs: number): DbAttemptPlan {
 		...(readAttemptMs >= MIN_READ_ATTEMPT_MS
 			? { readAttempts: 2, readAttemptMs }
 			: { readAttempts: 1, readAttemptMs: answerWithinMs }),
+		...(budgetMs <= DB_SERVICE_TIMEOUT_MS &&
+		readAttemptMs >= 2 * EARLY_READ_COPY_MS
+			? { earlyReadCopyMs: EARLY_READ_COPY_MS }
+			: {}),
 	};
 }
 

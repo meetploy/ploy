@@ -10,13 +10,14 @@ Every caller sends the time it is willing to wait in the `X-Ploy-Db-Budget-Ms` h
 
 | Budget        | Value | Used by                                                                                                         | `ploy-db` answers within | Silent read is sent again after |
 | ------------- | ----- | --------------------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------- |
-| `worker`      | 10 s  | A customer worker's `env.DB` call, set by the handler                                                           | 9.5 s                    | 1.5 s                           |
-| `platform`    | 9.5 s | Broker (state bindings) and internal (Ploy Auth), which themselves answer a worker that waits 10 s              | 9 s                      | 1.5 s                           |
+| `worker`      | 10 s  | A customer worker's `env.DB` call, set by the handler                                                           | 9.5 s                    | 1.5 s and 4.5 s                 |
+| `platform`    | 9.5 s | Broker (state bindings) and internal (Ploy Auth), which themselves answer a worker that waits 10 s              | 9 s                      | 1.5 s and 4.25 s                |
 | `console`     | 30 s  | API: SQL console, table browser, user import, database reset. Also first-use table setup by broker and internal | 29.5 s                   | 14.5 s                          |
 | `longRunning` | 300 s | Builder and migrator: customer migrations, auth schema                                                          | 299.5 s                  | 15 s                            |
 
 - `ploy-db` keeps 500 ms of each budget back for its answer to travel.
-- When a worker waits (a budget of up to 10 s), a silent read is sent again after 1.5 s, because nearly every read is answered far sooner. A longer budget, minus a pause of at most 500 ms, is split between two read attempts, capped at 15 s each. So is one of less than about 4 s.
+- The rest, minus a pause of at most 500 ms, is split between two read attempts, capped at 15 s each.
+- When a worker waits (a budget of up to 10 s), a silent read gets one more copy, already after 1.5 s, because nearly every read is answered far sooner. It comes on top: a stall can swallow it as well, and then the second attempt is sent when it always was. Budgets below 7 s have no early copy.
 - The builder's readiness probe for a new database declares 90 s, because the service holds a new database's first query until it is provisioned.
 - The handler overwrites the header, so a worker cannot extend its own limit.
 - A request without the header gets 10 s on the worker route (`/runtime/…`) and 300 s on the platform route.
@@ -44,7 +45,7 @@ A database that answers nothing gets at most 250 statements from each replica in
 
 A stall cannot always be told from slowness. In these cases statements of a working database can fail that would have been answered without the limit:
 
-- More than 100 statements that all take longer than about 4.5 s are started, and nothing at all is answered before the first of them is done. Second copies count, so more than 50 such reads are enough.
+- More than 100 statements that all take longer than about 4.5 s are started, and nothing at all is answered before the first of them is done. Every copy of a read counts, so about 34 such reads are enough.
 - After a stall, the database needs longer than about 3.5 s for each statement. The first ones may then have waited too long.
 - More than 100 queries in a row time out while nothing else runs. The next query waits up to 2 s for its turn, or longer when the text of the slow ones is different every time.
 - As many statements of any kind as the limit got no answer, and nothing follows them. Nothing finds out that the database is back, so a read among them that was lost gets no second copy. It fails once with a 503 after about 9.5 seconds, and the next query works at once.
@@ -55,12 +56,13 @@ The readiness probe of a new database (`waitForTursoDatabaseReady`) is not count
 
 ## What is sent again
 
-**Reads** (a single `SELECT`, the `EXPLAIN` of one, or a batch of only those) are sent at most twice:
+**Reads** (a single `SELECT`, the `EXPLAIN` of one, or a batch of only those) are sent at most twice, or three times with the early copy for a waiting worker:
 
 - After a connection error, a reset, or a 502/503/504, the read is sent again after a short pause.
 - After silence for the attempt limit, the read is sent again **next to** the first one, and the first answer wins. The first attempt is not cancelled, so a query that is slow but alive still has the whole budget.
-- The second copy of a silent read counts as a statement of its own. For a database at the limit it waits for the next answer, and it is never the one that is sent every 2 s. If no answer comes in time, or less than 100 ms are left, the read ends with the result of the first attempt.
-- When the server refuses the answer for lack of memory (`Resource exhausted: mem_hrana_response`, sent as HTTP 200 with the error in the body), a single `SELECT` is sent again after the same short pause. A batch is not, not even one of reads. If a second copy is already running, its answer is awaited instead. The refusal is an answer for the count of unanswered statements.
+- The early copy after 1.5 s is sent only while the first one is still silent, and never after the second attempt is due. The second attempt does not depend on it: it is sent at its usual time, unless an answer is there.
+- Every further copy of a silent read counts as a statement of its own. For a database at the limit it waits for the next answer, and it is never the one that is sent every 2 s. If no answer comes in time, or less than 100 ms are left, the read ends with the result of the first attempt.
+- When the server refuses the answer for lack of memory (`Resource exhausted: mem_hrana_response`, sent as HTTP 200 with the error in the body), a single `SELECT` is sent again after the same short pause. A batch is not, not even one of reads. If a second attempt is already running, its answer is awaited instead. The refusal is an answer for the count of unanswered statements.
 - Nothing is sent again for a caller that has hung up. Such a read ends with `DB request failed` after its whole budget and without a `Retrying libSQL request` line. A worker that gives up on a query and answers its own request counts as a caller that has hung up. A read that failed or was refused is not sent again with 500 ms or less left.
 
 Anything the check is not sure about counts as a write, for example a query with a semicolon before its end.
@@ -68,7 +70,7 @@ Anything the check is not sure about counts as a write, for example a query with
 **Writes** (everything else, including `WITH …`, `PRAGMA`, `exec`, and migrations) are sent once and may use the whole budget. A write is sent again only when the connection was never made (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `UND_ERR_CONNECT_TIMEOUT`), and only once. In every other case it may have been applied, and sending it again could apply it twice.
 
 - A write whose time is up before it was sent is not sent.
-- **A connection may take about 3 s**, DNS and TLS included, or a third of a longer budget, at most 10 s. Then the request is given up with `UND_ERR_CONNECT_TIMEOUT` and tried once more, reads and writes alike. A dump is included. If the second connection of a write hangs too, a worker gets its error after about 7 s, and learns that nothing was sent. A read opens its second connection after 1.5 s of silence, next to the first, so it fails after about 4.7 s.
+- **A connection may take about 3 s**, DNS and TLS included, or a third of a longer budget, at most 10 s. Then the request is given up with `UND_ERR_CONNECT_TIMEOUT` and tried once more, reads and writes alike. A dump is included. If the second connection of a write hangs too, a worker gets its error after about 7 s, and learns that nothing was sent. The same goes for a read of a worker, whose early copy tries a connection of its own in between.
 - `ploy-db` knows that nothing was sent because Node reports when it is about to write a request to a connection (`undici:client:sendHeaders`). A request that is aborted before that is never written, even if its connection still comes about. As soon as Node has reported it, the outcome of a write without an answer is `unknown`. That includes a write on a kept connection that has died.
 - A caller that hangs up does not cancel a write in flight. It runs to its end and its outcome is logged.
 
