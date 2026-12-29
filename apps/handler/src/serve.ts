@@ -6,7 +6,6 @@ import {
 	stripAccessIdentity,
 	type DeploymentAccessResult,
 } from "@/deployment-access.js";
-import { formatError } from "@/error.js";
 import {
 	fsRuntimePath,
 	handleAppSignedFileRequest,
@@ -106,10 +105,12 @@ import {
 import { CACHE_RUNTIME_CODE } from "./cache-runtime-code.js";
 import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import { decideReports, report, withReports } from "./report.js";
 import {
 	anonymousOutboundRequest,
 	rememberProjectHost,
 	resolvedRequestLogs,
+	serviceCallerHeaders,
 	type RequestLogsState,
 } from "./request-logs.js";
 import {
@@ -1640,7 +1641,13 @@ function loadDeploymentWorker(
 			nextjsCache,
 		});
 		const scopedService = (props: ScopedServiceProps) =>
-			ctx.exports.PloyScopedService({ props: { ...props, projectId } });
+			ctx.exports.PloyScopedService({
+				props: {
+					...props,
+					projectId,
+					...(deployment.requestLogs === "off" && { requestLogs: "off" }),
+				},
+			});
 
 		return {
 			compatibilityDate: "2025-09-15",
@@ -2052,7 +2059,14 @@ export function authProxyHeaders(
 
 		"Content-Type": request.headers.get("Content-Type") ?? "application/json",
 	};
-	for (const name of ["Authorization", "Cookie", "Origin", "Accept"]) {
+	for (const name of [
+		"Authorization",
+		"Cookie",
+		"Origin",
+		"Accept",
+		// Named in a project's sign-in records, when it keeps them.
+		"User-Agent",
+	]) {
 		const value = request.headers.get(name);
 		if (value) {
 			headers[name] = value;
@@ -2125,8 +2139,6 @@ export function resolvePublicProtocol(env: {
 
 interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
-	/** Nothing was found because the internal API failed. */
-	failed?: boolean;
 }
 
 interface DeploymentFallbackEntry {
@@ -2261,9 +2273,7 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
-		const formattedError = formatError(error);
-		// eslint-disable-next-line no-console
-		console.error("[handler] fetchAssetFromS3 error:", formattedError);
+		report("error", "[handler] fetchAssetFromS3 error:", error);
 		return null;
 	}
 }
@@ -2766,11 +2776,20 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			)}, platformEnv.__ployNextSelf, { observe: __ployNextCacheObserver.observe });`,
 			`Object.defineProperty(userEnv, ${JSON.stringify(NEXTJS_CACHE_FACADE_NAME)}, { value: __ployNextCacheFacade, enumerable: false, writable: false, configurable: false });`,
 			'Object.defineProperty(userEnv, "WORKER_SELF_REFERENCE", { value: createWorkerSelfReference(__ployNextCacheFacade), enumerable: false, writable: false, configurable: false });',
+			"const __ployNextCacheHandlerContext = { env: userEnv, cf: undefined, ctx };",
 		);
 	}
 	const userFetch = config.nextjsCache
 		? "applyNextjsCacheHeaders(await settleNextjsCacheRevalidations(await userWorkerModule.fetch(userRequest, userEnv, ctx), __ployNextCacheObserver), userRequest, __ployNextCacheObserver)"
 		: "await userWorkerModule.fetch(userRequest, userEnv, ctx)";
+	// Under isr, cron, queue, workflow and timer handlers run inside the Ploy
+	// context like fetch, so @meetploy/nextjs revalidateTag/revalidatePath
+	// find the cache facade without an env argument. Every other wrapper
+	// calls them exactly as before.
+	const inPloyContext = (call: string) =>
+		config.nextjsCache
+			? `runWithPloyContext(__ployNextCacheHandlerContext, () => ${call})`
+			: call;
 
 	// Cache calls of a delivery wait longer than those of a request (see
 	// cache-runtime-code.ts). Only the platform's own dispatchers reach the
@@ -2869,7 +2888,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				const __ployQueueResult = await ${asDelivery(`${handlerSource}.message(event, userEnv, ctx)`)};
+				const __ployQueueResult = await ${asDelivery(inPloyContext(`${handlerSource}.message(event, userEnv, ctx)`))};
 				const __ployQueueFailure = __ployQueueMessageFailureBody(__ployQueueResult, false);
 				if (__ployQueueFailure) {
 					return new Response(JSON.stringify(__ployQueueFailure), {
@@ -2917,7 +2936,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				const input = body.input;
 				const workflowEndpoint = ${brokerEndpoint("workflow", "__runtime__", "__runtime__")}.replace("__runtime__/__runtime__", encodeURIComponent(request.headers.get("X-Ploy-Workflow-Id") || "") + "/" + encodeURIComponent(workflowName));
 				const resume = { suspendable: body.suspendable === true, completedSteps: body.completedSteps };
-				const output = await ${asDelivery(`executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume, request.headers.get("${WORKFLOW_DISPATCH_HEADER}"))`)};
+				const output = await ${asDelivery(inPloyContext(`executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn, resume, request.headers.get("${WORKFLOW_DISPATCH_HEADER}"))`))};
 				if (output && output[Symbol.for("ploy.workflow.suspended")]) {
 					return new Response(JSON.stringify({ success: true, suspended: true, resumeAt: output.resumeAt }), {
 						headers: { "Content-Type": "application/json" },
@@ -2960,7 +2979,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					payload: body.payload,
 					intervalMs: body.intervalMs,
 				};
-				await ${asDelivery(`${handlerSource}.timer(event, userEnv, ctx)`)};
+				await ${asDelivery(inPloyContext(`${handlerSource}.timer(event, userEnv, ctx)`))};
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -3212,7 +3231,7 @@ export default {
 				};
 			}
 			try {
-				await ${asDelivery("cronHandlerModule.scheduled(event, userEnv, ctx)")};
+				await ${asDelivery(inPloyContext("cronHandlerModule.scheduled(event, userEnv, ctx)"))};
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -3403,6 +3422,15 @@ export const PloyDeploymentService = {
 };
 
 const handler = {
+	fetch: async (
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> =>
+		await withReports(async () => await dispatcher.fetch(request, env, ctx)),
+};
+
+const dispatcher = {
 	async fetch(
 		request: Request,
 		env: Env,
@@ -3435,6 +3463,13 @@ const handler = {
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
 		> = {};
+		// A request that reaches no deployment is not recorded either: its host
+		// can still belong to a project whose request logs are off.
+		let requestLogs = "unknown" as RequestLogsState;
+		const decideRequestLogs = (state: RequestLogsState) => {
+			requestLogs = state;
+			decideReports(state);
+		};
 		const emit = (
 			kind: DiagnosticEvent["kind"],
 			code: DiagnosticEvent["code"],
@@ -3442,6 +3477,9 @@ const handler = {
 			dependency?: DiagnosticEvent["service"],
 		) => {
 			const eventId = crypto.randomUUID();
+			if (requestLogs !== "full") {
+				return eventId;
+			}
 			const task = sendDiagnostic(env, {
 				version: 1,
 				eventId,
@@ -3463,7 +3501,6 @@ const handler = {
 			ctx.waitUntil?.(task);
 			return eventId;
 		};
-		let requestLogs: RequestLogsState = "full";
 		let resolveFailure: string | undefined;
 		const resolverService: Fetcher = {
 			fetch: async (input, init) => {
@@ -3492,12 +3529,12 @@ const handler = {
 		const handleRequest = async (): Promise<Response> => {
 			const url = new URL(event.url);
 			let pathname = url.pathname;
-			let malformedPath: unknown;
+			let malformedPath = false;
 			try {
 				pathname = decodeURIComponent(pathname);
-			} catch (error) {
-				// Thrown below, once it is known whether the request may be logged.
-				malformedPath = error;
+			} catch {
+				// Refused below, once it is known whether the request may be logged.
+				malformedPath = true;
 			}
 			const trustedInternal =
 				event.headers.get("X-Ploy-Trusted-Internal") === "true";
@@ -3619,18 +3656,15 @@ const handler = {
 						return {
 							value: {
 								deployment: resolved,
-								failed: isNegative && resolveFailure !== undefined,
 							},
 							expiration: Date.now() + ttl,
 						};
 					},
 				);
 				deployment = cached.deployment;
-				requestLogs = deployment
-					? resolvedRequestLogs(deployment)
-					: cached.failed
-						? "unknown"
-						: "full";
+				decideRequestLogs(
+					deployment ? resolvedRequestLogs(deployment) : "unknown",
+				);
 				// Only ordinary host resolutions seed the bounded stale-if-error fallback
 				// map. Exact browser pins and trusted delivery scopes must fail closed.
 				if (canUseHostFallback) {
@@ -3644,27 +3678,22 @@ const handler = {
 					}
 				}
 			} catch (error) {
-				requestLogs = "unknown";
+				decideRequestLogs("unknown");
 				const fallback = canUseHostFallback
 					? getDeploymentFallback(host)
 					: { hit: false as const, deployment: null };
 				if (fallback.hit) {
-					// eslint-disable-next-line no-console
-					console.warn("[handler] Serving stale deployment fallback", {
+					report("warn", "[handler] Serving stale deployment fallback", error, {
 						hostname: host,
 						hasDeployment: fallback.deployment !== null,
-						error: formatError(error),
 					});
 					deployment = fallback.deployment;
 					if (deployment?.requestLogs === "off") {
-						requestLogs = "off";
+						decideRequestLogs("off");
 					}
 				} else {
-					const formattedError = formatError(error);
-					// eslint-disable-next-line no-console
-					console.error("[handler] Failed to resolve deployment", {
+					report("error", "[handler] Failed to resolve deployment", error, {
 						hostname: host,
-						error: formattedError,
 					});
 					Object.assign(observation, platformDependencyFailure);
 					emit("platform_failure", "unavailable", resolveFailure);
@@ -3676,7 +3705,10 @@ const handler = {
 			}
 
 			if (malformedPath) {
-				throw malformedPath;
+				return new Response("Bad Request", {
+					status: 400,
+					headers: { "Cache-Control": "no-store" },
+				});
 			}
 
 			if (!deployment) {
@@ -3700,6 +3732,13 @@ const handler = {
 				});
 			}
 
+			const internal: Fetcher = {
+				fetch: async (input, init) =>
+					await env.internal.fetch(input, {
+						...init,
+						headers: serviceCallerHeaders(init?.headers, requestLogs),
+					}),
+			};
 			const signedFile = await handleAppSignedFileRequest(
 				event,
 				env,
@@ -3719,7 +3758,7 @@ const handler = {
 				let access: DeploymentAccessResult;
 				try {
 					access = await enforceDeploymentAccess(event, {
-						internal: env.internal,
+						internal,
 						memoryCache: env.memoryCache,
 						projectId: deployment.projectId,
 						host,
@@ -3869,7 +3908,7 @@ const handler = {
 					const authPath = url.pathname.replace(/^\/_ploy\/auth/, "/auth");
 					let response: Response;
 					try {
-						response = await env.internal.fetch(
+						response = await internal.fetch(
 							`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 							{
 								method: event.method,
@@ -4217,11 +4256,7 @@ const handler = {
 				}
 			})().catch((error: unknown) => {
 				if (phase !== "invoke") {
-					// eslint-disable-next-line no-console
-					console.error(
-						"[handler] Platform request failed",
-						formatError(error),
-					);
+					report("error", "[handler] Platform request failed", error);
 					emit("platform_failure", "internal");
 					return new Response("Internal Server Error", { status: 500 });
 				}

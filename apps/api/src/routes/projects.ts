@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requestLogsSchema } from "@/lib/analytics-hourly.js";
 import { assertProjectOrganizationActive } from "@/lib/billing.js";
 import {
 	readRequestLogPage,
@@ -814,6 +815,10 @@ const updateDeploymentProtection = createRoute({
 // Owner/admin access is enforced for every PATCH under /:id/* by the
 // requireProjectOrgRoleForMutations middleware above.
 projects.openapi(updateDeploymentProtection, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
 	const { id } = c.req.param();
 	const { deploymentProtection } = c.req.valid("json");
 
@@ -832,6 +837,15 @@ projects.openapi(updateDeploymentProtection, async (c) => {
 
 	if (!updatedProject) {
 		throw new HTTPException(404, { message: "Project not found" });
+	}
+
+	// Whoever chooses public previews here has decided, so the dashboard notice
+	// about them does not ask again.
+	if (deploymentProtection === "none") {
+		await db
+			.insert(tables.previewNoticeDismissal)
+			.values({ projectId: id, userId: user.id })
+			.onConflictDoNothing();
 	}
 
 	return c.json(
@@ -2068,6 +2082,7 @@ projects.openapi(deployProject, async (c) => {
 				urls: buildDeploymentUrls(deployment, project.deploymentUrl, {
 					production: deployment.branch === project.repository.defaultBranch,
 					domains: await getVerifiedDomains(project.id, deployment.branch),
+					protection: project.deploymentProtection,
 				}),
 			},
 			resolvedFrom: {
@@ -2218,6 +2233,7 @@ const getProjectRequestLogsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						requestLogs: requestLogsSchema,
 						logs: z.array(requestLogSchema),
 						total: z.number(),
 						limit: z.number(),
@@ -2407,7 +2423,12 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	const deploymentIds = projectDeployments.map((d) => d.id);
 
 	if (deploymentIds.length === 0) {
-		return c.json({ logs: [], total: 0, limit });
+		return c.json({
+			requestLogs: project.requestLogs,
+			logs: [],
+			total: 0,
+			limit,
+		});
 	}
 
 	if (targetDeploymentId && !deploymentIds.includes(targetDeploymentId)) {
@@ -2426,6 +2447,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	});
 
 	return c.json({
+		requestLogs: project.requestLogs,
 		logs: page.logs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),

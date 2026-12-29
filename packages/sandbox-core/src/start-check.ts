@@ -6,6 +6,12 @@ import type { SandboxStartCheck } from "@meetploy/shared";
 export const START_CHECK_KEEP_MS = 60_000;
 
 /**
+ * How long a no is kept when the provider only did not answer in time, counted
+ * from the question. One slow answer says little about the next minute.
+ */
+export const START_CHECK_TIMEOUT_KEEP_MS = 5000;
+
+/**
  * Longest wait for the provider. The worker binding allows 1750 ms in all, so
  * this leaves time for authorization and the way there and back.
  */
@@ -15,11 +21,16 @@ export const START_CHECK_TIMEOUT_MS = 1250;
  * Answers whether the provider could start a sandbox now, for callers that ask
  * just that. Launches never read it: a wrong no must not close starts.
  *
- * Questions within a minute share one call to the provider. The answer is kept
- * in memory, so every copy of the service has its own.
+ * Questions within a minute share one call to the provider, or within a few
+ * seconds when it did not answer in time. The answer is kept in memory, so
+ * every copy of the service has its own.
  */
 export class StartCheck {
-	private latest?: { askedAt: number; answer: Promise<SandboxStartCheck> };
+	private latest?: {
+		askedAt: number;
+		keepMs: number;
+		answer: Promise<SandboxStartCheck>;
+	};
 	private logged: string | undefined;
 
 	public constructor(
@@ -29,17 +40,25 @@ export class StartCheck {
 
 	public ask(): Promise<SandboxStartCheck> {
 		const now = performance.now();
-		if (!this.latest || now - this.latest.askedAt >= START_CHECK_KEEP_MS) {
-			this.latest = { askedAt: now, answer: this.askInTime() };
+		if (!this.latest || now - this.latest.askedAt >= this.latest.keepMs) {
+			const latest = {
+				askedAt: now,
+				keepMs: START_CHECK_KEEP_MS,
+				answer: this.askInTime(() => {
+					latest.keepMs = START_CHECK_TIMEOUT_KEEP_MS;
+				}),
+			};
+			this.latest = latest;
 		}
 		return this.latest.answer;
 	}
 
-	private async askInTime(): Promise<SandboxStartCheck> {
+	private async askInTime(onTimeout: () => void): Promise<SandboxStartCheck> {
 		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const timeout = new Promise<RuntimeStartCheck>((resolve) => {
 			timer = setTimeout(() => {
+				onTimeout();
 				resolve({
 					canStart: false,
 					reason: "unreachable",

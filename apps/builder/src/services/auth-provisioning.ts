@@ -14,10 +14,12 @@ type AuthConfig = NonNullable<PloyConfig["auth"]>;
 export function newAuthSettings(auth?: AuthConfig): {
 	allowSignups: boolean;
 	requireEmailVerification: boolean;
+	verificationLinkSameBrowser: boolean;
 } {
 	return {
 		allowSignups: auth?.allow_signups === true,
 		requireEmailVerification: auth?.require_email_verification ?? true,
+		verificationLinkSameBrowser: auth?.verification_link_same_browser === true,
 	};
 }
 

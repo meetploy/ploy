@@ -15,6 +15,7 @@ import {
 	Clock,
 	Activity,
 	Loader2,
+	Lock,
 	Server,
 	Wrench,
 	ChevronRight,
@@ -35,6 +36,7 @@ import {
 	requestUrlField,
 	type LogEntry,
 } from "@/components/logs-viewer";
+import { RequestLogsOffNotice } from "@/components/settings/request-logs-off-notice";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
@@ -831,6 +833,14 @@ export default function DeploymentDetailPage() {
 									/>
 								)}
 							</div>
+							{deployment.urls && deployment.urls.protection !== "none" && (
+								<p className="text-muted-foreground flex items-start gap-2 text-sm">
+									<Lock className="mt-0.5 size-4 shrink-0" />
+									{deployment.urls.protection === "all"
+										? "This project is private. Its links open only for members of this organization who are signed in to Ploy."
+										: "Previews are private. The SHA and branch links open only for members of this organization who are signed in to Ploy."}
+								</p>
+							)}
 						</div>
 					)}
 
@@ -878,6 +888,9 @@ export default function DeploymentDetailPage() {
 					<h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 						System Logs
 					</h3>
+					<RequestLogsOffNotice>
+						Newer requests are not recorded.
+					</RequestLogsOffNotice>
 
 					<Card className="overflow-hidden p-0">
 						{/* Live Logs */}

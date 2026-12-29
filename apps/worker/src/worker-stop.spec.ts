@@ -42,6 +42,32 @@ vi.mock("./jobs/registry.js", () => ({
 	},
 }));
 
+const stops = vi.hoisted(() => ({
+	diagnostics: 0,
+	diagnosticsDone: 0,
+	aiUsage: 0,
+}));
+
+// A slow database holds up the messages in progress for as long as they may take.
+vi.mock("./diagnostics.js", () => ({
+	startDiagnostics: async () => undefined,
+	stopDiagnosticMessages: async () => {
+		stops.diagnostics = performance.now();
+		await new Promise((resolve) => {
+			setTimeout(resolve, 8000);
+		});
+		stops.diagnosticsDone = performance.now();
+	},
+	stopDiagnostics: async () => undefined,
+}));
+
+vi.mock("./processors/ai-usage-queue-processor.js", () => ({
+	startAIUsageQueueProcessor: () => undefined,
+	stopAIUsageQueueProcessor: async () => {
+		stops.aiUsage = performance.now();
+	},
+}));
+
 /** The worker closes its own connection when it stops. */
 const clear = async () => {
 	const redis = redisClient.duplicate();
@@ -91,6 +117,10 @@ test("drains while a job hangs, not after it, and stops within its grace period"
 		const duration = await stopped;
 		expect(duration).toBeGreaterThan(9000);
 		expect(duration).toBeLessThan(LIMIT_MS);
+		// Both stop with the jobs, and neither waits for the other.
+		expect(stops.diagnostics - start).toBeLessThan(1000);
+		expect(stops.aiUsage - start).toBeLessThan(1000);
+		expect(stops.diagnosticsDone).toBeGreaterThan(stops.aiUsage);
 	} finally {
 		await release();
 	}

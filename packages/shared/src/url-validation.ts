@@ -99,12 +99,21 @@ export interface PloyUrls {
 	commit: string;
 }
 
+/**
+ * `access` decides the recommended URL of the live branch: once branch URLs
+ * need a sign-in, the live site must not send its visitors, webhooks or its own
+ * requests to its branch URL.
+ */
 export function constructPloyUrls(
 	baseDeploymentUrl: string,
 	commitSha: string,
 	branch: string,
 	customDomainSuffix: string,
 	customDomain?: string | null,
+	access?: {
+		deploymentProtection?: "none" | "previews" | "all";
+		defaultBranch?: string;
+	},
 ): PloyUrls {
 	const protocol =
 		process.env.NODE_ENV === "production" ? "https://" : "http://";
@@ -120,8 +129,11 @@ export function constructPloyUrls(
 
 	// liveUrl is the production URL (custom domain or base URL without branch)
 	const liveUrl = customDomain ? `${protocol}${customDomain}` : baseUrl;
+	const isLiveWithPrivateBranchUrl =
+		(access?.deploymentProtection ?? "none") !== "none" &&
+		branch === access?.defaultBranch;
 	// url is the recommended URL for this deployment (custom domain if available, otherwise branch URL)
-	const url = customDomain ? `${protocol}${customDomain}` : branchUrl;
+	const url = customDomain || isLiveWithPrivateBranchUrl ? liveUrl : branchUrl;
 
 	return {
 		shaUrl,

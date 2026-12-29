@@ -4,9 +4,15 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmailAccessStatus, EmailDomainStatus } from "@meetploy/db";
+import {
+	listSignInRecordsForAdmin,
+	PLOY_AUTH_TABLES,
+} from "@meetploy/tools/auth";
 import { authEmailSender } from "@meetploy/tools/auth-email-sender";
 
-import { authRoutes } from "./index.js";
+import { authRoutes, databaseStore } from "./index.js";
+
+import type { AuthRuntime } from "@meetploy/tools/auth";
 
 const {
 	sqlite,
@@ -309,7 +315,7 @@ describe("deployment auth runtime", () => {
 		expect(res.status).toBe(403);
 	});
 
-	it("sends auth emails through Ploy Email once the organization is approved", async () => {
+	function approveEmail() {
 		findDeployment.mockResolvedValue({
 			id: "dep_1",
 			branch: "main",
@@ -324,6 +330,10 @@ describe("deployment auth runtime", () => {
 				},
 			},
 		});
+	}
+
+	it("sends auth emails through Ploy Email once the organization is approved", async () => {
+		approveEmail();
 		findBinding.mockResolvedValue(
 			binding({
 				databaseId: `db_${Math.random().toString(36).slice(2)}`,
@@ -362,6 +372,40 @@ describe("deployment auth runtime", () => {
 			}),
 		);
 	});
+
+	it.each([true, false])(
+		"applies the stored same-browser setting to verification links (%s)",
+		async (sameBrowser) => {
+			approveEmail();
+			findBinding.mockResolvedValue(
+				binding({
+					databaseId: `db_${Math.random().toString(36).slice(2)}`,
+					requireEmailVerification: true,
+					verificationLinkSameBrowser: sameBrowser,
+				}),
+			);
+			const origin = { "X-Ploy-Public-Origin": "https://shop.example.com" };
+			await app.request("/runtime/proj_1/dep_1/auth/signup", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", ...origin },
+				body: JSON.stringify({
+					email: "a@example.com",
+					password: "password123",
+				}),
+			});
+			const { text } = sendEmail.mock.lastCall?.[0] as { text: string };
+			const query = /email\/verify(\?\S+)/.exec(text)?.[1];
+
+			const opened = await app.request(
+				`/runtime/proj_1/dep_1/auth/email/verify${query}`,
+				{ headers: origin },
+			);
+			expect(opened.status).toBe(sameBrowser ? 200 : 302);
+			expect(
+				sqlite.db!.prepare("SELECT email_verified FROM ploy_users").get(),
+			).toEqual({ email_verified: sameBrowser ? 0 : 1 });
+		},
+	);
 });
 
 describe("shared session domain", () => {
@@ -553,6 +597,79 @@ describe("shared production auth in trusted previews", () => {
 		},
 	);
 });
+it("keeps sign-in records only once the project turned them on", async () => {
+	sqlite.db = new DatabaseSync(":memory:");
+	const table = () =>
+		sqlite
+			.db!.prepare(
+				"SELECT name FROM sqlite_master WHERE name LIKE '%sign_in_records%'",
+			)
+			.all();
+	findDeployment.mockReset();
+	findDeployment.mockResolvedValue({
+		id: "dep_1",
+		branch: "main",
+		project: {
+			organizationId: "org_1",
+			name: "Shop",
+			repository: { defaultBranch: "main" },
+		},
+	});
+	const projectId = `proj_${Math.random().toString(36).slice(2)}`;
+	const off = binding({
+		databaseId: `records-${Math.random()}`,
+		signInRecordsSince: null,
+	});
+	findBinding.mockReset();
+	findBinding.mockResolvedValue(off);
+	const send = (path: string, headers: Record<string, string> = {}) =>
+		app.request(`/runtime/${projectId}/dep_1/auth/${path}`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"User-Agent":
+					"Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+				"X-Ploy-Client-Ip": "203.0.113.9",
+				...headers,
+			},
+			body: JSON.stringify({
+				email: "ada@example.com",
+				password: "password123",
+			}),
+		});
+	expect((await send("signup")).status).toBe(200);
+	expect((await send("signin")).status).toBe(200);
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	expect(table()).toEqual([]);
+
+	findBinding.mockResolvedValue({ ...off, signInRecordsSince: new Date() });
+	const list = async (count: number) =>
+		await vi.waitFor(async () => {
+			const { records } = await listSignInRecordsForAdmin(
+				{
+					scope: projectId,
+					secret: "secret",
+					tables: PLOY_AUTH_TABLES,
+					store: databaseStore("db_1"),
+				} as AuthRuntime,
+				{ keptFrom: new Date(0), limit: 10, offset: 0 },
+			);
+			expect(records).toHaveLength(count);
+			return records;
+		});
+	const server = await send("signin");
+	expect(server.status).toBe(200);
+	// The user agent of the project's own server says nothing about the visitor.
+	expect(await list(1)).toMatchObject([
+		{ address: "203.0.113.9", browser: null, result: "success" },
+	]);
+	await send("signin", { "X-Ploy-Auth-Transport": "browser" });
+	expect((await list(2)).map(({ browser }) => browser)).toContain(
+		"Firefox on Linux",
+	);
+	sqlite.db.close();
+});
+
 it("a verified preview signs into the production account without changing its settings", async () => {
 	sqlite.db = new DatabaseSync(":memory:");
 	findDeployment.mockReset();

@@ -23,7 +23,7 @@ const SyntaxHighlightedPre = ({
 			code = childProps.children.trim();
 		}
 		if (childProps?.className) {
-			const match = childProps.className.match(/language-(\w+)/);
+			const match = childProps.className.match(/lang(?:uage)?-(\w+)/);
 			if (match) {
 				language = match[1];
 			}
@@ -49,13 +49,13 @@ const SyntaxHighlightedPre = ({
 				<Highlight code={code} language={language} theme={themes.github}>
 					{({ className, style, tokens, getLineProps, getTokenProps }) => (
 						<pre
+							{...props}
 							className={`${className} p-4 overflow-x-auto text-sm font-mono`}
 							style={{
 								...style,
 								margin: 0,
 								borderRadius: 0,
 							}}
-							{...props}
 						>
 							{tokens.map((line, i) => {
 								const lineProps = getLineProps({ line });
@@ -77,13 +77,13 @@ const SyntaxHighlightedPre = ({
 				<Highlight code={code} language={language} theme={themes.dracula}>
 					{({ className, style, tokens, getLineProps, getTokenProps }) => (
 						<pre
+							{...props}
 							className={`${className} p-4 overflow-x-auto text-sm font-mono`}
 							style={{
 								...style,
 								margin: 0,
 								borderRadius: 0,
 							}}
-							{...props}
 						>
 							{tokens.map((line, i) => {
 								const lineProps = getLineProps({ line });
@@ -122,6 +122,15 @@ export interface ChangelogEntry extends ChangelogFrontmatter {
 	content: string;
 }
 
+/** Wide tables scroll on their own, so the page never does on a phone. */
+function ScrollableTable(props: React.ComponentProps<"table">) {
+	return (
+		<div className="mb-6 overflow-x-auto rounded-lg border border-border">
+			<table {...props} className="my-0! w-full text-left text-sm" />
+		</div>
+	);
+}
+
 // Get markdown component options with custom styling
 export function getMarkdownOptions() {
 	return {
@@ -149,13 +158,18 @@ export function getMarkdownOptions() {
 			},
 			ul: {
 				props: {
-					className: "space-y-2 mb-4",
+					className:
+						"mb-4 list-disc space-y-2 pl-5 leading-relaxed text-muted-foreground",
 				},
 			},
-			li: {
+			ol: {
 				props: {
-					className: "text-muted-foreground flex items-start gap-2",
+					className:
+						"mb-4 list-decimal space-y-2 pl-5 leading-relaxed text-muted-foreground",
 				},
+			},
+			table: {
+				component: ScrollableTable,
 			},
 			strong: {
 				props: {
@@ -180,6 +194,18 @@ export function getMarkdownOptions() {
 			a: {
 				props: {
 					className: "text-primary hover:text-primary/80 underline",
+				},
+			},
+			th: {
+				props: {
+					className:
+						"bg-muted/50 px-4 py-3 text-left align-top font-semibold text-foreground",
+				},
+			},
+			td: {
+				props: {
+					className:
+						"border-t border-border/60 px-4 py-3 align-top text-muted-foreground",
 				},
 			},
 			hr: {

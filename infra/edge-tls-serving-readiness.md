@@ -21,7 +21,3 @@ Redis mirrors retained restrictions but is not their authority. Ordinary native 
 Retained known/uncertain interlocks have no automatic expiry or supported automatic reset. Later healthy A-only publication does not erase another observer's uncertainty or known IPv6. Clearing those restrictions needs a separately reviewed, explicitly authorized publication/cache-horizon proof; deleting rows or resetting a canary is not a recovery procedure. Closing a no-facts failure is not such a reset: it does not clear prior restrictions, does not create passing evidence and still requires a new complete healthy publication plus the entire strict TLS stability sequence.
 
 An IPv4-only stage can verify a genuinely fresh hostname when effective and planned publication are completely validated A-only and no known/uncertain IPv6 interlock or retained Redis history exists. Any IPv6 obligation remains fail-closed if IPv6 cannot be probed.
-
-## Release gates
-
-Use normal source review, CI, merge and image publication. Coordinate an independently reviewed image/profile infrastructure change; do not apply an older image update after a newer release. Drain old workers before interpreting a new proof. Retain existing canaries and evidence, then require a genuinely fresh second canary after rollout. Do not change DNS or reset certificate state to make a proof pass.

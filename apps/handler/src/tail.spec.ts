@@ -845,6 +845,45 @@ describe("joining user worker usage onto the request log", () => {
 		}
 		expect(fetch).not.toHaveBeenCalled();
 	});
+
+	const assetFetch = {
+		"X-Ploy-Trusted-Internal": "true",
+		"X-Ploy-Asset-Fetch": "fixture-deployment",
+	};
+
+	it("does not log a worker's ASSETS fetch as a second request", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail([dispatcherEvent(undefined, {}, assetFetch)], {
+			internal: { fetch },
+		});
+		expect(requestLogBodies(fetch)).toEqual([]);
+	});
+
+	it("logs a request whose asset-fetch header lacks the trusted marker", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				dispatcherEvent(
+					undefined,
+					{},
+					{ "X-Ploy-Asset-Fetch": "fixture-deployment" },
+				),
+			],
+			{ internal: { fetch } },
+		);
+		expect(requestLogBodies(fetch)).toHaveLength(1);
+	});
+
+	it("logs an ASSETS fetch that ran a worker, with its CPU time", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const env = { internal: { fetch } };
+		await UserWorkerTail.tail([userWorkerEvent(attemptId)], env);
+		await tailHandler.tail([dispatcherEvent(attemptId, {}, assetFetch)], env);
+		expect(requestLogBodies(fetch)).toEqual([
+			expect.objectContaining({ cpuTime: 340 }),
+		]);
+	});
 });
 
 describe("lines of a user worker", () => {

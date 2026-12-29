@@ -19,7 +19,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { setEmailProvider } from "@meetploy/email";
-import { recordProjectFailure } from "@meetploy/tools";
+import { insertProjectFailure, recordProjectFailure } from "@meetploy/tools";
 
 import {
 	ERROR_ALERT_BATCH_WINDOW_MS,
@@ -435,6 +435,64 @@ describe("error alerts for work outside requests", () => {
 		await detectAndDeliver(new Date(Date.now() + 5 * MINUTE));
 		expect(await issuesOf(fixture)).toHaveLength(2);
 		expect(sentTexts(fixture)).toHaveLength(1);
+	});
+
+	async function cutOffRun(fixture: Fixture, run: string, at?: Date) {
+		await insertProjectFailure(
+			{
+				projectId: fixture.projectId,
+				source: "cron",
+				type: "CronExecutionError",
+				subject: "NIGHTLY",
+				occurrence: run,
+				summary: "Cron NIGHTLY failed",
+				error: `Cut off. The job runs again at its next scheduled time, 2026-03-1${run} 03:00 UTC.`,
+				requestUrl: "/_ploy/cron/NIGHTLY",
+			},
+			db,
+			at,
+		);
+	}
+
+	test("sends one email for every cron run that was cut off", async () => {
+		const fixture = await setup();
+		const now = new Date();
+		await cutOffRun(fixture, "1", now);
+		await detectAndDeliver(now);
+		await detectAndDeliver(new Date(now.getTime() + 5 * MINUTE));
+		expect(sentTexts(fixture)).toHaveLength(1);
+
+		const later = new Date(now.getTime() + 30 * MINUTE);
+		await cutOffRun(fixture, "2", later);
+		await detectAndDeliver(later);
+		await detectAndDeliver(new Date(later.getTime() + 5 * MINUTE));
+
+		const emails = sentTexts(fixture);
+		expect(emails).toHaveLength(2);
+		expect(emails[0]?.text).toContain("2026-03-11 03:00 UTC");
+		expect(emails[1]?.text).toContain("2026-03-12 03:00 UTC");
+	});
+
+	test("holds back emails for cut-off cron runs as the project asked", async () => {
+		const now = new Date();
+		const off = await setup({ enabled: false });
+		const ignored = await setup({
+			ignoreRules: [{ field: "message", pattern: "NIGHTLY" }],
+		});
+		const limited = await setup({ dailyLimit: 1 });
+		for (const fixture of [off, ignored, limited]) {
+			await cutOffRun(fixture, "1", now);
+		}
+		await detectAndDeliver(now);
+		const later = new Date(now.getTime() + 5 * MINUTE);
+		await cutOffRun(limited, "2", later);
+		await detectAndDeliver(later);
+
+		expect(sentTexts(off)).toHaveLength(0);
+		expect(sentTexts(ignored)).toHaveLength(0);
+		expect(sentTexts(limited)).toHaveLength(
+			later.getUTCDate() === now.getUTCDate() ? 1 : 2,
+		);
 	});
 
 	test("never bills a failure Ploy logged", async () => {

@@ -2,6 +2,7 @@
 id: "13"
 slug: "self-host-ploy-vercel-alternative"
 date: "2026-10-03"
+updated: "2026-12-25"
 title: "Self-host Ploy: your own open-source Vercel alternative"
 summary: "How to self-host Ploy, the open-source Vercel alternative: one Docker command for a test instance, a split Docker Compose setup for production, GitHub App setup, and what you get for free, including databases, queues, workflows, cron, auth, and an AI gateway."
 categories: ["Guides"]
@@ -14,7 +15,7 @@ image:
 
 Managed deployment platforms are convenient right up to the moment you need your code, environment variables, and databases to stay on infrastructure you control, or the bill stops matching the traffic. At that point the choice is usually "build an internal platform" or "accept it".
 
-**Ploy** is a third option: an open-source (AGPLv3), self-hostable serverless cloud. Run it on your own servers and you get push-to-deploy from GitHub, a preview URL per branch, serverless workers, SQLite databases, queues, durable workflows, cron, sandboxes, managed auth, and an AI gateway, for free, with no usage limits. This post is a practical guide to self-hosting Ploy as your own Vercel alternative.
+**Ploy** is a third option: an open-source (AGPLv3), self-hostable serverless cloud. Run it on your own servers and you get push-to-deploy from GitHub, a preview URL per branch, serverless workers, SQLite databases, queues, durable workflows, cron, sandboxes, managed auth, and an AI gateway, for free, with no usage limits. Model calls through your own gateway run on your own LLM Gateway account. This post is a practical guide to self-hosting Ploy as your own Vercel alternative.
 
 ## What you need
 
@@ -98,12 +99,12 @@ Put a reverse proxy in front: the dashboard on `ploy.yourdomain.com`, the API on
 
 ## What self-hosting gets you
 
-| On hosted Ploy                          | Self-hosted                                  |
-| --------------------------------------- | -------------------------------------------- |
-| Free plan: 3 repositories, 1 concurrent | No usage limits                              |
-| Pro: $10/month                          | $0, your infrastructure                      |
-| Data on Ploy's infrastructure           | Code, env vars, and databases stay with you  |
-| Ploy operates it                        | You operate it: updates, backups, monitoring |
+| On hosted Ploy                   | Self-hosted                                  |
+| -------------------------------- | -------------------------------------------- |
+| Limits by plan                   | No usage limits                              |
+| Pro: 7 days free, then $10/month | $0, your infrastructure                      |
+| Data on Ploy's infrastructure    | Code, env vars, and databases stay with you  |
+| Ploy operates it                 | You operate it: updates, backups, monitoring |
 
 The developer experience is identical: the same `ploy.yaml`, the same `@meetploy/*` packages, the same `ploy dev` emulator, and the same dashboard.
 
@@ -121,7 +122,7 @@ Set `LOG_LEVEL=debug` in `.env` when something misbehaves, and check the builder
 
 ### Is self-hosted Ploy feature-complete?
 
-Yes. Databases, queues, workflows, cron, sandboxes, auth, and the AI gateway are part of the open-source platform. Only the `ee/` directory is under a commercial license.
+Yes. Databases, queues, workflows, cron, sandboxes, auth, and the AI gateway are part of the open-source platform. Model calls through the gateway need your own LLM Gateway key in `LLM_GATEWAY_API_KEY`; on the managed cloud the gateway is part of the Pro plan. A price for model usage is not published yet. Only the `ee/` directory is under a commercial license.
 
 ### Can I run it on a single small server?
 

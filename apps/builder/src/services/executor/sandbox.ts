@@ -707,10 +707,27 @@ export async function executeBuild(
 					);
 				}
 				let launching = Date.now();
+				let waiting = false;
 				const launchSandbox = () =>
 					retryTransient(
 						() => call("launch", { launch: sandboxLaunch }, 240_000),
 						signal,
+						{
+							onRetry: (error) => {
+								if (
+									!waiting &&
+									error instanceof SandboxControlError &&
+									error.code === "capacity"
+								) {
+									waiting = true;
+									addLogEntry(
+										deploymentId,
+										BuildLogLevel.INFO,
+										"Waiting for a free build machine.",
+									);
+								}
+							},
+						},
 					);
 				try {
 					await launchSandbox();

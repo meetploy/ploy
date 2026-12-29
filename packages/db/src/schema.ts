@@ -240,6 +240,22 @@ export function validateEncryptionKey(): void {
 	getEncryptionKeys();
 }
 
+/**
+ * A 32-byte key derived from the newest `ENCRYPTION_KEY` for one purpose, named
+ * by `info`. For keyed hashes; rotating the key changes it.
+ */
+export function deriveSecretKey(info: string): Buffer {
+	return Buffer.from(
+		hkdfSync(
+			"sha256",
+			Buffer.from(getEncryptionKeys()[0], "utf8"),
+			Buffer.alloc(0),
+			Buffer.from(info, "utf8"),
+			SECRET_KEY_BYTES,
+		),
+	);
+}
+
 export function isEncryptedSecret(value: string): boolean {
 	return value.startsWith(SECRET_FORMAT_PREFIX);
 }
@@ -1064,9 +1080,11 @@ export const project = snakeCase.table(
 		// Commit message markers that skip a deployment, on top of the
 		// built-in [skip deploy], [skip ci] and [skip].
 		deploySkipMarkers: text().array().notNull().default([]),
+		// New projects start with private previews. The default lives on the
+		// column, so every insert that names no protection gets it.
 		deploymentProtection: deploymentProtectionEnum()
 			.notNull()
-			.default(DeploymentProtection.NONE),
+			.default(DeploymentProtection.PREVIEWS),
 		requestLogs: requestLogsEnum().notNull().default(RequestLogs.FULL),
 	},
 	(table) => [
@@ -2469,6 +2487,40 @@ export const sandbox = snakeCase.table(
 	],
 );
 
+// Machines the sandbox provider refused to delete: Ploy stopped them and asks
+// again until the provider accepts. Deliberately without a foreign key, so a row
+// outlives its sandbox and project. Holds no names and no content.
+export const sandboxDeletionRefusal = snakeCase.table(
+	"sandbox_deletion_refusal",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		provider: text().notNull(),
+		// The provider's id of the machine (sandbox.containerId while it was used)
+		handle: text().notNull(),
+		// sandbox.id of the record the machine belonged to
+		sandboxId: cText().notNull(),
+		// First refusal; never changes
+		refusedAt: timestamp().notNull(),
+		// Last time Ploy took the row up, also if it then left the machine alone
+		lastTriedAt: timestamp().notNull(),
+		// Last alarm that counted this row
+		reportedAt: timestamp(),
+		// Null while the provider still refuses
+		resolvedAt: timestamp(),
+		resolution: text().$type<"accepted" | "not_found">(),
+	},
+	(table) => [
+		uniqueIndex("sandbox_deletion_refusal_provider_handle_idx").on(
+			table.provider,
+			table.handle,
+		),
+		index("sandbox_deletion_refusal_sandbox_id_idx").on(table.sandboxId),
+		index("sandbox_deletion_refusal_open_idx")
+			.on(table.lastTriedAt)
+			.where(sql`${table.resolvedAt} is null`),
+	],
+);
+
 // Project sandbox binding - exposes a sandbox namespace as env.<bindingName>
 export const projectSandboxBinding = snakeCase.table(
 	"project_sandbox_binding",
@@ -2612,6 +2664,8 @@ export const projectAuthBinding = snakeCase.table(
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(true), // Require email verification
+		// Sign in from the email verification link only in the sign-up browser.
+		verificationLinkSameBrowser: boolean().notNull().default(false),
 		requireName: boolean().notNull().default(false), // Require name during signup
 		// Shown to the app's users instead of the project name; null shows that.
 		displayName: text(),
@@ -2632,6 +2686,8 @@ export const projectAuthBinding = snakeCase.table(
 		sessionExpiry: integer().notNull().default(604800),
 		// Call the deployment's `auth` hooks on sign-up, sign-in and other events.
 		hooksEnabled: boolean().notNull().default(false),
+		// Keep sign-in records in the auth database since then; null keeps none.
+		signInRecordsSince: timestamp(),
 		// Extend a used session once its expiry is this old; 0 never extends.
 		sessionUpdateAge: integer().notNull().default(86400),
 		// Absolute cap in seconds after sign-in; null allows the platform maximum.
@@ -2653,6 +2709,23 @@ export const projectAuthBinding = snakeCase.table(
 		index("project_auth_binding_project_id_idx").on(table.projectId),
 		index("project_auth_binding_database_id_idx").on(table.databaseId),
 		unique("project_auth_binding_project_unique").on(table.projectId),
+	],
+);
+
+// Auth databases that may hold sign-in records, and when they are next cleaned
+// up. Outlives the auth binding, so records also go when a project drops auth.
+export const authSignInRecordStore = snakeCase.table(
+	"auth_sign_in_record_store",
+	{
+		projectId: cText().notNull(),
+		databaseId: cText()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		nextCleanupAt: timestamp().notNull(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.projectId, table.databaseId] }),
+		index("auth_sign_in_record_store_next_cleanup_idx").on(table.nextCleanupAt),
 	],
 );
 
@@ -2866,6 +2939,24 @@ export const deploymentAccessToken = snakeCase.table(
 		index("deployment_access_token_project_id_idx").on(table.projectId),
 		index("deployment_access_token_user_id_idx").on(table.userId),
 		index("deployment_access_token_expires_at_idx").on(table.expiresAt),
+	],
+);
+
+// Managers who closed the dashboard notice about a project's public previews.
+export const previewNoticeDismissal = snakeCase.table(
+	"preview_notice_dismissal",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.projectId, table.userId] }),
+		index("preview_notice_dismissal_user_id_idx").on(table.userId),
 	],
 );
 

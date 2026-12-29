@@ -4,7 +4,7 @@ This is a generic platform resource, not provider subscription approval, JWT ver
 
 ## Trust and availability
 
-A trusted Phantom owner worker validates the selected provider's official identity/JWKS, issuer, audience, account, expiry and access-only codec. It sends only selected `auth.json` bytes privately to Ploy. Generic Ploy does not assert vendor approval or inspect JWTs. Phantom must separately enforce one task per canonical connection, account matching, native CLI compatibility and no prompt replay. A stolen access token remains usable until its actual provider expiry; stopping a lease does not cryptographically revoke that token.
+A trusted worker of the application validates the selected provider's official identity/JWKS, issuer, audience, account, expiry and access-only codec. It sends only selected `auth.json` bytes privately to Ploy. Generic Ploy does not assert vendor approval or inspect JWTs. The application must separately enforce one task per canonical connection, account matching, native CLI compatibility and no prompt replay. A stolen access token remains usable until its actual provider expiry; stopping a lease does not cryptographically revoke that token.
 
 Ploy encrypts profile payloads with AES-256-GCM and a domain-separated key derived from the platform `ENCRYPTION_KEY` keyring. There is no development fallback key for profiles. Authentication binds profile ID, organization/project, application owner issuer/subject/tenant, opaque connection, family/provider, provider issuer/account fingerprint, connection version, profile generation and expiry. No profile bytes enter Phantom KV, public metadata, logs, recipes, snapshots/templates or process arguments. Profile installation uses the provider's private file channel before any actor starts; staging contents are removed by the root installer. Never put profile content in a shell command or `--command`.
 
@@ -36,7 +36,7 @@ All responses are **flat JSON**, not `{data}` or `{profile}`. Public routes requ
 }
 ```
 
-Times are absolute epoch milliseconds. Profile lifetime is at most one hour, with more than the 60-second lease buffer remaining. Generic filenames must be safe single components, not paths; 1–16 unique files, at most 64 KiB decoded in total. Phantom's current codecs permit **exactly one `auth.json`**, no refresh credentials, HOME, history or configuration upload. `family` and `provider` remain separate (for example `opencode` / `openai`). Application `ownerId` is Phantom's canonical owner key, not an email or unverified request claim.
+Times are absolute epoch milliseconds. Profile lifetime is at most one hour, with more than the 60-second lease buffer remaining. Generic filenames must be safe single components, not paths; 1–16 unique files, at most 64 KiB decoded in total. The current codecs permit **exactly one `auth.json`**, no refresh credentials, HOME, history or configuration upload. `family` and `provider` remain separate (for example `opencode` / `openai`). Application `ownerId` is the application's canonical owner key, not an email or unverified request claim.
 
 The metadata response contains `profileId`, all binding fields above except file contents, server `generation`, `createdAt`, `revokedAt:null|ms`, and `files:[{name,readonly:true}]`. `GET /v1/projects/{projectId}/private-profiles/{profileId}?organizationId=...` returns the same metadata without starting/resuming a VM. Encrypted payloads are never returned.
 
@@ -102,14 +102,6 @@ Ordinary stop frees the canonical connection slot only after a confirmed receipt
 
 Use `--org` everywhere; `lease-launch`/`lease-stop` require `--confirm <projectId>` and `--sandbox-confirm <externalId>`. `revoke` additionally pins `--owner` and `--version`. Capability/proof metadata reads do not advance or resume anything.
 
-## Hosted proof (dummy data only)
-
-After deployment, the approved target is **new project `00028U2Li9kVGU1PNNny`**. Use only Ploy CLI/API, never fetch the production Boat key or mutate Boat directly. The fixed proof operation creates one small VM with at most a 90-second requested absolute lease, clipped further by the funded policy. This targets under $1, not a billing guarantee. It submits no real credentials or model inference.
-
-Run `ploy api private-profile proof <projectId> <proofUuid> --org <org> --confirm <projectId> --json` to advance the same durable proof ID; use `proof-metadata` to inspect without advancing. Phases prepare a fixed dummy `auth.json`, initialize and inspect real kernel protection, start a dummy actor, archive/resume with a clipped TTL, observe a resumed actor, then observe the protected watchdog's **deadline-bound** stop receipt and provider lifecycle state. Cleanup requires confirmed completed provider-storage erasure. Pending erasure leaves proof phase `cleanup` and availability false; later advancement is cleanup-only, including after lease expiry, with no new VM or prompt replay. Only these protected observations can produce source/template-bound availability evidence. They do not establish provider legal approval or native CLI auth compatibility, and the receipt explicitly does not claim a native prompt-replay test.
-
-Interrupted initializing/transitioning operations fail and clean up rather than replay. An incomplete cleanup must be retried with authoritative revoke for owner `ploy-platform-proof`, connection `proof-<proofUuid>`, version 1; do not abandon an owned VM. A failed proof never enables the feature. The local Docker kernel fixtures prove only local ACL/watchdog and separate Docker mount behavior, not hosted TTL behavior.
-
 ## Errors and inability reasons
 
 Private-operation error bodies are `{code}` only; upstream gateway authentication/role responses retain the standard platform status/message. Validation/body errors do not echo rejected input.
@@ -129,6 +121,6 @@ Capability reasons include `HOSTED_BOAT_BACKEND_REQUIRED`, `HOSTED_KERNEL_AND_AB
 
 ## Storage and verification
 
-In the offline combined integration candidate, generated additive migration `20261031204649_private_profile_execution_leases` descends from preserved broker `20261031180716_repository_broker`, after applied `20261031141528_cloud_foundations` and `20261031164526_sandbox_creation_attempts`. Only the unapplied private `1748` folder was regenerated in this new integration branch; frozen PR heads and applied/broker folders remain unchanged. No snapshot was hand-edited. See `docs/custody-integration.md`; this is not combined production approval. It adds four private platform tables and nullable `sandbox.protected_lease`; no snapshot hand edits, organization limits or unrelated admin changes.
+The migration is `20261031204649_private_profile_execution_leases`. It adds four private platform tables and nullable `sandbox.protected_lease`; no snapshot hand edits, organization limits or unrelated admin changes.
 
 Deterministic suites cover authenticated bindings, scope/deadline idempotency, lost initialization, canonical slot admission, all-lease revoke with lost API rows, retained partial-cleanup fences, read-only status and manager actor boundaries. Opt-in local kernel fixtures: `RUN_PRIVATE_PROFILE_KERNEL_TESTS=1`; actual isolated PostgreSQL fixtures: `PLOY_PRIVATE_PROFILE_PG_TEST=1` with an explicitly owned loopback `ploytest` database. Neither calls a paid model or production provider.

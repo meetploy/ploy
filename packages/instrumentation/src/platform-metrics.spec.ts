@@ -103,15 +103,21 @@ describe("platform metrics", () => {
 
 	it("serves only GET /metrics with heartbeat, uptime and memory", async () => {
 		const base = await enable();
+		const earliest = Math.floor(Date.now() / 1000);
 		const response = await fetch(`${base}/metrics`);
+		const body = await response.text();
+		const latest = Math.floor(Date.now() / 1000);
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toContain(
 			"text/plain; version=0.0.4",
 		);
-		const body = await response.text();
-		expect(body).toContain(
-			`ploy_platform_metrics_heartbeat ${Math.floor(Date.now() / 1000)}`,
-		);
+		const heartbeats = body.match(/^ploy_platform_metrics_heartbeat\b.*$/gm);
+		expect(heartbeats).toEqual([
+			expect.stringMatching(/^ploy_platform_metrics_heartbeat \d+$/),
+		]);
+		const heartbeat = Number(heartbeats![0].split(" ")[1]);
+		expect(heartbeat).toBeGreaterThanOrEqual(earliest);
+		expect(heartbeat).toBeLessThanOrEqual(latest);
 		expect(body).toMatch(/process_uptime_seconds \d/);
 		expect(body).toMatch(/process_resident_memory_bytes \d/);
 		expect(body).toMatch(/process_heap_bytes\{state="used"\} \d/);
@@ -265,6 +271,42 @@ it("exports Next.js ISR cache aggregates with fixed labels only once used", () =
 		expect(NEXTJS_CACHE_OPERATIONS).toContain(op);
 		expect(NEXTJS_CACHE_OUTCOMES).toContain(outcome);
 	}
+});
+
+it("registers every Next.js ISR cache series with HELP, TYPE and bounded labels", () => {
+	for (const operation of NEXTJS_CACHE_OPERATIONS) {
+		for (const outcome of NEXTJS_CACHE_OUTCOMES) {
+			recordNextjsCacheOperation(operation, outcome);
+		}
+	}
+	recordNextjsCacheOperation("unlock", "disabled");
+	setNextjsCacheUsage(268435456, 12);
+
+	const body = renderPlatformMetrics();
+	for (const [name, type] of [
+		["ploy_nextjs_cache_operations_total", "counter"],
+		["ploy_nextjs_cache_bytes", "gauge"],
+		["ploy_nextjs_cache_projects", "gauge"],
+	] as const) {
+		expect(body).toContain(`# HELP ${name} `);
+		expect(body).toContain(`# TYPE ${name} ${type}`);
+	}
+	expect(body).toContain(
+		'ploy_nextjs_cache_operations_total{op="unlock",outcome="disabled"} 2',
+	);
+	expect(body).toContain("ploy_nextjs_cache_bytes 268435456");
+	expect(body).toContain("ploy_nextjs_cache_projects 12");
+	const series = body
+		.split("\n")
+		.filter((line) => line.startsWith("ploy_nextjs_cache_operations_total{"));
+	expect(series).toHaveLength(
+		NEXTJS_CACHE_OPERATIONS.length * NEXTJS_CACHE_OUTCOMES.length,
+	);
+	expect(
+		body
+			.split("\n")
+			.filter((line) => /^ploy_nextjs_cache_(bytes|projects) /.test(line)),
+	).toHaveLength(2);
 });
 
 it("exports DB statement aggregates only for the service that observes them", () => {

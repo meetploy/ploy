@@ -2,6 +2,7 @@
 id: "3"
 slug: "deploy-react-vite-app-on-ploy"
 date: "2026-10-11"
+updated: "2026-12-28"
 title: "Deploy a React (Vite) app on Ploy, with or without a backend"
 summary: "Deploy a Vite React app on Ploy in two ways: as a static site with three lines of ploy.yaml, or as a SPA plus a serverless worker with API routes and a SQLite database using @meetploy/vite."
 categories: ["Guides"]
@@ -43,7 +44,7 @@ pnpm add -D @meetploy/vite @meetploy/cli
 ```json
 {
   "scripts": {
-    "dev": "ploy vite dev",
+    "dev": "ploy dev",
     "build": "tsc --noEmit && ploy vite build",
     "types": "ploy types -o env.d.ts"
   }
@@ -122,7 +123,7 @@ The React side calls `fetch("/api/todos")` with no CORS and no second domain, be
 pnpm dev
 ```
 
-`ploy vite dev` starts the Vite dev server with the bindings from `ploy.yaml` wired in, and `ploy dev` additionally starts the local dashboard where you can browse the database. Secrets go in `.env` locally and in the project settings in production; the worker reads them from `env.vars`, and they never reach the browser bundle.
+`ploy dev` starts the Vite dev server with the bindings from `ploy.yaml` wired in, and a local dashboard where you can browse the database. Secrets go in `.env` locally and in the project settings in production; the worker reads them from `env.vars`, and they never reach the browser bundle.
 
 ## Static or worker: which one?
 
@@ -144,7 +145,7 @@ Static builds from any framework deploy with `kind: static`. The `@meetploy/vite
 
 ### How do preview deployments work for a Vite app?
 
-Each branch gets its own URL on every push, and branch deletions clean up their previews. Migrations only run on production deploys from the default branch, so a preview cannot change your schema.
+Each branch gets its own URL on every push. Its previews stay online when you delete the branch; they are removed with the project. Migrations only run on production deploys from the default branch, so a preview cannot change your schema.
 
 ### Is a Vite worker the same as a Ploy Start backend?
 
@@ -152,10 +153,11 @@ A plain worker exports a `fetch` handler. If you want typed routes, Zod validati
 
 ### What does it cost?
 
-The hosted Free plan includes up to 3 repositories. Pro is $10 per month with unlimited repositories and custom domains. Self-hosting is free.
+The managed cloud asks for a card at sign-up and starts with 7 days of Pro free, then Pro is $10 per month per organization with unlimited repositories and custom domains. Cancel before the trial ends and nothing is charged. Self-hosting is free.
 
 ## Get started
 
 - **[Deploy a Vite app free](https://meetploy.com/signup)**
 - Read the [Vite docs](https://docs.meetploy.com/vite) and the [`ploy vite` command reference](https://docs.meetploy.com/cli/vite)
+- Compare hosts: [React hosting with an API and a database](/deploy/react)
 - Next: [Deploy TanStack Start on Ploy](/blog/deploy-tanstack-start-on-ploy)

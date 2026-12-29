@@ -168,17 +168,23 @@ Ploy will:
 
 After a successful deployment:
 
-1. **View your app**: Click the deployment URL (e.g., `https://my-app-abc123.ploy.app`)
-2. **Share with team**: Each deployment gets a unique URL
+1. **View your app**: Click the production URL. It is open to everyone
+2. **Share with team**: Each deployment gets a unique URL for its commit
 3. **Branch deployments**: Every branch gets its own URL for testing
 
 Example deployment URLs:
 
 ```
-Production (main):    https://my-app.ploy.app
-Branch (feature):     https://my-app-feature-xyz.ploy.app
-PR Preview:           https://my-app-pr-123.ploy.app
+Production:           https://my-app.ploy.app
+Branch (feature):     https://my-app---feature.ploy.app
+Commit (abc1234):     https://my-app--abc1234.ploy.app
 ```
+
+### Why does my preview ask me to sign in?
+
+New projects start with **private previews**. Branch and commit URLs open only for members of your organization, after they sign in to Ploy. A preview runs code that may not have been reviewed yet, with your project's production secrets and data, so Ploy does not show it to everyone who has the link.
+
+To change it, go to **Project Settings** → **Preferences** → **Deployment Protection**. See [Deployment Protection](/platform/deployment-protection). If the sign-in page does not open on your own server, see [Private previews](/self-host#private-previews) in the self-hosting guide.
 
 ---
 
@@ -198,8 +204,8 @@ Connect your own domain:
 Every push to any branch creates a preview deployment:
 
 - Test features before merging to production
-- Share previews with team members or clients
-- Automatic cleanup when branches are deleted
+- Share previews with members of your organization. For people outside it, invite them as viewers or [make previews public](/platform/deployment-protection)
+- Previews stay online when you delete their branch. They are removed when you delete the project
 
 Add `[skip deploy]` to a commit message to skip one push, or set ignored branches under **Project Settings** → **Preferences** → **Deploy Rules**. See [`deploy`](/platform/configuration#deploy) for the full rules.
 
@@ -317,7 +323,8 @@ Connect in Ploy and deploy!
 	</Accordion>
 	<Accordion title="Can I deploy multiple branches?">
 		Yes! Every branch gets its own deployment URL. This is perfect for testing
-		features before merging to production.
+		features before merging to production. In new projects these URLs open only
+		for signed-in members of your organization.
 	</Accordion>
 	<Accordion title="How do I view build logs?">
 		Click on any deployment in your project's Deployments page, then view the

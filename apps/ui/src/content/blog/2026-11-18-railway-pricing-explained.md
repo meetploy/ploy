@@ -2,8 +2,9 @@
 id: "17"
 slug: "railway-pricing-explained"
 date: "2026-11-18"
+updated: "2026-12-25"
 title: "Railway pricing explained: plans, rates, and real costs"
-summary: "Railway pricing in plain language: a Free plan with $1 of monthly credit, Hobby at $5 and Pro at $20 of minimum usage, then per-second billing for CPU, memory, storage, and egress. Includes three worked examples and the Railway free tier limits."
+summary: "Railway pricing in plain language: a Free plan with $5 of monthly credit, Hobby at $5 and Pro at $20 of minimum usage, then per-second billing for CPU, memory, storage, and egress. Includes three worked examples and the Railway free tier limits."
 categories: ["Pricing"]
 image:
   src: "/blog/railway-pricing-explained.png"
@@ -12,15 +13,15 @@ image:
   height: 1024
 ---
 
-Railway pricing is a subscription plus usage. The **Free** plan is $0 with $1 of credit per month, **Hobby** is $5 per month and **Pro** is $20 per month, each including that amount in usage credits, and **Enterprise** is custom. Above the included credit you pay for the CPU, memory, storage, and network egress your services use, measured per second.
+Railway pricing is a subscription plus usage. The **Free** plan is $0 with $5 of credit per month, **Hobby** is $5 per month and **Pro** is $20 per month, each including that amount in usage credits, and **Enterprise** is custom. Above the included credit you pay for the CPU, memory, storage, and network egress your services use, measured per second.
 
-Every number below was read from Railway's pricing page and documentation on November 18, 2026. Sources are linked at the end.
+Every number below was read from Railway's pricing page and documentation, most recently on December 25, 2026. Sources are linked at the end.
 
 ## Railway pricing plans at a glance
 
 | Plan       | Price             | Included usage     | Per-service limit      | Log history |
 | ---------- | ----------------- | ------------------ | ---------------------- | ----------- |
-| Free       | $0                | $1 of credit/month | 1 vCPU, 0.5 GB RAM     | 3 days      |
+| Free       | $0                | $5 of credit/month | 1 vCPU, 0.5 GB RAM     | 3 days      |
 | Hobby      | $5/month minimum  | $5 of credits      | 48 vCPU, 48 GB RAM     | 7 days      |
 | Pro        | $20/month minimum | $20 of credits     | 1,000 vCPU, 1 TB RAM   | 30 days     |
 | Enterprise | Custom            | Custom             | 2,400 vCPU, 2.4 TB RAM | 90 days     |
@@ -44,11 +45,11 @@ Rates are charged per second for what a service actually uses, so a container th
 
 ## Is Railway free?
 
-There is a Free plan, and it is small. New accounts start with a 30-day trial that includes a one-time $5 grant. After 30 days, or once the $5 is spent, the account moves to the Free plan: $1 of credit per month that does not roll over.
+There is a Free plan, and it is small. New accounts start with a 30-day trial that includes a one-time $5 grant. After 30 days, or once the $5 is spent, the account moves to the Free plan: $5 of usage credit per month, no credit card, and services that sleep when idle and wake on request.
 
 | Limit                | Free plan after the trial |
 | -------------------- | ------------------------- |
-| Monthly credit       | $1                        |
+| Monthly credit       | $5                        |
 | Projects             | 1                         |
 | Services per project | 3                         |
 | CPU per service      | Up to 1 vCPU              |
@@ -58,7 +59,7 @@ There is a Free plan, and it is small. New accounts start with a 30-day trial th
 | Cron jobs            | Trial only                |
 | Log retention        | 3 days                    |
 
-At the published rates, $1 covers a service holding roughly 100 MB of memory for a month, before any CPU. In practice the Free plan is for trying the platform, and Hobby is the entry point for anything that stays online.
+At the published rates, $5 covers a service holding 0.5 GB of memory for a whole month, before any CPU. Services on the Free plan sleep while idle, so it suits small apps with occasional traffic, and Hobby is the entry point for anything that has to stay awake.
 
 ## What does Railway cost in practice?
 
@@ -75,7 +76,7 @@ In each case usage exceeds the plan's included credit, so the bill equals the us
 ## What surprises people about Railway pricing?
 
 - **Idle services still cost money.** A container is billed for the memory it holds whether or not it is serving requests, unless you enable the serverless option that sleeps idle services.
-- **The free tier is $1 a month.** It is enough to evaluate Railway, not to host an app.
+- **Free services sleep.** The $5 of monthly credit goes further because idle services stop, and the next visitor waits while one wakes.
 - **The plan fee is a minimum, not a flat price.** Hobby is $5 only while usage stays under $5.
 - **Databases are services too.** A Postgres instance is billed for its own memory, CPU, and volume like any other container.
 - **Limits scale with the plan.** Hobby allows 2 custom domains and 7 days of logs; Pro allows 20 and 30 days.
@@ -85,14 +86,14 @@ In each case usage exceeds the plan's included credit, so the bill equals the us
 
 [Ploy](/) is an open-source serverless cloud for apps and AI agents, and its pricing is deliberately short:
 
-| Plan       | Price                               | What it is                                              |
-| ---------- | ----------------------------------- | ------------------------------------------------------- |
-| Self-host  | Free                                | The whole platform on your own servers, no usage limits |
-| Free       | $0                                  | Up to 3 repositories, 1 concurrent deployment           |
-| Pro        | $10/month per organization, $100/yr | Unlimited repositories, custom domains, higher limits   |
-| Enterprise | Custom                              | Dedicated infrastructure, SLAs                          |
+| Plan       | Price                       | What it is                                              |
+| ---------- | --------------------------- | ------------------------------------------------------- |
+| Self-host  | Free                        | The whole platform on your own servers, no usage limits |
+| Free       | $0                          | Where an organization lands after cancelling the trial  |
+| Pro        | 7 days free, then $10/month | Unlimited repositories, custom domains, higher limits   |
+| Enterprise | Custom                      | Dedicated infrastructure, SLAs                          |
 
-There is no per-seat charge and no meter on requests or bandwidth. Plans differ by limits, such as CPU time per request, and databases, queues, cron, and durable workflows are included on every plan. The full table is on the [pricing page](/pricing). Ploy runs TypeScript and JavaScript apps, not arbitrary containers, so it is not a like-for-like replacement for every Railway workload; the [Ploy vs Railway comparison](/compare/railway) says where each one fits. For a wider list, see [Railway alternatives](/alternatives/railway).
+Pro is priced per organization. A new account adds a card at sign-up, and nothing is charged if you cancel before the 7-day trial ends. There is no per-seat charge and no meter on requests or bandwidth. Plans differ by limits, such as CPU time per request, and databases, queues, cron, and durable workflows are included on every plan. The full table is on the [pricing page](/pricing). Ploy runs TypeScript and JavaScript apps, not arbitrary containers, so it is not a like-for-like replacement for every Railway workload; the [Ploy vs Railway comparison](/compare/railway) says where each one fits. For a wider list, see [Railway alternatives](/alternatives/railway).
 
 ## Frequently Asked Questions
 
@@ -106,7 +107,7 @@ Hobby is Railway's plan for individual developers: $5 per month of minimum usage
 
 ### Does Railway have a free tier?
 
-Yes, a limited one. After a 30-day trial with $5 of credit, the Free plan provides $1 of credit per month, one project, and services capped at 1 vCPU and 0.5 GB of RAM.
+Yes, a limited one. After a 30-day trial with $5 of credit, the Free plan provides $5 of credit per month, one project, and services capped at 1 vCPU and 0.5 GB of RAM.
 
 ### Does Railway charge per seat?
 
@@ -118,7 +119,7 @@ For apps with uneven traffic, a serverless platform costs less because nothing r
 
 ## Sources
 
-All read on November 18, 2026:
+The pricing page and plan reference were read on December 25, 2026, the trial page on November 18, 2026:
 
 - [Railway pricing](https://railway.com/pricing)
 - [Railway pricing plans](https://docs.railway.com/reference/pricing/plans)

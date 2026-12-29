@@ -43,6 +43,19 @@ function __ploySandboxEndpoint(serviceUrl, id, action) {
 	return base + "v1/sandboxes/" + encodeURIComponent(id) + "/" + action;
 }
 
+// The service names some failures with a code. It becomes a field of the error,
+// as text alone would have to be parsed.
+function __ploySandboxFailure(message, text) {
+	const error = new Error(message);
+	let code;
+	try {
+		code = JSON.parse(text)?.code;
+	} catch {
+		// Not an answer of the service, such as a gateway's error page.
+	}
+	return typeof code === "string" ? Object.assign(error, { code: code }) : error;
+}
+
 async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, token) {
 	const headers = { "Content-Type": "application/json" };
 	if (token) {
@@ -55,8 +68,9 @@ async function __ploySandboxCall(service, serviceUrl, id, action, body, scope, t
 	});
 	if (!response.ok) {
 		const text = await response.text();
-		throw new Error(
+		throw __ploySandboxFailure(
 			"Sandbox " + action + " failed (status " + String(response.status) + "): " + (text || "no body"),
+			text,
 		);
 	}
 	return response;
@@ -95,16 +109,16 @@ async function __ploySandboxCanStart(service, serviceUrl, scope, token) {
 	}
 }
 
-// What the provider recorded about one sandbox. The time limit covers the whole
-// question; the service has a shorter one for the provider.
-async function __ploySandboxResourceRecord(service, serviceUrl, id, scope, token) {
+// A question about one sandbox that changes nothing. The time limit covers the
+// whole question; the service has a shorter one if it asks the provider.
+async function __ploySandboxAsk(service, serviceUrl, id, action, scope, token) {
 	const headers = { "Content-Type": "application/json" };
 	if (token) {
 		headers["Authorization"] = "Bearer " + token;
 	}
 	const signal = AbortSignal.timeout(5000);
 	try {
-		const response = await service.fetch(__ploySandboxEndpoint(serviceUrl, id, "resource-record"), {
+		const response = await service.fetch(__ploySandboxEndpoint(serviceUrl, id, action), {
 			method: "POST",
 			headers: headers,
 			body: JSON.stringify({ scope: scope }),
@@ -115,13 +129,13 @@ async function __ploySandboxResourceRecord(service, serviceUrl, id, scope, token
 		}
 		const text = await response.text();
 		const error = new Error(
-			"Sandbox resource-record failed (status " + String(response.status) + "): " + (text || "no body"),
+			"Sandbox " + action + " failed (status " + String(response.status) + "): " + (text || "no body"),
 		);
 		// Only a service without this route answers 404.
 		throw response.status === 404 ? Object.assign(error, { code: "unsupported" }) : error;
 	} catch (error) {
 		if (signal.aborted) {
-			throw Object.assign(new Error("Sandbox resource-record failed: no answer within 5000 ms"), { code: "timeout" });
+			throw Object.assign(new Error("Sandbox " + action + " failed: no answer within 5000 ms"), { code: "timeout" });
 		}
 		throw error;
 	}
@@ -276,7 +290,10 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 					return await r.json();
 				},
 				async resourceRecord() {
-					return await __ploySandboxResourceRecord(service, serviceUrl, id, scope, token);
+					return await __ploySandboxAsk(service, serviceUrl, id, "resource-record", scope, token);
+				},
+				async deletionState() {
+					return await __ploySandboxAsk(service, serviceUrl, id, "deletion-state", scope, token);
 				},
 				async stop(options) {
 					const run = options && options.run;

@@ -2548,8 +2548,15 @@ const authBindingSchema = z.object({
 	/** Verified custom domains of the project and their parents. */
 	cookieDomainOptions: z.array(z.string()),
 	requireEmailVerification: z.boolean(),
+	/** Sign in from the email verification link only in the sign-up browser. */
+	verificationLinkSameBrowser: z.boolean(),
 	/** Call the deployment's `auth` hooks on sign-up, sign-in and other events. */
 	hooksEnabled: z.boolean(),
+	signInRecordsEnabled: z
+		.boolean()
+		.describe(
+			"Keep a record of every user's sign-ins (time, IP address, browser, method, result) in the project's auth database for 90 days. Organization owners and admins can read them; other members can query time, method and result in the auth database, but not the IP address or browser.",
+		),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
 	emailDomainId: z.string().nullable(),
 	emailFromLocalPart: z.string(),
@@ -2599,7 +2606,9 @@ function serializeAuthBinding(
 		cookieDomain: binding.cookieDomain,
 		cookieDomainOptions,
 		requireEmailVerification: binding.requireEmailVerification,
+		verificationLinkSameBrowser: binding.verificationLinkSameBrowser,
 		hooksEnabled: binding.hooksEnabled,
+		signInRecordsEnabled: binding.signInRecordsSince !== null,
 		emailDomainId: binding.emailDomainId,
 		emailFromLocalPart: binding.emailFromLocalPart,
 		emailFromName: binding.emailFromName,
@@ -2851,7 +2860,15 @@ const updateAuthBindingSettingsSchema = z.object({
 	/** Share the session across this domain's subdomains; null is host-only. */
 	cookieDomain: z.string().trim().max(253).nullable().optional(),
 	requireEmailVerification: z.boolean().optional(),
+	verificationLinkSameBrowser: z.boolean().optional(),
 	hooksEnabled: z.boolean().optional(),
+	signInRecordsEnabled: z
+		.boolean()
+		.describe(
+			'Turning this off deletes the project\'s sign-in records and needs signInRecordsConfirmation: "DELETE".',
+		)
+		.optional(),
+	signInRecordsConfirmation: z.literal("DELETE").optional(),
 	emailDomainId: z.string().min(1).nullable().optional(),
 	emailFromLocalPart: z
 		.string()
@@ -2956,6 +2973,8 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		providers: providerUpdates,
 		emailTemplates,
 		accessTokenTtl,
+		signInRecordsEnabled,
+		signInRecordsConfirmation,
 		...settings
 	} = c.req.valid("json");
 
@@ -3174,9 +3193,28 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		}
 	}
 
+	const signInRecordsChanged =
+		signInRecordsEnabled !== undefined &&
+		signInRecordsEnabled !== (authBinding.signInRecordsSince !== null);
+	if (
+		signInRecordsChanged &&
+		!signInRecordsEnabled &&
+		signInRecordsConfirmation !== "DELETE"
+	) {
+		throw new HTTPException(400, {
+			message:
+				'Turning off sign-in records deletes them; confirm with signInRecordsConfirmation: "DELETE"',
+		});
+	}
+
 	const bindingUpdate: Partial<typeof tables.projectAuthBinding.$inferInsert> =
 		{
 			...settings,
+			...(signInRecordsChanged
+				? {
+						signInRecordsSince: signInRecordsEnabled ? new Date() : null,
+					}
+				: {}),
 			...(accessTokenTtl === undefined
 				? {}
 				: { accessTokenExpiry: accessTokenTtl }),
@@ -3191,6 +3229,24 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				.update(tables.projectAuthBinding)
 				.set(bindingUpdate)
 				.where(eq(tables.projectAuthBinding.id, authBindingId));
+		}
+		if (signInRecordsChanged) {
+			// Leaves sign-ins under way a minute to finish writing.
+			const nextCleanupAt = new Date(Date.now() + 60_000);
+			await tx
+				.insert(tables.authSignInRecordStore)
+				.values({
+					projectId: project.id,
+					databaseId: authBinding.databaseId,
+					nextCleanupAt,
+				})
+				.onConflictDoUpdate({
+					target: [
+						tables.authSignInRecordStore.projectId,
+						tables.authSignInRecordStore.databaseId,
+					],
+					set: { nextCleanupAt },
+				});
 		}
 		for (const write of providerWrites) {
 			if (write.existingId) {

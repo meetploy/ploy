@@ -4,6 +4,8 @@ import {
 	type WorkerJobCpuLimitsMs,
 } from "@meetploy/shared";
 
+import { report } from "./report.js";
+
 export interface DatabaseBinding {
 	bindingName: string;
 	databaseId: string;
@@ -209,8 +211,7 @@ export async function resolveDeployment(
 	}
 
 	if (!resolveResponse.ok) {
-		// eslint-disable-next-line no-console
-		console.warn("Deployment not found", { hostname });
+		report("warn", "Deployment not found", undefined, { hostname });
 		return null;
 	}
 

@@ -8,6 +8,7 @@ import {
 	Link2,
 	Mail,
 	MailCheck,
+	MonitorCheck,
 	Database,
 } from "lucide-react";
 import Link from "next/link";
@@ -59,6 +60,7 @@ import {
 	SessionSettings,
 } from "./session-settings";
 import { SettingRow } from "./setting-row";
+import { SignInRecordsSetting } from "./sign-in-records";
 import { UsersPanel } from "./users-panel";
 
 import type { paths } from "@/lib/api/v1";
@@ -533,7 +535,21 @@ function EmailSettings({
 						onChange({ ...draft, requireVerification });
 					}}
 					disabled={disabled}
-					icon={<MailCheck className="mt-0.5 h-4 w-4 text-muted-foreground" />}
+					icon={
+						<MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+					}
+				/>
+				<SettingRow
+					title="Sign in only in the browser that signed up"
+					description="Elsewhere, the verification link asks for a click before it verifies the address, and users sign in normally. When off, the link signs in the first browser that opens it, on any device."
+					checked={draft.verificationLinkSameBrowser}
+					onCheckedChange={(verificationLinkSameBrowser) => {
+						onChange({ ...draft, verificationLinkSameBrowser });
+					}}
+					disabled={disabled}
+					icon={
+						<MonitorCheck className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+					}
 				/>
 				<div className="grid gap-4 md:grid-cols-2">
 					<div className="space-y-2">
@@ -688,6 +704,7 @@ function SessionDomainSetting({
 
 interface EmailDraft {
 	requireVerification: boolean;
+	verificationLinkSameBrowser: boolean;
 	domainId: string;
 	localPart: string;
 	fromName: string;
@@ -696,6 +713,7 @@ interface EmailDraft {
 function emailDraft(authBinding: AuthBinding): EmailDraft {
 	return {
 		requireVerification: authBinding.requireEmailVerification,
+		verificationLinkSameBrowser: authBinding.verificationLinkSameBrowser,
 		domainId: authBinding.emailDomainId ?? PLATFORM_DOMAIN,
 		localPart: authBinding.emailFromLocalPart,
 		fromName: authBinding.emailFromName ?? "",
@@ -784,6 +802,9 @@ function AuthSettingsPanel({
 		authBinding.previewsEnabled,
 	);
 	const [hooksEnabled, setHooksEnabled] = useState(authBinding.hooksEnabled);
+	const [signInRecords, setSignInRecords] = useState(
+		authBinding.signInRecordsEnabled,
+	);
 	const [session, setSession] = useState(() => sessionDraft(authBinding));
 	const [cookieDomain, setCookieDomain] = useState(
 		authBinding.cookieDomain ?? HOST_ONLY,
@@ -801,6 +822,8 @@ function AuthSettingsPanel({
 	const savedEmail = emailDraft(authBinding);
 	const emailChanged =
 		emailSettings.requireVerification !== savedEmail.requireVerification ||
+		emailSettings.verificationLinkSameBrowser !==
+			savedEmail.verificationLinkSameBrowser ||
 		emailSettings.domainId !== savedEmail.domainId ||
 		emailSettings.localPart !== savedEmail.localPart ||
 		emailSettings.fromName.trim() !== savedEmail.fromName;
@@ -826,6 +849,7 @@ function AuthSettingsPanel({
 		allowedEmailsChanged ||
 		previewsEnabled !== authBinding.previewsEnabled ||
 		hooksEnabled !== authBinding.hooksEnabled ||
+		signInRecords !== authBinding.signInRecordsEnabled ||
 		sessionChanged ||
 		cookieDomainChanged ||
 		emailChanged ||
@@ -890,12 +914,17 @@ function AuthSettingsPanel({
 					: {}),
 				previewsEnabled,
 				hooksEnabled,
+				...(signInRecords && !authBinding.signInRecordsEnabled
+					? { signInRecordsEnabled: true }
+					: {}),
 				...sessionFields(session),
 				...(cookieDomainChanged ? { cookieDomain: savedCookieDomain } : {}),
 				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
 				...(emailChanged
 					? {
 							requireEmailVerification: emailSettings.requireVerification,
+							verificationLinkSameBrowser:
+								emailSettings.verificationLinkSameBrowser,
 							emailDomainId:
 								emailSettings.domainId === PLATFORM_DOMAIN
 									? null
@@ -1138,6 +1167,18 @@ function AuthSettingsPanel({
 						description="Call the auth hooks your app exports, such as beforeSignUp and afterSignIn. A before hook that fails or takes over 5 seconds blocks the sign-in; after hooks never do."
 						checked={hooksEnabled}
 						onCheckedChange={setHooksEnabled}
+						disabled={disabled}
+					/>
+					<SignInRecordsSetting
+						enabled={authBinding.signInRecordsEnabled}
+						checked={signInRecords}
+						onCheckedChange={setSignInRecords}
+						onTurnOff={() =>
+							onUpdate({
+								signInRecordsEnabled: false,
+								signInRecordsConfirmation: "DELETE",
+							})
+						}
 						disabled={disabled}
 					/>
 					<SessionSettings
@@ -1536,6 +1577,7 @@ export function OrganizationAuthClient({
 							orgId={orgId}
 							authBindingId={currentAuthBinding.id}
 							canManage={canManage}
+							signInRecordsEnabled={currentAuthBinding.signInRecordsEnabled}
 						/>
 						<AuthSettingsPanel
 							key={`${currentAuthBinding.id}:${currentAuthBinding.updatedAt}`}

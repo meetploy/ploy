@@ -1,5 +1,6 @@
+import { REQUEST_LOGS_HEADER, type RequestLogsSetting } from "@meetploy/shared";
+
 import type { ResolvedDeployment } from "./api.js";
-import type { RequestLogsSetting } from "@meetploy/shared";
 
 /**
  * "unknown" if the setting could not be read in time. Nothing about the
@@ -38,14 +39,36 @@ export function rememberProjectHost(projectId: string, host: string): void {
 	}
 }
 
-/** Headers in which Ploy hands a worker the ids and the address of a caller. */
-const PLATFORM_CALLER_HEADERS = [
+const CORRELATION_HEADERS = [
 	"x-request-id",
 	"x-trace-id",
 	"traceparent",
 	"tracestate",
-	"x-real-ip",
+	"x-ploy-attempt-id",
 ];
+
+/**
+ * Headers for a call to one of our own services on behalf of a request. Unless
+ * the setting is "full", they carry no id that leads back to the request, and
+ * tell the service to keep it out of its own logs, diagnostics and traces.
+ */
+export function serviceCallerHeaders(
+	init: ConstructorParameters<typeof Headers>[0],
+	requestLogs: RequestLogsState,
+): Headers {
+	const headers = new Headers(init);
+	headers.delete(REQUEST_LOGS_HEADER);
+	if (requestLogs !== "full") {
+		for (const name of CORRELATION_HEADERS) {
+			headers.delete(name);
+		}
+		headers.set(REQUEST_LOGS_HEADER, "off");
+	}
+	return headers;
+}
+
+/** Headers in which Ploy hands a worker the ids and the address of a caller. */
+const PLATFORM_CALLER_HEADERS = [...CORRELATION_HEADERS, "x-real-ip"];
 
 /**
  * The request a worker of a project with request logs "off" sends to the

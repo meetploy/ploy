@@ -23,6 +23,7 @@ export const SKIPPED_PATTERNS = [
 	"packages/**/*.spec.ts",
 	"packages/**/*.e2e.ts",
 	"vitest/*.e2e.ts",
+	"vitest/request-logs/*.ts",
 	"vitest/setup/*.ts",
 	// Documentation for people and agents who work on the repository.
 	".agents/**/*.md",
@@ -33,7 +34,6 @@ export const SKIPPED_PATTERNS = [
 	"apps/*/README.md",
 	"apps/builder/AUTH-PROVISIONING.md",
 	"docs/**/*.md",
-	"docs/seo/data/*.csv",
 	"ee/README.md",
 	"ee/apps/*/README.md",
 	"examples/*/README.md",

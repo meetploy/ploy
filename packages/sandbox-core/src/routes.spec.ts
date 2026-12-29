@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createSandboxToken } from "@meetploy/shared";
 
+import { SandboxLaunchError, SandboxProviderError } from "./launch-error.js";
 import { createSandboxRoutes, isProviderUnavailable } from "./routes.js";
 
 import type { SandboxManager } from "./manager.js";
@@ -627,6 +628,7 @@ const NON_WAKING_ROUTES = [
 	"info",
 	"inspect",
 	"resource-record",
+	"deletion-state",
 	"files/download",
 	"processes/peek",
 	"stop",
@@ -645,6 +647,78 @@ test("every sandbox route is classified as waking (carries the TTL) or not", () 
 		...NON_WAKING_ROUTES,
 	];
 	expect([...new Set(registered)].sort()).toEqual([...classified].sort());
+});
+
+describe("a failed start in production", () => {
+	const PRIVATE = "private-provider-text";
+	const call = async (
+		action: string,
+		method: string,
+		body: Record<string, unknown>,
+		failure: Error,
+	) => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const response = await createSandboxRoutes(
+			{
+				[method]: () => Promise.reject(failure),
+			} as unknown as SandboxManager,
+			{ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
+		).request(`/demo/${action}`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${await createSandboxToken("org", "proj")}`,
+			},
+			body: JSON.stringify({ scope, ...body }),
+		});
+		return { status: response.status, body: await response.json() };
+	};
+
+	test.each(WAKING_ROUTES)(
+		"%s names it by code and gives away nothing of the cause",
+		async (action, method, body) => {
+			const failure = new SandboxLaunchError(
+				new SandboxProviderError(PRIVATE, { cause: new Error(PRIVATE) }),
+				{
+					sandboxId: "private-sandbox",
+					projectId: "private-project",
+					containerId: "private-container",
+					provider: "private-provider",
+					phase: "readiness",
+				},
+			);
+			expect(await call(action, method, body, failure)).toEqual({
+				status: 500,
+				body: {
+					error: `Sandbox ${action} failed`,
+					code: "sandbox_initialization_failed",
+					requestId: expect.any(String),
+				},
+			});
+		},
+	);
+
+	test.each(
+		WAKING_ROUTES.flatMap(([action, method, body]) => [
+			[action, "a plain error", method, body, new Error(PRIVATE)] as const,
+			[
+				action,
+				"a provider error with a code",
+				method,
+				body,
+				Object.assign(new SandboxProviderError(PRIVATE), { code: PRIVATE }),
+			] as const,
+		]),
+	)("%s has no code for %s", async (action, _name, method, body, failure) => {
+		expect(await call(action, method, body, failure)).toEqual({
+			status: 500,
+			body: {
+				error: `Sandbox ${action} failed`,
+				requestId: expect.any(String),
+			},
+		});
+	});
 });
 
 describe("launch TTL on every route that can wake the sandbox", () => {
@@ -851,4 +925,155 @@ describe("launch TTL on every route that can wake the sandbox", () => {
 			expect(calls[0].args[1]).toMatchObject({ ttlSeconds: ceiling });
 		},
 	);
+});
+
+describe("a start that the provider refuses, in production", () => {
+	const PRIVATE = "private-provider-text";
+	const refuse = async (
+		action: string,
+		method: string,
+		body: Record<string, unknown>,
+		fields: Record<string, unknown>,
+		status = 429,
+	) => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+		const failure = new SandboxLaunchError(
+			Object.assign(
+				new SandboxProviderError(PRIVATE, {
+					cause: Object.assign(new Error(PRIVATE), { response: { status } }),
+				}),
+				fields,
+			),
+			{
+				sandboxId: "private-sandbox",
+				projectId: "private-project",
+				containerId: "private-container",
+				provider: "private-provider",
+				phase: "creation",
+			},
+		);
+		const response = await createSandboxRoutes(
+			{
+				[method]: () => Promise.reject(failure),
+			} as unknown as SandboxManager,
+			{ logger },
+		).request(`/demo/${action}`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${await createSandboxToken("org", "proj")}`,
+			},
+			body: JSON.stringify({ scope, ...body }),
+		});
+		return { status: response.status, body: await response.json(), logger };
+	};
+	const startLimit = { window: "day", limit: 200, used: 199 };
+
+	test.each(["launch", "resume"])(
+		"%s answers 429 start_limit, with the account's numbers only in the log",
+		async (action) => {
+			const { status, body, logger } = await refuse(
+				action,
+				"launch",
+				{},
+				{ code: "start_limit", startLimit },
+			);
+			expect({ status, body }).toEqual({
+				status: 429,
+				body: {
+					error:
+						"Sandbox start limit reached. The sandbox provider's plan limit on sandbox starts is exhausted; retry after it resets.",
+					code: "start_limit",
+				},
+			});
+			expect(logger.error).toHaveBeenCalledWith(
+				"Sandbox start limit reached",
+				expect.objectContaining({
+					action,
+					...startLimit,
+					sandboxId: "private-sandbox",
+				}),
+			);
+		},
+	);
+
+	test.each([429, 503])(
+		"launch answers 503 capacity when the provider said %i",
+		async (providerStatus) => {
+			const { status, body, logger } = await refuse(
+				"launch",
+				"launch",
+				{},
+				{ code: "capacity" },
+				providerStatus,
+			);
+			expect({ status, body }).toEqual({
+				status: 503,
+				body: {
+					error: "Build capacity temporarily unavailable",
+					code: "capacity",
+				},
+			});
+			expect(logger.warn).toHaveBeenCalledWith(
+				"Sandbox launch failed: no capacity",
+				expect.objectContaining({ sandboxId: "private-sandbox" }),
+			);
+		},
+	);
+
+	test.each(
+		WAKING_ROUTES.filter(([, method]) => method !== "launch").flatMap(
+			([action, method, body]) =>
+				["start_limit", "capacity"].map(
+					(code) => [action, code, method, body] as const,
+				),
+		),
+	)(
+		"%s keeps status and text and names %s",
+		async (action, code, method, body) => {
+			const answer = await refuse(action, method, body, { code, startLimit });
+			expect({ status: answer.status, body: answer.body }).toEqual({
+				status: 500,
+				body: {
+					error: `Sandbox ${action} failed`,
+					code,
+					requestId: expect.any(String),
+				},
+			});
+			expect(answer.logger.error).toHaveBeenCalledWith(
+				`Sandbox ${action} failed`,
+				expect.objectContaining({ code, sandboxId: "private-sandbox" }),
+			);
+		},
+	);
+
+	test("an answer that already had a code keeps it", async () => {
+		const { status, body } = await refuse(
+			"exec",
+			"exec",
+			{ command: "true" },
+			{ code: "capacity" },
+			503,
+		);
+		expect({ status, body }).toEqual({
+			status: 503,
+			body: {
+				error: "Sandbox provider temporarily unavailable",
+				code: "unavailable",
+				requestId: expect.any(String),
+			},
+		});
+	});
+
+	test("a code of the cause that Ploy does not know stays inside", async () => {
+		const { body } = await refuse(
+			"exec",
+			"exec",
+			{ command: "true" },
+			{ code: PRIVATE },
+		);
+		expect(JSON.stringify(body)).not.toContain("private");
+	});
 });

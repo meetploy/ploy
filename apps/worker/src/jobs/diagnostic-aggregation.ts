@@ -1,7 +1,9 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { DIAGNOSTIC_SNAPSHOT_KEY } from "@/diagnostics.js";
 
 import { redisClient } from "@meetploy/cache";
-import { sql, withStatementTimeout } from "@meetploy/db";
+import { db, sql, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	LOG_RETENTION_DAYS_MIN,
@@ -14,13 +16,12 @@ const RETENTION_BATCH_SIZE = 2000;
 const RETENTION_BATCHES = 25;
 /** Per-statement timeout so a slow delete fails fast. */
 const RETENTION_TIMEOUT_MS = 10_000;
-/**
- * Correlation pages the orphan sweep checks per hourly run. Log retention
- * deletes links in the same statement as their log rows, so the sweep is only
- * a backstop, yet each page probes request_log for 2000 random primary keys.
- * Three pages a run still covers 144k links a day.
- */
-const SWEEP_PAGES_PER_RUN = 3;
+/** Links one statement of the orphan sweep looks at. */
+const SWEEP_PAGE_SIZE = 500;
+/** Pages per hourly run: 144k links a day. */
+const SWEEP_PAGES_PER_RUN = 12;
+/** Pause between sweep pages to leave room for foreground queries. */
+const SWEEP_PAUSE_MS = 50;
 /**
  * Where the orphan sweep resumes. The sweep pages through the primary key, so
  * the cursor is the last request_id it looked at.
@@ -199,78 +200,97 @@ async function cleanupExpiredDiagnostics(): Promise<void> {
 	}
 }
 
+/** The longest any organization keeps its request logs, in days. */
+async function longestLogRetentionDays(): Promise<number> {
+	const longestOverride = await db.query.organization.findFirst({
+		columns: { logRetentionDays: true },
+		where: { logRetentionDays: { isNotNull: true } },
+		orderBy: { logRetentionDays: "desc" },
+	});
+	return Math.max(
+		...Object.values(PLAN_LOG_RETENTION_DAYS),
+		longestOverride?.logRetentionDays ?? 0,
+	);
+}
+
 /**
  * Backstop sweep for correlation links whose request_log row is gone.
  *
- * Log retention deletes links together with their log rows, so this only has
- * to catch links orphaned by an interrupted or failed retention run.
+ * A link is written with its log row and deleted with it, each time in one
+ * transaction. It is only left behind if a retried stream entry meets the
+ * deletion of its own log, or if a log is deleted by hand. Such a link has no
+ * reader: the request log page joins it to the log.
  *
- * It pages through the primary key from a stored cursor instead of selecting
- * orphans directly: `where not exists (...) limit n` bounds the output, not the
- * work, so once the leading rows are all live it has to scan the whole table
- * before it can fill a single batch, and every batch restarts that scan. Paging
- * keeps each statement to one bounded index scan whatever the orphan density,
- * and the cursor means consecutive runs look at new rows.
+ * So the sweep doesn't look for orphans among links whose log may still be
+ * kept, which would cost a random read in request_log each. It takes the links
+ * that are older than the longest retention, and looks up only those: their
+ * log is normally gone together with them, but may still be there if log
+ * retention is behind or switched off. An orphan therefore stays until then.
+ *
+ * It pages through the primary key from a stored cursor, so a statement is one
+ * bounded index scan, and a run goes on where the last one ended.
  */
 async function sweepOrphanedCorrelations(): Promise<void> {
+	const retentionDays = await longestLogRetentionDays();
 	let cursor = (await redisClient.get(CORRELATION_CURSOR_KEY)) ?? "";
 	let swept = 0;
 	for (let page = 0; page < SWEEP_PAGES_PER_RUN; page++) {
-		const next = await withStatementTimeout(
+		if (page > 0) {
+			await delay(SWEEP_PAUSE_MS);
+		}
+		const { links, orphans } = await withStatementTimeout(
 			RETENTION_TIMEOUT_MS,
-			async (tx) => {
-				const links = await tx.execute<{
-					request_id: string;
-					request_log_id: string;
-				}>(
-					sql`select request_id, request_log_id from request_log_correlation
-						where request_id > ${cursor} order by request_id limit ${RETENTION_BATCH_SIZE}`,
-				);
-				if (!links.rows.length) {
-					return null;
-				}
-				const logIds = [
-					...new Set(links.rows.map((link) => link.request_log_id)),
-				];
-				// Probing the ids this page holds keeps the existence check a bounded
-				// primary-key lookup. An anti-join against request_log would let the
-				// planner hash the whole log table for one page of links.
-				const alive = await tx.execute<{ id: string }>(
-					sql`select id from request_log where id = any(array[${sql.join(
-						logIds.map((id) => sql`${id}`),
-						sql`, `,
-					)}]::text[])`,
-				);
-				const live = new Set(alive.rows.map((row) => row.id));
-				const orphans = links.rows
-					.filter((link) => !live.has(link.request_log_id))
-					.map((link) => link.request_id);
-				if (orphans.length) {
-					await tx.execute(
-						sql`delete from request_log_correlation where request_id = any(array[${sql.join(
-							orphans.map((requestId) => sql`${requestId}`),
-							sql`, `,
-						)}]::text[])`,
-					);
-				}
-				return {
-					last: links.rows[links.rows.length - 1].request_id,
-					scanned: links.rows.length,
-					orphans: orphans.length,
-				};
-			},
+			async (tx) => await sweepCorrelationPage(tx, cursor, retentionDays),
 		);
-		swept += next?.orphans ?? 0;
-		if (next === null || next.scanned < RETENTION_BATCH_SIZE) {
-			// End of the table: restart from the beginning on the next run so rows
-			// inserted behind the cursor are seen.
-			cursor = "";
+		swept += orphans;
+		// At the end of the table the next run starts over, so that it sees the
+		// links written behind the cursor.
+		const last =
+			links.length < SWEEP_PAGE_SIZE ? undefined : links.at(-1)?.request_id;
+		cursor = last ?? "";
+		await redisClient.set(CORRELATION_CURSOR_KEY, cursor);
+		if (last === undefined) {
 			break;
 		}
-		cursor = next.last;
 	}
-	await redisClient.set(CORRELATION_CURSOR_KEY, cursor);
 	if (swept) {
 		logger.info("Swept orphaned request log correlations", { swept });
 	}
+}
+
+async function sweepCorrelationPage(
+	tx: Parameters<Parameters<typeof withStatementTimeout>[1]>[0],
+	cursor: string,
+	retentionDays: number,
+): Promise<{ links: { request_id: string }[]; orphans: number }> {
+	const { rows: links } = await tx.execute<{
+		request_id: string;
+		request_log_id: string;
+		expired: boolean;
+	}>(
+		sql`select request_id, request_log_id, created_at < now() - ${retentionDays} * interval '1 day' as expired
+			from request_log_correlation
+			where request_id > ${cursor} order by request_id limit ${SWEEP_PAGE_SIZE}`,
+	);
+	const expired = links.filter((link) => link.expired);
+	if (!expired.length) {
+		return { links, orphans: 0 };
+	}
+	// Probing the ids this page holds keeps the existence check a bounded
+	// primary-key lookup. An anti-join against request_log would let the
+	// planner hash the whole log table for one page of links.
+	const logIds = [...new Set(expired.map((link) => link.request_log_id))];
+	const alive = await tx.execute<{ id: string }>(
+		sql`select id from request_log where id = any(${sql.param(logIds)}::text[])`,
+	);
+	const live = new Set(alive.rows.map((row) => row.id));
+	const orphans = expired
+		.filter((link) => !live.has(link.request_log_id))
+		.map((link) => link.request_id);
+	if (orphans.length) {
+		await tx.execute(
+			sql`delete from request_log_correlation where request_id = any(${sql.param(orphans)}::text[])`,
+		);
+	}
+	return { links, orphans: orphans.length };
 }

@@ -22,7 +22,7 @@ Ploy Auth keeps your application's users, not Ploy dashboard accounts, in a regu
 | `ploy_passkeys`   | Registered passkeys: `user_id`, credential `id`, `public_key`, signature `counter`, `transports`, `name`, `last_used_at`                                                                                                           |
 | `ploy_tokens`     | Single-use [sign-in links](/auth/emails#sign-in-links) and short-lived provider-refresh leases: `purpose`, SHA-256 `token_hash`, `email`, `user_id`, `expires_at`, `used_at`                                                       |
 
-`password_hash` is an empty string for users who only use social sign-in, passkeys, or sign-in links. Expired tokens are deleted automatically a day after they expire. Sessions, identities, and passkeys reference `ploy_users(id)` with `ON DELETE CASCADE`, so deleting a user removes those auth records. Your own tables follow the deletion policy you define.
+`password_hash` is an empty string for users who only use social sign-in, passkeys, or sign-in links. Expired tokens are deleted automatically a day after they expire. Projects that keep [sign-in records](/auth/sign-in-records) also have a `ploy_sign_in_records` table. Sessions, identities, and passkeys reference `ploy_users(id)` with `ON DELETE CASCADE`, so deleting a user removes those auth records. Your own tables follow the deletion policy you define.
 
 Ploy creates and upgrades these tables itself. Treat them as read-only from your code and use the [endpoints](/auth#endpoints) to change accounts.
 
@@ -144,6 +144,6 @@ When you delete a user, also delete or anonymize their rows in the separate appl
 ## Deployments and environments
 
 - **Previews share production auth by default**, including its database and users. Owners and admins can disable **Enable on previews** under **Auth → Settings**; see [preview access](/auth#enable-auth). Preview deployments never provision auth or apply migrations.
-- **Settings apply instantly** to production auth. `auth.allow_signups` and `auth.require_email_verification` in `ploy.yaml` seed a new setup only; dashboard changes are preserved on redeploy. New setups default to sign-ups closed and email verification required. Existing settings, including verification opt-outs, stay unchanged.
+- **Settings apply instantly** to production auth. `auth.allow_signups`, `auth.require_email_verification` and `auth.verification_link_same_browser` in `ploy.yaml` seed a new setup only; dashboard changes are preserved on redeploy. New setups default to sign-ups closed and email verification required. Existing settings, including verification opt-outs, stay unchanged.
 - **Your migrations** run on production deploys of the default branch, after Ploy has created the auth tables.
 - **Local development** with `ploy dev` keeps local users separate from production. Before applying migrations, it creates the production auth tables in each of the project's `db` databases and keeps their `ploy_users` rows in sync with local sign-ups, under the same IDs, so migrations and inserts referencing `ploy_users(id)` behave as in production. Like production, migrations run with foreign keys off and fail if they leave a violation. Read sessions through `PLOY_AUTH` or `/_ploy/auth/me`.

@@ -33,6 +33,7 @@ interface Facade {
 		write?: (tags: unknown[]) => Promise<TagWriteOutcome>;
 	};
 	lock: (url: string) => Promise<boolean>;
+	unlock?: (url: string) => Promise<boolean>;
 	revalidate: (
 		path: string,
 		headers?: Record<string, string>,
@@ -598,6 +599,106 @@ describe("ISR revalidation queue", () => {
 		).resolves.toBeUndefined();
 		await expect(Promise.all(tasks)).resolves.toBeDefined();
 		expect(loaded.warn).toHaveBeenCalled();
+	});
+
+	it("releases the lock after a success, so the next visit regenerates at once", async () => {
+		const tasks: Promise<unknown>[] = [];
+		let held = false;
+		const unlock = vi.fn(async () => {
+			held = false;
+			return true;
+		});
+		const { facade } = createFacade({
+			lock: vi.fn(async () => !held && (held = true)),
+			unlock,
+		});
+		const { queue } = load({
+			facade,
+			waitUntil: (promise) => tasks.push(promise),
+		});
+		for (let visit = 1; visit <= 2; visit++) {
+			await queue.send({
+				MessageBody: { host: "example.com", url: "/time?x=1" },
+				MessageDeduplicationId: "t",
+			});
+			await Promise.all(tasks);
+			expect(facade.revalidate).toHaveBeenCalledTimes(visit);
+			expect(unlock).toHaveBeenCalledTimes(visit);
+		}
+		expect(unlock).toHaveBeenCalledWith("/time?x=1");
+		expect(
+			vi.mocked(facade.revalidate).mock.invocationCallOrder[0],
+		).toBeLessThan(unlock.mock.invocationCallOrder[0]);
+	});
+
+	it.each<[string, () => Promise<Response>]>([
+		["throws", () => Promise.reject(new Error("render failed"))],
+		[
+			"answers with an error",
+			() => Promise.resolve(new Response(null, { status: 500 })),
+		],
+		["does not regenerate", () => Promise.resolve(new Response(null))],
+	])(
+		"keeps the lock when the render %s, so the next visit starts none",
+		async (_name, render) => {
+			const tasks: Promise<unknown>[] = [];
+			let held = false;
+			const unlock = vi.fn(async () => true);
+			const { facade } = createFacade({
+				lock: vi.fn(async () => !held && (held = true)),
+				unlock,
+				revalidate: vi.fn(render),
+			});
+			const { queue, warn } = load({
+				facade,
+				waitUntil: (promise) => tasks.push(promise),
+			});
+			for (let visit = 0; visit < 2; visit++) {
+				await queue.send({
+					MessageBody: { host: "example.com", url: "/time" },
+					MessageDeduplicationId: "t",
+				});
+				await Promise.all(tasks);
+			}
+			expect(facade.revalidate).toHaveBeenCalledTimes(1);
+			expect(unlock).not.toHaveBeenCalled();
+			expect(warn).toHaveBeenCalled();
+		},
+	);
+
+	it("only warns when the lock cannot be released", async () => {
+		const tasks: Promise<unknown>[] = [];
+		const { facade } = createFacade({
+			unlock: vi.fn(async () => {
+				throw new Error("broker down");
+			}),
+		});
+		const { queue, warn } = load({
+			facade,
+			waitUntil: (promise) => tasks.push(promise),
+		});
+		await queue.send({
+			MessageBody: { host: "example.com", url: "/time" },
+			MessageDeduplicationId: "t",
+		});
+		await expect(Promise.all(tasks)).resolves.toBeDefined();
+		expect(warn).toHaveBeenCalled();
+	});
+
+	it("never releases a lock it did not take", async () => {
+		const tasks: Promise<unknown>[] = [];
+		const unlock = vi.fn(async () => true);
+		const { facade } = createFacade({ lock: vi.fn(async () => false), unlock });
+		const { queue } = load({
+			facade,
+			waitUntil: (promise) => tasks.push(promise),
+		});
+		await queue.send({
+			MessageBody: { host: "example.com", url: "/time" },
+			MessageDeduplicationId: "t",
+		});
+		await Promise.all(tasks);
+		expect(unlock).not.toHaveBeenCalled();
 	});
 
 	it("ignores messages that are not a same-deployment path", async () => {

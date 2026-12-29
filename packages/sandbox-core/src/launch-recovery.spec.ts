@@ -1,9 +1,15 @@
-import { describe, expect, test, vi } from "vitest";
+import { runInNewContext } from "node:vm";
+
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+import { createSandboxToken, SANDBOX_RUNTIME_CODE } from "@meetploy/shared";
 
 import { SandboxManager } from "./manager.js";
+import { createSandboxRoutes } from "./routes.js";
 
 import type { SandboxRecord, SandboxStore } from "./manager.js";
 import type { SandboxRuntime } from "./runtime.js";
+import type { SandboxNamespace, SandboxScope } from "@meetploy/shared";
 
 const scope = {
 	organizationId: "org",
@@ -67,7 +73,7 @@ function fixture(
 		launch: vi.fn(async () => handle),
 		state: vi.fn(async () => "running" as const),
 		startedAt: async () => null,
-		exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+		exec: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0 })),
 		execStream: () => {
 			throw new Error("Unused");
 		},
@@ -159,7 +165,11 @@ function launchRecoveryTests() {
 		expect(await manager.info(scope)).toMatchObject({ status: "destroyed" });
 		expect(await manager.peekProcess(scope, "old-process")).toBeNull();
 		expect(f.runtime.destroy).toHaveBeenCalledOnce();
-		expect(f.runtime.destroy).toHaveBeenCalledWith("retained", "owned-volume");
+		expect(f.runtime.destroy).toHaveBeenCalledWith(
+			"retained",
+			"owned-volume",
+			"record",
+		);
 		expect(f.runtime.launch).not.toHaveBeenCalled();
 		expect(f.runtime.state).not.toHaveBeenCalled();
 		expect(f.runtime.writeFile).not.toHaveBeenCalled();
@@ -259,3 +269,81 @@ function launchRecoveryTests() {
 }
 
 describe("sandbox launch receipt recovery", launchRecoveryTests);
+
+const initialize = runInNewContext(
+	`${SANDBOX_RUNTIME_CODE.replace("export function initializeSandbox", "function initializeSandbox")}\ninitializeSandbox;`,
+	{ Response, AbortSignal },
+) as (
+	binding: string,
+	service: { fetch: (url: string, init: RequestInit) => Promise<Response> },
+	url: string,
+	scope: Omit<SandboxScope, "bindingName" | "externalId">,
+	token: string,
+) => SandboxNamespace;
+
+describe("a start that fails under a worker's command", () => {
+	afterEach(() => vi.unstubAllEnvs());
+
+	type Fixture = ReturnType<typeof fixture>;
+	test.each<[string, (f: Fixture) => void]>([
+		[
+			"creation",
+			(f) =>
+				vi
+					.mocked(f.runtime.launch)
+					.mockRejectedValueOnce(new Error("private-provider-text")),
+		],
+		["receipt", (f) => (f.faults.receipt = 1)],
+		["environment", (f) => (f.faults.write = 1)],
+		["readiness", (f) => (f.faults.ready = 1)],
+	])(
+		"in phase %s ran no command, and the same call then runs it once",
+		async (phase, breakStart) => {
+			vi.stubEnv("NODE_ENV", "production");
+			vi.stubEnv(
+				"PLOY_AI_TOKEN_SECRET",
+				"a-test-secret-that-is-at-least-32-chars",
+			);
+			const f = fixture();
+			f.faults.write = 0;
+			breakStart(f);
+			const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+			const routes = createSandboxRoutes(f.manager(), { logger });
+			const sandbox = initialize(
+				"Sandbox",
+				{
+					fetch: async (url, init) =>
+						await routes.request(
+							new URL(url).pathname.replace("/v1/sandboxes", ""),
+							init,
+						),
+				},
+				"https://sandbox.test",
+				scope,
+				await createSandboxToken(scope.organizationId, scope.projectId),
+			).get(scope.externalId);
+
+			await expect(sandbox.exec("agent")).rejects.toMatchObject({
+				code: "sandbox_initialization_failed",
+				message: expect.stringMatching(
+					/^Sandbox exec failed \(status 500\): \{"error":"Sandbox exec failed","code":"sandbox_initialization_failed","requestId":"[\w-]+"\}$/,
+				),
+			});
+			expect(logger.error).toHaveBeenCalledWith(
+				"Sandbox exec failed",
+				expect.objectContaining({ phase, sandboxId: "record" }),
+			);
+			expect(f.runtime.exec).not.toHaveBeenCalled();
+
+			await expect(sandbox.exec("agent")).resolves.toMatchObject({
+				success: true,
+			});
+			expect(f.runtime.exec).toHaveBeenCalledOnce();
+			expect(f.row()).toMatchObject({
+				id: "record",
+				containerId: "created-handle",
+				status: "running",
+			});
+		},
+	);
+});

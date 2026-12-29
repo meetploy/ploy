@@ -4,12 +4,19 @@ import { resolveAuthAnalyticsRuntime } from "@/services/analytics-identity.js";
 import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
-import { db, EmailDomainKind, EmailDomainStatus } from "@meetploy/db";
+import {
+	db,
+	EmailDomainKind,
+	EmailDomainStatus,
+	RequestLogs,
+} from "@meetploy/db";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
-import { logger } from "@meetploy/logger";
+import { logger, requestLogMode } from "@meetploy/logger";
 import { authAppName } from "@meetploy/shared";
 import {
+	countSignInAttempt,
 	deploymentAuthHookCall,
+	hashedAuthRateLimiter,
 	redisAuthRateLimiter,
 	projectCookieDomainError,
 	recordAuthHookFailure,
@@ -40,7 +47,7 @@ import {
 
 import type { Context } from "hono";
 
-function databaseStore(databaseId: string): AuthStore {
+export function databaseStore(databaseId: string): AuthStore {
 	return {
 		query: (sql, params) => dbService.query(databaseId, sql, params),
 		execute: (sql, params) => dbService.execute(databaseId, sql, params),
@@ -124,7 +131,12 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		columns: { id: true, branch: true, sourceVerified: true },
 		with: {
 			project: {
-				columns: { organizationId: true, name: true, deploymentUrl: true },
+				columns: {
+					organizationId: true,
+					name: true,
+					deploymentUrl: true,
+					requestLogs: true,
+				},
 				with: {
 					repository: { columns: { defaultBranch: true } },
 					organization: {
@@ -158,6 +170,10 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		throw new HTTPException(404, { message: "Auth binding not found" });
 	}
 	setDiagnosticOrganization(c, deployment.project.organizationId);
+	// The handler also says "off" while it cannot read the setting.
+	const anonymous =
+		deployment.project.requestLogs === RequestLogs.OFF ||
+		requestLogMode() === "off";
 
 	const binding = await db.query.projectAuthBinding.findFirst({
 		where: { projectId },
@@ -202,9 +218,11 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			: null;
 	return {
 		scope: projectId,
-		analytics: c.req.path.includes("/auth/analytics/")
-			? await resolveAuthAnalyticsRuntime(projectId, origin)
-			: undefined,
+		anonymous,
+		analytics:
+			!anonymous && c.req.path.includes("/auth/analytics/")
+				? await resolveAuthAnalyticsRuntime(projectId, origin)
+				: undefined,
 		store: databaseStore(binding.databaseId),
 		schemaKey: binding.databaseId,
 		tables: PLOY_AUTH_TABLES,
@@ -227,6 +245,8 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
 			accessTokenTtl: binding.accessTokenExpiry,
 			requireEmailVerification: binding.requireEmailVerification,
+			verificationLinkSameBrowser: binding.verificationLinkSameBrowser,
+			signInRecords: Boolean(binding.signInRecordsSince),
 			providers,
 			emailTemplates: binding.emailTemplates,
 		},
@@ -240,10 +260,17 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		cookieDomain,
 		validatedCookieDomain: trustedCookieDomain,
 		clientIp: c.req.header("X-Ploy-Client-Ip") ?? null,
+		// Calls from the project's server code carry that server's user agent.
+		userAgent:
+			c.req.header("X-Ploy-Auth-Transport") === "browser"
+				? (c.req.header("User-Agent") ?? null)
+				: null,
 		secureCookies: origin
 			? origin.startsWith("https:")
 			: process.env.NODE_ENV === "production",
-		rateLimiter: redisAuthRateLimiter,
+		rateLimiter: anonymous
+			? hashedAuthRateLimiter(binding.jwtSecret)
+			: redisAuthRateLimiter,
 		rpName: authAppName(binding.displayName, deployment.project.name),
 		email: authEmailSender({
 			organizationId: deployment.project.organizationId,
@@ -259,6 +286,9 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 				emailDomain: binding.emailDomain ?? null,
 			},
 		}),
+		onSignInAttempt: (attempt) => {
+			countSignInAttempt(projectId, attempt);
+		},
 		onEmailError: logAuthEmailError(projectId),
 		onWarning: (message, details) => {
 			logger.warn(message, { projectId, ...details });

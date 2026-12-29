@@ -274,7 +274,9 @@ async function postInternal(
 		signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
 		headers: {
 			"Content-Type": "application/json",
-			...(requestId === undefined ? {} : { "X-Request-Id": requestId }),
+			...(requestId === undefined
+				? { [REQUEST_LOGS_HEADER]: "off" }
+				: { "X-Request-Id": requestId }),
 		},
 		body: JSON.stringify(body),
 	});
@@ -530,7 +532,11 @@ const tailWorker = {
 				(attemptHeader !== undefined &&
 					scopeMarker === undefined &&
 					invokedUsageKey === undefined);
-			if (isUserWorkerEvent && event.exceptions?.length) {
+			if (
+				isUserWorkerEvent &&
+				event.exceptions?.length &&
+				!getHeader(requestHeaders, REQUEST_LOGS_HEADER)
+			) {
 				await sendDiagnostic(env, {
 					version: 1,
 					eventId: crypto.randomUUID(),
@@ -555,8 +561,16 @@ const tailWorker = {
 			// URL looks internal while X-Ploy-Host names the deployment they ran
 			// for. Each workflow invocation runs one step and is logged like any
 			// other job, so its CPU time is metered.
+			// A framework worker reading its own files through ASSETS is part of
+			// the request that invoked it; logging it would count every page view
+			// twice. Only the internal ingress sets the trusted marker. A fetch
+			// that ran a worker is logged, so its CPU time is metered.
+			const isAssetFetch =
+				invokedUsageKey === undefined &&
+				getHeader(requestHeaders, "X-Ploy-Trusted-Internal") === "true" &&
+				getHeader(requestHeaders, "X-Ploy-Asset-Fetch") !== undefined;
 			const shouldIngestRequestLog =
-				!isUserWorkerEvent && shouldLogRequest(requestUrl);
+				!isUserWorkerEvent && !isAssetFetch && shouldLogRequest(requestUrl);
 			const traceId = extractTraceId(requestHeaders) ?? id();
 			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {

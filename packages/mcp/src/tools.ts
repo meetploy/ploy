@@ -12,10 +12,13 @@ import {
 	MessageStatus,
 	OrganizationRole,
 	OrganizationStatus,
+	readCountedHours,
+	RequestLogs,
 	type BuildLogLevel,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	fullHour,
 	getMaxBranchLength,
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
@@ -45,6 +48,9 @@ import type {
 	LiveLogLevel,
 	WorkflowExecutionStatus,
 } from "@meetploy/db";
+
+const REQUEST_LOGS_OFF_NOTE =
+	"Request logs are off: new requests are only counted per full hour. Latency and single requests are known only of those before.";
 
 export interface McpToolContext {
 	userId: string;
@@ -179,6 +185,7 @@ export function createMcpTools(context: McpToolContext) {
 				kind: project.kind,
 				visibility: project.visibility,
 				deploymentUrl: project.deploymentUrl,
+				deploymentProtection: project.deploymentProtection,
 				baseDirectory: project.baseDirectory,
 				outputDirectory: project.outputDirectory,
 				buildCommand: project.buildCommand,
@@ -392,8 +399,11 @@ export function createMcpTools(context: McpToolContext) {
 			where: input.projectId
 				? { id: input.projectId, organizationId: input.organizationId }
 				: { organizationId: input.organizationId },
-			columns: { id: true, name: true },
+			columns: { id: true, name: true, requestLogs: true },
 		});
+		const requestLogsOff = projects.some(
+			(project) => project.requestLogs === RequestLogs.OFF,
+		);
 
 		const projectIds = projects.map((p) => p.id);
 
@@ -466,9 +476,26 @@ export function createMcpTools(context: McpToolContext) {
 			logStats = lStats;
 		}
 
+		// Requests that were only counted. The counters know full hours.
+		const counted = await readCountedHours(
+			database,
+			projectIds,
+			fullHour(timeThreshold),
+		);
+		let totalRequests = Number(requestStats.total);
+		let requestErrors = Number(requestStats.errorCount);
+		for (const { requests, statusClasses } of counted) {
+			totalRequests += requests;
+			requestErrors += statusClasses["4xx"] + statusClasses["5xx"];
+		}
+
 		return {
 			timeRange: input.timeRange,
-			projects: projects.map((p) => ({ id: p.id, name: p.name })),
+			projects: projects.map((p) => ({
+				id: p.id,
+				name: p.name,
+				requestLogs: p.requestLogs,
+			})),
 			deployments: {
 				total: deploymentStats.total,
 				successful: deploymentStats.successful,
@@ -476,12 +503,13 @@ export function createMcpTools(context: McpToolContext) {
 				pending: deploymentStats.pending,
 			},
 			requests: {
-				total: requestStats.total,
+				total: totalRequests,
 				averageLatency: Math.round(requestStats.avgWallTime * 100) / 100,
 				errorRate:
-					requestStats.total > 0
-						? Math.round((requestStats.errorCount / requestStats.total) * 100)
+					totalRequests > 0
+						? Math.round((requestErrors / totalRequests) * 100)
 						: 0,
+				...(requestLogsOff && { note: REQUEST_LOGS_OFF_NOTE }),
 			},
 			logs: {
 				total: logStats.total,
@@ -594,8 +622,13 @@ export function createMcpTools(context: McpToolContext) {
 			? [input.deploymentId]
 			: projectDeploymentIds;
 
+		const note =
+			project.requestLogs === RequestLogs.OFF
+				? { note: REQUEST_LOGS_OFF_NOTE }
+				: {};
+
 		if (deploymentIds.length === 0) {
-			return { logs: [], total: 0 };
+			return { logs: [], total: 0, ...note };
 		}
 
 		const timeThreshold = getTimeThreshold(input.timeRange);
@@ -629,6 +662,7 @@ export function createMcpTools(context: McpToolContext) {
 				timestamp: l.timestamp.toISOString(),
 			})),
 			total: logs.length,
+			...note,
 		};
 	}
 
@@ -979,6 +1013,7 @@ export function createMcpTools(context: McpToolContext) {
 						name: true,
 						organizationId: true,
 						deploymentUrl: true,
+						deploymentProtection: true,
 					},
 				},
 			},

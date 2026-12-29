@@ -7,7 +7,11 @@ import { createSandboxToken, SANDBOX_RUNTIME_CODE } from "@meetploy/shared";
 
 import { SandboxManager, type SandboxRecord } from "./manager.js";
 import { createSandboxRoutes } from "./routes.js";
-import { START_CHECK_KEEP_MS, START_CHECK_TIMEOUT_MS } from "./start-check.js";
+import {
+	START_CHECK_KEEP_MS,
+	START_CHECK_TIMEOUT_KEEP_MS,
+	START_CHECK_TIMEOUT_MS,
+} from "./start-check.js";
 
 import type { RuntimeStartCheck, SandboxRuntime } from "./runtime.js";
 import type { SandboxNamespace, SandboxScope } from "@meetploy/shared";
@@ -239,6 +243,51 @@ describe("env.<binding>.canStart()", () => {
 			expect(START_CHECK_KEEP_MS).toBe(60_000);
 		},
 	);
+
+	test("a no from a timeout is kept for a few seconds only, then asked again", async () => {
+		const checkStart = vi
+			.fn<() => Promise<RuntimeStartCheck>>()
+			.mockReturnValueOnce(new Promise(() => {}))
+			.mockResolvedValueOnce(unreachable("HTTP 503"))
+			.mockResolvedValue(YES);
+		const { sandbox } = await harness({ checkStart });
+		const slow = sandbox.canStart!();
+		await vi.waitFor(() => expect(checkStart).toHaveBeenCalledTimes(1));
+		await vi.advanceTimersByTimeAsync(START_CHECK_TIMEOUT_MS);
+		const no = { canStart: false, reason: "unreachable" };
+		expect(await slow).toEqual(no);
+		await vi.advanceTimersByTimeAsync(
+			START_CHECK_TIMEOUT_KEEP_MS - START_CHECK_TIMEOUT_MS - 1000,
+		);
+		expect(await sandbox.canStart!()).toEqual(no);
+		expect(checkStart).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(await sandbox.canStart!()).toEqual(no);
+		expect(checkStart).toHaveBeenCalledTimes(2);
+
+		// The second no is a real refusal with the same reason: kept for a minute.
+		await vi.advanceTimersByTimeAsync(START_CHECK_KEEP_MS - 1);
+		expect(await sandbox.canStart!()).toEqual(no);
+		expect(checkStart).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await sandbox.canStart!()).toEqual({ canStart: true });
+		expect(checkStart).toHaveBeenCalledTimes(3);
+		expect(START_CHECK_TIMEOUT_KEEP_MS).toBe(5000);
+	});
+
+	test("timeouts in a row are logged once", async () => {
+		const checkStart = vi.fn(
+			async () => await new Promise<RuntimeStartCheck>(() => {}),
+		);
+		const { sandbox, logger } = await harness({ checkStart });
+		for (let asked = 1; asked <= 3; asked++) {
+			const check = sandbox.canStart!();
+			await vi.waitFor(() => expect(checkStart).toHaveBeenCalledTimes(asked));
+			await vi.advanceTimersByTimeAsync(START_CHECK_TIMEOUT_KEEP_MS);
+			expect((await check).canStart).toBe(false);
+		}
+		expect(logger.warn).toHaveBeenCalledTimes(1);
+	});
 
 	test("the minute counts from the question, not from a slow answer", async () => {
 		const { asked, answer, checkStart } = slowProvider();

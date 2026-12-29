@@ -12,7 +12,7 @@ import posthog from "posthog-js";
 import { LLMCopyButton, ViewOptions } from "@/components/ai/page-actions";
 import { Feedback } from "@/components/feedback";
 import { JsonLd } from "@/components/json-ld";
-import { docsBaseUrl } from "@/lib/base-url";
+import { docsBaseUrl, markdownUrlFor } from "@/lib/base-url";
 import { source } from "@/lib/source";
 import { getMDXComponents } from "@/mdx-components";
 
@@ -84,6 +84,7 @@ export async function generateMetadata({
 		description,
 		alternates: {
 			canonical: canonicalUrl,
+			types: { "text/markdown": markdownUrlFor(page.url) },
 		},
 		openGraph: {
 			title: metaTitle,

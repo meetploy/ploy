@@ -3,9 +3,9 @@
  * the provider indefinitely:
  *  - suspended or stopped sandboxes idle longer than SANDBOX_RETENTION_DAYS
  *    (default 30; 0 disables),
- *  - every sandbox of a deleted project (project cleanup waits for these),
  *  - with the boat provider, Boat sandboxes this control plane created whose
  *    record is gone or destroyed (e.g. a crash between create and save).
+ * sweepDeletedProjects destroys every sandbox of a deleted project, and
  * reconcileProviderState separately marks records destroyed when their Boat
  * machine is already gone.
  */
@@ -23,6 +23,7 @@ import {
 } from "@meetploy/sandbox-core";
 
 import { BoatRuntime } from "./boat-runtime.js";
+import { refusedHandles } from "./deletion-refusals.js";
 import { manager, runtime } from "./manager.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -86,26 +87,35 @@ export async function sweepRetention(
 		}
 	}
 
-	const deletedProjects = await db.query.project.findMany({
-		where: { status: { eq: ProjectStatus.DELETED } },
-		columns: { id: true },
-	});
-	if (deletedProjects.length > 0) {
-		const orphaned = await db.query.sandbox.findMany({
-			where: {
-				projectId: { in: deletedProjects.map((project) => project.id) },
-				status: { ne: SandboxStatus.DESTROYED },
-			},
-		});
-		for (const row of orphaned) {
-			destroyed += Number(await destroyRow(row, "project-deleted"));
-		}
-	}
-
 	if (runtime instanceof BoatRuntime) {
 		destroyed += await reconcileBoat(runtime);
 	}
 
+	return destroyed;
+}
+
+/**
+ * Destroys the sandboxes of deleted projects. The builder's project cleanup
+ * waits for this, and until then the project's repository can't be deleted.
+ */
+export async function sweepDeletedProjects(): Promise<number> {
+	const projects = await db.query.project.findMany({
+		where: { status: { eq: ProjectStatus.DELETED } },
+		columns: { id: true },
+	});
+	if (projects.length === 0) {
+		return 0;
+	}
+	const sandboxes = await db.query.sandbox.findMany({
+		where: {
+			projectId: { in: projects.map((project) => project.id) },
+			status: { ne: SandboxStatus.DESTROYED },
+		},
+	});
+	let destroyed = 0;
+	for (const row of sandboxes) {
+		destroyed += Number(await destroyRow(row, "project-deleted"));
+	}
 	return destroyed;
 }
 
@@ -120,6 +130,10 @@ async function reconcileBoat(boat: BoatRuntime): Promise<number> {
 		columns: { id: true, status: true, containerId: true },
 	});
 	const tracked = new Map(rows.map((row) => [row.id, row]));
+	// These have a retry of their own.
+	const refused = await refusedHandles(
+		sandboxes.map((sandbox) => sandbox.sandboxId),
+	);
 	let deleted = 0;
 	for (const sandbox of sandboxes) {
 		if (Date.now() - sandbox.createdAt.getTime() < ORPHAN_MIN_AGE_MS) {
@@ -130,11 +144,22 @@ async function reconcileBoat(boat: BoatRuntime): Promise<number> {
 			!row ||
 			row.status === SandboxStatus.DESTROYED ||
 			(row.containerId !== null && row.containerId !== sandbox.sandboxId);
-		if (!orphan) {
+		if (!orphan || refused.has(sandbox.sandboxId)) {
 			continue;
 		}
 		try {
-			await boat.destroy(sandbox.sandboxId);
+			const outcome = await boat.destroy(
+				sandbox.sandboxId,
+				"",
+				sandbox.recordId,
+			);
+			if (outcome === "refused") {
+				logger.info("Orphaned Boat sandbox stopped, deletion refused", {
+					sandboxId: sandbox.sandboxId,
+					recordId: sandbox.recordId,
+				});
+				continue;
+			}
 			deleted++;
 			logger.info("Deleted orphaned Boat sandbox", {
 				sandboxId: sandbox.sandboxId,

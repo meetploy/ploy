@@ -86,7 +86,7 @@ Keep terminal failure, attempt failure, stalled-loop, missing-target and process
 
 ## Infrastructure counterpart
 
-The corresponding infrastructure change is [polarlightsllc/infra pull request 1715](https://github.com/polarlightsllc/infra/pull/1715). It supplies internal scrape configuration, discovery/target labels, access restrictions, dashboards and alert definitions. Review the final application metric names and component labels against that change before enabling either side.
+The infrastructure supplies the scrape configuration, discovery and target labels, access restrictions, dashboards and alert definitions. Check the metric names and component labels against it before enabling either side.
 
 Rollout checklist:
 

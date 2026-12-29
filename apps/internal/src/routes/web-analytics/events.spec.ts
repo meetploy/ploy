@@ -4,9 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { webAnalyticsRoutes } from "./events.js";
 
-const mocks = vi.hoisted(() => ({ ingest: vi.fn() }));
+const mocks = vi.hoisted(() => ({ ingest: vi.fn(), setting: vi.fn() }));
 
 vi.mock("@/redis.js", () => ({ redisClient: { name: "edge-redis" } }));
+vi.mock("@/services/deployment-resolver.js", () => ({
+	resolveDeploymentRequestLogs: mocks.setting,
+}));
 vi.mock("@meetploy/tools/web-analytics", () => ({
 	ingestWebAnalyticsBeacon: mocks.ingest,
 }));
@@ -38,6 +41,7 @@ function post(body: string) {
 
 beforeEach(() => {
 	mocks.ingest.mockReset().mockResolvedValue("accepted");
+	mocks.setting.mockReset().mockResolvedValue({ keepsRequestLogs: true });
 });
 
 describe("internal web analytics ingestion", () => {
@@ -45,6 +49,14 @@ describe("internal web analytics ingestion", () => {
 		const response = await post(JSON.stringify(valid));
 		expect(await response.json()).toEqual({ outcome: "accepted" });
 		expect(mocks.ingest).toHaveBeenCalledWith({ name: "edge-redis" }, valid);
+	});
+
+	it("takes no visit of a project whose request logs are off", async () => {
+		mocks.setting.mockResolvedValue({ keepsRequestLogs: false });
+		const response = await post(JSON.stringify(valid));
+		expect(await response.json()).toEqual({ outcome: "disabled" });
+		expect(mocks.setting).toHaveBeenCalledWith("deployment-1");
+		expect(mocks.ingest).not.toHaveBeenCalled();
 	});
 
 	it.each([

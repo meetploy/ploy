@@ -12,7 +12,7 @@ import {
 	RequestLogs,
 	tables,
 } from "@meetploy/db";
-import { logger } from "@meetploy/logger";
+import { decideRequestLogs, logger } from "@meetploy/logger";
 import {
 	constructPloyUrls,
 	domainAndParents,
@@ -336,6 +336,25 @@ function requestLogsResult(
 	};
 }
 
+function requestLogsSource(
+	target: ResolvedTargetOrRedirect,
+): RequestLogsSource {
+	return "project" in target
+		? { ...target.project, loadedAt: target.loadedAt }
+		: target;
+}
+
+/**
+ * Whether the project keeps request logs, which also decides whether our own
+ * lines about the request may name it.
+ */
+function decideKeepsRequestLogs(source: RequestLogsSource): boolean {
+	const { requestLogs, requestLogsOutdated } = requestLogsResult(source);
+	const keeps = requestLogs === RequestLogs.FULL && !requestLogsOutdated;
+	decideRequestLogs(keeps ? "full" : "off");
+	return keeps;
+}
+
 const deploymentResolverCache = new MemorySWRCache<ResolvedBindings>();
 
 export async function drainDeploymentResolver(): Promise<void> {
@@ -357,7 +376,7 @@ export async function drainDeploymentResolver(): Promise<void> {
 async function getProjectWithBindings(projectId: string) {
 	return await db.query.project.findFirst({
 		where: { id: { eq: projectId } },
-		columns: { id: true },
+		columns: { id: true, deploymentProtection: true },
 		with: {
 			organization: { columns: { plan: true, usageLimitedAt: true } },
 			repository: { columns: { defaultBranch: true } },
@@ -434,6 +453,8 @@ export function buildEnvVars(
 	rawEnvVars: Record<string, string>,
 	project: {
 		deploymentUrl: string;
+		deploymentProtection?: "none" | "previews" | "all";
+		defaultBranch?: string;
 	},
 	deployment: {
 		id: string;
@@ -450,6 +471,7 @@ export function buildEnvVars(
 		deployment.branch,
 		customDomainSuffix,
 		customDomain,
+		project,
 	);
 
 	const substitutedEnvVars = substituteEnvVars(rawEnvVars, ployUrls);
@@ -595,7 +617,11 @@ async function resolveProjectBindings(
 		deployment?.commitSha && deployment?.branch
 			? buildEnvVars(
 					rawEnvVars,
-					project,
+					{
+						deploymentUrl: project.deploymentUrl,
+						deploymentProtection: projectWithBindings?.deploymentProtection,
+						defaultBranch,
+					},
 					{
 						id: deployment.id,
 						commitSha: deployment.commitSha,
@@ -804,6 +830,7 @@ export async function resolveRuntimeDeployment(
 			message: "Runtime deployment not found",
 		});
 	}
+	decideKeepsRequestLogs(project);
 	const resolvedSource = sourceHost
 		? await getCachedDeploymentTarget(sourceHost.toLowerCase())
 		: undefined;
@@ -1468,11 +1495,10 @@ function requestLogsScope(
 	organizationId: string,
 	source: RequestLogsSource,
 ): RequestLogsScope {
-	const { requestLogs, requestLogsOutdated } = requestLogsResult(source);
 	return {
 		deploymentId,
 		organizationId,
-		keepsRequestLogs: requestLogs === RequestLogs.FULL && !requestLogsOutdated,
+		keepsRequestLogs: decideKeepsRequestLogs(source),
 	};
 }
 
@@ -1557,6 +1583,7 @@ export async function resolveDeployment(
 		if (isInactiveTarget(resolved)) {
 			throwInactiveTarget(resolved);
 		}
+		decideKeepsRequestLogs(requestLogsSource(resolved));
 		if (isRedirectTarget(resolved)) {
 			return buildRedirectResult(resolved);
 		}
@@ -1580,6 +1607,7 @@ export async function resolveDeployment(
 	if (isInactiveTarget(resolved)) {
 		throwInactiveTarget(resolved);
 	}
+	decideKeepsRequestLogs(requestLogsSource(resolved));
 	// A redirect resolves no deployment, so neither the skew pin nor the
 	// binding cache applies.
 	if (isRedirectTarget(resolved)) {
@@ -1628,7 +1656,7 @@ function withProjectSettings(
 ): ResolvedResult {
 	const result = {
 		...bindings,
-		...requestLogsResult({ ...target.project, loadedAt: target.loadedAt }),
+		...requestLogsResult(requestLogsSource(target)),
 	};
 	if (
 		!requiresDeploymentAccess(

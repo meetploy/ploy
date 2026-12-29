@@ -18,19 +18,32 @@ import {
 	EmailDomainStatus,
 	eq,
 	OrganizationRole,
+	RequestLogs,
 	tables,
 } from "@meetploy/db";
-import { authSchemaSql } from "@meetploy/tools/auth";
+import { logger } from "@meetploy/logger";
+import {
+	authSchemaSql,
+	createMemoryRateLimiter,
+	PLOY_AUTH_TABLES,
+	recordSignIn,
+	type AuthRuntime,
+} from "@meetploy/tools/auth";
 
 import { organizationAuthUsers } from "./organization-auth-users.js";
 
 import type { ServerTypes } from "@/vars.js";
 
-const { sqlite, sendEmail, sendAuthAfterHook } = vi.hoisted(() => ({
-	sqlite: { db: null as DatabaseSync | null },
-	sendEmail: vi.fn(() => Promise.resolve({ id: "email_1" })),
-	sendAuthAfterHook: vi.fn(() => Promise.resolve()),
-}));
+const { sqlite, sendEmail, sendAuthAfterHook, consumeRateLimit } = vi.hoisted(
+	() => ({
+		sqlite: { db: null as DatabaseSync | null },
+		sendEmail: vi.fn(() => Promise.resolve({ id: "email_1" })),
+		sendAuthAfterHook: vi.fn(() => Promise.resolve()),
+		consumeRateLimit: vi.fn((_key: string) =>
+			Promise.resolve({ allowed: true, retryAfter: 0 }),
+		),
+	}),
+);
 
 vi.mock("@/lib/db-service-client.js", () => ({
 	postToDbService: (payload: {
@@ -64,7 +77,7 @@ vi.mock("@meetploy/tools", async (importOriginal) => ({
 
 vi.mock("@meetploy/cache", async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	consumeRateLimit: () => Promise.resolve({ allowed: true, retryAfter: 0 }),
+	consumeRateLimit,
 }));
 
 const testApp = new OpenAPIHono<ServerTypes>();
@@ -205,6 +218,85 @@ describe("organization auth users", () => {
 		).toEqual([expect.objectContaining({ email: "old@example.com" })]);
 	});
 
+	test("shows sign-in records to owners and admins only", async () => {
+		expect((await request(developerId, "/sign-in-records")).status).toBe(403);
+		const off = await request(ownerId, "/sign-in-records");
+		expect(await off.json()).toEqual({
+			enabled: false,
+			records: [],
+			hasMore: false,
+		});
+
+		const binding = await db.query.projectAuthBinding.findFirst({
+			where: { id: authBindingId },
+		});
+		const setSince = (signInRecordsSince: Date | null) =>
+			db
+				.update(tables.projectAuthBinding)
+				.set({ signInRecordsSince })
+				.where(eq(tables.projectAuthBinding.id, authBindingId));
+		await setSince(new Date(0));
+		const log = vi.spyOn(logger, "info");
+		try {
+			recordSignIn(
+				{
+					scope: binding!.projectId,
+					secret: "secret",
+					clientIp: "203.0.113.4",
+					userAgent: "MyApp/1.0",
+					tables: PLOY_AUTH_TABLES,
+					settings: { signInRecords: true },
+					rateLimiter: createMemoryRateLimiter(),
+					store: {
+						query: (sql: string, params: SQLInputValue[] = []) =>
+							Promise.resolve(sqlite.db!.prepare(sql).all(...params)),
+						execute: (sql: string, params: SQLInputValue[] = []) => {
+							sqlite.db!.prepare(sql).run(...params);
+							return Promise.resolve();
+						},
+						exec: (sql: string) => {
+							sqlite.db!.exec(sql);
+							return Promise.resolve();
+						},
+					},
+				} as unknown as AuthRuntime,
+				{
+					userId: "u1",
+					method: "password",
+					provider: null,
+					result: "failed",
+				},
+			);
+			await vi.waitFor(async () => {
+				const response = await request(ownerId, "/sign-in-records?userId=u1");
+				expect(await response.json()).toEqual({
+					enabled: true,
+					hasMore: false,
+					records: [
+						{
+							id: expect.any(String),
+							userId: "u1",
+							email: "old@example.com",
+							createdAt: expect.any(String),
+							address: "203.0.113.4",
+							browser: "MyApp/1.0",
+							method: "password",
+							provider: null,
+							result: "failed",
+						},
+					],
+				});
+			});
+			expect((await request(developerId, "/sign-in-records")).status).toBe(403);
+			const other = await request(ownerId, "/sign-in-records?userId=u22");
+			expect(await other.json()).toMatchObject({ records: [] });
+			expect(JSON.stringify(log.mock.calls)).not.toContain("203.0.113.4");
+		} finally {
+			log.mockRestore();
+			await setSince(null);
+		}
+	});
+
 	test("only owners and admins resend verification emails", async () => {
 		expect(
 			(await request(developerId, "/users/u22/verification-email", "POST"))
@@ -243,6 +335,26 @@ describe("organization auth users", () => {
 		expect(
 			(await request(ownerId, "/users/nope/verification-email", "POST")).status,
 		).toBe(404);
+	});
+
+	test("counts limits under a hash while request logs are off", async () => {
+		const resend = async (requestLogs: RequestLogs) => {
+			await db
+				.update(tables.project)
+				.set({ requestLogs })
+				.where(eq(tables.project.organizationId, organizationId));
+			consumeRateLimit.mockClear();
+			await request(ownerId, "/users/u22/verification-email", "POST");
+			return consumeRateLimit.mock.calls.map(([limitKey]) => limitKey);
+		};
+		const clear = await resend(RequestLogs.FULL);
+		expect(clear.length).toBeGreaterThan(0);
+		expect(clear.join()).not.toMatch(/ploy-auth:[0-9a-f]{64}/);
+		for (const limitKey of await resend(RequestLogs.OFF)) {
+			expect(limitKey).toMatch(/^ploy-auth:[0-9a-f]{64}$/);
+		}
+		expect(consumeRateLimit).toHaveBeenCalledTimes(clear.length);
+		await resend(RequestLogs.FULL);
 	});
 
 	test("names the display name in the email, not in the sender", async () => {

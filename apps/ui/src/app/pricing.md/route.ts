@@ -4,11 +4,12 @@ import {
 	markdownTable,
 } from "@/lib/markdown-mirror";
 import {
-	ANNUAL_DISCOUNT_PERCENT,
+	AI_USAGE_TERMS,
 	PLAN_LIMIT_COLUMNS,
 	PLAN_LIMITS,
 	PRICING_PLANS,
 	pricingFaq,
+	TRIAL_TERMS,
 } from "@/lib/pricing";
 import { canonical, SITE_ENTITY, SITE_NAME } from "@/lib/seo";
 
@@ -20,10 +21,7 @@ export const dynamic = "force-static";
  */
 export function GET() {
 	const plans = PRICING_PLANS.map((plan) => {
-		const price =
-			plan.price.monthly === plan.price.annual
-				? plan.price.monthly
-				: `${plan.price.monthly}/month, ${plan.price.annual}/year (${String(ANNUAL_DISCOUNT_PERCENT)}% off annually)`;
+		const price = plan.perMonth ? `${plan.price}/month` : plan.price;
 
 		return [
 			`## ${plan.name}`,
@@ -53,7 +51,9 @@ Self-hosted installs have none of these limits.
 ## Notes
 
 - Self-hosting has no licence fee and no usage limits; you supply the infrastructure.
-- Pro billed annually costs $100/year, a ${String(ANNUAL_DISCOUNT_PERCENT)}% saving over monthly.
+- ${TRIAL_TERMS}
+- ${AI_USAGE_TERMS}
+- Pro is billed monthly, per organization, not per member.
 - Enterprise pricing is quoted per organization: contact sales@meetploy.com.
 - Full pricing page: ${canonical("/pricing")}
 

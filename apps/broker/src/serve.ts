@@ -55,6 +55,7 @@ setQueryTags({ application: "broker", framework: "drizzle", db_driver: "pg" });
 const sdk = initializeInstrumentation({
 	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-broker",
 	projectId: process.env.GOOGLE_CLOUD_PROJECT,
+	followRequestLogs: true,
 });
 
 app.use(
@@ -163,6 +164,7 @@ async function activeProjectIds(projectIds: string[]): Promise<Set<string>> {
 // The Next.js ISR cache runs on its own Redis client and answers failures with
 // a JSON miss, so it is registered ahead of the generic runtime route. The
 // client connects, and the sweeper starts, on the first ISR request.
+
 const nextjsCache = createNextjsCacheService({
 	checkScope: async (scope) =>
 		(await findActiveRuntimeProject(scope.organizationId, scope.projectId)) !==

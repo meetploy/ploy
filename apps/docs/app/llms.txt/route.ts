@@ -10,79 +10,166 @@ const DOCS_URL = "https://docs.meetploy.com";
 
 type Page = InferPageType<typeof source>;
 
-// Section headings in the order they should appear, mirroring the sidebar
-// (apps/docs/content/meta.json). Pages whose first URL segment isn't mapped
-// below fall back to "Getting Started".
+// Sections in sidebar order (content/meta.json), keyed by the first URL segment.
 const SECTIONS: { key: string; title: string }[] = [
-	{ key: "", title: "Getting Started" },
-	{ key: "cli", title: "CLI" },
-	{ key: "start", title: "Ploy Start SDK" },
+	{ key: "", title: "Getting started" },
+	{ key: "platform", title: "Platform: ploy.yaml, deploys, environments" },
+	{ key: "workers", title: "Workers: HTTP, cron, timers, state, cache, files" },
+	{ key: "databases", title: "Databases" },
+	{ key: "queues", title: "Queues" },
+	{ key: "workflows", title: "Workflows" },
+	{ key: "ai", title: "AI gateway" },
+	{ key: "auth", title: "Auth" },
+	{ key: "email", title: "Email" },
+	{ key: "sandboxes", title: "Sandboxes" },
 	{ key: "nextjs", title: "Next.js" },
-	{ key: "vite", title: "Vite & TanStack Start" },
-	{ key: "features", title: "Features" },
+	{ key: "start", title: "Ploy Start (type-safe APIs)" },
+	{ key: "vite", title: "Vite and TanStack Start" },
+	{ key: "cli", title: "CLI" },
 	{ key: "agent-sdk", title: "Agent SDK" },
-	{ key: "ai-skills", title: "AI Tooling" },
-	{ key: "self-host", title: "Self-Hosting" },
+	{ key: "agent-setup", title: "Coding agents" },
+	{ key: "self-host", title: "Self-hosting" },
 ];
 
-// Top-level pages that belong to a section named after a different slug.
 const SECTION_ALIASES: Record<string, string> = {
+	"sign-up": "",
 	"tanstack-start": "vite",
-	"agent-setup": "ai-skills",
+	"ai-skills": "agent-setup",
 	"self-host-quickstart": "self-host",
 };
+
+/** What people ask an agent to do, and the page that answers it. */
+const TASKS: { task: string; path: string; config: string }[] = [
+	{
+		task: "Deploy a Next.js app",
+		path: "/nextjs",
+		config: "`kind: nextjs`",
+	},
+	{
+		task: "Deploy a React app built with Vite",
+		path: "/vite",
+		config: "`kind: static`, or `kind: dynamic` with an API",
+	},
+	{
+		task: "Build an API or webhook handler",
+		path: "/workers",
+		config: "`kind: dynamic`",
+	},
+	{
+		task: "Add a SQL database",
+		path: "/databases",
+		config: "`db: { DB: my_app }`",
+	},
+	{
+		task: "Run work in the background",
+		path: "/queues",
+		config: "`queue: { TASKS: tasks }`",
+	},
+	{
+		task: "Run code on a schedule",
+		path: "/workers/cron",
+		config: '`cron: { NIGHTLY: "0 2 * * *" }`',
+	},
+	{
+		task: "Run a multi-step job that survives failures",
+		path: "/workflows",
+		config: "`workflow: { FLOW: my_flow }`",
+	},
+	{ task: "Add user sign-in", path: "/auth", config: "`auth:`" },
+	{
+		task: "Store uploaded files",
+		path: "/workers/file-storage",
+		config: "`fs: { FILES: uploads }`",
+	},
+	{ task: "Call an AI model", path: "/ai", config: "`ai: true`" },
+	{
+		task: "Look up any ploy.yaml key",
+		path: "/platform/configuration",
+		config: "",
+	},
+	{
+		task: "Deploy from the command line, without GitHub",
+		path: "/cli/git",
+		config: "",
+	},
+];
+
+function markdownUrl(url: string) {
+	return `${DOCS_URL}${url === "/" ? "/index" : url}.md`;
+}
 
 function sectionKey(page: Page): string {
 	const first = page.url.split("/").filter(Boolean)[0] ?? "";
 	const key = SECTION_ALIASES[first] ?? first;
-	return SECTIONS.some((s) => s.key === key) ? key : "";
+	return SECTIONS.some((section) => section.key === key) ? key : "";
 }
 
-export async function GET() {
-	const pages = source.getPages();
-
+export function GET() {
 	const grouped = new Map<string, string[]>();
-	for (const page of pages) {
+	for (const page of source.getPages()) {
 		const key = sectionKey(page);
-		const line = `- [${page.data.title}](${DOCS_URL}${page.url})${page.data.description ? `: ${page.data.description}` : ""}`;
-		const existing = grouped.get(key);
-		if (existing) {
-			existing.push(line);
-		} else {
-			grouped.set(key, [line]);
-		}
+		const line = `- [${page.data.title}](${markdownUrl(page.url)})${page.data.description ? `: ${page.data.description}` : ""}`;
+		grouped.set(key, [...(grouped.get(key) ?? []), line]);
 	}
 
-	const docSections = SECTIONS.filter((s) => grouped.has(s.key))
-		.map((s) => `## ${s.title}\n\n${grouped.get(s.key)!.join("\n")}`)
+	const sections = SECTIONS.filter((section) => grouped.has(section.key))
+		.map(
+			(section) =>
+				`## ${section.title}\n\n${(grouped.get(section.key) ?? []).join("\n")}`,
+		)
 		.join("\n\n");
+
+	const tasks = TASKS.map(
+		({ task, path, config }) =>
+			`- ${task}: ${config ? `${config}, ` : ""}[docs](${markdownUrl(path)})`,
+	).join("\n");
 
 	const content = `# Ploy
 
-> Ploy is an open-source, self-hostable serverless deployment platform. Connect a GitHub repository for automatic builds and branch deployments, run serverless workers with SQLite databases, message queues, and durable workflows, and ship AI-powered apps through a built-in OpenAI-compatible gateway. Managed user auth and a local development emulator are included.
+> Ploy is a serverless cloud for TypeScript apps. One \`ploy.yaml\` describes the app and the database, queues, cron, workflows, file storage, and auth it needs; every push builds and deploys it. It does not run Docker containers or languages other than JavaScript and TypeScript.
 
-## Key facts
+## Start here
 
-- GitHub integration with automatic builds and branch-based deployments, including deployment status tracking and build logs.
-- Serverless workers with fast cold starts, per-worker SQLite databases, message queues, durable workflows, file storage, cron, and timers.
-- Built-in OpenAI-compatible AI gateway and managed user authentication (email/password, sessions, React components).
-- Develop locally with the \`@meetploy/cli\` (\`ploy dev\`, \`ploy build\`) and \`@meetploy/emulator\`; build workers with the \`@meetploy/start\` SDK and integrate with \`@meetploy/nextjs\`.
-- Open source and self-hostable via Docker/Kubernetes, or use the managed cloud. Docs: ${DOCS_URL} · Site: ${SITE_URL}
+Create a project and run it on this machine. No account is needed until you deploy:
 
-## Product pages
+\`\`\`bash
+npx @meetploy/cli init my-app -t nextjs   # or: -t worker, -t nextjs-auth
+cd my-app
+npm install
+npm run dev
+\`\`\`
 
-- [Home](${SITE_URL}): Open-source serverless deployment platform.
-- [Pricing](${SITE_URL}/pricing): Plans and pricing.
-- [Changelog](${SITE_URL}/changelog): What shipped recently.
-- [Blog](${SITE_URL}/blog): Guides and announcements.
+Deploy it from the command line. This needs a Ploy account: a person signs up at ${SITE_URL}/signup, adds a card, and gets 7 days of the Pro plan free, then pays $10 per month.
 
-## For LLMs
+\`\`\`bash
+npx @meetploy/cli auth login                                  # opens a browser once
+npx @meetploy/cli api org list --json                         # organization id
+npx @meetploy/cli api project create my-app --source ploy --org <org-id> --json
+git init -b main && git add -A && git commit -m "First version"
+npx @meetploy/cli push --project <project-id>                 # builds and deploys
+npx @meetploy/cli api deployment list --project <project-id>  # status
+\`\`\`
 
-- [Agent setup prompt](${DOCS_URL}/agent-setup/prompt.md): Instructions for an AI coding agent to install the Ploy skills and CLI and learn the platform.
-- [llms-full.txt](${DOCS_URL}/llms-full.txt): The full text of every page below, concatenated into one file.
-- Append \`.mdx\` to any docs URL (or prefix it with \`/llms.mdx\`) to fetch that page as raw markdown.
+\`git init -b main\` is for a project that is not a git repository of its own yet; without it, \`git add\` fails or puts the files into a repository around the folder. The branch name matters: \`main\` goes live, and a push from any other branch gives only a preview.
 
-${docSections}`;
+Without a browser, set \`PLOY_API_TOKEN\` to the \`accessToken\` that \`ploy auth login\` stored in \`~/.ploy/config.json\` on another machine. It is valid for 30 days.
+
+## Common tasks
+
+${tasks}
+
+The AI gateway behind \`ai: true\` is part of the Pro plan. A price for model usage is not published yet.
+
+## Reading these docs
+
+- Every page has a markdown version: append \`.md\` to its URL. The links below already point there.
+- [Agent setup](${DOCS_URL}/agent-setup/prompt.md): installs the Ploy skill and CLI, and sums up the platform in one page.
+- \`npx skills add https://docs.meetploy.com\` installs the Ploy skill on its own.
+- [llms-full.txt](${DOCS_URL}/llms-full.txt): every page in one file, more than 150,000 tokens. Prefer single pages.
+- [Pricing](${SITE_URL}/pricing.md) and [what Ploy is compared with](${SITE_URL}/llms.txt) are on the main site.
+
+${sections}
+`;
 
 	return new Response(content, {
 		headers: {

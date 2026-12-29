@@ -319,7 +319,7 @@ Without an explicit URL, the local-development fallback is `http://localhost:808
 
 On `SIGTERM` the broker claims no new cron runs, queue messages, timers, or workflows, waits up to 30 seconds for running workflow steps, and exits after at most 45 seconds.
 
-If a new broker starts before the old one stops, as in a rolling update, set `BROKER_DRAIN_SECONDS=10` on the broker and give it 60 seconds before it is killed: on Kubernetes, set `terminationGracePeriodSeconds` to `60`. The broker then keeps answering calls for 10 seconds after `SIGTERM`, while callers move to the new address, and also waits for open calls, cron runs, queue deliveries, and timers. A workflow step that is still running when the wait ends is not started a second time: the workflow continues after about 5 minutes. It fails if the step was cut off, or if the workflow's own time limit ends before that. The value is a whole number from `0` to `30`, and a higher one counts as `30`. The default, `0`, closes the listener at once and suits setups where the old broker stops first, such as Docker Compose.
+If a new broker starts before the old one stops, as in a rolling update, set `BROKER_DRAIN_SECONDS=10` on the broker and give it 60 seconds before it is killed: on Kubernetes, set `terminationGracePeriodSeconds` to `60`. The broker then keeps answering calls for 10 seconds after `SIGTERM`, while callers move to the new address, and also waits for open calls, cron runs, queue deliveries, and timers. A workflow step that is still running when the wait ends is not started a second time: the workflow continues after about 5 minutes. It fails if the step was cut off, and says that Ploy was restarted while it ran, or if the workflow's own time limit ends before that. The value is a whole number from `0` to `30`, and a higher one counts as `30`. The default, `0`, closes the listener at once and suits setups where the old broker stops first, such as Docker Compose.
 
 Always set the two together. Without `BROKER_DRAIN_SECONDS`, keep the time before the broker is killed at 30 seconds or less. The defaults are fine: 30 seconds on Kubernetes and 10 seconds with Docker Compose. With more time and no `BROKER_DRAIN_SECONDS`, the broker hands back a workflow step that is still running after 30 seconds, and the step is started a second time while the first run goes on.
 
@@ -339,6 +339,14 @@ run on a pluggable backend, selected with `SANDBOX_PROVIDER`:
   `env.<binding>.get(id, { ttlSeconds })` fail with status 400. Earlier versions
   ignored `ttlSeconds` here; remove it from your workers when you upgrade, or
   use `boat`.
+  Sandboxes reach private addresses only where you allow it: `SANDBOX_AI_URL`
+  opens its path on its host (use an `http://` URL with a path for a private
+  address; a private `https://` address is refused), and `SANDBOX_EGRESS_ALLOW`
+  opens whole `host:port` entries. The egress proxy container keeps the version
+  and the settings it was created with. After an update or a change to these
+  settings, run `docker rm -f ploy-sandbox-egress ploy-sandbox-egress-build` on
+  the sandbox host and restart the sandbox service. Running sandboxes have no
+  egress until they are suspended and resumed.
 - `boat` runs sandboxes on the hosted [Boat](https://docs.boat.dev) provider
   instead. No local Docker daemon or network-isolation setup is needed — Boat
   manages the machines. Set `BOAT_API_KEY` (from the Boat dashboard; a paid
@@ -594,6 +602,32 @@ PUBLIC_PROTOCOL=https
 
 It defaults to `https` when `NODE_ENV=production` and `http` otherwise. Set
 `PUBLIC_PROTOCOL=http` if your deployments are served without TLS.
+
+#### Private previews
+
+New projects start with [private previews](/platform/deployment-protection), on
+your own server too: the production URL is public, and branch and commit URLs
+send visitors to your dashboard to sign in. Projects you already have keep their
+setting. For the sign-in to work:
+
+- **`UI_URL`** is the address of your dashboard as a browser sees it. The `api`
+  and `internal` services both need it. The split Compose files set it on
+  `internal` since this default was introduced, so update your copy of the file.
+  Without it, visitors are sent to `http://localhost:3002`.
+- **`PUBLIC_PROTOCOL`** on the handler matches how visitors open deployments. If
+  nothing terminates TLS, set it to `http`.
+- **HTTPS on both or HTTP on both.** Ploy hands a sign-in to a deployment over
+  plain HTTP only if `UI_URL` starts with `http://`. On a server reachable from
+  the internet, use HTTPS for both.
+- **`CUSTOM_DOMAIN`**, if you changed it, has the same value on `api`, `internal`
+  and every other service.
+- **The deployment domain and the dashboard** are both reachable from the
+  visitor's browser.
+
+If one of these is missing, private previews stay closed: nobody can open them,
+and nothing is exposed. Production URLs and custom domains keep working. Until
+the sign-in works, an owner or admin can set a project to **Public** under
+**Project → Settings → Preferences → Deployment Protection**.
 
 #### Client IP addresses
 

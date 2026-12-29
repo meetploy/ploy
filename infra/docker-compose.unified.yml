@@ -53,6 +53,8 @@ services:
       - DB_URL=${DB_URL:-http://localhost:4004}
       - ORIGIN_URLS=${ORIGIN_URLS:-http://localhost:3002,http://localhost:3003,http://localhost:4002}
       - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
+      # How visitors reach deployments; set http when nothing terminates TLS
+      - PUBLIC_PROTOCOL=${PUBLIC_PROTOCOL:-https}
 
       # Authentication
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-localhost}

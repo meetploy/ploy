@@ -16,6 +16,7 @@ import {
 import { requestSandbox } from "@meetploy/tools/sandbox-control";
 
 import type { ServerTypes } from "@/vars.js";
+import type { SandboxDeletion } from "@meetploy/shared";
 
 export const sandboxOperationRoutes = new OpenAPIHono<ServerTypes>();
 sandboxOperationRoutes.use("*", bodyLimit({ maxSize: 2 * 1024 * 1024 }));
@@ -70,6 +71,11 @@ const schemas = {
 		.strict(),
 };
 type Action = keyof typeof schemas;
+const deletion = z.enum([
+	"accepted",
+	"refused",
+	"none",
+] satisfies SandboxDeletion[]);
 const message = {
 	description:
 		"Authorization, scope, validation or provider failure; never raw command/file/provider output",
@@ -125,6 +131,10 @@ const output = {
 					chunk: z.string().optional(),
 					nextOffset: z.number().optional(),
 					encoding: z.string().optional(),
+					deletion: deletion.optional().openapi({
+						description:
+							"Of destroy: `accepted` (the provider took the deletion and erases in the background), `refused` (the machine is stopped, but the provider refused to delete it; Ploy keeps trying) or `none` (nothing to delete). Absent if not known",
+					}),
 				})
 				.strict(),
 		},
@@ -346,6 +356,14 @@ async function relay(
 				externalId: scope.externalId,
 				status: typeof info.status === "string" ? info.status : null,
 			},
+		};
+	}
+	if (action === "destroy") {
+		// An older sandbox service does not say.
+		return {
+			ok: true,
+			action,
+			deletion: deletion.safeParse(result.deletion).data,
 		};
 	}
 	return { ok: true, action };

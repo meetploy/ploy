@@ -1,12 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
+	connectPageRenderer,
 	expectCached,
 	getPage,
+	ISR_WINDOW_SECONDS,
 	isrEnvironment,
 	revalidatePrices,
 	revalidatePricesWithAction,
-	waitForPage,
+	type PageRenderer,
+	sleep,
 } from "./e2e/helpers.js";
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
@@ -47,8 +50,10 @@ describe("nextjs-isr isolation", () => {
 	};
 	const base = () => ctx.testConfig.deploymentBaseUrl;
 	let redis: Awaited<ReturnType<typeof startRedisProxy>>;
+	let pages: PageRenderer;
 
 	beforeAll(async () => {
+		pages = await connectPageRenderer();
 		// The broker reaches Redis only through this proxy, so the last test
 		// can take Redis away without touching the Redis other suites use.
 		redis = await startRedisProxy(Number(process.env.REDIS_PORT) || 6380);
@@ -93,6 +98,7 @@ describe("nextjs-isr isolation", () => {
 
 	afterAll(async () => {
 		await redis?.stop();
+		pages?.close();
 		await db
 			.delete(tables.deployment)
 			.where(eq(tables.deployment.id, previousDeploymentId));
@@ -100,15 +106,13 @@ describe("nextjs-isr isolation", () => {
 		await teardownE2EServices(ctx);
 	}, 120_000);
 
-	async function warm(url: string, init: RequestInit = {}) {
-		const miss = await getPage(url, init);
-		expect(miss.ploy).toBe("miss");
-		const hit = await waitForPage(
-			url,
-			(page) => page.ploy === "hit",
-			10_000,
-			init,
-		);
+	async function warm(
+		url: string,
+		deployment: Parameters<PageRenderer["render"]>[1] = ctx.testConfig,
+		init: RequestInit = {},
+	) {
+		const miss = await pages.render(url, deployment, init);
+		const hit = await getPage(url, init);
 		expectCached(hit);
 		expect(hit.nonce).toBe(miss.nonce);
 		return hit;
@@ -117,18 +121,12 @@ describe("nextjs-isr isolation", () => {
 	test("a deployment never reads another deployment's entries", async () => {
 		const path = `/time/deploy-${run}`;
 		const pinned = { headers: { "x-deployment-id": previousDeploymentId } };
-		const response = await fetch(`${base()}${path}`, pinned);
-		expect(response.headers.get("x-ploy-deployment-id")).toBe(
-			previousDeploymentId,
-		);
-		await response.body?.cancel();
-		const previous = await waitForPage(
+		const previous = await warm(
 			`${base()}${path}`,
-			(page) => page.ploy === "hit",
-			10_000,
+			{ ...ctx.testConfig, deploymentId: previousDeploymentId },
 			pinned,
 		);
-		expectCached(previous);
+		expect(previous.deploymentId).toBe(previousDeploymentId);
 
 		const latest = await getPage(`${base()}${path}`);
 		expect(latest.status).toBe(200);
@@ -143,47 +141,67 @@ describe("nextjs-isr isolation", () => {
 	test("ISOLATION: a second project with the same paths and tags never sees or purges the first's entries", async () => {
 		const path = `/time/project-${run}`;
 		const first = await warm(`${base()}${path}`);
-		const second = await getPage(`${other.deploymentBaseUrl}${path}`);
-		expect(second.status).toBe(200);
-		expect(second.ploy).toBe("miss");
+		const second = await warm(`${other.deploymentBaseUrl}${path}`, other);
 		expect(second.nonce).not.toBe(first.nonce);
-		const secondHit = await waitForPage(
-			`${other.deploymentBaseUrl}${path}`,
-			(page) => page.ploy === "hit",
-		);
-		expect(secondHit.nonce).toBe(second.nonce);
 		expect((await getPage(`${base()}${path}`)).nonce).toBe(first.nonce);
 
 		// Same tag in both projects: each revalidateTag purges only its own.
-		const prices = await waitForPage(
-			`${base()}/prices`,
-			(page) => page.ploy === "hit",
-		);
-		const otherPrices = await waitForPage(
-			`${other.deploymentBaseUrl}/prices`,
-			(page) => page.ploy === "hit",
-		);
+		const prices = await getPage(`${base()}/prices`);
+		expectCached(prices);
+		const otherPrices = await getPage(`${other.deploymentBaseUrl}/prices`);
+		expectCached(otherPrices);
 		expect((await revalidatePrices(other.deploymentBaseUrl)).status).toBe(200);
-		const otherFresh = await getPage(`${other.deploymentBaseUrl}/prices`);
+		const otherFresh = await pages.render(
+			`${other.deploymentBaseUrl}/prices`,
+			other,
+		);
 		expect(otherFresh.nonce).not.toBe(otherPrices.nonce);
 		const unchanged = await getPage(`${base()}/prices`);
 		expectCached(unchanged);
 		expect(unchanged.nonce).toBe(prices.nonce);
 
 		expect((await revalidatePrices(base())).status).toBe(200);
-		expect((await getPage(`${base()}/prices`)).nonce).not.toBe(prices.nonce);
-		const otherSettled = await waitForPage(
-			`${other.deploymentBaseUrl}/prices`,
-			(page) => page.ploy === "hit",
-		);
+		const fresh = await pages.render(`${base()}/prices`, ctx.testConfig);
+		expect(fresh.nonce).not.toBe(prices.nonce);
+		const otherSettled = await getPage(`${other.deploymentBaseUrl}/prices`);
+		expectCached(otherSettled);
 		expect(otherSettled.nonce).toBe(otherFresh.nonce);
 	}, 90_000);
 
+	test("labels every cache state with x-ploy-cache, and age only on cached answers", async () => {
+		const url = `${base()}/time/states-${run}`;
+		const miss = await pages.render(url, ctx.testConfig);
+		expect(miss.next).toBe("MISS");
+		expect(miss.age).toBeNull();
+
+		const hit = await getPage(url);
+		expectCached(hit);
+		expect([hit.opennext, hit.next]).toContain("HIT");
+		expect(hit.age).toBeLessThan(ISR_WINDOW_SECONDS);
+
+		await sleep((ISR_WINDOW_SECONDS + 1) * 1000);
+		const stale = await getPage(url);
+		expectCached(stale, "stale");
+		expect([stale.opennext, stale.next]).toContain("STALE");
+		expect(stale.nonce).toBe(miss.nonce);
+		expect(stale.age).toBeGreaterThanOrEqual(ISR_WINDOW_SECONDS);
+
+		const draft = await getPage(url, {
+			headers: { cookie: "__prerender_bypass=e2e" },
+		});
+		expect(draft.status).toBe(200);
+		expect(draft.ploy).toBe("bypass");
+		expect(draft.age).toBeNull();
+
+		const posted = await fetch(`${base()}/api/revalidate`, { method: "POST" });
+		expect(posted.status).toBe(401);
+		expect(posted.headers.get("x-ploy-cache")).toBe("bypass");
+		expect(posted.headers.get("age")).toBeNull();
+		await posted.body?.cancel();
+	}, 60_000);
+
 	test("a server action's revalidateTag makes /prices fresh", async () => {
-		const prices = await waitForPage(
-			`${base()}/prices`,
-			(page) => page.ploy === "hit",
-		);
+		const prices = await getPage(`${base()}/prices`);
 		expectCached(prices);
 		const action = await revalidatePricesWithAction(base());
 		expect(action.status).toBeLessThan(400);

@@ -73,6 +73,9 @@ export interface AuthUpdateOptions {
 	magicLink?: boolean;
 	emailCode?: boolean;
 	requireEmailVerification?: boolean;
+	verificationLinkSameBrowser?: boolean;
+	signInRecords?: boolean;
+	yes?: boolean;
 	sessionExpiry?: number;
 	sessionUpdateAge?: number;
 	sessionMaxLifetime?: number | null;
@@ -213,6 +216,23 @@ export function createAuthCommand(): Command {
 			"--no-require-email-verification",
 			"Let unverified password users sign in",
 		)
+		.option(
+			"--verification-link-same-browser",
+			"Sign in from the verification link only in the browser that signed up",
+		)
+		.option(
+			"--no-verification-link-same-browser",
+			"Sign in the first browser that opens the verification link",
+		)
+		.option(
+			"--sign-in-records",
+			"Keep each user's sign-ins (time, IP address, browser, method, result) for 90 days; describe them in your app's privacy policy first",
+		)
+		.option(
+			"--no-sign-in-records",
+			"Stop keeping sign-ins and delete the kept ones; needs --yes",
+		)
+		.option("--yes", "Confirm deleting the sign-in records")
 		.option(
 			"--session-expiry <seconds>",
 			"Session lifetime in seconds (300 to 7776000)",
@@ -434,6 +454,12 @@ function printBinding(binding: AuthBinding): void {
 	console.log(
 		`  Email verification:   ${binding.requireEmailVerification ? "required" : "not required"}`,
 	);
+	console.log(
+		`  Verification link:    signs in ${binding.verificationLinkSameBrowser ? "only the browser that signed up" : "the first browser to open it"}`,
+	);
+	console.log(
+		`  Sign-in records:      ${binding.signInRecordsEnabled ? "kept for 90 days" : "off"}`,
+	);
 	console.log(`  Session expiry:       ${String(binding.sessionExpiry)}s`);
 	console.log(
 		`  Session refresh:      ${binding.sessionUpdateAge > 0 ? `every ${String(binding.sessionUpdateAge)}s` : "off"}`,
@@ -643,6 +669,10 @@ export async function buildAuthBindingUpdate(
 		magicLinkEnabled: options.magicLink,
 		emailCodeEnabled: options.emailCode,
 		requireEmailVerification: options.requireEmailVerification,
+		verificationLinkSameBrowser: options.verificationLinkSameBrowser,
+		signInRecordsEnabled: options.signInRecords,
+		signInRecordsConfirmation:
+			options.signInRecords === false && options.yes ? "DELETE" : undefined,
 		sessionExpiry: options.sessionExpiry,
 		sessionUpdateAge: options.sessionUpdateAge,
 		sessionMaxLifetime: options.sessionMaxLifetime,
@@ -689,6 +719,12 @@ export async function updateAuthBinding(
 	ref: string,
 	options: AuthUpdateOptions,
 ): Promise<void> {
+	if (options.signInRecords === false && !options.yes) {
+		console.error(
+			"Error: Turning off sign-in records deletes them. Re-run with --yes to confirm.",
+		);
+		process.exit(1);
+	}
 	try {
 		const target = await resolveAuthBinding(options.org, ref);
 		const body = await buildAuthBindingUpdate(options.org, options);

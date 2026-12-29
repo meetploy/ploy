@@ -1,24 +1,26 @@
-import { NextResponse } from "next/server";
-
 import { createServerApiClient } from "@/lib/server-api";
+
+// Relative on purpose: behind a proxy the standalone server only knows the
+// address it listens on (`0.0.0.0:3002`), which a browser cannot open.
+function redirectTo(location: string): Response {
+	return new Response(null, { status: 303, headers: { Location: location } });
+}
 
 // A protected deployment sends visitors without an access session here. A
 // member of the project's organization goes straight back with a single-use
 // code; anyone else signs in first or is told they have no access.
 export async function GET(request: Request) {
-	const uiUrl = new URL(request.url).origin;
 	const params = new URL(request.url).searchParams;
 	const projectId = params.get("project");
 	const origin = params.get("origin");
 	const path = params.get("path") ?? "/";
 
 	const denied = (reason: "not-found" | "forbidden") => {
-		const url = new URL("/deployment-access/denied", uiUrl);
-		url.searchParams.set("reason", reason);
+		const query = new URLSearchParams({ reason });
 		if (origin) {
-			url.searchParams.set("origin", origin);
+			query.set("origin", origin);
 		}
-		return NextResponse.redirect(url, 303);
+		return redirectTo(`/deployment-access/denied?${query.toString()}`);
 	};
 
 	if (!projectId || !origin) {
@@ -31,11 +33,10 @@ export async function GET(request: Request) {
 	});
 
 	if (response.status === 401) {
-		const self = new URL("/deployment-access", uiUrl);
-		self.search = params.toString();
-		const login = new URL("/login", uiUrl);
-		login.searchParams.set("callbackUrl", `${self.pathname}${self.search}`);
-		return NextResponse.redirect(login, 303);
+		const query = new URLSearchParams({
+			callbackUrl: `/deployment-access?${params.toString()}`,
+		});
+		return redirectTo(`/login?${query.toString()}`);
 	}
 
 	if (response.status === 403) {
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
 		return denied("not-found");
 	}
 
-	return NextResponse.redirect(data.redirectUrl, 303);
+	return redirectTo(data.redirectUrl);
 }
 
 export const dynamic = "force-dynamic";

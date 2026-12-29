@@ -11,6 +11,7 @@
 import {
 	AI_TOKEN_TTL_MS,
 	REQUEST_ID_HEADER,
+	REQUEST_LOGS_HEADER,
 	createAIToken,
 	createSandboxToken,
 	SANDBOX_TOKEN_TTL_MS,
@@ -21,6 +22,7 @@ import {
 	type FsScope,
 	type FsStorageScope,
 } from "./file-storage.js";
+import { serviceCallerHeaders } from "./request-logs.js";
 
 export type ScopedServiceName =
 	| "db"
@@ -36,6 +38,8 @@ export interface ScopedServiceProps {
 	paths?: string[];
 	/** Path prefixes (ending in "/") the worker may call below. */
 	prefixes?: string[];
+	/** Set while request logs of the project are off. */
+	requestLogs?: "off";
 	/** Headers forced onto every forwarded request; other X-Ploy-* headers are removed. */
 	headers?: Record<string, string>;
 	/** Project whose worker holds this binding; pins the call's CPU time to it. */
@@ -261,6 +265,21 @@ export function isScopedPathAllowed(
 // Correlation IDs only; they convey no access rights.
 const PRESERVED_PRIMARY_HEADERS = new Set(["x-ploy-host", "x-ploy-attempt-id"]);
 
+// Set by `authProxyHeaders` on public traffic; they vouch for the address.
+const EDGE_AUTH_HEADERS = ["X-Ploy-Client-Ip", "X-Ploy-Auth-Transport"];
+
+/** Worker code must not pass an auth request off as one the edge proxied. */
+function withoutEdgeAuthHeaders(request: Request): Request {
+	if (!EDGE_AUTH_HEADERS.some((name) => request.headers.has(name))) {
+		return request;
+	}
+	const headers = new Headers(request.headers);
+	for (const name of EDGE_AUTH_HEADERS) {
+		headers.delete(name);
+	}
+	return new Request(request, { headers });
+}
+
 export function scopeServiceRequest(
 	request: Request,
 	props: ScopedServiceProps,
@@ -270,7 +289,9 @@ export function scopeServiceRequest(
 		return null;
 	}
 	if (!props.headers) {
-		return request;
+		return props.service === "internal"
+			? withoutEdgeAuthHeaders(request)
+			: request;
 	}
 	const headers = new Headers(request.headers);
 	for (const name of Array.from(headers.keys())) {
@@ -294,8 +315,8 @@ export async function fetchScopedService(
 ): Promise<Response> {
 	const target =
 		props && props.service !== "fs" ? targets[props.service] : undefined;
-	const scoped = props && target ? scopeServiceRequest(request, props) : null;
-	if (!scoped || !target) {
+	const allowed = props && target ? scopeServiceRequest(request, props) : null;
+	if (!allowed || !target) {
 		return new Response(
 			JSON.stringify({
 				success: false,
@@ -304,6 +325,15 @@ export async function fetchScopedService(
 			{ status: 403, headers: { "Content-Type": "application/json" } },
 		);
 	}
+	// The setting can also be unknown for a single request. Its wrapper passes
+	// that on, which can only hide the call further.
+	const hidden =
+		props?.requestLogs === "off" || request.headers.has(REQUEST_LOGS_HEADER);
+	const scoped = hidden
+		? new Request(allowed, {
+				headers: serviceCallerHeaders(allowed.headers, "off"),
+			})
+		: allowed;
 	if (props?.sandboxScope) {
 		const headers = new Headers(scoped.headers);
 		headers.set(

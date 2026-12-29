@@ -13,6 +13,7 @@ import { printDeploymentUrls } from "./deployment.js";
 import { createErrorAlertsCommand } from "./error-alerts.js";
 import { createLogsCommand } from "./logs.js";
 import { fetchOrganizations } from "./org.js";
+import { createRequestLogsCommand } from "./request-logs.js";
 import { createSandboxPolicyCommand } from "./sandbox-policy.js";
 import { createSandboxRecipeCommand } from "./sandbox-recipe.js";
 import { createSandboxCommand } from "./sandbox.js";
@@ -221,6 +222,7 @@ export function createProjectCommand(): Command {
 
 	project.addCommand(createLogsCommand());
 	project.addCommand(createErrorAlertsCommand());
+	project.addCommand(createRequestLogsCommand());
 	project.addCommand(createSandboxPolicyCommand());
 	project.addCommand(createSandboxRecipeCommand());
 	project.addCommand(createSandboxCommand());
@@ -373,6 +375,7 @@ export async function createProject(
 		console.log(
 			`  URL:          ${data.project.urls?.production ?? data.project.deploymentUrl}`,
 		);
+		printPreviewAccess(data.project);
 		console.log("");
 	} catch (error) {
 		if (error instanceof ApiClientError) {
@@ -386,6 +389,14 @@ export async function createProject(
 			throw error;
 		}
 		process.exit(1);
+	}
+}
+
+function printPreviewAccess(project: { deploymentProtection?: string }): void {
+	if (project.deploymentProtection === "previews") {
+		console.log(
+			"  Previews:     Private. Branch and commit URLs need a Ploy sign-in as a member of this organization.",
+		);
 	}
 }
 
@@ -454,6 +465,7 @@ export async function createPloyProject(
 		console.log(`  Name:         ${data.project.name}`);
 		console.log(`  Repository:   ${data.repository?.name ?? "-"} (Ploy Git)`);
 		console.log(`  Branch:       ${branch}`);
+		printPreviewAccess(data.project);
 		console.log("");
 		console.log("Next steps:");
 		console.log(`  ploy git remote --project ${data.project.id} --add`);

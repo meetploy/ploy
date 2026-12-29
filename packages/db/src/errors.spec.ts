@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isDatabaseUnavailableError } from "./errors.js";
+import { isDatabaseUnavailableError, isUndefinedTableError } from "./errors.js";
 
 describe("isDatabaseUnavailableError", () => {
 	it("detects the pg-pool connect timeout", () => {
@@ -62,5 +62,17 @@ describe("isDatabaseUnavailableError", () => {
 		(a as Error & { cause?: unknown }).cause = b;
 
 		expect(isDatabaseUnavailableError(a)).toBe(false);
+	});
+});
+
+describe("isUndefinedTableError", () => {
+	it("finds PostgreSQL's code behind Drizzle's wrapper, and only that one", () => {
+		const wrapped = (code: string) =>
+			new Error("Failed query", {
+				cause: Object.assign(new Error("driver"), { code }),
+			});
+		expect(isUndefinedTableError(wrapped("42P01"))).toBe(true);
+		expect(isUndefinedTableError(wrapped("42703"))).toBe(false);
+		expect(isUndefinedTableError(undefined)).toBe(false);
 	});
 });

@@ -7,7 +7,11 @@ import { closeDatabase } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
-import { startDiagnostics, stopDiagnostics } from "./diagnostics.js";
+import {
+	startDiagnostics,
+	stopDiagnosticMessages,
+	stopDiagnostics,
+} from "./diagnostics.js";
 import { EDGE_TLS_JOBS, executeJob, JOBS } from "./jobs/registry.js";
 import { waitForJobRun } from "./jobs/wake.js";
 import {
@@ -31,6 +35,7 @@ import {
 	stopRequestLogQueueProcessor,
 } from "./processors/request-log-queue-processor.js";
 import { acquireLock, releaseLock, renewLock } from "./utils/lock.js";
+import { Semaphore } from "./utils/semaphore.js";
 
 import type { WorkerJob } from "./jobs/types.js";
 
@@ -56,39 +61,6 @@ const LOCK_HEARTBEAT_INTERVAL_MS = 60_000;
 
 export function getIsShuttingDown(): boolean {
 	return isShuttingDown;
-}
-
-class Semaphore {
-	private permits: number;
-	private waiting: Array<() => void> = [];
-
-	public constructor(permits: number) {
-		this.permits = permits;
-	}
-
-	public async acquire(): Promise<void> {
-		if (this.permits > 0) {
-			this.permits--;
-			return;
-		}
-
-		await new Promise<void>((resolve) => {
-			this.waiting.push(resolve);
-		});
-	}
-
-	public release(): void {
-		const nextResolve = this.waiting.shift();
-		if (nextResolve) {
-			nextResolve();
-		} else {
-			this.permits++;
-		}
-	}
-
-	public getAvailablePermits(): number {
-		return this.permits;
-	}
 }
 
 let jobSemaphore: Semaphore | null = null;
@@ -262,8 +234,10 @@ export async function stopWorker(): Promise<void> {
 	isShuttingDown = true;
 	stopController.abort();
 
-	// While the jobs finish, so that it takes no time of its own.
+	// While the jobs finish, so that they take no time of their own.
 	const requestCountersStopped = stopRequestCounterProcessor();
+	const diagnosticMessagesStopped = stopDiagnosticMessages();
+	const aiUsageStopped = stopAIUsageQueueProcessor();
 
 	const pollInterval = 100;
 	// Below the pod's 15s terminationGracePeriodSeconds, leaving time to flush
@@ -291,8 +265,10 @@ export async function stopWorker(): Promise<void> {
 			await stopRequestLogQueueProcessor();
 			await requestCountersStopped;
 			await stopDbUsageLogQueueProcessor();
-			await stopDiagnostics();
-			await stopAIUsageQueueProcessor();
+			await Promise.all([
+				aiUsageStopped,
+				diagnosticMessagesStopped.then(stopDiagnostics),
+			]);
 		}
 	} catch (error) {
 		logger.error(

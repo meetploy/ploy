@@ -75,16 +75,19 @@ function commentOutBinding(source: string, service: string): string {
 	return `${source.slice(0, at)}# ${source.slice(at)}`;
 }
 
+const USER_AGENT =
+	"Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+
 const production = { PLOY_CLIENT_IP_HEADER: "X-Ploy-Client-IP" };
 
 /**
- * The client IP a browser sign-in reaches Ploy Auth with, through public
- * ingress and the main worker's real `/_ploy/auth/*` header code, both given
- * the env `source` binds in production.
+ * The headers a browser sign-in reaches Ploy Auth with, through public ingress
+ * and the main worker's real `/_ploy/auth/*` header code, both given the env
+ * `source` binds in production.
  */
-async function browserSignInClientIp(
+async function browserSignInHeaders(
 	source: string,
-): Promise<string | undefined> {
+): Promise<Record<string, string>> {
 	let forwarded: Request | undefined;
 	await publicIngress.fetch(
 		new Request("http://app.example.com/_ploy/auth/signin", {
@@ -93,6 +96,7 @@ async function browserSignInClientIp(
 				"X-Ploy-Client-IP": "198.51.100.7",
 				"X-Real-IP": "192.0.2.1",
 				"X-Forwarded-For": "192.0.2.1, 10.64.3.9",
+				"User-Agent": USER_AGENT,
 			},
 		}),
 		{
@@ -112,7 +116,7 @@ async function browserSignInClientIp(
 	Object.defineProperty(forwarded, "cf", {
 		value: { clientIp: "10.64.3.9:40000" },
 	});
-	const headers = authProxyHeadersForEnv(
+	return authProxyHeadersForEnv(
 		forwarded,
 		workerEnv(source, "main", production),
 		{
@@ -121,7 +125,12 @@ async function browserSignInClientIp(
 			publicOrigin: "https://app.example.com",
 		},
 	);
-	return headers["X-Ploy-Client-Ip"];
+}
+
+async function browserSignInClientIp(
+	source: string,
+): Promise<string | undefined> {
+	return (await browserSignInHeaders(source))["X-Ploy-Client-Ip"];
 }
 
 describe("client IP header binding (workerd.capnp)", () => {
@@ -143,6 +152,14 @@ describe("client IP header binding (workerd.capnp)", () => {
 
 	it("keys browser sign-in on the edge-observed client, not the edge proxy", async () => {
 		expect(await browserSignInClientIp(workerdConfig)).toBe("198.51.100.7");
+	});
+
+	it("hands Ploy Auth the visitor's address and browser for sign-in records", async () => {
+		expect(await browserSignInHeaders(workerdConfig)).toMatchObject({
+			"X-Ploy-Auth-Transport": "browser",
+			"X-Ploy-Client-Ip": "198.51.100.7",
+			"User-Agent": USER_AGENT,
+		});
 	});
 
 	it.each(["main", "publicIngress"])(

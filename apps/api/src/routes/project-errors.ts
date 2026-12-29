@@ -2,10 +2,14 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { analyticsTimeRangeSchema } from "@/lib/analytics-hourly.js";
+import {
+	analyticsTimeRangeSchema,
+	requestLogsSchema,
+} from "@/lib/analytics-hourly.js";
 import { errorIssueSchema, readErrorIssues } from "@/lib/error-issues.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
 import {
+	countedFailureHour,
 	failureTimeSeries,
 	readRecentFailures,
 	recentFailureSchema,
@@ -15,7 +19,7 @@ import {
 } from "@/lib/request-failures.js";
 import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
 
-import { db } from "@meetploy/db";
+import { db, readCountedHours } from "@meetploy/db";
 import { resolveWorkerCpuLimitMs } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
@@ -93,6 +97,7 @@ const getErrorsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						requestLogs: requestLogsSchema,
 						summary: requestFailureSummarySchema,
 						timeseries: z.array(requestFailureTimeSeriesPointSchema),
 						plan: z.enum(["free", "pro", "enterprise"]),
@@ -116,10 +121,15 @@ projectErrorsRoutes.openapi(getErrorsRoute, async (c) => {
 	const access = await verifyProjectAccess(user.id, id);
 	const threshold = requireThreshold(timeRange);
 
-	const hours = await readFailureHours(id, threshold);
+	const [logged, counted] = await Promise.all([
+		readFailureHours(id, threshold),
+		readCountedHours(db, [id], threshold),
+	]);
+	const hours = [...logged, ...counted.map(countedFailureHour)];
 	const plan = access.organizationPlan ?? "free";
 
 	return c.json({
+		requestLogs: access.requestLogs,
 		summary: summarizeFailureHours(hours),
 		timeseries: failureTimeSeries(generateHourlyBuckets(timeRange), hours),
 		plan,

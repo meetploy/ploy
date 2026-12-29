@@ -90,6 +90,40 @@ function sdkTests() {
 		).rejects.toThrow("503");
 		expect(fetch).toHaveBeenCalledOnce();
 	});
+	const failing = (body: string) =>
+		initialize(
+			"Sandbox",
+			{ fetch: async () => new Response(body, { status: 500 }) },
+			"https://sandbox.test",
+			{ organizationId: "org", projectId: "project" },
+		).get("task");
+	test("a failure's code is a field of the error and its text stays as it was", async () => {
+		const body = JSON.stringify({
+			error: "Sandbox exec failed",
+			code: "sandbox_initialization_failed",
+			requestId: "request",
+		});
+		await expect(failing(body).exec("agent")).rejects.toMatchObject({
+			code: "sandbox_initialization_failed",
+			message: `Sandbox exec failed (status 500): ${body}`,
+		});
+	});
+	test.each([
+		["no code", JSON.stringify({ error: "Sandbox exec failed" })],
+		["a code that is no text", JSON.stringify({ code: 7 })],
+		["JSON without fields", "null"],
+		["a gateway page", "<html>Bad gateway</html>"],
+		["no body", ""],
+	])("a failure with %s has no code field", async (_name, body) => {
+		const error: unknown = await failing(body)
+			.exec("agent")
+			.catch((cause: unknown) => cause);
+		expect(error).not.toHaveProperty("code");
+		expect(error).toHaveProperty(
+			"message",
+			`Sandbox exec failed (status 500): ${body || "no body"}`,
+		);
+	});
 	test("advertises frozen namespace and client inspection without contacting the provider", () => {
 		const fetch = vi.fn();
 		const namespace = initialize("Sandbox", { fetch }, "https://sandbox.test", {
@@ -421,6 +455,34 @@ function sdkTests() {
 		await client.inspect({ run: true });
 		expect(bodies.map((body) => body.run)).toEqual([undefined, true]);
 		expect(bodies[0]).not.toHaveProperty("run");
+	});
+	test("deletionState sends the scope only, and passes on what it is told", async () => {
+		const ask = async (service: Service) =>
+			await initialize("Sandbox", service, "https://sandbox.test", {
+				organizationId: "org",
+				projectId: "project",
+			}).get("task", { ttlSeconds: 120 }).deletionState!();
+		const refused = { state: "refused", refusedSince: 1_766_000_000_000 };
+		const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+			Response.json(refused),
+		);
+		expect(await ask({ fetch })).toEqual(refused);
+		const [url, init] = fetch.mock.calls[0];
+		expect(url).toBe("https://sandbox.test/v1/sandboxes/task/deletion-state");
+		expect(JSON.parse(String(init.body))).toEqual({
+			scope: {
+				organizationId: "org",
+				projectId: "project",
+				bindingName: "Sandbox",
+				externalId: "task",
+			},
+		});
+		await expect(
+			ask({ fetch: async () => new Response("no route", { status: 404 }) }),
+		).rejects.toMatchObject({
+			code: "unsupported",
+			message: "Sandbox deletion-state failed (status 404): no route",
+		});
 	});
 	/** Calls every client method once; returns [route, launch] per request. */
 	async function everyAction(

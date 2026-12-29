@@ -14,6 +14,7 @@ import {
 	DeploymentStatus,
 	EmailAccessStatus,
 	ProjectStatus,
+	RequestLogs,
 } from "@meetploy/db";
 import { EmailError } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
@@ -22,13 +23,19 @@ import {
 	canManageOrganization,
 	getClientIp,
 } from "@meetploy/shared";
-import { redisAuthRateLimiter, sendAuthAfterHook } from "@meetploy/tools";
+import {
+	hashedAuthRateLimiter,
+	redisAuthRateLimiter,
+	sendAuthAfterHook,
+} from "@meetploy/tools";
 import {
 	AuthHttpError,
 	listAuthUsersForAdmin,
+	listSignInRecordsForAdmin,
 	markEmailVerifiedAsAdmin,
 	PLOY_AUTH_TABLES,
 	sendVerificationEmailAsAdmin,
+	signInRecordsKeptFrom,
 	type AuthRuntime,
 	type AuthStore,
 } from "@meetploy/tools/auth";
@@ -127,6 +134,64 @@ const listUsersRoute = createRoute({
 	},
 });
 
+const listSignInRecordsRoute = createRoute({
+	method: "get",
+	path: "/{id}/auth-bindings/{authBindingId}/sign-in-records",
+	request: {
+		params: bindingParams,
+		query: z.object({
+			userId: identifierSchema
+				.optional()
+				.describe("Only sign-ins of this auth user"),
+			limit: z.coerce.number().int().min(1).max(100).default(25),
+			offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						enabled: z
+							.boolean()
+							.describe("Whether the project keeps sign-in records."),
+						records: z.array(
+							z.object({
+								id: z.string(),
+								userId: z.string(),
+								email: z.string(),
+								createdAt: z.string(),
+								address: z.string().nullable().describe("IP address"),
+								browser: z
+									.string()
+									.nullable()
+									.describe("Browser and system, e.g. Chrome on macOS"),
+								method: z
+									.string()
+									.describe(
+										"password, passkey, magic_link, email_code, oauth, or server",
+									),
+								provider: z
+									.string()
+									.nullable()
+									.describe("Social provider of an oauth sign-in"),
+								result: z
+									.enum(["success", "failed", "refused"])
+									.describe(
+										"failed: wrong password, code or passkey. refused: email not verified, or refused by a hook.",
+									),
+							}),
+						),
+						hasMore: z.boolean(),
+					}),
+				},
+			},
+			description: "Sign-ins of the project's users, newest first",
+		},
+		...errorResponses,
+	},
+});
+
 const resendVerificationRoute = createRoute({
 	method: "post",
 	path: "/{id}/auth-bindings/{authBindingId}/users/{userId}/verification-email",
@@ -217,6 +282,7 @@ async function adminAuthRuntime(
 	rt: AuthRuntime;
 	projectId: string;
 	emailUnavailableReason: string | null;
+	signInRecordsSince: Date | null;
 }> {
 	const user = c.get("user");
 	if (!user) {
@@ -247,7 +313,12 @@ async function adminAuthRuntime(
 					organizationId,
 					status: { ne: ProjectStatus.DELETED },
 				},
-				columns: { id: true, name: true, deploymentUrl: true },
+				columns: {
+					id: true,
+					name: true,
+					deploymentUrl: true,
+					requestLogs: true,
+				},
 				with: { repository: { columns: { defaultBranch: true } } },
 			})
 		: undefined;
@@ -258,6 +329,7 @@ async function adminAuthRuntime(
 		throw new HTTPException(409, { message: "Auth schema is not ready" });
 	}
 
+	const anonymous = project.requestLogs === RequestLogs.OFF;
 	const defaultBranch = project.repository?.defaultBranch ?? null;
 	const [customDomain] = defaultBranch
 		? await getVerifiedDomains(project.id, defaultBranch)
@@ -307,8 +379,10 @@ async function adminAuthRuntime(
 	return {
 		projectId: project.id,
 		emailUnavailableReason,
+		signInRecordsSince: binding.signInRecordsSince,
 		rt: {
 			scope: project.id,
+			anonymous,
 			store: authDatabaseStore(binding.databaseId, organizationId),
 			schemaKey: binding.databaseId,
 			tables: PLOY_AUTH_TABLES,
@@ -322,6 +396,7 @@ async function adminAuthRuntime(
 				requireName: binding.requireName,
 				sessionExpiry: binding.sessionExpiry,
 				requireEmailVerification: binding.requireEmailVerification,
+				verificationLinkSameBrowser: binding.verificationLinkSameBrowser,
 				providers: {},
 				emailTemplates: binding.emailTemplates,
 			},
@@ -330,7 +405,9 @@ async function adminAuthRuntime(
 			isAllowedAppOrigin: (candidate) => candidate === origin,
 			clientIp: getClientIp(c.req.raw.headers, process.env),
 			secureCookies: origin.startsWith("https:"),
-			rateLimiter: redisAuthRateLimiter,
+			rateLimiter: anonymous
+				? hashedAuthRateLimiter(binding.jwtSecret)
+				: redisAuthRateLimiter,
 			rpName: authAppName(binding.displayName, project.name),
 			email,
 			onEmailError: logAuthEmailError(project.id),
@@ -397,6 +474,35 @@ organizationAuthUsers.openapi(listUsersRoute, async (c) => {
 		listAuthUsersForAdmin(rt, { search, limit, offset }),
 	);
 	return c.json({ ...page, emailUnavailableReason }, 200);
+});
+
+organizationAuthUsers.openapi(listSignInRecordsRoute, async (c) => {
+	const { id, authBindingId } = c.req.valid("param");
+	const { userId, limit, offset } = c.req.valid("query");
+	const { rt, projectId, signInRecordsSince } = await adminAuthRuntime(
+		c,
+		id,
+		authBindingId,
+		true,
+	);
+	if (!signInRecordsSince) {
+		return c.json({ enabled: false, records: [], hasMore: false }, 200);
+	}
+	const page = await authDatabaseCall(() =>
+		listSignInRecordsForAdmin(rt, {
+			keptFrom: signInRecordsKeptFrom(signInRecordsSince),
+			userId,
+			limit,
+			offset,
+		}),
+	);
+	auditAuthUserAction(c, "read_sign_in_records", {
+		organizationId: id,
+		projectId,
+		authBindingId,
+		...(userId ? { authUserId: userId } : {}),
+	});
+	return c.json({ enabled: true, ...page }, 200);
 });
 
 organizationAuthUsers.openapi(resendVerificationRoute, async (c) => {

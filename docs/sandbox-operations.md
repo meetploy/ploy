@@ -1,8 +1,8 @@
 # Project sandbox operator commands
 
-These commands are for a **Ploy platform user who is the current organization owner/admin**. They are not a Phantom task API, native public-user token API, or worker binding. Existing member-facing sandbox endpoints remain unchanged. No image, capability, environment or template override is accepted by this operator surface. The only launch option is the machine size of `launch` and `resume` ([below](#machine-sizes)).
+These commands are for a **Ploy platform user who is the current organization owner/admin**. They are not a native public-user token API or a worker binding. Existing member-facing sandbox endpoints remain unchanged. No image, capability, environment or template override is accepted by this operator surface. The only launch option is the machine size of `launch` and `resume` ([below](#machine-sizes)).
 
-All setup and inspection goes through `ploy api project sandbox`. The platform API resolves the current organization/project/binding and pins the external sandbox ID from the route. Every non-list command requires both exact confirmations. Platform build IDs beginning `ploy-build:` are rejected. Destroy also requires `DELETE` and permanently deletes this sandbox and its disk.
+All setup and inspection goes through `ploy api project sandbox`. The platform API resolves the current organization/project/binding and pins the external sandbox ID from the route. Every non-list command requires both exact confirmations. Platform build IDs beginning `ploy-build:` are rejected. Destroy also requires `DELETE`. It ends this sandbox and asks the provider to delete its machine and disk; the answer's `deletion` field says whether the provider took that (see [Refused deletions](#refused-deletions)).
 
 ```sh
 ploy api project sandbox list PROJECT --org ORG --json
@@ -70,3 +70,35 @@ The rules are the same as for `machineType` in a worker, which every organizatio
 - Ploy pays the provider for the machine and does not bill the size yet.
 - Ploy has no limit of its own on how many sandboxes an organization runs at once. Boat's limits on running sandboxes and on starts hold for the whole provider account and count machines, whatever their size.
 - The provider account must be allowed to use the size. If Boat refuses it, the start fails; no other size is used instead.
+
+## Refused deletions
+
+If the machine provider (Boat) answers that the service's API key may not delete a machine, Ploy stops the machine, records the refusal in the table `sandbox_deletion_refusal` and reports `deletion: "refused"`. The machine and its files still exist. `destroy` is no error in that case: the CLI ends with 0 and writes one line to stderr. The other values are `accepted` (the provider took the deletion, or no longer has the machine; it erases in the background, and Ploy does not record when that ends) and `none` (there was nothing to delete, or a private lease deals with it).
+
+The sandbox service sends each refused deletion again about once an hour, at most 50 per 10 minutes, those that waited longest first. It sends only the deletion of exactly that machine. A machine that a sandbox record still uses is never deleted this way; the service writes a warning instead.
+
+### The alarm: `Sandbox deletions refused for more than a day`
+
+The service writes this error at most once in 24 hours while a refusal is 24 hours old or older. It names the number (`count`), the oldest refusal (`oldestRefusedAt`) and up to 20 machine IDs (`machineIds`). A machine that a sandbox still uses is counted but not listed. Do one of these:
+
+1. **Give the service a key with the scope `sandbox.delete`** (`BOAT_API_KEY`), restart it and wait up to 70 minutes. More than 50 open refusals take 10 minutes longer per further 50. A new key with only `sandbox.delete-own` is **not** enough: it may delete only the machines that this very key created, not the older ones.
+2. **Let an owner of the provider account delete the listed machines.** The service notices at its next try that a machine is gone and closes the refusal. Check first with the second query below that no listed machine is in use again since the alarm.
+
+**Before you change to a key of another account, the number of open refusals must be 0.** Another account answers 404 for every machine of the old one. That looks like "no longer there": the service would close every refusal while the machines and their files still exist.
+
+A refusal from before this table existed has no row, and `deletionState()` answers `accepted` for its sandbox. It gets its row the first time the hourly sweep of the sandbox service meets the machine. The sweep knows a machine only by its name, so an unnamed one never gets a row.
+
+Both queries only read:
+
+```sql
+-- Open refusals, and since when
+SELECT count(*), min(refused_at) FROM sandbox_deletion_refusal WHERE resolved_at IS NULL;
+
+-- All open machines (the alarm names at most 20), and whether a sandbox uses one of them
+SELECT r.handle, r.refused_at, r.last_tried_at, EXISTS (
+	SELECT 1 FROM sandbox s WHERE s.container_id = r.handle AND s.status <> 'destroyed'
+) AS in_use
+FROM sandbox_deletion_refusal r WHERE r.resolved_at IS NULL ORDER BY r.refused_at;
+```
+
+Machine IDs belong to the provider account. Do not paste them into public issues or pull requests.
