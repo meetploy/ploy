@@ -33,18 +33,19 @@ Nearly every incident in [our supply chain write-up](/blog/ci-cd-supply-chain-at
 
 To run a platform in a restricted network, list every outbound connection and decide, for each, whether to mirror it, replace it, or turn it off.
 
-| Connection                | Default                                | Inside your perimeter                                                                              |
-| ------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Platform container images | Pulled from `ghcr.io/meetploy`         | Mirror pinned release tags into your internal registry                                             |
-| Source code               | GitHub App and webhooks                | [Ploy Git](https://docs.meetploy.com/platform/ploy-git), a repository hosted by your Ploy instance |
-| Build dependencies        | Public npm registry                    | Your internal package mirror, set per project with a standard `.npmrc`                             |
-| Project databases         | SQLite files on your storage (`basic`) | Already local. The optional Turso Cloud mode stays off                                             |
-| File storage              | Any S3-compatible bucket               | An S3-compatible store you run                                                                     |
-| Sandboxes                 | Docker on your sandbox host            | Already local. The optional hosted sandbox provider stays off                                      |
-| Sign-up IP screening      | AbuseIPDB, only when an API key is set | Leave the key unset and the check is skipped                                                       |
-| AI models                 | Model providers through the AI gateway | Allowlist the provider endpoints you approve, or leave the gateway unused                          |
-| TLS certificates          | Public ACME                            | Certificates from your internal CA at your reverse proxy                                           |
-| DNS                       | Your DNS                               | Your internal DNS, with a wildcard record for deployment hostnames                                 |
+| Connection                | Default                                                | Inside your perimeter                                                                              |
+| ------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Platform container images | Pulled from `ghcr.io/meetploy`                         | Mirror pinned release tags into your internal registry                                             |
+| Source code               | GitHub App and webhooks                                | [Ploy Git](https://docs.meetploy.com/platform/ploy-git), a repository hosted by your Ploy instance |
+| Build dependencies        | Public npm registry                                    | Your internal package mirror, set per project with a standard `.npmrc`                             |
+| Build toolchains          | Node.js and package manager versions fetched on demand | Versions you support, installed ahead of time in the build image you mirror                        |
+| Project databases         | SQLite files on your storage (`basic`)                 | Already local. The optional Turso Cloud mode stays off                                             |
+| File storage              | Any S3-compatible bucket                               | An S3-compatible store you run                                                                     |
+| Sandboxes                 | Docker on your sandbox host                            | Already local. The optional hosted sandbox provider stays off                                      |
+| Sign-up IP screening      | AbuseIPDB, only when an API key is set                 | Leave the key unset and the check is skipped                                                       |
+| AI models                 | Model providers through the AI gateway                 | Allowlist the provider endpoints you approve, or leave the gateway unused                          |
+| TLS certificates          | Public ACME                                            | Certificates from your internal CA at your reverse proxy                                           |
+| DNS                       | Your DNS                                               | Your internal DNS, with a wildcard record for deployment hostnames                                 |
 
 Ploy does not ship a single "air-gap mode" switch, and we would be suspicious of any platform that claims one. A restricted install is this list, worked through against your policy. Some rows are configuration. Others, such as dashboard sign-in, which uses a GitHub OAuth App by default, depend on what identity and source control you run internally. That is the work we do with enterprise customers during the architecture review.
 
