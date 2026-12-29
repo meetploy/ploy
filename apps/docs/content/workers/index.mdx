@@ -217,6 +217,13 @@ Workers on Ploy support `ctx.waitUntil()` with the same execution model as
 Cloudflare Workers, so you can return a response immediately while background work continues until the promise
 settles.
 
+There is one limit. When Ploy unloads your worker, for example after a new
+deployment has replaced it, its background work has 10 more minutes once no
+request, stream or WebSocket uses that deployment. What still runs then is
+canceled, without an exception that your code could catch. Use a
+[queue](/queues) or a [workflow](/workflows) for work that takes longer or must
+not be lost.
+
 Use this for non-blocking work such as analytics, cache warming, or webhook
 delivery:
 
