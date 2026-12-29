@@ -683,7 +683,7 @@ describe("a setting that cannot be read", () => {
 
 	it("keeps a failed request of an unknown project out of the records", async () => {
 		resolverDown = true;
-		const answer = await visit("caller", "/%E0%A4%A?never-read");
+		const answer = await visit("caller", "/?throw&never-read");
 		expect(answer.status).toBe(500);
 		expect(answer.headers["x-ploy-request-logs"]).toBe("off");
 	});
@@ -692,7 +692,7 @@ describe("a setting that cannot be read", () => {
 describe("a malformed path", () => {
 	it("is not recorded with off", async () => {
 		const answer = await visit("off", `/%E0%A4%A${CALLER.path}`);
-		expect(answer.status).toBe(500);
+		expect(answer.status).toBe(400);
 		expect(answer.headers["x-ploy-request-logs"]).toBe("off");
 		await recorded(1);
 		expect(at("/requests/count")).toHaveLength(1);

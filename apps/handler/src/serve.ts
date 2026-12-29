@@ -3515,12 +3515,12 @@ const dispatcher = {
 		const handleRequest = async (): Promise<Response> => {
 			const url = new URL(event.url);
 			let pathname = url.pathname;
-			let malformedPath: unknown;
+			let malformedPath = false;
 			try {
 				pathname = decodeURIComponent(pathname);
-			} catch (error) {
-				// Thrown below, once it is known whether the request may be logged.
-				malformedPath = error;
+			} catch {
+				// Refused below, once it is known whether the request may be logged.
+				malformedPath = true;
 			}
 			const trustedInternal =
 				event.headers.get("X-Ploy-Trusted-Internal") === "true";
@@ -3684,7 +3684,10 @@ const dispatcher = {
 			}
 
 			if (malformedPath) {
-				throw malformedPath;
+				return new Response("Bad Request", {
+					status: 400,
+					headers: { "Cache-Control": "no-store" },
+				});
 			}
 
 			if (!deployment) {
