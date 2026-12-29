@@ -114,6 +114,46 @@ describe("dispatcher attribution boundary", () => {
 		}
 	});
 
+	it.each([
+		["GET", "full"],
+		["HEAD", "full"],
+		["GET", "off"],
+	] as const)(
+		"answers 400 to a %s of a path that cannot be decoded, with request logs %s, and counts no failure",
+		async (method, requestLogs) => {
+			const log = vi.spyOn(console, "error").mockImplementation(() => {});
+			const worker = vi.fn(async () => new Response("reached"));
+			const diagnostic = vi.fn(async () => new Response());
+			const env = dynamicEnv(worker);
+			const read = env.memoryCache.read;
+			env.memoryCache.read = async (key) => {
+				const value = await read(key);
+				return "deployment" in value
+					? { deployment: { ...value.deployment!, requestLogs } }
+					: value;
+			};
+			try {
+				const response = await handler.fetch(
+					new Request("https://correlation.example/%E0%A4%A", { method }),
+					{ ...env, internal: { fetch: diagnostic } } as never,
+					{} as never,
+				);
+				expect(response.status).toBe(400);
+				expect(response.headers.get("X-Ploy-Response-Source")).toBe("platform");
+				expect(response.headers.get("X-Ploy-Failure-Domain")).toBe("none");
+				expect(response.headers.get("X-Ploy-Error-Code")).toBe("none");
+				expect(response.headers.get("X-Ploy-Request-Logs")).toBe(
+					requestLogs === "off" ? "off" : null,
+				);
+				expect(worker).not.toHaveBeenCalled();
+				expect(diagnostic).not.toHaveBeenCalled();
+				expect(log).not.toHaveBeenCalled();
+			} finally {
+				log.mockRestore();
+			}
+		},
+	);
+
 	it("keeps concurrent outcomes isolated", async () => {
 		const env = dynamicEnv(async (received) => {
 			await Promise.resolve();
