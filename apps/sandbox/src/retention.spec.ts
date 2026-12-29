@@ -73,8 +73,12 @@ vi.mock("./manager.js", async () => {
 	};
 });
 
-const { sweepRetention, sweepAbandonedBuilds, reconcileProviderState } =
-	await import("./retention.js");
+const {
+	sweepRetention,
+	sweepDeletedProjects,
+	sweepAbandonedBuilds,
+	reconcileProviderState,
+} = await import("./retention.js");
 
 const row = (id: string, projectId = "p1") => ({
 	id,
@@ -117,18 +121,6 @@ describe("sweepRetention", () => {
 		expect(findSandboxes).not.toHaveBeenCalled();
 	});
 
-	test("destroys every live sandbox of a deleted project", async () => {
-		findProjects.mockResolvedValue([{ id: "gone" }]);
-		findSandboxes.mockResolvedValueOnce([row("a", "gone"), row("b", "gone")]);
-		await sweepRetention(0);
-
-		expect(findSandboxes.mock.calls[0][0].where).toEqual({
-			projectId: { in: ["gone"] },
-			status: { ne: "destroyed" },
-		});
-		expect(destroy).toHaveBeenCalledTimes(2);
-	});
-
 	test("deletes only old Boat sandboxes whose record is gone or moved on", async () => {
 		const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
 		listPloySandboxes.mockResolvedValue([
@@ -147,6 +139,41 @@ describe("sweepRetention", () => {
 			"bx_replaced",
 			"bx_untracked",
 		]);
+	});
+});
+
+describe("sweepDeletedProjects", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		destroy.mockResolvedValue(true);
+	});
+
+	test("destroys every live sandbox of a deleted project", async () => {
+		findProjects.mockResolvedValue([{ id: "gone" }]);
+		findSandboxes.mockResolvedValueOnce([row("a", "gone"), row("b", "gone")]);
+		await expect(sweepDeletedProjects()).resolves.toBe(2);
+
+		expect(findProjects.mock.calls[0][0].where).toEqual({
+			status: { eq: "deleted" },
+		});
+		expect(findSandboxes.mock.calls[0][0].where).toEqual({
+			projectId: { in: ["gone"] },
+			status: { ne: "destroyed" },
+		});
+	});
+
+	test("goes on after a sandbox that could not be destroyed", async () => {
+		findProjects.mockResolvedValue([{ id: "gone" }]);
+		findSandboxes.mockResolvedValueOnce([row("a", "gone"), row("b", "gone")]);
+		destroy.mockRejectedValueOnce(new Error("provider is away"));
+		await expect(sweepDeletedProjects()).resolves.toBe(1);
+		expect(destroy).toHaveBeenCalledTimes(2);
+	});
+
+	test("reads no sandboxes while no project is deleted", async () => {
+		findProjects.mockResolvedValue([]);
+		await expect(sweepDeletedProjects()).resolves.toBe(0);
+		expect(findSandboxes).not.toHaveBeenCalled();
 	});
 });
 

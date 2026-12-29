@@ -66,7 +66,9 @@ async function startService(key = "limited") {
 	vi.stubEnv("BOAT_API_KEY", key);
 	const { manager, runtime } = await import("./manager.js");
 	const { BoatRuntime } = await import("./boat-runtime.js");
-	const { sweepRetention } = await import("./retention.js");
+	const { sweepDeletedProjects, sweepRetention } = await import(
+		"./retention.js"
+	);
 	const { authorizeSandboxScope } = await import("./scope.js");
 	const { deletionRefusals, retryRefusedDeletions } = await import(
 		"./deletion-refusals.js"
@@ -94,6 +96,7 @@ async function startService(key = "limited") {
 		runtime,
 		deletionRefusals,
 		sweep: async () => await sweepRetention(0),
+		sweepDeleted: async () => await sweepDeletedProjects(),
 		job: async () => await retryRefusedDeletions(runtime),
 	};
 }
@@ -614,7 +617,7 @@ describe("refused elsewhere", () => {
 		await db.execute(
 			sql`UPDATE project SET status = 'deleted' WHERE id = ${project.projectId}`,
 		);
-		expect(await service.sweep()).toBe(0);
+		expect(await service.sweepDeleted()).toBe(0);
 		expect(claimsOfDeletion()).toEqual([]);
 		await db.execute(sql`DELETE FROM project WHERE id = ${project.projectId}`);
 		expect(await readRow(sandbox.id)).toBeUndefined();
