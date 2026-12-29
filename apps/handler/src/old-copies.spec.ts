@@ -1,0 +1,199 @@
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { OldCopies, replacedWorkerDropAfterMs } from "./old-copies.js";
+
+const DROP_AFTER_MS = 60_000;
+const HOST = "app.example.com";
+
+describe("OldCopies", () => {
+	let now: number;
+	let dropped: string[];
+	let copies: OldCopies;
+
+	beforeEach(() => {
+		now = 1_000_000;
+		dropped = [];
+		copies = new OldCopies(() => now);
+	});
+
+	function request(
+		host: string,
+		deploymentId: string,
+		{ loaderId = deploymentId, bindings = {} as Record<string, string> } = {},
+	): void {
+		copies.resolved(
+			host,
+			{
+				deploymentId,
+				serviceBindings: Object.entries(bindings).map(
+					([bindingName, targetDeploymentId]) => ({
+						bindingName,
+						targetHost: "api.example.com",
+						targetDeploymentId,
+					}),
+				),
+			},
+			DROP_AFTER_MS,
+		);
+		copies.used(loaderId, deploymentId);
+		sweep();
+	}
+
+	function sweep(): void {
+		copies.sweep(DROP_AFTER_MS, (loaderId) => dropped.push(loaderId));
+	}
+
+	function wait(ms: number): void {
+		now += ms;
+		sweep();
+	}
+
+	it("drops the old copy a minute after the deploy", () => {
+		request(HOST, "old");
+		wait(3_600_000);
+		request(HOST, "new");
+		wait(DROP_AFTER_MS - 1_000);
+		expect(dropped).toEqual([]);
+		wait(1_000);
+		expect(dropped).toEqual(["old"]);
+		wait(3_600_000);
+		expect(dropped).toEqual(["old"]);
+	});
+
+	it("waits until nobody asks for the old copy any more", () => {
+		request(HOST, "old");
+		request(HOST, "new");
+		for (let i = 0; i < 5; i++) {
+			wait(DROP_AFTER_MS - 1_000);
+			copies.used("old", "old");
+		}
+		expect(dropped).toEqual([]);
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["old"]);
+	});
+
+	it("keeps both copies when a rollback follows soon", () => {
+		request(HOST, "old");
+		request(HOST, "new");
+		wait(30_000);
+		request(HOST, "old");
+		wait(30_000);
+		request(HOST, "old");
+		wait(29_000);
+		expect(dropped).toEqual([]);
+		wait(1_000);
+		expect(dropped).toEqual(["new"]);
+	});
+
+	it("drops every copy but the last after several deploys", () => {
+		for (const id of ["one", "two", "three", "four"]) {
+			request(HOST, id);
+			wait(5_000);
+		}
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["one", "two", "three"]);
+	});
+
+	it("drops a copy again that a late request to its own address loaded", () => {
+		request("app--abc1234.example.com", "old");
+		request(HOST, "old");
+		request(HOST, "new");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["old"]);
+
+		wait(DROP_AFTER_MS);
+		request("app--abc1234.example.com", "old");
+		wait(DROP_AFTER_MS - 1_000);
+		expect(dropped).toEqual(["old"]);
+		wait(1_000);
+		expect(dropped).toEqual(["old", "old"]);
+	});
+
+	it("keeps a deployment that another host goes on serving", () => {
+		request("moved.example.com", "shared");
+		request(HOST, "shared");
+		request("moved.example.com", "other");
+		wait(DROP_AFTER_MS - 1_000);
+		request(HOST, "shared");
+		wait(DROP_AFTER_MS - 1_000);
+		request(HOST, "shared");
+		wait(3_600_000);
+		expect(dropped).toEqual([]);
+
+		request(HOST, "newer");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["shared"]);
+	});
+
+	it("is not misled by a host that learns of the deploy later", () => {
+		request("www.example.com", "old");
+		request(HOST, "old");
+		request(HOST, "new");
+		wait(3_000);
+		request("www.example.com", "old");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["old"]);
+	});
+
+	it("does not take a punycode domain for a commit address", () => {
+		request("xn--caf-dma.example.com", "shared");
+		request(HOST, "shared");
+		request(HOST, "other");
+		wait(DROP_AFTER_MS - 1_000);
+		request("xn--caf-dma.example.com", "shared");
+		wait(1_000);
+		request("xn--caf-dma.example.com", "shared");
+		wait(3_600_000);
+		expect(dropped).toEqual([]);
+	});
+
+	it("drops both old copies when a bound project is deployed", () => {
+		const before = { loaderId: "app-a", bindings: { API: "api-1" } };
+		const after = { loaderId: "app-b", bindings: { API: "api-2" } };
+		request(HOST, "app", before);
+		copies.used("api-1", "api-1");
+		request(HOST, "app", after);
+		copies.used("api-2", "api-2");
+		wait(DROP_AFTER_MS - 1_000);
+		request(HOST, "app", after);
+		expect(dropped).toEqual([]);
+		wait(1_000);
+		expect(dropped.sort()).toEqual(["api-1", "app-a"]);
+		wait(3_600_000);
+		expect(dropped).toHaveLength(2);
+	});
+
+	it("keeps the deployments that different branches of a project are bound to", () => {
+		for (let i = 0; i < 3; i++) {
+			request(HOST, "app", { bindings: { API: "api-main" } });
+			request("staging.example.com", "staging", {
+				bindings: { API: "api-staging", LIVE_API: "api-main" },
+			});
+			copies.used("api-main", "api-main");
+			copies.used("api-staging", "api-staging");
+			wait(i * DROP_AFTER_MS);
+		}
+		expect(dropped).toEqual([]);
+	});
+
+	it("never drops a copy that nothing has replaced", () => {
+		request(HOST, "only");
+		request("other.example.com", "another");
+		copies.resolved(HOST, {}, DROP_AFTER_MS);
+		wait(86_400_000);
+		expect(dropped).toEqual([]);
+	});
+});
+
+describe("replacedWorkerDropAfterMs", () => {
+	it.each([
+		[undefined, 60_000],
+		["", 60_000],
+		["soon", 60_000],
+		["-1", 60_000],
+		["0", 0],
+		[" 90000 ", 90_000],
+	])("reads %j as %i", (raw, expected) => {
+		expect(replacedWorkerDropAfterMs(raw)).toBe(expected);
+	});
+});

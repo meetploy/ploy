@@ -3869,6 +3869,96 @@ describe("Next.js ISR cache wiring", () => {
 			return { config, exports: setup.exports };
 		}
 
+		describe("replaced deployments", () => {
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
+			async function deployTwice(
+				host: string,
+				{ canDrop = true, dropAfterMs = undefined as string | undefined } = {},
+			) {
+				vi.useFakeTimers({ toFake: ["Date"] });
+				const drop = vi.fn(() => true);
+				const { env, ctx } = loaderEnv({ version: 1, mainModule: "index.js" });
+				let deploymentId = `${host}-1`;
+				const fakeEnv = {
+					...(env as Record<string, unknown>),
+					REPLACED_WORKER_DROP_AFTER_MS: dropAfterMs,
+					loader: {
+						get: () => ({
+							getEntrypoint: () => ({
+								fetch: async () => new Response("ok"),
+							}),
+						}),
+						...(canDrop ? { drop } : {}),
+					},
+					internal: {
+						fetch: vi.fn(async (url: string | Request) => {
+							const pin = new URL(
+								typeof url === "string" ? url : url.url,
+							).searchParams.get("dpl");
+							return Response.json({
+								projectId: "project",
+								deploymentId: pin ?? deploymentId,
+								projectKind: "dynamic",
+								organizationId: "org",
+							});
+						}),
+					},
+					memoryCache: {
+						read: async (_key: string, load: () => Promise<unknown>) =>
+							((await load()) as { value: unknown }).value,
+					},
+				} as never;
+				const visit = async (query = "") => {
+					const response = await serveModule.default.fetch(
+						new Request(`https://${host}/${query}`),
+						fakeEnv,
+						ctx,
+					);
+					expect(response.status).toBe(200);
+				};
+				await visit();
+				deploymentId = `${host}-2`;
+				await visit();
+				return {
+					drop,
+					visit,
+					wait: (ms: number) => vi.setSystemTime(Date.now() + ms),
+				};
+			}
+
+			it("drops the old worker a minute after the deploy", async () => {
+				const { drop, visit, wait } = await deployTwice("replaced.example.com");
+				wait(59_000);
+				await visit();
+				expect(drop).not.toHaveBeenCalled();
+				wait(2_000);
+				await visit();
+				expect(drop.mock.calls).toEqual([
+					[expect.stringContaining("replaced.example.com-1")],
+				]);
+			});
+
+			it("leaves the workers alone when switched off", async () => {
+				const { drop, visit, wait } = await deployTwice("off.example.com", {
+					dropAfterMs: "0",
+				});
+				wait(3_600_000);
+				await visit();
+				expect(drop).not.toHaveBeenCalled();
+			});
+
+			it("serves as before on a runtime that cannot drop", async () => {
+				const { visit, wait } = await deployTwice("cannot.example.com", {
+					canDrop: false,
+				});
+				wait(3_600_000);
+				await visit();
+			});
+		});
+
 		it("binds the cache and self loopbacks only for an isr manifest", async () => {
 			const { config, exports } = await loadWorker({
 				version: 1,
