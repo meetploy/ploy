@@ -52,10 +52,17 @@ beforeAll(async () => {
 			response.statusCode = request.method === "POST" ? 201 : 200;
 			response.end(
 				JSON.stringify({
-					id: "v1",
-					key: body.key ?? "TOKEN",
-					kind: body.kind,
-					value: body.value,
+					...(request.method === "PATCH" && {
+						message: "Environment variable updated successfully",
+					}),
+					variable: {
+						id: "v1",
+						key: body.key ?? "TOKEN",
+						kind: body.kind,
+						// The API leaves out secrets. Sent here to prove the CLI hides them.
+						value: body.value,
+						version: "fixture-version",
+					},
 				}),
 			);
 		})().catch(() => {
@@ -138,8 +145,12 @@ function registerEnvironmentSecurityCases() {
 			);
 			expect(result.code).toBe(0);
 			expect(writes).toEqual([
-				{ method: "PATCH", body: { value: secret, kind: "plaintext" } },
+				{
+					method: "PATCH",
+					body: { value: secret, kind: "plaintext", expectedKey: "TOKEN" },
+				},
 			]);
+			expect(result.stdout).toContain("Updated TOKEN (plaintext).");
 			expect(result.stdout + result.stderr).not.toContain("fixture-secret");
 		});
 		it("rejects value plus stdin without printing either secret", async () => {
