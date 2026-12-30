@@ -474,7 +474,7 @@ describe("project command", () => {
 				response: { status: 200 },
 			});
 			mockClient.PATCH.mockResolvedValueOnce({
-				data: { id: "v1", key: "API_KEY", kind: "secret" },
+				data: { variable: { id: "v1", key: "API_KEY", kind: "secret" } },
 				error: undefined,
 				response: { status: 200 },
 			});
@@ -485,7 +485,7 @@ describe("project command", () => {
 				"/environment-variables/{projectId}/{variableId}",
 				{
 					params: { path: { projectId: "proj1", variableId: "v1" } },
-					body: { value: "sk-123", kind: "secret" },
+					body: { value: "sk-123", kind: "secret", expectedKey: "API_KEY" },
 				},
 			);
 			expect(consoleOutput.join("\n")).toBe("Updated API_KEY (secret).");

@@ -58,6 +58,10 @@ const updateEnvironmentVariableSchema = z.object({
 		.optional(),
 	value: z.string().optional(),
 	kind: z.enum(["secret", "plaintext"]).optional(),
+	expectedKey: z.string().optional().openapi({
+		description:
+			"Update the variable only if this is still its key. Otherwise nothing is written and the response is 409. Does not rename the variable.",
+	}),
 });
 
 function assertVariableNameAllowed(key: string): void {
@@ -66,6 +70,13 @@ function assertVariableNameAllowed(key: string): void {
 			message: `${key} is set by Ploy and cannot be stored`,
 		});
 	}
+}
+
+function changedByAnotherRequest(): HTTPException {
+	return new HTTPException(409, {
+		message:
+			"This environment variable was changed by another request. Reload it and try again.",
+	});
 }
 
 function rethrowDuplicateKey(error: unknown): never {
@@ -445,7 +456,7 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 	}
 
 	const { projectId, variableId } = c.req.param();
-	const { key, value, kind } = c.req.valid("json");
+	const { key, value, kind, expectedKey } = c.req.valid("json");
 
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
@@ -502,6 +513,11 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 		});
 	}
 
+	// The update below is bound to the key read here, so this holds for it too.
+	if (expectedKey !== undefined && expectedKey !== variable.key) {
+		throw changedByAnotherRequest();
+	}
+
 	const updateData: Record<string, unknown> = {};
 	if (key !== undefined) {
 		// An existing variable of a reserved name can still be changed or renamed.
@@ -548,10 +564,7 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 		.catch(rethrowDuplicateKey);
 
 	if (!updatedVariable) {
-		throw new HTTPException(409, {
-			message:
-				"This environment variable was changed by another request. Reload it and try again.",
-		});
+		throw changedByAnotherRequest();
 	}
 
 	logger.info("Environment variable updated", {

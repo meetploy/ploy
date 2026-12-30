@@ -694,6 +694,7 @@ export async function setEnv(
 		process.exit(1);
 	}
 	const kind = options.plaintext ? "plaintext" : "secret";
+	let wroteRenamedId: string | undefined;
 
 	try {
 		const environmentValue = options.stdin
@@ -728,7 +729,7 @@ export async function setEnv(
 				"/environment-variables/{projectId}/{variableId}",
 				{
 					params: { path: { projectId, variableId: existing.id } },
-					body: { value: environmentValue, kind },
+					body: { value: environmentValue, kind, expectedKey: key },
 				},
 			)) as {
 				data?: UpdateEnvResponse;
@@ -743,11 +744,16 @@ export async function setEnv(
 				);
 			}
 
-			console.log(
-				options.json
-					? JSON.stringify(environmentMetadata(data.variable), null, 2)
-					: `Updated ${key} (${kind}).`,
-			);
+			// An API that predates expectedKey ignores it.
+			if (data.variable.key !== key) {
+				wroteRenamedId = existing.id;
+			} else {
+				console.log(
+					options.json
+						? JSON.stringify(environmentMetadata(data.variable), null, 2)
+						: `Updated ${key} (${kind}).`,
+				);
+			}
 		} else {
 			const { data, error, response } = (await client.POST(
 				"/environment-variables/{projectId}",
@@ -776,6 +782,13 @@ export async function setEnv(
 		}
 	} catch (error) {
 		reportEnvironmentError("set", error);
+	}
+
+	if (wroteRenamedId !== undefined) {
+		console.error(
+			`Error: ${key} was renamed during the update, and this API version cannot prevent that. The value was written to the renamed variable (ID ${wroteRenamedId}). Check it.`,
+		);
+		process.exit(1);
 	}
 }
 
@@ -979,6 +992,11 @@ function reportEnvironmentError(action: string, error: unknown): never {
 	if (status === 404) {
 		console.error(
 			"The project was not found. Run 'ploy api project list' to see available project IDs.",
+		);
+	}
+	if (status === 409) {
+		console.error(
+			"Another request changed or created this variable. Nothing was written. Check it before you try again.",
 		);
 	}
 	process.exit(1);

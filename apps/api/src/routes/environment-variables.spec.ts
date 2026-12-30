@@ -225,6 +225,34 @@ describe("environment variable versions", () => {
 		expect(await stored("MOVED")).toMatchObject({ value: "stored earlier" });
 	});
 
+	test("writes to the expected key only, also during a rename", async () => {
+		const before = await send("POST", "", { key: "FROM", value: "kept" });
+		const update = { value: "stale", expectedKey: "FROM" };
+
+		// Renamed after the API read the row.
+		const during = await requestDuring({ key: "TO" }, before.id, update);
+		expect(during.status).toBe(409);
+		// Renamed before the request arrived.
+		const renamed = await stored("TO");
+		expect((await request("PATCH", `/${before.id}`, update)).status).toBe(409);
+
+		expect(await stored("FROM")).toBeUndefined();
+		expect(await stored("TO")).toEqual(renamed);
+		const [row] = await db
+			.select()
+			.from(tables.environmentVariable)
+			.where(eq(tables.environmentVariable.id, before.id));
+		expect(row.value).toBe("kept");
+
+		const written = await send("PATCH", `/${before.id}`, {
+			value: "new",
+			expectedKey: "TO",
+		});
+		expect(written).toMatchObject({ key: "TO" });
+		// Clients that send no expected key keep working.
+		await send("PATCH", `/${before.id}`, { value: "newer" });
+	});
+
 	test("does not uncover a variable that became secret meanwhile", async () => {
 		const created = await send("POST", "", {
 			key: "HIDDEN",
