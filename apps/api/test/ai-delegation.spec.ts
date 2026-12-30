@@ -370,7 +370,8 @@ for (const [name, routes] of [
 				{ previous_response_id: "other" },
 				{ conversation: "other" },
 				{ input: [{ type: "input_file", file_id: "other" }] },
-				{ tools: [{ type: "web_search" }] },
+				{ tools: [{ type: "file_search", vector_store_ids: ["other"] }] },
+				{ tools: [{ type: "web_search" }, { type: "code_interpreter" }] },
 			]) {
 				expect(
 					(

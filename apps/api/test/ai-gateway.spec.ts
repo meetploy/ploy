@@ -644,6 +644,64 @@ describe("stateless Responses proxy", () => {
 		).toBe(400);
 		expect(mocks.fetch).not.toHaveBeenCalled();
 	});
+	it("forwards web search with its sources and meters its cost", async () => {
+		const payload = {
+			model: "model/test",
+			input: "What is the current release?",
+			tools: [
+				{ type: "function", name: "list", parameters: {} },
+				{ type: "web_search", external_web_access: true },
+			],
+			tool_choice: { type: "web_search" },
+		};
+		const answer = {
+			id: "resp_test",
+			model: "model/test",
+			status: "completed",
+			output: [
+				{ type: "web_search_call", id: "ws_1", status: "completed" },
+				{
+					type: "message",
+					content: [
+						{
+							type: "output_text",
+							text: "Release 26",
+							annotations: [
+								{ type: "url_citation", url: "https://example.com/26" },
+							],
+						},
+					],
+				},
+			],
+			usage: { input_tokens: 12, output_tokens: 8, cost: "0.0104" },
+		};
+		mocks.fetch.mockResolvedValue(Response.json(answer));
+		const response = await responses(payload);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual(answer);
+		expect(JSON.parse(String(mocks.fetch.mock.calls[0][1].body))).toEqual({
+			...payload,
+			store: false,
+		});
+		expect(mocks.record).toHaveBeenCalledWith(
+			expect.objectContaining({ cost: "0.0104", meteringOutcome: "priced" }),
+		);
+	});
+	it("passes on a failed web search request", async () => {
+		mocks.fetch.mockResolvedValue(
+			Response.json({ error: { message: "unavailable" } }, { status: 502 }),
+		);
+		const response = await responses({
+			model: "model/test",
+			input: "prompt",
+			tools: [{ type: "web_search" }],
+		});
+		expect(response.status).toBe(502);
+		await response.text();
+		expect(mocks.record).toHaveBeenCalledWith(
+			expect.objectContaining({ status: 502, outcome: "upstream_error" }),
+		);
+	});
 	it("forwards SSE bytes and meters nested terminal response usage", async () => {
 		const body =
 			'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"private text"}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_test","model":"model/test","status":"completed","usage":{"input_tokens":12,"output_tokens":8,"cost":"0.04"}}}\n\n';

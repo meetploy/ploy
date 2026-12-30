@@ -538,6 +538,7 @@ function prepareResponsesRequest(
 			pending.push(child);
 		}
 	}
+	// Web search is the one hosted tool that reads nothing of the shared account.
 	if (
 		payload.tools !== undefined &&
 		(!Array.isArray(payload.tools) ||
@@ -545,14 +546,14 @@ function prepareResponsesRequest(
 				(tool: unknown) =>
 					!tool ||
 					typeof tool !== "object" ||
-					!["function", "custom"].includes(
+					!["function", "custom", "web_search"].includes(
 						String((tool as Record<string, unknown>).type),
 					),
 			))
 	) {
 		return failure(
 			400,
-			"Only client-executed function/custom tools are supported by the stateless Responses proxy",
+			"Only client-executed function/custom tools and web_search are supported by the stateless Responses proxy",
 		);
 	}
 	return JSON.stringify({ ...payload, store: false });
