@@ -1,3 +1,5 @@
+import { isReservedVariable } from "@meetploy/shared";
+
 const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 const ENVIRONMENT_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
@@ -109,6 +111,9 @@ export function normalizeEnvironmentKeys(values: string[]): string[] {
 		}
 		if (!ENVIRONMENT_KEY_PATTERN.test(key)) {
 			throw new Error(`Invalid environment variable key: ${key}`);
+		}
+		if (isReservedVariable(key)) {
+			throw new Error(`${key} is set by Ploy and cannot be requested`);
 		}
 		if (!seen.has(key)) {
 			seen.add(key);

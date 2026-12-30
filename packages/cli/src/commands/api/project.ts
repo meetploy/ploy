@@ -82,6 +82,7 @@ export interface ProjectCreateOptions {
 export interface EnvSetOptions {
 	plaintext?: boolean;
 	stdin?: boolean;
+	json?: boolean;
 }
 
 export function createProjectCommand(): Command {
@@ -263,6 +264,10 @@ export function createProjectCommand(): Command {
 			"Read the exact value from non-interactive stdin instead of an argument",
 		)
 		.option("--plaintext", "Store the value as plaintext instead of a secret")
+		.option(
+			"--json",
+			"Output the metadata of this write as JSON, including its version",
+		)
 		// Values such as NODE_OPTIONS="--max-old-space-size=6144" start with a
 		// dash; take them as the value instead of rejecting an unknown option.
 		// (A "--" separator can't be used: the CLI strips it for pnpm scripts.)
@@ -738,7 +743,11 @@ export async function setEnv(
 				);
 			}
 
-			console.log(`Updated ${key} (${kind}).`);
+			console.log(
+				options.json
+					? JSON.stringify(environmentMetadata(data.variable), null, 2)
+					: `Updated ${key} (${kind}).`,
+			);
 		} else {
 			const { data, error, response } = (await client.POST(
 				"/environment-variables/{projectId}",
@@ -759,7 +768,11 @@ export async function setEnv(
 				);
 			}
 
-			console.log(`Created ${key} (${kind}).`);
+			console.log(
+				options.json
+					? JSON.stringify(environmentMetadata(data.variable), null, 2)
+					: `Created ${key} (${kind}).`,
+			);
 		}
 	} catch (error) {
 		reportEnvironmentError("set", error);
@@ -979,7 +992,8 @@ function environmentMetadata(
 		id: variable.id,
 		key: variable.key,
 		kind: variable.kind,
-		version: variable.version,
+		// Absent from APIs that predate versions.
+		version: variable.version ?? null,
 		value: reveal ? (variable.value ?? null) : "[REDACTED]",
 	};
 }

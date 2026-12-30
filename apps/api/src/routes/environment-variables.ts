@@ -8,11 +8,12 @@ import {
 	db,
 	eq,
 	EnvironmentVariableKind,
+	isUniqueViolationError,
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { newConfigVersion, validConfigVersion } from "@meetploy/shared";
+import { configVersion, isReservedVariable } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -29,7 +30,7 @@ const publicEnvironmentVariableSchema = z.object({
 	kind: z.enum(["secret", "plaintext"]),
 	version: z.string().nullable().openapi({
 		description:
-			"Identifies the latest write of this variable. Random, never derived from the value. Null when the value was stored without one.",
+			"Identifies the latest write of this variable. Random, never derived from the value. Null when nothing can be verified with it: the value was stored before versions existed, or Ploy may set a variable of this name itself.",
 	}),
 });
 
@@ -57,6 +58,23 @@ const updateEnvironmentVariableSchema = z.object({
 	value: z.string().optional(),
 	kind: z.enum(["secret", "plaintext"]).optional(),
 });
+
+function assertVariableNameAllowed(key: string): void {
+	if (isReservedVariable(key)) {
+		throw new HTTPException(400, {
+			message: `${key} is set by Ploy and cannot be stored`,
+		});
+	}
+}
+
+function rethrowDuplicateKey(error: unknown): never {
+	if (isUniqueViolationError(error)) {
+		throw new HTTPException(409, {
+			message: "An environment variable with this key already exists",
+		});
+	}
+	throw error;
+}
 
 const listEnvironmentVariablesRoute = createRoute({
 	method: "get",
@@ -230,6 +248,16 @@ const updateEnvironmentVariableRoute = createRoute({
 			},
 			description: "Environment variable not found.",
 		},
+		409: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Environment variable already exists.",
+		},
 	},
 });
 
@@ -292,7 +320,7 @@ environmentVariables.openapi(listEnvironmentVariablesRoute, async (c) => {
 	const publicVariables = variables.map((v) => ({
 		...v,
 		value: v.kind === EnvironmentVariableKind.SECRET ? undefined : v.value,
-		version: validConfigVersion(v),
+		version: configVersion(v),
 	}));
 
 	return c.json({
@@ -353,6 +381,8 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 		});
 	}
 
+	assertVariableNameAllowed(key);
+
 	const existingVariable = await db.query.environmentVariable.findFirst({
 		where: {
 			projectId: {
@@ -380,9 +410,9 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 				kind === "secret"
 					? EnvironmentVariableKind.SECRET
 					: EnvironmentVariableKind.PLAINTEXT,
-			...newConfigVersion(),
 		})
-		.returning();
+		.returning()
+		.catch(rethrowDuplicateKey);
 
 	logger.info("Environment variable created", {
 		projectId,
@@ -393,6 +423,7 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 	const publicVariable = {
 		...newVariable,
 		value: kind === "secret" ? undefined : value,
+		version: configVersion(newVariable),
 	};
 
 	return c.json(
@@ -469,8 +500,12 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 		});
 	}
 
-	const updateData: Record<string, unknown> = { ...newConfigVersion() };
+	const updateData: Record<string, unknown> = {};
 	if (key !== undefined) {
+		// An existing variable of a reserved name can still be changed or renamed.
+		if (key !== variable.key) {
+			assertVariableNameAllowed(key);
+		}
 		updateData.key = key;
 	}
 	if (value !== undefined) {
@@ -498,7 +533,8 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 		.update(tables.environmentVariable)
 		.set(updateData)
 		.where(eq(tables.environmentVariable.id, variableId))
-		.returning();
+		.returning()
+		.catch(rethrowDuplicateKey);
 
 	logger.info("Environment variable updated", {
 		projectId,
@@ -514,6 +550,7 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 			updatedVariable.kind === EnvironmentVariableKind.SECRET
 				? undefined
 				: updatedVariable.value,
+		version: configVersion(updatedVariable),
 	};
 
 	return c.json({

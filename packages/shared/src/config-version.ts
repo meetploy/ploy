@@ -1,47 +1,70 @@
-/** Runtime variable holding the versions of the values loaded beside it. */
+/** Runtime variable reporting what the running worker was loaded with. */
 export const CONFIG_VERSIONS_VARIABLE = "PLOY_CONFIG_VERSIONS";
 
-/**
- * Columns to store with every write of an environment variable. The version is
- * random, so it says nothing about the value, and repeats `updatedAt`: a
- * writer that does not know versions moves only `updatedAt`, which voids the
- * version instead of leaving it on a value it was not issued for.
- */
-export function newConfigVersion(): { version: string; updatedAt: Date } {
-	const updatedAt = new Date();
-	return {
-		version: `${updatedAt.getTime()}.${crypto.randomUUID()}`,
-		updatedAt,
-	};
+/** Set by Ploy on every deployment, over a stored variable of the same name. */
+const RESERVED_VARIABLES = new Set([
+	"PLOY_URL",
+	"PLOY_SHA_URL",
+	"PLOY_BRANCH_URL",
+	"PLOY_LIVE_URL",
+	"PLOY_BRANCH",
+	"PLOY_COMMIT",
+	"PLOY_DEPLOYMENT_ID",
+	"PLOY_SKEW_PROTECTION",
+	CONFIG_VERSIONS_VARIABLE,
+]);
+
+/** Whether a project may not store a variable of this name. */
+export function isReservedVariable(key: string): boolean {
+	return RESERVED_VARIABLES.has(key);
 }
 
-/** The version of a stored value, or null when none was issued for it. */
-export function validConfigVersion(row: {
+interface VersionedVariable {
+	key: string;
 	version?: string | null;
-	updatedAt?: Date;
-}): string | null {
-	return row.version &&
-		row.updatedAt &&
-		row.version.startsWith(`${row.updatedAt.getTime()}.`)
-		? row.version
-		: null;
 }
 
 /**
- * Versions by variable name. A name without a valid version, or stored more
- * than once, is left out: which value it stands for is unknown.
+ * The version of a stored variable, or null when it proves nothing: the value
+ * was stored before versions existed, or Ploy may replace it at runtime. That
+ * covers every `PLOY_` name, since some are set only with certain features.
  */
-export function configVersions(
-	rows: { key: string; version?: string | null; updatedAt?: Date }[],
-): Record<string, string> {
-	const stored = new Map<string, number>();
-	for (const { key } of rows) {
-		stored.set(key, (stored.get(key) ?? 0) + 1);
+export function configVersion({
+	key,
+	version,
+}: VersionedVariable): string | null {
+	return key.startsWith("PLOY_") ? null : (version ?? null);
+}
+
+/**
+ * The value of `PLOY_CONFIG_VERSIONS`. It speaks for one worker only, which it
+ * says itself, and names its deployment, so that a copy from elsewhere does not
+ * match. Left out are variables without a version, names stored more than once,
+ * and values the worker does not get exactly as stored.
+ */
+export function describeLoadedConfig({
+	stored,
+	loaded,
+	...scope
+}: {
+	projectId: string;
+	deploymentId: string;
+	stored: (VersionedVariable & { value: string })[];
+	loaded: Record<string, string>;
+}): string {
+	const count = new Map<string, number>();
+	for (const { key } of stored) {
+		count.set(key, (count.get(key) ?? 0) + 1);
 	}
-	return Object.fromEntries(
-		rows.flatMap((row) => {
-			const version = validConfigVersion(row);
-			return version && stored.get(row.key) === 1 ? [[row.key, version]] : [];
+	const versions = Object.fromEntries(
+		stored.flatMap((variable) => {
+			const version = configVersion(variable);
+			return version &&
+				count.get(variable.key) === 1 &&
+				loaded[variable.key] === variable.value
+				? [[variable.key, version]]
+				: [];
 		}),
 	);
+	return JSON.stringify({ coverage: "this-worker", ...scope, versions });
 }

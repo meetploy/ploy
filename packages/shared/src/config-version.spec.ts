@@ -1,50 +1,74 @@
 import { describe, expect, it } from "vitest";
 
 import {
-	configVersions,
-	newConfigVersion,
-	validConfigVersion,
+	configVersion,
+	describeLoadedConfig,
+	isReservedVariable,
 } from "./config-version.js";
 
+const scope = { projectId: "project", deploymentId: "deployment" };
+
+function versions(
+	stored: { key: string; value: string; version?: string | null }[],
+	loaded: Record<string, string>,
+) {
+	return (
+		JSON.parse(describeLoadedConfig({ ...scope, stored, loaded })) as {
+			versions: Record<string, string>;
+		}
+	).versions;
+}
+
 describe("config versions", () => {
-	it("issues a different version for every write, even in one millisecond", () => {
-		const versions = Array.from(
-			{ length: 100 },
-			() => newConfigVersion().version,
-		);
-		expect(new Set(versions).size).toBe(100);
+	it("limits its claim to one worker of one deployment", () => {
+		expect(
+			JSON.parse(describeLoadedConfig({ ...scope, stored: [], loaded: {} })),
+		).toEqual({ coverage: "this-worker", ...scope, versions: {} });
 	});
 
-	it("is unknown for a value stored without a version", () => {
-		expect(validConfigVersion({ updatedAt: new Date() })).toBeNull();
+	it("reports only values the worker gets exactly as stored", () => {
 		expect(
-			validConfigVersion({ version: null, updatedAt: new Date() }),
-		).toBeNull();
-		expect(
-			validConfigVersion({ version: newConfigVersion().version }),
-		).toBeNull();
+			versions(
+				[
+					{ key: "SAME", value: "a", version: "v1" },
+					{ key: "SUBSTITUTED", value: "$PLOY_URL/x", version: "v2" },
+					{ key: "SHADOWED", value: "mine", version: "v3" },
+					{ key: "LEGACY", value: "b", version: null },
+				],
+				{
+					SAME: "a",
+					SUBSTITUTED: "https://app/x",
+					SHADOWED: "theirs",
+					LEGACY: "b",
+				},
+			),
+		).toEqual({ SAME: "v1" });
 	});
 
-	it("is void once a writer that does not know versions changed the row", () => {
-		const stamp = newConfigVersion();
-		expect(validConfigVersion(stamp)).toBe(stamp.version);
+	it("leaves out a name stored twice, whichever row was loaded", () => {
 		expect(
-			validConfigVersion({
-				...stamp,
-				updatedAt: new Date(stamp.updatedAt.getTime() + 1),
-			}),
-		).toBeNull();
+			versions(
+				[
+					{ key: "TWICE", value: "a", version: "v1" },
+					{ key: "TWICE", value: "b", version: null },
+				],
+				{ TWICE: "a" },
+			),
+		).toEqual({});
 	});
 
-	it("leaves out unknown and duplicated names", () => {
-		const known = newConfigVersion();
-		expect(
-			configVersions([
-				{ key: "KNOWN", ...known },
-				{ key: "LEGACY", version: null, updatedAt: new Date() },
-				{ key: "TWICE", ...newConfigVersion() },
-				{ key: "TWICE", version: null, updatedAt: new Date() },
-			]),
-		).toEqual({ KNOWN: known.version });
+	it("never vouches for a name Ploy may set, even with an equal value", () => {
+		for (const key of ["PLOY_URL", "PLOY_CONFIG_VERSIONS", "PLOY_AI_TOKEN"]) {
+			expect(configVersion({ key, version: "v1" })).toBeNull();
+			expect(
+				versions([{ key, value: "a", version: "v1" }], { [key]: "a" }),
+			).toEqual({});
+		}
+	});
+
+	it("reserves only the names Ploy always sets", () => {
+		expect(isReservedVariable("PLOY_CONFIG_VERSIONS")).toBe(true);
+		expect(isReservedVariable("PLOY_URL")).toBe(true);
+		expect(isReservedVariable("PLOY_API_KEY")).toBe(false);
 	});
 });

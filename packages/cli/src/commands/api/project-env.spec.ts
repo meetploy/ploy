@@ -153,15 +153,61 @@ function registerEnvironmentUnitCases() {
 	it("redacts JSON and projects only explicit metadata fields", async () => {
 		await listEnv("project", { json: true });
 		expect(JSON.parse(stdout.join("\n"))).toEqual([
-			{ id: "v", key: "TOKEN", kind: "plaintext", value: "[REDACTED]" },
+			{
+				id: "v",
+				key: "TOKEN",
+				kind: "plaintext",
+				version: null,
+				value: "[REDACTED]",
+			},
 		]);
 	});
+	it.each(["update", "create"])(
+		"prints the version returned by its own %s, not one listed",
+		async (operation) => {
+			const listed = {
+				id: "v",
+				key: operation === "update" ? "TOKEN" : "OTHER",
+				kind: "secret",
+				version: "someone-elses-write",
+			};
+			client.GET.mockResolvedValue({
+				data: { variables: [listed] },
+				response: { status: 200 },
+			});
+			const written = {
+				data: {
+					variable: {
+						id: "v",
+						key: "TOKEN",
+						kind: "secret",
+						version: "own-write",
+						value: secret,
+					},
+				},
+				response: { status: 200 },
+			};
+			client.PATCH.mockResolvedValue(written);
+			client.POST.mockResolvedValue(written);
+			stdin(Readable.from([Buffer.from(secret)]));
+			await setEnv("project", "TOKEN", undefined, { stdin: true, json: true });
+			expect(JSON.parse(stdout.join("\n"))).toEqual({
+				id: "v",
+				key: "TOKEN",
+				kind: "secret",
+				version: "own-write",
+				value: "[REDACTED]",
+			});
+			expect(client.GET).toHaveBeenCalledTimes(1);
+		},
+	);
 	it("reveals only an explicitly requested API-readable value", async () => {
 		await getEnv("project", "TOKEN", { json: true, reveal: true });
 		expect(JSON.parse(stdout.join("\n"))).toEqual({
 			id: "v",
 			key: "TOKEN",
 			kind: "plaintext",
+			version: null,
 			value: secret,
 		});
 	});

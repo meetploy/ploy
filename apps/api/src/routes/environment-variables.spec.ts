@@ -1,11 +1,26 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
-import { db, eq, OrganizationRole, tables } from "@meetploy/db";
+import {
+	closeDatabase,
+	db,
+	eq,
+	OrganizationRole,
+	sql,
+	tables,
+} from "@meetploy/db";
 
 import environmentVariables from "./environment-variables.js";
 
 import type { ServerTypes } from "@/vars.js";
+
+// The trigger that sets versions is only in a migrated database.
+const database = await vi.hoisted(async () => {
+	const { createThrowawayDatabase } = await import(
+		"@meetploy/db/testing/throwaway-database"
+	);
+	return await createThrowawayDatabase();
+});
 
 interface PublicVariable {
 	id: string;
@@ -35,16 +50,21 @@ app.use("/*", async (c, next) => {
 });
 app.route("/", environmentVariables);
 
-async function send(
+const request = async (
 	method: string,
 	path: string,
 	body?: Record<string, string>,
-): Promise<PublicVariable> {
-	const response = await app.request(`/${projectId}${path}`, {
+) =>
+	await app.request(`/${projectId}${path}`, {
 		method,
 		headers: { "Content-Type": "application/json" },
 		body: body && JSON.stringify(body),
 	});
+
+async function send(
+	...args: Parameters<typeof request>
+): Promise<PublicVariable> {
+	const response = await request(...args);
 	expect(response.ok).toBe(true);
 	return ((await response.json()) as { variable: PublicVariable }).variable;
 }
@@ -86,11 +106,8 @@ describe("environment variable versions", () => {
 	});
 
 	afterAll(async () => {
-		await db.delete(tables.project).where(eq(tables.project.id, projectId));
-		await db
-			.delete(tables.organization)
-			.where(eq(tables.organization.id, organizationId));
-		await db.delete(tables.user).where(eq(tables.user.id, userId));
+		await closeDatabase();
+		await database.drop();
 	});
 
 	test("returns the version of each write and never the secret", async () => {
@@ -116,21 +133,66 @@ describe("environment variable versions", () => {
 		expect(second.version).not.toBe(first.version);
 	});
 
-	test("reports null for a value written without a version", async () => {
+	test("reports null for a value stored before versions existed", async () => {
+		const created = await send("POST", "", { key: "LEGACY", value: "old" });
+		await db.execute(
+			sql`alter table environment_variable disable trigger environment_variable_set_version`,
+		);
 		await db
-			.insert(tables.environmentVariable)
-			.values({ projectId, key: "LEGACY", value: "old" });
+			.update(tables.environmentVariable)
+			.set({ version: null })
+			.where(eq(tables.environmentVariable.id, created.id));
+		await db.execute(
+			sql`alter table environment_variable enable trigger environment_variable_set_version`,
+		);
 		expect(await stored("LEGACY")).toMatchObject({ version: null });
 	});
 
-	test("voids the version when a rolled-back API changes the value", async () => {
+	test("replaces the version when an older API writes in the same millisecond", async () => {
 		const created = await send("POST", "", { key: "ROLLBACK", value: "new" });
-		await new Promise((resolve) => setTimeout(resolve, 5));
-		// What the API did before versions existed.
 		await db
 			.update(tables.environmentVariable)
-			.set({ value: "written by the old API" })
+			.set({
+				value: "written by the old API",
+				updatedAt: sql`${tables.environmentVariable.updatedAt}`,
+			})
 			.where(eq(tables.environmentVariable.id, created.id));
-		expect(await stored("ROLLBACK")).toMatchObject({ version: null });
+		const after = await stored("ROLLBACK");
+		expect(after?.version).toEqual(expect.any(String));
+		expect(after?.version).not.toBe(created.version);
+	});
+
+	test("refuses to rename another variable onto a stored name", async () => {
+		const target = await send("POST", "", { key: "TARGET", value: "one" });
+		const other = await send("POST", "", { key: "OTHER", value: "two" });
+		const renamed = await request("PATCH", `/${other.id}`, { key: "TARGET" });
+		expect(renamed.status).toBe(409);
+		expect((await stored("TARGET"))?.version).toBe(target.version);
+		expect((await stored("OTHER"))?.version).toBe(other.version);
+	});
+
+	test("creates a name once when two requests race", async () => {
+		const statuses = await Promise.all(
+			["one", "two"].map(
+				async (value) =>
+					(await request("POST", "", { key: "RACE", value })).status,
+			),
+		);
+		expect(statuses.sort()).toEqual([201, 409]);
+	});
+
+	test("refuses names Ploy sets and gives existing ones no version", async () => {
+		const key = "PLOY_CONFIG_VERSIONS";
+		expect((await request("POST", "", { key, value: "{}" })).status).toBe(400);
+		const other = await send("POST", "", { key: "ALLOWED", value: "one" });
+		expect((await request("PATCH", `/${other.id}`, { key })).status).toBe(400);
+
+		const [row] = await db
+			.insert(tables.environmentVariable)
+			.values({ projectId, key, value: "stored earlier" })
+			.returning();
+		expect(await stored(key)).toMatchObject({ version: null });
+		const changed = await send("PATCH", `/${row.id}`, { key, value: "{}" });
+		expect(changed.version).toBeNull();
 	});
 });

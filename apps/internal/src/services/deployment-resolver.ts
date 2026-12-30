@@ -15,8 +15,8 @@ import {
 import { decideRequestLogs, logger } from "@meetploy/logger";
 import {
 	CONFIG_VERSIONS_VARIABLE,
-	configVersions,
 	constructPloyUrls,
+	describeLoadedConfig,
 	domainAndParents,
 	getUiUrl,
 	isPlatformHostname,
@@ -383,7 +383,7 @@ async function getProjectWithBindings(projectId: string) {
 			organization: { columns: { plan: true, usageLimitedAt: true } },
 			repository: { columns: { defaultBranch: true } },
 			environmentVariables: {
-				columns: { key: true, value: true, version: true, updatedAt: true },
+				columns: { key: true, value: true, version: true },
 			},
 			databaseBindings: {
 				columns: { bindingName: true, databaseId: true },
@@ -617,10 +617,8 @@ async function resolveProjectBindings(
 				}
 			: null;
 
-	// Versions travel in the same object as the values they describe, so every
-	// cache and the running worker hold both from one read, or neither.
-	const enrichedEnvVars = {
-		...(deployment?.commitSha && deployment?.branch
+	const loadedEnvVars =
+		deployment?.commitSha && deployment?.branch
 			? buildEnvVars(
 					rawEnvVars,
 					{
@@ -636,10 +634,17 @@ async function resolveProjectBindings(
 					},
 					opts.customDomain,
 				)
-			: rawEnvVars),
-		[CONFIG_VERSIONS_VARIABLE]: JSON.stringify(
-			configVersions(projectWithBindings?.environmentVariables ?? []),
-		),
+			: rawEnvVars;
+	// Versions travel in the same object as the values they describe, so every
+	// cache and the running worker hold both from one read, or neither.
+	const enrichedEnvVars = {
+		...loadedEnvVars,
+		[CONFIG_VERSIONS_VARIABLE]: describeLoadedConfig({
+			projectId: project.id,
+			deploymentId,
+			stored: projectWithBindings?.environmentVariables ?? [],
+			loaded: loadedEnvVars,
+		}),
 	};
 
 	logger.info("Resolved deployment", {

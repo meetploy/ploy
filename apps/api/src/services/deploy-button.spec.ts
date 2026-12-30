@@ -114,6 +114,7 @@ describe("environment variables", () => {
 
 	it("rejects invalid keys and excessive lists", () => {
 		expect(() => normalizeEnvironmentKeys(["lowercase"])).toThrow();
+		expect(() => normalizeEnvironmentKeys(["PLOY_URL"])).toThrow();
 		expect(() =>
 			normalizeEnvironmentKeys(
 				Array.from({ length: 21 }, (_, index) => `KEY_${String(index)}`),

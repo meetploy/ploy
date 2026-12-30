@@ -115,6 +115,16 @@ describe("planEnvironmentVariables", () => {
 		expect(plan.skipped).toEqual([]);
 	});
 
+	it("skips names that Ploy sets itself", () => {
+		const plan = planEnvironmentVariables(
+			[env({ key: "PLOY_CONFIG_VERSIONS" })],
+			"main",
+		);
+
+		expect(plan.eligible).toEqual([]);
+		expect(plan.skipped[0].reason).toBe("Set by Ploy");
+	});
+
 	it("skips preview-only and development-only variables", () => {
 		const plan = planEnvironmentVariables(
 			[env({ key: "DEBUG", target: ["preview", "development"] })],

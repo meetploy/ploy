@@ -1,3 +1,5 @@
+import { isReservedVariable } from "@meetploy/shared";
+
 import type { VercelEnv, VercelGitLink, VercelProject } from "@/lib/vercel.js";
 
 /**
@@ -231,6 +233,11 @@ export function planEnvironmentVariables(
 				key: env.key,
 				reason: "Unsupported variable name",
 			});
+			continue;
+		}
+
+		if (isReservedVariable(env.key)) {
+			skipped.push({ key: env.key, reason: "Set by Ploy" });
 			continue;
 		}
 

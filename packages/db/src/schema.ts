@@ -2010,11 +2010,17 @@ export const environmentVariable = snakeCase.table(
 		kind: environmentVariableKindEnum()
 			.notNull()
 			.default(EnvironmentVariableKind.PLAINTEXT),
-		// Issued by newConfigVersion() for each write; null on older rows. Read it
-		// through validConfigVersion(), which rejects one left by another writer.
+		// Set by a trigger on every insert and update (see the migration), so no
+		// writer can keep an old one. Null on rows not written since.
 		version: text(),
 	},
-	(table) => [index("environment_variable_project_id_idx").on(table.projectId)],
+	(table) => [
+		index("environment_variable_project_id_idx").on(table.projectId),
+		uniqueIndex("environment_variable_project_id_key_idx").on(
+			table.projectId,
+			table.key,
+		),
+	],
 );
 
 export const database = snakeCase.table(
