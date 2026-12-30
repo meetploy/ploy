@@ -174,6 +174,7 @@ function routeAllowed(path: string, method: string): boolean {
 			"/v1/messages",
 			"/v1/embeddings",
 			"/v1/images/generations",
+			"/v1/search",
 		].includes(path) ||
 			/^\/v[134]\/ai\/language-model$/.test(path))
 	);
@@ -260,6 +261,7 @@ export async function proxyAIRequest(
 				"/v1/messages",
 				"/v1/embeddings",
 				"/v1/images/generations",
+				"/v1/search",
 			].includes(path))
 	) {
 		return failure(403, "AI route is not allowed by delegation");
@@ -538,7 +540,6 @@ function prepareResponsesRequest(
 			pending.push(child);
 		}
 	}
-	// Web search is the one hosted tool that reads nothing of the shared account.
 	if (
 		payload.tools !== undefined &&
 		(!Array.isArray(payload.tools) ||
@@ -546,14 +547,14 @@ function prepareResponsesRequest(
 				(tool: unknown) =>
 					!tool ||
 					typeof tool !== "object" ||
-					!["function", "custom", "web_search"].includes(
+					!["function", "custom"].includes(
 						String((tool as Record<string, unknown>).type),
 					),
 			))
 	) {
 		return failure(
 			400,
-			"Only client-executed function/custom tools and web_search are supported by the stateless Responses proxy",
+			"Only client-executed function/custom tools are supported by the stateless Responses proxy",
 		);
 	}
 	return JSON.stringify({ ...payload, store: false });

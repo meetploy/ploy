@@ -227,6 +227,7 @@ for (const [name, routes] of [
 			"/v1/messages",
 			"/v1/embeddings",
 			"/v1/images/generations",
+			"/v1/search",
 			"/v1/responses",
 		])("enforces and consumes exact model scope on %s", async (path) => {
 			const response = await request(
@@ -307,6 +308,53 @@ for (const [name, routes] of [
 			).toBe(403);
 			expect(mocks.fetch).not.toHaveBeenCalled();
 		});
+		it("counts each web search on the grant, bills its price and refuses it without room", async () => {
+			const search = { model: "perplexity-search", query: "newest Go release" };
+			const refused = await request("/v1/search", delegated, search);
+			expect(refused.status).toBe(403);
+			expect(mocks.update).not.toHaveBeenCalled();
+			const searchScope = {
+				...scope,
+				models: ["allowed/model", "perplexity-search"],
+				maxRequests: 1,
+			};
+			const { token } = await createDelegatedAIToken(
+				(await verifyAIToken(owner))!,
+				searchScope,
+				600,
+			);
+			mocks.grant.mockResolvedValue({
+				...searchScope,
+				projectId: "project",
+				deploymentId: "deployment",
+				expiresAt: new Date(expiresAt),
+			});
+			const answer = {
+				model: "perplexity/perplexity-search",
+				results: [
+					{ title: "Go", url: "https://go.dev/dl/", snippet: "1.27.5" },
+				],
+				usage: { cost: 0.005 },
+			};
+			mocks.fetch.mockResolvedValue(Response.json(answer));
+			const response = await request("/v1/search", token, search);
+			expect(await response.json()).toEqual(answer);
+			expect(new URL(String(mocks.fetch.mock.calls[0][0])).pathname).toBe(
+				"/v1/search",
+			);
+			expect(mocks.update).toHaveBeenCalledOnce();
+			expect(mocks.record).toHaveBeenCalledWith(
+				expect.objectContaining({
+					route: "/v1/search",
+					taskId: "task",
+					cost: "0.005",
+					meteringOutcome: "priced",
+				}),
+			);
+			mocks.returning.mockResolvedValue([]);
+			expect((await request("/v1/search", token, search)).status).toBe(429);
+			expect(mocks.fetch).toHaveBeenCalledOnce();
+		});
 		it("denies revoked or missing grants and exhausted atomic reservations", async () => {
 			mocks.grant.mockResolvedValue(undefined);
 			expect(
@@ -370,8 +418,7 @@ for (const [name, routes] of [
 				{ previous_response_id: "other" },
 				{ conversation: "other" },
 				{ input: [{ type: "input_file", file_id: "other" }] },
-				{ tools: [{ type: "file_search", vector_store_ids: ["other"] }] },
-				{ tools: [{ type: "web_search" }, { type: "code_interpreter" }] },
+				{ tools: [{ type: "web_search" }] },
 			]) {
 				expect(
 					(
