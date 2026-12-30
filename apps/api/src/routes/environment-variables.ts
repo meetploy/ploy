@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireProjectOrgRoleForMutations } from "@/middleware/organization-role.js";
 
 import {
+	and,
 	db,
 	eq,
 	EnvironmentVariableKind,
@@ -256,7 +257,8 @@ const updateEnvironmentVariableRoute = createRoute({
 					}),
 				},
 			},
-			description: "Environment variable already exists.",
+			description:
+				"The key already exists, or another request changed the variable.",
 		},
 	},
 });
@@ -532,9 +534,25 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 	const [updatedVariable] = await db
 		.update(tables.environmentVariable)
 		.set(updateData)
-		.where(eq(tables.environmentVariable.id, variableId))
+		.where(
+			// The checks above hold only for the row as it was read. Without this, a
+			// request could bring back a reserved name or uncover a secret after
+			// another one renamed the variable or made it secret.
+			and(
+				eq(tables.environmentVariable.id, variableId),
+				eq(tables.environmentVariable.key, variable.key),
+				eq(tables.environmentVariable.kind, variable.kind),
+			),
+		)
 		.returning()
 		.catch(rethrowDuplicateKey);
+
+	if (!updatedVariable) {
+		throw new HTTPException(409, {
+			message:
+				"This environment variable was changed by another request. Reload it and try again.",
+		});
+	}
 
 	logger.info("Environment variable updated", {
 		projectId,

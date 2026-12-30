@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "cee495b3-2586-4e4b-a0d5-8fd4ed1dbbb8",
+  "id": "9164d834-3939-4bf8-8e51-46bffb33413e",
   "prevIds": [
     "177ad236-8d21-44a8-81dd-6344f02cae30",
     "2d5501e4-c3f4-481e-9995-0b52a63d79e8",
@@ -21945,8 +21945,8 @@
           "opclass": null
         },
         {
-          "value": "key",
-          "isExpression": false,
+          "value": "md5(\"key\")",
+          "isExpression": true,
           "asc": true,
           "nullsFirst": false,
           "opclass": null

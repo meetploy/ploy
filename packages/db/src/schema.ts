@@ -2016,9 +2016,10 @@ export const environmentVariable = snakeCase.table(
 	},
 	(table) => [
 		index("environment_variable_project_id_idx").on(table.projectId),
+		// Hashed, since a name has no length limit and an index entry does.
 		uniqueIndex("environment_variable_project_id_key_idx").on(
 			table.projectId,
-			table.key,
+			sql`md5(${table.key})`,
 		),
 	],
 );

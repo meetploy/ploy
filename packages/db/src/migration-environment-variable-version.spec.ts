@@ -1,9 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { db, pool } from "./db.js";
 
@@ -15,9 +16,10 @@ const migration = readFileSync(
 	join(MIGRATIONS, String(folder), "migration.sql"),
 	"utf8",
 );
-const preflight = String(
-	migration.split("\n").find((line) => line.startsWith("--   SELECT")),
-).slice(2);
+const [preflight, replaced] = migration
+	.split("\n")
+	.filter((line) => line.startsWith("--   SELECT"))
+	.map((line) => line.slice(2));
 
 /** A schema of its own, with the table as it is before the migration. */
 const SCHEMA = "environment_variable_migration";
@@ -74,6 +76,51 @@ describe("environment variable version migration", () => {
 			cause: { message: expect.stringContaining("Nothing was changed") },
 		});
 		expect(await rows()).toEqual(before);
+	});
+
+	test("sees a duplicate that a writer has not committed yet", async () => {
+		await insert("1", "a", "TWICE");
+		let result: Promise<unknown> | undefined;
+		await own.transaction(async (tx) => {
+			await tx.execute(
+				sql`insert into environment_variable (id, project_id, key, value) values ('2', 'a', 'TWICE', '2')`,
+			);
+			result = migrate().then(
+				() => undefined,
+				(error: unknown) => error,
+			);
+			await vi.waitFor(async () => {
+				const waiting = await db.execute(
+					sql`select from pg_locks where relation = ${`${SCHEMA}.environment_variable`}::regclass and not granted`,
+				);
+				expect(waiting.rows).toHaveLength(1);
+			});
+		});
+		expect(await result).toMatchObject({
+			cause: { message: expect.stringContaining("Nothing was changed") },
+		});
+		expect(await rows()).toHaveLength(2);
+	});
+
+	test("accepts names too long for an index entry, before and after", async () => {
+		// Random, so that Postgres cannot compress it below the limit.
+		const long = randomBytes(10_000).toString("hex");
+		await insert("1", "a", long);
+		expect((await own.execute(sql.raw(preflight))).rows).toEqual([]);
+		await migrate();
+		await insert("2", "a", `${long}0`);
+		await expect(insert("3", "a", long)).rejects.toMatchObject({
+			cause: { code: "23505" },
+		});
+		expect((await rows()).map((row) => row.key)).toEqual([long, `${long}0`]);
+	});
+
+	test("finds stored variables that Ploy will replace", async () => {
+		await insert("1", "a", "PLOY_CONFIG_VERSIONS");
+		await insert("2", "a", "KEY");
+		expect((await own.execute(sql.raw(replaced))).rows).toEqual([
+			{ project_id: "a", id: "1" },
+		]);
 	});
 
 	test("keeps existing values without a version until they are written", async () => {

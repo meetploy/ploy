@@ -1,9 +1,12 @@
+import { randomBytes } from "node:crypto";
+
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
 import {
 	closeDatabase,
 	db,
+	EnvironmentVariableKind,
 	eq,
 	OrganizationRole,
 	sql,
@@ -179,6 +182,71 @@ describe("environment variable versions", () => {
 			),
 		);
 		expect(statuses.sort()).toEqual([201, 409]);
+	});
+
+	/** Sends a request that reads the row before, and writes it after, a change. */
+	async function requestDuring(
+		change: Partial<typeof tables.environmentVariable.$inferInsert>,
+		id: string,
+		body: Record<string, string>,
+	) {
+		let response: ReturnType<typeof request> | undefined;
+		await db.transaction(async (tx) => {
+			await tx
+				.update(tables.environmentVariable)
+				.set(change)
+				.where(eq(tables.environmentVariable.id, id));
+			response = request("PATCH", `/${id}`, body);
+			await vi.waitFor(
+				async () => {
+					const { rows } = await db.execute(
+						sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+					);
+					expect(rows).toHaveLength(1);
+				},
+				{ timeout: 5000 },
+			);
+		});
+		return await response!;
+	}
+
+	test("does not bring back a reserved name after a concurrent rename", async () => {
+		const key = "PLOY_COMMIT";
+		const [row] = await db
+			.insert(tables.environmentVariable)
+			.values({ projectId, key, value: "stored earlier" })
+			.returning();
+		const response = await requestDuring({ key: "MOVED" }, row.id, {
+			key,
+			value: "stale",
+		});
+		expect(response.status).toBe(409);
+		expect(await stored(key)).toBeUndefined();
+		expect(await stored("MOVED")).toMatchObject({ value: "stored earlier" });
+	});
+
+	test("does not uncover a variable that became secret meanwhile", async () => {
+		const created = await send("POST", "", {
+			key: "HIDDEN",
+			value: "one",
+			kind: "plaintext",
+		});
+		const response = await requestDuring(
+			{ kind: EnvironmentVariableKind.SECRET },
+			created.id,
+			{ kind: "plaintext" },
+		);
+		expect(response.status).toBe(409);
+		expect((await stored("HIDDEN"))?.value).toBeUndefined();
+	});
+
+	test("stores names too long for an index entry, once", async () => {
+		const key = `K${randomBytes(10_000).toString("hex").toUpperCase()}`;
+		const created = await send("POST", "", { key, value: "one" });
+		expect(created.version).toEqual(expect.any(String));
+		expect((await request("POST", "", { key, value: "two" })).status).toBe(409);
+		const other = await send("POST", "", { key: "SHORT", value: "one" });
+		expect((await request("PATCH", `/${other.id}`, { key })).status).toBe(409);
 	});
 
 	test("refuses names Ploy sets and gives existing ones no version", async () => {
