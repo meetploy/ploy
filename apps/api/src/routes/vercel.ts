@@ -39,6 +39,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { newConfigVersion } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -461,6 +462,7 @@ vercel.openapi(migrateRoute, async (c) => {
 						key: entry.key,
 						value: entry.value,
 						kind: EnvironmentVariableKind.SECRET,
+						...newConfigVersion(),
 					})),
 				);
 				environmentVariablesImported = resolved.importable.length;

@@ -2010,6 +2010,9 @@ export const environmentVariable = snakeCase.table(
 		kind: environmentVariableKindEnum()
 			.notNull()
 			.default(EnvironmentVariableKind.PLAINTEXT),
+		// Issued by newConfigVersion() for each write; null on older rows. Read it
+		// through validConfigVersion(), which rejects one left by another writer.
+		version: text(),
 	},
 	(table) => [index("environment_variable_project_id_idx").on(table.projectId)],
 );

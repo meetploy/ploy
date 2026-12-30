@@ -12,6 +12,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { newConfigVersion, validConfigVersion } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -26,6 +27,10 @@ const publicEnvironmentVariableSchema = z.object({
 	key: z.string(),
 	value: z.string().optional(),
 	kind: z.enum(["secret", "plaintext"]),
+	version: z.string().nullable().openapi({
+		description:
+			"Identifies the latest write of this variable. Random, never derived from the value. Null when the value was stored without one.",
+	}),
 });
 
 const createEnvironmentVariableSchema = z.object({
@@ -287,6 +292,7 @@ environmentVariables.openapi(listEnvironmentVariablesRoute, async (c) => {
 	const publicVariables = variables.map((v) => ({
 		...v,
 		value: v.kind === EnvironmentVariableKind.SECRET ? undefined : v.value,
+		version: validConfigVersion(v),
 	}));
 
 	return c.json({
@@ -374,6 +380,7 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 				kind === "secret"
 					? EnvironmentVariableKind.SECRET
 					: EnvironmentVariableKind.PLAINTEXT,
+			...newConfigVersion(),
 		})
 		.returning();
 
@@ -462,7 +469,7 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 		});
 	}
 
-	const updateData: Record<string, unknown> = {};
+	const updateData: Record<string, unknown> = { ...newConfigVersion() };
 	if (key !== undefined) {
 		updateData.key = key;
 	}

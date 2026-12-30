@@ -979,6 +979,7 @@ function environmentMetadata(
 		id: variable.id,
 		key: variable.key,
 		kind: variable.kind,
+		version: variable.version,
 		value: reveal ? (variable.value ?? null) : "[REDACTED]",
 	};
 }

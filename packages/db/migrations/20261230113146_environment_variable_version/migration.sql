@@ -1,0 +1,1 @@
+ALTER TABLE "environment_variable" ADD COLUMN "version" text;

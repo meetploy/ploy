@@ -9,6 +9,7 @@ import {
 	ProjectKind,
 	tables,
 } from "@meetploy/db";
+import { newConfigVersion } from "@meetploy/shared";
 
 import { resolveRoutes } from "./resolve.js";
 
@@ -229,6 +230,45 @@ describe("deployment-resolver /resolve — custom domains (integration)", () => 
 		expect(body.deploymentId).toBe(DEPLOYMENT_ID);
 		expect(body.environmentVariables?.PLOY_URL).toContain(SERVING_DOMAIN);
 		expect(body.environmentVariables?.PLOY_LIVE_URL).toContain(SERVING_DOMAIN);
+	});
+
+	it("resolves the version of each value beside it, on both hosts", async () => {
+		const write = newConfigVersion();
+		await db.insert(tables.environmentVariable).values([
+			{ projectId: PROJECT_ID, key: "VERSIONED", value: "one", ...write },
+			{ projectId: PROJECT_ID, key: "LEGACY", value: "old" },
+			// A project cannot vouch for its own values.
+			{
+				projectId: PROJECT_ID,
+				key: "PLOY_CONFIG_VERSIONS",
+				value: '{"LEGACY":"forged"}',
+			},
+		]);
+		const loaded = async (host: string) => {
+			const { environmentVariables = {} } = (await (
+				await resolveHost(host)
+			).json()) as ResolveBody;
+			return {
+				value: environmentVariables.VERSIONED,
+				versions: JSON.parse(environmentVariables.PLOY_CONFIG_VERSIONS),
+			};
+		};
+		const hosts = [SERVING_DOMAIN, `${BASE_URL}.ploy.localtest.me`];
+		for (const host of hosts) {
+			expect(await loaded(host)).toEqual({
+				value: "one",
+				versions: { VERSIONED: write.version },
+			});
+		}
+
+		// A write by an API without versions: the new value has none.
+		await db
+			.update(tables.environmentVariable)
+			.set({ value: "two", updatedAt: new Date(Date.now() + 1000) })
+			.where(eq(tables.environmentVariable.key, "VERSIONED"));
+		for (const host of hosts) {
+			expect(await loaded(host)).toEqual({ value: "two", versions: {} });
+		}
 	});
 
 	it("returns a 308 redirect instruction for a redirecting custom domain", async () => {

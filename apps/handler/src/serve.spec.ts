@@ -3869,6 +3869,69 @@ describe("Next.js ISR cache wiring", () => {
 			return { config, exports: setup.exports };
 		}
 
+		it("keeps reporting the version a worker was loaded with after a later write", async () => {
+			const { env, ctx } = loaderEnv({ version: 1, mainModule: "index.js" });
+			let write = "one";
+			// One handler replica: its loader runs the factory once per worker.
+			const replica = () => {
+				const workers = new Map<string, Promise<unknown>>();
+				return {
+					...(env as Record<string, unknown>),
+					loader: {
+						get: (id: string, load: () => Promise<unknown>) => ({
+							getEntrypoint: () => ({
+								fetch: async () => {
+									const config = workers.get(id) ?? load();
+									workers.set(id, config);
+									const loaded = (await config) as {
+										env: { vars: Record<string, string> };
+									};
+									return Response.json(loaded.env.vars);
+								},
+							}),
+						}),
+					},
+					internal: {
+						fetch: async () =>
+							Response.json({
+								projectId: "project",
+								deploymentId: "deployment",
+								projectKind: "dynamic",
+								organizationId: "org",
+								environmentVariables: {
+									KEY: `value ${write}`,
+									PLOY_CONFIG_VERSIONS: JSON.stringify({ KEY: write }),
+								},
+							}),
+					},
+					memoryCache: {
+						read: async (_key: string, load: () => Promise<unknown>) =>
+							((await load()) as { value: unknown }).value,
+					},
+				} as never;
+			};
+			const visit = async (target: never) => {
+				const response = await serveModule.default.fetch(
+					new Request("https://versions.example.com/"),
+					target,
+					ctx,
+				);
+				return (await response.json()) as Record<string, string>;
+			};
+			const loadedWith = (version: string) => ({
+				KEY: `value ${version}`,
+				PLOY_CONFIG_VERSIONS: JSON.stringify({ KEY: version }),
+			});
+
+			const running = replica();
+			expect(await visit(running)).toEqual(loadedWith("one"));
+			write = "two";
+			// The stored value moved on; this worker still runs the old one, and a
+			// replica that starts now runs the new one.
+			expect(await visit(running)).toEqual(loadedWith("one"));
+			expect(await visit(replica())).toEqual(loadedWith("two"));
+		});
+
 		describe("replaced deployments", () => {
 			afterEach(() => {
 				vi.useRealTimers();

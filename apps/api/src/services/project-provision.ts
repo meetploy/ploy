@@ -18,7 +18,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { isDevAiSandboxProject } from "@meetploy/shared";
+import { isDevAiSandboxProject, newConfigVersion } from "@meetploy/shared";
 import { getSourceProvider, SourceAuthError } from "@meetploy/source";
 
 import type { ProjectKind, ProjectVisibility } from "@meetploy/db";
@@ -248,6 +248,7 @@ export async function createProjectWithInitialDeployment(
 					key: variable.key,
 					value: variable.value,
 					kind: EnvironmentVariableKind.SECRET,
+					...newConfigVersion(),
 				})),
 			);
 		}
