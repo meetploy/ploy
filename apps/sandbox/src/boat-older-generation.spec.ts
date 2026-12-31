@@ -151,9 +151,10 @@ const otherOrganizationId = `older-other-org-${suffix}`;
 const policies = tables.sandboxProjectPolicy;
 const recipes = createBoatRecipeRoutes();
 const logError = vi.fn();
+const logWarn = vi.fn();
 const routes = createSandboxRoutes(manager, {
 	authorizeScope: async () => true,
-	logger: { info: () => {}, warn: () => {}, error: logError },
+	logger: { info: () => {}, warn: logWarn, error: logError },
 });
 
 let projectId: string;
@@ -323,7 +324,7 @@ async function record(externalId = "task") {
 	return row!;
 }
 
-/** Refused for this reason, which only the log of the service names. */
+/** Failed for this reason, which only the log of the service names. */
 async function expectFailure(
 	call: Promise<{ status: number }>,
 	reason: string,
@@ -331,6 +332,18 @@ async function expectFailure(
 	logError.mockClear();
 	expect((await call).status).toBe(500);
 	expect(JSON.stringify(logError.mock.calls)).toContain(reason);
+}
+
+/** Refused by the project's policy: the caller's to solve, so not an error. */
+async function expectPolicyRefusal(
+	call: Promise<{ status: number }>,
+	reason: string,
+) {
+	logError.mockClear();
+	logWarn.mockClear();
+	expect((await call).status).toBe(409);
+	expect(JSON.stringify(logWarn.mock.calls)).toContain(reason);
+	expect(logError).not.toHaveBeenCalled();
 }
 
 const machineOf = async () => machines.get((await record()).containerId!)!;
@@ -504,7 +517,7 @@ describe("the lifetime is limited by the present policy", () => {
 		await machine();
 		await approveLifetime(approved);
 		await pause();
-		await expectFailure(
+		await expectPolicyRefusal(
 			command({ ttlSeconds: refused }),
 			"execution limits exceed",
 		);
@@ -579,9 +592,9 @@ describe("refused as before", () => {
 	/** Neither a running nor a paused one goes on; Boat hears of no start. */
 	async function expectRefused(reason = "generation is incompatible") {
 		const before = await record();
-		await expectFailure(command(), reason);
+		await expectPolicyRefusal(command(), reason);
 		await pause();
-		await expectFailure(command(), reason);
+		await expectPolicyRefusal(command(), reason);
 		expect(creates()).toEqual([]);
 		expect(resumes()).toEqual([]);
 		const { image, launchPolicyKey, containerId } = await record();
