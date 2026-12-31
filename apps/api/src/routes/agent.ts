@@ -261,6 +261,20 @@ const chatRequestSchema = z.object({
 		.default([]),
 });
 
+/**
+ * The model provider and Postgres refuse NUL characters. The conversation
+ * history is cleaned instead, so that one bad question does not block the rest.
+ */
+function assertNoNul(texts: Record<string, string | undefined>) {
+	for (const [name, text] of Object.entries(texts)) {
+		if (text?.includes("\0")) {
+			throw new HTTPException(400, {
+				message: `${name} contains a NUL character, which is not supported. Remove it and try again.`,
+			});
+		}
+	}
+}
+
 const chatResponseSchema = z.object({
 	response: z.string(),
 	toolCalls: z
@@ -320,6 +334,8 @@ agent.openapi(chatRoute, async (c) => {
 		currentPath,
 		conversationHistory,
 	} = c.req.valid("json");
+	assertNoNul({ message, organizationId, projectId, currentPath });
+	assertNoNul({ message, organizationId, projectId, currentPath });
 
 	const orgIds = await getAccessibleOrganizationIds(user.id, organizationId);
 	await assertAssistantLimit(user.id, organizationId);
@@ -456,6 +472,7 @@ agent.openapi(streamChatRoute, async (c) => {
 		currentPath,
 		conversationHistory,
 	} = c.req.valid("json");
+	assertNoNul({ message, organizationId, projectId, currentPath });
 
 	const orgIds = await getAccessibleOrganizationIds(user.id, organizationId);
 	await assertAssistantLimit(user.id, organizationId);

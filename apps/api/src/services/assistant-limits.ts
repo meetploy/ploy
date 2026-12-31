@@ -25,9 +25,15 @@ interface HistoryMessage {
 	content: string;
 }
 
-/** Cut without splitting a character in half. */
+/**
+ * Cut without splitting a character in half. NUL characters are left out,
+ * since the model provider refuses a request that contains one.
+ */
 function cut(text: string, length: number): string {
-	return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
+	return text
+		.replaceAll("\0", "")
+		.slice(0, length)
+		.replace(/[\uD800-\uDBFF]$/, "");
 }
 
 /**
