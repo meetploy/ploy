@@ -1592,9 +1592,8 @@ export const inviteCodeUsage = snakeCase.table(
 		inviteCodeId: cText()
 			.notNull()
 			.references(() => inviteCode.id, { onDelete: "cascade" }),
-		userId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// Kept without its user when the account is deleted, so the code stays used.
+		userId: cText().references(() => user.id, { onDelete: "set null" }),
 		usedAt: timestamp().notNull().defaultNow(),
 	},
 	(table) => [

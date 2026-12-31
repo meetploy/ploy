@@ -3,6 +3,8 @@ import { randomInt } from "node:crypto";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { redeemInviteCode } from "@/lib/billing.js";
+
 import {
 	db,
 	inArray,
@@ -126,6 +128,26 @@ describe("account deletion keeps an organization owner", () => {
 		expect(await organizationStatus(organizationId)).toBe(
 			OrganizationStatus.DELETED,
 		);
+	});
+
+	test("deleting an account keeps its invite code used", async () => {
+		const [code] = await db
+			.insert(tables.inviteCode)
+			.values({ code: `delete-${crypto.randomUUID()}` })
+			.returning();
+		try {
+			await db
+				.insert(tables.inviteCodeUsage)
+				.values({ inviteCodeId: code.id, userId: ownerId });
+
+			expect((await deleteAccount()).status).toBe(200);
+
+			expect(await redeemInviteCode(otherId, code.code)).toBe("used");
+		} finally {
+			await db
+				.delete(tables.inviteCode)
+				.where(inArray(tables.inviteCode.id, [code.id]));
+		}
 	});
 
 	async function createProjectWithResources() {

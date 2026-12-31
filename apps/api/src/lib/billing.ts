@@ -17,6 +17,7 @@ import {
 import { logger } from "@meetploy/logger";
 import { isPaidPlan } from "@meetploy/shared";
 
+import type { Transaction } from "@/lib/organization-owners.js";
 import type Stripe from "stripe";
 
 export const TRIAL_PERIOD_DAYS = 7;
@@ -98,16 +99,29 @@ export async function assertProjectOrganizationActive(
 }
 
 /**
+ * Keeps an organization from being created while its owner redeems a code. It
+ * would miss the activation, and the used code could not be entered again.
+ */
+async function lockBetaAccess(tx: Transaction, userId: string): Promise<void> {
+	await tx.execute(
+		sql`SELECT pg_advisory_xact_lock(hashtextextended(${`beta-access:${userId}`}, 0))`,
+	);
+}
+
+/**
  * When a user creates an organization, it starts activated only if payment is
  * not required or the user is a beta tester with a redeemed invite code.
+ * Create the organization and its owner in the same transaction.
  */
 export async function activatedAtForNewOrganization(
+	tx: Transaction,
 	userId: string,
 ): Promise<Date | null> {
 	if (!isSignupPaymentRequired()) {
 		return new Date();
 	}
-	const redeemed = await db.query.inviteCodeUsage.findFirst({
+	await lockBetaAccess(tx, userId);
+	const redeemed = await tx.query.inviteCodeUsage.findFirst({
 		where: { userId },
 		columns: { id: true },
 	});
@@ -254,7 +268,8 @@ export type RedeemInviteCodeResult = "redeemed" | "invalid" | "used";
 
 /**
  * Redeems a one-use invite code for the user, which waives the card
- * requirement at signup. Redeeming a code the user already holds succeeds.
+ * requirement at signup. A used code is refused for everyone, including the
+ * user who redeemed it, and stays used after their account is deleted.
  */
 export async function redeemInviteCode(
 	userId: string,
@@ -275,18 +290,17 @@ export async function redeemInviteCode(
 
 		const usage = await tx.query.inviteCodeUsage.findFirst({
 			where: { inviteCodeId: inviteCode.id },
-			columns: { userId: true },
+			columns: { id: true },
 		});
-		if (usage && usage.userId !== userId) {
+		if (usage) {
 			return "used";
 		}
 
-		if (!usage) {
-			await tx.insert(tables.inviteCodeUsage).values({
-				inviteCodeId: inviteCode.id,
-				userId,
-			});
-		}
+		await lockBetaAccess(tx, userId);
+		await tx.insert(tables.inviteCodeUsage).values({
+			inviteCodeId: inviteCode.id,
+			userId,
+		});
 
 		// Beta access unlocks the organizations the user owns.
 		const owned = await tx.query.userOrganization.findMany({
