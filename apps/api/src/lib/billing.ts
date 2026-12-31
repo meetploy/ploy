@@ -296,6 +296,15 @@ export async function redeemInviteCode(
 	return await db.transaction(async (tx) => {
 		await lockInviteCode(tx, inviteCode.id);
 
+		// An admin may have deleted the code before the lock was acquired.
+		const current = await tx.query.inviteCode.findFirst({
+			where: { id: inviteCode.id, code: code.trim() },
+			columns: { id: true },
+		});
+		if (!current) {
+			return "invalid";
+		}
+
 		const usage = await tx.query.inviteCodeUsage.findFirst({
 			where: { inviteCodeId: inviteCode.id },
 			columns: { id: true },

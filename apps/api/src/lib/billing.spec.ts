@@ -5,6 +5,7 @@ import {
 	describe,
 	expect,
 	test,
+	vi,
 } from "vitest";
 
 import {
@@ -12,6 +13,7 @@ import {
 	eq,
 	OrganizationPlan,
 	OrganizationRole,
+	sql,
 	tables,
 } from "@meetploy/db";
 
@@ -19,6 +21,7 @@ import {
 	activatedAtForNewOrganization,
 	assertOrganizationActive,
 	assertProjectOrganizationActive,
+	lockInviteCode,
 	redeemInviteCode,
 	syncOrganizationSubscription,
 	userNeedsPaymentMethod,
@@ -266,6 +269,30 @@ describe("redeemInviteCode", () => {
 				activatedAtForNewOrganization(tx, OTHER_USER_ID),
 			),
 		).toBeNull();
+	});
+
+	test("refuses a code that is deleted while the redemption waits for it", async () => {
+		const code = await db.query.inviteCode.findFirst({ where: { code: CODE } });
+		let redemption: Promise<string> | undefined;
+		await db.transaction(async (tx) => {
+			await lockInviteCode(tx, code?.id ?? "");
+			redemption = redeemInviteCode(USER_ID, CODE);
+			await vi.waitFor(
+				async () => {
+					const waiting = await db.execute(
+						sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+					);
+					expect(waiting.rows).toHaveLength(1);
+				},
+				{ timeout: 5000 },
+			);
+			await tx
+				.delete(tables.inviteCode)
+				.where(eq(tables.inviteCode.code, CODE));
+		});
+
+		expect(await redemption).toBe("invalid");
+		expect((await organization())?.activatedAt).toBeNull();
 	});
 
 	test("activates an organization that is created during the redemption", async () => {
