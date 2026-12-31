@@ -1079,9 +1079,108 @@ describe("BoatRuntime destroy", () => {
 					confirm,
 				);
 				expect(outcome).toBeUndefined();
-				expect(endedAfter).toBeLessThan(30_000);
+				expect(endedAfter).toBe(25_000);
 			},
 		);
+
+		/** Boat answers each read after `takesMs`, with the status at that moment. */
+		const erasedAt = (completedMs: number, takesMs = 0) => {
+			const started = Date.now();
+			const readsAt: number[] = [];
+			const read = async () => {
+				readsAt.push(Date.now() - started);
+				if (takesMs > 0) {
+					await new Promise((resolve) => setTimeout(resolve, takesMs));
+				}
+				return erase(
+					Date.now() - started >= completedMs ? "completed" : "pending",
+				);
+			};
+			return { read, readsAt };
+		};
+
+		test("the last read is at second 24: a completion after it is none", async () => {
+			const inTime = erasedAt(24_000);
+			expect(await destroy(inTime.read, confirm)).toEqual({
+				outcome: "erased",
+				endedAfter: 24_000,
+			});
+			for (const completedMs of [24_001, 25_000, 26_000]) {
+				const late = erasedAt(completedMs);
+				expect(await destroy(late.read, confirm)).toEqual({
+					outcome: undefined,
+					endedAfter: 25_000,
+				});
+				expect(late.readsAt).toHaveLength(13);
+				expect(late.readsAt.at(-1)).toBe(24_000);
+			}
+		});
+
+		test.each([
+			[24_999, "erased", 24_999],
+			[25_000, undefined, 25_000],
+			[25_001, undefined, 25_000],
+			[60_000, undefined, 25_000],
+		])(
+			"a read that takes %i ms and says completed gives %s",
+			async (takesMs, outcome, endedAfter) => {
+				const { read, readsAt } = erasedAt(0, takesMs);
+				expect(await destroy(read, confirm)).toEqual({ outcome, endedAfter });
+				expect(readsAt).toEqual([0]);
+			},
+		);
+
+		test("a read that never ends is aborted at the deadline", async () => {
+			const signals: AbortSignal[] = [];
+			const { api } = fakeApi({
+				deleteSandbox: async () => erase("pending"),
+				getDeletionOperation: async (
+					_request: unknown,
+					{ signal }: { signal: AbortSignal },
+				) => {
+					signals.push(signal);
+					return await new Promise(() => {});
+				},
+			});
+			const outcome = new BoatRuntime({ api }).destroy(
+				handle,
+				"",
+				"record",
+				confirm,
+			);
+			await vi.advanceTimersByTimeAsync(24_999);
+			expect(signals.map(({ aborted }) => aborted)).toEqual([false]);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
+			expect(await outcome).toBeUndefined();
+		});
+
+		test("the time of the delete request counts too", async () => {
+			const slowDelete = (ms: number) => async () => {
+				await new Promise((resolve) => setTimeout(resolve, ms));
+				return erase("pending");
+			};
+			const read = vi.fn(async () => erase("completed"));
+			expect(await destroy(read, confirm, slowDelete(24_999))).toEqual({
+				outcome: "erased",
+				endedAfter: 24_999,
+			});
+			read.mockClear();
+			expect(await destroy(read, confirm, slowDelete(25_000))).toEqual({
+				outcome: undefined,
+				endedAfter: 25_000,
+			});
+			expect(read).not.toHaveBeenCalled();
+		});
+
+		test("without a receipt the wait and its reads are as before", async () => {
+			const { read, readsAt } = erasedAt(Infinity);
+			expect(await destroy(read)).toEqual({
+				outcome: undefined,
+				endedAfter: 62_000,
+			});
+			expect(readsAt).toHaveLength(32);
+		});
 
 		test("an unreadable status is none, but is read again", async () => {
 			const failing = () => Promise.reject(new Error("unreadable"));

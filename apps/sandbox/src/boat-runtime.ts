@@ -92,7 +92,10 @@ export const PROVISION_TIMEOUT_MS = 120_000;
 /** Client-side slack on top of Boat's own command timeout before giving up. */
 const COMMAND_GRACE_MS = 30_000;
 const DELETE_SETTLE_TIMEOUT_MS = 60_000;
-/** The same if the caller wants to be told of it: the API gives up after 45 s. */
+/**
+ * Total time of a deletion whose caller wants a receipt, the request included:
+ * the API gives up after 45 s.
+ */
 const CONFIRM_ERASURE_TIMEOUT_MS = 25_000;
 const MAX_ENV_VARS = 100;
 const MAX_ENV_BYTES = 64 * 1024;
@@ -1229,6 +1232,7 @@ export class BoatRuntime implements SandboxRuntime {
 		if (!handle || !isBoatId(handle)) {
 			return;
 		}
+		const confirmBy = Date.now() + CONFIRM_ERASURE_TIMEOUT_MS;
 		// Permanent deletion: the machine, its snapshots and content are erased in
 		// the background. Unlike stop(), nothing is retained for a later resume.
 		let operationId: string;
@@ -1266,46 +1270,81 @@ export class BoatRuntime implements SandboxRuntime {
 		await this.settleRefusal(handle, "accepted");
 		// Follow the erase briefly so failures show up in logs. Data can legitimately
 		// outlive this (e.g. waiting for upload links to expire), so don't block on it.
-		const isConfirming = options?.confirmErasure === true;
-		const deadline =
-			Date.now() +
-			(isConfirming ? CONFIRM_ERASURE_TIMEOUT_MS : DELETE_SETTLE_TIMEOUT_MS);
+		if (options?.confirmErasure) {
+			return await this.confirmErasure(handle, operationId, confirmBy);
+		}
+		const deadline = Date.now() + DELETE_SETTLE_TIMEOUT_MS;
 		for (;;) {
 			const { operation } = await this.api
-				.getDeletionOperation(
-					{ operationId },
-					...(isConfirming
-						? [
-								{
-									signal: AbortSignal.timeout(
-										Math.max(1, deadline - Date.now()),
-									),
-								},
-							]
-						: []),
-				)
+				.getDeletionOperation({ operationId })
 				.catch(() => ({ operation: undefined }));
-			if (operation?.status === "completed") {
-				// Only this erase, of this machine, counts as the caller's receipt.
-				return isConfirming &&
-					operation.id === operationId &&
-					operation.targetId === handle
-					? "erased"
-					: undefined;
-			}
-			// A failed read says nothing; only a caller who waits for it asks again.
-			if (!operation && !isConfirming) {
+			if (!operation || operation.status === "completed") {
 				return;
 			}
 			if (Date.now() > deadline) {
 				this.logger.info("Boat sandbox deletion still in progress", {
 					sandboxId: handle,
-					status: operation?.status,
-					stage: operation?.stage,
+					status: operation.status,
+					stage: operation.stage,
 				});
 				return;
 			}
 			await new Promise((resolve) => setTimeout(resolve, 2000));
+		}
+	}
+
+	/**
+	 * "erased" only if Boat reports this erase, of this machine, as completed and
+	 * the answer arrives before `deadline`. A failed read says nothing and is
+	 * asked again. No read starts at or after the deadline, and none outlasts it.
+	 */
+	private async confirmErasure(
+		handle: string,
+		operationId: string,
+		deadline: number,
+	): Promise<"erased" | undefined> {
+		const remaining = () => deadline - Date.now();
+		while (remaining() > 0) {
+			const operation = await this.readDeletion(operationId, remaining());
+			if (remaining() <= 0) {
+				break;
+			}
+			if (operation?.status === "completed") {
+				return operation.id === operationId && operation.targetId === handle
+					? "erased"
+					: undefined;
+			}
+			const pauseMs = Math.min(2000, remaining());
+			await new Promise((resolve) => setTimeout(resolve, pauseMs));
+		}
+		this.logger.info("Boat sandbox erase not confirmed in time", {
+			sandboxId: handle,
+		});
+		return undefined;
+	}
+
+	/** Undefined if the read fails or takes `timeoutMs` or longer. */
+	private async readDeletion(operationId: string, timeoutMs: number) {
+		const controller = new AbortController();
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			const { operation } = await Promise.race([
+				this.api.getDeletionOperation(
+					{ operationId },
+					{ signal: controller.signal },
+				),
+				new Promise<never>((_resolve, reject) => {
+					timer = setTimeout(() => {
+						reject(new Error("No answer in time"));
+						controller.abort();
+					}, timeoutMs);
+				}),
+			]);
+			return operation;
+		} catch {
+			return undefined;
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 
