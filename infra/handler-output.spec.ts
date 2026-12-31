@@ -57,8 +57,8 @@ const WORKER =
 	"namespace = loader; name = d-project-deployment-bindings:v1:0f3a-sv:TARGET:deployment2-logs:off";
 
 // The first one is what v1.20261012.1-ploy.11 writes. The others come from
-// steebchen/workerd#7, #12 (the process) and #13 (native memory). Log metrics
-// read the name and the numbers.
+// steebchen/workerd#7, #12 (the process), #13 (native memory) and #14 (all
+// workers). Log metrics read the name and the numbers.
 it.each([
 	`evicted dynamic Worker from loader cache; ${WORKER}; memoryUsage = 786487; totalCachedMemory = 0; maxCachedMemory = 1`,
 	`evicted dynamic Worker from loader cache; ${WORKER}; memoryUsage = 786487; totalCachedMemory = 0; maxCachedMemory = 1; droppedWorkers = 2; droppedMemory = 1572974`,
@@ -70,6 +70,8 @@ it.each([
 	`paused dynamic Worker after repeated stops at its memory limit; ${WORKER}; stops = 2; pauseSeconds = 5`,
 	`canceled background work of a dynamic Worker that nothing uses any more; ${WORKER}`,
 	`Worker reached the heap limit; the process ends if it cannot free memory; ${WORKER}; memoryUsage = 4294967296; heapLimit = 4345298944`,
+	`memory of each loaded dynamic Worker; namespace = loader; processMegabytes = 1200; workers = 9; workerMegabytes = 700; otherWorkers = 5; otherMegabytes = 90; ${WORKER.replace("namespace = loader; ", "")}; megabytes = 400; liveMegabytes = 310; ageSeconds = 900; droppedForSeconds = 20; name = d-project-deployment2; megabytes = 210; ageSeconds = 60; name = d-project-deployment3; megabytes = loading; ageSeconds = 1`,
+	"memory of each loaded dynamic Worker; namespace = loader; processMegabytes = 90; workers = 0; workerMegabytes = 0; otherWorkers = 0; otherMegabytes = 0",
 	"Worker reached the heap limit; the process ends if it cannot free memory; name = handler; memoryUsage = 4294967296; heapLimit = 4345298944",
 	`would drop dynamic Worker over its memory budget with its native memory; ${WORKER}; memoryUsage = 42375063; ageSeconds = 140; estimatedNativeMemory = 211651359; teeBufferMemory = 0; memoryBudget = 536870912`,
 	"estimated the native memory of dynamic Workers; namespace = loader; workers = 2; estimatedNativeMemory = 213338705; teeBufferMemory = 0; unaccountedMemory = 251591658; longestCheckMicros = 12680",

@@ -96,8 +96,11 @@ esac`,
 		expect(configured).toBe("cache=1000 target=2000");
 	});
 
-	it("applies the native memory report without any other value", () => {
-		expect(start({ WORKER_NATIVE_MEMORY_REPORT: "1" })).toMatchObject({
+	it.each([
+		{ WORKER_NATIVE_MEMORY_REPORT: "1" },
+		{ WORKER_MEMORY_REPORT_SECONDS: "600" },
+	])("applies a memory report without any other value: %o", (env) => {
+		expect(start(env)).toMatchObject({
 			started: true,
 			configured: "cache= target=",
 		});
