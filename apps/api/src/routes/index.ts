@@ -1,5 +1,6 @@
 import { apiAuth as auth } from "@/auth/config.js";
 import { requireActiveAccount } from "@/middleware/activation.js";
+import { pauseActions } from "@/middleware/paused-actions.js";
 import { createExecutionInitialGateway } from "@/services/execution-initial.js";
 import { executionRegistrationGateway } from "@/services/execution-registration.js";
 import { relayPrivateProfiles } from "@/services/private-profiles.js";
@@ -66,6 +67,8 @@ export const routes = createRepositoryBrokerPublicGateway(
 )
 	.route("/execution-backends", executionRegistrationGateway)
 	.route("/execution-backends", createExecutionInitialGateway());
+
+pauseActions(routes);
 
 // Middleware to verify authentication
 routes.use("/*", async (c, next) => {
