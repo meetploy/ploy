@@ -4,6 +4,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { lockInviteCode } from "@/lib/billing.js";
 import { adminMiddleware } from "@/middleware/admin.js";
 import { escapeLikePattern } from "@/utils/escape-like-pattern.js";
 
@@ -367,23 +368,45 @@ const deleteInviteCode = createRoute({
 			},
 			description: "Invite code not found.",
 		},
+		409: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "A used invite code cannot be deleted.",
+		},
 	},
 });
 
 adminInviteCodes.openapi(deleteInviteCode, async (c) => {
 	const { id } = c.req.valid("param");
 
-	const inviteCode = await db.query.inviteCode.findFirst({
-		where: {
-			id: { eq: id },
-		},
+	await db.transaction(async (tx) => {
+		await lockInviteCode(tx, id);
+		const inviteCode = await tx.query.inviteCode.findFirst({
+			where: { id },
+			columns: { id: true },
+		});
+		if (!inviteCode) {
+			throw new HTTPException(404, { message: "Invite code not found" });
+		}
+
+		// Deleting a used code would let the same code be created and used again.
+		const usage = await tx.query.inviteCodeUsage.findFirst({
+			where: { inviteCodeId: id },
+			columns: { id: true },
+		});
+		if (usage) {
+			throw new HTTPException(409, {
+				message: "A used invite code cannot be deleted",
+			});
+		}
+
+		await tx.delete(tables.inviteCode).where(eq(tables.inviteCode.id, id));
 	});
-
-	if (!inviteCode) {
-		throw new HTTPException(404, { message: "Invite code not found" });
-	}
-
-	await db.delete(tables.inviteCode).where(eq(tables.inviteCode.id, id));
 
 	return c.json({ message: "Invite code deleted successfully" });
 });
