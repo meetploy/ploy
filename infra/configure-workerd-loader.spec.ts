@@ -20,6 +20,7 @@ describe("configure-workerd-loader.sh", () => {
 	let supported: string;
 	let unsupported: string;
 	let withTarget: string;
+	let withReport: string;
 
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), "configure-workerd-loader-"));
@@ -36,6 +37,11 @@ describe("configure-workerd-loader.sh", () => {
 		writeFileSync(
 			withTarget,
 			"\0maxCachedMemoryBytes\0workerMemoryLimitBytes\0processMemoryTargetBytes\0",
+		);
+		withReport = join(dir, "workerd-with-report");
+		writeFileSync(
+			withReport,
+			"\0maxCachedMemoryBytes\0workerMemoryLimitBytes\0processMemoryTargetBytes\0reportNativeMemory\0",
 		);
 	});
 
@@ -106,7 +112,24 @@ describe("configure-workerd-loader.sh", () => {
 		expect(loader()).not.toContain("processMemoryTargetBytes");
 	});
 
+	it("reports native memory only if it is asked to", () => {
+		configure(withReport, "");
+		expect(loader()).toMatch(/, reportNativeMemory = false$/);
+		configure(withReport, "", { WORKER_NATIVE_MEMORY_REPORT: "1" });
+		expect(loader()).toMatch(/, reportNativeMemory = true$/);
+	});
+
+	it("leaves the report out for a build that does not know it", () => {
+		const message = "cannot estimate the native memory";
+		expect(configure(withTarget, "")).not.toContain(message);
+		expect(
+			configure(withTarget, "", { WORKER_NATIVE_MEMORY_REPORT: "1" }),
+		).toContain(message);
+		expect(loader()).toMatch(/, processMemoryTargetBytes = 0$/);
+	});
+
 	it.each([
+		["100", { WORKER_NATIVE_MEMORY_REPORT: "yes" }],
 		["100", { WORKER_MEMORY_BUDGET_BYTES: "512Mi" }],
 		["100", { HANDLER_MEMORY_TARGET_BYTES: "60%" }],
 		["1e9", {}],
