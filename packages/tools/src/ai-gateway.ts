@@ -174,6 +174,7 @@ function routeAllowed(path: string, method: string): boolean {
 			"/v1/messages",
 			"/v1/embeddings",
 			"/v1/images/generations",
+			"/v1/search",
 		].includes(path) ||
 			/^\/v[134]\/ai\/language-model$/.test(path))
 	);
@@ -260,6 +261,7 @@ export async function proxyAIRequest(
 				"/v1/messages",
 				"/v1/embeddings",
 				"/v1/images/generations",
+				"/v1/search",
 			].includes(path))
 	) {
 		return failure(403, "AI route is not allowed by delegation");
