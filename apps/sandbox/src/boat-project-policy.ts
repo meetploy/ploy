@@ -251,7 +251,9 @@ export async function resolveNativeProjectLaunch(
 		template: stored.templateName!,
 		templateSnapshotId: stored.templateSnapshotId!,
 		capabilityProfile: "isolated",
-		machineType: launch?.machineType ?? "small",
+		// An operator's resume keeps the size the machine has.
+		machineType:
+			launch?.machineType ?? (launch?.resumeOnly ? undefined : "small"),
 		ttlSeconds,
 		launchPolicyKey: presentKey,
 	};

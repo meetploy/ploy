@@ -15,6 +15,7 @@ import { inspectSandbox } from "./inspection.js";
 import {
 	SandboxCreationPendingError,
 	SandboxCreationRefusedError,
+	SandboxGuardError,
 	SandboxLaunchError,
 } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
@@ -49,6 +50,7 @@ import type {
 	SandboxCreationBinding,
 	SandboxDeletion,
 	SandboxDeletionState,
+	SandboxGuard,
 	SandboxInfo,
 	SandboxInspection,
 	SandboxInspectOptions,
@@ -371,11 +373,15 @@ export class SandboxManager {
 		scope: SandboxScope,
 		launch: SandboxLaunchOptions | undefined,
 	): Promise<SandboxRecord> {
-		return (
-			(await this.reuseRunning(scope, launch)) ??
-			(await this.withLifecycleLock(scope, () =>
-				this.doEnsureRunning(scope, launch),
-			))
+		const running = await this.reuseRunning(scope, launch);
+		if (running) {
+			return running;
+		}
+		if (launch?.requireRunning) {
+			throw new SandboxGuardError("not_running");
+		}
+		return await this.withLifecycleLock(scope, () =>
+			this.doEnsureRunning(scope, launch),
 		);
 	}
 
@@ -477,10 +483,20 @@ export class SandboxManager {
 		scope: SandboxScope,
 		launch?: SandboxLaunchOptions,
 	): Promise<SandboxRecord> {
-		const existing = await this.settleExpiredCreation(
-			scope,
-			await this.store.find(scope),
-		);
+		const found = await this.store.find(scope);
+		if (launch?.resumeOnly) {
+			if (!this.runtime.enforcesResumeOnly) {
+				throw new SandboxGuardError("guard_unsupported");
+			}
+			if (
+				!found?.containerId ||
+				found.status === "destroyed" ||
+				found.creationAttempt?.allocatedHandle === null
+			) {
+				throw new SandboxGuardError("not_resumable");
+			}
+		}
+		const existing = await this.settleExpiredCreation(scope, found);
 		// Retrying a previously persisted provisioning record is recovery too.
 		const kind =
 			existing && existing.status !== "destroyed"
@@ -763,6 +779,15 @@ export class SandboxManager {
 	 */
 	get launchMachineType(): boolean {
 		return this.runtime.appliesLaunchMachineType === true;
+	}
+
+	/** The operator guards this manager and its runtime honor. */
+	get guards(): SandboxGuard[] {
+		return [
+			"require-running",
+			...(this.runtime.enforcesResumeOnly ? (["resume-only"] as const) : []),
+			...(this.runtime.confirmsErasure ? (["confirm-erasure"] as const) : []),
+		];
 	}
 
 	/** Whether the provider could start a sandbox now; see {@link StartCheck}. */
@@ -1840,12 +1865,22 @@ export class SandboxManager {
 	/**
 	 * `destroy` for callers that tell a refused deletion apart. `deletion` is left
 	 * out if it could not be read; the deletion itself then went through.
+	 * `erased` is set only with `confirmErasure`, and only if the provider reported
+	 * the erase as completed; without it nothing is known about the files.
 	 */
 	async requestDeletion(
 		scope: SandboxScope,
 		idleBefore?: Date,
-	): Promise<{ destroyed: boolean; deletion?: SandboxDeletion }> {
+		options?: { confirmErasure?: boolean },
+	): Promise<{
+		destroyed: boolean;
+		deletion?: SandboxDeletion;
+		erased?: true;
+	}> {
 		assertGenericExecutionScope(scope);
+		if (options?.confirmErasure && !this.runtime.confirmsErasure) {
+			throw new SandboxGuardError("guard_unsupported");
+		}
 		const protectedRecord = await this.store.find(scope);
 		if (protectedRecord?.protectedLease) {
 			if (
@@ -1895,6 +1930,7 @@ export class SandboxManager {
 				existing.containerId,
 				existing.volumeName,
 				existing.id,
+				...(options?.confirmErasure ? [{ confirmErasure: true }] : []),
 			);
 			this.runtimeEnv.delete(existing.id);
 			await this.store.update(existing.id, {
@@ -1904,11 +1940,12 @@ export class SandboxManager {
 			});
 			// Also a refusal of an earlier machine of this sandbox.
 			const deletion =
-				outcome ??
-				(await this.deletionOf(
-					existing.id,
-					existing.containerId ? "accepted" : "none",
-				));
+				outcome === "refused"
+					? outcome
+					: await this.deletionOf(
+							existing.id,
+							existing.containerId ? "accepted" : "none",
+						);
 			// Without a machine of its own, the refusal is all that happened here.
 			if (
 				outcome === "refused" ||
@@ -1920,7 +1957,13 @@ export class SandboxManager {
 				return { destroyed: false, deletion };
 			}
 			this.logger.info("Sandbox destroyed", { sandboxId: existing.id });
-			return { destroyed: true, deletion };
+			return {
+				destroyed: true,
+				deletion,
+				...(outcome === "erased" && deletion === "accepted"
+					? { erased: true as const }
+					: {}),
+			};
 		});
 	}
 

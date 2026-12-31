@@ -228,10 +228,13 @@ export interface SandboxLaunchOptions {
 	capabilityProfile?: SandboxCapabilityProfile;
 	launchPolicyKey?: string;
 	/**
-	 * Set by the project policy only: go on with the existing machine in the size
-	 * it has, or fail. Never create one, and leave the record as it was on failure.
+	 * Set by the project policy or an operator: go on with the existing machine in
+	 * the size it has, or fail. Never create one, and leave the record as it was on
+	 * failure.
 	 */
 	resumeOnly?: boolean;
+	/** Set by an operator only: use the machine if it runs, else fail. Never start one. */
+	requireRunning?: boolean;
 	sleepAfterS?: number;
 	keepAlive?: boolean;
 	envVars?: Record<string, string>;

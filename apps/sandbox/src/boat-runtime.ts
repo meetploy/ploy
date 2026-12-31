@@ -92,6 +92,8 @@ export const PROVISION_TIMEOUT_MS = 120_000;
 /** Client-side slack on top of Boat's own command timeout before giving up. */
 const COMMAND_GRACE_MS = 30_000;
 const DELETE_SETTLE_TIMEOUT_MS = 60_000;
+/** The same if the caller wants to be told of it: the API gives up after 45 s. */
+const CONFIRM_ERASURE_TIMEOUT_MS = 25_000;
 const MAX_ENV_VARS = 100;
 const MAX_ENV_BYTES = 64 * 1024;
 const RESERVED_ENV =
@@ -501,6 +503,9 @@ export class BoatRuntime implements SandboxRuntime {
 	readonly enforcesLaunchTtl = true;
 	// Both send spec.machineType as Boat's machine type too.
 	readonly appliesLaunchMachineType = true;
+	// `launch` refuses before a create, and Boat reports how an erase ended.
+	readonly enforcesResumeOnly = true;
+	readonly confirmsErasure = true;
 	// Boat command cwd + file paths are relative to the sandbox work directory.
 	readonly workdir = ".";
 	// Boat runs commands as a non-root user, so /var/run isn't writable; keep
@@ -1219,7 +1224,8 @@ export class BoatRuntime implements SandboxRuntime {
 		handle: string | null,
 		_volumeName: string,
 		recordId: string,
-	): Promise<"refused" | undefined> {
+		options?: { confirmErasure?: boolean },
+	): Promise<"refused" | "erased" | undefined> {
 		if (!handle || !isBoatId(handle)) {
 			return;
 		}
@@ -1260,19 +1266,42 @@ export class BoatRuntime implements SandboxRuntime {
 		await this.settleRefusal(handle, "accepted");
 		// Follow the erase briefly so failures show up in logs. Data can legitimately
 		// outlive this (e.g. waiting for upload links to expire), so don't block on it.
-		const deadline = Date.now() + DELETE_SETTLE_TIMEOUT_MS;
+		const isConfirming = options?.confirmErasure === true;
+		const deadline =
+			Date.now() +
+			(isConfirming ? CONFIRM_ERASURE_TIMEOUT_MS : DELETE_SETTLE_TIMEOUT_MS);
 		for (;;) {
 			const { operation } = await this.api
-				.getDeletionOperation({ operationId })
+				.getDeletionOperation(
+					{ operationId },
+					...(isConfirming
+						? [
+								{
+									signal: AbortSignal.timeout(
+										Math.max(1, deadline - Date.now()),
+									),
+								},
+							]
+						: []),
+				)
 				.catch(() => ({ operation: undefined }));
-			if (!operation || operation.status === "completed") {
+			if (operation?.status === "completed") {
+				// Only this erase, of this machine, counts as the caller's receipt.
+				return isConfirming &&
+					operation.id === operationId &&
+					operation.targetId === handle
+					? "erased"
+					: undefined;
+			}
+			// A failed read says nothing; only a caller who waits for it asks again.
+			if (!operation && !isConfirming) {
 				return;
 			}
 			if (Date.now() > deadline) {
 				this.logger.info("Boat sandbox deletion still in progress", {
 					sandboxId: handle,
-					status: operation.status,
-					stage: operation.stage,
+					status: operation?.status,
+					stage: operation?.stage,
 				});
 				return;
 			}

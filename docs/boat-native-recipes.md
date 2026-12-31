@@ -94,6 +94,8 @@ Prepare persists approval only; advance creates the billable machine. Activation
 
 Cleanup deletes only the recorded builder sandbox, follows its deletion operation, and retains the independent approved named snapshot. A builder whose create response has not yet been reconciled cannot be silently declared deleted. Cleanup of an unfinished recipe cancels further advances. There is no automatic deletion of project templates or another operation's machine. Deleting the project cleans up its operations, see [Deleting a project](#deleting-a-project).
 
+`activate --expected-revision N` activates only if the project's policy is still at revision `N`. It does not reserve the project; see [Guards](sandbox-operations.md#guards) for that and for the way back.
+
 Public operations live under `/projects/{projectId}/sandbox-recipes`, with `/{operationId}` status and `/{operationId}/{advance|activate|cleanup}` POST operations. Private equivalents are mounted at `/v1/recipes` and are unreachable through customer worker bindings. Request inputs never accept a snapshot ID, arbitrary capabilities, user-supplied provenance, or an assertion that hardening passed.
 
 ## Deleting a project

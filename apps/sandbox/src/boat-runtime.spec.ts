@@ -1,5 +1,5 @@
 import { ResponseError } from "@boatdev/sdk";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
 	SANDBOX_OUTPUT_LIMIT,
@@ -1031,6 +1031,80 @@ describe("BoatRuntime destroy", () => {
 		).resolves.toBe("refused");
 		expect(record).toHaveBeenCalledExactlyOnceWith("bx_otherkey", "record");
 		expect(stop).toHaveBeenCalledWith({ sandboxId: "bx_otherkey" });
+	});
+
+	describe("receipt of the erase", () => {
+		beforeEach(() => vi.useFakeTimers());
+		afterEach(() => vi.useRealTimers());
+		const handle = "bx_23456789";
+		const erase = (status: string, extra: object = {}) => ({
+			operation: { id: "op", targetId: handle, status, ...extra },
+		});
+		async function destroy(
+			read: () => Promise<unknown>,
+			options?: { confirmErasure: boolean },
+			deleteSandbox: () => Promise<unknown> = async () => erase("pending"),
+		) {
+			const { api } = fakeApi({
+				deleteSandbox,
+				getDeletionOperation: read,
+			});
+			const started = Date.now();
+			let endedAfter: number | undefined;
+			const outcome = new BoatRuntime({ api })
+				.destroy(handle, "", "record", options)
+				.finally(() => (endedAfter = Date.now() - started));
+			await vi.advanceTimersByTimeAsync(70_000);
+			return { outcome: await outcome, endedAfter };
+		}
+		const confirm = { confirmErasure: true };
+
+		test("only Boat's completed erase of this machine is one", async () => {
+			const completed = async () => erase("completed");
+			expect((await destroy(completed, confirm)).outcome).toBe("erased");
+			expect((await destroy(completed)).outcome).toBeUndefined();
+			for (const other of [{ id: "other" }, { targetId: "bx_other" }]) {
+				expect(
+					(await destroy(async () => erase("completed", other), confirm))
+						.outcome,
+				).toBeUndefined();
+			}
+		});
+
+		test.each(["pending", "processing", "blocked"])(
+			"%s is none, and the wait stays below the API's 45 s",
+			async (status) => {
+				const { outcome, endedAfter } = await destroy(
+					async () => erase(status),
+					confirm,
+				);
+				expect(outcome).toBeUndefined();
+				expect(endedAfter).toBeLessThan(30_000);
+			},
+		);
+
+		test("an unreadable status is none, but is read again", async () => {
+			const failing = () => Promise.reject(new Error("unreadable"));
+			expect((await destroy(failing, confirm)).outcome).toBeUndefined();
+			const read = vi
+				.fn()
+				.mockRejectedValueOnce(new Error("unreadable"))
+				.mockResolvedValue(erase("completed"));
+			expect((await destroy(read, confirm)).outcome).toBe("erased");
+		});
+
+		test("a machine that is already missing is none", async () => {
+			const missing = () =>
+				Promise.reject(
+					new ResponseError(
+						Response.json({ code: "not_found" }, { status: 404 }),
+					),
+				);
+			expect(
+				(await destroy(async () => erase("completed"), confirm, missing))
+					.outcome,
+			).toBeUndefined();
+		});
 	});
 
 	test("still fails on other delete errors", async () => {
