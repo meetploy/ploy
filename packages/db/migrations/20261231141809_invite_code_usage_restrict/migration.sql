@@ -1,0 +1,2 @@
+ALTER TABLE "invite_code_usage" DROP CONSTRAINT "invite_code_usage_invite_code_id_invite_code_id_fk";--> statement-breakpoint
+ALTER TABLE "invite_code_usage" ADD CONSTRAINT "invite_code_usage_invite_code_id_invite_code_id_fkey" FOREIGN KEY ("invite_code_id") REFERENCES "invite_code"("id") ON DELETE RESTRICT;

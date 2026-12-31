@@ -523,18 +523,21 @@ organization.openapi(createOrganization, async (c) => {
 		});
 	}
 
-	const [newOrganization] = await db
-		.insert(tables.organization)
-		.values({
-			name,
-			activatedAt: await activatedAtForNewOrganization(user.id),
-		})
-		.returning();
+	const newOrganization = await db.transaction(async (tx) => {
+		const [created] = await tx
+			.insert(tables.organization)
+			.values({
+				name,
+				activatedAt: await activatedAtForNewOrganization(tx, user.id),
+			})
+			.returning();
 
-	await db.insert(tables.userOrganization).values({
-		userId: user.id,
-		organizationId: newOrganization.id,
-		role: OrganizationRole.OWNER,
+		await tx.insert(tables.userOrganization).values({
+			userId: user.id,
+			organizationId: created.id,
+			role: OrganizationRole.OWNER,
+		});
+		return created;
 	});
 
 	return c.json({
