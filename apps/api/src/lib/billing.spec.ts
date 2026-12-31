@@ -33,7 +33,13 @@ const OTHER_USER_ID = "billing-spec-other-user";
 const CODE = "billing-spec-code";
 
 async function cleanup(): Promise<void> {
-	await db.delete(tables.inviteCode).where(eq(tables.inviteCode.code, CODE));
+	const code = await db.query.inviteCode.findFirst({ where: { code: CODE } });
+	if (code) {
+		await db
+			.delete(tables.inviteCodeUsage)
+			.where(eq(tables.inviteCodeUsage.inviteCodeId, code.id));
+		await db.delete(tables.inviteCode).where(eq(tables.inviteCode.id, code.id));
+	}
 	await db
 		.delete(tables.userOrganization)
 		.where(eq(tables.userOrganization.userId, USER_ID));

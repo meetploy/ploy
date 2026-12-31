@@ -264,6 +264,16 @@ export async function syncOrganizationSubscription(
 	});
 }
 
+/** Serializes redeeming and deleting an invite code. */
+export async function lockInviteCode(
+	tx: Transaction,
+	inviteCodeId: string,
+): Promise<void> {
+	await tx.execute(
+		sql`SELECT pg_advisory_xact_lock(hashtextextended(${`invite-code:${inviteCodeId}`}, 0))`,
+	);
+}
+
 export type RedeemInviteCodeResult = "redeemed" | "invalid" | "used";
 
 /**
@@ -284,9 +294,7 @@ export async function redeemInviteCode(
 	}
 
 	return await db.transaction(async (tx) => {
-		await tx.execute(
-			sql`SELECT pg_advisory_xact_lock(hashtextextended(${`invite-code:${inviteCode.id}`}, 0))`,
-		);
+		await lockInviteCode(tx, inviteCode.id);
 
 		const usage = await tx.query.inviteCodeUsage.findFirst({
 			where: { inviteCodeId: inviteCode.id },

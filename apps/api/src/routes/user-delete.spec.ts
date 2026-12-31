@@ -145,6 +145,9 @@ describe("account deletion keeps an organization owner", () => {
 			expect(await redeemInviteCode(otherId, code.code)).toBe("used");
 		} finally {
 			await db
+				.delete(tables.inviteCodeUsage)
+				.where(inArray(tables.inviteCodeUsage.inviteCodeId, [code.id]));
+			await db
 				.delete(tables.inviteCode)
 				.where(inArray(tables.inviteCode.id, [code.id]));
 		}
