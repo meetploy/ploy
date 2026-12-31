@@ -24,6 +24,14 @@ export class SandboxStartTimeoutError extends SandboxProviderError {
 	}
 }
 
+/**
+ * The project's sandbox policy does not allow the call. A project owner has to
+ * change the policy or the call; the messages are fixed text and shown to them.
+ */
+export class SandboxProjectPolicyError extends Error {
+	public readonly code = "sandbox_project_policy";
+}
+
 /** The provider rejected a create outright, so no machine exists. */
 export class SandboxCreationRefusedError extends SandboxProviderError {}
 

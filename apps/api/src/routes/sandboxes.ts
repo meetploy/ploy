@@ -88,6 +88,15 @@ async function buildScope(
 	};
 }
 
+function refusalMessage(text: string): string | undefined {
+	try {
+		const body = JSON.parse(text) as { error?: unknown } | null;
+		return typeof body?.error === "string" ? body.error : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 async function relaySandboxAction(
 	action: string,
 	externalId: string,
@@ -110,6 +119,12 @@ async function relaySandboxAction(
 	}
 	const response = await postToSandboxService(externalId, action, body, token);
 	const text = await response.text();
+	if (response.status === 400 || response.status === 409) {
+		// The request or the project's sandbox policy is at fault, not the service.
+		throw new HTTPException(response.status, {
+			message: refusalMessage(text) ?? `Sandbox ${action} refused`,
+		});
+	}
 	if (!response.ok) {
 		throw new HTTPException(502, {
 			message: `Sandbox ${action} failed: ${text || response.statusText}`,
@@ -211,6 +226,10 @@ function actionResponses(description: string) {
 		404: {
 			content: { "application/json": { schema: messageSchema } },
 			description: "Project not found",
+		},
+		409: {
+			content: { "application/json": { schema: messageSchema } },
+			description: "Refused by the project's sandbox policy",
 		},
 		502: {
 			content: { "application/json": { schema: messageSchema } },

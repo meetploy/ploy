@@ -252,6 +252,20 @@ function projectPolicyTests() {
 			),
 		).toThrow();
 	});
+	test("a broken operator configuration is not a policy refusal", () => {
+		const refusal = { code: "sandbox_project_policy" };
+		const failure = (value: string) => {
+			try {
+				resolveProjectLaunch(scope, undefined, null, "boat", value);
+			} catch (error) {
+				return error;
+			}
+			return undefined;
+		};
+		expect(failure(config)).toMatchObject(refusal);
+		expect(failure("[]")).toBeInstanceOf(Error);
+		expect(failure("[]")).not.toMatchObject(refusal);
+	});
 	test("unknown supervisor capabilities cannot reuse an old environment sandbox", () => {
 		const config = JSON.stringify({
 			project: {
