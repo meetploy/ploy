@@ -10,7 +10,6 @@ import { logger } from "@meetploy/logger";
 export async function ensureDefaultOrganization(
 	userId: string,
 ): Promise<string> {
-	const activatedAt = await activatedAtForNewOrganization(userId);
 	return await db.transaction(async (tx) => {
 		await tx.execute(
 			sql`SELECT pg_advisory_xact_lock(hashtextextended(${`default-organization:${userId}`}, 0))`,
@@ -24,6 +23,7 @@ export async function ensureDefaultOrganization(
 			return existing.organizationId;
 		}
 
+		const activatedAt = await activatedAtForNewOrganization(tx, userId);
 		const [organization] = await tx
 			.insert(tables.organization)
 			.values({ name: "Default Organization", activatedAt })
