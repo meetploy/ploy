@@ -3,7 +3,10 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 
 import { sandboxListQuery, sandboxStatusWhere } from "@/lib/sandbox-listing.js";
-import { getSandboxAuthToken } from "@/lib/sandbox-service-client.js";
+import {
+	fetchSandboxGuards,
+	getSandboxAuthToken,
+} from "@/lib/sandbox-service-client.js";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
@@ -11,6 +14,7 @@ import {
 	BUILD_SANDBOX_PREFIX,
 	createSandboxToken,
 	isPlatformSandboxId,
+	SANDBOX_GUARDS,
 	SANDBOX_MACHINE_TYPES,
 } from "@meetploy/shared";
 import { requestSandbox } from "@meetploy/tools/sandbox-control";
@@ -39,11 +43,30 @@ const cwd = z
 const start = owner
 	.extend({ machineType: z.enum(SANDBOX_MACHINE_TYPES).optional() })
 	.strict();
+const requireRunning = z.literal(true).optional().openapi({
+	description:
+		"Run only if the sandbox is running. Otherwise nothing is started or sent and the answer is 409",
+});
 const schemas = {
 	launch: start,
-	resume: start,
+	resume: start
+		.extend({
+			resumeOnly: z.literal(true).optional().openapi({
+				description:
+					"Go on with the existing machine in its own size, or fail. Never creates one. Not together with `machineType`",
+			}),
+		})
+		.strict(),
 	stop: owner,
-	destroy: owner.extend({ cleanupConfirmation: z.literal("DELETE") }).strict(),
+	destroy: owner
+		.extend({
+			cleanupConfirmation: z.literal("DELETE"),
+			confirmErasure: z.literal(true).optional().openapi({
+				description:
+					"Wait up to 25 seconds for the provider to report the erase as completed, and answer `erased` then",
+			}),
+		})
+		.strict(),
 	info: owner,
 	exec: owner
 		.extend({
@@ -51,16 +74,17 @@ const schemas = {
 			cwd: cwd.optional(),
 			timeoutMs: z.number().int().min(1).max(30000).default(30000),
 			revealOutput: z.boolean().default(false),
+			requireRunning,
 		})
 		.strict(),
 	"files-write": owner
-		.extend({ path: cwd, content: z.string().max(1024 * 1024) })
+		.extend({ path: cwd, content: z.string().max(1024 * 1024), requireRunning })
 		.strict(),
 	"process-start": owner
-		.extend({ processId, command, cwd: cwd.optional() })
+		.extend({ processId, command, cwd: cwd.optional(), requireRunning })
 		.strict(),
 	"process-get": owner.extend({ processId }).strict(),
-	"process-kill": owner.extend({ processId }).strict(),
+	"process-kill": owner.extend({ processId, requireRunning }).strict(),
 	"process-logs": owner
 		.extend({
 			processId,
@@ -135,6 +159,10 @@ const output = {
 						description:
 							"Of destroy: `accepted` (the provider took the deletion and erases in the background), `refused` (the machine is stopped, but the provider refused to delete it; Ploy keeps trying) or `none` (nothing to delete). Absent if not known",
 					}),
+					erased: z.literal(true).optional().openapi({
+						description:
+							"Of destroy with `confirmErasure`: the provider reported this erase as completed. Absent means not confirmed, never that it failed",
+					}),
 				})
 				.strict(),
 		},
@@ -207,6 +235,24 @@ function processView(value: unknown) {
 	};
 }
 
+/** What a guarded call answers if its condition did not hold; nothing was done then. */
+const GUARD_REFUSALS: Record<string, string> = {
+	not_running: "Sandbox is not running; nothing was started or sent",
+	not_resumable: "Sandbox has no machine to resume; none was created",
+	guard_unsupported:
+		"This sandbox provider cannot honor the condition; nothing was done",
+};
+
+async function guardRefusal(response: Response): Promise<string | undefined> {
+	if (response.status !== 409) {
+		return undefined;
+	}
+	const { code } = record(await response.json().catch(() => null));
+	return typeof code === "string" && Object.hasOwn(GUARD_REFUSALS, code)
+		? GUARD_REFUSALS[code]
+		: undefined;
+}
+
 async function relay(
 	action: Action,
 	scope: {
@@ -225,6 +271,16 @@ async function relay(
 		throw new HTTPException(503, {
 			message:
 				"Read-only bounded process inspection requires private platform authorization",
+		});
+	}
+	const isGuarded =
+		input.requireRunning === true ||
+		input.resumeOnly === true ||
+		input.confirmErasure === true;
+	if (isGuarded && !token) {
+		throw new HTTPException(503, {
+			message:
+				"Guarded sandbox operations require private platform authorization; nothing was done",
 		});
 	}
 	token ??= await createSandboxToken(scope.organizationId, scope.projectId);
@@ -261,6 +317,11 @@ async function relay(
 		body.offset = input.offset;
 		body.maxBytes = input.maxBytes;
 	}
+	if (isGuarded) {
+		// The service sets the condition by the path. One that does not know it
+		// answers 404, so it can never run the call without the condition.
+		endpoint = `guarded/${endpoint}`;
+	}
 	let response: Response;
 	try {
 		response = await requestSandbox(scope.externalId, endpoint, body, {
@@ -274,7 +335,14 @@ async function relay(
 				"Sandbox operation outcome may be uncertain; inspect state, never blindly replay commands",
 		});
 	}
+	if (isGuarded && response.status === 404) {
+		throw new HTTPException(503, {
+			message:
+				"The sandbox service does not support this guard yet; nothing was done",
+		});
+	}
 	if (!response.ok) {
+		const refusal = isGuarded ? await guardRefusal(response) : undefined;
 		const status = [400, 401, 403, 404, 409, 429, 503].includes(response.status)
 			? response.status
 			: 502;
@@ -282,6 +350,7 @@ async function relay(
 			status as 400 | 401 | 403 | 404 | 409 | 429 | 503 | 502,
 			{
 				message:
+					refusal ??
 					"Sandbox operation failed; inspect state before retrying the same stable operation",
 			},
 		);
@@ -360,10 +429,16 @@ async function relay(
 	}
 	if (action === "destroy") {
 		// An older sandbox service does not say.
+		const answer = deletion.safeParse(result.deletion).data;
 		return {
 			ok: true,
 			action,
-			deletion: deletion.safeParse(result.deletion).data,
+			deletion: answer,
+			...(input.confirmErasure === true &&
+			answer === "accepted" &&
+			result.erased === true
+				? { erased: true as const }
+				: {}),
 		};
 	}
 	return { ok: true, action };
@@ -420,6 +495,52 @@ sandboxOperationRoutes.openapi(
 	},
 );
 
+sandboxOperationRoutes.openapi(
+	createRoute({
+		method: "get",
+		path: "/{projectId}/sandbox-guards",
+		description:
+			"Which guards the instance of the sandbox service that answers supports. Others can differ during a release; a guarded call to one without support fails and does nothing",
+		request: {
+			params: z.object({ projectId: id }),
+			query: z.object({ organizationId: id }).strict(),
+		},
+		responses: {
+			200: {
+				description: "Supported guards",
+				content: {
+					"application/json": {
+						schema: z.object({ guards: z.array(z.enum(SANDBOX_GUARDS)) }),
+					},
+				},
+			},
+			401: message,
+			403: message,
+			404: message,
+			503: message,
+		},
+	}),
+	async (c) => {
+		await authorize(
+			c.get("user")?.id,
+			c.req.valid("param").projectId,
+			c.req.valid("query").organizationId,
+		);
+		c.header("Cache-Control", "no-store");
+		if (!getSandboxAuthToken()) {
+			// Guarded calls need it, see `relay`.
+			return c.json({ guards: [] }, 200);
+		}
+		try {
+			return c.json({ guards: await fetchSandboxGuards() }, 200);
+		} catch {
+			throw new HTTPException(503, {
+				message: "Sandbox service did not say which guards it supports",
+			});
+		}
+	},
+);
+
 function registerOperation(action: Action) {
 	sandboxOperationRoutes.openapi(
 		createRoute({
@@ -451,6 +572,11 @@ function registerOperation(action: Action) {
 			) {
 				throw new HTTPException(400, {
 					message: "Confirm exact project ID and external sandbox ID",
+				});
+			}
+			if ("resumeOnly" in input && input.resumeOnly && input.machineType) {
+				throw new HTTPException(400, {
+					message: "resumeOnly keeps the machine's size; omit machineType",
 				});
 			}
 			if (

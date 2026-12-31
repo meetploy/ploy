@@ -40,6 +40,21 @@ export class SandboxCreationPendingError extends Error {
 	}
 }
 
+const GUARD_REFUSALS = {
+	not_running: "Sandbox is not running; nothing was started or sent",
+	not_resumable: "Sandbox has no machine to resume; none was created",
+	guard_unsupported:
+		"This sandbox provider cannot honor the condition; nothing was done",
+};
+
+/** An operator's condition did not hold. Thrown before anything is started or sent. */
+export class SandboxGuardError extends Error {
+	public constructor(public readonly code: keyof typeof GUARD_REFUSALS) {
+		super(GUARD_REFUSALS[code]);
+		this.name = "SandboxGuardError";
+	}
+}
+
 export interface SandboxLaunchContext {
 	sandboxId: string;
 	projectId: string;

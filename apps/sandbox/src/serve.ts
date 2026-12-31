@@ -81,6 +81,8 @@ app.route(
 		onAuthorizedScope: (context, scope) =>
 			setDiagnosticOrganization(context, scope.organizationId),
 		logger,
+		// Of the recipe routes, which only the Boat provider has.
+		guards: provider === "boat" ? ["expected-revision"] : [],
 	}),
 );
 

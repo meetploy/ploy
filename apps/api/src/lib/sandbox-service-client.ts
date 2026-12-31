@@ -1,9 +1,12 @@
+import { SANDBOX_GUARDS } from "@meetploy/shared";
 import {
 	getSandboxServiceBaseUrl,
 	requestSandbox,
 } from "@meetploy/tools/sandbox-control";
 
 import { httpClient } from "./http-client.js";
+
+import type { SandboxGuard } from "@meetploy/shared";
 
 export { getSandboxServiceBaseUrl };
 
@@ -32,6 +35,26 @@ export async function postToSandboxService(
 		transport: httpClient,
 		throwOnError: false,
 	});
+}
+
+/**
+ * The operator guards that the instance of the sandbox service which answers
+ * supports; none for one from before guards. Throws if there is no answer.
+ */
+export async function fetchSandboxGuards(): Promise<SandboxGuard[]> {
+	const response = await httpClient(
+		`${getSandboxServiceBaseUrl()}/v1/sandboxes/capabilities`,
+		{ method: "GET", signal: AbortSignal.timeout(10_000) },
+	);
+	if (!response.ok) {
+		throw new Error(
+			`Sandbox capabilities failed with status ${String(response.status)}`,
+		);
+	}
+	const { guards } = (await response.json()) as { guards?: unknown };
+	return SANDBOX_GUARDS.filter(
+		(guard) => Array.isArray(guards) && guards.includes(guard),
+	);
 }
 
 /**

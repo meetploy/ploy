@@ -76,10 +76,22 @@ const boat = createServer((request, response) => {
 			});
 			return answer(200, { sandbox: { id, state: "ready", type } });
 		}
+		const [, erased] = /^\/deletion-operations\/(.+)$/.exec(path) ?? [];
+		const erase = (targetId: string) => ({
+			type: "deletion",
+			operation: { id: targetId, targetId, status: "completed" },
+		});
+		if (erased) {
+			return answer(200, erase(erased));
+		}
 		const [, id, action] = /^\/sandboxes\/([^/]+)(?:\/(.+))?$/.exec(path) ?? [];
 		const machine = machines.get(id ?? "");
 		if (!machine) {
 			return notFound();
+		}
+		if (method === "DELETE") {
+			machines.delete(id);
+			return answer(200, erase(id));
 		}
 		if (action === "resume") {
 			beforeResume?.(machine);
@@ -572,6 +584,217 @@ describe("without a disk at Boat there is no new, empty machine", () => {
 		expect(resumes()).toHaveLength(1);
 		expect(creates()).toEqual([]);
 		expect(await record()).toEqual(before);
+	});
+});
+
+describe("operator guards", () => {
+	const headers = {
+		"content-type": "application/json",
+		authorization: `Bearer ${SERVICE_TOKEN}`,
+	};
+	async function operate(
+		action: string,
+		body: Record<string, unknown> = {},
+		externalId = "task",
+	) {
+		const response = await routes.request(`/${externalId}/${action}`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				scope: {
+					organizationId,
+					projectId,
+					externalId,
+					bindingName: "SANDBOX",
+				},
+				...body,
+			}),
+		});
+		return {
+			status: response.status,
+			body: (await response.json()) as Record<string, unknown>,
+		};
+	}
+	const COMMANDS: [string, Record<string, unknown>][] = [
+		["guarded/exec", { command: "true" }],
+		["guarded/files/write", { path: "/home/user/a", content: "a" }],
+		["guarded/processes/start", { command: "true" }],
+		["guarded/processes/kill", { processId: "p" }],
+	];
+
+	describe.each(COMMANDS)("%s", (action, body) => {
+		const expectNothingStarted = async (externalId?: string) => {
+			requests.length = 0;
+			expect(await operate(action, body, externalId)).toMatchObject({
+				status: 409,
+				body: { code: "not_running" },
+			});
+			expect(requests.filter(({ method }) => method !== "GET")).toEqual([]);
+		};
+
+		test("does not wake a stopped sandbox", async () => {
+			await machine();
+			await pause();
+			const before = await record();
+			await expectNothingStarted();
+			expect(await record()).toEqual(before);
+		});
+
+		test("does not wake a machine whose lifetime ended unnoticed", async () => {
+			await machine();
+			(await machineOf()).state = "archived";
+			await expectNothingStarted();
+		});
+
+		test("does not replace a machine that is gone or destroyed", async () => {
+			await machine();
+			machines.delete((await record()).containerId!);
+			await expectNothingStarted();
+			expect((await operate("destroy")).status).toBe(200);
+			await expectNothingStarted();
+		});
+
+		test("does not create an unknown sandbox", async () => {
+			await activateImage();
+			await expectNothingStarted("unknown");
+			expect(await record("unknown")).toBeUndefined();
+		});
+	});
+
+	test("a guarded command reaches a running sandbox", async () => {
+		const { template } = await machine();
+		expect(await operate("guarded/exec", { command: "true" })).toMatchObject({
+			status: 200,
+			body: { stdout: template },
+		});
+		expect([...creates(), ...resumes()]).toEqual([]);
+	});
+
+	test("resume-only goes on with the same machine in its own size", async () => {
+		const { row } = await machine({ machineType: "large" });
+		await pause();
+		expect((await operate("guarded/resume")).status).toBe(200);
+		expect(creates()).toEqual([]);
+		expect(resumes()).toHaveLength(1);
+		expect(resumes()[0]).not.toHaveProperty("type");
+		expect(await record()).toMatchObject({
+			containerId: row.containerId,
+			status: "running",
+		});
+	});
+
+	test("resume-only never creates a machine", async () => {
+		await activateImage();
+		requests.length = 0;
+		expect(await operate("guarded/resume", {}, "unknown")).toMatchObject({
+			status: 409,
+			body: { code: "not_resumable" },
+		});
+		expect(await record("unknown")).toBeUndefined();
+		expect((await call("launch")).status).toBe(200);
+		await pause();
+		const before = await record();
+		(await machineOf()).hasDisk = false;
+		expect((await operate("guarded/resume")).status).toBe(500);
+		expect(await record()).toEqual(before);
+		await operate("destroy");
+		expect(await operate("guarded/resume")).toMatchObject({ status: 409 });
+		expect(creates()).toEqual([]);
+	});
+
+	test("a destroy is receipted only on request, and only once", async () => {
+		await machine();
+		expect(await operate("guarded/destroy")).toEqual({
+			status: 200,
+			body: { ok: true, deletion: "accepted", erased: true },
+		});
+		// The first receipt is the only one: this call erased nothing.
+		expect(await operate("guarded/destroy")).toEqual({
+			status: 200,
+			body: { ok: true, deletion: "none" },
+		});
+		expect((await call("launch")).status).toBe(200);
+		expect(await operate("destroy")).toEqual({
+			status: 200,
+			body: { ok: true, deletion: "accepted" },
+		});
+	});
+
+	async function activate(
+		{ operationId }: { operationId: string },
+		expectedRevision?: unknown,
+		action = "activate-expected",
+	) {
+		const response = await recipes.request(`/${operationId}/${action}`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				organizationId,
+				projectId,
+				confirmation: projectId,
+				expectedRevision,
+			}),
+		});
+		return response.status;
+	}
+
+	test("activates only at the expected revision, forward and back", async () => {
+		const first = await activateImage();
+		const second = await prepareImage();
+		expect(await activate(second, 1)).toBe(200);
+		expect(await policy()).toMatchObject({
+			revision: 2,
+			templateName: second.template,
+		});
+		expect(await activate(first, 1)).toBe(409);
+		expect(await policy()).toMatchObject({
+			revision: 2,
+			templateName: second.template,
+		});
+		expect(await activate(first, 2)).toBe(200);
+		expect(await policy()).toMatchObject({
+			revision: 3,
+			templateName: first.template,
+		});
+	});
+
+	test("a stale revision is refused even if the recipe is active already", async () => {
+		const image = await activateImage();
+		await approveLifetime(3600);
+		const before = await policy();
+		expect(await activate(image, 1)).toBe(409);
+		expect(await activate(image, 2)).toBe(200);
+		expect(await policy()).toEqual(before);
+	});
+
+	test("a project without a policy has no expected revision", async () => {
+		expect(await activate(await prepareImage(), 1)).toBe(409);
+		expect(await policy()).toBeUndefined();
+	});
+
+	test("of two writers with the same revision one wins", async () => {
+		await activateImage();
+		const images = [await prepareImage(), await prepareImage()];
+		const statuses = await Promise.all(
+			images.map(async (image) => await activate(image, 1)),
+		);
+		expect([...statuses].sort()).toEqual([200, 409]);
+		expect(await policy()).toMatchObject({
+			revision: 2,
+			templateName: images[statuses.indexOf(200)].template,
+		});
+	});
+
+	test("the condition and its path belong together", async () => {
+		await activateImage();
+		const image = await prepareImage();
+		for (const revision of [undefined, 0, 1.5, "1", null]) {
+			expect(await activate(image, revision)).toBe(400);
+		}
+		expect(await activate(image, 1, "activate")).toBe(400);
+		expect((await policy()).revision).toBe(1);
+		expect(await activate(image, undefined, "activate")).toBe(200);
+		expect((await policy()).revision).toBe(2);
 	});
 });
 

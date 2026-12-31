@@ -135,6 +135,10 @@ export interface SandboxRuntime {
 	 * this unset.
 	 */
 	readonly appliesLaunchMachineType?: boolean;
+	/** True only when `launch` never creates an instance with `resumeOnly`. */
+	readonly enforcesResumeOnly?: boolean;
+	/** True only when `destroy` can answer "erased", see there. */
+	readonly confirmsErasure?: boolean;
 	/** Metadata about the actual latest absolute-TTL provider request (not evidence of kernel enforcement). */
 	absoluteLeaseReceipt?: (recordId: string) =>
 		| {
@@ -224,13 +228,15 @@ export interface SandboxRuntime {
 	/**
 	 * Request permanent destruction; some backends return at acceptance. Custody requires a completed destroyTracked receipt.
 	 * "refused": the provider does not let Ploy delete it. The instance is stopped, and the refusal is recorded for `recordId`.
+	 * "erased": only with `confirmErasure`, and only if the provider itself reported this erase as completed.
 	 */
 	destroy: (
 		handle: string | null,
 		volumeName: string,
 		recordId: string,
+		options?: { confirmErasure?: boolean },
 		// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- most runtimes never refuse and return nothing
-	) => Promise<void | "refused">;
+	) => Promise<void | "refused" | "erased">;
 	/**
 	 * When the provider first refused to delete an instance of this record, while
 	 * that is still so. Answers from Ploy's own data, never from the provider.

@@ -37,7 +37,16 @@ export interface SandboxOperatorOptions {
 	status?: string;
 	includeDestroyed?: boolean;
 	machineType?: string;
+	requireRunning?: boolean;
+	resumeOnly?: boolean;
+	confirmErasure?: boolean;
 }
+/** Which actions take which condition. */
+const GUARDS = {
+	requireRunning: ["exec", "files-write", "process-start", "process-kill"],
+	resumeOnly: ["resume"],
+	confirmErasure: ["destroy"],
+} as const satisfies Record<string, readonly SandboxOperatorAction[]>;
 interface Result {
 	data?: unknown;
 	error?: unknown;
@@ -113,6 +122,9 @@ export function sandboxOperatorOutput(
 		["accepted", "refused", "none"].includes(String(data.deletion))
 	) {
 		result.deletion = data.deletion;
+		if (data.deletion === "accepted" && data.erased === true) {
+			result.erased = true;
+		}
 	}
 	if (action === "files-write") {
 		Object.assign(result, pick(data, ["path", "bytes"]));
@@ -183,7 +195,22 @@ export async function runSandboxOperator(
 			);
 		}
 	}
+	const guards = (Object.keys(GUARDS) as (keyof typeof GUARDS)[]).filter(
+		(guard) => options[guard],
+	);
+	for (const guard of guards) {
+		if (!(GUARDS[guard] as readonly string[]).includes(action)) {
+			throw new ApiClientError(`${guard} does not apply to ${action}`, 400);
+		}
+	}
+	if (options.resumeOnly && options.machineType !== undefined) {
+		throw new ApiClientError(
+			"--resume-only keeps the machine's size; omit --machine-type",
+			400,
+		);
+	}
 	const body: Record<string, unknown> = {
+		...Object.fromEntries(guards.map((guard) => [guard, true])),
 		organizationId: options.org,
 		confirmation: projectId,
 		sandboxConfirmation: sandboxId,
@@ -281,12 +308,40 @@ export async function runSandboxOperator(
 					{ params, body },
 				);
 	if (!response.response.ok || response.error || !response.data) {
+		const { message } = record(response.error);
+		if (guards.length > 0 && typeof message === "string") {
+			throw new ApiClientError(
+				`Sandbox operator request failed: ${message}`,
+				response.response.status,
+			);
+		}
 		throw new ApiClientError(
 			"Sandbox operator request failed; inspect state before retrying, never blindly replay commands",
 			response.response.status,
 		);
 	}
 	return sandboxOperatorOutput(action, response.data, options.revealOutput);
+}
+
+export async function readSandboxGuards(
+	projectId: string,
+	organizationId: string,
+): Promise<{ guards: string[] }> {
+	const client = await getApiClient();
+	const { data, error, response } = await (client.GET as unknown as Request)(
+		"/projects/{projectId}/sandbox-guards",
+		{ params: { path: { projectId }, query: { organizationId } } },
+	);
+	const { guards } = record(data);
+	if (!response.ok || error || !Array.isArray(guards)) {
+		throw new ApiClientError(
+			response.status === 404
+				? "Project not found, or this Ploy does not support guards"
+				: "Could not read which guards this Ploy supports",
+			response.status,
+		);
+	}
+	return { guards: guards.map(String) };
 }
 
 export function createSandboxCommand(): Command {
@@ -325,6 +380,12 @@ export function createSandboxCommand(): Command {
 						"The sandbox is stopped, but the sandbox provider refused to delete its machine and files. Ploy keeps trying.",
 					);
 				}
+				if (options.confirmErasure && result.erased !== true) {
+					console.error(
+						"The sandbox provider did not confirm that the machine and its files are erased.",
+					);
+					process.exitCode = 1;
+				}
 				if (action === "exec" && result.success === false) {
 					process.exitCode = 1;
 				}
@@ -347,6 +408,31 @@ export function createSandboxCommand(): Command {
 		)
 		.option("--include-destroyed", "Also list destroyed sandboxes")
 		.action(execute("list"));
+	root
+		.command("guards <projectId>")
+		.description(
+			"Which conditions (--require-running, --resume-only, --confirm-erasure, --expected-revision) this Ploy supports now",
+		)
+		.requiredOption("--org <id>", "Pinned owning organization ID")
+		.option("--json", "Metadata JSON")
+		.action(async (projectId: string, options: { org: string }) => {
+			try {
+				console.log(
+					JSON.stringify(
+						await readSandboxGuards(projectId, options.org),
+						null,
+						2,
+					),
+				);
+			} catch (error) {
+				console.error(
+					error instanceof ApiClientError
+						? `Error: ${error.message}`
+						: "Could not read which guards this Ploy supports",
+				);
+				process.exitCode = 1;
+			}
+		});
 	for (const action of [
 		"launch",
 		"resume",
@@ -378,11 +464,28 @@ export function createSandboxCommand(): Command {
 				`Machine size if this starts the sandbox (${SANDBOX_MACHINE_TYPES.join(", ")}); a running sandbox keeps its size`,
 			);
 		}
-		if (action === "destroy") {
-			command.requiredOption(
-				"--confirmation <text>",
-				"Must be DELETE; permanently removes this sandbox and disk",
+		if (action === "resume") {
+			command.option(
+				"--resume-only",
+				"Go on with the existing machine in its own size, or fail; never create one",
 			);
+		}
+		if ((GUARDS.requireRunning as readonly string[]).includes(action)) {
+			command.option(
+				"--require-running",
+				"Fail if the sandbox is not running, instead of starting it",
+			);
+		}
+		if (action === "destroy") {
+			command
+				.requiredOption(
+					"--confirmation <text>",
+					"Must be DELETE; permanently removes this sandbox and disk",
+				)
+				.option(
+					"--confirm-erasure",
+					"Wait for the provider to report the erase as completed; exit 1 if it does not in time",
+				);
 		}
 		if (action === "exec" || action === "process-start") {
 			command

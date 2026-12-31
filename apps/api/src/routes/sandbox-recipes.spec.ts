@@ -411,3 +411,38 @@ test("numeric guest information cannot masquerade as a verified provider exit", 
 	);
 	expect(response.status).toBe(503);
 });
+
+describe("activation at an expected revision", () => {
+	const activate = (expectedRevision?: unknown) =>
+		app().request(
+			"/projects/project-fixture/sandbox-recipes/operation-fixture/activate",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					organizationId: "org-fixture",
+					confirmation: "project-fixture",
+					expectedRevision,
+				}),
+			},
+		);
+	test("uses a path that an older recipe service does not have", async () => {
+		expect((await activate(7)).status).toBe(200);
+		const [url, options] = mocks.fetch.mock.calls[0];
+		expect(String(url)).toBe(
+			"http://sandbox.internal/v1/recipes/operation-fixture/activate-expected",
+		);
+		expect(JSON.parse(options.body)).toMatchObject({ expectedRevision: 7 });
+	});
+	test.each([404, 409])("says that a %i activated nothing", async (status) => {
+		mocks.fetch.mockResolvedValue(new Response("private", { status }));
+		const response = await activate(7);
+		expect(response.status).toBe(status);
+		expect(await response.text()).toMatch(/^Nothing was activated: /);
+		expect(mocks.fetch).toHaveBeenCalledOnce();
+	});
+	test.each([0, -1, 1.5, "7", null])("refuses %j", async (revision) => {
+		expect((await activate(revision)).status).toBe(400);
+		expect(mocks.fetch).not.toHaveBeenCalled();
+	});
+});
