@@ -2,7 +2,7 @@
 
 All deployments of a handler run in one `workerd` process, each in a JavaScript heap of its own. V8 ends the whole process when one heap is full. The limits below stop the one worker instead.
 
-They need a build of Ploy's `workerd` that knows `workerMemoryLimitBytes`. `infra/configure-workerd-loader.sh` looks for that name in the binary. For an older build it leaves the two limits per worker out and prints `This workerd build has no memory limit per worker`, so check that line after a rollout. The script runs when the image is built, and again at start-up if the pod sets one of the variables below or `HANDLER_MEMORY_REQUEST_BYTES`.
+They need a build of Ploy's `workerd` that knows `workerMemoryLimitBytes`. `infra/configure-workerd-loader.sh` looks for that name in the binary. For an older build it leaves the two limits per worker out and prints `This workerd build has no memory limit per worker`, so check that line after a rollout. The [target of the process](#memory-of-the-process) works the same way, with `processMemoryTargetBytes` and `This workerd build has no memory target for the process`. The script runs when the image is built, and again at start-up if the pod sets one of the variables below or `HANDLER_MEMORY_REQUEST_BYTES`.
 
 ## Settings
 
@@ -23,6 +23,27 @@ A worker whose next copy is over the budget again within 10 minutes of loading s
 The limit is the safety net. It also covers copies that were unloaded and live on because of an open stream, a WebSocket or `waitUntil()` work. A worker that is stopped twice within 10 minutes is paused for 5 seconds, then for longer, up to a minute.
 
 Leave room in the container for the cache, one worker at its limit, and up to 2 GiB more for the moment in which that worker is stopped.
+
+## Memory of the process
+
+The process holds more than its workers account for. Many native objects behind JavaScript ones, such as `Headers` or both halves of a cloned body, are not counted, and memory that was freed stays with the process for later. So a handler that has once been large stays large.
+
+`HANDLER_MEMORY_TARGET_PERCENT` (default 60, `0` switches it off) of `HANDLER_MEMORY_REQUEST_BYTES` is the line for the whole process. `HANDLER_MEMORY_TARGET_BYTES` sets it outright. Without either value there is no line. While the process is above it:
+
+- Up to 32 MiB of freed memory go back to the system every 5 seconds, but not what was needed within the last minutes. All requests of the handler wait meanwhile, for a few milliseconds.
+- If the process is still above the line after two minutes, and more than a quarter of it is unexplained, `process memory is high and not accounted for` is logged, at most once per hour.
+
+No worker is unloaded or stopped because of this line. `processMemory` cannot be split up exactly, so it proves nothing about a single worker:
+
+| Field                  | Meaning                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------- |
+| `processMemory`        | Memory of the process, without files. Compare it with `processMemoryTarget`                     |
+| `dynamicWorkerMemory`  | What the deployed workers account for, unloaded copies that are still in use included           |
+| `staticWorkerMemory`   | The same for the handler's own workers                                                          |
+| `freeMemory`           | Freed and still kept by the process. If this is large, more of it goes back in the next minutes |
+| `unaccountedMemory`    | The rest: native objects that nobody counts, and gaps between them                              |
+| `releasedMemory`       | Handed back since the process started                                                           |
+| `longestReleaseMicros` | The longest time that requests had to wait for one portion, in microseconds                     |
 
 ## What callers see
 
@@ -53,6 +74,7 @@ The runtime writes these to the handler's log. `name` starts with `d-<project>-<
 | `stopped dynamic Worker at its memory limit`               | Stopped at the limit. `cause` is `heap`, `external` or `total`                                                        |
 | `paused dynamic Worker after repeated stops`               | Stopped again, with the length of the pause                                                                           |
 | `evicted dynamic Worker from loader cache`                 | The whole cache was full. `droppedWorkers` and `droppedMemory` are the copies that were unloaded and are still in use |
+| `process memory is high and not accounted for`             | See [Memory of the process](#memory-of-the-process). Names no worker                                                  |
 | `Worker reached the heap limit`                            | The process is about to end, and this worker is why. Often logged twice                                               |
 
 `project_analytics_hourly.failed_memory_limit` counts failed requests per project. It misses a worker that is replaced at its budget, as no request fails, so infrastructure should also count the lines above with a log-based metric. This is the one exception to [event-based collection](platform-monitoring.md#event-based-collection-not-logs): the runtime itself has no metrics endpoint. The deployment is the label, as only affected deployments create a series:
