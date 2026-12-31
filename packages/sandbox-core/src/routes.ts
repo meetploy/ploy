@@ -14,6 +14,7 @@ import {
 	isStartTimeout,
 	SandboxCreationPendingError,
 	SandboxLaunchError,
+	SandboxProjectPolicyError,
 } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 import { ProcessStartError } from "./process-start.js";
@@ -111,6 +112,15 @@ function serverError(
 			: {};
 	if (error instanceof SandboxLaunchOptionsError) {
 		return badRequest(error.message);
+	}
+	if (error instanceof SandboxProjectPolicyError) {
+		logger.warn(`Sandbox ${action} refused by project policy`, {
+			reason: error.message,
+		});
+		return Response.json(
+			{ error: error.message, code: error.code },
+			{ status: 409 },
+		);
 	}
 	if (isBuild && error instanceof SandboxCreationPendingError) {
 		return Response.json(

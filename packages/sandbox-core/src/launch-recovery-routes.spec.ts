@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import {
 	SandboxLaunchError,
+	SandboxProjectPolicyError,
 	SandboxProviderError,
 	SandboxStartTimeoutError,
 } from "./launch-error.js";
@@ -19,13 +20,16 @@ const context = {
 afterEach(() => vi.unstubAllEnvs());
 
 /** Launches through the routes with a manager that fails with `cause`. */
-async function failLaunch(cause: unknown) {
+const failLaunch = (cause: unknown) =>
+	rejectLaunch(new SandboxLaunchError(cause, context));
+
+async function rejectLaunch(error: Error) {
 	vi.stubEnv("NODE_ENV", "production");
 	vi.stubEnv("SANDBOX_AUTH_TOKEN", "synthetic-private-control-plane-token");
 	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 	const routes = createSandboxRoutes(
 		{
-			launch: () => Promise.reject(new SandboxLaunchError(cause, context)),
+			launch: () => Promise.reject(error),
 		} as unknown as SandboxManager,
 		{ logger },
 	);
@@ -66,6 +70,22 @@ test("logs why a launch failed and marks a start timeout for the caller", async 
 			requestId: body.requestId,
 			cause: "boat resume failed: no answer within 120s",
 		}),
+	);
+});
+
+// Regression: a project's own policy was reported as a failure of the service.
+test("answers a policy refusal with a 409 and its reason", async () => {
+	const message =
+		"Approved Docker image policy cannot run on this sandbox provider";
+	const { response, body, logger } = await rejectLaunch(
+		new SandboxProjectPolicyError(message),
+	);
+	expect(response.status).toBe(409);
+	expect(body).toEqual({ error: message, code: "sandbox_project_policy" });
+	expect(logger.error).not.toHaveBeenCalled();
+	expect(logger.warn).toHaveBeenCalledWith(
+		"Sandbox launch refused by project policy",
+		{ reason: message },
 	);
 });
 

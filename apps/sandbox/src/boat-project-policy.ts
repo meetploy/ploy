@@ -1,4 +1,5 @@
 import { db, sql } from "@meetploy/db";
+import { SandboxProjectPolicyError } from "@meetploy/sandbox-core";
 import {
 	isNativeBoatPolicyTtl,
 	isSandboxMachineType,
@@ -6,7 +7,6 @@ import {
 } from "@meetploy/shared";
 
 import { boatRecipeProvenance } from "./boat-recipe.js";
-import { SandboxProjectPolicyError } from "./project-policy.js";
 
 import type { BoatRecipeState, BoatSetupRecipe } from "./boat-recipe.js";
 import type { tables } from "@meetploy/db";

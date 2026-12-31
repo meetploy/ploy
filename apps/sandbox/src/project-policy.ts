@@ -1,3 +1,4 @@
+import { SandboxProjectPolicyError } from "@meetploy/sandbox-core";
 import {
 	BUILD_SANDBOX_PREFIX,
 	isPinnedSandboxImage,
@@ -19,10 +20,7 @@ export interface ProjectPolicy {
 	disabledAt?: Date | null;
 }
 
-export class SandboxProjectPolicyError extends Error {
-	public readonly code = "sandbox_project_policy";
-}
-
+/** Errors here are the operator's configuration, so never a policy refusal. */
 function configuredPolicies(
 	value: string | undefined,
 ): Map<string, ProjectPolicy> {
@@ -31,19 +29,15 @@ function configuredPolicies(
 		return policies;
 	}
 	if (value.length > 65536) {
-		throw new SandboxProjectPolicyError(
-			"Sandbox project policies exceed the configuration limit",
-		);
+		throw new Error("Sandbox project policies exceed the configuration limit");
 	}
 	const parsed: unknown = JSON.parse(value);
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		throw new SandboxProjectPolicyError(
-			"Invalid sandbox project policy configuration",
-		);
+		throw new Error("Invalid sandbox project policy configuration");
 	}
 	const entries = Object.entries(parsed);
 	if (entries.length > 100) {
-		throw new SandboxProjectPolicyError("Too many sandbox project policies");
+		throw new Error("Too many sandbox project policies");
 	}
 	for (const [projectId, entry] of entries) {
 		if (
@@ -53,7 +47,7 @@ function configuredPolicies(
 			typeof entry !== "object" ||
 			Array.isArray(entry)
 		) {
-			throw new SandboxProjectPolicyError("Invalid sandbox project policy");
+			throw new Error("Invalid sandbox project policy");
 		}
 		const policy = entry as Record<string, unknown>;
 		if (
@@ -68,7 +62,7 @@ function configuredPolicies(
 			(policy.capabilityProfile !== undefined &&
 				!isSandboxCapabilityProfile(policy.capabilityProfile))
 		) {
-			throw new SandboxProjectPolicyError(
+			throw new Error(
 				"Sandbox project policies require an organization and digest-pinned Docker image",
 			);
 		}

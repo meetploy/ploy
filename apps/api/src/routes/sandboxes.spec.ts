@@ -131,6 +131,28 @@ describe("sandbox management routes", () => {
 		expect(postToSandbox).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		[400, "launch.ttlSeconds must be a positive integer"],
+		[409, "Sandbox project policy is disabled"],
+	])("passes on a %i refusal with its reason", async (status, error) => {
+		asRole("developer");
+		postToSandbox.mockResolvedValue(Response.json({ error }, { status }));
+		const res = await post("launch", {});
+		expect(res.status).toBe(status);
+		expect(await res.json()).toEqual({ message: error });
+	});
+
+	it.each([401, 500, 503])(
+		"reports a %i of the sandbox service as a 502",
+		async (status) => {
+			asRole("developer");
+			postToSandbox.mockResolvedValue(
+				Response.json({ error: "Sandbox launch failed" }, { status }),
+			);
+			expect((await post("launch", {})).status).toBe(502);
+		},
+	);
+
 	it("restricts secrets to managers", async () => {
 		asRole("developer");
 		expect((await post("secrets", { vars: { A: "1" } })).status).toBe(403);
