@@ -516,6 +516,7 @@ async function resolveProjectBindings(
 			where: { id: { eq: deploymentId } },
 			columns: {
 				id: true,
+				kind: true,
 				commitSha: true,
 				branch: true,
 				skewProtection: true,
@@ -653,7 +654,7 @@ async function resolveProjectBindings(
 	return {
 		projectId: project.id,
 		deploymentId,
-		projectKind: project.kind,
+		projectKind: deployment?.kind ?? project.kind,
 		organizationId: project.organizationId,
 		customDomainId: opts.customDomainId,
 		environmentVariables:
