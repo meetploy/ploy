@@ -520,7 +520,7 @@ describe("immutable image assets", () => {
 	});
 });
 describe("unsupported Next.js majors", () => {
-	async function buildWithNext(version: string | null) {
+	async function buildWithNext(version: string | null, customConfig?: string) {
 		const root = await mkdtemp(join(tmpdir(), "ploy-next-version-"));
 		try {
 			await mkdir(join(root, "dist"));
@@ -530,7 +530,7 @@ describe("unsupported Next.js majors", () => {
 			await writeFile(join(root, "package.json"), "{}");
 			await writeFile(
 				join(root, "next.config.mjs"),
-				"export default { output: 'standalone' };",
+				customConfig ?? "export default { output: 'standalone' };",
 			);
 			await writeFile(join(root, ".next/BUILD_ID"), "test-build");
 			await writeFile(
@@ -551,6 +551,8 @@ describe("unsupported Next.js majors", () => {
 					workingDir: root,
 					buildCommandDir: root,
 					projectDir: root,
+					customBuildCommand: customConfig ? "pnpm next build" : undefined,
+					environmentVariables: { SITE_NAME: "example" },
 					packageManager: {
 						name: "pnpm",
 						installCommand: "pnpm install",
@@ -566,6 +568,11 @@ describe("unsupported Next.js majors", () => {
 				);
 			return {
 				major: await readNextMajorVersion(root, root),
+				customEnv: vi
+					.mocked(execStream)
+					.mock.calls.find(([command]) => command === "pnpm next build")?.[1]
+					?.env,
+				config: await readFile(join(root, "next.config.mjs"), "utf8"),
 				args: openNext?.[0] as string[],
 			};
 		} finally {
@@ -577,6 +584,30 @@ describe("unsupported Next.js majors", () => {
 		await mkdir(join(dir, "node_modules/next"), { recursive: true });
 		await writeFile(join(dir, "node_modules/next/package.json"), manifest);
 	}
+
+	it.each([
+		`const config = { reactStrictMode: true }; export default withMDX(config);`,
+		`import defaults from "./defaults.js"; export default { ...defaults };`,
+	])(
+		"uses standalone mode for a custom Next build without rewriting %s",
+		async (source) => {
+			const { args, customEnv, config } = await buildWithNext("16.3.0", source);
+			expect(customEnv).toMatchObject({
+				NEXT_PRIVATE_STANDALONE: "true",
+				NODE_ENV: "production",
+				SITE_NAME: "example",
+			});
+			expect(args).toContain("--skipNextBuild");
+			expect(config).toBe(source);
+		},
+	);
+
+	it("leaves resolved standalone output alone for a custom Next build", async () => {
+		const source = `export default { output: "standalone" };`;
+		const { customEnv, config } = await buildWithNext("16.3.0", source);
+		expect(config).toBe(source);
+		expect(customEnv).not.toHaveProperty("NEXT_PRIVATE_STANDALONE");
+	});
 
 	// Regression: OpenNext 1.20.10 exits with "Next.js version 15.5.24 is not
 	// supported by the Next.js team" once Next.js 15 left its support window.

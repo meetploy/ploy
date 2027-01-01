@@ -709,7 +709,11 @@ export async function buildNextJsProject(
 	} = options;
 
 	// Modify next.config to set output: 'standalone'
-	await modifyNextConfigForStandalone(workingDir, nextConfigFile, deploymentId);
+	const standalone = await modifyNextConfigForStandalone(
+		workingDir,
+		nextConfigFile,
+		deploymentId,
+	);
 
 	// Only run custom build command separately if provided
 	// Otherwise, let opennextjs-cloudflare handle the entire Next.js build
@@ -735,6 +739,11 @@ export async function buildNextJsProject(
 			env: {
 				...(environmentVariables ?? {}),
 				NODE_ENV: "production",
+				// --skipNextBuild bypasses OpenNext's standalone default. Supply it
+				// to Next itself when the config cannot safely be rewritten.
+				...(standalone === "unresolved"
+					? { NEXT_PRIVATE_STANDALONE: "true" }
+					: {}),
 			},
 			deploymentId,
 			command: customBuildCommand,

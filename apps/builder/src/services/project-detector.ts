@@ -325,7 +325,7 @@ export async function modifyNextConfigForStandalone(
 	projectDir: string,
 	configFileName: string,
 	deploymentId?: string,
-): Promise<void> {
+): Promise<"configured" | "unresolved"> {
 	const configPath = join(projectDir, configFileName);
 
 	if (deploymentId) {
@@ -350,7 +350,7 @@ export async function modifyNextConfigForStandalone(
 			if (deploymentId) {
 				await addLogEntry(deploymentId, BuildLogLevel.WARNING, warning);
 			}
-			return;
+			return "unresolved";
 		}
 		if (modifiedConfig !== originalConfig) {
 			await writeFile(configPath, modifiedConfig, "utf-8");
@@ -364,6 +364,7 @@ export async function modifyNextConfigForStandalone(
 				"next.config modified successfully",
 			);
 		}
+		return "configured";
 	} catch (error) {
 		logger.error(
 			"Failed to modify next.config",

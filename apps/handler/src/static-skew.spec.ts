@@ -8,7 +8,7 @@ const script = `import("${chunk}")`;
 const lazy = "export default 'v1';";
 let sequence = 0;
 
-function site() {
+function site(read?: (path: string) => Response | undefined) {
 	const projectId = `static-skew-${++sequence}`;
 	const objects = new Map<string, string>();
 	function deploy(id: string, files: Record<string, string>) {
@@ -41,7 +41,12 @@ function site() {
 		"/assets/current-12345678.js": "current",
 	});
 	const s3 = vi.fn(async (url: string) => {
-		const body = objects.get(new URL(url).pathname);
+		const path = new URL(url).pathname;
+		const override = read?.(path);
+		if (override) {
+			return override;
+		}
+		const body = objects.get(path);
 		return body === undefined
 			? new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 })
 			: new Response(body);
@@ -193,7 +198,64 @@ describe("automatic skew protection for static sites", () => {
 		expect(s3).not.toHaveBeenCalled();
 	});
 
-	it("does not replace a failed read of a current asset with stale bytes", async () => {
+	it.each(["503", "network"])(
+		"does not cache an indexed asset read failure (%s) or serve stale bytes",
+		async (failure) => {
+			const path = "/assets/current-12345678.js";
+			let unavailable = true;
+			const { request, current, objects, s3 } = site((key) => {
+				if (!unavailable || !key.endsWith(`/current/assets${path}`)) {
+					return;
+				}
+				if (failure === "network") {
+					throw new Error("storage offline");
+				}
+				return new Response("upstream failure", { status: 503 });
+			});
+			const policy = "public, max-age=31536000, immutable";
+			objects.set(
+				`${current}ploy-manifest.json`,
+				JSON.stringify({
+					version: 1,
+					assets: {
+						index: "ploy-assets.json",
+						headers: {
+							"/assets/*": {
+								"Cache-Control": policy,
+								"Access-Control-Allow-Origin": "*",
+							},
+						},
+					},
+				}),
+			);
+			const failed = await request(path);
+			expect(failed.status).toBe(503);
+			expect(failed.headers.get("Cache-Control")).toContain("no-store");
+			expect(failed.headers.get("Access-Control-Allow-Origin")).toBe("*");
+			expect(failed.headers.has("ETag")).toBe(false);
+			expect(await failed.text()).not.toContain("upstream failure");
+			expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
+			unavailable = false;
+			const recovered = await request(path);
+			expect(await recovered.text()).toBe("current");
+			expect(recovered.headers.get("Cache-Control")).toBe(policy);
+		},
+	);
+
+	it("does not turn a failed directory index read into a redirect or SPA fallback", async () => {
+		const { request, objects, current } = site((key) =>
+			key.endsWith("/assets/docs/index.html")
+				? new Response(null, { status: 503 })
+				: undefined,
+		);
+		objects.delete(`${current}ploy-manifest.json`);
+		const response = await request("/docs");
+		expect(response.status).toBe(503);
+		expect(response.headers.get("Cache-Control")).toContain("no-store");
+		expect(response.headers.has("Location")).toBe(false);
+	});
+
+	it("keeps a confirmed storage 404 for a current asset instead of serving stale bytes", async () => {
 		const { request, current, objects, s3 } = site();
 		objects.delete(`${current}assets/assets/current-12345678.js`);
 		expect((await request("/assets/current-12345678.js")).status).toBe(404);

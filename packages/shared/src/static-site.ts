@@ -120,6 +120,10 @@ async function resolvePage(
 		200,
 	);
 	if (index) {
+		// A failed storage probe does not establish that the directory exists.
+		if (index.status >= 500) {
+			return index;
+		}
 		// Never redirect into an explicit rule: it may point back here.
 		if (
 			directory ||

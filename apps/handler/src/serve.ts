@@ -2208,6 +2208,15 @@ async function servePreviousStaticAsset(
 	return response;
 }
 
+function assetReadFailure(error: unknown): Response {
+	report("error", "[handler] Asset storage read failed", error);
+	// Only a confirmed miss may fall through to a different file or deployment.
+	return new Response(null, {
+		status: 503,
+		headers: { "Cache-Control": "no-store" },
+	});
+}
+
 // Match hex fingerprints and the eight-character base64url tokens used by Vite.
 function isStaticChunkRequest(request: Request, pathname: string): boolean {
 	if (
@@ -2352,7 +2361,7 @@ interface AssetResponse {
 async function fetchAssetFromS3(
 	s3Client: Pick<S3mini, "getObjectResponse">,
 	assetPath: string,
-): Promise<AssetResponse | null> {
+): Promise<AssetResponse | Response | null> {
 	// Request paths are percent-decoded, so `%2F..%2F` can smuggle dot
 	// segments past URL normalization into the key.
 	if (hasDotSegment(assetPath)) {
@@ -2363,6 +2372,13 @@ async function fetchAssetFromS3(
 		if (!response) {
 			return null;
 		}
+		if (!response.ok) {
+			await response.body?.cancel();
+			if (response.status === 404) {
+				return null;
+			}
+			throw new Error(`Storage returned ${String(response.status)}`);
+		}
 		// Stream the stored bytes instead of buffering them. Assets are uploaded
 		// gzipped; buffering decodes them and workerd re-gzips them on the way out,
 		// both on the single isolate thread. A streamed body keeps its encoding.
@@ -2372,8 +2388,7 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
-		report("error", "[handler] fetchAssetFromS3 error:", error);
-		return null;
+		return assetReadFailure(error);
 	}
 }
 
@@ -2539,7 +2554,10 @@ export async function tryServeDynamicAsset(
 	if (isPrivateNextJsCachePath(pathname)) {
 		const assetKey = assetObjectKey(fsDir, pathname);
 		const asset = assetKey ? await fetchAssetFromS3(s3Client, assetKey) : null;
-		return asset ? buildAssetResponse(asset, pathname, 200, request) : null;
+		if (!asset || asset instanceof Response) {
+			return asset;
+		}
+		return buildAssetResponse(asset, pathname, 200, request);
 	}
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 	const assetIndex = readOnly
@@ -4699,11 +4717,11 @@ async function serveStoredAsset(
 			request,
 			assetResponseHeaders(filePath, etag),
 			notModified,
-		);
+		).catch(assetReadFailure);
 	}
 	const asset = await fetchAssetFromS3(s3Client, assetPath);
-	if (!asset) {
-		return null;
+	if (!asset || asset instanceof Response) {
+		return asset;
 	}
 	if (notModified || request.method === "HEAD") {
 		await asset.body?.cancel();
