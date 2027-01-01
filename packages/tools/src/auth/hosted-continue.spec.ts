@@ -216,6 +216,7 @@ async function openTab(
 		},
 		URL,
 		setTimeout,
+		clearTimeout,
 		fetch: async (url: URL, init: RequestInit) => {
 			const path = url.href.slice(BASE.length - 1);
 			requests.push(path);
@@ -397,6 +398,29 @@ describe("Continue after a sign-up that waits for its address", () => {
 		await tab.settle();
 		await tab.click("continue");
 		expect(tab.requests).toEqual(["/signup", "/me", "/signin"]);
+		expect(tab.visited).toEqual([DESTINATION]);
+		expect(sessions(env)).toBe(before + 1);
+	});
+
+	it("does not let an old pause enable the button during a sign-in", async () => {
+		const env = setup();
+		const browser = openBrowser(env.app);
+		const tab = await openTab(browser);
+		await tab.submit(A);
+		await tab.click("continue");
+		expect(tab.notice()).toContain("Not verified yet");
+		await tab.click("waiting-back");
+		await tab.submit(B);
+		await openBrowser(env.app).request(env.verify(B.email));
+		const before = sessions(env);
+		const response = tab.hold("/signin");
+		tab.start("continue");
+		await response.answered();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(tab.canContinue()).toBe(false);
+		tab.start("continue");
+		response.arrive();
+		await tab.settle();
 		expect(tab.visited).toEqual([DESTINATION]);
 		expect(sessions(env)).toBe(before + 1);
 	});

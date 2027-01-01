@@ -148,6 +148,8 @@ async function api(path, body) {
 async function run(action, done, bound) {
   const sentWith = formState();
   const outdated = () => bound && formState() !== sentWith;
+  // The pause after "Not verified yet" must not enable the button of this run.
+  clearTimeout(continuePause);
   errorBox.hidden = true;
   if (resendButton) resendButton.hidden = true;
   setBusy(true);
@@ -223,6 +225,7 @@ function showCodeStep(show) {
 // that is still in the form. The page asks nothing by itself.
 const waitingBox = document.getElementById("waiting");
 const continueButton = document.getElementById("continue");
+let continuePause;
 function showWaiting(show) {
   if (!waitingBox) return;
   form.hidden = show; waitingBox.hidden = !show;
@@ -257,7 +260,7 @@ if (continueButton) {
     if (!data.notice) { setBusy(true); location.assign(cfg.redirectTo); return; }
     showNotice(data.notice);
     // Every try counts toward the sign-in limit of the address.
-    if (data.early) { continueButton.disabled = true; setTimeout(() => { continueButton.disabled = false; }, 5000); }
+    if (data.early) { continueButton.disabled = true; continuePause = setTimeout(() => { continueButton.disabled = false; }, 5000); }
   }, true));
   document.getElementById("waiting-back").addEventListener("click", () => {
     showWaiting(false); errorBox.hidden = true; noticeBox.hidden = true;
