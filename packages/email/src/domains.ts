@@ -572,17 +572,9 @@ async function insertDomain(
 	dmarcPolicy: EmailDmarcPolicy = EmailDmarcPolicy.AUTO,
 	receiveOnly = false,
 ): Promise<EmailDomainRow> {
-	const existing = await db.query.emailDomain.findFirst({
-		where: { domain: { eq: domain } },
-		columns: { id: true },
-	});
-	if (existing) {
-		throw new EmailError(
-			"domain_taken",
-			"This domain is already used for email by an organization.",
-		);
-	}
-	const [row] = await db
+	// The insert itself decides who gets the domain, so of two concurrent
+	// registrations the loser stops here, before the provider is called.
+	const rows = await db
 		.insert(tables.emailDomain)
 		.values({
 			organizationId,
@@ -591,7 +583,15 @@ async function insertDomain(
 			dmarcPolicy,
 			receiveOnlyStatus: receiveOnly ? EmailDomainStatus.PENDING : null,
 		})
+		.onConflictDoNothing({ target: tables.emailDomain.domain })
 		.returning();
+	const row = rows.at(0);
+	if (!row) {
+		throw new EmailError(
+			"domain_taken",
+			"This domain is already used for email by an organization.",
+		);
+	}
 	return row;
 }
 

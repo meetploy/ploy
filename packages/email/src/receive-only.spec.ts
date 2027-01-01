@@ -19,6 +19,7 @@ import {
 	EmailInboundStatus,
 	EmailPurpose,
 	eq,
+	sql,
 	tables,
 } from "@meetploy/db";
 
@@ -126,7 +127,17 @@ async function receive(recipient: string) {
 	if (!row) {
 		throw new Error(`${recipient} did not receive`);
 	}
-	return { ...row, projectId };
+	return row;
+}
+
+/** Receives at an address routed to `expected`, as stored. */
+async function receiveRouted(recipient: string, expected = projectId) {
+	const row = await receive(recipient);
+	expect(row.projectId).toBe(expected);
+	if (row.projectId === null) {
+		throw new Error(`${recipient} is not routed`);
+	}
+	return { ...row, projectId: row.projectId };
 }
 
 /** Nothing was spent, stored or handed to the provider. */
@@ -278,10 +289,19 @@ describe("a receive-only domain", () => {
 	});
 
 	test("routes received email to the project", async () => {
-		expect(await receive(alias)).toMatchObject({
-			projectId,
+		expect(await receiveRouted(alias)).toMatchObject({
 			status: EmailInboundStatus.RECEIVED,
 			recipient: alias,
+		});
+		const other = `other@${child}`;
+		await db.insert(tables.emailRoute).values({
+			organizationId,
+			projectId: otherProjectId,
+			pattern: other,
+		});
+		expect(await receiveRouted(other, otherProjectId)).toMatchObject({
+			status: EmailInboundStatus.RECEIVED,
+			recipient: other,
 		});
 	});
 
@@ -337,7 +357,7 @@ describe("a receive-only domain", () => {
 	);
 
 	test("refuses replies and forwards, without storing a relay", async () => {
-		const inbound = await receive(alias);
+		const inbound = await receiveRouted(alias);
 		const forward = { rcptTo: "team@example.net", raw, headers: undefined };
 		const insert = vi.spyOn(db, "insert");
 		try {
@@ -411,7 +431,7 @@ describe("a receive-only domain", () => {
 				target: tables.projectEmailBinding.projectId,
 				set: { compose },
 			});
-		const inbound = await receive(compose.receive);
+		const inbound = await receiveRouted(compose.receive);
 		expect(await composeInboundEmail(inbound, raw)).toEqual({
 			dropped: `${child} only receives email: compose cannot use it.`,
 		});
@@ -428,11 +448,69 @@ describe("a receive-only domain", () => {
 		);
 		await setEmailDomainReceiving(await refreshEmailDomain(row), true);
 		const inbound = await receive(`nobody@${other}`);
+		expect(inbound.projectId).toBeNull();
 		expect(
 			await db.query.emailDeliveryNotification.findMany({
 				where: { inboundId: inbound.id },
 			}),
 		).toMatchObject([{ kind: "sender_failure", reason: "mailbox_missing" }]);
+	});
+});
+
+describe("concurrent registrations of one domain", () => {
+	test.each([
+		["ordinary", "receive-only", false],
+		["receive-only", "ordinary", true],
+	])(
+		"an uncommitted %s one makes the %s one fail as taken",
+		async (_winner, _loser, winnerReceiveOnly) => {
+			const domain = `race-${String(winnerReceiveOnly)}.${parent}`;
+			let loser: Promise<unknown> | undefined;
+			await db.transaction(async (tx) => {
+				await tx.insert(tables.emailDomain).values({
+					organizationId,
+					domain,
+					kind: EmailDomainKind.CUSTOM,
+					receiveOnlyStatus: winnerReceiveOnly
+						? EmailDomainStatus.PENDING
+						: null,
+				});
+				const { rows } = await tx.execute<{ pid: number }>(
+					sql`SELECT pg_backend_pid() AS pid`,
+				);
+				loser = addCustomDomain(
+					organizationId,
+					domain,
+					EmailDmarcPolicy.AUTO,
+					!winnerReceiveOnly,
+				).catch((error: unknown) => error);
+				// The loser saw no row yet and now waits for this transaction.
+				await vi.waitFor(async () => {
+					const waiting = await db.execute(
+						sql`SELECT 1 FROM pg_stat_activity WHERE ${rows[0].pid}::int = ANY(pg_blocking_pids(pid))`,
+					);
+					expect(waiting.rows).toHaveLength(1);
+				});
+			});
+
+			expect(await loser).toMatchObject({
+				name: "EmailError",
+				code: "domain_taken",
+				status: 409,
+			});
+			expect(provider.createDomainIdentity).not.toHaveBeenCalled();
+			expect(provider.deleteDomainIdentity).not.toHaveBeenCalled();
+			expect((await domainRow(domain)).receiveOnlyStatus).toBe(
+				winnerReceiveOnly ? EmailDomainStatus.PENDING : null,
+			);
+		},
+	);
+
+	test("another constraint's failure is not reported as taken", async () => {
+		await expect(
+			addCustomDomain(`missing-${suffix}`, `orphan.${parent}`),
+		).rejects.toMatchObject({ cause: { code: "23503" } });
+		expect(provider.createDomainIdentity).not.toHaveBeenCalled();
 	});
 });
 
@@ -455,7 +533,7 @@ describe("other domains of the organization", () => {
 				text: "Hello",
 			},
 		});
-		const inbound = await receive(`support@${parent}`);
+		const inbound = await receiveRouted(`support@${parent}`);
 		await replyToInboundEmail(inbound, { text: "Hello" });
 		await forwardInboundEmail(inbound, {
 			rcptTo: "team@example.net",

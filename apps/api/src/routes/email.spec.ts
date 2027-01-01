@@ -313,6 +313,23 @@ describe("email access", () => {
 		expect(existing?.receiveOnlyStatus).toBeNull();
 	});
 
+	test("one of two concurrent registrations wins, in its own mode", async () => {
+		const name = `race-${key}.example.com`;
+		const base = `/orgs/${organizationId}/email`;
+		const [ordinary, receiveOnly] = await Promise.all(
+			["domains", "receive-only-domains"].map((route) =>
+				call(ownerId, "POST", `${base}/${route}`, { domain: name }),
+			),
+		);
+		expect([ordinary.status, receiveOnly.status].sort()).toEqual([201, 409]);
+		const loser = ordinary.status === 409 ? ordinary : receiveOnly;
+		expect(await loser.json()).toEqual({ code: "domain_taken" });
+		const row = await db.query.emailDomain.findFirst({
+			where: { domain: { eq: name } },
+		});
+		expect(row?.receiveOnlyStatus !== null).toBe(receiveOnly.status === 201);
+	});
+
 	test("the ploy.email domain cannot be removed", async () => {
 		const platform = await db.query.emailDomain.findFirst({
 			where: { domain: { eq: `routes-${key}.ploy.email` } },
