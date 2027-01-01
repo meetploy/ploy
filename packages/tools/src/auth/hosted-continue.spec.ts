@@ -15,6 +15,7 @@ const RETURN_TO = "/authorize?state=s%201&next=%2Fx";
 const DESTINATION = `https://app.example.com${RETURN_TO}`;
 const A = { email: "a@example.com", password: "password123" };
 const B = { email: "b@example.com", password: "password456" };
+const C = { email: "c@example.com", password: "password789" };
 
 let scope = 0;
 
@@ -117,6 +118,7 @@ function openBrowser(app: App) {
 		request,
 		post,
 		cookies: () => Object.fromEntries(jar),
+		forget: (name: string) => jar.delete(name),
 		session: () => jar.get(SESSION_COOKIE),
 		user: async () => {
 			const response = await request("/me");
@@ -397,7 +399,7 @@ describe("Continue after a sign-up that waits for its address", () => {
 		response.arrive();
 		await tab.settle();
 		await tab.click("continue");
-		expect(tab.requests).toEqual(["/signup", "/me", "/signin"]);
+		expect(tab.requests).toEqual(["/signup", "/signin"]);
 		expect(tab.visited).toEqual([DESTINATION]);
 		expect(sessions(env)).toBe(before + 1);
 	});
@@ -454,10 +456,36 @@ describe("Continue after a sign-up that waits for its address", () => {
 		await tab.click("continue");
 		expect(tab.notice()).toContain(`signed in as ${B.email}`);
 		expect(tab.visited).toEqual([]);
-		expect(tab.requests).not.toContain("/signin");
 		expect(browser.session()).toBe(session);
 		expect(sessions(env)).toBe(before);
 	});
+
+	it.each(["due for a refresh", "ended"])(
+		"leaves a newer session alone when the one it saw was %s",
+		async (state) => {
+			const env = setup();
+			const browser = openBrowser(env.app);
+			const tab = await openTab(browser);
+			await tab.submit(A);
+			await signInElsewhere(env, browser, B);
+			// `/me` would answer with a session cookie in both cases.
+			if (state === "ended") {
+				env.db.prepare("UPDATE ploy_sessions SET revoked = 1").run();
+			} else {
+				browser.forget("ploy_session_fresh");
+			}
+			const answers = ["/me", "/signin"].map((path) => tab.hold(path));
+			tab.start("continue");
+			await Promise.race(answers.map((answer) => answer.answered()));
+			await signInElsewhere(env, browser, C);
+			const session = browser.session();
+			answers.forEach((answer) => answer.arrive());
+			await tab.settle();
+			expect(browser.session()).toBe(session);
+			expect(await browser.user()).toBe(C.email);
+			expect(tab.visited).toEqual([]);
+		},
+	);
 
 	it("continues each of two tabs with its own account only", async () => {
 		const env = setup();
@@ -520,6 +548,24 @@ describe("Continue after a sign-up that waits for its address", () => {
 		expect(browser.session()).toBeUndefined();
 		expect(sessions(env)).toBe(before);
 		await tab.click("continue");
+		expect(tab.visited).toEqual([DESTINATION]);
+	});
+
+	it("continues as the submitted account when autofill changes the hidden form", async () => {
+		const env = setup();
+		const browser = openBrowser(env.app);
+		await signInElsewhere(env, openBrowser(env.app), B);
+		const tab = await openTab(browser);
+		await tab.submit(A);
+		await openBrowser(env.app).request(env.verify(A.email));
+		tab.fill(B);
+		const response = tab.hold("/signin");
+		tab.start("continue");
+		await response.answered();
+		tab.fill(C);
+		response.arrive();
+		await tab.settle();
+		expect(await browser.user()).toBe(A.email);
 		expect(tab.visited).toEqual([DESTINATION]);
 	});
 
@@ -627,6 +673,27 @@ describe("an answer that comes after the form was changed", () => {
 			expect(await browser.user()).toBe(A.email);
 		},
 	);
+});
+
+it("keeps the session of a sign-in that asks for it, and no other", async () => {
+	const env = setup();
+	const attempts: string[] = [];
+	env.runtime.onSignInAttempt = ({ result }) => attempts.push(result);
+	const browser = openBrowser(env.app);
+	await signInElsewhere(env, browser, B);
+	await signInElsewhere(env, openBrowser(env.app), A);
+	attempts.length = 0;
+	const cookies = browser.cookies();
+	const kept = await browser.post("/signin", { ...A, keepSession: true });
+	expect(kept.status).toBe(409);
+	expect(await kept.json()).toMatchObject({ code: "already_signed_in" });
+	expect(kept.headers.getSetCookie()).toEqual([]);
+	expect(browser.cookies()).toEqual(cookies);
+	// It was no sign-in attempt.
+	expect(attempts).toEqual([]);
+	expect((await browser.post("/signin", A)).status).toBe(200);
+	expect(await browser.user()).toBe(A.email);
+	expect(attempts).toEqual(["success"]);
 });
 
 it("goes on at once after a sign-up that needs no verification", async () => {

@@ -221,38 +221,29 @@ function showCodeStep(show) {
   if (dividerBox) dividerBox.hidden = show;
 }
 // After a sign-up that has to verify its address: the link signs in where it is
-// opened. If that is another device, Continue signs in here with the password
-// that is still in the form. The page asks nothing by itself.
+// opened. If that is another device, Continue signs in here with what was just
+// submitted, kept in the page because autofill can change the hidden form. The
+// page asks nothing by itself.
 const waitingBox = document.getElementById("waiting");
 const continueButton = document.getElementById("continue");
 let continuePause;
+let submitted = null;
 function showWaiting(show) {
   if (!waitingBox) return;
+  submitted = show ? { email: field("email"), password: field("password") } : null;
   form.hidden = show; waitingBox.hidden = !show;
   if (methodsBox) methodsBox.hidden = show;
   if (dividerBox) dividerBox.hidden = show;
 }
-async function signedInUser() {
-  const res = await fetch(new URL("me", base), { credentials: "same-origin" });
-  if (res.status === 401) return null;
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.user) throw new Error(data.error || "Something went wrong");
-  return data.user;
-}
 async function continueSignIn() {
-  const email = field("email");
-  const current = await signedInUser();
-  // The link's tab may be ahead: going on as well would repeat the app's sign-in.
-  if (current) {
-    return { notice: current.email === email.trim().toLowerCase()
-      ? "You are already signed in, probably in another tab. Continue there, or reload this page."
-      : "This browser is signed in as " + current.email + ". Sign out there first to continue with " + email + "." };
-  }
   try {
-    return await api("signin", { email, password: field("password") });
+    // The link's tab may be ahead: going on as well would repeat the app's
+    // sign-in. Any session this browser already has stays.
+    return await api("signin", { ...submitted, keepSession: true });
   } catch (err) {
+    if (err.code === "already_signed_in") return { notice: err.message };
     if (err.code !== "email_not_verified") throw err;
-    return { early: true, notice: "Not verified yet. Open the link we sent to " + email + ", then select Continue." };
+    return { early: true, notice: "Not verified yet. Open the link we sent to " + submitted.email + ", then select Continue." };
   }
 }
 if (continueButton) {
@@ -261,7 +252,7 @@ if (continueButton) {
     showNotice(data.notice);
     // Every try counts toward the sign-in limit of the address.
     if (data.early) { continueButton.disabled = true; continuePause = setTimeout(() => { continueButton.disabled = false; }, 5000); }
-  }, true));
+  }));
   document.getElementById("waiting-back").addEventListener("click", () => {
     showWaiting(false); errorBox.hidden = true; noticeBox.hidden = true;
   });

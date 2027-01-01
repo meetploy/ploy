@@ -136,6 +136,7 @@ import {
 	verifySessionToken,
 	isCookieDomainTrusted,
 	sessionCookieDomain,
+	type SessionPayload,
 } from "./tokens.js";
 import {
 	isAuthProviderId,
@@ -1039,11 +1040,30 @@ async function currentSession(
 		clearPreviousCookieScope(c, rt, SESSION_COOKIE, payload.cookieDomain);
 		return null;
 	}
-	const sessions = await rt.store.query<StoredSession>(
+	const found = await findLiveSession(rt, token, payload);
+	if (!found) {
+		return null;
+	}
+	const { session, user } = found;
+	const plan = await refreshSession(c, rt, token, payload, session);
+	return {
+		user,
+		sessionId: session.id,
+		expiresAt: plan.expiresAt,
+		nextRefreshAt: plan.nextRefreshAt,
+	};
+}
+
+/** The stored session of a verified token, with its user. Only reads. */
+async function findLiveSession(
+	rt: AuthRuntime,
+	token: string,
+	payload: SessionPayload,
+): Promise<{ session: StoredSession; user: StoredUser } | null> {
+	const [session] = await rt.store.query<StoredSession>(
 		`SELECT id, user_id, revoked, expires_at, created_at, transport FROM ${rt.tables.sessions} WHERE token_hash = ?`,
 		[hashToken(token)],
 	);
-	const session = sessions[0];
 	if (
 		!session ||
 		session.revoked === 1 ||
@@ -1054,16 +1074,38 @@ async function currentSession(
 		return null;
 	}
 	const user = await findUserOf(rt, "sessions", session.id);
-	if (!user) {
-		return null;
+	return user ? { session, user } : null;
+}
+
+/**
+ * Refuse a sign-in with `keepSession` while the browser has a live session, of
+ * any account. Unlike `currentUser` this leaves the session cookie alone: the
+ * answer can arrive after another tab has signed in.
+ */
+async function assertNoCookieSession(
+	c: AuthContext,
+	rt: AuthRuntime,
+	email: string,
+): Promise<void> {
+	const token = cookieSessionToken(c, rt);
+	const payload = token ? verifySessionToken(token, rt.secret) : null;
+	if (
+		!token ||
+		!payload ||
+		!isCookieDomainTrusted(payload, sessionCookieDomain(rt))
+	) {
+		return;
 	}
-	const plan = await refreshSession(c, rt, token, payload, session);
-	return {
-		user,
-		sessionId: session.id,
-		expiresAt: plan.expiresAt,
-		nextRefreshAt: plan.nextRefreshAt,
-	};
+	const current = (await findLiveSession(rt, token, payload))?.user;
+	if (current) {
+		throw new AuthHttpError(
+			409,
+			current.email === email
+				? "You are already signed in, probably in another tab. Continue there, or reload this page."
+				: `This browser is signed in as ${current.email}. Sign out there first to continue with ${email}.`,
+			"already_signed_in",
+		);
+	}
 }
 
 async function currentUser(
@@ -2816,6 +2858,9 @@ export function createAuthRoutes(
 			const email = normalizeEmail(requireString(body, "email", "Email"));
 			const password = requireString(body, "password", "Password");
 			attempt.email = email;
+			if (transport === "cookie" && body.keepSession === true) {
+				await assertNoCookieSession(c, rt, email);
+			}
 			await rateLimit(rt, "signinPerEmail", email);
 			const user = await findUserByEmail(rt, email);
 			if (!user?.password_hash) {
