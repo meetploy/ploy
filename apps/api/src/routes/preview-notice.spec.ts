@@ -272,21 +272,17 @@ describe("what the notice names", () => {
 			.update(tables.project)
 			.set({ kind: ProjectKind.STATIC })
 			.where(eq(tables.project.id, projectId));
-		await db
-			.insert(tables.projectDatabaseBinding)
-			.values({
-				projectId,
-				databaseId: await createDatabase("worker"),
-				bindingName: "DB",
-			});
-		await db
-			.insert(tables.environmentVariable)
-			.values({
-				projectId,
-				key: "SECRET",
-				value: "value",
-				kind: EnvironmentVariableKind.SECRET,
-			});
+		await db.insert(tables.projectDatabaseBinding).values({
+			projectId,
+			databaseId: await createDatabase("worker"),
+			bindingName: "DB",
+		});
+		await db.insert(tables.environmentVariable).values({
+			projectId,
+			key: "SECRET",
+			value: "value",
+			kind: EnvironmentVariableKind.SECRET,
+		});
 		await deploy("feature", DeploymentStatus.SUCCESS, ProjectKind.STATIC);
 		await deploy("legacy");
 		await deploy("failed", DeploymentStatus.FAILURE, ProjectKind.DYNAMIC);
