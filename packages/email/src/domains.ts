@@ -1,4 +1,4 @@
-import { platformEmailDomain } from "@/config.js";
+import { canAddReceiveOnlyDomains, platformEmailDomain } from "@/config.js";
 import { dmarcReportAddress } from "@/dmarc-reports.js";
 import {
 	chooseDmarcPolicy,
@@ -632,6 +632,12 @@ export async function addCustomDomain(
 	dmarcPolicy: EmailDmarcPolicy = EmailDmarcPolicy.AUTO,
 	receiveOnly = false,
 ): Promise<{ row: EmailDomainRow; managedDns: boolean }> {
+	if (receiveOnly && !canAddReceiveOnlyDomains(organizationId)) {
+		throw new EmailError(
+			"access_not_approved",
+			"Receive-only domains are not available for this organization.",
+		);
+	}
 	if (isPlatformDomain(domain)) {
 		throw new EmailError(
 			"invalid_domain",

@@ -89,6 +89,7 @@ describe("email access", () => {
 			.values({ name: `Email Routes ${key}` })
 			.returning();
 		organizationId = org.id;
+		vi.stubEnv("EMAIL_RECEIVE_ONLY_ORGANIZATIONS", organizationId);
 		await db.insert(tables.userOrganization).values([
 			{ userId: ownerId, organizationId, role: OrganizationRole.OWNER },
 			{ userId: viewerId, organizationId, role: OrganizationRole.VIEWER },
@@ -312,6 +313,37 @@ describe("email access", () => {
 		});
 		expect(existing?.receiveOnlyStatus).toBeNull();
 	});
+
+	test.each([undefined, "", "false", "true"])(
+		"refuses to add receive-only domains while the gate is %s",
+		async (value) => {
+			const name = `gated-${key}.example.com`;
+			const base = `/orgs/${organizationId}/email`;
+			vi.stubEnv("EMAIL_RECEIVE_ONLY_ORGANIZATIONS", value);
+			try {
+				const response = await call(
+					ownerId,
+					"POST",
+					`${base}/receive-only-domains`,
+					{ domain: name },
+				);
+				expect(response.status).toBe(403);
+				expect(await response.json()).toEqual({ code: "access_not_approved" });
+				await expect(storedReceiveOnly(name)).rejects.toThrow("is not stored");
+
+				const ordinary = await call(ownerId, "POST", `${base}/domains`, {
+					domain: name,
+				});
+				expect(ordinary.status).toBe(201);
+				expect(await storedReceiveOnly(name)).toBe(false);
+			} finally {
+				vi.stubEnv("EMAIL_RECEIVE_ONLY_ORGANIZATIONS", organizationId);
+				await db
+					.delete(tables.emailDomain)
+					.where(eq(tables.emailDomain.domain, name));
+			}
+		},
+	);
 
 	/** The mode a domain is stored in; fails when no row is stored. */
 	async function storedReceiveOnly(domain: string): Promise<boolean> {
