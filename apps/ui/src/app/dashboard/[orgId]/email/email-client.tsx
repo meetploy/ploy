@@ -2106,7 +2106,6 @@ function CustomDomainCard({
 									Records managed by Ploy DNS
 								</Tag>
 							)}
-							{domain.receiveOnly && <Tag>Receive only</Tag>}
 							{domain.receivingEnabled && <ReceivingTag />}
 						</div>
 						<CardDescription>

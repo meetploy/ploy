@@ -492,7 +492,7 @@ function EmailSettings({
 	const platformDomain =
 		domains.find((d) => d.kind === "platform")?.domain ?? null;
 	const customDomains = domains.filter(
-		(d) => d.kind === "custom" && d.status === "verified" && !d.receiveOnly,
+		(d) => d.kind === "custom" && d.status === "verified",
 	);
 	const selectedDomain =
 		draft.domainId === PLATFORM_DOMAIN

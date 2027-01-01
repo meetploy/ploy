@@ -56,7 +56,6 @@ export interface EmailBlockedListOptions extends EmailOrgOptions {
 }
 
 export interface EmailAddDomainOptions extends EmailOrgOptions {
-	receiveOnly?: boolean;
 	dmarc?: string;
 }
 
@@ -143,18 +142,13 @@ export function createEmailCommand(): Command {
 			"--dmarc <policy>",
 			"DMARC policy Ploy writes: auto (default), none, quarantine or reject",
 		)
-		.option(
-			"--receive-only",
-			"Never allow sending from the domain. Cannot be changed later",
-		)
 		.option("--json", "Output as JSON")
 		.addHelpText(
 			"after",
 			[
 				"",
-				"Examples:",
+				"Example:",
 				"  ploy api email domain add mail.example.com --org org123",
-				"  ploy api email domain add in.example.com --receive-only --org org123",
 			].join("\n"),
 		)
 		.action(async (name: string, options: EmailAddDomainOptions) => {
@@ -597,7 +591,6 @@ function printDomain(domain: EmailDomain): void {
 	const flags = [
 		domain.kind === "platform" ? "ploy.email" : "custom",
 		domain.status,
-		domain.receiveOnly ? "receive-only" : null,
 		domain.receivingEnabled ? "receiving" : null,
 		domain.managedDns ? "Ploy DNS" : null,
 	].filter(Boolean);
@@ -708,15 +701,10 @@ export async function addEmailDomain(
 	try {
 		const client = await getApiClient();
 		const { domain } = await requireData<EmailDomainResponse>(
-			client.POST(
-				options.receiveOnly
-					? "/orgs/{orgId}/email/receive-only-domains"
-					: "/orgs/{orgId}/email/domains",
-				{
-					params: { path: { orgId: options.org } },
-					body: dmarcPolicy ? { domain: name, dmarcPolicy } : { domain: name },
-				},
-			),
+			client.POST("/orgs/{orgId}/email/domains", {
+				params: { path: { orgId: options.org } },
+				body: dmarcPolicy ? { domain: name, dmarcPolicy } : { domain: name },
+			}),
 			"Failed to add the email domain",
 		);
 		printDomainResult(domain, options.json);
