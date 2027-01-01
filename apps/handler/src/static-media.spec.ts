@@ -230,6 +230,7 @@ describe("static media byte ranges", () => {
 			object.mockReturnValue(response);
 			const result = await serve({ Range: "bytes=0-1" });
 			expect(result.status).toBe(502);
+			expect(result.headers.get("Cache-Control")).toBe("private, no-store");
 			expect(result.body).toBeNull();
 			expect(response.bodyUsed).toBe(true);
 		}

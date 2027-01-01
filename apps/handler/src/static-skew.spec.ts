@@ -224,7 +224,7 @@ describe("automatic skew protection for static sites", () => {
 			});
 			const failed = await request(path);
 			expect(failed.status).toBe(503);
-			expect(failed.headers.get("Cache-Control")).toContain("no-store");
+			expect(failed.headers.get("Cache-Control")).toBe("private, no-store");
 			expect(failed.headers.get("Access-Control-Allow-Origin")).toBe("*");
 			expect(failed.headers.has("ETag")).toBe(false);
 			expect(await failed.text()).not.toContain("upstream failure");
@@ -245,7 +245,7 @@ describe("automatic skew protection for static sites", () => {
 		objects.delete(`${current}ploy-manifest.json`);
 		const response = await request("/docs");
 		expect(response.status).toBe(503);
-		expect(response.headers.get("Cache-Control")).toContain("no-store");
+		expect(response.headers.get("Cache-Control")).toBe("private, no-store");
 		expect(response.headers.has("Location")).toBe(false);
 	});
 
@@ -347,7 +347,7 @@ describe("automatic skew protection for static sites", () => {
 			});
 			const failed = await request(chunk);
 			expect(failed.status).toBe(503);
-			expect(failed.headers.get("Cache-Control")).toBe("no-store");
+			expect(failed.headers.get("Cache-Control")).toBe("private, no-store");
 			expect(failed.headers.get("Access-Control-Allow-Origin")).toBe("*");
 			expect(failed.headers.has("ETag")).toBe(false);
 			expect(await failed.text()).not.toContain("storage unavailable");
@@ -404,7 +404,7 @@ describe("automatic skew protection for static sites", () => {
 		expect(await (await request("/")).text()).toBe("new page");
 		const failed = await request(chunk);
 		expect(failed.status).toBe(503);
-		expect(failed.headers.get("Cache-Control")).toBe("no-store");
+		expect(failed.headers.get("Cache-Control")).toBe("private, no-store");
 		unavailable = false;
 		const recovered = await request(chunk);
 		expect(recovered.status).toBe(200);

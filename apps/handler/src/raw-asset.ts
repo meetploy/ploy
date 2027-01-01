@@ -81,7 +81,7 @@ export async function serveRawAsset(
 		await response.body?.cancel();
 		return new Response(null, {
 			status: 502,
-			headers: { "Cache-Control": "no-store" },
+			headers: { "Cache-Control": "private, no-store" },
 		});
 	}
 	headers.set("Accept-Ranges", "bytes");

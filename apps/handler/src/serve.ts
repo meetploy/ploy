@@ -2193,6 +2193,7 @@ async function servePreviousStaticAsset(
 		previousDir,
 		pathname,
 		request,
+		"static",
 		200,
 		index,
 	);
@@ -2206,7 +2207,7 @@ function assetReadFailure(error: unknown): Response {
 	// Only a confirmed miss may fall through to a different file or deployment.
 	return new Response(null, {
 		status: 503,
-		headers: { "Cache-Control": "no-store" },
+		headers: { "Cache-Control": "private, no-store" },
 	});
 }
 
@@ -2354,6 +2355,7 @@ interface AssetResponse {
 async function fetchAssetFromS3(
 	s3Client: Pick<S3mini, "getObjectResponse">,
 	assetPath: string,
+	mode: AssetReadMode,
 ): Promise<AssetResponse | Response | null> {
 	// Request paths are percent-decoded, so `%2F..%2F` can smuggle dot
 	// segments past URL normalization into the key.
@@ -2381,7 +2383,13 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
-		return assetReadFailure(error);
+		// Only a recorded static deployment depends on this object. For a
+		// worker or legacy site this is a probe before the next candidate.
+		if (mode === "static") {
+			return assetReadFailure(error);
+		}
+		report("error", "[handler] Asset storage probe failed", error);
+		return null;
 	}
 }
 
@@ -2547,7 +2555,9 @@ export async function tryServeDynamicAsset(
 	// Fetch-cache keys are extensionless exact objects, never HTML/SPA fallbacks.
 	if (isPrivateNextJsCachePath(pathname)) {
 		const assetKey = assetObjectKey(fsDir, pathname);
-		const asset = assetKey ? await fetchAssetFromS3(s3Client, assetKey) : null;
+		const asset = assetKey
+			? await fetchAssetFromS3(s3Client, assetKey, mode)
+			: null;
 		if (!asset || asset instanceof Response) {
 			return asset;
 		}
@@ -2584,6 +2594,7 @@ export async function tryServeDynamicAsset(
 			fsDir,
 			filePath,
 			request,
+			mode,
 			status,
 			assetIndex,
 			staticSite &&
@@ -4345,6 +4356,7 @@ const dispatcher = {
 							fsDir,
 							pathname,
 							event,
+							"dynamic",
 						);
 						if (asset) {
 							return asset;
@@ -4721,6 +4733,7 @@ async function serveStoredAsset(
 	fsDir: string,
 	filePath: string,
 	request: Request,
+	mode: AssetReadMode,
 	status = 200,
 	index: ReadonlySet<string> | null = null,
 	rawStorage?: S3Client,
@@ -4748,7 +4761,7 @@ async function serveStoredAsset(
 			notModified,
 		).catch(assetReadFailure);
 	}
-	const asset = await fetchAssetFromS3(s3Client, assetPath);
+	const asset = await fetchAssetFromS3(s3Client, assetPath, mode);
 	if (!asset || asset instanceof Response) {
 		return asset;
 	}
