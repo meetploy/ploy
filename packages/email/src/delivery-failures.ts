@@ -6,7 +6,7 @@ import {
 	inboxEmailDomain,
 	SES_BOUNCE_WINDOW_MS,
 } from "@/config.js";
-import { isReceivingDomain } from "@/domains.js";
+import { emailDomainVerification, isReceivingDomain } from "@/domains.js";
 import {
 	organizationNotificationRecipients,
 	unsuppressedEmailRecipients as unsuppressed,
@@ -132,10 +132,13 @@ async function senderEligible(
 		where: {
 			domain: recipient.domain,
 			organizationId: row.organizationId,
-			status: EmailDomainStatus.VERIFIED,
 		},
 	});
-	return !!domain && isReceivingDomain(domain);
+	return (
+		!!domain &&
+		isReceivingDomain(domain) &&
+		emailDomainVerification(domain) === EmailDomainStatus.VERIFIED
+	);
 }
 
 /** One sender failure per inbound recipient, regardless of subsequent reasons. */

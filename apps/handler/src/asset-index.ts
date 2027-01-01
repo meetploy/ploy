@@ -9,6 +9,8 @@ import {
 import type { BuildManifest } from "@/load.js";
 import type { S3mini } from "@steebchen/s3mini";
 
+export type AssetReadMode = "dynamic" | "legacy-static" | "static";
+
 const ASSET_INDEX_TTL_MS = 6 * 60 * 60 * 1000;
 const MISSING_ASSET_INDEX_TTL_MS = 30_000;
 const FAILED_ASSET_INDEX_TTL_MS = 5_000;
@@ -19,6 +21,7 @@ const ASSET_INDEX_ENTRY_OVERHEAD_BYTES = 64;
 
 interface CachedAssetIndex {
 	paths: ReadonlySet<string> | null;
+	failed?: boolean;
 }
 
 // Isolate-local so a lookup is a Set probe rather than a deserialization of
@@ -37,24 +40,36 @@ export async function getAssetIndex(
 	s3Client: Pick<S3mini, "getObject">,
 	fsDir: string,
 	manifest: BuildManifest,
+	onFailure: "probe" | "throw" = "probe",
+	mode: AssetReadMode = "dynamic",
 ): Promise<ReadonlySet<string> | null> {
 	if (manifest.assets?.index !== ASSET_INDEX_OBJECT_NAME) {
 		return null;
 	}
 
-	const key = `${fsDir}${ASSET_INDEX_OBJECT_NAME}`;
+	const objectKey = `${fsDir}${ASSET_INDEX_OBJECT_NAME}`;
+	const key = `${mode}:${objectKey}`;
 	const cached = assetIndexCache.get(key);
-	if (cached) {
+	// Ordinary reads can probe individual objects during an outage. A skew
+	// lookup needs both indexes, so it must retry rather than reuse that failure.
+	if (cached && !(cached.failed && onFailure === "throw")) {
 		return cached.paths;
 	}
 
 	let content: string | null;
 	try {
-		content = await s3Client.getObject(key);
+		content = await s3Client.getObject(objectKey);
 	} catch (error) {
+		if (onFailure === "throw") {
+			throw error;
+		}
 		// eslint-disable-next-line no-console
 		console.error("[handler] asset index load error:", formatError(error));
-		assetIndexCache.set(key, { paths: null }, FAILED_ASSET_INDEX_TTL_MS);
+		assetIndexCache.set(
+			key,
+			{ paths: null, failed: true },
+			FAILED_ASSET_INDEX_TTL_MS,
+		);
 		return null;
 	}
 

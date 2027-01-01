@@ -262,6 +262,105 @@ describe("email access", () => {
 		]);
 	});
 
+	test("adds receive-only domains that no request can turn into senders", async () => {
+		const name = `in-${key}.example.com`;
+		const path = `/orgs/${organizationId}/email/receive-only-domains`;
+		expect((await call(viewerId, "POST", path, { domain: name })).status).toBe(
+			403,
+		);
+		const added = await call(ownerId, "POST", path, { domain: name });
+		expect(added.status).toBe(201);
+		const { domain } = (await added.json()) as { domain: { id: string } };
+		// The local provider verifies at once.
+		expect(domain).toMatchObject({
+			receiveOnly: true,
+			status: "verified",
+			receivingEnabled: false,
+		});
+
+		const patched = await call(
+			ownerId,
+			"PATCH",
+			`/orgs/${organizationId}/email/domains/${domain.id}`,
+			{
+				receivingEnabled: true,
+				receiveOnly: false,
+				receiveOnlyStatus: null,
+				status: "verified",
+			},
+		);
+		expect(patched.status).toBe(200);
+		expect(await patched.json()).toMatchObject({
+			domain: { receiveOnly: true, receivingEnabled: true },
+		});
+		const readded = await call(
+			ownerId,
+			"POST",
+			`/orgs/${organizationId}/email/domains`,
+			{ domain: name },
+		);
+		expect(readded.status).toBe(409);
+		expect(
+			await db.query.emailDomain.findFirst({
+				where: { id: domain.id },
+				columns: { status: true, receiveOnlyStatus: true },
+			}),
+		).toEqual({ status: "pending", receiveOnlyStatus: "verified" });
+
+		const existing = await db.query.emailDomain.findFirst({
+			where: { domain: { eq: `mail-${key}.example.com` } },
+		});
+		expect(existing?.receiveOnlyStatus).toBeNull();
+	});
+
+	/** The mode a domain is stored in; fails when no row is stored. */
+	async function storedReceiveOnly(domain: string): Promise<boolean> {
+		const row = await db.query.emailDomain.findFirst({
+			where: { domain, organizationId },
+			columns: { receiveOnlyStatus: true },
+		});
+		if (!row) {
+			throw new Error(`${domain} is not stored`);
+		}
+		return row.receiveOnlyStatus !== null;
+	}
+
+	test.each([
+		["domains", "receive-only-domains", false],
+		["receive-only-domains", "domains", true],
+	])("a domain added through %s keeps its mode", async (won, lost, mode) => {
+		const name = `${won}-${key}.example.com`;
+		const base = `/orgs/${organizationId}/email`;
+		const winner = await call(ownerId, "POST", `${base}/${won}`, {
+			domain: name,
+		});
+		expect(winner.status).toBe(201);
+		const loser = await call(ownerId, "POST", `${base}/${lost}`, {
+			domain: name,
+		});
+		expect(loser.status).toBe(409);
+		expect(await storedReceiveOnly(name)).toBe(mode);
+
+		await db
+			.delete(tables.emailDomain)
+			.where(eq(tables.emailDomain.domain, name));
+		await expect(storedReceiveOnly(name)).rejects.toThrow("is not stored");
+	});
+
+	test("one of two concurrent registrations wins, in its own mode", async () => {
+		const name = `race-${key}.example.com`;
+		const base = `/orgs/${organizationId}/email`;
+		const [ordinary, receiveOnly] = await Promise.all(
+			["domains", "receive-only-domains"].map((route) =>
+				call(ownerId, "POST", `${base}/${route}`, { domain: name }),
+			),
+		);
+		expect([ordinary.status, receiveOnly.status].sort()).toEqual([201, 409]);
+		const loser = ordinary.status === 409 ? ordinary : receiveOnly;
+		expect(await loser.json()).toEqual({ code: "domain_taken" });
+		expect(await storedReceiveOnly(name)).toBe(receiveOnly.status === 201);
+	});
+
 	test("the ploy.email domain cannot be removed", async () => {
 		const platform = await db.query.emailDomain.findFirst({
 			where: { domain: { eq: `routes-${key}.ploy.email` } },

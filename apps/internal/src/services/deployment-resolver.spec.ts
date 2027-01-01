@@ -942,6 +942,7 @@ describe("resolvePreflightDeployment", () => {
 			.mockResolvedValueOnce(found)
 			.mockResolvedValueOnce({
 				id: "deployment",
+				kind: "dynamic",
 				commitSha: "abc123",
 				branch: "main",
 				skewProtection: true,
@@ -965,12 +966,12 @@ describe("resolvePreflightDeployment", () => {
 		return deploymentFindFirst;
 	}
 
-	it("resolves a deployment that is still uploading, with its env and limits", async () => {
+	it("resolves the uploading worker's kind, env and limits before replacing a static site", async () => {
 		const deploymentFindFirst = mockDeployment({
 			id: "deployment",
 			project: {
 				id: "project",
-				kind: "dynamic",
+				kind: "static",
 				organizationId: "org",
 				deploymentUrl: "app",
 				status: "active",

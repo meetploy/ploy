@@ -8,7 +8,11 @@ import {
 	eq,
 	tables,
 } from "@meetploy/db";
-import { generateInboxAddress } from "@meetploy/email";
+import {
+	emailDomainVerification,
+	findReceiveOnlyDomain,
+	generateInboxAddress,
+} from "@meetploy/email";
 import {
 	emailPatternDomain,
 	emailPatternMatches,
@@ -62,6 +66,7 @@ export async function resolveEmailRoutes(
 			domain: true,
 			kind: true,
 			status: true,
+			receiveOnlyStatus: true,
 			receivingEnabled: true,
 		},
 	});
@@ -75,7 +80,8 @@ export async function resolveEmailRoutes(
 		}
 		if (
 			row.kind === EmailDomainKind.CUSTOM &&
-			(row.status !== EmailDomainStatus.VERIFIED || !row.receivingEnabled)
+			(emailDomainVerification(row) !== EmailDomainStatus.VERIFIED ||
+				!row.receivingEnabled)
 		) {
 			throw new EmailRouteError(
 				`email.receive: ${domain} does not receive email yet. Verify it and turn on receiving under Email in the dashboard.`,
@@ -99,6 +105,25 @@ export async function resolveEmailRoutes(
 		);
 	}
 	return patterns;
+}
+
+/** Refuses settings that would send from, or compose at, a receive-only domain. */
+async function assertSendingDomains(
+	organizationId: string,
+	email: PloyEmailConfig | undefined,
+): Promise<void> {
+	const senders = [email?.from, email?.compose?.from, email?.compose?.receive]
+		.flatMap((address) => parseMailbox(address ?? "")?.domain ?? [])
+		.concat((email?.allowed_from ?? []).map(emailPatternDomain));
+	if (senders.length === 0) {
+		return;
+	}
+	const receiveOnly = await findReceiveOnlyDomain(organizationId, senders);
+	if (receiveOnly) {
+		throw new EmailRouteError(
+			`email: ${receiveOnly} only receives email. Use it in email.receive, not in from, allowed_from or compose.`,
+		);
+	}
 }
 
 /** Replaces the project's routes with `patterns`. */
@@ -137,6 +162,7 @@ export async function syncEmailBinding(
 	}
 	let patterns: string[];
 	try {
+		await assertSendingDomains(project.organizationId, email);
 		patterns = await resolveEmailRoutes(project, [
 			...(email?.receive ?? []),
 			...(email?.compose ? [email.compose.receive] : []),

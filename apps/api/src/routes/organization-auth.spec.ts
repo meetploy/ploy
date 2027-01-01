@@ -77,6 +77,7 @@ describe("organization auth binding settings", () => {
 	let verifiedDomainId: string;
 	let pendingDomainId: string;
 	let foreignDomainId: string;
+	let receiveOnlyDomainId: string;
 
 	const patch = (userId: string, body: unknown) =>
 		testApp.request(`/orgs/${organizationId}/auth-bindings/${authBindingId}`, {
@@ -145,7 +146,7 @@ describe("organization auth binding settings", () => {
 			organizationId: otherOrganizationId,
 			role: OrganizationRole.OWNER,
 		});
-		const [verified, pending, foreign] = await db
+		const [verified, pending, foreign, receiveOnly] = await db
 			.insert(tables.emailDomain)
 			.values([
 				{
@@ -165,11 +166,18 @@ describe("organization auth binding settings", () => {
 					kind: EmailDomainKind.CUSTOM,
 					status: EmailDomainStatus.VERIFIED,
 				},
+				{
+					organizationId,
+					domain: `in.receive-only-${key}.example.com`,
+					kind: EmailDomainKind.CUSTOM,
+					receiveOnlyStatus: EmailDomainStatus.VERIFIED,
+				},
 			])
 			.returning();
 		verifiedDomainId = verified.id;
 		pendingDomainId = pending.id;
 		foreignDomainId = foreign.id;
+		receiveOnlyDomainId = receiveOnly.id;
 
 		const [otherProject] = await db
 			.insert(tables.project)
@@ -909,6 +917,7 @@ describe("organization auth binding settings", () => {
 		for (const emailDomainId of [
 			pendingDomainId,
 			foreignDomainId,
+			receiveOnlyDomainId,
 			"does-not-exist",
 		]) {
 			const response = await patch(adminId, { emailDomainId });

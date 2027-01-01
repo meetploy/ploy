@@ -124,6 +124,73 @@ describe("syncEmailBinding receive routes", () => {
 	});
 });
 
+describe("syncEmailBinding receive-only domains", () => {
+	const receiveOnly = `only-${suffix}.example.com`;
+
+	beforeAll(async () => {
+		await db.insert(tables.emailDomain).values({
+			organizationId,
+			domain: receiveOnly,
+			kind: EmailDomainKind.CUSTOM,
+			receiveOnlyStatus: EmailDomainStatus.VERIFIED,
+			receivingEnabled: true,
+		});
+	});
+
+	test("accepts a wildcard receive pattern next to a sending domain", async () => {
+		await syncEmailBinding("dep", support, {
+			binding: "EMAIL",
+			from: `hello@${platform}`,
+			allowed_from: [`*@${platform}`],
+			receive: [`*@${receiveOnly}`],
+		});
+		expect(await patterns(support.id)).toEqual([`*@${receiveOnly}`]);
+	});
+
+	test.each([
+		["from", { from: `Alias <alias@${receiveOnly}>` }],
+		["allowed_from", { allowed_from: [`*@${receiveOnly}`] }],
+		[
+			"compose.from",
+			{
+				compose: {
+					receive: `compose@${platform}`,
+					from: `alias@${receiveOnly}`,
+					senders: ["owner@example.net"],
+				},
+				receive: [`alias@${receiveOnly}`],
+			},
+		],
+		[
+			"compose.receive",
+			{
+				compose: {
+					receive: `alias@${receiveOnly}`,
+					from: `hello@${platform}`,
+					senders: ["owner@example.net"],
+				},
+				receive: [`hello@${platform}`],
+			},
+		],
+	])("fails the deployment for %s", async (_, email) => {
+		await expect(
+			syncEmailBinding("dep", support, { binding: "EMAIL", ...email }),
+		).rejects.toThrow(`${receiveOnly} only receives email`);
+		expect(await patterns(support.id)).toEqual([`*@${receiveOnly}`]);
+	});
+
+	test("does not route before the domain is verified", async () => {
+		await db
+			.update(tables.emailDomain)
+			.set({ receiveOnlyStatus: EmailDomainStatus.PENDING })
+			.where(eq(tables.emailDomain.domain, receiveOnly));
+		await expect(
+			syncEmailBinding("dep", support, { receive: [`*@${receiveOnly}`] }),
+		).rejects.toThrow("does not receive email yet");
+		await syncEmailBinding("dep", support, undefined);
+	});
+});
+
 describe("syncEmailBinding reply warning", () => {
 	test("warns when email.from does not receive replies", async () => {
 		vi.mocked(addLogEntry).mockClear();

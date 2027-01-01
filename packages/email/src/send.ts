@@ -130,6 +130,14 @@ function parseRecipients(input: Pick<SendEmailInput, "to" | "cc" | "bcc">): {
 	return recipients;
 }
 
+/** The refusal of a sender on a domain added as receive-only. */
+export function receiveOnlyError(domain: string): EmailError {
+	return new EmailError(
+		"sender_not_allowed",
+		`${domain} only receives email: nothing can be sent from it.`,
+	);
+}
+
 type SendTarget = Pick<
 	SendEmailInput,
 	"organizationId" | "projectId" | "purpose" | "from" | "to" | "cc" | "bcc"
@@ -145,8 +153,8 @@ interface AuthorizedSend {
 }
 
 /**
- * Checks, in order: the organization is approved, the sender's domain is
- * verified for it, no recipient is suppressed, and the daily and
+ * Checks, in order: the organization is approved, the sender's domain may
+ * send and is verified for it, no recipient is suppressed, and the daily and
  * per-recipient quotas. Every check covers every recipient, so a refused
  * email reaches nobody.
  */
@@ -167,11 +175,13 @@ async function authorizeSend(input: SendTarget): Promise<AuthorizedSend> {
 		where: {
 			organizationId: { eq: input.organizationId },
 			domain: { eq: sender.domain },
-			status: EmailDomainStatus.VERIFIED,
 		},
-		columns: { id: true },
+		columns: { id: true, status: true, receiveOnlyStatus: true },
 	});
-	if (!domain) {
+	if (domain && domain.receiveOnlyStatus !== null) {
+		throw receiveOnlyError(sender.domain);
+	}
+	if (domain?.status !== EmailDomainStatus.VERIFIED) {
 		throw new EmailError(
 			"domain_not_verified",
 			`${sender.domain} is not a verified sending domain of this organization.`,

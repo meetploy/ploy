@@ -11,6 +11,7 @@ import {
 	validateEmailCompose,
 } from "@meetploy/shared";
 
+import { findReceiveOnlyDomain } from "./domains.js";
 import { resolveInboundRecipient } from "./inbound.js";
 import {
 	decodeHeaderWords,
@@ -449,9 +450,17 @@ export async function composeInboundEmail(
 		receive: routes.map((route) => route.pattern),
 		allowed_from: binding.allowedFrom,
 	});
-	const senderRoute = await resolveInboundRecipient(
-		parseMailbox(config.from)!.address,
-	);
+	const sender = parseMailbox(config.from)!;
+	const receiveOnly = await findReceiveOnlyDomain(row.organizationId, [
+		sender.domain,
+		parseMailbox(row.recipient)!.domain,
+	]);
+	if (receiveOnly) {
+		return {
+			dropped: `${receiveOnly} only receives email: compose cannot use it.`,
+		};
+	}
+	const senderRoute = await resolveInboundRecipient(sender.address);
 	if (
 		!senderRoute ||
 		senderRoute.error ||

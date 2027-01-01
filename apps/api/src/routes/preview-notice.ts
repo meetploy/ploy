@@ -176,8 +176,23 @@ previewNotice.openapi(getPreviewNotice, async (c) => {
 			.filter((databaseId) => reachesAuth || databaseId !== auth?.databaseId),
 	);
 	const reaches: z.infer<typeof reachSchema>[] = [];
-	// A static site has no code that runs, so it reaches nothing.
-	if (project.kind !== ProjectKind.STATIC) {
+	// Any successful worker in the set described by the notice can reach
+	// bindings. Only legacy deployments inherit the current project kind.
+	const worker = await db.query.deployment.findFirst({
+		where: {
+			projectId: { eq: id },
+			status: { eq: DeploymentStatus.SUCCESS },
+			...(hasPreviews && defaultBranch
+				? { branch: { ne: defaultBranch } }
+				: {}),
+			OR:
+				project.kind === ProjectKind.DYNAMIC
+					? [{ kind: ProjectKind.DYNAMIC }, { kind: { isNull: true } }]
+					: [{ kind: ProjectKind.DYNAMIC }],
+		},
+		columns: { id: true },
+	});
+	if (worker) {
 		if (databases.size > 0) {
 			reaches.push(databases.size === 1 ? "database" : "databases");
 		}

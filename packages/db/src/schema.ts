@@ -1319,6 +1319,8 @@ export const deployment = snakeCase.table(
 		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
+		// Older deployments use the project kind.
+		kind: projectKindEnum(),
 		commitSha: text().notNull(),
 		commitMessage: text(),
 		branch: text().notNull().default("main"),
@@ -4466,6 +4468,10 @@ export const emailDomain = snakeCase.table(
 		status: emailDomainStatusEnum()
 			.notNull()
 			.default(EmailDomainStatus.PENDING),
+		// Set at insert and never cleared: the domain only receives, and this is
+		// its verification status. `status` then stays PENDING (see the check
+		// below), so code that only knows `status` never sends from the domain.
+		receiveOnlyStatus: emailDomainStatusEnum(),
 		// Easy DKIM tokens; each becomes <token>._domainkey.<domain>.
 		dkimTokens: text().array().notNull().default([]),
 		mailFromDomain: text(),
@@ -4498,6 +4504,10 @@ export const emailDomain = snakeCase.table(
 	(table) => [
 		index("email_domain_org_id_idx").on(table.organizationId),
 		index("email_domain_status_idx").on(table.status),
+		check(
+			"email_domain_receive_only_check",
+			sql`${table.receiveOnlyStatus} IS NULL OR ${table.status} = 'pending'`,
+		),
 	],
 );
 
