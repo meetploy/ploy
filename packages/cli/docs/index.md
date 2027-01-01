@@ -14,6 +14,7 @@ Run `ploy types` after changing bindings. It generates the project's environment
 
 - Use `ploy init <directory> --template <worker|nextjs|nextjs-auth>` to start a new project instead of writing `ploy.yaml` and `package.json` by hand.
 - Use `ploy dev` for local development and the local dashboard.
+- For `kind: static`, run the site's build command first. `ploy dev` serves the `out` directory (default `out`) at `http://localhost:8787` without starting a worker or framework dev server. Rebuild and refresh to see changes.
 - When an AI coding agent launches `ploy dev`, Ploy maintains project instructions that point back to this guide. Set `agentRules: false` in `ploy.yaml` to disable that behavior.
 - Use `ploy build` for worker projects.
 - Use `ploy vite` or `@meetploy/vite` for Vite-based applications.
