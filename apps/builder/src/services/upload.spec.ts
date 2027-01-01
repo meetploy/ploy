@@ -467,6 +467,31 @@ describe("upload service", () => {
 				);
 			});
 
+			test("stores the served content types on the asset objects", async () => {
+				await writeFile(join(testDir, "index.html"), "café");
+				await writeFile(join(testDir, "photo.AVIF"), "image");
+				await writeFile(join(testDir, "file.unknown"), "data");
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"static",
+				);
+				expect(result.success).toBe(true);
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}/assets`;
+				for (const [file, type] of [
+					["index.html", "text/html; charset=utf-8"],
+					["photo.AVIF", "image/avif"],
+					["file.unknown", "application/octet-stream"],
+				]) {
+					expect(
+						sentCommands().find(
+							({ input }) => input.Key === `${prefix}/${file}`,
+						)?.input,
+					).toMatchObject({ ContentType: type });
+				}
+			});
+
 			test("uploads an asset index and manifest for static builds", async () => {
 				await mkdir(join(testDir, "docs"));
 				await writeFile(join(testDir, "index.html"), "<p>home</p>");

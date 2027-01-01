@@ -21,7 +21,6 @@ import {
 	hasDotSegment,
 	loadBuildManifest,
 	loadModulesFromFiles,
-	MIME_TYPES,
 	type LoadModulesResult,
 	isPrivateNextJsCachePath,
 	usesNextjsIsrCache,
@@ -87,6 +86,7 @@ import {
 	runAuthHook,
 	NEXTJS_CACHE_FACADE_NAME,
 	NEXTJS_CACHE_RUNTIME_CODE,
+	getAssetContentType,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -2285,9 +2285,8 @@ function buildAssetResponse(
 	request?: Request,
 	etag?: string,
 ): Response {
-	const ext = filePath.substring(filePath.lastIndexOf("."));
 	const headers = new Headers({
-		"Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
+		"Content-Type": getAssetContentType(filePath),
 		"Cache-Control": getAssetCacheControl(filePath),
 		Vary: "Accept-Encoding",
 	});

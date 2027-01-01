@@ -34,26 +34,6 @@ export function isPrivateNextJsCachePath(pathname: string): boolean {
 
 const MODULE_DOWNLOAD_CONCURRENCY = 8;
 
-export const MIME_TYPES: Record<string, string> = {
-	".js": "application/javascript",
-	".mjs": "application/javascript",
-	".css": "text/css",
-	".json": "application/json",
-	".svg": "image/svg+xml",
-	".png": "image/png",
-	".jpg": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif": "image/gif",
-	".webp": "image/webp",
-	".woff": "font/woff",
-	".woff2": "font/woff2",
-	".ttf": "font/ttf",
-	".otf": "font/otf",
-	".ico": "image/x-icon",
-	".txt": "text/plain",
-	".html": "text/html",
-};
-
 export interface S3Config {
 	bucket: string;
 	endpoint?: string;

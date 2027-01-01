@@ -21,6 +21,7 @@ import {
 	dynamicWorkerModuleCodeBytes,
 	MAX_DYNAMIC_WORKER_CODE_BYTES,
 	serializeAssetIndex,
+	getAssetContentType,
 } from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
@@ -197,29 +198,6 @@ async function uploadFile(
 	});
 }
 
-function getContentType(filePath: string): string {
-	const ext = filePath.split(".").pop()?.toLowerCase();
-	const contentTypes: Record<string, string> = {
-		html: "text/html",
-		css: "text/css",
-		js: "application/javascript",
-		json: "application/json",
-		png: "image/png",
-		jpg: "image/jpeg",
-		jpeg: "image/jpeg",
-		gif: "image/gif",
-		svg: "image/svg+xml",
-		webp: "image/webp",
-		woff: "font/woff",
-		woff2: "font/woff2",
-		ttf: "font/ttf",
-		ico: "image/x-icon",
-		wasm: "application/wasm",
-	};
-
-	return contentTypes[ext || ""] || "application/octet-stream";
-}
-
 interface FileToUpload {
 	s3Key: string;
 	fullPath: string;
@@ -315,7 +293,7 @@ async function collectFilesForUpload(
 				);
 			}
 
-			const contentType = getContentType(s3Key);
+			const contentType = getAssetContentType(s3Key);
 			files.push({ s3Key, fullPath, contentType });
 		}
 	}

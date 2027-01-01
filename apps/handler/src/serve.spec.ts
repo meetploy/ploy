@@ -389,13 +389,49 @@ describe("tryServeDynamicAsset", () => {
 		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		["/index.HTML", "text/html; charset=utf-8"],
+		["/feed.xml", "application/xml; charset=utf-8"],
+		["/site.webmanifest", "application/manifest+json; charset=utf-8"],
+		["/file.pdf", "application/pdf"],
+		["/movie.Mp4", "video/mp4"],
+		["/clip.webm", "video/webm"],
+		["/sound.mp3", "audio/mpeg"],
+		["/picture.avif", "image/avif"],
+		["/photo.PNG", "image/png"],
+		["/lib.wasm", "application/wasm"],
+		["/app.js.map", "application/json; charset=utf-8"],
+		["/README.md", "text/markdown; charset=utf-8"],
+		["/report.csv", "text/csv; charset=utf-8"],
+		["/app.mjs", "application/javascript; charset=utf-8"],
+		["/style.css", "text/css; charset=utf-8"],
+		["/unknown.constructor", "application/octet-stream"],
+	])(
+		"serves %s with the right type with and without an index",
+		async (path, type) => {
+			for (const manifest of [indexedManifest, { version: 1 }]) {
+				const store = createAssetStore(indexed([path]));
+				const response = await serve(
+					store,
+					path,
+					manifest,
+					{},
+					{ staticSite: true },
+				);
+				expect(response?.headers.get("Content-Type")).toBe(type);
+			}
+		},
+	);
+
 	it("fetches only the indexed candidate", async () => {
 		const store = createAssetStore(indexed(["/docs/index.html"]));
 
 		const response = await serve(store, "/docs", indexedManifest);
 
 		expect(await response?.text()).toBe("body of /docs/index.html");
-		expect(response?.headers.get("Content-Type")).toBe("text/html");
+		expect(response?.headers.get("Content-Type")).toBe(
+			"text/html; charset=utf-8",
+		);
 		expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(1);
 		expect(store.s3Client.getObjectResponse).toHaveBeenCalledWith(
 			`${store.fsDir}assets/docs/index.html`,
