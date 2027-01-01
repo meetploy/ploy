@@ -314,7 +314,7 @@ describe("automatic skew protection for static sites", () => {
 		fallback.expiresAt = Date.now() - 1;
 		const response = await request(chunk);
 		expect(response.status).toBe(404);
-		expect(response.headers.get("Cache-Control")).toBe(policy);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
 		expect(
 			s3.mock.calls.some(([url]) => url.endsWith(`/current/assets${chunk}`)),
 		).toBe(true);
@@ -370,7 +370,7 @@ describe("automatic skew protection for static sites", () => {
 			);
 			const missing = await request(chunk);
 			expect(missing.status).toBe(404);
-			expect(missing.headers.get("Cache-Control")).toBe(policy);
+			expect(missing.headers.get("Cache-Control")).toBe("no-store");
 			expect(
 				s3.mock.calls.some(([url]) => url.endsWith(`/old/assets${chunk}`)),
 			).toBe(false);
@@ -436,7 +436,7 @@ describe("automatic skew protection for static sites", () => {
 			}
 			const missing = await request(chunk);
 			expect(missing.status).toBe(404);
-			expect(missing.headers.get("Cache-Control")).toBe(policy);
+			expect(missing.headers.get("Cache-Control")).toBe("no-store");
 			expect(s3.mock.calls.some(([url]) => url.endsWith(chunk))).toBe(false);
 		},
 	);

@@ -64,6 +64,52 @@ describe("static response rules", () => {
 		).toThrow(/assets.headers/);
 	});
 
+	it.each(["GET", "HEAD"])(
+		"keeps plain and custom %s misses uncached without changing successful responses",
+		async (method) => {
+			const policy = "public, max-age=31536000, immutable";
+			const options = {
+				headers: {
+					"/*": { "Cache-Control": policy, "Access-Control-Allow-Origin": "*" },
+				},
+			};
+			for (const path of ["/assets/missing.js", "/guide/missing"]) {
+				const response = await serveStaticSite(
+					new Request(`https://example.com${path}`, { method }),
+					path,
+					options,
+					async (file, status) =>
+						file === "/guide/404.html"
+							? new Response(method === "HEAD" ? null : "custom", {
+									status,
+									headers: { "Cache-Control": "public, max-age=3600" },
+								})
+							: null,
+				);
+				expect(response.status).toBe(404);
+				expect(response.headers.get("Cache-Control")).toBe("no-store");
+				expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+				expect(await response.text()).toBe(
+					method === "HEAD"
+						? ""
+						: path.startsWith("/guide/")
+							? "custom"
+							: "Not Found",
+				);
+			}
+			for (const status of [200, 304]) {
+				const response = await serveStaticSite(
+					new Request("https://example.com/404.html", { method }),
+					"/404.html",
+					options,
+					async () => new Response(null, { status }),
+				);
+				expect(response.status).toBe(status);
+				expect(response.headers.get("Cache-Control")).toBe(policy);
+			}
+		},
+	);
+
 	it.each([416, 502])(
 		"preserves no-store for %s despite a wildcard cache rule",
 		async (status) => {

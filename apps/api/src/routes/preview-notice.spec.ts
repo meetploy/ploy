@@ -70,9 +70,14 @@ async function notice(role: Role = "owner") {
 	return ((await response.json()) as { notice: unknown }).notice;
 }
 
-async function deploy(branch: string, status = DeploymentStatus.SUCCESS) {
+async function deploy(
+	branch: string,
+	status = DeploymentStatus.SUCCESS,
+	kind: ProjectKind | null = null,
+) {
 	await db.insert(tables.deployment).values({
 		projectId,
+		kind,
 		branch,
 		sanitizedBranch: branch,
 		commitSha: randomUUID(),
@@ -260,6 +265,57 @@ describe("what the notice names", () => {
 			.set({ kind: ProjectKind.STATIC })
 			.where(eq(tables.project.id, projectId));
 		expect(await notice()).toMatchObject({ reaches: [] });
+	});
+
+	test("reports a worker preview on a static project even alongside static and legacy previews", async () => {
+		await db
+			.update(tables.project)
+			.set({ kind: ProjectKind.STATIC })
+			.where(eq(tables.project.id, projectId));
+		await db
+			.insert(tables.projectDatabaseBinding)
+			.values({
+				projectId,
+				databaseId: await createDatabase("worker"),
+				bindingName: "DB",
+			});
+		await db
+			.insert(tables.environmentVariable)
+			.values({
+				projectId,
+				key: "SECRET",
+				value: "value",
+				kind: EnvironmentVariableKind.SECRET,
+			});
+		await deploy("feature", DeploymentStatus.SUCCESS, ProjectKind.STATIC);
+		await deploy("legacy");
+		await deploy("failed", DeploymentStatus.FAILURE, ProjectKind.DYNAMIC);
+		expect(await notice()).toMatchObject({ hasPreviews: true, reaches: [] });
+		await deploy("worker", DeploymentStatus.SUCCESS, ProjectKind.DYNAMIC);
+		expect(await notice()).toMatchObject({
+			hasPreviews: true,
+			reaches: ["database", "secrets"],
+		});
+	});
+
+	test("uses only preview kinds when previews exist and falls back for legacy rows", async () => {
+		await db
+			.insert(tables.environmentVariable)
+			.values({ projectId, key: "VALUE", value: "example" });
+		await deploy("main", DeploymentStatus.SUCCESS, ProjectKind.STATIC);
+		expect(await notice()).toMatchObject({ hasPreviews: false, reaches: [] });
+		await deploy("main", DeploymentStatus.SUCCESS, ProjectKind.DYNAMIC);
+		expect(await notice()).toMatchObject({
+			hasPreviews: false,
+			reaches: ["environment"],
+		});
+		await deploy("feature", DeploymentStatus.SUCCESS, ProjectKind.STATIC);
+		expect(await notice()).toMatchObject({ hasPreviews: true, reaches: [] });
+		await deploy("legacy");
+		expect(await notice()).toMatchObject({
+			hasPreviews: true,
+			reaches: ["environment"],
+		});
 	});
 
 	test("sign-in data only where the deployments get it", async () => {

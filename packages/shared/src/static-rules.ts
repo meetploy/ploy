@@ -101,6 +101,11 @@ export function applyStaticHeaders(
 	path: string,
 	rules: StaticSiteRules,
 ): Response {
+	// A newer deployment may already have the requested file. Never pin a
+	// miss, including the contents of a custom error page, under its URL.
+	if (response.status === 404) {
+		response.headers.set("Cache-Control", "no-store");
+	}
 	const noStore = response.headers
 		.get("Cache-Control")
 		?.toLowerCase()
