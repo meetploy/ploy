@@ -102,6 +102,7 @@ import {
 } from "./session.js";
 import { deleteUserSignInRecords, recordSignIn } from "./sign-in-records.js";
 import {
+	endSession,
 	findNativeSession,
 	issueNativeSession,
 	NativeSessionError,
@@ -3318,8 +3319,11 @@ export function createAuthRoutes(
 			}
 			if (token && payload) {
 				// The remote store discards mutation rows; claim revocation before selecting.
+				// The marker is the same when the write is repeated, so a first one that
+				// was applied without an answer still counts, once.
 				const marker = `revoked:${randomUUID()}`;
-				await rt.store.execute(
+				await endSession(
+					rt,
 					`UPDATE ${rt.tables.sessions} SET revoked = 1, token_hash = ? WHERE token_hash = ? AND revoked = 0 AND expires_at > ?`,
 					[marker, hashToken(token), now()],
 				);
