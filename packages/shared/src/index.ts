@@ -84,3 +84,7 @@ export * from "./email-compose.js";
 export * from "./safe-callback-url.js";
 export * from "./cache-usage.js";
 export * from "./static-site.js";
+export {
+	validateStaticSiteRules,
+	type StaticSiteRules,
+} from "./static-rules.js";

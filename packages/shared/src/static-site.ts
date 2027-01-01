@@ -1,4 +1,8 @@
-export interface StaticSiteOptions {
+import { applyStaticHeaders } from "./static-rules.js";
+
+import type { StaticSiteRules } from "./static-rules.js";
+
+export interface StaticSiteOptions extends StaticSiteRules {
 	notFoundHandling?: "none" | "404-page" | "single-page-application";
 }
 
@@ -64,6 +68,25 @@ export async function serveStaticSite(
 			headers: { Allow: "GET, HEAD" },
 		});
 	}
+	const redirect = options.redirects?.find((rule) => rule.from === path);
+	const response = redirect
+		? new Response(null, {
+				status: redirect.status ?? 308,
+				headers: {
+					Location: encodeURI(redirect.to) + new URL(request.url).search,
+				},
+			})
+		: await resolvePage(request, path, options, read);
+	return applyStaticHeaders(response, path, options);
+}
+
+async function resolvePage(
+	request: Request,
+	path: string,
+	options: StaticSiteOptions,
+	read: ReadAsset,
+): Promise<Response> {
+	const head = request.method === "HEAD";
 	const missing = () =>
 		new Response(head ? null : "Not Found", { status: 404 });
 	const directory = path.endsWith("/");

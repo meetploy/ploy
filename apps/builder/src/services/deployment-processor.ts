@@ -1674,9 +1674,12 @@ async function performDeployment(
 			{
 				assetsDir: buildResult.assetsDir,
 				staticAssets:
-					effectiveProjectKind === "static" &&
-					ployConfig?.assets?.not_found_handling
-						? { notFoundHandling: ployConfig.assets.not_found_handling }
+					effectiveProjectKind === "static" && ployConfig?.assets
+						? {
+								notFoundHandling: ployConfig.assets.not_found_handling,
+								headers: ployConfig.assets.headers,
+								redirects: ployConfig.assets.redirects,
+							}
 						: undefined,
 			},
 		);

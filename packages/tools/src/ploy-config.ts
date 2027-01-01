@@ -16,6 +16,7 @@ import {
 	validateDeploySkipMarkers,
 	validateIgnoredBranchesPattern,
 	validateEmailCompose,
+	validateStaticSiteRules,
 } from "@meetploy/shared";
 
 import {
@@ -24,7 +25,7 @@ import {
 	readLocalPloyConfigFileSync,
 } from "./ploy-config-file.js";
 
-import type { EmailComposeConfig } from "@meetploy/shared";
+import type { EmailComposeConfig, StaticSiteRules } from "@meetploy/shared";
 
 /**
  * Service binding config that targets another project in the same
@@ -211,7 +212,7 @@ export type AssetNotFoundHandling =
 	| "404-page"
 	| "single-page-application";
 
-export interface PloyAssetsConfig {
+export interface PloyAssetsConfig extends StaticSiteRules {
 	binding?: string;
 	not_found_handling?: AssetNotFoundHandling;
 	run_worker_first?: boolean | string[];
@@ -1070,6 +1071,18 @@ export function validatePloyConfig(
 			Array.isArray(config.assets)
 		) {
 			throw new Error(`'assets' in ${configFile} must be an object`);
+		}
+
+		if (
+			config.assets.headers !== undefined ||
+			config.assets.redirects !== undefined
+		) {
+			if (config.kind !== "static") {
+				throw new Error(
+					`assets.headers and assets.redirects require kind: static in ${configFile}`,
+				);
+			}
+			validateStaticSiteRules(config.assets);
 		}
 
 		if (config.assets.binding !== undefined) {

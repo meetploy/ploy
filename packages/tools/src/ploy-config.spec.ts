@@ -310,3 +310,23 @@ describe("validatePloyConfig nextjs isr cache", () => {
 		},
 	);
 });
+
+describe("validatePloyConfig static response rules", () => {
+	test("validates static rules and rejects worker use", () => {
+		const assets = {
+			headers: { "/*": { "Content-Security-Policy": "default-src 'self'" } },
+			redirects: [{ from: "/old", to: "/new" }],
+		};
+		const config: PloyConfig = { kind: "static", build: "vite build", assets };
+		expect(validatePloyConfig(config).assets).toEqual(assets);
+		expect(() => validatePloyConfig({ ...config, kind: "dynamic" })).toThrow(
+			/require kind: static/,
+		);
+		expect(() =>
+			validatePloyConfig({
+				...config,
+				assets: { headers: { "/*": { "Set-Cookie": "bad" } } },
+			}),
+		).toThrow(/assets.headers/);
+	});
+});

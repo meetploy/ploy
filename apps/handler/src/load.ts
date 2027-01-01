@@ -11,6 +11,8 @@ import {
 	manifestMainModule,
 } from "@meetploy/shared";
 
+import type { StaticSiteOptions } from "@meetploy/shared";
+
 export { hasDotSegment };
 
 export function isPrivateNextJsCachePath(pathname: string): boolean {
@@ -183,10 +185,10 @@ export interface BuildManifest {
 	version: number;
 	mainModule?: string;
 	modulePack?: string;
-	assets?: {
+	assets?: StaticSiteOptions & {
 		binding?: string;
 		htmlHandling?: "none";
-		notFoundHandling?: "none" | "404-page" | "single-page-application";
+
 		runWorkerFirst?: boolean | string[];
 		/** Object listing every uploaded asset path; see ASSET_INDEX_OBJECT_NAME. */
 		index?: string;
