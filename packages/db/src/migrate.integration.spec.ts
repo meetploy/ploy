@@ -5,6 +5,7 @@ import {
 	readdirSync,
 	rmSync,
 	writeFileSync,
+	readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -139,16 +140,27 @@ async function withEmptyDatabase(
 }
 
 /**
- * The commands the server completed that control the transaction or change a
- * setting, with the statement each came from. The server names them, so comments
- * and several commands in one statement hide nothing.
+ * What the migrations did to the transaction and to the lock limit, each with
+ * the statement it came from: the control commands the server completed, and the
+ * limit in effect whenever a statement left another one behind. Asked after
+ * every statement, because a limit set for the transaction is gone at its end.
  */
 async function controlCommands(
 	client: Client,
 	migrationsFolder: string,
 ): Promise<[command: string, statement: string][]> {
 	const commands: [string, string][] = [];
-	const statement = vi.spyOn(client, "query");
+	const query = client.query.bind(client) as (
+		config: unknown,
+		values?: unknown,
+	) => Promise<{ rows: { value: string }[] }>;
+	const lockLimit = async () =>
+		(await query("SELECT current_setting('lock_timeout') AS value")).rows[0]
+			.value;
+
+	await query(`SET lock_timeout = ${String(LOCK_TIMEOUT_MS)}`);
+	let limit = await lockLimit();
+	let statement = "";
 	const { connection } = client as unknown as { connection: EventEmitter };
 	connection.on("commandComplete", ({ text }: { text: string }) => {
 		if (
@@ -156,15 +168,37 @@ async function controlCommands(
 				text,
 			)
 		) {
-			const query = statement.mock.lastCall?.[0] as unknown;
-			commands.push([
-				text,
-				typeof query === "string" ? query : (query as { text: string }).text,
-			]);
+			commands.push([text, statement]);
 		}
 	});
+	vi.spyOn(client, "query").mockImplementation((async (
+		config: string | { text: string },
+		values?: unknown,
+	) => {
+		statement = typeof config === "string" ? config : config.text;
+		const result = await query(config, values);
+		const current = await lockLimit();
+		if (current !== limit) {
+			commands.push([`lock_timeout is ${current}`, statement]);
+			limit = current;
+		}
+		return result;
+	}) as never);
 	await migrate(drizzle({ client }), { migrationsFolder });
 	return commands;
+}
+
+/** The migrations that mention the limit, apart from the one known statement. */
+function mentionLockLimit(migrationsFolder: string): string[] {
+	return readdirSync(migrationsFolder).filter((name) => {
+		const sql = readFileSync(
+			join(migrationsFolder, name, "migration.sql"),
+			"utf8",
+		);
+		return /lock_timeout/i.test(
+			name === RAISES_LIMIT ? sql.replace(RAISING_STATEMENT, "") : sql,
+		);
+	});
 }
 
 beforeAll(async () => {
@@ -331,10 +365,10 @@ describe("the merged migrations", () => {
 			expect(await controlCommands(client, MIGRATIONS)).toEqual([
 				["BEGIN", "begin"],
 				["SET", RAISING_STATEMENT],
+				["lock_timeout is 10s", RAISING_STATEMENT],
 				["COMMIT", "commit"],
 			]);
-			const { rows } = await client.query("SHOW lock_timeout");
-			expect(rows).toEqual([{ lock_timeout: "10s" }]);
+			expect(mentionLockLimit(MIGRATIONS)).toEqual([]);
 			expect(await ledger(client)).toEqual(names);
 		});
 	}, 60_000);
@@ -343,18 +377,57 @@ describe("the merged migrations", () => {
 		["/* comment */ COMMIT;", ["COMMIT"]],
 		["CREATE TABLE a (); -- x\n/* y */ END; CREATE TABLE b ();", ["COMMIT"]],
 		["/* comment */ ROLLBACK;", ["ROLLBACK"]],
-		["/* comment */ SET LOCAL lock_timeout = 0;", ["SET"]],
-		["SELECT 'COMMIT; SET lock_timeout = 0'; -- ROLLBACK;", []],
-	])("are checked by what the server ran: %j", async (sql, expected) => {
+		["SELECT 'COMMIT;'; -- ROLLBACK;", []],
+	])(
+		"are checked by the commands the server ran: %j",
+		async (sql, expected) => {
+			await withEmptyDatabase(async (_, client) => {
+				const commands = await controlCommands(
+					client,
+					migrationFolder("29990101000000_synthetic", sql),
+				);
+				expect(commands.map(([command]) => command)).toEqual([
+					"BEGIN",
+					...expected,
+					"COMMIT",
+				]);
+			});
+		},
+	);
+
+	// The last three end with the transaction, so the limit is back after it.
+	test.each([
+		["SELECT set_config('lock_timeout', '0', false);", false],
+		["SELECT set_config('lock_timeout', '0', true);", true],
+		["/* comment */ SET LOCAL lock_timeout = 0;", true],
+		[
+			"DO $$ BEGIN PERFORM set_config('lock_' || 'timeout', '0', true); END $$;",
+			true,
+		],
+	])("are checked by the limit in effect: %j", async (sql, restored) => {
 		await withEmptyDatabase(async (_, client) => {
 			const commands = await controlCommands(
 				client,
 				migrationFolder("29990101000000_synthetic", sql),
 			);
-			expect(commands.slice(1, -1).map(([command]) => command)).toEqual(
-				expected,
-			);
+			expect(commands).toContainEqual(["lock_timeout is 0", sql]);
+			const { rows } = await client.query("SHOW lock_timeout");
+			expect(rows).toEqual([{ lock_timeout: restored ? "2s" : "0" }]);
 		});
+	});
+
+	test("are checked for a limit changed and restored in one statement", () => {
+		const name = "29990101000000_synthetic";
+		const folder = migrationFolder(
+			name,
+			"SET LOCAL LOCK_TIMEOUT = 0; SELECT 1; SET LOCAL lock_timeout = '2s';",
+		);
+		mkdirSync(join(folder, RAISES_LIMIT));
+		writeFileSync(
+			join(folder, RAISES_LIMIT, "migration.sql"),
+			`${RAISING_STATEMENT}\n${RAISING_STATEMENT}`,
+		);
+		expect(mentionLockLimit(folder)).toEqual([RAISES_LIMIT, name]);
 	});
 
 	test("from before the raised limit wait up to 10 seconds, once", async () => {
