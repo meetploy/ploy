@@ -223,6 +223,8 @@ const { user } = await response.json();
 
 `/signin` takes `{ email, password }` and returns `{ user }` the same way. Emails are trimmed and lowercased.
 
+The [hosted pages](/auth/hosted-pages) also send the optional `keepSession: true`; it is off by default and your own forms do not need it. With it, `/signin` signs nobody in while the browser has a live session, of any account, and answers `409` with code `already_signed_in`. The answer depends only on that session, not on the email or password.
+
 When [email verification is required](/auth/emails#require-a-verified-email), `/signup` responds with `{ user, emailVerificationRequired: true }` and no cookie, and `/signin` fails with code `email_not_verified` until the user opens the link in their verification email.
 
 ### Social sign-in

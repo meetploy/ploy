@@ -29,6 +29,7 @@ import { projectGuestSetupDiagnostic } from "./boat-setup-diagnostic.js";
 
 import type { BoatRecipeState, BoatSetupRecipe } from "./boat-recipe.js";
 import type { BoatApi } from "@boatdev/sdk";
+import type { Context } from "hono";
 
 type Operation = typeof tables.sandboxRecipeOperation.$inferSelect;
 const table = tables.sandboxRecipeOperation;
@@ -306,10 +307,22 @@ export function createBoatRecipeRoutes(options: { api?: BoatApi } = {}) {
 		return c.json({ operation: recipeOperationView(saved) }, 200);
 	});
 
-	routes.post("/:operationId/activate", async (c) => {
+	const activate = async (c: Context, isGuarded: boolean) => {
 		requireProvider();
 		const body = await c.req.json<Record<string, unknown>>();
 		const owner = scope(body);
+		const { expectedRevision } = body;
+		if (
+			isGuarded
+				? !Number.isSafeInteger(expectedRevision) ||
+					Number(expectedRevision) < 1
+				: expectedRevision !== undefined
+		) {
+			throw new HTTPException(400, {
+				message:
+					"activate-expected requires a positive expectedRevision, and only it accepts one",
+			});
+		}
 		await assertProject(owner.organizationId, owner.projectId);
 		if (body.confirmation !== owner.projectId) {
 			throw new HTTPException(400, {
@@ -328,6 +341,7 @@ export function createBoatRecipeRoutes(options: { api?: BoatApi } = {}) {
 		const policy = await activateNativeRecipe(
 			row,
 			options.api ?? createBoatApi(),
+			isGuarded ? Number(expectedRevision) : undefined,
 		);
 		return c.json(
 			{
@@ -346,7 +360,14 @@ export function createBoatRecipeRoutes(options: { api?: BoatApi } = {}) {
 			},
 			200,
 		);
-	});
+	};
+	routes.post("/:operationId/activate", async (c) => await activate(c, false));
+	// A path of its own: a service from before it answers 404 instead of
+	// activating without the condition.
+	routes.post(
+		"/:operationId/activate-expected",
+		async (c) => await activate(c, true),
+	);
 
 	routes.onError((error, c) => {
 		if (error instanceof HTTPException) {
@@ -454,7 +475,15 @@ export async function mutateRecipeOperation(
 	return saved;
 }
 
-async function activateNativeRecipe(row: Operation, api: BoatApi) {
+/**
+ * With `expectedRevision` the policy changes only if that is still its revision,
+ * compared under the lock every policy writer takes.
+ */
+async function activateNativeRecipe(
+	row: Operation,
+	api: BoatApi,
+	expectedRevision?: number,
+) {
 	const recipe = row.recipe as unknown as BoatSetupRecipe;
 	const state = row.state as unknown as BoatRecipeState;
 	const provenance = boatRecipeProvenance(recipe, state);
@@ -506,6 +535,14 @@ async function activateNativeRecipe(row: Operation, api: BoatApi) {
 		if (existing && existing.organizationId !== row.organizationId) {
 			throw new HTTPException(409, {
 				message: "Sandbox policy organization ownership changed",
+			});
+		}
+		if (
+			expectedRevision !== undefined &&
+			existing?.revision !== expectedRevision
+		) {
+			throw new HTTPException(409, {
+				message: "Sandbox policy is not at the expected revision",
 			});
 		}
 		const existingLimits = existing?.provenance?.executionLimits as

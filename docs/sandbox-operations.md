@@ -1,6 +1,6 @@
 # Project sandbox operator commands
 
-These commands are for a **Ploy platform user who is the current organization owner/admin**. They are not a native public-user token API or a worker binding. Existing member-facing sandbox endpoints remain unchanged. No image, capability, environment or template override is accepted by this operator surface. The only launch option is the machine size of `launch` and `resume` ([below](#machine-sizes)).
+These commands are for a **Ploy platform user who is the current organization owner/admin**. They are not a native public-user token API or a worker binding. Existing member-facing sandbox endpoints remain unchanged. No image, capability, environment or template override is accepted by this operator surface. The only launch option is the machine size of `launch` and `resume` ([below](#machine-sizes)). [Guards](#guards) make a call fail instead of starting something.
 
 All setup and inspection goes through `ploy api project sandbox`. The platform API resolves the current organization/project/binding and pins the external sandbox ID from the route. Every non-list command requires both exact confirmations. Platform build IDs beginning `ploy-build:` are rejected. Destroy also requires `DELETE`. It ends this sandbox and asks the provider to delete its machine and disk; the answer's `deletion` field says whether the provider took that (see [Refused deletions](#refused-deletions)).
 
@@ -51,6 +51,35 @@ POST bodies always contain `organizationId`, `confirmation` (exact project), and
 The API reuses the existing private `/v1/sandboxes` lifecycle, exec, files/write and process handlers with server-generated scope. `SANDBOX_AUTH_TOKEN` stays on the platform server. A server-created signed project token is the fallback for ordinary operations, and the only credential for a call with `machineType`, so that the service checks the size as it does for a worker. It is never the caller's bearer credential. Read-only process inspection uses trusted `processes/peek`, not a getter that could implicitly resume a machine. Bounded log reads and process peek fail closed if static private authorization is not configured. Upstream failure bodies, commands, file data, provider credentials and logs are not copied into public errors.
 
 Configured project recipe policies continue to select the native template and enforce approved machine/TTL bounds in the existing core resolver. These operator commands do not modify policy, defaults, task admission, provider credentials or isolation attestation, and do not enable product flags. Run deterministic fake-ACP proof rather than billed model inference for the hosted canary. No live operator action was performed while implementing this surface.
+
+## Guards
+
+By default a command that needs the machine starts it: it wakes a stopped sandbox, and makes a new one for an ID that is unknown or destroyed. Each guard is an option that turns one such call into "only if, else do nothing":
+
+| Option                  | On                                                     | Effect                                                                                                                          |
+| ----------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `--require-running`     | `exec`, `files-write`, `process-start`, `process-kill` | 409 if the machine does not run. Nothing is started or sent                                                                     |
+| `--resume-only`         | `resume`                                               | Goes on with the existing machine in its own size, or fails. Never creates one. Takes no `--machine-type`                       |
+| `--confirm-erasure`     | `destroy`                                              | Waits up to 25 s. `"erased": true` appears only if the provider reported this erase as completed; otherwise the command exits 1 |
+| `--expected-revision N` | `sandbox-recipe activate`                              | 409 if the project's sandbox policy is not at revision `N`. Compared under the lock that every policy writer takes              |
+
+```sh
+ploy api project sandbox guards PROJECT --org ORG --json
+ploy api project sandbox exec PROJECT SANDBOX --org ORG --confirm PROJECT --sandbox-confirm SANDBOX \
+  --command 'true' --require-running --json
+ploy api project sandbox-recipe activate PROJECT OPERATION --org ORG --confirm PROJECT --expected-revision 34 --json
+```
+
+**Ask `guards` before you rely on one.** It names the guards of the API and of the one sandbox service instance that answered. An API from before guards answers 404, and a sandbox service from before them gives an empty list. During a release instances can differ. A guard is still never dropped: the API refuses an option it does not know, and guarded calls go to paths of the sandbox service (`guarded/…`, `activate-expected`) that an older one does not have. Such a call fails and does nothing.
+
+What guards do not do:
+
+- **They do not reserve a project.** `--expected-revision` notices that somebody changed the policy; it does not keep anybody from starting a sandbox between two of your calls. If a test changes the policy of a project that others use, stop every other start and deployment there first, and keep it that way until the old policy is active again.
+- **They do not bring anything back.** Before you activate another recipe, write down the operation ID and revision that are active, somewhere that outlives your script. To go back, activate that operation with the revision you see then. It gets a new, higher revision.
+- **A lost answer stays unknown.** Do not repeat the call. Read `sandbox-policy get` or `info`, and compare. A completed erase is reported once and not stored: after a lost or incomplete answer Ploy cannot confirm it later.
+- **They do not limit cost.** A machine that runs is paid until its lifetime ends or it is destroyed.
+
+On the Docker provider only `--require-running` works; the others are refused.
 
 ## After a new image or lifetime
 

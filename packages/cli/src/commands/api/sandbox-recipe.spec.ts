@@ -229,3 +229,37 @@ test("read-only recipe status preserves sanitized failure metadata without anoth
 	expect(mocks.get).toHaveBeenCalledOnce();
 	expect(mocks.post).not.toHaveBeenCalled();
 });
+
+describe("activate --expected-revision", () => {
+	const activate = (expectedRevision?: string) =>
+		runSandboxRecipe(
+			"activate",
+			"project-fixture",
+			{ ...options, expectedRevision },
+			"operation-fixture",
+		);
+	test("sends the revision as a number, once", async () => {
+		await activate("34");
+		expect(mocks.post).toHaveBeenCalledOnce();
+		expect(mocks.post.mock.calls[0][1].body).toEqual({
+			organizationId: "org-fixture",
+			confirmation: "project-fixture",
+			expectedRevision: 34,
+		});
+	});
+	test("shows why nothing was activated and does not try again", async () => {
+		mocks.post.mockResolvedValue({
+			response: new Response(null, { status: 409 }),
+			error: { message: "Nothing was activated: stale" },
+		});
+		await expect(activate("34")).rejects.toThrow("Nothing was activated");
+		expect(mocks.post).toHaveBeenCalledOnce();
+	});
+	test.each(["0", "-1", "1.5", "x", ""])(
+		"refuses %j locally",
+		async (value) => {
+			await expect(activate(value)).rejects.toThrow("positive integer");
+			expect(mocks.post).not.toHaveBeenCalled();
+		},
+	);
+});

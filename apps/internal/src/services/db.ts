@@ -1,4 +1,7 @@
-import { withDiagnosticCause } from "@meetploy/instrumentation";
+import {
+	diagnosticCauseCode,
+	withDiagnosticCause,
+} from "@meetploy/instrumentation";
 import { getRequestLogContext, logger, requestLogMode } from "@meetploy/logger";
 import {
 	DB_BUDGETS_MS,
@@ -9,6 +12,9 @@ import {
 /**
  * Service for interacting with databases via the DB service.
  */
+
+/** How long the first try of a repeatable write waits. The second gets the rest. */
+const REPEATABLE_WRITE_FIRST_TRY_MS = 3_000;
 
 const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
 
@@ -104,13 +110,17 @@ async function execute(
 	databaseId: string,
 	sql: string,
 	params?: unknown[],
+	budgetMs?: number,
 ): Promise<void> {
-	const response = await requestDatabase({
-		databaseId,
-		method: "prepare",
-		query: sql,
-		params,
-	});
+	const response = await requestDatabase(
+		{
+			databaseId,
+			method: "prepare",
+			query: sql,
+			params,
+		},
+		budgetMs,
+	);
 
 	if (!response.ok) {
 		const errorText = await response.text();
@@ -132,6 +142,45 @@ async function execute(
 			"db",
 			response.headers.get("X-Ploy-Error-Code"),
 		);
+	}
+}
+
+function gotNoAnswer(error: unknown): boolean {
+	const code = diagnosticCauseCode(error);
+	return (
+		code === "timeout" ||
+		code === "connection_failed" ||
+		// The time ran out while the answer was being read.
+		(error instanceof Error && error.name === "TimeoutError")
+	);
+}
+
+/**
+ * Execute a write that has the same effect when it runs twice, with the same
+ * parameters. Without an answer it may or may not have been applied, so it is
+ * sent once more, in what is left of the budget of one write and not at all when
+ * nothing is left. A write that was refused is not repeated.
+ */
+async function executeRepeatable(
+	databaseId: string,
+	sql: string,
+	params?: unknown[],
+): Promise<void> {
+	const startedAt = performance.now();
+	try {
+		await execute(databaseId, sql, params, REPEATABLE_WRITE_FIRST_TRY_MS);
+	} catch (error) {
+		if (!gotNoAnswer(error)) {
+			throw error;
+		}
+		const remainingMs = Math.floor(
+			DB_BUDGETS_MS.platform - (performance.now() - startedAt),
+		);
+		if (remainingMs <= 0) {
+			throw error;
+		}
+		logger.warn("Repeating unanswered DB write", { databaseId, remainingMs });
+		await execute(databaseId, sql, params, remainingMs);
 	}
 }
 
@@ -177,5 +226,6 @@ async function exec(databaseId: string, sql: string): Promise<void> {
 export const dbService = {
 	query,
 	execute,
+	executeRepeatable,
 	exec,
 };

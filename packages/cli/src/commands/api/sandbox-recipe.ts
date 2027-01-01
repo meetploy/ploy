@@ -19,6 +19,7 @@ interface RecipeOptions {
 	idempotencyKey?: string;
 	wait?: boolean;
 	json?: boolean;
+	expectedRevision?: string;
 }
 interface RecipeResult {
 	operation: {
@@ -163,6 +164,16 @@ export async function runSandboxRecipe(
 			400,
 		);
 	}
+	const { expectedRevision } = options;
+	if (
+		expectedRevision !== undefined &&
+		(action !== "activate" || !/^[1-9][0-9]{0,14}$/.test(expectedRevision))
+	) {
+		throw new ApiClientError(
+			"--expected-revision is a positive integer and only for activate",
+			400,
+		);
+	}
 	const client = await getApiClient();
 	const params = {
 		path: { projectId, operationId: operationId ?? "" },
@@ -195,12 +206,27 @@ export async function runSandboxRecipe(
 		);
 	}
 	if (action === "activate") {
-		return unwrap(
-			await post(
-				"/projects/{projectId}/sandbox-recipes/{operationId}/activate",
-				{ params, body: owner },
-			),
+		const result = await post(
+			"/projects/{projectId}/sandbox-recipes/{operationId}/activate",
+			{
+				params,
+				body: {
+					...owner,
+					...(expectedRevision === undefined
+						? {}
+						: { expectedRevision: Number(expectedRevision) }),
+				},
+			},
 		);
+		const { message } = (result.error ?? {}) as { message?: unknown };
+		if (
+			expectedRevision !== undefined &&
+			!result.response.ok &&
+			typeof message === "string"
+		) {
+			throw new ApiClientError(message, result.response.status);
+		}
+		return unwrap(result);
 	}
 	const deadline = Date.now() + 10 * 60_000;
 	for (;;) {
@@ -332,6 +358,10 @@ export function createSandboxRecipeCommand(): Command {
 			"Select a completed native software recipe for this project, without claiming task-supervisor isolation or enabling product flags",
 		)
 		.requiredOption("--confirm <projectId>", "Confirm exact owning project ID")
+		.option(
+			"--expected-revision <revision>",
+			"Activate only if the project's sandbox policy is still at this revision",
+		)
 		.action(execute("activate"));
 	return command;
 }

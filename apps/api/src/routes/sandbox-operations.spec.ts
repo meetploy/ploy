@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 	request: vi.fn(),
 	token: vi.fn(),
 	sign: vi.fn(),
+	guards: vi.fn(),
 }));
 vi.mock("@meetploy/db", async (original) => ({
 	...(await original<typeof DatabaseModule>()),
@@ -33,6 +34,7 @@ vi.mock("../middleware/organization-role.js", () => ({
 }));
 vi.mock("../lib/sandbox-service-client.js", () => ({
 	getSandboxAuthToken: mocks.token,
+	fetchSandboxGuards: mocks.guards,
 }));
 vi.mock("@meetploy/tools/sandbox-control", () => ({
 	requestSandbox: mocks.request,
@@ -524,3 +526,128 @@ async function sharedMock(original: () => Promise<unknown>) {
 	const actual = (await original()) as typeof SharedModule;
 	return { ...actual, createSandboxToken: mocks.sign };
 }
+
+describe("operator guards", () => {
+	const GUARDED: [string, string, Record<string, unknown>][] = [
+		["exec", "guarded/exec", { command: "true", requireRunning: true }],
+		[
+			"files-write",
+			"guarded/files/write",
+			{ path: "/a", content: "a", requireRunning: true },
+		],
+		[
+			"process-start",
+			"guarded/processes/start",
+			{ processId: "p", command: "true", requireRunning: true },
+		],
+		[
+			"process-kill",
+			"guarded/processes/kill",
+			{ processId: "p", requireRunning: true },
+		],
+		["resume", "guarded/resume", { resumeOnly: true }],
+		[
+			"destroy",
+			"guarded/destroy",
+			{ cleanupConfirmation: "DELETE", confirmErasure: true },
+		],
+	];
+	const answer = (body: object, status = 200) =>
+		mocks.request.mockResolvedValueOnce(Response.json(body, { status }));
+
+	test.each(GUARDED)(
+		"%s goes to %s, which only a service that knows the guard has",
+		async (action, endpoint, input) => {
+			answer({}, 404);
+			const response = await request(action, input);
+			expect(response.status).toBe(503);
+			expect((await response.json()).message).toContain("nothing was done");
+			expect(mocks.request).toHaveBeenCalledOnce();
+			expect(mocks.request.mock.calls[0][1]).toBe(endpoint);
+		},
+	);
+	test.each(GUARDED)(
+		"%s without its guard goes where it always did",
+		async (action, endpoint, input) => {
+			const { requireRunning, resumeOnly, confirmErasure, ...plain } = input;
+			expect([requireRunning, resumeOnly, confirmErasure]).toContain(true);
+			await request(action, plain);
+			expect(mocks.request.mock.calls[0][1]).toBe(
+				endpoint.replace("guarded/", ""),
+			);
+		},
+	);
+	test.each(GUARDED)(
+		"%s does nothing without the platform token",
+		async (action, _endpoint, input) => {
+			mocks.token.mockReturnValue(undefined);
+			expect((await request(action, input)).status).toBe(503);
+			expect(mocks.request).not.toHaveBeenCalled();
+		},
+	);
+	test("passes on which condition did not hold, and no other text", async () => {
+		const [action, , input] = GUARDED[0];
+		answer({ code: "not_running", error: "private-provider-text" }, 409);
+		const known = await request(action, input);
+		expect(known.status).toBe(409);
+		expect((await known.json()).message).toBe(
+			"Sandbox is not running; nothing was started or sent",
+		);
+		answer({ code: "toString", error: "private-provider-text" }, 409);
+		expect(JSON.stringify(await (await request(action, input)).json())).toMatch(
+			/^(?!.*(private|native code)).*inspect state/,
+		);
+	});
+	test("resume-only takes no size, and guards are true or absent", async () => {
+		for (const [action, input] of [
+			["resume", { resumeOnly: true, machineType: "small" }],
+			["exec", { command: "true", requireRunning: false }],
+			["launch", { resumeOnly: true }],
+			["stop", { requireRunning: true }],
+		] as const) {
+			expect((await request(action, input)).status).toBe(400);
+		}
+		expect(mocks.request).not.toHaveBeenCalled();
+	});
+	test.each([
+		[{ deletion: "accepted", erased: true }, true],
+		[{ deletion: "accepted" }, undefined],
+		[{ deletion: "accepted", erased: "true" }, undefined],
+		[{ deletion: "refused", erased: true }, undefined],
+		[{ erased: true }, undefined],
+	])("destroy answers %j with erased %s", async (body, erased) => {
+		answer({ ok: true, ...body });
+		const response = await request("destroy", {
+			cleanupConfirmation: "DELETE",
+			confirmErasure: true,
+		});
+		expect((await response.json()).erased).toBe(erased);
+		answer({ ok: true, ...body });
+		expect(
+			await (
+				await request("destroy", { cleanupConfirmation: "DELETE" })
+			).json(),
+		).not.toHaveProperty("erased");
+	});
+
+	const guards = () =>
+		app().request(
+			"/projects/project-fixture/sandbox-guards?organizationId=org-fixture",
+		);
+	test("names the supported guards to an owner or admin", async () => {
+		mocks.guards.mockResolvedValue(["require-running"]);
+		expect(await (await guards()).json()).toEqual({
+			guards: ["require-running"],
+		});
+		mocks.user = undefined;
+		expect((await guards()).status).toBe(401);
+	});
+	test("names none without the platform token, and fails if it cannot know", async () => {
+		mocks.guards.mockRejectedValue(new Error("private-host"));
+		const failed = await guards();
+		expect(failed.status).toBe(503);
+		expect(await failed.text()).not.toContain("private");
+		mocks.token.mockReturnValue(undefined);
+		expect(await (await guards()).json()).toEqual({ guards: [] });
+	});
+});

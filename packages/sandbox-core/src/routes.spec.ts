@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createSandboxToken } from "@meetploy/shared";
 
@@ -638,6 +638,30 @@ const NON_WAKING_ROUTES = [
 	"destroy",
 ];
 
+/** The same routes for operators, with a condition; see `guardable`. */
+const GUARDED_ROUTES: [string, string, object, object][] = [
+	["resume", "launch", {}, { resumeOnly: true }],
+	["exec", "exec", { command: "true" }, { requireRunning: true }],
+	[
+		"files/write",
+		"writeFile",
+		{ path: "/a", content: "x" },
+		{ requireRunning: true },
+	],
+	[
+		"processes/start",
+		"startProcess",
+		{ command: "a" },
+		{ requireRunning: true },
+	],
+	[
+		"processes/kill",
+		"killProcess",
+		{ processId: "p" },
+		{ requireRunning: true },
+	],
+];
+
 test("every sandbox route is classified as waking (carries the TTL) or not", () => {
 	const registered = createSandboxRoutes(stubManager)
 		.routes.filter((route) => route.method !== "ALL")
@@ -645,6 +669,8 @@ test("every sandbox route is classified as waking (carries the TTL) or not", () 
 	const classified = [
 		...WAKING_ROUTES.map(([action]) => action),
 		...NON_WAKING_ROUTES,
+		...GUARDED_ROUTES.map(([action]) => `guarded/${action}`),
+		"guarded/destroy",
 	];
 	expect([...new Set(registered)].sort()).toEqual([...classified].sort());
 });
@@ -734,6 +760,9 @@ describe("launch TTL on every route that can wake the sandbox", () => {
 					}
 					if (method === "launchMachineType") {
 						return appliesSizes;
+					}
+					if (method === "guards") {
+						return ["require-running"];
 					}
 					return (...args: unknown[]) => {
 						calls.push({ method, args });
@@ -853,6 +882,7 @@ describe("launch TTL on every route that can wake the sandbox", () => {
 			await expect(res.json()).resolves.toEqual({
 				launchTtlSeconds: enforces,
 				launchMachineType: enforces,
+				guards: ["require-running"],
 			});
 		},
 	);
@@ -864,7 +894,79 @@ describe("launch TTL on every route that can wake the sandbox", () => {
 		await expect(res.json()).resolves.toEqual({
 			launchTtlSeconds: true,
 			launchMachineType: false,
+			guards: ["require-running"],
 		});
+	});
+
+	test("GET /capabilities adds the guards of the service's other routes", async () => {
+		const res = await createSandboxRoutes(recording(true), {
+			guards: ["expected-revision"],
+		}).request("/capabilities");
+		await expect(res.json()).resolves.toMatchObject({
+			guards: ["require-running", "expected-revision"],
+		});
+	});
+
+	describe("operator guards", () => {
+		const OPERATOR = "a-long-static-shared-secret-for-api";
+		beforeEach(() => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			process.env.SANDBOX_AUTH_TOKEN = OPERATOR;
+		});
+
+		test.each(GUARDED_ROUTES)(
+			"guarded/%s sets its condition on manager.%s",
+			async (action, method, body, condition) => {
+				const routes = createSandboxRoutes(recording(true));
+				const launch = { ttlSeconds: 60 };
+				const input = { ...body, launch };
+				expect(
+					(await post(routes, `guarded/${action}`, `Bearer ${OPERATOR}`, input))
+						.status,
+				).toBe(200);
+				expect(
+					(await post(routes, action, `Bearer ${OPERATOR}`, input)).status,
+				).toBe(200);
+				expect(calls.map((call) => call.method)).toEqual([method, method]);
+				expect(calls[0].args).toContainEqual({ ...launch, ...condition });
+				expect(calls[1].args).toContainEqual(launch);
+			},
+		);
+
+		test("only guarded/destroy asks for a receipt", async () => {
+			const routes = createSandboxRoutes(recording(true));
+			await post(routes, "destroy", `Bearer ${OPERATOR}`, {});
+			await post(routes, "guarded/destroy", `Bearer ${OPERATOR}`, {});
+			expect(calls.map(({ args }) => args.length)).toEqual([1, 3]);
+			expect(calls[1].args[2]).toEqual({ confirmErasure: true });
+		});
+
+		test.each(GUARDED_ROUTES)(
+			"a worker cannot reach guarded/%s",
+			async (action, _method, body) => {
+				const routes = createSandboxRoutes(recording(true));
+				expect(
+					(await post(routes, `guarded/${action}`, await worker(), { ...body }))
+						.status,
+				).toBe(401);
+				expect(calls).toEqual([]);
+			},
+		);
+
+		test.each([{ requireRunning: true }, { resumeOnly: true }])(
+			"a worker's condition %j is refused, never dropped",
+			async (launch) => {
+				const res = await post(
+					createSandboxRoutes(recording(true)),
+					"exec",
+					await worker(),
+					{ command: "true", launch },
+				);
+				expect(res.status).toBe(400);
+				expect(calls).toEqual([]);
+			},
+		);
 	});
 
 	test.each(

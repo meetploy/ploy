@@ -193,11 +193,25 @@ function invalidGrant(): NativeSessionError {
 	);
 }
 
+/**
+ * Run the write that ends one session. It may be sent twice, so it must have the
+ * same effect then: a session that ended stays ended.
+ */
+export async function endSession(
+	rt: AuthRuntime,
+	sql: string,
+	params: unknown[],
+): Promise<void> {
+	const { execute, executeRepeatable = execute } = rt.store;
+	await executeRepeatable(sql, params);
+}
+
 export async function revokeSessionById(
 	rt: AuthRuntime,
 	sessionId: string,
 ): Promise<void> {
-	await rt.store.execute(
+	await endSession(
+		rt,
 		`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE id = ?`,
 		[sessionId],
 	);

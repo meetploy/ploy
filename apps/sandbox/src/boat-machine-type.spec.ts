@@ -338,6 +338,7 @@ test("the capability is true for every project", async () => {
 		expect(await service({ recipe }).capabilities()).toEqual({
 			launchTtlSeconds: true,
 			launchMachineType: true,
+			guards: ["require-running", "resume-only", "confirm-erasure"],
 		});
 	}
 });

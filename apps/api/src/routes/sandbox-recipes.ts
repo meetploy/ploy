@@ -189,6 +189,7 @@ async function requestRecipe(
 	path: string,
 	owner: { organizationId: string; id: string },
 	body?: Record<string, unknown>,
+	refusals: Partial<Record<number, string>> = {},
 ) {
 	const token = getSandboxAuthToken();
 	if (!token) {
@@ -231,9 +232,10 @@ async function requestRecipe(
 			: 503;
 		throw new HTTPException(status as 400 | 401 | 403 | 404 | 409 | 413 | 503, {
 			message:
-				status === 409
+				refusals[status] ??
+				(status === 409
 					? "Recipe admission or step conflict; inspect status before retrying"
-					: "Recipe service rejected this scoped operation",
+					: "Recipe service rejected this scoped operation"),
 		});
 	}
 	const data = resultSchema.safeParse(await response.json());
@@ -407,7 +409,22 @@ sandboxRecipeRoutes.openapi(
 			params: operationParams,
 			body: {
 				required: true,
-				content: { "application/json": { schema: scopeSchema } },
+				content: {
+					"application/json": {
+						schema: scopeSchema.extend({
+							expectedRevision: z
+								.number()
+								.int()
+								.min(1)
+								.max(Number.MAX_SAFE_INTEGER)
+								.optional()
+								.openapi({
+									description:
+										"Activate only if the project's sandbox policy is still at this revision. Otherwise nothing changes and the answer is 409",
+								}),
+						}),
+					},
+				},
 			},
 		},
 		responses,
@@ -427,12 +444,19 @@ sandboxRecipeRoutes.openapi(
 			});
 		}
 		c.header("Cache-Control", "no-store");
+		const isGuarded = input.expectedRevision !== undefined;
 		return c.json(
 			await requestRecipe(
 				"POST",
-				`${encodeURIComponent(operationId)}/activate`,
+				`${encodeURIComponent(operationId)}/${isGuarded ? "activate-expected" : "activate"}`,
 				owner,
 				input,
+				isGuarded
+					? {
+							404: "Nothing was activated: the recipe operation is unknown, or the recipe service does not support an expected revision yet",
+							409: "Nothing was activated: the sandbox policy is not at the expected revision, or the recipe cannot be activated",
+						}
+					: undefined,
 			),
 			200,
 		);

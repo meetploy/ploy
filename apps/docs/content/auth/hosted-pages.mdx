@@ -48,7 +48,7 @@ https://<your-domain>/_ploy/auth/forgot-password?redirectTo=/dashboard
 https://<your-domain>/_ploy/auth/reset-password?token=...
 ```
 
-The first asks for the email address and sends a reset link; the second, opened from that link, sets the new password and returns to sign-in. When [email verification is required](/auth/emails#require-a-verified-email), sign-up tells the user to check their inbox and sign-in offers **Resend verification email**. See [Emails, sign-in links and passwords](/auth/emails).
+The first asks for the email address and sends a reset link; the second, opened from that link, sets the new password and returns to sign-in. When [email verification is required](/auth/emails#require-a-verified-email), sign-up tells the user to check their inbox and shows **Continue**, and sign-in offers **Resend verification email**. Opened in the same browser, the link signs in and returns to your app in its own tab. After opening it on another device, the user selects **Continue** on the open page, which signs in with the password already entered there. The page never signs in by itself. See [Emails, sign-in links and passwords](/auth/emails).
 
 ## Return to your own authorize endpoint
 

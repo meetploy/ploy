@@ -13,6 +13,7 @@ import {
 	describeLaunchCause,
 	isStartTimeout,
 	SandboxCreationPendingError,
+	SandboxGuardError,
 	SandboxLaunchError,
 } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
@@ -22,6 +23,7 @@ import type { SandboxManager } from "./manager.js";
 import type {
 	GitCheckoutOptions,
 	SandboxExecRequest,
+	SandboxGuard,
 	SandboxFileReadRequest,
 	SandboxFileWriteRequest,
 	SandboxLaunchOptions,
@@ -111,6 +113,12 @@ function serverError(
 			: {};
 	if (error instanceof SandboxLaunchOptionsError) {
 		return badRequest(error.message);
+	}
+	if (error instanceof SandboxGuardError) {
+		return Response.json(
+			{ error: error.message, code: error.code },
+			{ status: 409 },
+		);
 	}
 	if (isBuild && error instanceof SandboxCreationPendingError) {
 		return Response.json(
@@ -263,6 +271,12 @@ function workerLaunch(
 	}
 	if (!launch || resolved.trusted) {
 		return launch;
+	}
+	if (launch.requireRunning || launch.resumeOnly) {
+		// Dropping them would run the call without its condition.
+		throw new SandboxLaunchOptionsError(
+			"launch.requireRunning and launch.resumeOnly are for operators only",
+		);
 	}
 	if (launch.ttlSeconds !== undefined && !enforcesTtl) {
 		throw new SandboxLaunchOptionsError(
@@ -483,6 +497,14 @@ export interface SandboxRouteOptions {
 	onAuthorizedScope?: (context: Context, scope: SandboxScope) => void;
 	/** Structured logger for request failures; defaults to stderr. */
 	logger?: SandboxLogger;
+	/** Guards of the service's other routes, advertised with those of these. */
+	guards?: SandboxGuard[];
+}
+
+/** An operator's condition on one call. */
+interface RouteGuard {
+	launch?: Pick<SandboxLaunchOptions, "requireRunning" | "resumeOnly">;
+	confirmErasure?: true;
 }
 
 /**
@@ -501,10 +523,11 @@ export function createSandboxRoutes(
 	const launchFor = (
 		resolved: ResolvedScope,
 		launch: SandboxLaunchOptions | undefined,
+		guard?: RouteGuard,
 	) =>
 		workerLaunch(
 			resolved,
-			launch,
+			guard?.launch ? { ...launch, ...guard.launch } : launch,
 			manager.launchTtlSeconds,
 			manager.launchMachineType,
 		);
@@ -514,8 +537,26 @@ export function createSandboxRoutes(
 		c.json({
 			launchTtlSeconds: manager.launchTtlSeconds,
 			launchMachineType: manager.launchMachineType,
+			guards: [...manager.guards, ...(options.guards ?? [])],
 		}),
 	);
+
+	/**
+	 * Mounts a route twice: as it is, and under `guarded/` with an operator's
+	 * condition. A service from before the condition has no such path, so it
+	 * answers 404 instead of acting without it.
+	 */
+	const guardable = (
+		path: string,
+		guard: RouteGuard,
+		handler: (c: Context, guard?: RouteGuard) => Promise<Response>,
+	) => {
+		routes.post(`/:externalId/${path}`, async (c: Context) => await handler(c));
+		routes.post(`/:externalId/guarded/${path}`, async (c: Context) =>
+			isTrustedCaller(c) ? await handler(c, guard) : unauthorized(c),
+		);
+	};
+	const requireRunning: RouteGuard = { launch: { requireRunning: true } };
 
 	async function resolveScope(
 		c: Context,
@@ -599,7 +640,7 @@ export function createSandboxRoutes(
 		}
 	});
 
-	routes.post("/:externalId/resume", async (c: Context) => {
+	guardable("resume", { launch: { resumeOnly: true } }, async (c, guard) => {
 		const body = await c.req.json<{
 			scope: SandboxScope;
 			launch?: SandboxLaunchOptions;
@@ -611,7 +652,7 @@ export function createSandboxRoutes(
 		const { scope } = resolved;
 		try {
 			return Response.json(
-				await manager.launch(scope, launchFor(resolved, body.launch)),
+				await manager.launch(scope, launchFor(resolved, body.launch, guard)),
 			);
 		} catch (error) {
 			return serverError(
@@ -661,7 +702,7 @@ export function createSandboxRoutes(
 		}
 	});
 
-	routes.post("/:externalId/exec", async (c: Context) => {
+	guardable("exec", requireRunning, async (c, guard) => {
 		const body = await c.req.json<SandboxExecRequest>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -677,7 +718,7 @@ export function createSandboxRoutes(
 					scope,
 					body.command,
 					body.options,
-					launchFor(resolved, body.launch),
+					launchFor(resolved, body.launch, guard),
 					body.sessionId,
 				),
 			);
@@ -712,7 +753,7 @@ export function createSandboxRoutes(
 		}
 	});
 
-	routes.post("/:externalId/files/write", async (c: Context) => {
+	guardable("files/write", requireRunning, async (c, guard) => {
 		const body = await c.req.json<SandboxFileWriteRequest>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -727,7 +768,7 @@ export function createSandboxRoutes(
 				scope,
 				body.path,
 				body.content,
-				launchFor(resolved, body.launch),
+				launchFor(resolved, body.launch, guard),
 				body.sessionId,
 			);
 			return Response.json({ ok: true });
@@ -890,7 +931,7 @@ export function createSandboxRoutes(
 		}
 	});
 
-	routes.post("/:externalId/processes/start", async (c: Context) => {
+	guardable("processes/start", requireRunning, async (c, guard) => {
 		const body = await c.req.json<SandboxProcessStartRequest>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -906,7 +947,7 @@ export function createSandboxRoutes(
 					scope,
 					body.command,
 					body.options,
-					launchFor(resolved, body.launch),
+					launchFor(resolved, body.launch, guard),
 					body.sessionId,
 				),
 			);
@@ -1147,7 +1188,7 @@ export function createSandboxRoutes(
 		}
 	});
 
-	routes.post("/:externalId/processes/kill", async (c: Context) => {
+	guardable("processes/kill", requireRunning, async (c, guard) => {
 		const body = await c.req.json<ProcessRequest>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -1161,7 +1202,7 @@ export function createSandboxRoutes(
 			await manager.killProcess(
 				scope,
 				body.processId,
-				launchFor(resolved, body.launch),
+				launchFor(resolved, body.launch, guard),
 			);
 			return Response.json({ ok: true });
 		} catch (error) {
@@ -1244,7 +1285,7 @@ export function createSandboxRoutes(
 		}
 	});
 
-	routes.post("/:externalId/destroy", async (c: Context) => {
+	guardable("destroy", { confirmErasure: true }, async (c, guard) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
@@ -1252,8 +1293,12 @@ export function createSandboxRoutes(
 		}
 		const { scope } = resolved;
 		try {
-			const { deletion } = await manager.requestDeletion(scope);
-			return Response.json({ ok: true, deletion });
+			const { deletion, erased } = guard
+				? await manager.requestDeletion(scope, undefined, {
+						confirmErasure: true,
+					})
+				: await manager.requestDeletion(scope);
+			return Response.json({ ok: true, deletion, erased });
 		} catch (error) {
 			return serverError(
 				"destroy",

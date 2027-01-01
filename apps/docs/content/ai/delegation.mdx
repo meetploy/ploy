@@ -96,7 +96,9 @@ Delegated tokens cannot issue child credentials or revoke grants. Management end
 
 Supply the delegated token as `Authorization: Bearer <token>` (or the inference protocol's `x-api-key`) on the Ploy AI endpoint. Each request must be JSON, at most 16 MiB, and contain a top-level `model` matching the signed allowlist.
 
-Allowed routes are POST `/ai/run`, `/ai/v1/chat/completions`, `/ai/v1/messages`, `/ai/v1/responses`, `/ai/v1/embeddings`, and `/ai/v1/images/generations`. `/ai/run` forwards to chat completions. Delegated GET/model-catalog, provider configuration, header-selected provider protocol routes, and administrative routes are denied. `ai-language-model-id` overrides are denied for delegated requests.
+Allowed routes are POST `/ai/run`, `/ai/v1/chat/completions`, `/ai/v1/messages`, `/ai/v1/responses`, `/ai/v1/embeddings`, `/ai/v1/images/generations`, and `/ai/v1/search`. `/ai/run` forwards to chat completions. Delegated GET/model-catalog, provider configuration, header-selected provider protocol routes, and administrative routes are denied. `ai-language-model-id` overrides are denied for delegated requests.
+
+`/ai/v1/search` returns ranked web results. A delegated search names its search model (`perplexity-search`), which must be in the signed `models`, and uses one of the grant's `maxRequests`, like every other request. Web search as a hosted tool of `/ai/v1/responses` stays refused, because a grant could not count those searches.
 
 Responses remains **stateless**: the gateway forces `store: false`; rejects background jobs, conversation/previous-response links, stored item/file references, and provider-hosted tools; and allows client-executed `function`/`custom` tools. Retrieval and deletion of shared upstream responses are unavailable. Streaming continues without buffering the upstream completion.
 

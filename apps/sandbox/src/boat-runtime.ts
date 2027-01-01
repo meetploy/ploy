@@ -92,6 +92,11 @@ export const PROVISION_TIMEOUT_MS = 120_000;
 /** Client-side slack on top of Boat's own command timeout before giving up. */
 const COMMAND_GRACE_MS = 30_000;
 const DELETE_SETTLE_TIMEOUT_MS = 60_000;
+/**
+ * Total time of a deletion whose caller wants a receipt, the request included:
+ * the API gives up after 45 s.
+ */
+const CONFIRM_ERASURE_TIMEOUT_MS = 25_000;
 const MAX_ENV_VARS = 100;
 const MAX_ENV_BYTES = 64 * 1024;
 const RESERVED_ENV =
@@ -501,6 +506,9 @@ export class BoatRuntime implements SandboxRuntime {
 	readonly enforcesLaunchTtl = true;
 	// Both send spec.machineType as Boat's machine type too.
 	readonly appliesLaunchMachineType = true;
+	// `launch` refuses before a create, and Boat reports how an erase ended.
+	readonly enforcesResumeOnly = true;
+	readonly confirmsErasure = true;
 	// Boat command cwd + file paths are relative to the sandbox work directory.
 	readonly workdir = ".";
 	// Boat runs commands as a non-root user, so /var/run isn't writable; keep
@@ -1219,10 +1227,12 @@ export class BoatRuntime implements SandboxRuntime {
 		handle: string | null,
 		_volumeName: string,
 		recordId: string,
-	): Promise<"refused" | undefined> {
+		options?: { confirmErasure?: boolean },
+	): Promise<"refused" | "erased" | undefined> {
 		if (!handle || !isBoatId(handle)) {
 			return;
 		}
+		const confirmBy = Date.now() + CONFIRM_ERASURE_TIMEOUT_MS;
 		// Permanent deletion: the machine, its snapshots and content are erased in
 		// the background. Unlike stop(), nothing is retained for a later resume.
 		let operationId: string;
@@ -1260,6 +1270,9 @@ export class BoatRuntime implements SandboxRuntime {
 		await this.settleRefusal(handle, "accepted");
 		// Follow the erase briefly so failures show up in logs. Data can legitimately
 		// outlive this (e.g. waiting for upload links to expire), so don't block on it.
+		if (options?.confirmErasure) {
+			return await this.confirmErasure(handle, operationId, confirmBy);
+		}
 		const deadline = Date.now() + DELETE_SETTLE_TIMEOUT_MS;
 		for (;;) {
 			const { operation } = await this.api
@@ -1277,6 +1290,61 @@ export class BoatRuntime implements SandboxRuntime {
 				return;
 			}
 			await new Promise((resolve) => setTimeout(resolve, 2000));
+		}
+	}
+
+	/**
+	 * "erased" only if Boat reports this erase, of this machine, as completed and
+	 * the answer arrives before `deadline`. A failed read says nothing and is
+	 * asked again. No read starts at or after the deadline, and none outlasts it.
+	 */
+	private async confirmErasure(
+		handle: string,
+		operationId: string,
+		deadline: number,
+	): Promise<"erased" | undefined> {
+		const remaining = () => deadline - Date.now();
+		while (remaining() > 0) {
+			const operation = await this.readDeletion(operationId, remaining());
+			if (remaining() <= 0) {
+				break;
+			}
+			if (operation?.status === "completed") {
+				return operation.id === operationId && operation.targetId === handle
+					? "erased"
+					: undefined;
+			}
+			const pauseMs = Math.min(2000, remaining());
+			await new Promise((resolve) => setTimeout(resolve, pauseMs));
+		}
+		this.logger.info("Boat sandbox erase not confirmed in time", {
+			sandboxId: handle,
+		});
+		return undefined;
+	}
+
+	/** Undefined if the read fails or takes `timeoutMs` or longer. */
+	private async readDeletion(operationId: string, timeoutMs: number) {
+		const controller = new AbortController();
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			const { operation } = await Promise.race([
+				this.api.getDeletionOperation(
+					{ operationId },
+					{ signal: controller.signal },
+				),
+				new Promise<never>((_resolve, reject) => {
+					timer = setTimeout(() => {
+						reject(new Error("No answer in time"));
+						controller.abort();
+					}, timeoutMs);
+				}),
+			]);
+			return operation;
+		} catch {
+			return undefined;
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 
