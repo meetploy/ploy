@@ -2569,22 +2569,23 @@ export async function tryServeDynamicAsset(
 		isStaticAssetManifest(manifest)
 			? staticFallback
 			: undefined;
+	let indexFailure: Response | null = null;
 	const assetIndex = readOnly
 		? await getAssetIndex(
 				s3Client,
 				fsDir,
 				manifest,
 				fallback ? "throw" : "probe",
-			).catch(assetReadFailure)
+			).catch((error: unknown) => {
+				indexFailure = assetReadFailure(error);
+				return null;
+			})
 		: null;
-	if (assetIndex instanceof Response) {
-		return applyStaticHeaders(assetIndex, pathname, manifest.assets ?? {});
-	}
 	const fetchAsset = async (
 		filePath: string,
 		status = 200,
-	): Promise<Response | null> =>
-		await serveStoredAsset(
+	): Promise<Response | null> => {
+		const current = await serveStoredAsset(
 			s3Client,
 			fsDir,
 			filePath,
@@ -2597,6 +2598,10 @@ export async function tryServeDynamicAsset(
 				? rawStorage?.()
 				: undefined,
 		);
+		// The index is optional for reading current bytes, but a miss cannot
+		// safely fall back to another deployment if the index read failed.
+		return current ?? indexFailure;
+	};
 
 	if (staticSite) {
 		if (!assetObjectKey(fsDir, pathname)) {

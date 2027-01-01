@@ -272,11 +272,60 @@ describe("automatic skew protection for static sites", () => {
 		return fixture;
 	}
 
+	it.each([
+		{ window: "inside", cached: false },
+		{ window: "inside", cached: true },
+		{ window: "outside", cached: false },
+		{ window: "outside", cached: true },
+	])(
+		"serves readable current bytes $window the fallback window when the index fails (cached=$cached)",
+		async ({ window, cached }) => {
+			let attempts = 0;
+			const { request, fallback, s3 } = cacheableSite((path) => {
+				if (!path.endsWith("/current/ploy-assets.json")) {
+					return;
+				}
+				attempts++;
+				return new Response(null, { status: 503 });
+			});
+			if (window === "outside") {
+				fallback.expiresAt = Date.now() - 1;
+			}
+			if (cached) {
+				expect(await (await request("/")).text()).toBe("new page");
+			}
+
+			const response = await request("/assets/current-12345678.js");
+			expect(response.status).toBe(200);
+			expect(await response.text()).toBe("current");
+			expect(response.headers.get("Cache-Control")).toBe(policy);
+			expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+			expect(attempts).toBe(cached && window === "inside" ? 2 : 1);
+			expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
+		},
+	);
+
+	it("keeps a direct miss outside the fallback window a 404 despite an index failure", async () => {
+		const { request, fallback, s3 } = cacheableSite((path) =>
+			path.endsWith("/current/ploy-assets.json")
+				? new Response(null, { status: 503 })
+				: undefined,
+		);
+		fallback.expiresAt = Date.now() - 1;
+		const response = await request(chunk);
+		expect(response.status).toBe(404);
+		expect(response.headers.get("Cache-Control")).toBe(policy);
+		expect(
+			s3.mock.calls.some(([url]) => url.endsWith(`/current/assets${chunk}`)),
+		).toBe(true);
+		expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
+	});
+
 	it.each(lookups)(
 		"does not cache a transient %s lookup failure and retries the same chunk",
 		async (lookup) => {
 			let attempts = 0;
-			const { request } = cacheableSite((path) => {
+			const { request, s3 } = cacheableSite((path) => {
 				if (!path.endsWith(`/${lookup}`)) {
 					return;
 				}
@@ -292,6 +341,16 @@ describe("automatic skew protection for static sites", () => {
 			expect(failed.headers.get("Access-Control-Allow-Origin")).toBe("*");
 			expect(failed.headers.has("ETag")).toBe(false);
 			expect(await failed.text()).not.toContain("storage unavailable");
+			if (lookup === "current/ploy-assets.json") {
+				expect(
+					s3.mock.calls.some(([url]) =>
+						url.endsWith(`/current/assets${chunk}`),
+					),
+				).toBe(true);
+				expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(
+					false,
+				);
+			}
 
 			const recovered = await request(chunk);
 			expect(attempts).toBe(2);
