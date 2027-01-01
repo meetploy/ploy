@@ -51,6 +51,8 @@ export function databaseStore(databaseId: string): AuthStore {
 	return {
 		query: (sql, params) => dbService.query(databaseId, sql, params),
 		execute: (sql, params) => dbService.execute(databaseId, sql, params),
+		executeRepeatable: (sql, params) =>
+			dbService.executeRepeatable(databaseId, sql, params),
 		exec: (sql) => dbService.exec(databaseId, sql),
 	};
 }

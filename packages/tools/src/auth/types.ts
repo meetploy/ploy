@@ -27,6 +27,11 @@ export function isAuthProviderId(value: string): value is AuthProviderId {
 export interface AuthStore {
 	query: <T>(sql: string, params?: unknown[]) => Promise<T[]>;
 	execute: (sql: string, params?: unknown[]) => Promise<void>;
+	/**
+	 * Run a write that has the same effect when it runs twice. A store whose
+	 * writes can stay unanswered sends it once more then. Missing uses `execute`.
+	 */
+	executeRepeatable?: (sql: string, params?: unknown[]) => Promise<void>;
 	/** Run multi-statement DDL. */
 	exec: (sql: string) => Promise<void>;
 }
