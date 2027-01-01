@@ -5,13 +5,16 @@ import { z } from "zod";
 import { requireProjectOrgRoleForMutations } from "@/middleware/organization-role.js";
 
 import {
+	and,
 	db,
 	eq,
 	EnvironmentVariableKind,
+	isUniqueViolationError,
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { configVersion, isReservedVariable } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -26,6 +29,10 @@ const publicEnvironmentVariableSchema = z.object({
 	key: z.string(),
 	value: z.string().optional(),
 	kind: z.enum(["secret", "plaintext"]),
+	version: z.string().nullable().openapi({
+		description:
+			"Identifies the latest write of this variable. Random, never derived from the value. Null when nothing can be verified with it: the value was stored before versions existed, or Ploy may set a variable of this name itself.",
+	}),
 });
 
 const createEnvironmentVariableSchema = z.object({
@@ -51,7 +58,35 @@ const updateEnvironmentVariableSchema = z.object({
 		.optional(),
 	value: z.string().optional(),
 	kind: z.enum(["secret", "plaintext"]).optional(),
+	expectedKey: z.string().optional().openapi({
+		description:
+			"Update the variable only if this is still its key. Otherwise nothing is written and the response is 409. Does not rename the variable.",
+	}),
 });
+
+function assertVariableNameAllowed(key: string): void {
+	if (isReservedVariable(key)) {
+		throw new HTTPException(400, {
+			message: `${key} is set by Ploy and cannot be stored`,
+		});
+	}
+}
+
+function changedByAnotherRequest(): HTTPException {
+	return new HTTPException(409, {
+		message:
+			"This environment variable was changed by another request. Reload it and try again.",
+	});
+}
+
+function rethrowDuplicateKey(error: unknown): never {
+	if (isUniqueViolationError(error)) {
+		throw new HTTPException(409, {
+			message: "An environment variable with this key already exists",
+		});
+	}
+	throw error;
+}
 
 const listEnvironmentVariablesRoute = createRoute({
 	method: "get",
@@ -225,6 +260,17 @@ const updateEnvironmentVariableRoute = createRoute({
 			},
 			description: "Environment variable not found.",
 		},
+		409: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description:
+				"The key already exists, or another request changed the variable.",
+		},
 	},
 });
 
@@ -287,6 +333,7 @@ environmentVariables.openapi(listEnvironmentVariablesRoute, async (c) => {
 	const publicVariables = variables.map((v) => ({
 		...v,
 		value: v.kind === EnvironmentVariableKind.SECRET ? undefined : v.value,
+		version: configVersion(v),
 	}));
 
 	return c.json({
@@ -347,6 +394,8 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 		});
 	}
 
+	assertVariableNameAllowed(key);
+
 	const existingVariable = await db.query.environmentVariable.findFirst({
 		where: {
 			projectId: {
@@ -375,7 +424,8 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 					? EnvironmentVariableKind.SECRET
 					: EnvironmentVariableKind.PLAINTEXT,
 		})
-		.returning();
+		.returning()
+		.catch(rethrowDuplicateKey);
 
 	logger.info("Environment variable created", {
 		projectId,
@@ -386,6 +436,7 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 	const publicVariable = {
 		...newVariable,
 		value: kind === "secret" ? undefined : value,
+		version: configVersion(newVariable),
 	};
 
 	return c.json(
@@ -405,7 +456,7 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 	}
 
 	const { projectId, variableId } = c.req.param();
-	const { key, value, kind } = c.req.valid("json");
+	const { key, value, kind, expectedKey } = c.req.valid("json");
 
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
@@ -462,8 +513,17 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 		});
 	}
 
+	// The update below is bound to the key read here, so this holds for it too.
+	if (expectedKey !== undefined && expectedKey !== variable.key) {
+		throw changedByAnotherRequest();
+	}
+
 	const updateData: Record<string, unknown> = {};
 	if (key !== undefined) {
+		// An existing variable of a reserved name can still be changed or renamed.
+		if (key !== variable.key) {
+			assertVariableNameAllowed(key);
+		}
 		updateData.key = key;
 	}
 	if (value !== undefined) {
@@ -490,8 +550,22 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 	const [updatedVariable] = await db
 		.update(tables.environmentVariable)
 		.set(updateData)
-		.where(eq(tables.environmentVariable.id, variableId))
-		.returning();
+		.where(
+			// The checks above hold only for the row as it was read. Without this, a
+			// request could bring back a reserved name or uncover a secret after
+			// another one renamed the variable or made it secret.
+			and(
+				eq(tables.environmentVariable.id, variableId),
+				eq(tables.environmentVariable.key, variable.key),
+				eq(tables.environmentVariable.kind, variable.kind),
+			),
+		)
+		.returning()
+		.catch(rethrowDuplicateKey);
+
+	if (!updatedVariable) {
+		throw changedByAnotherRequest();
+	}
 
 	logger.info("Environment variable updated", {
 		projectId,
@@ -507,6 +581,7 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 			updatedVariable.kind === EnvironmentVariableKind.SECRET
 				? undefined
 				: updatedVariable.value,
+		version: configVersion(updatedVariable),
 	};
 
 	return c.json({

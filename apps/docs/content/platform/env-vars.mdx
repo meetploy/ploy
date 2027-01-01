@@ -93,15 +93,16 @@ A project has one set of variables. Deployments of every branch are built and ru
 
 Ploy injects a few variables of its own into every deployment:
 
-| Variable             | Description                                                             |
-| -------------------- | ----------------------------------------------------------------------- |
-| `PLOY_URL`           | The recommended URL of this deployment (see below)                      |
-| `PLOY_SHA_URL`       | The immutable URL for this commit                                       |
-| `PLOY_BRANCH_URL`    | The URL for this branch                                                 |
-| `PLOY_LIVE_URL`      | The URL of the current production deployment                            |
-| `PLOY_BRANCH`        | The branch this deployment was built from                               |
-| `PLOY_COMMIT`        | The commit this deployment was built from                               |
-| `PLOY_DEPLOYMENT_ID` | This deployment's id (see [skew protection](/platform/skew-protection)) |
+| Variable               | Description                                                             |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `PLOY_URL`             | The recommended URL of this deployment (see below)                      |
+| `PLOY_SHA_URL`         | The immutable URL for this commit                                       |
+| `PLOY_BRANCH_URL`      | The URL for this branch                                                 |
+| `PLOY_LIVE_URL`        | The URL of the current production deployment                            |
+| `PLOY_BRANCH`          | The branch this deployment was built from                               |
+| `PLOY_COMMIT`          | The commit this deployment was built from                               |
+| `PLOY_DEPLOYMENT_ID`   | This deployment's id (see [skew protection](/platform/skew-protection)) |
+| `PLOY_CONFIG_VERSIONS` | The versions of the variables this worker was loaded with               |
 
 `PLOY_URL` is the custom domain of the branch if it has one. Otherwise it is:
 
@@ -109,6 +110,48 @@ Ploy injects a few variables of its own into every deployment:
 - on any other branch, the branch URL
 
 With [private previews](/platform/deployment-protection), `PLOY_SHA_URL` and `PLOY_BRANCH_URL` ask for a sign-in. Use `PLOY_LIVE_URL` or `PLOY_URL` for links, callbacks and requests that have to work for everyone.
+
+You cannot store variables with the names in this table, or `PLOY_SKEW_PROTECTION`. `PLOY_CONFIG_VERSIONS` is set at runtime only. See the next section.
+
+## Checking Which Values a Deployment Runs
+
+A changed variable is guaranteed to reach a worker only with the next deployment. Until then, copies of the same deployment can run different values. Versions let you check which one a worker runs without revealing it.
+
+Every time a variable is written, Ploy gives it a new random version. It is not derived from the value, and writing the same value again gives a new version too. The API returns it when you create, update or list variables. In the CLI, `ploy api project env set <project> <key> --stdin --json` prints the version of that write.
+
+`PLOY_CONFIG_VERSIONS` describes the values the running worker was loaded with, as JSON:
+
+```json
+{
+	"coverage": "this-worker",
+	"projectId": "…",
+	"deploymentId": "…",
+	"versions": { "API_KEY": "0b0e4c1e-6f0f-4d57-9c43-1f7a4f3f2a11" }
+}
+```
+
+To check a worker, return the deployment id and the one version you need from a route that requires authorization, with `Cache-Control: no-store`:
+
+1. Write the variable and keep the version from that response. A version you list later can belong to someone else's write.
+2. Start a deployment after that response.
+3. Call the route, and compare both the deployment id and the version.
+4. List the variables and check that the stored version is still the same.
+
+If all of this matches, the worker that answered was loaded with the value you wrote. If anything is missing or differs, the result is unknown.
+
+### What a Match Does Not Tell You
+
+- **Other workers**: a deployment can run as several copies, and each answers only for itself. Ploy does not list the copies or tell you which one answered, so checks of one or many answers do not prove that all copies match.
+- **Other deployments**: older ones can still answer through [skew protection](/platform/skew-protection) or a rollback, and previews use the same variables. Check each deployment id on its own.
+- **Your own code**: values your framework put into the bundle at build time, and defaults or overrides in your code, are not covered.
+
+### Variables Without a Version
+
+These are missing from `versions`, and their result is always unknown:
+
+- variables not written since versions were introduced. Ploy does not add a version afterwards.
+- names that start with `PLOY_`, because Ploy can set them itself
+- values that contain a placeholder such as `$PLOY_URL`, because the worker gets a different text than you stored
 
 ## Full Example
 

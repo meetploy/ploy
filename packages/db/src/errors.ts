@@ -100,9 +100,17 @@ export function isDatabaseUnavailableError(error: unknown): boolean {
  * applies migrations when it starts, so other services can run ahead of them.
  */
 export function isUndefinedTableError(error: unknown): boolean {
+	return hasSqlState(error, "42P01");
+}
+
+export function isUniqueViolationError(error: unknown): boolean {
+	return hasSqlState(error, "23505");
+}
+
+function hasSqlState(error: unknown, code: string): boolean {
 	let current: unknown = error;
 	for (let depth = 0; depth < MAX_CAUSE_DEPTH && current; depth++) {
-		if ((current as { code?: unknown }).code === "42P01") {
+		if ((current as { code?: unknown }).code === code) {
 			return true;
 		}
 		current = (current as { cause?: unknown }).cause;

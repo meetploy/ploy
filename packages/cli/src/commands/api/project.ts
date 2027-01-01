@@ -82,6 +82,7 @@ export interface ProjectCreateOptions {
 export interface EnvSetOptions {
 	plaintext?: boolean;
 	stdin?: boolean;
+	json?: boolean;
 }
 
 export function createProjectCommand(): Command {
@@ -263,6 +264,10 @@ export function createProjectCommand(): Command {
 			"Read the exact value from non-interactive stdin instead of an argument",
 		)
 		.option("--plaintext", "Store the value as plaintext instead of a secret")
+		.option(
+			"--json",
+			"Output the metadata of this write as JSON, including its version",
+		)
 		// Values such as NODE_OPTIONS="--max-old-space-size=6144" start with a
 		// dash; take them as the value instead of rejecting an unknown option.
 		// (A "--" separator can't be used: the CLI strips it for pnpm scripts.)
@@ -689,6 +694,7 @@ export async function setEnv(
 		process.exit(1);
 	}
 	const kind = options.plaintext ? "plaintext" : "secret";
+	let wroteRenamedId: string | undefined;
 
 	try {
 		const environmentValue = options.stdin
@@ -723,7 +729,7 @@ export async function setEnv(
 				"/environment-variables/{projectId}/{variableId}",
 				{
 					params: { path: { projectId, variableId: existing.id } },
-					body: { value: environmentValue, kind },
+					body: { value: environmentValue, kind, expectedKey: key },
 				},
 			)) as {
 				data?: UpdateEnvResponse;
@@ -738,7 +744,16 @@ export async function setEnv(
 				);
 			}
 
-			console.log(`Updated ${key} (${kind}).`);
+			// An API that predates expectedKey ignores it.
+			if (data.variable.key !== key) {
+				wroteRenamedId = existing.id;
+			} else {
+				console.log(
+					options.json
+						? JSON.stringify(environmentMetadata(data.variable), null, 2)
+						: `Updated ${key} (${kind}).`,
+				);
+			}
 		} else {
 			const { data, error, response } = (await client.POST(
 				"/environment-variables/{projectId}",
@@ -759,10 +774,21 @@ export async function setEnv(
 				);
 			}
 
-			console.log(`Created ${key} (${kind}).`);
+			console.log(
+				options.json
+					? JSON.stringify(environmentMetadata(data.variable), null, 2)
+					: `Created ${key} (${kind}).`,
+			);
 		}
 	} catch (error) {
 		reportEnvironmentError("set", error);
+	}
+
+	if (wroteRenamedId !== undefined) {
+		console.error(
+			`Error: ${key} was renamed during the update, and this API version cannot prevent that. The value was written to the renamed variable (ID ${wroteRenamedId}). Check it.`,
+		);
+		process.exit(1);
 	}
 }
 
@@ -968,6 +994,11 @@ function reportEnvironmentError(action: string, error: unknown): never {
 			"The project was not found. Run 'ploy api project list' to see available project IDs.",
 		);
 	}
+	if (status === 409) {
+		console.error(
+			"Another request changed or created this variable. Nothing was written. Check it before you try again.",
+		);
+	}
 	process.exit(1);
 }
 
@@ -979,6 +1010,8 @@ function environmentMetadata(
 		id: variable.id,
 		key: variable.key,
 		kind: variable.kind,
+		// Absent from APIs that predate versions.
+		version: variable.version ?? null,
 		value: reveal ? (variable.value ?? null) : "[REDACTED]",
 	};
 }

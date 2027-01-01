@@ -12,6 +12,7 @@ export * from "./auth-sign-in-records.js";
 export * from "./auth-scopes.js";
 export * from "./cache-runtime.js";
 export * from "./client-ip.js";
+export * from "./config-version.js";
 export * from "./cron.js";
 export * from "./dashboard-paths.js";
 export * from "./db-budget.js";

@@ -2010,8 +2010,18 @@ export const environmentVariable = snakeCase.table(
 		kind: environmentVariableKindEnum()
 			.notNull()
 			.default(EnvironmentVariableKind.PLAINTEXT),
+		// Set by a trigger on every insert and update (see the migration), so no
+		// writer can keep an old one. Null on rows not written since.
+		version: text(),
 	},
-	(table) => [index("environment_variable_project_id_idx").on(table.projectId)],
+	(table) => [
+		index("environment_variable_project_id_idx").on(table.projectId),
+		// Hashed, since a name has no length limit and an index entry does.
+		uniqueIndex("environment_variable_project_id_key_idx").on(
+			table.projectId,
+			sql`md5(${table.key})`,
+		),
+	],
 );
 
 export const database = snakeCase.table(

@@ -50,7 +50,7 @@ Inspect the installed package exports and type declarations before using an API.
 
 `ploy auth whoami --json` verifies the current login and prints only `{ issuer, subject }`. These are the canonical Ploy API issuer and user identity, not an email address, GitHub repository owner, session token or automatic application-tenant permission.
 
-Use `ploy api project env set <projectId> <key> --stdin` to provision sensitive values without putting them in process arguments. Input is exact UTF-8, noninteractive, capped at 1 MiB, and cannot be combined with a positional value. List/get output is redacted by default, including JSON; `--reveal` is an explicit sensitive-output operation. Avoid shell tracing and protect stdout when revealing credentials.
+Use `ploy api project env set <projectId> <key> --stdin` to provision sensitive values without putting them in process arguments. Input is exact UTF-8, noninteractive, capped at 1 MiB, and cannot be combined with a positional value. Add `--json` to print the metadata of that write, including the `version` that identifies it. If the variable is renamed while the command runs, the command fails and writes nothing; an API older than this check still writes to the renamed variable, and the command then fails and says so. List/get output is redacted by default, including JSON; `--reveal` is an explicit sensitive-output operation. Avoid shell tracing and protect stdout when revealing credentials.
 
 ## Deployed databases
 

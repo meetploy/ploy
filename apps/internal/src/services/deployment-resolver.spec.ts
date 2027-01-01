@@ -39,6 +39,10 @@ vi.mock("@meetploy/logger", () => ({
 }));
 
 vi.mock("@meetploy/shared", async (importOriginal) => ({
+	CONFIG_VERSIONS_VARIABLE: (await importOriginal<typeof shared>())
+		.CONFIG_VERSIONS_VARIABLE,
+	describeLoadedConfig: (await importOriginal<typeof shared>())
+		.describeLoadedConfig,
 	resolveWorkerCpuLimitMs: (await importOriginal<typeof shared>())
 		.resolveWorkerCpuLimitMs,
 	resolveWorkerJobCpuLimitsMs: (await importOriginal<typeof shared>())

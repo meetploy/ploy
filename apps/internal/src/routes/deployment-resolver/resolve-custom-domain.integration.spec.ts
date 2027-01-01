@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
+	closeDatabase,
 	db,
 	DeploymentProtection,
 	DeploymentStatus,
@@ -11,6 +12,14 @@ import {
 } from "@meetploy/db";
 
 import { resolveRoutes } from "./resolve.js";
+
+// Versions are set by a trigger, which only a migrated database has.
+const database = await vi.hoisted(async () => {
+	const { createThrowawayDatabase } = await import(
+		"@meetploy/db/testing/throwaway-database"
+	);
+	return await createThrowawayDatabase();
+});
 
 // Integration test: exercises custom-domain resolution — serving domains and
 // redirecting ones — against Postgres (no mocks).
@@ -156,22 +165,8 @@ describe("deployment-resolver /resolve — custom domains (integration)", () => 
 	});
 
 	afterAll(async () => {
-		for (const projectId of [PROJECT_ID, EMPTY_PROJECT_ID]) {
-			await db
-				.delete(tables.customDomain)
-				.where(eq(tables.customDomain.projectId, projectId));
-			await db
-				.delete(tables.deployment)
-				.where(eq(tables.deployment.projectId, projectId));
-			await db.delete(tables.project).where(eq(tables.project.id, projectId));
-		}
-		await db
-			.delete(tables.repository)
-			.where(eq(tables.repository.id, REPOSITORY_ID));
-		await db.delete(tables.user).where(eq(tables.user.id, USER_ID));
-		await db
-			.delete(tables.organization)
-			.where(eq(tables.organization.id, ORG_ID));
+		await closeDatabase();
+		await database.drop();
 		vi.unstubAllEnvs();
 	});
 
@@ -229,6 +224,63 @@ describe("deployment-resolver /resolve — custom domains (integration)", () => 
 		expect(body.deploymentId).toBe(DEPLOYMENT_ID);
 		expect(body.environmentVariables?.PLOY_URL).toContain(SERVING_DOMAIN);
 		expect(body.environmentVariables?.PLOY_LIVE_URL).toContain(SERVING_DOMAIN);
+	});
+
+	it("reports the versions of what a worker is given, on both hosts", async () => {
+		const [write] = await db
+			.insert(tables.environmentVariable)
+			.values([
+				{ projectId: PROJECT_ID, key: "VERSIONED", value: "one" },
+				{ projectId: PROJECT_ID, key: "SUBSTITUTED", value: "$PLOY_URL/a" },
+				// Stored before these names were reserved.
+				{ projectId: PROJECT_ID, key: "PLOY_COMMIT", value: "mine" },
+				{
+					projectId: PROJECT_ID,
+					key: "PLOY_CONFIG_VERSIONS",
+					value: '{"versions":{"SUBSTITUTED":"forged"}}',
+				},
+			])
+			.returning();
+		const loaded = async (host: string) => {
+			const { environmentVariables = {} } = (await (
+				await resolveHost(host)
+			).json()) as ResolveBody;
+			return {
+				value: environmentVariables.VERSIONED,
+				commit: environmentVariables.PLOY_COMMIT,
+				config: JSON.parse(
+					environmentVariables.PLOY_CONFIG_VERSIONS,
+				) as unknown,
+			};
+		};
+		const config = (version: string | null) => ({
+			coverage: "this-worker",
+			projectId: PROJECT_ID,
+			deploymentId: DEPLOYMENT_ID,
+			versions: { VERSIONED: version },
+		});
+		expect(write.version).toEqual(expect.any(String));
+		const hosts = [SERVING_DOMAIN, `${BASE_URL}.ploy.localtest.me`];
+		for (const host of hosts) {
+			expect(await loaded(host)).toEqual({
+				value: "one",
+				commit: "cd-int-sha",
+				config: config(write.version),
+			});
+		}
+
+		const [rewrite] = await db
+			.update(tables.environmentVariable)
+			.set({ value: "two" })
+			.where(eq(tables.environmentVariable.id, write.id))
+			.returning();
+		expect(rewrite.version).not.toBe(write.version);
+		for (const host of hosts) {
+			expect(await loaded(host)).toMatchObject({
+				value: "two",
+				config: config(rewrite.version),
+			});
+		}
 	});
 
 	it("returns a 308 redirect instruction for a redirecting custom domain", async () => {
