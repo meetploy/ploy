@@ -10,7 +10,7 @@ import {
 	isDmarcReportAddress,
 	recordDmarcReportEmail,
 } from "@/dmarc-reports.js";
-import { isReceivingDomain } from "@/domains.js";
+import { emailDomainVerification, isReceivingDomain } from "@/domains.js";
 import { consumeInboxQuota, INBOX_DAILY_LIMIT } from "@/quotas.js";
 import {
 	findReplyRelay,
@@ -279,13 +279,14 @@ export async function resolveInboundRecipient(recipient: string): Promise<{
 				organizationId: true,
 				kind: true,
 				status: true,
+				receiveOnlyStatus: true,
 				receivingEnabled: true,
 			},
 		});
 		if (
 			!emailDomain ||
 			!isReceivingDomain(emailDomain) ||
-			emailDomain.status !== EmailDomainStatus.VERIFIED
+			emailDomainVerification(emailDomain) !== EmailDomainStatus.VERIFIED
 		) {
 			return null;
 		}

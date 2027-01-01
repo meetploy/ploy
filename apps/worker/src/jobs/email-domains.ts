@@ -44,16 +44,29 @@ export async function processEmailDomainsJob(): Promise<void> {
 		where: {
 			status: EmailDomainStatus.PENDING,
 			createdAt: { gte: new Date(now - PENDING_WINDOW_MS) },
+			OR: [
+				{ receiveOnlyStatus: { isNull: true } },
+				{ receiveOnlyStatus: EmailDomainStatus.PENDING },
+			],
 		},
 		orderBy: { lastCheckedAt: "asc" },
 		limit: BATCH_SIZE,
 	});
 	const stale = await db.query.emailDomain.findMany({
 		where: {
-			status: EmailDomainStatus.VERIFIED,
-			OR: [
-				{ lastCheckedAt: { isNull: true } },
-				{ lastCheckedAt: { lt: new Date(now - VERIFIED_RECHECK_MS) } },
+			AND: [
+				{
+					OR: [
+						{ status: EmailDomainStatus.VERIFIED },
+						{ receiveOnlyStatus: EmailDomainStatus.VERIFIED },
+					],
+				},
+				{
+					OR: [
+						{ lastCheckedAt: { isNull: true } },
+						{ lastCheckedAt: { lt: new Date(now - VERIFIED_RECHECK_MS) } },
+					],
+				},
 			],
 		},
 		orderBy: { lastCheckedAt: "asc" },

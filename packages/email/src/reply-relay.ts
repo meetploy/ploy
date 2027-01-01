@@ -1,4 +1,5 @@
 import { formatMailbox, parseMailbox } from "@/addresses.js";
+import { findReceiveOnlyDomain } from "@/domains.js";
 import { EmailError } from "@/errors.js";
 import { isInboxAddress } from "@/inbox.js";
 import {
@@ -8,7 +9,7 @@ import {
 	messageHeader,
 	messageIds,
 } from "@/mime.js";
-import { sendRawEmail } from "@/send.js";
+import { receiveOnlyError, sendRawEmail } from "@/send.js";
 
 import { db, EmailPurpose, eq, lowercaseId, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -97,6 +98,12 @@ export async function createReplyRelay(input: {
 	const sender = parseMailbox(input.receivedAt);
 	if (!sender) {
 		throw new EmailError("invalid_sender", "The receiving address is invalid.");
+	}
+	const receiveOnly = await findReceiveOnlyDomain(input.organizationId, [
+		sender.domain,
+	]);
+	if (receiveOnly) {
+		throw receiveOnlyError(receiveOnly);
 	}
 	const [relay] = await db
 		.insert(tables.emailReplyRelay)

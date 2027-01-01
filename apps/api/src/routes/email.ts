@@ -30,6 +30,7 @@ import {
 	addCustomDomain,
 	emailDomainDmarc,
 	emailDomainDnsRecords,
+	emailDomainVerification,
 	EmailError,
 	findManagedDnsDomain,
 	getEmailReputation,
@@ -124,6 +125,10 @@ const emailDomainSchema = z.object({
 	managedDns: z.boolean(),
 	/** Mail to this domain is accepted and routed to workers. */
 	receivingEnabled: z.boolean(),
+	receiveOnly: z.boolean().openapi({
+		description:
+			"The domain was added as receive-only: nothing can be sent from it, whatever a project's email settings allow. Cannot be changed.",
+	}),
 	/** When the per-record DNS checks ran; null when none are stored. */
 	recordsCheckedAt: z.date().nullable(),
 	records: z.array(dnsRecordSchema),
@@ -309,13 +314,14 @@ async function serializeDomain(
 		id: row.id,
 		domain: row.domain,
 		kind: row.kind,
-		status: row.status,
+		status: emailDomainVerification(row),
 		createdAt: row.createdAt,
 		verifiedAt: row.verifiedAt,
 		lastCheckedAt: row.lastCheckedAt,
 		lastError: row.lastError,
 		managedDns,
 		receivingEnabled: isReceivingDomain(row),
+		receiveOnly: row.receiveOnlyStatus !== null,
 		recordsCheckedAt: checkedAt,
 		records: records.map((record, index) => ({
 			...record,
@@ -716,6 +722,11 @@ email.openapi(requestAccessRoute, async (c) => {
 	);
 });
 
+const addDomainBodySchema = z.object({
+	domain: z.string().trim().min(3).max(253),
+	dmarcPolicy: dmarcPolicySettingSchema.optional(),
+});
+
 const addDomainRoute = createRoute({
 	method: "post",
 	path: "/{orgId}/email/domains",
@@ -724,10 +735,7 @@ const addDomainRoute = createRoute({
 		body: {
 			content: {
 				"application/json": {
-					schema: z.object({
-						domain: z.string().trim().min(3).max(253),
-						dmarcPolicy: dmarcPolicySettingSchema.optional(),
-					}),
+					schema: addDomainBodySchema,
 				},
 			},
 		},
@@ -742,9 +750,11 @@ const addDomainRoute = createRoute({
 	},
 });
 
-email.openapi(addDomainRoute, async (c) => {
-	const { orgId } = c.req.valid("param");
-	const body = c.req.valid("json");
+async function addDomain(
+	orgId: string,
+	body: z.infer<typeof addDomainBodySchema>,
+	receiveOnly: boolean,
+): Promise<z.infer<typeof emailDomainSchema>> {
 	const domain = normalizeDomain(body.domain);
 	if (!domain) {
 		throw new EmailError("invalid_domain", "Enter a domain like example.com.");
@@ -761,8 +771,47 @@ email.openapi(addDomainRoute, async (c) => {
 		);
 	}
 
-	const { row } = await addCustomDomain(orgId, domain, body.dmarcPolicy);
-	return c.json({ domain: await serializeDomain(row) }, 201);
+	const { row } = await addCustomDomain(
+		orgId,
+		domain,
+		body.dmarcPolicy,
+		receiveOnly,
+	);
+	return await serializeDomain(row);
+}
+
+email.openapi(addDomainRoute, async (c) => {
+	const { orgId } = c.req.valid("param");
+	const domain = await addDomain(orgId, c.req.valid("json"), false);
+	return c.json({ domain }, 201);
+});
+
+// A route of its own, not a field of the one above: an API version without it
+// answers 404 instead of ignoring the field and adding a domain that can send.
+const addReceiveOnlyDomainRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/email/receive-only-domains",
+	request: {
+		params: z.object({ orgId: z.string() }),
+		body: {
+			content: { "application/json": { schema: addDomainBodySchema } },
+		},
+	},
+	responses: {
+		201: {
+			content: {
+				"application/json": { schema: z.object({ domain: emailDomainSchema }) },
+			},
+			description:
+				"Custom domain added that can receive email but never send it. Receiving is turned on separately.",
+		},
+	},
+});
+
+email.openapi(addReceiveOnlyDomainRoute, async (c) => {
+	const { orgId } = c.req.valid("param");
+	const domain = await addDomain(orgId, c.req.valid("json"), true);
+	return c.json({ domain }, 201);
 });
 
 const verifyDomainRoute = createRoute({
