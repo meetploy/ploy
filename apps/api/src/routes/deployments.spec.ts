@@ -7,6 +7,7 @@ import {
 	eq,
 	OrganizationRole,
 	tables,
+	ProjectKind,
 } from "@meetploy/db";
 
 import { deployments } from "./deployments.js";
@@ -44,6 +45,7 @@ describe("deployment organization authorization", () => {
 	let memberId: string;
 	let viewerId: string;
 	let repositoryOwnerId: string;
+	let repositoryProjectId: string;
 	let repositoryDeploymentId: string;
 	let repositorylessRetryDeploymentId: string;
 	let repositorylessCancelDeploymentId: string;
@@ -147,6 +149,7 @@ describe("deployment organization authorization", () => {
 				])
 				.returning();
 
+		repositoryProjectId = repositoryProject.id;
 		repositoryDeploymentId = repositoryDeployment.id;
 		repositorylessRetryDeploymentId = repositorylessRetry.id;
 		repositorylessCancelDeploymentId = repositorylessCancel.id;
@@ -213,6 +216,33 @@ describe("deployment organization authorization", () => {
 			{ headers: { "x-test-user-id": memberId } },
 		);
 		expect(memberResponse.status).toBe(200);
+	});
+
+	test("rollback restores the recorded kind and keeps it for legacy deployments", async () => {
+		const projectId = repositoryProjectId;
+		const [worker] = await db
+			.insert(tables.deployment)
+			.values({
+				projectId,
+				commitSha: "worker-commit",
+				status: DeploymentStatus.SUCCESS,
+				kind: ProjectKind.DYNAMIC,
+				url: `repository-${fixtureKey}--worker`,
+			})
+			.returning();
+		for (const id of [worker.id, repositoryDeploymentId]) {
+			const response = await testApp.request(`/deployments/${id}/rollback`, {
+				method: "POST",
+				headers: { "x-test-user-id": memberId },
+			});
+			expect(response.status).toBe(200);
+			expect(
+				await db.query.project.findFirst({ where: { id: projectId } }),
+			).toMatchObject({
+				latestDeploymentId: id,
+				kind: ProjectKind.DYNAMIC,
+			});
+		}
 	});
 
 	test.each([

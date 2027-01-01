@@ -822,11 +822,12 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 		});
 	}
 
-	// Update project's latestDeploymentId to this deployment
+	// Legacy deployments have no recorded kind, so keep the project's fallback.
 	await db
 		.update(tables.project)
 		.set({
 			latestDeploymentId: deploymentId,
+			kind: deployment.kind ?? undefined,
 		})
 		.where(eq(tables.project.id, deployment.projectId));
 

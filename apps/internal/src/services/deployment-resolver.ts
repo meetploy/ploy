@@ -105,6 +105,7 @@ interface ResolvedResult {
 	deploymentId?: string;
 	building?: { buildUrl: string };
 	projectKind?: "static" | "dynamic";
+	staticAssetFallback?: { deploymentId: string; expiresAt: number };
 	organizationId: string;
 	redirect?: RedirectInstruction;
 	customDomainId?: string;
@@ -505,6 +506,7 @@ async function resolveProjectBindings(
 	},
 	deploymentId: string,
 	opts: {
+		includeStaticFallback?: boolean;
 		customDomainId?: string;
 		customDomain?: string;
 		logContext: Record<string, unknown>;
@@ -516,7 +518,11 @@ async function resolveProjectBindings(
 			where: { id: { eq: deploymentId } },
 			columns: {
 				id: true,
+				kind: true,
 				commitSha: true,
+				createdAt: true,
+				status: true,
+				sanitizedBranch: true,
 				branch: true,
 				skewProtection: true,
 				sourceVerified: true,
@@ -653,7 +659,16 @@ async function resolveProjectBindings(
 	return {
 		projectId: project.id,
 		deploymentId,
-		projectKind: project.kind,
+		projectKind: deployment?.kind ?? project.kind,
+		staticAssetFallback:
+			opts.includeStaticFallback &&
+			// A legacy project kind is enough for its own URL, not proof that
+			// a different deployment may serve bytes on that URL.
+			deployment?.kind === "static" &&
+			deployment.skewProtection &&
+			deployment.status === DeploymentStatus.SUCCESS
+				? await previousStaticAssetDeployment(project.id, deployment)
+				: undefined,
 		organizationId: project.organizationId,
 		customDomainId: opts.customDomainId,
 		environmentVariables:
@@ -701,6 +716,7 @@ async function resolveCachedProjectBindings(
 	project: ResolvedTarget["project"],
 	deploymentId: string,
 	opts: {
+		includeStaticFallback?: boolean;
 		customDomainId?: string;
 		customDomain?: string;
 		logContext: Record<string, unknown>;
@@ -1594,6 +1610,7 @@ export async function resolveDeployment(
 		return withProjectSettings(
 			target,
 			await resolveProjectBindings(target.project, target.deploymentId, {
+				includeStaticFallback: !target.immutable,
 				customDomainId: target.customDomainId,
 				customDomain: target.customDomain,
 				logContext: target.logContext,
@@ -1628,6 +1645,7 @@ export async function resolveDeployment(
 			target.project,
 			target.deploymentId,
 			{
+				includeStaticFallback: !target.immutable,
 				customDomainId: target.customDomainId,
 				customDomain: target.customDomain,
 				logContext: target.logContext,
@@ -1674,6 +1692,37 @@ function withProjectSettings(
 type ProjectServiceBindingRows = NonNullable<
 	Awaited<ReturnType<typeof getProjectWithBindings>>
 >["serviceBindings"];
+
+// Called once per static bindings cache fill. A rollback must not expose files
+// from newer builds, and distinct branch names can share a sanitized slug.
+async function previousStaticAssetDeployment(
+	projectId: string,
+	current: { createdAt: Date; branch: string; sanitizedBranch: string },
+): Promise<ResolvedResult["staticAssetFallback"]> {
+	const maxAge = resolveSkewMaxAgeMs();
+	if (Date.now() - current.createdAt.getTime() >= maxAge) {
+		return undefined;
+	}
+	const previous = await db.query.deployment.findFirst({
+		where: {
+			projectId: { eq: projectId },
+			branch: { eq: current.branch },
+			sanitizedBranch: { eq: current.sanitizedBranch },
+			status: { eq: DeploymentStatus.SUCCESS },
+			createdAt: { lt: current.createdAt },
+		},
+		orderBy: { createdAt: "desc" },
+		columns: { id: true, createdAt: true, skewProtection: true, kind: true },
+	});
+	// Never skip an opted-out build to reach further into the history.
+	if (!previous?.skewProtection || previous.kind !== "static") {
+		return undefined;
+	}
+	const expiresAt = previous.createdAt.getTime() + maxAge;
+	return expiresAt > Date.now()
+		? { deploymentId: previous.id, expiresAt }
+		: undefined;
+}
 
 /**
  * Resolve each declared service binding to the exact deployment the handler

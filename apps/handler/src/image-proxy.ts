@@ -3,11 +3,11 @@ import {
 	createS3Client,
 	getS3Config,
 	hasDotSegment,
-	MIME_TYPES,
 	type S3EnvBindings,
 	isPrivateNextJsCachePath,
 } from "@/load.js";
 
+import { getAssetContentType } from "./asset-content-type.js";
 import { report } from "./report.js";
 
 interface InternetBinding {
@@ -270,8 +270,7 @@ export async function handleImageProxy(
 		return new Response("Image not found", { status: 404 });
 	}
 
-	const ext = imagePath.substring(imagePath.lastIndexOf("."));
-	const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+	const contentType = getAssetContentType(imagePath);
 
 	const headers: Record<string, string> = {
 		"Content-Type": contentType,

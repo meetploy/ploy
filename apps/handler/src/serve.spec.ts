@@ -286,56 +286,183 @@ describe("tryServeDynamicAsset", () => {
 	describe("static sites", () => {
 		const staticSite = { staticSite: true };
 
-		it("serves directory indexes and falls back to the root index", async () => {
-			const store = createAssetStore(
-				indexed(["/index.html", "/docs/index.html", "/about.html"]),
-			);
+		it.each([true, false])(
+			"resolves static routes with index=%s",
+			async (withIndex) => {
+				const paths = [
+					"/index.html",
+					"/docs/index.html",
+					"/about.html",
+					"/both.html",
+					"/both/index.html",
+					"/exact",
+					"/exact.html",
+					"/v1.2/docs.html",
+				];
+				const store = createAssetStore(indexed(paths));
+				const manifest = withIndex ? indexedManifest : { version: 1 };
+				const visit = (path: string, headers: Record<string, string> = {}) =>
+					serve(store, path, manifest, headers, staticSite);
+				for (const [path, file] of Object.entries({
+					"/": "/index.html",
+					"/exact": "/exact",
+					"/about": "/about.html",
+					"/about/": "/about.html",
+					"/docs/": "/docs/index.html",
+					"/both": "/both.html",
+					"/both/": "/both/index.html",
+					"/v1.2/docs": "/v1.2/docs.html",
+					"/v1.2/other": "/index.html",
+					"/settings": "/index.html",
+					"/users/john.doe": "/index.html",
+				})) {
+					const page = await visit(path);
+					expect(await page?.text(), path).toBe(`body of ${file}`);
+					expect(page?.status).toBe(200);
+				}
+				for (const headers of [
+					{ Accept: "text/html" },
+					{ "Sec-Fetch-Dest": "document" },
+				] as Record<string, string>[]) {
+					expect(await (await visit("/users/john.doe", headers))?.text()).toBe(
+						"body of /index.html",
+					);
+					for (const file of ["/missing.png", "/missing.js", "/missing.css"]) {
+						expect((await visit(file, headers))?.status).toBe(404);
+					}
+				}
+				expect(
+					(await visit("/api/users", { Accept: "application/json" }))?.status,
+				).toBe(404);
+				const request = (method: string, headers?: HeadersInit) =>
+					tryServeDynamicAsset(
+						store.s3Client,
+						store.fsDir,
+						"/about",
+						new Request("https://app.example/about", { method, headers }),
+						manifest,
+						staticSite,
+					);
+				const head = await request("HEAD");
+				expect(head?.status).toBe(200);
+				expect(head?.body).toBeNull();
+				expect(head?.headers.get("Cache-Control")).toBe(
+					"public, max-age=0, must-revalidate",
+				);
+				const etag = head!.headers.get("ETag")!;
+				expect((await request("GET", { "If-None-Match": etag }))?.status).toBe(
+					304,
+				);
+				const post = await request("POST");
+				expect(post?.status).toBe(405);
+				expect(post?.headers.get("Allow")).toBe("GET, HEAD");
+				const redirect = await tryServeDynamicAsset(
+					store.s3Client,
+					store.fsDir,
+					"/docs",
+					new Request("https://app.example/docs?dpl=pin&x=1"),
+					manifest,
+					staticSite,
+				);
+				expect(redirect?.status).toBe(308);
+				expect(redirect?.headers.get("Location")).toBe("/docs/?dpl=pin&x=1");
+				if (!withIndex) {
+					expect(store.s3Client.getObject).not.toHaveBeenCalled();
+				}
+			},
+		);
 
-			const docs = await serve(store, "/docs", indexedManifest, {}, staticSite);
-			expect(await docs?.text()).toBe("body of /docs/index.html");
+		it.each([true, false])(
+			"prefers the nearest error page unless configured otherwise with index=%s",
+			async (withIndex) => {
+				const store = createAssetStore(
+					indexed(["/index.html", "/docs/404.html", "/404.html"]),
+				);
+				const visit = (
+					path: string,
+					notFoundHandling?: "none" | "404-page" | "single-page-application",
+				) =>
+					serve(
+						store,
+						path,
+						{
+							version: 1,
+							assets: {
+								...(withIndex ? indexedManifest.assets : {}),
+								notFoundHandling,
+							},
+						},
+						{},
+						staticSite,
+					);
+				expect(await (await visit("/404"))?.text()).toBe("body of /404.html");
+				for (const path of ["/docs/a/b", "/docs/a/"]) {
+					const page = await visit(path);
+					expect(page?.status).toBe(404);
+					expect(await page?.text()).toBe("body of /docs/404.html");
+				}
+				const missing = await visit("/missing");
+				expect(missing?.status).toBe(404);
+				expect(await missing?.text()).toBe("body of /404.html");
+				expect(await (await visit("/missing", "none"))?.text()).toBe(
+					"Not Found",
+				);
+				expect(
+					await (await visit("/missing", "single-page-application"))?.text(),
+				).toBe("body of /index.html");
+				expect((await visit("/missing", "404-page"))?.status).toBe(404);
+			},
+		);
 
-			// No `.html` candidate and no Accept header needed for the fallback.
-			const about = await serve(
-				store,
-				"/about",
-				indexedManifest,
-				{},
-				staticSite,
-			);
-			expect(await about?.text()).toBe("body of /index.html");
-			expect(about?.headers.get("Cache-Control")).toBe(
-				"public, max-age=0, must-revalidate",
-			);
-
-			expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(2);
+		it("never starts a worker on a legacy static site", async () => {
+			const get = vi.fn();
+			const env = {
+				loader: { get },
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://s3.local",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "key",
+				S3_SECRET_ACCESS_KEY: "secret",
+				s3: {
+					fetch: async (url: string | Request) =>
+						String(url).endsWith("/assets/404.html")
+							? new Response("error page")
+							: new Response("missing", { status: 404 }),
+				},
+				memoryCache: {
+					read: async () => ({
+						manifest: null,
+						deployment: {
+							projectId: "project",
+							deploymentId: "deployment",
+							organizationId: "org",
+							projectKind: "static",
+						},
+					}),
+				},
+			};
+			const visit = (method: string) =>
+				serveModule.default.fetch(
+					new Request("https://site.example/missing?dpl=deployment", {
+						method,
+					}),
+					env as never,
+					{} as never,
+				);
+			const page = await visit("GET");
+			expect(page.status).toBe(404);
+			expect(await page.text()).toBe("error page");
+			expect((await visit("POST")).status).toBe(405);
+			expect(get).not.toHaveBeenCalled();
 		});
 
 		it("skips storage for indexed misses", async () => {
 			const store = createAssetStore(indexed(["/index.html"]));
-
 			expect(
-				await serve(store, "/missing.png", indexedManifest, {}, staticSite),
-			).toBeNull();
+				(await serve(store, "/missing.png", indexedManifest, {}, staticSite))
+					?.status,
+			).toBe(404);
 			expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
-		});
-
-		it("probes storage for builds without an index", async () => {
-			const store = createAssetStore({ "assets/index.html": "home" });
-
-			const response = await serve(
-				store,
-				"/settings",
-				{ version: 1 },
-				{},
-				staticSite,
-			);
-
-			expect(await response?.text()).toBe("home");
-			expect(store.s3Client.getObject).not.toHaveBeenCalled();
-			expect(store.s3Client.getObjectResponse.mock.calls).toEqual([
-				[`${store.fsDir}assets/settings/index.html`],
-				[`${store.fsDir}assets/index.html`],
-			]);
 		});
 	});
 
@@ -389,13 +516,49 @@ describe("tryServeDynamicAsset", () => {
 		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		["/index.HTML", "text/html; charset=utf-8"],
+		["/feed.xml", "application/xml; charset=utf-8"],
+		["/site.webmanifest", "application/manifest+json; charset=utf-8"],
+		["/file.pdf", "application/pdf"],
+		["/movie.Mp4", "video/mp4"],
+		["/clip.webm", "video/webm"],
+		["/sound.mp3", "audio/mpeg"],
+		["/picture.avif", "image/avif"],
+		["/photo.PNG", "image/png"],
+		["/lib.wasm", "application/wasm"],
+		["/app.js.map", "application/json; charset=utf-8"],
+		["/README.md", "text/markdown; charset=utf-8"],
+		["/report.csv", "text/csv; charset=utf-8"],
+		["/app.mjs", "application/javascript; charset=utf-8"],
+		["/style.css", "text/css; charset=utf-8"],
+		["/unknown.constructor", "application/octet-stream"],
+	])(
+		"serves %s with the right type with and without an index",
+		async (path, type) => {
+			for (const manifest of [indexedManifest, { version: 1 }]) {
+				const store = createAssetStore(indexed([path]));
+				const response = await serve(
+					store,
+					path,
+					manifest,
+					{},
+					{ staticSite: true },
+				);
+				expect(response?.headers.get("Content-Type")).toBe(type);
+			}
+		},
+	);
+
 	it("fetches only the indexed candidate", async () => {
 		const store = createAssetStore(indexed(["/docs/index.html"]));
 
 		const response = await serve(store, "/docs", indexedManifest);
 
 		expect(await response?.text()).toBe("body of /docs/index.html");
-		expect(response?.headers.get("Content-Type")).toBe("text/html");
+		expect(response?.headers.get("Content-Type")).toBe(
+			"text/html; charset=utf-8",
+		);
 		expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(1);
 		expect(store.s3Client.getObjectResponse).toHaveBeenCalledWith(
 			`${store.fsDir}assets/docs/index.html`,
@@ -3869,96 +4032,6 @@ describe("Next.js ISR cache wiring", () => {
 			return { config, exports: setup.exports };
 		}
 
-		describe("replaced deployments", () => {
-			afterEach(() => {
-				vi.useRealTimers();
-			});
-
-			async function deployTwice(
-				host: string,
-				{ canDrop = true, dropAfterMs = undefined as string | undefined } = {},
-			) {
-				vi.useFakeTimers({ toFake: ["Date"] });
-				const drop = vi.fn(() => true);
-				const { env, ctx } = loaderEnv({ version: 1, mainModule: "index.js" });
-				let deploymentId = `${host}-1`;
-				const fakeEnv = {
-					...(env as Record<string, unknown>),
-					REPLACED_WORKER_DROP_AFTER_MS: dropAfterMs,
-					loader: {
-						get: () => ({
-							getEntrypoint: () => ({
-								fetch: async () => new Response("ok"),
-							}),
-						}),
-						...(canDrop ? { drop } : {}),
-					},
-					internal: {
-						fetch: vi.fn(async (url: string | Request) => {
-							const pin = new URL(
-								typeof url === "string" ? url : url.url,
-							).searchParams.get("dpl");
-							return Response.json({
-								projectId: "project",
-								deploymentId: pin ?? deploymentId,
-								projectKind: "dynamic",
-								organizationId: "org",
-							});
-						}),
-					},
-					memoryCache: {
-						read: async (_key: string, load: () => Promise<unknown>) =>
-							((await load()) as { value: unknown }).value,
-					},
-				} as never;
-				const visit = async (query = "") => {
-					const response = await serveModule.default.fetch(
-						new Request(`https://${host}/${query}`),
-						fakeEnv,
-						ctx,
-					);
-					expect(response.status).toBe(200);
-				};
-				await visit();
-				deploymentId = `${host}-2`;
-				await visit();
-				return {
-					drop,
-					visit,
-					wait: (ms: number) => vi.setSystemTime(Date.now() + ms),
-				};
-			}
-
-			it("drops the old worker a minute after the deploy", async () => {
-				const { drop, visit, wait } = await deployTwice("replaced.example.com");
-				wait(59_000);
-				await visit();
-				expect(drop).not.toHaveBeenCalled();
-				wait(2_000);
-				await visit();
-				expect(drop.mock.calls).toEqual([
-					[expect.stringContaining("replaced.example.com-1")],
-				]);
-			});
-
-			it("leaves the workers alone when switched off", async () => {
-				const { drop, visit, wait } = await deployTwice("off.example.com", {
-					dropAfterMs: "0",
-				});
-				wait(3_600_000);
-				await visit();
-				expect(drop).not.toHaveBeenCalled();
-			});
-
-			it("serves as before on a runtime that cannot drop", async () => {
-				const { visit, wait } = await deployTwice("cannot.example.com", {
-					canDrop: false,
-				});
-				wait(3_600_000);
-				await visit();
-			});
-		});
-
 		it("binds the cache and self loopbacks only for an isr manifest", async () => {
 			const { config, exports } = await loadWorker({
 				version: 1,
@@ -4415,4 +4488,80 @@ describe("sandbox launch TTL of a loaded worker", () => {
 			launch: { ttlSeconds: TASK_TTL_SECONDS },
 		});
 	});
+});
+
+describe("protected response caching", () => {
+	it.each(["static", "dynamic", "worker"])(
+		"keeps signed-in %s responses out of shared caches",
+		async (source) => {
+			const url = "https://private.example/assets/app-abcd1234.js";
+			const get = vi.fn(() => ({
+				getEntrypoint: () => ({
+					fetch: () =>
+						new Response("private", {
+							headers: {
+								"Cache-Control": "public, max-age=3600",
+								"CDN-Cache-Control": "public",
+								"Souin-Cache-Control": "public",
+								"Surrogate-Control": "public",
+							},
+						}),
+				}),
+			}));
+			const s3 = vi.fn(async () => new Response("private"));
+			const env = {
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://s3.local",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "key",
+				S3_SECRET_ACCESS_KEY: "secret",
+				s3: { fetch: s3 },
+				loader: { get },
+				memoryCache: {
+					read: async (key: string) => {
+						if (key.startsWith("deployment-access:")) {
+							return { id: "user", email: "user@example.com" };
+						}
+						return {
+							manifest:
+								source === "worker"
+									? { version: 1, assets: { runWorkerFirst: true } }
+									: { version: 1, assets: {} },
+							deployment: {
+								projectId: "project",
+								organizationId: "org",
+								deploymentId: "deployment",
+								projectKind: source === "static" ? "static" : "dynamic",
+								accessProtection: {
+									signInUrl: "https://ui.example/deployment-access",
+								},
+							},
+						};
+					},
+				},
+			};
+			const visit = (headers: HeadersInit = {}) =>
+				serveModule.default.fetch(
+					new Request(url, { headers }),
+					env as never,
+					{} as never,
+				);
+			const member = await visit({ Cookie: "ploy-access=0123456789abcdef" });
+			expect(member.status).toBe(200);
+			expect(await member.text()).toBe("private");
+			expect(member.headers.get("Cache-Control")).toBe("private, no-store");
+			for (const name of [
+				"CDN-Cache-Control",
+				"Surrogate-Control",
+				"Souin-Cache-Control",
+			]) {
+				expect(member.headers.has(name)).toBe(false);
+			}
+			const anonymous = await visit();
+			expect(anonymous.status).toBe(401);
+			expect(anonymous.headers.get("Cache-Control")).toBe("private, no-store");
+			expect(get).toHaveBeenCalledTimes(source === "worker" ? 1 : 0);
+			expect(s3).toHaveBeenCalledTimes(source === "worker" ? 0 : 1);
+		},
+	);
 });

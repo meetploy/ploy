@@ -1,6 +1,8 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { resolveRuntimeDeployment } from "@/services/deployment-resolver.js";
+
 import { db, DeploymentStatus, eq, ProjectKind, tables } from "@meetploy/db";
 import { MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
 
@@ -47,6 +49,7 @@ const OPTOUT_PINNABLE_ID = "skew-int-optout-pinnable";
 function deploymentRow(overrides: {
 	id: string;
 	projectId?: string;
+	kind?: ProjectKind;
 	status?: DeploymentStatus;
 	skewProtection?: boolean;
 	createdAt?: Date;
@@ -122,7 +125,11 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 			.insert(tables.deployment)
 			.values([
 				deploymentRow({ id: LATEST_ID }),
-				deploymentRow({ id: VALID_OLD_ID, createdAt: oneHourAgo }),
+				deploymentRow({
+					id: VALID_OLD_ID,
+					kind: ProjectKind.STATIC,
+					createdAt: oneHourAgo,
+				}),
 				deploymentRow({ id: EXPIRED_ID, createdAt: twentyFiveHoursAgo }),
 				deploymentRow({ id: DISABLED_ID, skewProtection: false }),
 				deploymentRow({ id: PENDING_ID, status: DeploymentStatus.PENDING }),
@@ -171,11 +178,59 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 		vi.unstubAllEnvs();
 	});
 
-	it("resolves to the latest deployment without a pin", async () => {
+	it("falls back to the project kind for a legacy deployment", async () => {
 		const res = await resolve();
 		expect(res.status).toBe(200);
-		const body = (await res.json()) as { deploymentId: string };
-		expect(body.deploymentId).toBe(LATEST_ID);
+		expect(await res.json()).toMatchObject({
+			deploymentId: LATEST_ID,
+			projectKind: ProjectKind.DYNAMIC,
+		});
+	});
+
+	it("keeps old-builder worker preflight and runtime dynamic without a recorded kind", async () => {
+		const response = await app.request(
+			`/deployment-resolver/preflight/${PROJECT_ID}/${UPLOADING_ID}`,
+		);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			deploymentId: UPLOADING_ID,
+			projectKind: ProjectKind.DYNAMIC,
+		});
+		expect(
+			(await resolveRuntimeDeployment(PROJECT_ID, LATEST_ID)).projectKind,
+		).toBe(ProjectKind.DYNAMIC);
+	});
+
+	it("keeps the legacy branch and commit kind while honoring a stamped deployment", async () => {
+		const branchHost = `${BASE_URL}---feature.ploy.localtest.me`;
+		const commitHost = `skew-int--${FEATURE_ID}.ploy.localtest.me`;
+		for (const host of [branchHost, commitHost]) {
+			expect(await (await resolveHost(host)).json()).toMatchObject({
+				deploymentId: FEATURE_ID,
+				projectKind: ProjectKind.DYNAMIC,
+			});
+		}
+		await db
+			.update(tables.deployment)
+			.set({ kind: ProjectKind.STATIC })
+			.where(eq(tables.deployment.id, FEATURE_ID));
+		try {
+			for (const host of [branchHost, commitHost]) {
+				expect(await (await resolveHost(host)).json()).toMatchObject({
+					deploymentId: FEATURE_ID,
+					projectKind: ProjectKind.STATIC,
+				});
+			}
+			expect(await (await resolve()).json()).toMatchObject({
+				deploymentId: LATEST_ID,
+				projectKind: ProjectKind.DYNAMIC,
+			});
+		} finally {
+			await db
+				.update(tables.deployment)
+				.set({ kind: null })
+				.where(eq(tables.deployment.id, FEATURE_ID));
+		}
 	});
 
 	it("returns the platform log line cap, defaulting when unset", async () => {
@@ -192,11 +247,18 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 		expect(configuredBody.maxLogLineChars).toBe(200);
 	});
 
-	it("resolves to a valid recent pinned deployment", async () => {
+	it("uses the pinned deployment's kind across a production kind change", async () => {
 		const res = await resolve(VALID_OLD_ID);
 		expect(res.status).toBe(200);
-		const body = (await res.json()) as { deploymentId: string };
-		expect(body.deploymentId).toBe(VALID_OLD_ID);
+		expect(await res.json()).toMatchObject({
+			deploymentId: VALID_OLD_ID,
+			projectKind: ProjectKind.STATIC,
+		});
+	});
+
+	it("uses the deployment's own kind for runtime deliveries", async () => {
+		const result = await resolveRuntimeDeployment(PROJECT_ID, VALID_OLD_ID);
+		expect(result.projectKind).toBe(ProjectKind.STATIC);
 	});
 
 	it("is a no-op when the pin equals the latest deployment", async () => {

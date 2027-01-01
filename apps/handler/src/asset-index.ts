@@ -19,6 +19,7 @@ const ASSET_INDEX_ENTRY_OVERHEAD_BYTES = 64;
 
 interface CachedAssetIndex {
 	paths: ReadonlySet<string> | null;
+	failed?: boolean;
 }
 
 // Isolate-local so a lookup is a Set probe rather than a deserialization of
@@ -37,6 +38,7 @@ export async function getAssetIndex(
 	s3Client: Pick<S3mini, "getObject">,
 	fsDir: string,
 	manifest: BuildManifest,
+	onFailure: "probe" | "throw" = "probe",
 ): Promise<ReadonlySet<string> | null> {
 	if (manifest.assets?.index !== ASSET_INDEX_OBJECT_NAME) {
 		return null;
@@ -44,7 +46,9 @@ export async function getAssetIndex(
 
 	const key = `${fsDir}${ASSET_INDEX_OBJECT_NAME}`;
 	const cached = assetIndexCache.get(key);
-	if (cached) {
+	// Ordinary reads can probe individual objects during an outage. A skew
+	// lookup needs both indexes, so it must retry rather than reuse that failure.
+	if (cached && !(cached.failed && onFailure === "throw")) {
 		return cached.paths;
 	}
 
@@ -52,9 +56,16 @@ export async function getAssetIndex(
 	try {
 		content = await s3Client.getObject(key);
 	} catch (error) {
+		if (onFailure === "throw") {
+			throw error;
+		}
 		// eslint-disable-next-line no-console
 		console.error("[handler] asset index load error:", formatError(error));
-		assetIndexCache.set(key, { paths: null }, FAILED_ASSET_INDEX_TTL_MS);
+		assetIndexCache.set(
+			key,
+			{ paths: null, failed: true },
+			FAILED_ASSET_INDEX_TTL_MS,
+		);
 		return null;
 	}
 

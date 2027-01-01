@@ -1,0 +1,1 @@
+ALTER TABLE "deployment" ADD COLUMN "kind" "project_kind";
