@@ -2127,6 +2127,93 @@ function webAnalyticsClientIp(
 	);
 }
 
+async function cachedBuildManifest(
+	env: Env,
+	projectId: string,
+	deploymentId: string,
+): Promise<BuildManifest | null> {
+	const { manifest } = await env.memoryCache.read<CachedBuildManifest>(
+		`build-manifest:${deploymentId}`,
+		async () => {
+			const manifest = await loadBuildManifest(
+				`sites/${projectId}/${deploymentId}/`,
+				env,
+			);
+			return {
+				value: { manifest },
+				expiration:
+					Date.now() +
+					(manifest ? BUILD_MANIFEST_TTL_MS : MISSING_BUILD_MANIFEST_TTL_MS),
+			};
+		},
+	);
+	return manifest;
+}
+
+type StaticAssetFallback = { env: Env; projectId: string } & NonNullable<
+	ResolvedDeployment["staticAssetFallback"]
+>;
+
+// Dynamic builds have a module pack and may run auth before their assets.
+// Only accept platform-indexed static output on both sides of the lookup.
+function isStaticAssetManifest(
+	manifest: BuildManifest | null,
+): manifest is BuildManifest {
+	return (
+		manifest?.version === 1 &&
+		manifest.modulePack === undefined &&
+		manifest.mainModule === undefined &&
+		!!manifest.assets?.index &&
+		manifest.assets.binding === undefined &&
+		manifest.assets.runWorkerFirst === undefined
+	);
+}
+
+async function servePreviousStaticAsset(
+	s3Client: Pick<S3mini, "getObject" | "getObjectResponse">,
+	{ env, projectId, deploymentId }: StaticAssetFallback,
+	pathname: string,
+	request: Request,
+): Promise<Response | null> {
+	const previous = await cachedBuildManifest(env, projectId, deploymentId);
+	if (!isStaticAssetManifest(previous)) {
+		return null;
+	}
+	const previousDir = `sites/${projectId}/${deploymentId}/`;
+	const index = await getAssetIndex(s3Client, previousDir, previous);
+	if (!index) {
+		return null;
+	}
+	const response = await serveStoredAsset(
+		s3Client,
+		previousDir,
+		pathname,
+		request,
+		200,
+		index,
+	);
+	// A cache must not extend the skew window or bypass host protection.
+	response?.headers.set("Cache-Control", "private, no-store");
+	return response;
+}
+
+// Match hex fingerprints and the eight-character base64url tokens used by Vite.
+function isStaticChunkRequest(request: Request, pathname: string): boolean {
+	if (
+		request.headers.get("Sec-Fetch-Mode") === "navigate" ||
+		request.headers.get("Sec-Fetch-Dest") === "document" ||
+		request.headers.get("Accept")?.includes("text/html") ||
+		request.headers.has("Service-Worker") ||
+		hasDotSegment(pathname)
+	) {
+		return false;
+	}
+	const file = pathname.slice(pathname.lastIndexOf("/") + 1);
+	return /(?:^|[.-])(?:[a-fA-F0-9]{8,64}|(?=[\w-]{0,7}[A-Z0-9])[\w-]{8})(?:\.chunk)?\.(?:js|mjs|css|wasm|woff2?|ttf|otf|png|jpe?g|avif|gif|webp|svg)$/.test(
+		file,
+	);
+}
+
 export function resolvePublicProtocol(env: {
 	PUBLIC_PROTOCOL?: string;
 	NODE_ENV?: string;
@@ -2419,7 +2506,13 @@ export async function tryServeDynamicAsset(
 	pathname: string,
 	request: Request,
 	manifest: BuildManifest,
-	{ staticSite = false }: { staticSite?: boolean } = {},
+	{
+		staticSite = false,
+		staticFallback,
+	}: {
+		staticSite?: boolean;
+		staticFallback?: StaticAssetFallback;
+	} = {},
 ): Promise<Response | null> {
 	const readOnly = request.method === "GET" || request.method === "HEAD";
 	if (!staticSite && !readOnly) {
@@ -2452,12 +2545,35 @@ export async function tryServeDynamicAsset(
 		if (!assetObjectKey(fsDir, pathname)) {
 			return null;
 		}
-		return await serveStaticSite(
+		const response = await serveStaticSite(
 			request,
 			pathname,
 			manifest.assets ?? {},
 			fetchAsset,
 		);
+		// Only a confirmed miss may cross builds. A failed storage read for an
+		// existing file must never return different bytes under the same URL.
+		if (
+			response.status === 404 &&
+			staticFallback &&
+			staticFallback.expiresAt > Date.now() &&
+			assetIndex &&
+			!assetIndex.has(pathname) &&
+			isStaticChunkRequest(request, pathname) &&
+			isStaticAssetManifest(manifest)
+		) {
+			const previous = await servePreviousStaticAsset(
+				s3Client,
+				staticFallback,
+				pathname,
+				request,
+			);
+			if (previous) {
+				await response.body?.cancel();
+				return previous;
+			}
+		}
+		return response;
 	}
 	const assetCandidates =
 		manifest.assets?.htmlHandling === "none" || hasExtension
@@ -4013,21 +4129,11 @@ const dispatcher = {
 					}
 				}
 
-				const { manifest: buildManifest } =
-					await env.memoryCache.read<CachedBuildManifest>(
-						`build-manifest:${deploymentId}`,
-						async () => {
-							const manifest = await loadBuildManifest(fsDir, env);
-							return {
-								value: { manifest },
-								expiration:
-									Date.now() +
-									(manifest
-										? BUILD_MANIFEST_TTL_MS
-										: MISSING_BUILD_MANIFEST_TTL_MS),
-							};
-						},
-					);
+				const buildManifest = await cachedBuildManifest(
+					env,
+					projectId,
+					deploymentId,
+				);
 				const dynamicBuildManifest =
 					projectKind === "dynamic" ? buildManifest : null;
 
@@ -4073,7 +4179,16 @@ const dispatcher = {
 						pathname,
 						event,
 						buildManifest ?? { version: 1 },
-						{ staticSite: true },
+						{
+							staticSite: true,
+							staticFallback:
+								!pin &&
+								!trustedInternal &&
+								!serviceCall &&
+								deployment.staticAssetFallback
+									? { ...deployment.staticAssetFallback, projectId, env }
+									: undefined,
+						},
 					);
 					return assetResponse ?? new Response("Not Found", { status: 404 });
 				}

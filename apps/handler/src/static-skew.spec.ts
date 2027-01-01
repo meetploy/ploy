@@ -1,0 +1,187 @@
+import { describe, expect, it, vi } from "vitest";
+
+import handler from "./serve.js";
+
+const chunk = "/assets/settings-BxT3nq9a.js";
+const css = "/static/styles.0123456789abcdef.css";
+const script = `import("${chunk}")`;
+const lazy = "export default 'v1';";
+let sequence = 0;
+
+function site() {
+	const projectId = `static-skew-${++sequence}`;
+	const objects = new Map<string, string>();
+	function deploy(id: string, files: Record<string, string>) {
+		const prefix = `/ploy/sites/${projectId}/${id}/`;
+		objects.set(
+			`${prefix}ploy-manifest.json`,
+			JSON.stringify({ version: 1, assets: { index: "ploy-assets.json" } }),
+		);
+		objects.set(
+			`${prefix}ploy-assets.json`,
+			JSON.stringify({ version: 1, paths: Object.keys(files) }),
+		);
+		for (const [path, content] of Object.entries(files)) {
+			objects.set(`${prefix}assets${path}`, content);
+		}
+		return prefix;
+	}
+	const old = deploy("old", {
+		"/index.html": "<script type=module src=/main.js></script>",
+		"/main.js": script,
+		[chunk]: lazy,
+		[css]: "body {}",
+		"/assets/version-12345678.html": "old document",
+		"/assets/current-12345678.js": "stale",
+		"/assets/unhashed.js": "old",
+	});
+	const current = deploy("current", {
+		"/index.html": "new page",
+		"/main.js": "new script",
+		"/assets/current-12345678.js": "current",
+	});
+	const s3 = vi.fn(async (url: string) => {
+		const body = objects.get(new URL(url).pathname);
+		return body === undefined
+			? new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 })
+			: new Response(body);
+	});
+	const manifests = new Map<string, unknown>();
+	const fallback = { deploymentId: "old", expiresAt: Date.now() + 60_000 };
+	const deployment = {
+		projectId,
+		projectKind: "static",
+		organizationId: "org",
+		deploymentId: "current",
+		staticAssetFallback: fallback,
+	};
+	const env = {
+		memoryCache: {
+			async read(key: string, load: () => Promise<{ value: unknown }>) {
+				if (key.startsWith("deployment:")) {
+					return { deployment };
+				}
+				if (!manifests.has(key)) {
+					manifests.set(key, (await load()).value);
+				}
+				return manifests.get(key);
+			},
+		},
+		s3: { fetch: s3 },
+		S3_BUCKET: "ploy",
+		S3_ENDPOINT: "http://s3.local",
+		S3_REGION: "us-east-1",
+		S3_ACCESS_KEY_ID: "key",
+		S3_SECRET_ACCESS_KEY: "secret",
+	};
+	const request = (path: string, init?: RequestInit) =>
+		handler.fetch(
+			new Request(`https://${projectId}.example${path}`, init),
+			env as never,
+			{} as never,
+		);
+	return { request, deployment, fallback, old, current, objects, s3 };
+}
+
+describe("automatic skew protection for static sites", () => {
+	it("loads the previous page's lazy import after a deploy without rewriting bytes or pinning new navigations", async () => {
+		const { request, deployment, fallback, s3 } = site();
+		deployment.deploymentId = "old";
+		expect(await (await request("/")).text()).toContain("src=/main.js");
+		expect(await (await request("/main.js")).text()).toBe(script);
+		deployment.deploymentId = "current";
+		expect(await (await request("/")).text()).toBe("new page");
+		expect(await (await request("/main.js")).text()).toBe("new script");
+		const response = await request(chunk);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+		expect(await response.text()).toBe(lazy);
+		const etag = response.headers.get("ETag");
+		expect(etag).toBeTruthy();
+		expect(
+			(await request(chunk, { headers: { "If-None-Match": etag! } })).status,
+		).toBe(304);
+		const head = await request(css, { method: "HEAD" });
+		expect(head.status).toBe(200);
+		expect(head.body).toBeNull();
+		expect(await (await request(css)).text()).toBe("body {}");
+		s3.mockClear();
+		fallback.expiresAt = Date.now() - 1;
+		expect((await request(chunk)).status).toBe(404);
+		expect(s3).not.toHaveBeenCalled();
+	});
+
+	it("does not probe the old deployment for hits, pins, navigations or non-versioned files", async () => {
+		const { request, s3 } = site();
+		expect(await (await request("/assets/current-12345678.js")).text()).toBe(
+			"current",
+		);
+		expect(await (await request("/assets/version-12345678.html")).text()).toBe(
+			"new page",
+		);
+		expect((await request(chunk, { method: "POST" })).status).toBe(405);
+		for (const response of [
+			await request("/assets/unhashed.js"),
+
+			await request(chunk, { headers: { "Sec-Fetch-Mode": "navigate" } }),
+			await request(chunk, { headers: { Accept: "text/html" } }),
+			await request(chunk, { headers: { "Service-Worker": "script" } }),
+			await request(`${chunk}?dpl=current`),
+			await request(chunk, { headers: { "x-deployment-id": "current" } }),
+		]) {
+			expect(response.status).toBe(404);
+		}
+		expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
+	});
+
+	it("never bypasses the host access check", async () => {
+		const { request, deployment, s3 } = site();
+		Object.assign(deployment, {
+			accessProtection: { signInUrl: "https://ui.example/deployment-access" },
+		});
+		expect((await request(chunk)).status).toBe(401);
+		expect(s3).not.toHaveBeenCalled();
+	});
+
+	it("does not replace a failed read of a current asset with stale bytes", async () => {
+		const { request, current, objects, s3 } = site();
+		objects.delete(`${current}assets/assets/current-12345678.js`);
+		expect((await request("/assets/current-12345678.js")).status).toBe(404);
+		expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
+	});
+
+	it("fails closed if the current index is unavailable", async () => {
+		const { request, current, objects, s3 } = site();
+		objects.delete(`${current}ploy-assets.json`);
+		expect((await request(chunk)).status).toBe(404);
+		expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
+	});
+
+	it.each(["dynamic", "unindexed", "missing"])(
+		"does not probe a %s previous build for bytes",
+		async (kind) => {
+			const { request, objects, old, s3 } = site();
+			if (kind === "dynamic") {
+				objects.set(
+					`${old}ploy-manifest.json`,
+					JSON.stringify({
+						version: 1,
+						modulePack: "modules",
+						assets: { index: "ploy-assets.json" },
+					}),
+				);
+			}
+			if (kind === "unindexed") {
+				objects.delete(`${old}ploy-assets.json`);
+			}
+			if (kind === "missing") {
+				objects.set(
+					`${old}ploy-assets.json`,
+					JSON.stringify({ version: 1, paths: ["/index.html"] }),
+				);
+			}
+			expect((await request(chunk)).status).toBe(404);
+			expect(s3.mock.calls.some(([url]) => url.endsWith(chunk))).toBe(false);
+		},
+	);
+});
