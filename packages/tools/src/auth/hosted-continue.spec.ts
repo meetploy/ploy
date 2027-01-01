@@ -1,0 +1,618 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { runInNewContext } from "node:vm";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createMemoryRateLimiter } from "./rate-limit.js";
+import { createAuthRoutes } from "./routes.js";
+import { PLOY_AUTH_TABLES } from "./schema.js";
+import { SESSION_COOKIE } from "./tokens.js";
+
+import type { AuthEmailMessage, AuthRuntime } from "./types.js";
+
+const BASE = "https://app.example.com/_ploy/auth/";
+const RETURN_TO = "/authorize?state=s%201&next=%2Fx";
+const DESTINATION = `https://app.example.com${RETURN_TO}`;
+const A = { email: "a@example.com", password: "password123" };
+const B = { email: "b@example.com", password: "password456" };
+
+let scope = 0;
+
+function setup() {
+	const db = new DatabaseSync(":memory:");
+	const inbox: AuthEmailMessage[] = [];
+	const runtime: AuthRuntime = {
+		scope: `continue-${++scope}`,
+		store: {
+			query: <T>(sql: string, params: unknown[] = []) =>
+				Promise.resolve(
+					db.prepare(sql).all(...(params as SQLInputValue[])) as T[],
+				),
+			execute: (sql, params = []) => {
+				db.prepare(sql).run(...(params as SQLInputValue[]));
+				return Promise.resolve();
+			},
+			exec: (sql) => {
+				db.exec(sql);
+				return Promise.resolve();
+			},
+		},
+		tables: PLOY_AUTH_TABLES,
+		secret: "secret",
+		settings: {
+			passwordEnabled: true,
+			passkeyEnabled: false,
+			magicLinkEnabled: false,
+			emailCodeEnabled: false,
+			allowSignups: true,
+			requireName: false,
+			sessionExpiry: 3600,
+			requireEmailVerification: true,
+			providers: {},
+		},
+		authBaseUrl: BASE.slice(0, -1),
+		appOrigin: "https://app.example.com",
+		isAllowedAppOrigin: (origin) => origin === "https://app.example.com",
+		clientIp: "203.0.113.1",
+		secureCookies: true,
+		rateLimiter: createMemoryRateLimiter(),
+		rpName: "Acme",
+		email: {
+			send: (message) => {
+				inbox.push(message);
+				return Promise.resolve();
+			},
+		},
+		hooks: {
+			before: () => Promise.resolve({ allow: true, message: null }),
+			after: () => Promise.resolve(),
+		},
+	};
+	const app = createAuthRoutes({ resolveRuntime: () => runtime });
+	const verify = (email: string) => {
+		const text = inbox.find(({ to }) => to === email)!.text;
+		const link = new URL(/https:\/\/\S+/.exec(text)![0]);
+		return `/${link.href.slice(BASE.length)}`;
+	};
+	return { app, db, runtime, verify };
+}
+
+type App = ReturnType<typeof setup>["app"];
+
+/** Tabs of one browser share its cookies. */
+function openBrowser(app: App) {
+	const jar = new Map<string, string>();
+	/** `arrives` keeps the response, with its cookies, on the way back. */
+	const request = async (
+		path: string,
+		init: RequestInit = {},
+		arrives?: Promise<unknown>,
+	) => {
+		const headers = new Headers(init.headers);
+		headers.set("Origin", "https://app.example.com");
+		headers.set("Sec-Fetch-Site", "same-origin");
+		headers.set(
+			"Cookie",
+			[...jar].map(([name, value]) => `${name}=${value}`).join("; "),
+		);
+		const response = await app.request(path, { ...init, headers });
+		await arrives;
+		for (const header of response.headers.getSetCookie()) {
+			const [name, value] = header.split(";")[0].split("=");
+			if (value && !/max-age=0(;|$)/i.test(header)) {
+				jar.set(name, value);
+			} else {
+				jar.delete(name);
+			}
+		}
+		return response;
+	};
+	const post = async (path: string, body: unknown) =>
+		await request(path, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	return {
+		request,
+		post,
+		cookies: () => Object.fromEntries(jar),
+		session: () => jar.get(SESSION_COOKIE),
+		user: async () => {
+			const response = await request("/me");
+			return response.ok
+				? ((await response.json()) as { user: { email: string } }).user.email
+				: null;
+		},
+	};
+}
+
+class FakeElement {
+	public hidden = true;
+	public disabled = false;
+	public textContent = "";
+	public values: Record<string, string> = {};
+	private readonly listeners = new Map<string, (event: unknown) => void>();
+	public addEventListener(name: string, listener: (event: unknown) => void) {
+		this.listeners.set(name, listener);
+	}
+	public emit(name: string) {
+		// As in a browser, a disabled button does nothing.
+		if (!this.disabled) {
+			this.listeners.get(name)?.({ preventDefault: () => undefined });
+		}
+	}
+}
+
+const BUTTONS = ["submit", "continue", "waiting-back", "resend"];
+
+/** Lets everything run that waits for no timer. */
+async function flush() {
+	await new Promise<void>((resolve) => {
+		setImmediate(resolve);
+	});
+}
+
+/** A response that stays on its way back until `arrive` is called. */
+function onItsWay() {
+	let arrive: () => void = () => undefined;
+	let answered = false;
+	const gate = new Promise<void>((resolve) => {
+		arrive = resolve;
+	});
+	return {
+		/** Awaited once the server has answered. */
+		arrives: {
+			then: (...callbacks: Parameters<typeof gate.then>) => {
+				answered = true;
+				return gate.then(...callbacks);
+			},
+		} as Promise<void>,
+		answered: async () => {
+			while (!answered) {
+				await flush();
+			}
+		},
+		arrive: () => arrive(),
+	};
+}
+
+/** Runs the script of a rendered page in a tab, without a browser. */
+async function openTab(
+	browser: ReturnType<typeof openBrowser>,
+	mode: "sign-in" | "sign-up" = "sign-up",
+	returnTo = RETURN_TO,
+) {
+	const address = `${mode}?redirectTo=${encodeURIComponent(returnTo)}`;
+	const html = await (await browser.request(`/${address}`)).text();
+	const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)![1];
+	const elements = new Map(
+		["ploy-auth-config", "error", "notice", "form", "waiting", ...BUTTONS]
+			.filter((id) => id === "submit" || html.includes(`id="${id}"`))
+			.map((id) => [id, new FakeElement()]),
+	);
+	const element = (id: string) => elements.get(id)!;
+	element("form").hidden = false;
+	element("ploy-auth-config").textContent =
+		/id="ploy-auth-config">(.*?)<\/script>/.exec(html)![1];
+	const open = new Set<Promise<unknown>>();
+	const requests: string[] = [];
+	const visited: string[] = [];
+	const held = new Map<string, Promise<void>>();
+	let online = true;
+	runInNewContext(script, {
+		document: {
+			getElementById: (id: string) => elements.get(id) ?? null,
+			querySelectorAll: (selector: string) =>
+				selector === "button"
+					? BUTTONS.flatMap((id) => elements.get(id) ?? [])
+					: [],
+			querySelector: () => null,
+		},
+		window: {},
+		location: {
+			href: BASE + address,
+			assign: (to: string | URL) => visited.push(String(to)),
+		},
+		URL,
+		setTimeout,
+		fetch: async (url: URL, init: RequestInit) => {
+			const path = url.href.slice(BASE.length - 1);
+			requests.push(path);
+			if (!online) {
+				throw new TypeError("offline");
+			}
+			const sent = browser.request(path, init, held.get(path));
+			open.add(sent);
+			return await sent.finally(() => open.delete(sent));
+		},
+		FormData: class {
+			public constructor(private readonly form: FakeElement) {}
+			public get(name: string) {
+				return this.form.values[name] ?? null;
+			}
+			public has(name: string) {
+				return name in this.form.values;
+			}
+		},
+	});
+	/** Until every request has changed the page. */
+	const settle = async () => {
+		await flush();
+		while (open.size > 0) {
+			await Promise.all(open);
+			await flush();
+		}
+	};
+	const message = (id: "notice" | "error") =>
+		element(id).hidden ? null : element(id).textContent;
+	return {
+		requests,
+		visited,
+		settle,
+		notice: () => message("notice"),
+		error: () => message("error"),
+		waiting: () => elements.get("waiting")?.hidden === false,
+		formShown: () => !element("form").hidden,
+		canContinue: () => !element("continue").disabled,
+		fill: (values: typeof A) => {
+			element("form").values = { ...values };
+		},
+		/** Keeps the answers of `path` on their way until they are let through. */
+		hold: (path: string) => {
+			const response = onItsWay();
+			held.set(path, response.arrives);
+			return response;
+		},
+		offline: (value: boolean) => {
+			online = !value;
+		},
+		start: (id: "form" | "continue" | "resend") =>
+			element(id).emit(id === "form" ? "submit" : "click"),
+		click: async (id: "continue" | "waiting-back" | "resend") => {
+			element(id).emit("click");
+			await settle();
+		},
+		submit: async (values: typeof A) => {
+			element("form").values = { ...values };
+			element("form").emit("submit");
+			await settle();
+		},
+	};
+}
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+/** Signs a verified account in, as another tab of the browser would. */
+async function signInElsewhere(
+	{ app, db }: ReturnType<typeof setup>,
+	browser: ReturnType<typeof openBrowser>,
+	account: typeof A,
+) {
+	await openBrowser(app).post("/signup", account);
+	db.prepare("UPDATE ploy_users SET email_verified = 1 WHERE email = ?").run(
+		account.email,
+	);
+	expect((await browser.post("/signin", account)).status).toBe(200);
+	expect(await browser.user()).toBe(account.email);
+}
+
+const sessions = ({ db }: ReturnType<typeof setup>) =>
+	db.prepare("SELECT id FROM ploy_sessions").all().length;
+
+describe("Continue after a sign-up that waits for its address", () => {
+	it.each([false, true])(
+		"signs in with one click after another device verified (link limited to one browser: %s)",
+		async (verificationLinkSameBrowser) => {
+			const env = setup();
+			env.runtime.settings = {
+				...env.runtime.settings,
+				verificationLinkSameBrowser,
+			};
+			const browser = openBrowser(env.app);
+			const tab = await openTab(browser);
+			expect(tab.waiting()).toBe(false);
+			await tab.submit({ ...A, email: " A@example.com " });
+			expect(tab.waiting()).toBe(true);
+			expect(tab.formShown()).toBe(false);
+			expect(tab.notice()).toContain("come back here and select Continue");
+
+			const phone = openBrowser(env.app);
+			const link = env.verify(A.email);
+			await phone.request(link);
+			if (verificationLinkSameBrowser) {
+				const [path, query] = link.split("?");
+				await phone.request(path, {
+					method: "POST",
+					headers: { "Content-Type": "application/x-www-form-urlencoded" },
+					body: query,
+				});
+			}
+			const before = sessions(env);
+			const cookies = browser.cookies();
+			await vi.advanceTimersByTimeAsync(60 * 60_000);
+			await tab.settle();
+			// The page does nothing by itself.
+			expect(tab.requests).toEqual(["/signup"]);
+			expect(tab.visited).toEqual([]);
+			expect(browser.cookies()).toEqual(cookies);
+
+			await tab.click("continue");
+			expect(tab.visited).toEqual([DESTINATION]);
+			expect(await browser.user()).toBe(A.email);
+			expect(sessions(env)).toBe(before + 1);
+		},
+	);
+
+	it.each(["/app", "/app?a=1&b=%20#part"])(
+		"goes to the return address %s unchanged",
+		async (returnTo) => {
+			const env = setup();
+			const tab = await openTab(openBrowser(env.app), "sign-up", returnTo);
+			await tab.submit(A);
+			await openBrowser(env.app).request(env.verify(A.email));
+			await tab.click("continue");
+			expect(tab.visited).toEqual([`https://app.example.com${returnTo}`]);
+		},
+	);
+
+	it("says when the address is not verified yet and pauses for a moment", async () => {
+		const env = setup();
+		const browser = openBrowser(env.app);
+		const tab = await openTab(browser);
+		await tab.submit(A);
+		await tab.click("continue");
+		expect(tab.notice()).toContain("Not verified yet");
+		expect(tab.waiting()).toBe(true);
+		expect(browser.session()).toBeUndefined();
+		const { length } = tab.requests;
+		expect(tab.canContinue()).toBe(false);
+		await tab.click("continue");
+		expect(tab.requests).toHaveLength(length);
+		await vi.advanceTimersByTimeAsync(5000);
+		await openBrowser(env.app).request(env.verify(A.email));
+		await tab.click("continue");
+		expect(tab.visited).toEqual([DESTINATION]);
+	});
+
+	it("starts one session for several clicks", async () => {
+		const env = setup();
+		const browser = openBrowser(env.app);
+		const tab = await openTab(browser);
+		await tab.submit(A);
+		await openBrowser(env.app).request(env.verify(A.email));
+		const before = sessions(env);
+		const response = tab.hold("/signin");
+		tab.start("continue");
+		tab.start("continue");
+		await response.answered();
+		tab.start("continue");
+		response.arrive();
+		await tab.settle();
+		await tab.click("continue");
+		expect(tab.requests).toEqual(["/signup", "/me", "/signin"]);
+		expect(tab.visited).toEqual([DESTINATION]);
+		expect(sessions(env)).toBe(before + 1);
+	});
+
+	it("leaves the way on to the link's tab in the same browser", async () => {
+		const env = setup();
+		const browser = openBrowser(env.app);
+		const tab = await openTab(browser);
+		await tab.submit(A);
+		const link = await browser.request(env.verify(A.email));
+		expect(link.headers.get("Location")).toBe(
+			`${DESTINATION}&ploy_auth_status=email_verified`,
+		);
+		const cookies = browser.cookies();
+		await tab.click("continue");
+		expect(tab.notice()).toContain("already signed in");
+		expect(tab.visited).toEqual([]);
+		expect(browser.cookies()).toEqual(cookies);
+		expect(sessions(env)).toBe(1);
+	});
+
+	it("leaves another account alone that signed in meanwhile", async () => {
+		const env = setup();
+		const browser = openBrowser(env.app);
+		const tab = await openTab(browser);
+		await tab.submit(A);
+		await openBrowser(env.app).request(env.verify(A.email));
+		await signInElsewhere(env, browser, B);
+		const session = browser.session();
+		const before = sessions(env);
+		await tab.click("continue");
+		expect(tab.notice()).toContain(`signed in as ${B.email}`);
+		expect(tab.visited).toEqual([]);
+		expect(tab.requests).not.toContain("/signin");
+		expect(browser.session()).toBe(session);
+		expect(sessions(env)).toBe(before);
+	});
+
+	it("continues each of two tabs with its own account only", async () => {
+		const env = setup();
+		const browser = openBrowser(env.app);
+		const [first, second] = [await openTab(browser), await openTab(browser)];
+		await first.submit(A);
+		await second.submit(B);
+		await openBrowser(env.app).request(env.verify(A.email));
+		await second.click("continue");
+		expect(second.notice()).toContain("Not verified yet");
+		await first.click("continue");
+		expect(first.visited).toEqual([DESTINATION]);
+		expect(await browser.user()).toBe(A.email);
+		await openBrowser(env.app).request(env.verify(B.email));
+		await vi.advanceTimersByTimeAsync(5000);
+		await second.click("continue");
+		expect(second.visited).toEqual([]);
+		expect(await browser.user()).toBe(A.email);
+	});
+
+	it("refuses the old password after it was reset", async () => {
+		const env = setup();
+		const browser = openBrowser(env.app);
+		const tab = await openTab(browser);
+		await tab.submit(A);
+		await openBrowser(env.app).request(env.verify(A.email));
+		env.db.prepare("UPDATE ploy_users SET password_hash = 'changed'").run();
+		await tab.click("continue");
+		expect(tab.error()).toBe("Invalid credentials");
+		expect(tab.visited).toEqual([]);
+		expect(browser.session()).toBeUndefined();
+	});
+
+	it("shows a refusal or a failure and can be tried again", async () => {
+		const env = setup();
+		const browser = openBrowser(env.app);
+		const tab = await openTab(browser);
+		await tab.submit(A);
+		await openBrowser(env.app).request(env.verify(A.email));
+		const before = sessions(env);
+		const { hooks } = env.runtime;
+		env.runtime.hooks = {
+			...hooks!,
+			before: () => Promise.resolve({ allow: false, message: "Not today" }),
+		};
+		await tab.click("continue");
+		expect(tab.error()).toBe("Not today");
+		env.runtime.hooks = hooks;
+		tab.offline(true);
+		await tab.click("continue");
+		expect(tab.error()).toBe("offline");
+		tab.offline(false);
+		const { query } = env.runtime.store;
+		env.runtime.store.query = () => Promise.reject(new Error("no answer"));
+		env.app.onError((_error, c) => c.json({}, 500));
+		await tab.click("continue");
+		expect(tab.error()).toBe("Something went wrong");
+		env.runtime.store.query = query;
+		expect(tab.visited).toEqual([]);
+		expect(browser.session()).toBeUndefined();
+		expect(sessions(env)).toBe(before);
+		await tab.click("continue");
+		expect(tab.visited).toEqual([DESTINATION]);
+	});
+
+	it("goes back to the form for a different email", async () => {
+		const env = setup();
+		const tab = await openTab(openBrowser(env.app));
+		await tab.submit(A);
+		await tab.click("waiting-back");
+		expect(tab.waiting()).toBe(false);
+		expect(tab.formShown()).toBe(true);
+		expect(tab.notice()).toBeNull();
+		await tab.submit(B);
+		expect(tab.waiting()).toBe(true);
+		await openBrowser(env.app).request(env.verify(B.email));
+		await tab.click("continue");
+		expect(tab.visited).toEqual([DESTINATION]);
+	});
+});
+
+describe("an answer that comes after the form was changed", () => {
+	it.each(["success", "failure"])(
+		"of a sign-up (%s) has no effect",
+		async (outcome) => {
+			const env = setup();
+			if (outcome === "failure") {
+				await openBrowser(env.app).post("/signup", A);
+			}
+			const browser = openBrowser(env.app);
+			const tab = await openTab(browser);
+			const response = tab.hold("/signup");
+			tab.fill(A);
+			tab.start("form");
+			await response.answered();
+			tab.fill(B);
+			response.arrive();
+			await tab.settle();
+			expect(tab.waiting()).toBe(false);
+			expect([tab.notice(), tab.error()]).toEqual([null, null]);
+			expect(tab.visited).toEqual([]);
+			expect(browser.session()).toBeUndefined();
+			await tab.submit(B);
+			expect(tab.waiting()).toBe(true);
+		},
+	);
+
+	it.each(["success", "failure"])(
+		"of a resend (%s) has no effect",
+		async (outcome) => {
+			const env = setup();
+			await openBrowser(env.app).post("/signup", A);
+			const tab = await openTab(openBrowser(env.app), "sign-in");
+			await tab.submit(A);
+			if (outcome === "failure") {
+				env.runtime.email = null;
+			}
+			const response = tab.hold("/email/verify/request");
+			tab.start("resend");
+			await response.answered();
+			tab.fill(B);
+			response.arrive();
+			await tab.settle();
+			expect([tab.notice(), tab.error()]).toEqual([null, null]);
+			expect(tab.visited).toEqual([]);
+		},
+	);
+
+	it("of a refused sign-in has no effect", async () => {
+		const env = setup();
+		const tab = await openTab(openBrowser(env.app), "sign-in");
+		const response = tab.hold("/signin");
+		tab.fill(A);
+		tab.start("form");
+		await response.answered();
+		tab.fill(B);
+		response.arrive();
+		await tab.settle();
+		expect([tab.notice(), tab.error()]).toEqual([null, null]);
+	});
+
+	it.each(["/signin", "/signup"] as const)(
+		"of %s that started a session says whose it is and stays",
+		async (path) => {
+			const env = setup();
+			env.runtime.settings = {
+				...env.runtime.settings,
+				requireEmailVerification: false,
+			};
+			if (path === "/signin") {
+				await openBrowser(env.app).post("/signup", A);
+			}
+			const browser = openBrowser(env.app);
+			const tab = await openTab(
+				browser,
+				path === "/signin" ? "sign-in" : "sign-up",
+			);
+			const response = tab.hold(path);
+			tab.fill(A);
+			tab.start("form");
+			await response.answered();
+			tab.fill(B);
+			response.arrive();
+			await tab.settle();
+			expect(tab.visited).toEqual([]);
+			expect(tab.notice()).toContain(`signed in as ${A.email}`);
+			expect(await browser.user()).toBe(A.email);
+		},
+	);
+});
+
+it("goes on at once after a sign-up that needs no verification", async () => {
+	const env = setup();
+	env.runtime.settings = {
+		...env.runtime.settings,
+		requireEmailVerification: false,
+	};
+	const tab = await openTab(openBrowser(env.app));
+	await tab.submit(A);
+	expect(tab.waiting()).toBe(false);
+	expect(tab.visited).toEqual([DESTINATION]);
+});

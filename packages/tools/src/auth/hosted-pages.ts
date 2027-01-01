@@ -143,16 +143,26 @@ async function api(path, body) {
   if (!res.ok) { const err = new Error(data.error || data.message || "Something went wrong"); err.code = data.code; throw err; }
   return data;
 }
-async function run(action, done) {
+// When bound, the answer counts only for the form it was sent with: after an
+// edit the page may be about another account.
+async function run(action, done, bound) {
+  const sentWith = formState();
+  const outdated = () => bound && formState() !== sentWith;
   errorBox.hidden = true;
   if (resendButton) resendButton.hidden = true;
   setBusy(true);
   try {
     const data = await action();
-    if (done) { setBusy(false); done(data); }
-    else if (data && data.emailVerificationRequired) { setBusy(false); showNotice("Check your inbox: we sent you a link to verify your email address."); }
+    if (outdated()) {
+      setBusy(false);
+      // A session that was started cannot be taken back, so say whose it is.
+      if (data && data.user && !data.emailVerificationRequired) showNotice("You are now signed in as " + data.user.email + ". Reload this page to continue.");
+    }
+    else if (done) { setBusy(false); done(data); }
+    else if (data && data.emailVerificationRequired) { setBusy(false); showNotice("Check your inbox: we sent you a link to verify your email address." + (waitingBox ? " If you open it on another device, come back here and select Continue." : "")); showWaiting(true); }
     else location.assign(cfg.redirectTo);
   } catch (err) {
+    if (outdated()) { setBusy(false); return; }
     if (err && err.name !== "NotAllowedError") showError(err.message || String(err));
     if (err && err.code === "email_not_verified" && resendButton) resendButton.hidden = false;
     if (err && err.code === "name_required" && nameRow && nameRow.hidden) {
@@ -195,6 +205,7 @@ document.querySelectorAll("[data-provider]").forEach((button) => {
 const passkeyButton = document.getElementById("passkey");
 const form = document.getElementById("form");
 const field = (name) => String(new FormData(form).get(name) || "");
+const formState = () => form ? JSON.stringify([field("email"), field("password")]) : "";
 if (passkeyButton && cfg.mode === "sign-in") passkeyButton.addEventListener("click", () => run(passkeySignIn));
 const validWithoutPassword = () => [...form.querySelectorAll("input")].filter((i) => i.name !== "password").every((i) => i.reportValidity());
 if (passkeyButton && cfg.mode === "sign-up") passkeyButton.addEventListener("click", () => { if (validWithoutPassword()) run(() => passkeySignUp(signUpBody(form))); });
@@ -206,6 +217,51 @@ function showCodeStep(show) {
   form.hidden = show; codeForm.hidden = !show;
   if (methodsBox) methodsBox.hidden = show;
   if (dividerBox) dividerBox.hidden = show;
+}
+// After a sign-up that has to verify its address: the link signs in where it is
+// opened. If that is another device, Continue signs in here with the password
+// that is still in the form. The page asks nothing by itself.
+const waitingBox = document.getElementById("waiting");
+const continueButton = document.getElementById("continue");
+function showWaiting(show) {
+  if (!waitingBox) return;
+  form.hidden = show; waitingBox.hidden = !show;
+  if (methodsBox) methodsBox.hidden = show;
+  if (dividerBox) dividerBox.hidden = show;
+}
+async function signedInUser() {
+  const res = await fetch(new URL("me", base), { credentials: "same-origin" });
+  if (res.status === 401) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user) throw new Error(data.error || "Something went wrong");
+  return data.user;
+}
+async function continueSignIn() {
+  const email = field("email");
+  const current = await signedInUser();
+  // The link's tab may be ahead: going on as well would repeat the app's sign-in.
+  if (current) {
+    return { notice: current.email === email.trim().toLowerCase()
+      ? "You are already signed in, probably in another tab. Continue there, or reload this page."
+      : "This browser is signed in as " + current.email + ". Sign out there first to continue with " + email + "." };
+  }
+  try {
+    return await api("signin", { email, password: field("password") });
+  } catch (err) {
+    if (err.code !== "email_not_verified") throw err;
+    return { early: true, notice: "Not verified yet. Open the link we sent to " + email + ", then select Continue." };
+  }
+}
+if (continueButton) {
+  continueButton.addEventListener("click", () => run(continueSignIn, (data) => {
+    if (!data.notice) { setBusy(true); location.assign(cfg.redirectTo); return; }
+    showNotice(data.notice);
+    // Every try counts toward the sign-in limit of the address.
+    if (data.early) { continueButton.disabled = true; setTimeout(() => { continueButton.disabled = false; }, 5000); }
+  }, true));
+  document.getElementById("waiting-back").addEventListener("click", () => {
+    showWaiting(false); errorBox.hidden = true; noticeBox.hidden = true;
+  });
 }
 function sendMagicLink() {
   if (!validWithoutPassword()) return;
@@ -235,7 +291,7 @@ if (magicButton) magicButton.addEventListener("click", sendMagicLink);
 const magicForm = document.getElementById("magic-form");
 if (magicForm) magicForm.addEventListener("submit", () => { setTimeout(() => setBusy(true), 0); });
 if (resendButton) resendButton.addEventListener("click", () => {
-  run(() => api("email/verify/request", { email: field("email"), redirect: cfg.redirectTo }), () => showNotice("Verification email sent. Check your inbox."));
+  run(() => api("email/verify/request", { email: field("email"), redirect: cfg.redirectTo }), () => showNotice("Verification email sent. Check your inbox."), true);
 });
 if (form && (cfg.mode === "sign-in" || cfg.mode === "sign-up")) form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -243,7 +299,7 @@ if (form && (cfg.mode === "sign-in" || cfg.mode === "sign-up")) form.addEventLis
   if (!cfg.password) { run(() => passkeySignUp(signUpBody(form))); return; }
   const body = { ...signUpBody(form), password: field("password") };
   if (cfg.mode === "sign-up") body.redirect = cfg.redirectTo;
-  run(() => api(cfg.mode === "sign-in" ? "signin" : "signup", body));
+  run(() => api(cfg.mode === "sign-in" ? "signin" : "signup", body), null, true);
 });
 if (form && cfg.mode === "forgot-password") form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -415,6 +471,11 @@ export function renderHostedPage(options: HostedPageOptions): string {
 		? `<form id="code-form" method="post" hidden><div><label for="code">Sign-in code</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required></div><button type="submit" class="primary">Continue</button><button type="button" class="alt" id="code-back">Use a different email</button></form>`
 		: "";
 
+	const waitingStep =
+		!isSignIn && settings.passwordEnabled
+			? '<div class="methods" id="waiting" hidden><button type="button" class="primary" id="continue">Continue</button><button type="button" class="alt" id="waiting-back">Use a different email</button></div>'
+			: "";
+
 	const fields = [
 		!isSignIn && settings.requireName
 			? '<div><label for="name">Name</label><input id="name" name="name" autocomplete="name" required></div>'
@@ -446,7 +507,7 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			? `<p class="subtitle">Sign-ups are disabled for this app.</p>`
 			: `${methods ? `<div class="methods" id="methods">${methods}</div>` : ""}${methods && showForm ? '<div class="divider" id="divider">or</div>' : ""}${
 					showForm
-						? `<form id="form" method="post">${fields}<button type="submit" class="primary">${submitLabel}</button>${isSignIn ? `${magicButton}<button type="button" class="alt" id="resend" hidden>Resend verification email</button>` : passkeyButton + magicButton}</form>${codeForm}`
+						? `<form id="form" method="post">${fields}<button type="submit" class="primary">${submitLabel}</button>${isSignIn ? `${magicButton}<button type="button" class="alt" id="resend" hidden>Resend verification email</button>` : passkeyButton + magicButton}</form>${waitingStep}${codeForm}`
 						: ""
 				}`;
 
