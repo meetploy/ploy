@@ -52,6 +52,7 @@ import {
 	serializeTemplates,
 	templateDrafts,
 } from "./email-templates";
+import { senderDomains } from "./sender-domains";
 import {
 	sessionDraft,
 	sessionDraftError,
@@ -491,9 +492,7 @@ function EmailSettings({
 	const domains = email?.domains ?? [];
 	const platformDomain =
 		domains.find((d) => d.kind === "platform")?.domain ?? null;
-	const customDomains = domains.filter(
-		(d) => d.kind === "custom" && d.status === "verified",
-	);
+	const customDomains = senderDomains(domains);
 	const selectedDomain =
 		draft.domainId === PLATFORM_DOMAIN
 			? platformDomain
