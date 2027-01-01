@@ -149,6 +149,7 @@ import type {
 	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
+import type { AssetReadMode } from "@/asset-index.js";
 import type { BuildManifest } from "@/load.js";
 import type { DiagnosticEvent, S3Client } from "@meetploy/shared";
 import type { S3mini } from "@steebchen/s3mini";
@@ -2121,15 +2122,15 @@ async function cachedBuildManifest(
 	env: Env,
 	projectId: string,
 	deploymentId: string,
-	staticSite: boolean,
+	mode: AssetReadMode,
 ): Promise<BuildManifest | null> {
 	const { manifest } = await env.memoryCache.read<CachedBuildManifest>(
-		`build-manifest:${deploymentId}`,
+		`build-manifest:${mode}:${deploymentId}`,
 		async () => {
 			const manifest = await loadBuildManifest(
 				`sites/${projectId}/${deploymentId}/`,
 				env,
-				staticSite,
+				mode === "static",
 			);
 			return {
 				value: { manifest },
@@ -2171,13 +2172,19 @@ async function servePreviousStaticAsset(
 		env,
 		projectId,
 		deploymentId,
-		true,
+		"static",
 	);
 	if (!isStaticAssetManifest(previous)) {
 		return null;
 	}
 	const previousDir = `sites/${projectId}/${deploymentId}/`;
-	const index = await getAssetIndex(s3Client, previousDir, previous, "throw");
+	const index = await getAssetIndex(
+		s3Client,
+		previousDir,
+		previous,
+		"throw",
+		"static",
+	);
 	if (!index) {
 		return null;
 	}
@@ -2523,15 +2530,16 @@ export async function tryServeDynamicAsset(
 	request: Request,
 	manifest: BuildManifest,
 	{
-		staticSite = false,
+		mode = "dynamic",
 		rawStorage,
 		staticFallback,
 	}: {
-		staticSite?: boolean;
+		mode?: AssetReadMode;
 		rawStorage?: () => S3Client;
 		staticFallback?: StaticAssetFallback;
 	} = {},
 ): Promise<Response | null> {
+	const staticSite = mode === "static";
 	const readOnly = request.method === "GET" || request.method === "HEAD";
 	if (!staticSite && !readOnly) {
 		return null;
@@ -2561,6 +2569,7 @@ export async function tryServeDynamicAsset(
 				fsDir,
 				manifest,
 				fallback ? "throw" : "probe",
+				mode,
 			).catch((error: unknown) => {
 				indexFailure = assetReadFailure(error);
 				return null;
@@ -2626,11 +2635,14 @@ export async function tryServeDynamicAsset(
 		}
 		return response;
 	}
+	// Older internal versions and NULL-kind builds provide no evidence that
+	// a deployment is static. Retain the pre-staging lookup for those hosts.
+	const legacy = mode === "legacy-static";
 	const assetCandidates =
 		manifest.assets?.htmlHandling === "none" || hasExtension
 			? [pathname]
 			: [
-					...(pathname.endsWith("/") ? [] : [`${pathname}.html`]),
+					...(legacy || pathname.endsWith("/") ? [] : [`${pathname}.html`]),
 					pathname.endsWith("/")
 						? `${pathname}index.html`
 						: `${pathname}/index.html`,
@@ -2644,8 +2656,10 @@ export async function tryServeDynamicAsset(
 	}
 
 	if (
-		manifest.assets?.notFoundHandling === "single-page-application" &&
-		shouldTreatAsNavigationRequest(request, pathname)
+		legacy
+			? !hasExtension
+			: manifest.assets?.notFoundHandling === "single-page-application" &&
+				shouldTreatAsNavigationRequest(request, pathname)
 	) {
 		const fallbackAsset = await fetchAsset("/index.html");
 		if (fallbackAsset) {
@@ -4175,13 +4189,21 @@ const dispatcher = {
 					}
 				}
 
+				// projectKind includes the historical project fallback. Only a stored
+				// deployment kind opts into strict manifest validation and static routes.
+				const mode: AssetReadMode =
+					projectKind === "static"
+						? deployment.deploymentKind === "static"
+							? "static"
+							: "legacy-static"
+						: "dynamic";
 				let buildManifest: BuildManifest | null;
 				try {
 					buildManifest = await cachedBuildManifest(
 						env,
 						projectId,
 						deploymentId,
-						projectKind === "static",
+						mode,
 					);
 				} catch (error) {
 					if (projectKind !== "static") {
@@ -4243,7 +4265,7 @@ const dispatcher = {
 						event,
 						buildManifest ?? { version: 1 },
 						{
-							staticSite: true,
+							mode,
 							staticFallback:
 								!pin &&
 								!trustedInternal &&
@@ -4258,7 +4280,15 @@ const dispatcher = {
 								),
 						},
 					);
-					return assetResponse ?? new Response("Not Found", { status: 404 });
+					const response =
+						assetResponse ??
+						new Response(event.method === "HEAD" ? null : "Not Found", {
+							status: 404,
+						});
+					if (response.status === 404) {
+						response.headers.set("Cache-Control", "no-store");
+					}
+					return response;
 				}
 
 				if (

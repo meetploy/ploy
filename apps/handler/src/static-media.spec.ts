@@ -18,6 +18,7 @@ function site(manifest: BuildManifest | null, path = "/movie.MP4") {
 		projectId: "project",
 		deploymentId,
 		projectKind: "static",
+		deploymentKind: "static",
 		organizationId: "org",
 	};
 	const prefix = `/ploy/sites/project/${deploymentId}`;
@@ -27,7 +28,7 @@ function site(manifest: BuildManifest | null, path = "/movie.MP4") {
 		loader: { get },
 		memoryCache: {
 			read: async (key: string) =>
-				key === `build-manifest:${deploymentId}`
+				key === `build-manifest:static:${deploymentId}`
 					? { manifest }
 					: { deployment },
 		},

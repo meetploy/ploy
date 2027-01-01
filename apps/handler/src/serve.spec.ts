@@ -248,7 +248,7 @@ describe("tryServeDynamicAsset", () => {
 		pathname: string,
 		manifest: BuildManifest,
 		headers: Record<string, string> = {},
-		options: { staticSite?: boolean } = {},
+		options: { mode?: "static" } = {},
 	) {
 		return tryServeDynamicAsset(
 			store.s3Client,
@@ -284,7 +284,7 @@ describe("tryServeDynamicAsset", () => {
 	});
 
 	describe("static sites", () => {
-		const staticSite = { staticSite: true };
+		const staticSite = { mode: "static" } as const;
 
 		it.each([true, false])(
 			"resolves static routes with index=%s",
@@ -414,7 +414,7 @@ describe("tryServeDynamicAsset", () => {
 			},
 		);
 
-		it("never starts a worker on a legacy static site", async () => {
+		it("never starts a worker on a recorded static site without a manifest", async () => {
 			const get = vi.fn();
 			const env = {
 				loader: { get },
@@ -437,6 +437,7 @@ describe("tryServeDynamicAsset", () => {
 							deploymentId: "deployment",
 							organizationId: "org",
 							projectKind: "static",
+							deploymentKind: "static",
 						},
 					}),
 				},
@@ -475,7 +476,7 @@ describe("tryServeDynamicAsset", () => {
 
 		for (const pathname of ["/x/../../worker.js", "/_next/./../../worker.js"]) {
 			expect(
-				await serve(store, pathname, { version: 1 }, {}, { staticSite: true }),
+				await serve(store, pathname, { version: 1 }, {}, { mode: "static" }),
 			).toBeNull();
 			expect(await serve(store, pathname, { version: 1, assets: {} })).toBe(
 				null,
@@ -500,7 +501,7 @@ describe("tryServeDynamicAsset", () => {
 				file,
 				{ version: 1 },
 				{},
-				{ staticSite: true },
+				{ mode: "static" },
 			);
 			expect(await response?.text(), file).toBe(file);
 		}
@@ -543,7 +544,7 @@ describe("tryServeDynamicAsset", () => {
 					path,
 					manifest,
 					{},
-					{ staticSite: true },
+					{ mode: "static" },
 				);
 				expect(response?.headers.get("Content-Type")).toBe(type);
 			}

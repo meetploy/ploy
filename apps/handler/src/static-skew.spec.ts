@@ -56,13 +56,21 @@ function site(read?: (path: string) => Response | undefined) {
 	const deployment = {
 		projectId,
 		projectKind: "static",
+		deploymentKind: "static",
 		organizationId: "org",
 		deploymentId: "current",
 		staticAssetFallback: fallback,
 	};
+	const get = vi.fn(() => ({
+		getEntrypoint: () => ({ fetch: async () => new Response("worker") }),
+	}));
 	const env = {
+		loader: { get },
 		memoryCache: {
 			async read(key: string, load: () => Promise<{ value: unknown }>) {
+				if (key.startsWith("deployment-access:")) {
+					return { id: "member", email: "member@example.com" };
+				}
 				if (key.startsWith("deployment:")) {
 					return { deployment };
 				}
@@ -85,7 +93,7 @@ function site(read?: (path: string) => Response | undefined) {
 			env as never,
 			{} as never,
 		);
-	return { request, deployment, fallback, old, current, objects, s3 };
+	return { request, deployment, fallback, old, current, objects, s3, get };
 }
 
 describe("automatic skew protection for static sites", () => {
@@ -442,4 +450,117 @@ describe("automatic skew protection for static sites", () => {
 			expect(s3.mock.calls.some(([url]) => url.endsWith(chunk))).toBe(false);
 		},
 	);
+});
+
+describe("legacy kind compatibility", () => {
+	it.each([undefined, null, "unknown", "dynamic"])(
+		"keeps pre-staging static routes when evidence is %s",
+		async (kind) => {
+			const { request, deployment, current, objects, get, s3 } = site();
+			if (kind === undefined) {
+				Reflect.deleteProperty(deployment, "deploymentKind");
+			} else {
+				Object.assign(deployment, { deploymentKind: kind });
+			}
+			objects.set(`${current}assets/about.html`, "flat");
+			objects.set(`${current}assets/docs/index.html`, "directory");
+			objects.set(`${current}assets/404.html`, "custom error");
+			objects.set(
+				`${current}ploy-assets.json`,
+				JSON.stringify({
+					version: 1,
+					paths: [
+						"/index.html",
+						"/about.html",
+						"/docs/index.html",
+						"/404.html",
+						"/main.js",
+					],
+				}),
+			);
+			objects.set(
+				`${current}ploy-manifest.json`,
+				JSON.stringify({
+					version: 1,
+					assets: {
+						index: "ploy-assets.json",
+						redirects: [{ from: "/about", to: "/other" }],
+						headers: { "/*": { "X-Rule": "applied" } },
+					},
+				}),
+			);
+			const page = await request("/about", {
+				headers: { "X-Ploy-Deployment-Kind": "static" },
+			});
+			expect(page.status).toBe(200);
+			expect(page.headers.has("X-Rule")).toBe(false);
+			expect(await page.text()).toBe("new page");
+			expect(await (await request("/docs")).text()).toBe("directory");
+			expect(await (await request("/missing")).text()).toBe("new page");
+			expect((await request("/users/john.doe")).status).toBe(404);
+			expect((await request("/about", { method: "POST" })).status).toBe(404);
+			const miss = await request(chunk);
+			expect(miss.status).toBe(404);
+			expect(miss.headers.get("Cache-Control")).toBe("no-store");
+			expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
+			Object.assign(deployment, {
+				accessProtection: { signInUrl: "https://ui.example/deployment-access" },
+			});
+			const member = await request("/main.js", {
+				headers: { Cookie: "ploy-access=0123456789abcdef" },
+			});
+			expect(await member.text()).toBe("new script");
+			expect(member.headers.get("Cache-Control")).toBe("private, no-store");
+			expect((await request("/main.js")).status).toBe(401);
+			expect(get).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["dynamic", "static"])(
+		"isolates warm manifest and index entries starting with legacy %s",
+		async (first) => {
+			const { request, deployment, objects, current, s3, get } = site();
+			Reflect.deleteProperty(deployment, "deploymentKind");
+			const other = first === "dynamic" ? "static" : "dynamic";
+			for (const kind of [first, other, first]) {
+				deployment.projectKind = kind;
+				const page = await request("/settings");
+				expect(await page.text()).toBe(
+					kind === "dynamic" ? "worker" : "new page",
+				);
+			}
+			expect(get).toHaveBeenCalledTimes(first === "dynamic" ? 2 : 1);
+			objects.set(`${current}assets/settings.html`, "typed page");
+			objects.set(
+				`${current}ploy-assets.json`,
+				JSON.stringify({ version: 1, paths: ["/settings.html"] }),
+			);
+			Object.assign(deployment, {
+				projectKind: "static",
+				deploymentKind: "static",
+			});
+			expect(await (await request("/settings")).text()).toBe("typed page");
+			Reflect.deleteProperty(deployment, "deploymentKind");
+			expect(await (await request("/settings")).text()).toBe("new page");
+			for (const key of ["ploy-manifest.json", "ploy-assets.json"]) {
+				expect(s3.mock.calls.filter(([url]) => url.endsWith(key))).toHaveLength(
+					3,
+				);
+			}
+		},
+	);
+
+	it("does not reuse a permissive legacy read for a recorded static deployment", async () => {
+		const { request, deployment } = site((path) =>
+			path.endsWith("/ploy-manifest.json")
+				? new Response(null, { status: 403 })
+				: undefined,
+		);
+		Reflect.deleteProperty(deployment, "deploymentKind");
+		expect(await (await request("/")).text()).toBe("new page");
+		deployment.deploymentKind = "static";
+		const strict = await request("/");
+		expect(strict.status).toBe(503);
+		expect(strict.headers.get("Cache-Control")).toContain("no-store");
+	});
 });

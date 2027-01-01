@@ -181,10 +181,12 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 	it("falls back to the project kind for a legacy deployment", async () => {
 		const res = await resolve();
 		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({
+		const body = await res.json();
+		expect(body).toMatchObject({
 			deploymentId: LATEST_ID,
 			projectKind: ProjectKind.DYNAMIC,
 		});
+		expect(body).not.toHaveProperty("deploymentKind");
 	});
 
 	it("keeps old-builder worker preflight and runtime dynamic without a recorded kind", async () => {
@@ -219,6 +221,7 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 				expect(await (await resolveHost(host)).json()).toMatchObject({
 					deploymentId: FEATURE_ID,
 					projectKind: ProjectKind.STATIC,
+					deploymentKind: ProjectKind.STATIC,
 				});
 			}
 			expect(await (await resolve()).json()).toMatchObject({
@@ -230,6 +233,44 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 				.update(tables.deployment)
 				.set({ kind: null })
 				.where(eq(tables.deployment.id, FEATURE_ID));
+		}
+	});
+
+	it("keeps recorded worker previews dynamic when the project is static", async () => {
+		await db
+			.update(tables.project)
+			.set({ kind: ProjectKind.STATIC })
+			.where(eq(tables.project.id, PROJECT_ID));
+		await db
+			.update(tables.deployment)
+			.set({ kind: ProjectKind.DYNAMIC })
+			.where(eq(tables.deployment.id, FEATURE_ID));
+		try {
+			for (const host of [
+				`${BASE_URL}---feature.ploy.localtest.me`,
+				`skew-int--${FEATURE_ID}.ploy.localtest.me`,
+			]) {
+				expect(await (await resolveHost(host)).json()).toMatchObject({
+					deploymentId: FEATURE_ID,
+					projectKind: ProjectKind.DYNAMIC,
+					deploymentKind: ProjectKind.DYNAMIC,
+				});
+			}
+			const legacy = await (await resolve()).json();
+			expect(legacy).toMatchObject({
+				deploymentId: LATEST_ID,
+				projectKind: ProjectKind.STATIC,
+			});
+			expect(legacy).not.toHaveProperty("deploymentKind");
+		} finally {
+			await db
+				.update(tables.deployment)
+				.set({ kind: null })
+				.where(eq(tables.deployment.id, FEATURE_ID));
+			await db
+				.update(tables.project)
+				.set({ kind: ProjectKind.DYNAMIC })
+				.where(eq(tables.project.id, PROJECT_ID));
 		}
 	});
 
@@ -253,12 +294,14 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 		expect(await res.json()).toMatchObject({
 			deploymentId: VALID_OLD_ID,
 			projectKind: ProjectKind.STATIC,
+			deploymentKind: ProjectKind.STATIC,
 		});
 	});
 
 	it("uses the deployment's own kind for runtime deliveries", async () => {
 		const result = await resolveRuntimeDeployment(PROJECT_ID, VALID_OLD_ID);
 		expect(result.projectKind).toBe(ProjectKind.STATIC);
+		expect(result.deploymentKind).toBe(ProjectKind.STATIC);
 	});
 
 	it("is a no-op when the pin equals the latest deployment", async () => {

@@ -9,6 +9,8 @@ import {
 import type { BuildManifest } from "@/load.js";
 import type { S3mini } from "@steebchen/s3mini";
 
+export type AssetReadMode = "dynamic" | "legacy-static" | "static";
+
 const ASSET_INDEX_TTL_MS = 6 * 60 * 60 * 1000;
 const MISSING_ASSET_INDEX_TTL_MS = 30_000;
 const FAILED_ASSET_INDEX_TTL_MS = 5_000;
@@ -39,12 +41,14 @@ export async function getAssetIndex(
 	fsDir: string,
 	manifest: BuildManifest,
 	onFailure: "probe" | "throw" = "probe",
+	mode: AssetReadMode = "dynamic",
 ): Promise<ReadonlySet<string> | null> {
 	if (manifest.assets?.index !== ASSET_INDEX_OBJECT_NAME) {
 		return null;
 	}
 
-	const key = `${fsDir}${ASSET_INDEX_OBJECT_NAME}`;
+	const objectKey = `${fsDir}${ASSET_INDEX_OBJECT_NAME}`;
+	const key = `${mode}:${objectKey}`;
 	const cached = assetIndexCache.get(key);
 	// Ordinary reads can probe individual objects during an outage. A skew
 	// lookup needs both indexes, so it must retry rather than reuse that failure.
@@ -54,7 +58,7 @@ export async function getAssetIndex(
 
 	let content: string | null;
 	try {
-		content = await s3Client.getObject(key);
+		content = await s3Client.getObject(objectKey);
 	} catch (error) {
 		if (onFailure === "throw") {
 			throw error;

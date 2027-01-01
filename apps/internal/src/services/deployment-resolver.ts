@@ -105,6 +105,8 @@ interface ResolvedResult {
 	deploymentId?: string;
 	building?: { buildUrl: string };
 	projectKind?: "static" | "dynamic";
+	/** Stored kind only. Absent for legacy deployments, even when projectKind is known. */
+	deploymentKind?: "static" | "dynamic";
 	staticAssetFallback?: { deploymentId: string; expiresAt: number };
 	organizationId: string;
 	redirect?: RedirectInstruction;
@@ -660,6 +662,7 @@ async function resolveProjectBindings(
 		projectId: project.id,
 		deploymentId,
 		projectKind: deployment?.kind ?? project.kind,
+		deploymentKind: deployment?.kind ?? undefined,
 		staticAssetFallback:
 			opts.includeStaticFallback &&
 			// A legacy project kind is enough for its own URL, not proof that
