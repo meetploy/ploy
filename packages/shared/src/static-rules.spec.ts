@@ -64,6 +64,51 @@ describe("static response rules", () => {
 		).toThrow(/assets.headers/);
 	});
 
+	it.each([416, 502])(
+		"preserves no-store for %s despite a wildcard cache rule",
+		async (status) => {
+			const request = new Request("https://example.com/media/clip.mp4");
+			const response = await serveStaticSite(
+				request,
+				"/media/clip.mp4",
+				{ headers: { "/media/*": { "Cache-Control": "public, max-age=60" } } },
+				async () =>
+					new Response(null, {
+						status,
+						headers: { "Cache-Control": "no-store" },
+					}),
+			);
+			expect(response.status).toBe(status);
+			expect(response.headers.get("Cache-Control")).toBe("no-store");
+		},
+	);
+
+	it("does not redirect a directory back into its own redirect rule", async () => {
+		const request = new Request("https://example.com/docs");
+		const response = await serveStaticSite(
+			request,
+			"/docs",
+			{ redirects: [{ from: "/docs/", to: "/docs" }] },
+			async (path) =>
+				path === "/docs/index.html" ? new Response("docs") : null,
+		);
+		expect(await response.text()).toBe("docs");
+	});
+
+	it("finds the nearest indexed 404 beyond eight ancestors", async () => {
+		const path = `/docs/${"deep/".repeat(10)}missing`;
+		const response = await serveStaticSite(
+			new Request(`https://example.com${path}`),
+			path,
+			{},
+			async (file, status) =>
+				file === "/docs/404.html" ? new Response("docs", { status }) : null,
+			true,
+		);
+		expect(response.status).toBe(404);
+		expect(await response.text()).toBe("docs");
+	});
+
 	it("rejects unsafe and cyclic settings", () => {
 		for (const to of [
 			"//evil.test",

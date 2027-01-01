@@ -95,7 +95,9 @@ export async function startStaticServer(
 	if (!isPublicPath(out)) {
 		throw new Error("Static 'out' must not include a private directory.");
 	}
-	const root = join(await realpath(appDir), out);
+	// appDir is anchored at the canonical checkout. Do not follow a base
+	// directory that was replaced with a link after configuration was read.
+	const root = join(appDir, out);
 	if (!(await inspectPath(root))?.isDirectory()) {
 		logger.warn(
 			`Static output directory '${out}' unavailable. Run your build or check 'out' in ploy.yaml.`,

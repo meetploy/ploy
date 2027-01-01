@@ -315,7 +315,13 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 				: loaded && ploy.kind === "workspace"
 					? loaded.absoluteConfigDir
 					: projectDir;
-		if (runDir !== projectDir && existsSync(runDir)) {
+		// Static previews validate their base against the original checkout before
+		// following any path from the config. Do not chdir into it first.
+		if (
+			loaded?.config.kind !== "static" &&
+			runDir !== projectDir &&
+			existsSync(runDir)
+		) {
 			options.config = relative(
 				runDir,
 				resolve(projectDir, options.config ?? "ploy.yaml"),

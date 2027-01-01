@@ -159,6 +159,27 @@ describe("ploy dev for static sites", () => {
 		expect((await fetch(`${url}/private.txt`)).status).toBe(503);
 	});
 
+	it("roots base at the project outside a Git checkout", async () => {
+		await rm(join(project, ".git"), { recursive: true });
+		await writeFile(
+			join(project, "ploy.yaml"),
+			"kind: static\nbase: docs\nagentRules: false\n",
+		);
+		await mkdir(join(project, "docs", "out"), { recursive: true });
+		await writeFile(join(project, "docs", "out", "index.html"), "local");
+		expect(await (await fetch(await preview())).text()).toBe("local");
+	});
+
+	it("rejects a linked base even if the output itself is not a link", async () => {
+		await mkdir(join(project, "other", "site", "out"), { recursive: true });
+		await symlink(join(project, "other"), join(project, "linked"), "dir");
+		await writeFile(
+			join(project, "ploy.yaml"),
+			"kind: static\nbase: linked/site\nagentRules: false\n",
+		);
+		await expect(preview()).rejects.toThrow(/symbolic links/);
+	});
+
 	it("rejects serving the whole project", async () => {
 		await writeFile(
 			join(project, "ploy.yaml"),

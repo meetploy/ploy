@@ -45,11 +45,12 @@ function isPage(request: Request, path: string): boolean {
 async function nearestNotFound(
 	path: string,
 	read: ReadAsset,
+	indexed: boolean,
 ): Promise<Response | null> {
 	// Older deployments probe storage. Bound the number of lookups even on
 	// adversarially deep URLs, and always try the root error page.
 	let directory = path.slice(0, path.lastIndexOf("/"));
-	for (let depth = 0; directory && depth < 8; depth++) {
+	for (let depth = 0; directory && (indexed || depth < 8); depth++) {
 		const page = await read(`${directory}/404.html`, 404);
 		if (page) {
 			return page;
@@ -65,6 +66,7 @@ export async function serveStaticSite(
 	path: string,
 	options: StaticSiteOptions,
 	read: ReadAsset,
+	indexed = false,
 ): Promise<Response> {
 	const head = request.method === "HEAD";
 	if (request.method !== "GET" && !head) {
@@ -81,7 +83,7 @@ export async function serveStaticSite(
 					Location: encodeURI(redirect.to) + new URL(request.url).search,
 				},
 			})
-		: await resolvePage(request, path, options, read);
+		: await resolvePage(request, path, options, read, indexed);
 	return applyStaticHeaders(response, path, options);
 }
 
@@ -90,12 +92,16 @@ async function resolvePage(
 	path: string,
 	options: StaticSiteOptions,
 	read: ReadAsset,
+	indexed: boolean,
 ): Promise<Response> {
 	const head = request.method === "HEAD";
 	const missing = () =>
 		new Response(head ? null : "Not Found", { status: 404 });
 	const directory = path.endsWith("/");
 	const pageRequest = isPage(request, path);
+	if (directory && path !== "/" && !pageRequest) {
+		return missing();
+	}
 	if (!directory) {
 		const exact = await read(path, 200);
 		if (exact) {
@@ -114,7 +120,11 @@ async function resolvePage(
 		200,
 	);
 	if (index) {
-		if (directory) {
+		// Never redirect into an explicit rule: it may point back here.
+		if (
+			directory ||
+			options.redirects?.some((rule) => rule.from === `${path}/`)
+		) {
 			return index;
 		}
 		// Relative links in directory indexes resolve against the trailing slash.
@@ -138,7 +148,7 @@ async function resolvePage(
 		return missing();
 	}
 	if (mode !== "single-page-application") {
-		const page = await nearestNotFound(path, read);
+		const page = await nearestNotFound(path, read, indexed);
 		if (page || mode === "404-page") {
 			return page ?? missing();
 		}

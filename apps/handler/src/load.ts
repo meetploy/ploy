@@ -9,6 +9,8 @@ import {
 	isWorkerJavaScriptModulePath,
 	MODULE_PACK_OBJECT_NAME,
 	manifestMainModule,
+	createS3RequestClient,
+	validateStaticSiteRules,
 } from "@meetploy/shared";
 
 import type { StaticSiteOptions } from "@meetploy/shared";
@@ -270,14 +272,49 @@ async function loadBuildManifestFromS3(
 export async function loadBuildManifest(
 	basePath: string,
 	env: S3EnvBindings,
+	staticSite = false,
 ): Promise<BuildManifest | null> {
 	const s3Config = getS3Config(env);
 	if (!s3Config) {
 		throw new Error("S3 configuration is required");
 	}
 
-	const s3Client = createS3Client(s3Config, env.s3);
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
+	if (staticSite) {
+		// Only a confirmed absence is a legacy site. Treating a failed read as
+		// an empty manifest would silently bypass CSP, cache and redirect rules.
+		const storage = createS3RequestClient(s3Config, (input, init) =>
+			env.s3 ? env.s3.fetch(input, init) : fetch(input, init),
+		);
+		const response = await storage.request(
+			"GET",
+			`${prefix}ploy-manifest.json`,
+		);
+		if (response.status !== 200) {
+			await response.body?.cancel();
+			if (response.status === 404) {
+				return null;
+			}
+			throw new Error("Static manifest unavailable");
+		}
+		const manifest = (await response.json()) as BuildManifest;
+		const assets = manifest?.assets;
+		if (
+			manifest?.version !== 1 ||
+			!assets ||
+			typeof assets !== "object" ||
+			Array.isArray(assets) ||
+			(assets.notFoundHandling !== undefined &&
+				!["none", "404-page", "single-page-application"].includes(
+					assets.notFoundHandling,
+				))
+		) {
+			throw new Error("Invalid static manifest");
+		}
+		validateStaticSiteRules(assets);
+		return manifest;
+	}
+	const s3Client = createS3Client(s3Config, env.s3);
 	return await loadBuildManifestFromS3(s3Client, prefix);
 }
 

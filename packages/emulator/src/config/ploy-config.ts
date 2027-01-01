@@ -1,3 +1,6 @@
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+
 import {
 	type FileStorageBindingValue,
 	type PloyConfig,
@@ -18,6 +21,8 @@ import {
 	validatePloyConfig,
 	localConfigFile,
 	readLocalPloyConfigFileSync,
+	findLocalConfigRoot,
+	isPrivateStaticEntry,
 } from "@meetploy/tools/cli";
 
 export type {
@@ -47,12 +52,39 @@ export function readEmulatorProject(projectDir: string, configPath?: string) {
 	}
 	const raw = loaded.config;
 	if (raw.kind === "static") {
-		return {
-			appDir: loaded.absoluteAppDir,
-			config: validatePloyConfig(raw, configPath, {
-				requireBuildForStatic: false,
-			}),
-		};
+		const config = validatePloyConfig(raw, configPath, {
+			requireBuildForStatic: false,
+		});
+		// An extends chain can be resolved from the filesystem root outside Git.
+		// That must not be the serving root for a local preview.
+		const repo = findLocalConfigRoot(projectDir);
+		const root = existsSync(join(repo, ".git")) ? repo : resolve(projectDir);
+		const base = config.base
+			? resolve(root, config.base)
+			: loaded.absoluteAppDir;
+		const path = relative(root, base);
+		const parts = path ? path.split(sep) : [];
+		if (
+			isAbsolute(path) ||
+			parts.some(
+				(part) =>
+					part === ".." ||
+					part.toLowerCase() === ".ploy" ||
+					isPrivateStaticEntry(part),
+			)
+		) {
+			throw new Error(
+				"Static base must be a public directory within the project or repository.",
+			);
+		}
+		let appDir = realpathSync(root);
+		for (const part of parts) {
+			appDir = join(appDir, part);
+			if (lstatSync(appDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+				throw new Error("Static base must not contain symbolic links.");
+			}
+		}
+		return { appDir, config };
 	}
 	if (!raw.kind) {
 		throw new Error(

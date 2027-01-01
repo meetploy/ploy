@@ -134,6 +134,56 @@ describe("automatic skew protection for static sites", () => {
 		expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
 	});
 
+	it("keeps current response rules but never caches the previous bytes", async () => {
+		const { request, objects, current } = site();
+		objects.set(
+			`${current}ploy-manifest.json`,
+			JSON.stringify({
+				version: 1,
+				assets: {
+					index: "ploy-assets.json",
+					headers: {
+						"/assets/*": {
+							"Access-Control-Allow-Origin": "*",
+							"Cache-Control": "public",
+						},
+					},
+				},
+			}),
+		);
+		const response = await request(chunk);
+		expect(await response.text()).toBe(lazy);
+		expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+		expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+	});
+
+	it.each(["unavailable", "invalid JSON", "invalid rules"])(
+		"does not serve unprotected content for an %s manifest",
+		async (failure) => {
+			const { request, s3, current, objects } = site();
+			if (failure === "unavailable") {
+				s3.mockResolvedValueOnce(new Response(null, { status: 503 }));
+			} else {
+				objects.set(
+					`${current}ploy-manifest.json`,
+					failure === "invalid JSON"
+						? "{"
+						: JSON.stringify({ version: 1, assets: { headers: "broken" } }),
+				);
+			}
+			const response = await request("/");
+			expect(response.status).toBe(503);
+			expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+			expect(s3).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it("still serves a legacy deployment after a confirmed missing manifest", async () => {
+		const { request, objects, current } = site();
+		objects.delete(`${current}ploy-manifest.json`);
+		expect(await (await request("/")).text()).toBe("new page");
+	});
+
 	it("never bypasses the host access check", async () => {
 		const { request, deployment, s3 } = site();
 		Object.assign(deployment, {

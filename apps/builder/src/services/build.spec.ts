@@ -199,6 +199,10 @@ export default {
 		],
 		["next.config.mjs", "export default { output: `export` };"],
 		[
+			"next.config.mjs",
+			`const defaults = { output: "export" }; export default { ...defaults };`,
+		],
+		[
 			"next.config.ts",
 			`const output = 'export' as const; export default defineNextConfig({ output });`,
 		],
@@ -217,6 +221,7 @@ export default {
 	test.each([
 		`export default { output: process.env.STATIC ? "export" : "standalone" };`,
 		`export default { ...settings };`,
+		`export default makeSite({ output: "export" });`,
 		`export default () => ({ output: "export" });`,
 	])("warns and preserves computed output: %s", async (source) => {
 		const configPath = join(testDir, "next.config.mjs");
@@ -231,6 +236,16 @@ export default {
 		} finally {
 			warning.mockRestore();
 		}
+	});
+
+	test("adds standalone to the exported object, not its shared defaults", async () => {
+		const path = join(testDir, "next.config.mjs");
+		const defaults = "const defaults = { reactStrictMode: true };";
+		await writeFile(path, `${defaults}\nexport default { ...defaults };`);
+		await modifyNextConfigForStandalone(testDir, "next.config.mjs");
+		expect(await readFile(path, "utf8")).toBe(
+			`${defaults}\nexport default {\n  output: 'standalone',\n ...defaults };`,
+		);
 	});
 
 	test("should handle config with defineNextConfig", async () => {

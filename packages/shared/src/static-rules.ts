@@ -86,7 +86,10 @@ export function validateStaticSiteRules({
 			}
 		}
 	}
-	if (JSON.stringify({ headers, redirects }).length > 32_768) {
+	if (
+		new TextEncoder().encode(JSON.stringify({ headers, redirects }))
+			.byteLength > 32_768
+	) {
 		throw new Error(
 			"assets.headers and assets.redirects together exceed 32 KiB",
 		);
@@ -98,12 +101,20 @@ export function applyStaticHeaders(
 	path: string,
 	rules: StaticSiteRules,
 ): Response {
+	const noStore = response.headers
+		.get("Cache-Control")
+		?.toLowerCase()
+		.includes("no-store");
 	for (const [pattern, fields] of Object.entries(rules.headers ?? {})) {
 		if (
 			path === pattern ||
 			(pattern.endsWith("/*") && path.startsWith(pattern.slice(0, -1)))
 		) {
 			for (const [name, value] of Object.entries(fields)) {
+				// Never make a storage error or an old deployment cacheable.
+				if (noStore && name.toLowerCase() === "cache-control") {
+					continue;
+				}
 				response.headers.set(name, value);
 			}
 		}

@@ -66,6 +66,8 @@ function standaloneConfig(source: string): string | undefined {
 			} else if (
 				allowWrapper &&
 				node.type === "CallExpression" &&
+				node.callee.type === "Identifier" &&
+				node.callee.name === "defineNextConfig" &&
 				node.arguments.length === 1
 			) {
 				node = node.arguments[0];
@@ -79,38 +81,62 @@ function standaloneConfig(source: string): string | undefined {
 	if (object?.type !== "ObjectExpression" || typeof object.start !== "number") {
 		return undefined;
 	}
-	// Later properties take precedence. An unresolved spread or computed key
-	// can change the output, so leave it intact and surface the warning.
-	for (let index = object.properties.length - 1; index >= 0; index--) {
-		const prop = object.properties[index];
-		if (
-			prop.type === "SpreadElement" ||
-			(prop.computed && prop.key.type !== "StringLiteral")
-		) {
-			return undefined;
+	// Later properties take precedence. Only follow statically known spreads;
+	// never rewrite a shared defaults object or execute a config factory.
+	type Output = "absent" | "standalone" | "export" | "unknown";
+	const resolved = new Map<Node, Output>();
+	function outputOf(node: Node | undefined, depth = 0): Output {
+		if (node?.type !== "ObjectExpression" || depth > 32) {
+			return "unknown";
 		}
-		const { key } = prop;
-		if (
-			(key.type === "Identifier" && !prop.computed && key.name === "output") ||
-			(key.type === "StringLiteral" && key.value === "output")
-		) {
-			if (prop.type !== "ObjectProperty") {
-				return undefined;
-			}
-			const value = unwrap(prop.value);
-			const output =
-				value?.type === "StringLiteral"
-					? value.value
-					: value?.type === "TemplateLiteral" && !value.expressions.length
-						? value.quasis[0].value.cooked
-						: undefined;
-			if (output === "export") {
-				throw new Error(
-					`Next.js static export cannot run as a worker. ${exportGuidance}`,
-				);
-			}
-			return output === "standalone" ? source : undefined;
+		const prior = resolved.get(node);
+		if (prior) {
+			return prior;
 		}
+		resolved.set(node, "unknown");
+		for (let index = node.properties.length - 1; index >= 0; index--) {
+			const prop = node.properties[index];
+			if (prop.type === "SpreadElement") {
+				const spread = outputOf(unwrap(prop.argument), depth + 1);
+				if (spread !== "absent") {
+					return spread;
+				}
+				continue;
+			}
+			const { key } = prop;
+			if (prop.computed && key.type !== "StringLiteral") {
+				return "unknown";
+			}
+			if (
+				(key.type === "Identifier" && key.name === "output") ||
+				(key.type === "StringLiteral" && key.value === "output")
+			) {
+				if (prop.type !== "ObjectProperty") {
+					return "unknown";
+				}
+				const value = unwrap(prop.value);
+				const output =
+					value?.type === "StringLiteral"
+						? value.value
+						: value?.type === "TemplateLiteral" && !value.expressions.length
+							? value.quasis[0].value.cooked
+							: undefined;
+				return output === "export" || output === "standalone"
+					? output
+					: "unknown";
+			}
+		}
+		resolved.set(node, "absent");
+		return "absent";
+	}
+	const output = outputOf(object);
+	if (output === "export") {
+		throw new Error(
+			`Next.js static export cannot run as a worker. ${exportGuidance}`,
+		);
+	}
+	if (output !== "absent") {
+		return output === "standalone" ? source : undefined;
 	}
 	const start = object.start + 1;
 	const rest = source.slice(start);

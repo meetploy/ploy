@@ -91,6 +91,7 @@ import {
 	createS3RequestClient,
 	isRawStaticAsset,
 	serveStaticSite,
+	applyStaticHeaders,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -2134,6 +2135,7 @@ async function cachedBuildManifest(
 	env: Env,
 	projectId: string,
 	deploymentId: string,
+	staticSite: boolean,
 ): Promise<BuildManifest | null> {
 	const { manifest } = await env.memoryCache.read<CachedBuildManifest>(
 		`build-manifest:${deploymentId}`,
@@ -2141,6 +2143,7 @@ async function cachedBuildManifest(
 			const manifest = await loadBuildManifest(
 				`sites/${projectId}/${deploymentId}/`,
 				env,
+				staticSite,
 			);
 			return {
 				value: { manifest },
@@ -2178,7 +2181,12 @@ async function servePreviousStaticAsset(
 	pathname: string,
 	request: Request,
 ): Promise<Response | null> {
-	const previous = await cachedBuildManifest(env, projectId, deploymentId);
+	const previous = await cachedBuildManifest(
+		env,
+		projectId,
+		deploymentId,
+		true,
+	).catch(() => null);
 	if (!isStaticAssetManifest(previous)) {
 		return null;
 	}
@@ -2564,6 +2572,7 @@ export async function tryServeDynamicAsset(
 			pathname,
 			manifest.assets ?? {},
 			fetchAsset,
+			assetIndex !== null,
 		);
 		// Only a confirmed miss may cross builds. A failed storage read for an
 		// existing file must never return different bytes under the same URL.
@@ -2584,7 +2593,7 @@ export async function tryServeDynamicAsset(
 			);
 			if (previous) {
 				await response.body?.cancel();
-				return previous;
+				return applyStaticHeaders(previous, pathname, manifest.assets ?? {});
 			}
 		}
 		return response;
@@ -4145,11 +4154,28 @@ const dispatcher = {
 					}
 				}
 
-				const buildManifest = await cachedBuildManifest(
-					env,
-					projectId,
-					deploymentId,
-				);
+				let buildManifest: BuildManifest | null;
+				try {
+					buildManifest = await cachedBuildManifest(
+						env,
+						projectId,
+						deploymentId,
+						projectKind === "static",
+					);
+				} catch (error) {
+					if (projectKind !== "static") {
+						throw error;
+					}
+					Object.assign(observation, platformDependencyFailure);
+					emit("platform_failure", "unavailable");
+					return new Response(
+						event.method === "HEAD" ? null : "Service Unavailable",
+						{
+							status: 503,
+							headers: { "Cache-Control": "private, no-store" },
+						},
+					);
+				}
 				const dynamicBuildManifest =
 					projectKind === "dynamic" ? buildManifest : null;
 

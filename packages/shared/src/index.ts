@@ -89,3 +89,4 @@ export {
 	type StaticSiteRules,
 } from "./static-rules.js";
 export * from "./asset-content-type.js";
+export { applyStaticHeaders } from "./static-rules.js";
