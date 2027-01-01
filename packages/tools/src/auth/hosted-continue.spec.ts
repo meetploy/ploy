@@ -1,5 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext } from "node:vm";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -202,7 +202,7 @@ async function openTab(
 	const visited: string[] = [];
 	const held = new Map<string, Promise<void>>();
 	let online = true;
-	runInNewContext(script, {
+	const context = createContext({
 		document: {
 			getElementById: (id: string) => elements.get(id) ?? null,
 			querySelectorAll: (selector: string) =>
@@ -239,6 +239,7 @@ async function openTab(
 			}
 		},
 	});
+	runInContext(script, context);
 	/** Until every request has changed the page. */
 	const settle = async () => {
 		await flush();
@@ -257,7 +258,10 @@ async function openTab(
 		error: () => message("error"),
 		waiting: () => elements.get("waiting")?.hidden === false,
 		formShown: () => !element("form").hidden,
-		canContinue: () => !element("continue").disabled,
+		canContinue: () =>
+			!element("continue").disabled && !element("continue").hidden,
+		/** What the page keeps for Continue. */
+		kept: () => runInContext("submitted", context) as typeof A | null,
 		fill: (values: typeof A) => {
 			element("form").values = { ...values };
 		},
@@ -569,6 +573,44 @@ describe("Continue after a sign-up that waits for its address", () => {
 		expect(tab.visited).toEqual([DESTINATION]);
 	});
 
+	it.each(["success", "same account", "another account"])(
+		"keeps the password no longer than it is needed: %s",
+		async (outcome) => {
+			const env = setup();
+			const browser = openBrowser(env.app);
+			const tab = await openTab(browser);
+			expect(tab.kept()).toBeNull();
+			await tab.submit(A);
+			await tab.click("continue");
+			expect(tab.notice()).toContain("Not verified yet");
+			expect(tab.kept()).toEqual(A);
+			await vi.advanceTimersByTimeAsync(5000);
+			await (
+				outcome === "same account" ? browser : openBrowser(env.app)
+			).request(env.verify(A.email));
+			if (outcome === "another account") {
+				await signInElsewhere(env, browser, B);
+			}
+			await tab.click("continue");
+			expect(tab.kept()).toBeNull();
+			expect(tab.canContinue()).toBe(false);
+			expect(tab.visited).toEqual(outcome === "success" ? [DESTINATION] : []);
+			const { length } = tab.requests;
+			await tab.click("continue");
+			expect(tab.requests).toHaveLength(length);
+			if (outcome !== "success") {
+				// The step works again for another sign-up.
+				await browser.post("/signout", {});
+				await tab.click("waiting-back");
+				await tab.submit(C);
+				expect(tab.canContinue()).toBe(true);
+				await openBrowser(env.app).request(env.verify(C.email));
+				await tab.click("continue");
+				expect(tab.visited).toEqual([DESTINATION]);
+			}
+		},
+	);
+
 	it("goes back to the form for a different email", async () => {
 		const env = setup();
 		const tab = await openTab(openBrowser(env.app));
@@ -682,8 +724,14 @@ describe("a sign-in with keepSession", () => {
 		const attempts: string[] = [];
 		const hits: string[] = [];
 		const browser = openBrowser(env.app);
+		// With the cached user on, every other POST deletes its cookie.
+		env.runtime.settings = {
+			...env.runtime.settings,
+			sessionCookieCacheMaxAge: 300,
+		};
 		await signInElsewhere(env, openBrowser(env.app), A);
 		await signInElsewhere(env, browser, B);
+		expect(browser.cookies()).toHaveProperty("ploy_session_data");
 		env.runtime.onSignInAttempt = ({ result }) => attempts.push(result);
 		env.runtime.settings = { ...env.runtime.settings, signInRecords: true };
 		const { rateLimiter } = env.runtime;

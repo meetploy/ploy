@@ -1101,11 +1101,14 @@ async function assertNoCookieSession(
 	}
 	const current = (await findLiveSession(rt, token, payload))?.user;
 	if (current) {
+		// Every other POST drops the cached user. Late, that would be the one of a
+		// newer session.
+		c.header("Set-Cookie", undefined);
 		throw new AuthHttpError(
 			409,
 			email && current.email === normalizeEmail(email)
 				? "You are already signed in, probably in another tab. Continue there, or reload this page."
-				: `This browser is signed in as ${current.email}. Sign out there first, then select Continue again.`,
+				: `This browser is signed in as ${current.email}. To use another account, sign out there first, then sign in.`,
 			"already_signed_in",
 		);
 	}

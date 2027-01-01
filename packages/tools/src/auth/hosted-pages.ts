@@ -231,6 +231,7 @@ let submitted = null;
 function showWaiting(show) {
   if (!waitingBox) return;
   submitted = show ? { email: field("email"), password: field("password") } : null;
+  continueButton.hidden = false;
   form.hidden = show; waitingBox.hidden = !show;
   if (methodsBox) methodsBox.hidden = show;
   if (dividerBox) dividerBox.hidden = show;
@@ -241,13 +242,15 @@ async function continueSignIn() {
     // sign-in. Any session this browser already has stays.
     return await api("signin", { ...submitted, keepSession: true });
   } catch (err) {
-    if (err.code === "already_signed_in") return { notice: err.message };
+    if (err.code === "already_signed_in") return { ended: true, notice: err.message };
     if (err.code !== "email_not_verified") throw err;
     return { early: true, notice: "Not verified yet. Open the link we sent to " + submitted.email + ", then select Continue." };
   }
 }
 if (continueButton) {
-  continueButton.addEventListener("click", () => run(continueSignIn, (data) => {
+  continueButton.addEventListener("click", () => submitted && run(continueSignIn, (data) => {
+    // Signed in, here or before: the password is not needed any more.
+    if (!data.notice || data.ended) { submitted = null; continueButton.hidden = true; }
     if (!data.notice) { setBusy(true); location.assign(cfg.redirectTo); return; }
     showNotice(data.notice);
     // Every try counts toward the sign-in limit of the address.
