@@ -1079,13 +1079,15 @@ async function findLiveSession(
 
 /**
  * Refuse a sign-in with `keepSession` while the browser has a live session, of
- * any account. Unlike `currentUser` this leaves the session cookie alone: the
- * answer can arrive after another tab has signed in.
+ * any account. The answer depends on that session alone: the submitted address
+ * is only compared with the session's own, and never looked up. Unlike
+ * `currentUser` this leaves the session cookie alone: the answer can arrive
+ * after another tab has signed in.
  */
 async function assertNoCookieSession(
 	c: AuthContext,
 	rt: AuthRuntime,
-	email: string,
+	email: string | undefined,
 ): Promise<void> {
 	const token = cookieSessionToken(c, rt);
 	const payload = token ? verifySessionToken(token, rt.secret) : null;
@@ -1100,9 +1102,9 @@ async function assertNoCookieSession(
 	if (current) {
 		throw new AuthHttpError(
 			409,
-			current.email === email
+			email && current.email === normalizeEmail(email)
 				? "You are already signed in, probably in another tab. Continue there, or reload this page."
-				: `This browser is signed in as ${current.email}. Sign out there first to continue with ${email}.`,
+				: `This browser is signed in as ${current.email}. Sign out there first, then select Continue again.`,
 			"already_signed_in",
 		);
 	}
@@ -2854,13 +2856,16 @@ export function createAuthRoutes(
 			const attempt = c.get("signInAttempt");
 			attempt.clientIp = rt.clientIp;
 			const transport = requestedTransport(c, body);
+			if (transport === "cookie" && body.keepSession === true) {
+				// Before anything looks at the address or the password. It reads a
+				// session, so it counts as that and not as a sign-in.
+				await rateLimit(rt, "sessionPerIp", rt.clientIp);
+				await assertNoCookieSession(c, rt, optionalString(body, "email"));
+			}
 			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const email = normalizeEmail(requireString(body, "email", "Email"));
 			const password = requireString(body, "password", "Password");
 			attempt.email = email;
-			if (transport === "cookie" && body.keepSession === true) {
-				await assertNoCookieSession(c, rt, email);
-			}
 			await rateLimit(rt, "signinPerEmail", email);
 			const user = await findUserByEmail(rt, email);
 			if (!user?.password_hash) {

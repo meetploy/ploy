@@ -675,25 +675,127 @@ describe("an answer that comes after the form was changed", () => {
 	);
 });
 
-it("keeps the session of a sign-in that asks for it, and no other", async () => {
-	const env = setup();
-	const attempts: string[] = [];
-	env.runtime.onSignInAttempt = ({ result }) => attempts.push(result);
-	const browser = openBrowser(env.app);
-	await signInElsewhere(env, browser, B);
-	await signInElsewhere(env, openBrowser(env.app), A);
-	attempts.length = 0;
-	const cookies = browser.cookies();
-	const kept = await browser.post("/signin", { ...A, keepSession: true });
-	expect(kept.status).toBe(409);
-	expect(await kept.json()).toMatchObject({ code: "already_signed_in" });
-	expect(kept.headers.getSetCookie()).toEqual([]);
-	expect(browser.cookies()).toEqual(cookies);
-	// It was no sign-in attempt.
-	expect(attempts).toEqual([]);
-	expect((await browser.post("/signin", A)).status).toBe(200);
-	expect(await browser.user()).toBe(A.email);
-	expect(attempts).toEqual(["success"]);
+describe("a sign-in with keepSession", () => {
+	/** A verified A and B, and a browser that is signed in as B. */
+	async function signedInAsB() {
+		const env = setup();
+		const attempts: string[] = [];
+		const hits: string[] = [];
+		const browser = openBrowser(env.app);
+		await signInElsewhere(env, openBrowser(env.app), A);
+		await signInElsewhere(env, browser, B);
+		env.runtime.onSignInAttempt = ({ result }) => attempts.push(result);
+		env.runtime.settings = { ...env.runtime.settings, signInRecords: true };
+		const { rateLimiter } = env.runtime;
+		env.runtime.rateLimiter = {
+			hit: async (key, ...rest) => {
+				hits.push(key.split(":")[2]);
+				return await rateLimiter.hit(key, ...rest);
+			},
+		};
+		const signIn = async (body: object) => {
+			attempts.length = 0;
+			hits.length = 0;
+			return await browser.post("/signin", body);
+		};
+		return { ...env, attempts, hits, browser, signIn };
+	}
+
+	it("answers by the live session alone, whatever address and password come with it", async () => {
+		const { attempts, hits, browser, db, runtime, signIn } =
+			await signedInAsB();
+		// A refresh is due, which `/me` would answer with a new cookie.
+		browser.forget("ploy_session_fresh");
+		const cookies = browser.cookies();
+		const queries: string[] = [];
+		const { query, execute } = runtime.store;
+		runtime.store.query = async <T>(sql: string, params?: unknown[]) => {
+			queries.push(sql);
+			return await query<T>(sql, params);
+		};
+		runtime.store.execute = async (sql, params) => {
+			queries.push(sql);
+			await execute(sql, params);
+		};
+		const answers = [];
+		for (const body of [
+			A,
+			{ ...A, password: "wrong password" },
+			{ ...A, email: "nobody@example.com" },
+			{ email: "not an address" },
+			{},
+		]) {
+			queries.length = 0;
+			const response = await signIn({ ...body, keepSession: true });
+			expect(response.headers.getSetCookie()).toEqual([]);
+			expect(attempts).toEqual([]);
+			expect(hits).toEqual(["sessionPerIp"]);
+			answers.push([response.status, await response.json(), [...queries]]);
+		}
+		// The same answer after the same queries: nothing tells A from nobody.
+		expect(answers[0]).toMatchObject([
+			409,
+			{ code: "already_signed_in" },
+			[
+				expect.stringContaining("ploy_sessions"),
+				expect.stringContaining("ploy_sessions"),
+			],
+		]);
+		for (const answer of answers) {
+			expect(answer).toEqual(answers[0]);
+		}
+		expect(JSON.stringify(answers[0][1])).toContain(B.email);
+		expect(browser.cookies()).toEqual(cookies);
+		expect(db.prepare("SELECT COUNT(*) AS n FROM ploy_sessions").get()).toEqual(
+			{ n: 2 },
+		);
+		const own = await signIn({ ...B, keepSession: true });
+		expect(own.status).toBe(409);
+		expect(await own.json()).toMatchObject({
+			code: "already_signed_in",
+			error: expect.stringContaining("already signed in") as string,
+		});
+	});
+
+	it.each(["expired", "revoked", "none"])(
+		"is an ordinary sign-in when the session is: %s",
+		async (state) => {
+			const { attempts, browser, db, signIn } = await signedInAsB();
+			if (state === "expired") {
+				db.exec("UPDATE ploy_sessions SET expires_at = '2020-01-01T00:00:00Z'");
+			} else if (state === "revoked") {
+				db.exec("UPDATE ploy_sessions SET revoked = 1");
+			} else {
+				browser.forget(SESSION_COOKIE);
+			}
+			const wrong = { ...A, password: "wrong password", keepSession: true };
+			const unknown = { ...wrong, email: "nobody@example.com" };
+			const refused = await signIn(wrong);
+			expect(refused.status).toBe(401);
+			expect(attempts).toEqual(["wrong_password"]);
+			const alike = await signIn(unknown);
+			expect(alike.status).toBe(401);
+			expect(await alike.json()).toEqual(await refused.json());
+			expect((await signIn({ ...A, keepSession: true })).status).toBe(200);
+			expect(attempts).toEqual(["success"]);
+			expect(await browser.user()).toBe(A.email);
+		},
+	);
+
+	it.each([{}, { keepSession: false }, { keepSession: "true" }])(
+		"is off with %j: the new session replaces the one before",
+		async (field) => {
+			const { browser, hits, signIn } = await signedInAsB();
+			expect((await signIn({ ...A, ...field })).status).toBe(200);
+			// Then the sign-in record, which a kept session does not write.
+			expect(hits.slice(0, 3)).toEqual([
+				"credentialPerIp",
+				"signinPerEmail",
+				"signInRecord",
+			]);
+			expect(await browser.user()).toBe(A.email);
+		},
+	);
 });
 
 it("goes on at once after a sign-up that needs no verification", async () => {
