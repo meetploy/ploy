@@ -24,6 +24,8 @@ import {
 } from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
+import type { StaticSiteOptions } from "@meetploy/shared";
+
 const MAX_WORKER_BUNDLE_BYTES =
 	MAX_DYNAMIC_WORKER_CODE_BYTES - DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES;
 
@@ -606,6 +608,7 @@ export async function uploadToS3(
 	projectKind?: "static" | "dynamic",
 	options?: {
 		assetsDir?: string;
+		staticAssets?: StaticSiteOptions;
 	},
 ): Promise<UploadResult> {
 	try {
@@ -744,16 +747,22 @@ export async function uploadToS3(
 				: buildAssetIndex(assetsPrefix, assetFiles);
 			if (staticAssetIndex) {
 				await uploadAssetIndex(s3Client, bucket, prefix, staticAssetIndex);
+				uploadedFiles++;
+			}
+			if (!isDynamic && (staticAssetIndex || options?.staticAssets)) {
 				await putGzippedJson(
 					s3Client,
 					bucket,
 					`${prefix}/ploy-manifest.json`,
 					JSON.stringify({
 						version: 1,
-						assets: { index: ASSET_INDEX_OBJECT_NAME },
+						assets: {
+							...options?.staticAssets,
+							index: staticAssetIndex ? ASSET_INDEX_OBJECT_NAME : undefined,
+						},
 					}),
 				);
-				uploadedFiles += 2;
+				uploadedFiles++;
 			}
 		} else {
 			logger.info(

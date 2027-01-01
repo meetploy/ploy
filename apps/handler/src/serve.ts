@@ -87,6 +87,7 @@ import {
 	runAuthHook,
 	NEXTJS_CACHE_FACADE_NAME,
 	NEXTJS_CACHE_RUNTIME_CODE,
+	serveStaticSite,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -2420,7 +2421,8 @@ export async function tryServeDynamicAsset(
 	manifest: BuildManifest,
 	{ staticSite = false }: { staticSite?: boolean } = {},
 ): Promise<Response | null> {
-	if (request.method !== "GET" && request.method !== "HEAD") {
+	const readOnly = request.method === "GET" || request.method === "HEAD";
+	if (!staticSite && !readOnly) {
 		return null;
 	}
 	// Fetch-cache keys are extensionless exact objects, never HTML/SPA fallbacks.
@@ -2430,7 +2432,9 @@ export async function tryServeDynamicAsset(
 		return asset ? buildAssetResponse(asset, pathname, 200, request) : null;
 	}
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
-	const assetIndex = await getAssetIndex(s3Client, fsDir, manifest);
+	const assetIndex = readOnly
+		? await getAssetIndex(s3Client, fsDir, manifest)
+		: null;
 	const fetchAsset = async (
 		filePath: string,
 		status = 200,
@@ -2444,13 +2448,22 @@ export async function tryServeDynamicAsset(
 			assetIndex,
 		);
 
-	// Static sites keep their original lookup: `<path>/index.html`, then the
-	// root `index.html` for any extensionless miss.
+	if (staticSite) {
+		if (!assetObjectKey(fsDir, pathname)) {
+			return null;
+		}
+		return await serveStaticSite(
+			request,
+			pathname,
+			manifest.assets ?? {},
+			fetchAsset,
+		);
+	}
 	const assetCandidates =
 		manifest.assets?.htmlHandling === "none" || hasExtension
 			? [pathname]
 			: [
-					...(pathname.endsWith("/") || staticSite ? [] : [`${pathname}.html`]),
+					...(pathname.endsWith("/") ? [] : [`${pathname}.html`]),
 					pathname.endsWith("/")
 						? `${pathname}index.html`
 						: `${pathname}/index.html`,
@@ -2464,10 +2477,8 @@ export async function tryServeDynamicAsset(
 	}
 
 	if (
-		staticSite
-			? !hasExtension
-			: manifest.assets?.notFoundHandling === "single-page-application" &&
-				shouldTreatAsNavigationRequest(request, pathname)
+		manifest.assets?.notFoundHandling === "single-page-application" &&
+		shouldTreatAsNavigationRequest(request, pathname)
 	) {
 		const fallbackAsset = await fetchAsset("/index.html");
 		if (fallbackAsset) {

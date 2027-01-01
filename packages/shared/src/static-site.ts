@@ -1,0 +1,119 @@
+export interface StaticSiteOptions {
+	notFoundHandling?: "none" | "404-page" | "single-page-application";
+}
+
+type ReadAsset = (path: string, status: number) => Promise<Response | null>;
+
+// A document can contain dots (e.g. /users/john.doe). A missing subresource
+// must not turn into HTML, even when opened directly in the browser.
+const FILE_EXTENSION =
+	/\.(?:[cm]?js|css|map|json|xml|txt|webmanifest|wasm|ico|png|jpe?g|gif|bmp|tiff?|svgz?|avif|webp|woff2?|otf|ttf|eot|pdf|zip|gz|mp[34]|webm|mov|ogg|wav|m4[av]|csv|md)$/i;
+
+function isPage(request: Request, path: string): boolean {
+	const last = path.slice(path.lastIndexOf("/") + 1);
+	if (FILE_EXTENSION.test(last)) {
+		return false;
+	}
+	const accept = request.headers.get("Accept")?.toLowerCase();
+	const destination = request.headers.get("Sec-Fetch-Dest");
+	if (
+		destination === "document" ||
+		destination === "iframe" ||
+		accept?.includes("text/html") ||
+		request.headers.get("Sec-Fetch-Mode") === "navigate"
+	) {
+		return true;
+	}
+	if (
+		(destination && destination !== "empty") ||
+		(accept && (accept.includes("json") || !accept.includes("*/*")))
+	) {
+		return false;
+	}
+	return !last.startsWith(".");
+}
+
+async function nearestNotFound(
+	path: string,
+	read: ReadAsset,
+): Promise<Response | null> {
+	// Older deployments probe storage. Bound the number of lookups even on
+	// adversarially deep URLs, and always try the root error page.
+	let directory = path.slice(0, path.lastIndexOf("/"));
+	for (let depth = 0; directory && depth < 8; depth++) {
+		const page = await read(`${directory}/404.html`, 404);
+		if (page) {
+			return page;
+		}
+		directory = directory.slice(0, directory.lastIndexOf("/"));
+	}
+	return await read("/404.html", 404);
+}
+
+/** Resolve a decoded static path without ever falling through to a worker. */
+export async function serveStaticSite(
+	request: Request,
+	path: string,
+	options: StaticSiteOptions,
+	read: ReadAsset,
+): Promise<Response> {
+	const head = request.method === "HEAD";
+	if (request.method !== "GET" && !head) {
+		return new Response("Method Not Allowed", {
+			status: 405,
+			headers: { Allow: "GET, HEAD" },
+		});
+	}
+	const missing = () =>
+		new Response(head ? null : "Not Found", { status: 404 });
+	const directory = path.endsWith("/");
+	const pageRequest = isPage(request, path);
+	if (!directory) {
+		const exact = await read(path, 200);
+		if (exact) {
+			return exact;
+		}
+		if (!pageRequest) {
+			return missing();
+		}
+		const flat = await read(`${path}.html`, 200);
+		if (flat) {
+			return flat;
+		}
+	}
+	const index = await read(
+		directory ? `${path}index.html` : `${path}/index.html`,
+		200,
+	);
+	if (index) {
+		if (directory) {
+			return index;
+		}
+		// Relative links in directory indexes resolve against the trailing slash.
+		await index.body?.cancel();
+		const url = new URL(request.url);
+		return new Response(null, {
+			status: 308,
+			headers: {
+				Location: `${url.pathname.replace(/^\/+/, "/")}/${url.search}`,
+			},
+		});
+	}
+	if (directory && path !== "/") {
+		const flat = await read(`${path.slice(0, -1)}.html`, 200);
+		if (flat) {
+			return flat;
+		}
+	}
+	const mode = options.notFoundHandling;
+	if (mode === "none" || !pageRequest) {
+		return missing();
+	}
+	if (mode !== "single-page-application") {
+		const page = await nearestNotFound(path, read);
+		if (page || mode === "404-page") {
+			return page ?? missing();
+		}
+	}
+	return (path !== "/" && (await read("/index.html", 200))) || missing();
+}

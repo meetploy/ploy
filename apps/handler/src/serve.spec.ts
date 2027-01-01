@@ -286,56 +286,183 @@ describe("tryServeDynamicAsset", () => {
 	describe("static sites", () => {
 		const staticSite = { staticSite: true };
 
-		it("serves directory indexes and falls back to the root index", async () => {
-			const store = createAssetStore(
-				indexed(["/index.html", "/docs/index.html", "/about.html"]),
-			);
+		it.each([true, false])(
+			"resolves static routes with index=%s",
+			async (withIndex) => {
+				const paths = [
+					"/index.html",
+					"/docs/index.html",
+					"/about.html",
+					"/both.html",
+					"/both/index.html",
+					"/exact",
+					"/exact.html",
+					"/v1.2/docs.html",
+				];
+				const store = createAssetStore(indexed(paths));
+				const manifest = withIndex ? indexedManifest : { version: 1 };
+				const visit = (path: string, headers: Record<string, string> = {}) =>
+					serve(store, path, manifest, headers, staticSite);
+				for (const [path, file] of Object.entries({
+					"/": "/index.html",
+					"/exact": "/exact",
+					"/about": "/about.html",
+					"/about/": "/about.html",
+					"/docs/": "/docs/index.html",
+					"/both": "/both.html",
+					"/both/": "/both/index.html",
+					"/v1.2/docs": "/v1.2/docs.html",
+					"/v1.2/other": "/index.html",
+					"/settings": "/index.html",
+					"/users/john.doe": "/index.html",
+				})) {
+					const page = await visit(path);
+					expect(await page?.text(), path).toBe(`body of ${file}`);
+					expect(page?.status).toBe(200);
+				}
+				for (const headers of [
+					{ Accept: "text/html" },
+					{ "Sec-Fetch-Dest": "document" },
+				] as Record<string, string>[]) {
+					expect(await (await visit("/users/john.doe", headers))?.text()).toBe(
+						"body of /index.html",
+					);
+					for (const file of ["/missing.png", "/missing.js", "/missing.css"]) {
+						expect((await visit(file, headers))?.status).toBe(404);
+					}
+				}
+				expect(
+					(await visit("/api/users", { Accept: "application/json" }))?.status,
+				).toBe(404);
+				const request = (method: string, headers?: HeadersInit) =>
+					tryServeDynamicAsset(
+						store.s3Client,
+						store.fsDir,
+						"/about",
+						new Request("https://app.example/about", { method, headers }),
+						manifest,
+						staticSite,
+					);
+				const head = await request("HEAD");
+				expect(head?.status).toBe(200);
+				expect(head?.body).toBeNull();
+				expect(head?.headers.get("Cache-Control")).toBe(
+					"public, max-age=0, must-revalidate",
+				);
+				const etag = head!.headers.get("ETag")!;
+				expect((await request("GET", { "If-None-Match": etag }))?.status).toBe(
+					304,
+				);
+				const post = await request("POST");
+				expect(post?.status).toBe(405);
+				expect(post?.headers.get("Allow")).toBe("GET, HEAD");
+				const redirect = await tryServeDynamicAsset(
+					store.s3Client,
+					store.fsDir,
+					"/docs",
+					new Request("https://app.example/docs?dpl=pin&x=1"),
+					manifest,
+					staticSite,
+				);
+				expect(redirect?.status).toBe(308);
+				expect(redirect?.headers.get("Location")).toBe("/docs/?dpl=pin&x=1");
+				if (!withIndex) {
+					expect(store.s3Client.getObject).not.toHaveBeenCalled();
+				}
+			},
+		);
 
-			const docs = await serve(store, "/docs", indexedManifest, {}, staticSite);
-			expect(await docs?.text()).toBe("body of /docs/index.html");
+		it.each([true, false])(
+			"prefers the nearest error page unless configured otherwise with index=%s",
+			async (withIndex) => {
+				const store = createAssetStore(
+					indexed(["/index.html", "/docs/404.html", "/404.html"]),
+				);
+				const visit = (
+					path: string,
+					notFoundHandling?: "none" | "404-page" | "single-page-application",
+				) =>
+					serve(
+						store,
+						path,
+						{
+							version: 1,
+							assets: {
+								...(withIndex ? indexedManifest.assets : {}),
+								notFoundHandling,
+							},
+						},
+						{},
+						staticSite,
+					);
+				expect(await (await visit("/404"))?.text()).toBe("body of /404.html");
+				for (const path of ["/docs/a/b", "/docs/a/"]) {
+					const page = await visit(path);
+					expect(page?.status).toBe(404);
+					expect(await page?.text()).toBe("body of /docs/404.html");
+				}
+				const missing = await visit("/missing");
+				expect(missing?.status).toBe(404);
+				expect(await missing?.text()).toBe("body of /404.html");
+				expect(await (await visit("/missing", "none"))?.text()).toBe(
+					"Not Found",
+				);
+				expect(
+					await (await visit("/missing", "single-page-application"))?.text(),
+				).toBe("body of /index.html");
+				expect((await visit("/missing", "404-page"))?.status).toBe(404);
+			},
+		);
 
-			// No `.html` candidate and no Accept header needed for the fallback.
-			const about = await serve(
-				store,
-				"/about",
-				indexedManifest,
-				{},
-				staticSite,
-			);
-			expect(await about?.text()).toBe("body of /index.html");
-			expect(about?.headers.get("Cache-Control")).toBe(
-				"public, max-age=0, must-revalidate",
-			);
-
-			expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(2);
+		it("never starts a worker on a legacy static site", async () => {
+			const get = vi.fn();
+			const env = {
+				loader: { get },
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://s3.local",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "key",
+				S3_SECRET_ACCESS_KEY: "secret",
+				s3: {
+					fetch: async (url: string | Request) =>
+						String(url).endsWith("/assets/404.html")
+							? new Response("error page")
+							: new Response("missing", { status: 404 }),
+				},
+				memoryCache: {
+					read: async () => ({
+						manifest: null,
+						deployment: {
+							projectId: "project",
+							deploymentId: "deployment",
+							organizationId: "org",
+							projectKind: "static",
+						},
+					}),
+				},
+			};
+			const visit = (method: string) =>
+				serveModule.default.fetch(
+					new Request("https://site.example/missing?dpl=deployment", {
+						method,
+					}),
+					env as never,
+					{} as never,
+				);
+			const page = await visit("GET");
+			expect(page.status).toBe(404);
+			expect(await page.text()).toBe("error page");
+			expect((await visit("POST")).status).toBe(405);
+			expect(get).not.toHaveBeenCalled();
 		});
 
 		it("skips storage for indexed misses", async () => {
 			const store = createAssetStore(indexed(["/index.html"]));
-
 			expect(
-				await serve(store, "/missing.png", indexedManifest, {}, staticSite),
-			).toBeNull();
+				(await serve(store, "/missing.png", indexedManifest, {}, staticSite))
+					?.status,
+			).toBe(404);
 			expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
-		});
-
-		it("probes storage for builds without an index", async () => {
-			const store = createAssetStore({ "assets/index.html": "home" });
-
-			const response = await serve(
-				store,
-				"/settings",
-				{ version: 1 },
-				{},
-				staticSite,
-			);
-
-			expect(await response?.text()).toBe("home");
-			expect(store.s3Client.getObject).not.toHaveBeenCalled();
-			expect(store.s3Client.getObjectResponse.mock.calls).toEqual([
-				[`${store.fsDir}assets/settings/index.html`],
-				[`${store.fsDir}assets/index.html`],
-			]);
 		});
 	});
 

@@ -496,6 +496,36 @@ describe("upload service", () => {
 				);
 			});
 
+			test.each([true, false])(
+				"persists explicit static fallbacks with index=%s",
+				async (withIndex) => {
+					await writeFile(join(testDir, "index.html"), "Home");
+					if (!withIndex) {
+						vi.mocked(serializeAssetIndex).mockReturnValueOnce(null);
+					}
+					const result = await uploadToS3(
+						testDir,
+						testRepositoryId,
+						testDeploymentId,
+						"static",
+						{ staticAssets: { notFoundHandling: "none" } },
+					);
+					expect(result.success).toBe(true);
+					expect(result.uploadedFiles).toBe(withIndex ? 3 : 2);
+					expect(
+						sentJson(
+							`sites/${testRepositoryId}/${testDeploymentId}/ploy-manifest.json`,
+						),
+					).toEqual({
+						version: 1,
+						assets: {
+							notFoundHandling: "none",
+							...(withIndex ? { index: ASSET_INDEX_OBJECT_NAME } : {}),
+						},
+					});
+				},
+			);
+
 			test("writes no manifest for static builds without an index", async () => {
 				await writeFile(join(testDir, "index.html"), "<p>home</p>");
 				vi.mocked(serializeAssetIndex).mockReturnValueOnce(null);

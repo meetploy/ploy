@@ -83,3 +83,4 @@ export * from "./boat-recipe-maintenance.js";
 export * from "./email-compose.js";
 export * from "./safe-callback-url.js";
 export * from "./cache-usage.js";
+export * from "./static-site.js";

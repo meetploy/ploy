@@ -128,8 +128,21 @@ build: npm run build:production
 **Type:** `object`
 **Required:** No
 
-Configures uploaded static assets for dynamic projects such as Vite
-apps. Set static asset behavior here in `ploy.yaml`.
+For `kind: static`, Ploy serves files without running a worker. For `/about`,
+it looks for the exact file, then `about.html`, then `about/index.html`. A
+directory index redirects to `/about/` so relative links resolve correctly.
+`/about/` tries the directory index first, then `about.html`.
+
+For missing pages, Ploy serves the nearest `404.html` with status 404. Without
+one it serves the root `index.html` for single-page apps, including routes like
+`/users/john.doe`. Missing scripts, styles, images and JSON API requests don't
+fall back to the home page.
+
+To override that behavior, set `assets.not_found_handling` to `404-page`
+(never fall back to the home page), `single-page-application` (prefer the
+home page even if `404.html` exists), or `none` (plain 404).
+
+For dynamic projects, you can also control which requests go to your worker:
 
 ```yaml
 assets:
