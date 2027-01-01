@@ -3459,6 +3459,7 @@ const dispatcher = {
 		// An `isr` deployment's wrapper sets x-ploy-cache itself (and drops any
 		// the app sets), so only then does it pass the x-ploy-* filter below.
 		let keepsNextjsCacheHeader = false;
+		let protectedHost = false;
 		let scope: Pick<
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
@@ -3739,6 +3740,7 @@ const dispatcher = {
 						headers: serviceCallerHeaders(init?.headers, requestLogs),
 					}),
 			};
+			protectedHost = Boolean(deployment.accessProtection);
 			const signedFile = await handleAppSignedFileRequest(
 				event,
 				env,
@@ -4319,7 +4321,10 @@ const dispatcher = {
 			console.error("[handler] Uncaught error");
 			return new Response("Internal Server Error", {
 				status: 500,
-				headers: { [REQUEST_LOGS_HEADER]: "off" },
+				headers: {
+					[REQUEST_LOGS_HEADER]: "off",
+					"Cache-Control": "private, no-store",
+				},
 			});
 		} finally {
 			// Afterwards, so that a request for an old copy still finds it.
@@ -4340,6 +4345,14 @@ const dispatcher = {
 			observation.error_code = "unknown";
 		}
 		response = withRequestAttribution(response, requestId, observation);
+		// The shared edge cache runs before deployment access checks. Override
+		// asset and worker cache policies here, including on early responses.
+		if (protectedHost) {
+			response.headers.set("Cache-Control", "private, no-store");
+			response.headers.delete("CDN-Cache-Control");
+			response.headers.delete("Surrogate-Control");
+			response.headers.delete("Souin-Cache-Control");
+		}
 		if (requestLogs !== "full") {
 			response.headers.set(REQUEST_LOGS_HEADER, "off");
 		}
