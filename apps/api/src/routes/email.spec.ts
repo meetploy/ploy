@@ -313,6 +313,40 @@ describe("email access", () => {
 		expect(existing?.receiveOnlyStatus).toBeNull();
 	});
 
+	/** The mode a domain is stored in; fails when no row is stored. */
+	async function storedReceiveOnly(domain: string): Promise<boolean> {
+		const row = await db.query.emailDomain.findFirst({
+			where: { domain, organizationId },
+			columns: { receiveOnlyStatus: true },
+		});
+		if (!row) {
+			throw new Error(`${domain} is not stored`);
+		}
+		return row.receiveOnlyStatus !== null;
+	}
+
+	test.each([
+		["domains", "receive-only-domains", false],
+		["receive-only-domains", "domains", true],
+	])("a domain added through %s keeps its mode", async (won, lost, mode) => {
+		const name = `${won}-${key}.example.com`;
+		const base = `/orgs/${organizationId}/email`;
+		const winner = await call(ownerId, "POST", `${base}/${won}`, {
+			domain: name,
+		});
+		expect(winner.status).toBe(201);
+		const loser = await call(ownerId, "POST", `${base}/${lost}`, {
+			domain: name,
+		});
+		expect(loser.status).toBe(409);
+		expect(await storedReceiveOnly(name)).toBe(mode);
+
+		await db
+			.delete(tables.emailDomain)
+			.where(eq(tables.emailDomain.domain, name));
+		await expect(storedReceiveOnly(name)).rejects.toThrow("is not stored");
+	});
+
 	test("one of two concurrent registrations wins, in its own mode", async () => {
 		const name = `race-${key}.example.com`;
 		const base = `/orgs/${organizationId}/email`;
@@ -324,10 +358,7 @@ describe("email access", () => {
 		expect([ordinary.status, receiveOnly.status].sort()).toEqual([201, 409]);
 		const loser = ordinary.status === 409 ? ordinary : receiveOnly;
 		expect(await loser.json()).toEqual({ code: "domain_taken" });
-		const row = await db.query.emailDomain.findFirst({
-			where: { domain: { eq: name } },
-		});
-		expect(row?.receiveOnlyStatus !== null).toBe(receiveOnly.status === 201);
+		expect(await storedReceiveOnly(name)).toBe(receiveOnly.status === 201);
 	});
 
 	test("the ploy.email domain cannot be removed", async () => {
