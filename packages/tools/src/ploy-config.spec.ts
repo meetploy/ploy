@@ -311,22 +311,87 @@ describe("validatePloyConfig nextjs isr cache", () => {
 	);
 });
 
-describe("validatePloyConfig static response rules", () => {
+describe("validatePloyConfig static hosting", () => {
+	const site = { kind: "static", build: "pnpm build" } as const;
 	test("validates static rules and rejects worker use", () => {
 		const assets = {
 			headers: { "/*": { "Content-Security-Policy": "default-src 'self'" } },
 			redirects: [{ from: "/old", to: "/new" }],
 		};
-		const config: PloyConfig = { kind: "static", build: "vite build", assets };
-		expect(validatePloyConfig(config).assets).toEqual(assets);
-		expect(() => validatePloyConfig({ ...config, kind: "dynamic" })).toThrow(
+		expect(validatePloyConfig({ ...site, assets }).assets).toEqual(assets);
+		expect(() => validatePloyConfig({ kind: "dynamic", assets })).toThrow(
 			/require kind: static/,
 		);
 		expect(() =>
 			validatePloyConfig({
-				...config,
+				...site,
 				assets: { headers: { "/*": { "Set-Cookie": "bad" } } },
 			}),
 		).toThrow(/assets.headers/);
+	});
+	test.each([
+		["db", { db: { DATA: "data" } }],
+		["queue", { queue: { TASKS: "tasks" } }],
+		["workflow", { workflow: { JOB: "job" } }],
+		["cron", { cron: { DAILY: "0 0 * * *" } }],
+		["cache", { cache: { CACHE: "cache" } }],
+		["state", { state: { STATE: "state" } }],
+		["fs", { fs: { FILES: "files" } }],
+		["sandbox", { sandbox: { BOX: "box" } }],
+		["timer", { timer: { TIMER: "timer" } }],
+		["service", { service: { API: "api" } }],
+		["ai", { ai: true }],
+		["agentSDK", { agentSDK: true }],
+	] as const)("names the unsupported %s setting", (name, settings) => {
+		expect(() => validatePloyConfig({ ...site, ...settings })).toThrow(
+			new RegExp(`kind: static.*${name}`),
+		);
+		expect(() =>
+			validatePloyConfig({ kind: "worker", ...settings }),
+		).not.toThrow();
+	});
+
+	test("permits managed auth with or without its database, analytics and disabled bindings", () => {
+		const config = {
+			...site,
+			auth: { binding: "AUTH_DB" },
+			analytics: true,
+			ai: false,
+			agentSDK: false,
+			queue: {},
+			assets: { not_found_handling: "404-page" },
+		} as const;
+		expect(validatePloyConfig(config)).toMatchObject(config);
+		const db = { AUTH_DB: "accounts" };
+		expect(validatePloyConfig({ ...config, db })).toMatchObject({
+			...config,
+			db,
+		});
+		expect(() =>
+			validatePloyConfig({ ...config, db: { ...db, DATA: "data" } }),
+		).toThrow(/kind: static.*db/);
+	});
+
+	test.each([
+		".",
+		"./",
+		"././",
+		"",
+		"  ",
+		"/",
+		"./node_modules/app",
+		"public/.GIT",
+		".env.dev",
+		"D:/public",
+		"dir\\out",
+	])('rejects unsafe static out "%s"', (out) => {
+		expect(() => validatePloyConfig({ ...site, out })).toThrow(/'out'/);
+	});
+
+	test("allows relative output directories and leaves worker output rules alone", () => {
+		expect(validatePloyConfig({ ...site, out: "./public/dist/" }).out).toBe(
+			"./public/dist",
+		);
+		expect(validatePloyConfig({ kind: "worker", out: "." }).out).toBe(".");
 	});
 });

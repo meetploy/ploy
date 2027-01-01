@@ -1,3 +1,4 @@
+import { getAssetContentType } from "./asset-content-type.js";
 import { applyStaticHeaders } from "./static-rules.js";
 
 import type { StaticSiteRules } from "./static-rules.js";
@@ -10,12 +11,16 @@ type ReadAsset = (path: string, status: number) => Promise<Response | null>;
 
 // A document can contain dots (e.g. /users/john.doe). A missing subresource
 // must not turn into HTML, even when opened directly in the browser.
-const FILE_EXTENSION =
-	/\.(?:[cm]?js|css|map|json|xml|txt|webmanifest|wasm|ico|png|jpe?g|gif|bmp|tiff?|svgz?|avif|webp|woff2?|otf|ttf|eot|pdf|zip|gz|mp[34]|webm|mov|ogg|wav|m4[av]|csv|md)$/i;
+function isFile(path: string): boolean {
+	const type = getAssetContentType(path);
+	return type === "application/octet-stream"
+		? /\.(?:cjs|svgz|tiff?)$/i.test(path)
+		: !type.startsWith("text/html");
+}
 
 function isPage(request: Request, path: string): boolean {
 	const last = path.slice(path.lastIndexOf("/") + 1);
-	if (FILE_EXTENSION.test(last)) {
+	if (isFile(last)) {
 		return false;
 	}
 	const accept = request.headers.get("Accept")?.toLowerCase();

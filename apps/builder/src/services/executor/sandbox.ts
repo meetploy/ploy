@@ -34,6 +34,7 @@ import {
 	BuildLogLevel,
 	type BuildMachineType,
 } from "@meetploy/shared/build-enums";
+import { validateStaticConfig } from "@meetploy/tools/build";
 import {
 	requestSandbox,
 	SandboxControlError,
@@ -938,6 +939,12 @@ export async function executeBuild(
 		const ployConfig = result.ployConfig
 			? validateBuiltPloyConfig(result.ployConfig as PloyConfig)
 			: null;
+		if ((ployConfig?.kind ?? job.projectKind) === "static") {
+			validateStaticConfig({
+				...ployConfig,
+				out: ployConfig?.out ?? job.customOutDir,
+			});
+		}
 		built = true;
 		return {
 			...result,

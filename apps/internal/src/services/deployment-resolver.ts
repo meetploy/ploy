@@ -518,6 +518,7 @@ async function resolveProjectBindings(
 			where: { id: { eq: deploymentId } },
 			columns: {
 				id: true,
+				kind: true,
 				commitSha: true,
 				createdAt: true,
 				status: true,
@@ -658,10 +659,10 @@ async function resolveProjectBindings(
 	return {
 		projectId: project.id,
 		deploymentId,
-		projectKind: project.kind,
+		projectKind: deployment?.kind ?? project.kind,
 		staticAssetFallback:
 			opts.includeStaticFallback &&
-			project.kind === "static" &&
+			(deployment?.kind ?? project.kind) === "static" &&
 			deployment?.skewProtection &&
 			deployment.status === DeploymentStatus.SUCCESS
 				? await previousStaticAssetDeployment(project.id, deployment)
@@ -1709,10 +1710,10 @@ async function previousStaticAssetDeployment(
 			createdAt: { lt: current.createdAt },
 		},
 		orderBy: { createdAt: "desc" },
-		columns: { id: true, createdAt: true, skewProtection: true },
+		columns: { id: true, createdAt: true, skewProtection: true, kind: true },
 	});
 	// Never skip an opted-out build to reach further into the history.
-	if (!previous?.skewProtection) {
+	if (!previous?.skewProtection || previous.kind === "dynamic") {
 		return undefined;
 	}
 	const expiresAt = previous.createdAt.getTime() + maxAge;

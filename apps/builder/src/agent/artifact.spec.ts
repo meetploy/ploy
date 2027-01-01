@@ -6,6 +6,7 @@ import {
 	rm,
 	symlink,
 	writeFile,
+	readdir,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -140,4 +141,28 @@ describe("build artifacts", () => {
 			),
 		).rejects.toThrow("cycle");
 	});
+});
+
+test("static artifacts exclude private entries and links before materializing them", async () => {
+	const root = await temporary();
+	const output = join(root, "dist");
+	const dest = await temporary();
+	await mkdir(join(output, "node_modules"), { recursive: true });
+	await mkdir(join(output, ".git"));
+	await mkdir(join(output, ".well-known"));
+	await writeFile(join(output, "index.html"), "home");
+	await writeFile(join(output, ".env.local"), "private");
+	await symlink(".env.local", join(output, "alias"));
+	await symlink(root, join(output, "cycle"));
+	await symlink("missing", join(output, "dangling"));
+	const pack = join(root, "result.pack");
+	await packArtifact(pack, { output }, root, DEFAULT_ARTIFACT_LIMITS, true);
+	await unpackArtifact(
+		Readable.toWeb(createReadStream(pack)) as ReadableStream<Uint8Array>,
+		dest,
+	);
+	expect((await readdir(join(dest, "output"))).sort()).toEqual([
+		".well-known",
+		"index.html",
+	]);
 });

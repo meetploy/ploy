@@ -27,6 +27,67 @@ import {
 
 import type { EmailComposeConfig, StaticSiteRules } from "@meetploy/shared";
 
+export function isPrivateStaticEntry(name: string): boolean {
+	return /^(?:\.git$|node_modules$|\.env)/i.test(name);
+}
+
+/** Also applies to the dashboard's output directory when ploy.yaml omits out. */
+export function validateStaticOutputPath(out: string): void {
+	const parts = out.split("/");
+	if (
+		!out.trim() ||
+		out.startsWith("/") ||
+		/[\\:\0]/.test(out) ||
+		parts.every((part) => !part || part === ".") ||
+		parts.some((part) => part === ".." || isPrivateStaticEntry(part))
+	) {
+		throw new Error(
+			"Static 'out' must be a dedicated relative directory inside the project, such as 'out', 'dist' or 'build'. Do not use the project root, .git, node_modules or .env*.",
+		);
+	}
+}
+
+export function validateStaticConfig(
+	config: PloyConfig,
+	configFile = "ploy.yaml",
+): void {
+	if (config.out !== undefined) {
+		validateStaticOutputPath(config.out);
+	}
+	const unsupported: string[] = [];
+	if (
+		Object.keys(config.db ?? {}).some((name) => name !== config.auth?.binding)
+	) {
+		unsupported.push("db (except auth.binding)");
+	}
+	for (const field of [
+		"queue",
+		"workflow",
+		"cron",
+		"cache",
+		"state",
+		"fs",
+		"sandbox",
+		"timer",
+		"service",
+	] as const) {
+		if (Object.keys(config[field] ?? {}).length) {
+			unsupported.push(field);
+		}
+	}
+	if (config.ai) {
+		unsupported.push("ai");
+	}
+	if (config.agentSDK) {
+		unsupported.push("agentSDK");
+	}
+	if (unsupported.length) {
+		throw new Error(
+			`Unsupported settings for kind: static in ${configFile}: ${unsupported.join(", ")}. Remove them or use a worker project.`,
+		);
+	}
+}
+
 /**
  * Service binding config that targets another project in the same
  * organization. A service binding value can be either a simple project name
@@ -1174,6 +1235,10 @@ export function validatePloyConfig(
 	}
 
 	validateEmailConfig(config.email, configFile);
+
+	if (config.kind === "static") {
+		validateStaticConfig(validatedConfig, configFile);
+	}
 
 	return validatedConfig;
 }

@@ -1319,6 +1319,8 @@ export const deployment = snakeCase.table(
 		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
+		// Older deployments use the project kind.
+		kind: projectKindEnum(),
 		commitSha: text().notNull(),
 		commitMessage: text(),
 		branch: text().notNull().default("main"),

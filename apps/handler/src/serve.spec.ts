@@ -516,13 +516,49 @@ describe("tryServeDynamicAsset", () => {
 		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		["/index.HTML", "text/html; charset=utf-8"],
+		["/feed.xml", "application/xml; charset=utf-8"],
+		["/site.webmanifest", "application/manifest+json; charset=utf-8"],
+		["/file.pdf", "application/pdf"],
+		["/movie.Mp4", "video/mp4"],
+		["/clip.webm", "video/webm"],
+		["/sound.mp3", "audio/mpeg"],
+		["/picture.avif", "image/avif"],
+		["/photo.PNG", "image/png"],
+		["/lib.wasm", "application/wasm"],
+		["/app.js.map", "application/json; charset=utf-8"],
+		["/README.md", "text/markdown; charset=utf-8"],
+		["/report.csv", "text/csv; charset=utf-8"],
+		["/app.mjs", "application/javascript; charset=utf-8"],
+		["/style.css", "text/css; charset=utf-8"],
+		["/unknown.constructor", "application/octet-stream"],
+	])(
+		"serves %s with the right type with and without an index",
+		async (path, type) => {
+			for (const manifest of [indexedManifest, { version: 1 }]) {
+				const store = createAssetStore(indexed([path]));
+				const response = await serve(
+					store,
+					path,
+					manifest,
+					{},
+					{ staticSite: true },
+				);
+				expect(response?.headers.get("Content-Type")).toBe(type);
+			}
+		},
+	);
+
 	it("fetches only the indexed candidate", async () => {
 		const store = createAssetStore(indexed(["/docs/index.html"]));
 
 		const response = await serve(store, "/docs", indexedManifest);
 
 		expect(await response?.text()).toBe("body of /docs/index.html");
-		expect(response?.headers.get("Content-Type")).toBe("text/html");
+		expect(response?.headers.get("Content-Type")).toBe(
+			"text/html; charset=utf-8",
+		);
 		expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(1);
 		expect(store.s3Client.getObjectResponse).toHaveBeenCalledWith(
 			`${store.fsDir}assets/docs/index.html`,
@@ -4542,4 +4578,80 @@ describe("sandbox launch TTL of a loaded worker", () => {
 			launch: { ttlSeconds: TASK_TTL_SECONDS },
 		});
 	});
+});
+
+describe("protected response caching", () => {
+	it.each(["static", "dynamic", "worker"])(
+		"keeps signed-in %s responses out of shared caches",
+		async (source) => {
+			const url = "https://private.example/assets/app-abcd1234.js";
+			const get = vi.fn(() => ({
+				getEntrypoint: () => ({
+					fetch: () =>
+						new Response("private", {
+							headers: {
+								"Cache-Control": "public, max-age=3600",
+								"CDN-Cache-Control": "public",
+								"Souin-Cache-Control": "public",
+								"Surrogate-Control": "public",
+							},
+						}),
+				}),
+			}));
+			const s3 = vi.fn(async () => new Response("private"));
+			const env = {
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://s3.local",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "key",
+				S3_SECRET_ACCESS_KEY: "secret",
+				s3: { fetch: s3 },
+				loader: { get },
+				memoryCache: {
+					read: async (key: string) => {
+						if (key.startsWith("deployment-access:")) {
+							return { id: "user", email: "user@example.com" };
+						}
+						return {
+							manifest:
+								source === "worker"
+									? { version: 1, assets: { runWorkerFirst: true } }
+									: { version: 1, assets: {} },
+							deployment: {
+								projectId: "project",
+								organizationId: "org",
+								deploymentId: "deployment",
+								projectKind: source === "static" ? "static" : "dynamic",
+								accessProtection: {
+									signInUrl: "https://ui.example/deployment-access",
+								},
+							},
+						};
+					},
+				},
+			};
+			const visit = (headers: HeadersInit = {}) =>
+				serveModule.default.fetch(
+					new Request(url, { headers }),
+					env as never,
+					{} as never,
+				);
+			const member = await visit({ Cookie: "ploy-access=0123456789abcdef" });
+			expect(member.status).toBe(200);
+			expect(await member.text()).toBe("private");
+			expect(member.headers.get("Cache-Control")).toBe("private, no-store");
+			for (const name of [
+				"CDN-Cache-Control",
+				"Surrogate-Control",
+				"Souin-Cache-Control",
+			]) {
+				expect(member.headers.has(name)).toBe(false);
+			}
+			const anonymous = await visit();
+			expect(anonymous.status).toBe(401);
+			expect(anonymous.headers.get("Cache-Control")).toBe("private, no-store");
+			expect(get).toHaveBeenCalledTimes(source === "worker" ? 1 : 0);
+			expect(s3).toHaveBeenCalledTimes(source === "worker" ? 0 : 1);
+		},
+	);
 });

@@ -51,6 +51,8 @@ kind: static
 	If `kind` is set to `static`, the `build` command is **required**.
 </Callout>
 
+Static sites serve files without running a worker. You can use hosted sign-in (`auth`), its matching `db` entry (the key must equal `auth.binding`), and web analytics. Other databases and worker settings such as `queue`, `workflow`, `cron`, `cache`, `state`, `fs`, `sandbox`, `timer`, `service`, `ai: true`, and `agentSDK: true` fail the build. Use a worker project if you need these features.
+
 **Example - Static React App:**
 
 ```yaml
@@ -196,10 +198,12 @@ asset layer. In the example above, `/api/*` stays worker-first, while
 ### `out`
 
 **Type:** `string`
-**Required:** No (auto-detected if omitted)
-**Default:** Framework-specific (e.g., `dist`, `build`, `.next`)
+**Required:** No
+**Default:** `out` for static sites, unless configured in project settings
 
-The relative path to the output directory containing your built files.
+The path to the output directory, relative to the app directory. For `kind: static`, set this to a dedicated directory containing at least one `.html` file, not the project root (`.`). Include an `index.html` to serve `/`.
+
+The output path cannot use symbolic links. Ploy skips links inside the output, `.git`, `node_modules`, and names starting with `.env` at every level. It publishes `.well-known` normally. Keep source files and secrets outside the output directory.
 
 ```yaml
 out: dist
@@ -214,14 +218,15 @@ out: dist
 
 **Common output directories:**
 
-| Framework        | Default Output      |
-| ---------------- | ------------------- |
-| Vite             | `dist`              |
-| Create React App | `build`             |
-| Next.js          | `.next`             |
-| Angular          | `dist/project-name` |
-| SvelteKit        | `build`             |
-| Astro            | `dist`              |
+| Framework               | Default Output      |
+| ----------------------- | ------------------- |
+| Vite                    | `dist`              |
+| Create React App        | `build`             |
+| Next.js (server)        | `.next`             |
+| Next.js (static export) | `out`               |
+| Angular                 | `dist/project-name` |
+| SvelteKit               | `build`             |
+| Astro                   | `dist`              |
 
 **Example:**
 
@@ -610,6 +615,33 @@ kind: nextjs
 build: pnpm build
 out: .next
 ```
+
+### Next.js static export
+
+Use `kind: static` instead of `kind: nextjs` when every page can be generated at build time. Set `output: "export"` in `next.config.ts` and turn off the server-side image optimizer:
+
+```ts
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+	output: "export",
+	images: { unoptimized: true },
+};
+
+export default nextConfig;
+```
+
+With `"build": "next build"` in your `package.json` scripts, use this `ploy.yaml`:
+
+```yaml
+kind: static
+build: pnpm build
+out: out
+```
+
+Run `pnpm build` locally and check `out/` for the generated HTML, including `404.html`. For an App Router route like `app/guide/[topic]/page.tsx`, export `generateStaticParams()` to list each topic to build. For example, `{ topic: "birds" }` generates `out/guide/birds.html` by default, served at `/guide/birds`.
+
+Next.js middleware, rewrites, redirects, headers, and Server Actions do not run on a static site. If you need them or server-side rendering, remove `output: "export"` and use `kind: nextjs`.
 
 ### Monorepo with Turborepo
 

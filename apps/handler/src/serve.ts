@@ -21,7 +21,6 @@ import {
 	hasDotSegment,
 	loadBuildManifest,
 	loadModulesFromFiles,
-	MIME_TYPES,
 	type LoadModulesResult,
 	isPrivateNextJsCachePath,
 	usesNextjsIsrCache,
@@ -32,6 +31,7 @@ import {
 	PREFLIGHT_ENTRYPOINT,
 	resolvePreflightDeployment,
 } from "@/preflight.js";
+import { serveRawAsset } from "@/raw-asset.js";
 import {
 	aiScopeCredential,
 	type AiTokenScope,
@@ -87,6 +87,9 @@ import {
 	runAuthHook,
 	NEXTJS_CACHE_FACADE_NAME,
 	NEXTJS_CACHE_RUNTIME_CODE,
+	getAssetContentType,
+	createS3RequestClient,
+	isRawStaticAsset,
 	serveStaticSite,
 } from "@meetploy/shared";
 import {
@@ -147,7 +150,7 @@ import type {
 	WorkflowBinding,
 } from "@/api.js";
 import type { BuildManifest } from "@/load.js";
-import type { DiagnosticEvent } from "@meetploy/shared";
+import type { DiagnosticEvent, S3Client } from "@meetploy/shared";
 import type { S3mini } from "@steebchen/s3mini";
 
 // Queue runtime code bundled as a constant
@@ -2366,6 +2369,18 @@ async function fetchAssetFromS3(
 	}
 }
 
+function assetResponseHeaders(filePath: string, etag?: string): Headers {
+	const headers = new Headers({
+		"Content-Type": getAssetContentType(filePath),
+		"Cache-Control": getAssetCacheControl(filePath),
+		Vary: "Accept-Encoding",
+	});
+	if (etag) {
+		headers.set("ETag", etag);
+	}
+	return headers;
+}
+
 function buildAssetResponse(
 	asset: AssetResponse,
 	filePath: string,
@@ -2373,15 +2388,7 @@ function buildAssetResponse(
 	request?: Request,
 	etag?: string,
 ): Response {
-	const ext = filePath.substring(filePath.lastIndexOf("."));
-	const headers = new Headers({
-		"Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
-		"Cache-Control": getAssetCacheControl(filePath),
-		Vary: "Accept-Encoding",
-	});
-	if (etag) {
-		headers.set("ETag", etag);
-	}
+	const headers = assetResponseHeaders(filePath, etag);
 	if (status === 304) {
 		return new Response(null, { status, headers });
 	}
@@ -2508,9 +2515,11 @@ export async function tryServeDynamicAsset(
 	manifest: BuildManifest,
 	{
 		staticSite = false,
+		rawStorage,
 		staticFallback,
 	}: {
 		staticSite?: boolean;
+		rawStorage?: () => S3Client;
 		staticFallback?: StaticAssetFallback;
 	} = {},
 ): Promise<Response | null> {
@@ -2539,6 +2548,11 @@ export async function tryServeDynamicAsset(
 			request,
 			status,
 			assetIndex,
+			staticSite &&
+				status === 200 &&
+				isRawStaticAsset(filePath, manifest.assets?.encoding)
+				? rawStorage?.()
+				: undefined,
 		);
 
 	if (staticSite) {
@@ -3586,6 +3600,7 @@ const dispatcher = {
 		// An `isr` deployment's wrapper sets x-ploy-cache itself (and drops any
 		// the app sets), so only then does it pass the x-ploy-* filter below.
 		let keepsNextjsCacheHeader = false;
+		let protectedHost = false;
 		let scope: Pick<
 			DiagnosticEvent,
 			"projectId" | "deploymentId" | "organizationId"
@@ -3866,6 +3881,7 @@ const dispatcher = {
 						headers: serviceCallerHeaders(init?.headers, requestLogs),
 					}),
 			};
+			protectedHost = Boolean(deployment.accessProtection);
 			const signedFile = await handleAppSignedFileRequest(
 				event,
 				env,
@@ -4188,6 +4204,11 @@ const dispatcher = {
 								deployment.staticAssetFallback
 									? { ...deployment.staticAssetFallback, projectId, env }
 									: undefined,
+							// The signed request client preserves open/suffix ranges and 416 responses.
+							rawStorage: () =>
+								createS3RequestClient(s3Config, (input, init) =>
+									env.s3.fetch(input, init),
+								),
 						},
 					);
 					return assetResponse ?? new Response("Not Found", { status: 404 });
@@ -4445,7 +4466,10 @@ const dispatcher = {
 			console.error("[handler] Uncaught error");
 			return new Response("Internal Server Error", {
 				status: 500,
-				headers: { [REQUEST_LOGS_HEADER]: "off" },
+				headers: {
+					[REQUEST_LOGS_HEADER]: "off",
+					"Cache-Control": "private, no-store",
+				},
 			});
 		} finally {
 			// Afterwards, so that a request for an old copy still finds it.
@@ -4466,6 +4490,14 @@ const dispatcher = {
 			observation.error_code = "unknown";
 		}
 		response = withRequestAttribution(response, requestId, observation);
+		// The shared edge cache runs before deployment access checks. Override
+		// asset and worker cache policies here, including on early responses.
+		if (protectedHost) {
+			response.headers.set("Cache-Control", "private, no-store");
+			response.headers.delete("CDN-Cache-Control");
+			response.headers.delete("Surrogate-Control");
+			response.headers.delete("Souin-Cache-Control");
+		}
 		if (requestLogs !== "full") {
 			response.headers.set(REQUEST_LOGS_HEADER, "off");
 		}
@@ -4576,9 +4608,12 @@ if (typeof platformFetch === "function") {
 }
 `;
 }
-async function assetEntityTag(assetPath: string): Promise<string> {
-	// Deployment objects are immutable. A weak validator identifies their decoded
-	// content across gzip/identity without retaining per-file metadata or keys.
+async function assetEntityTag(
+	assetPath: string,
+	strong: boolean,
+): Promise<string> {
+	// Immutable deployment keys identify exact bytes for raw assets (If-Range).
+	// Use a weak validator when gzip and identity can share a key.
 	const digest = await crypto.subtle.digest(
 		"SHA-256",
 		new TextEncoder().encode(assetPath),
@@ -4586,7 +4621,7 @@ async function assetEntityTag(assetPath: string): Promise<string> {
 	const hash = Array.from(new Uint8Array(digest), (byte) =>
 		byte.toString(16).padStart(2, "0"),
 	).join("");
-	return `W/"${hash}"`;
+	return strong ? `"${hash}"` : `W/"${hash}"`;
 }
 
 function matchesAssetEntityTag(value: string | null, etag: string): boolean {
@@ -4596,11 +4631,12 @@ function matchesAssetEntityTag(value: string | null, etag: string): boolean {
 	if (!value) {
 		return false;
 	}
+	const opaqueTag = etag.startsWith("W/") ? etag.slice(2) : etag;
 	// Commas inside an opaque tag are not list separators.
 	for (const match of value.matchAll(
 		/(?:^|,)\s*(?:W\/)?("[\x21\x23-\x7e\x80-\xff]*")\s*(?=,|$)/g,
 	)) {
-		if (match[1] === etag.slice(2)) {
+		if (match[1] === opaqueTag) {
 			return true;
 		}
 	}
@@ -4614,6 +4650,7 @@ async function serveStoredAsset(
 	request: Request,
 	status = 200,
 	index: ReadonlySet<string> | null = null,
+	rawStorage?: S3Client,
 ): Promise<Response | null> {
 	if (index && !index.has(filePath)) {
 		return null;
@@ -4622,12 +4659,21 @@ async function serveStoredAsset(
 	if (!assetPath) {
 		return null;
 	}
-	const etag = await assetEntityTag(assetPath);
+	const etag = await assetEntityTag(assetPath, !!rawStorage);
 	const notModified =
 		status === 200 &&
 		matchesAssetEntityTag(request.headers.get("If-None-Match"), etag);
 	if (index && notModified) {
 		return buildAssetResponse({ body: null }, filePath, 304, request, etag);
+	}
+	if (rawStorage) {
+		return await serveRawAsset(
+			rawStorage,
+			assetPath,
+			request,
+			assetResponseHeaders(filePath, etag),
+			notModified,
+		);
 	}
 	const asset = await fetchAssetFromS3(s3Client, assetPath);
 	if (!asset) {
