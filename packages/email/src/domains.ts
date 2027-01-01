@@ -88,6 +88,42 @@ export function isReceivingDomain(
 	return row.kind === EmailDomainKind.PLATFORM || row.receivingEnabled;
 }
 
+/**
+ * The domain's verification status. A receive-only domain keeps it apart from
+ * `status`, which means "may send" and stays pending for it.
+ */
+export function emailDomainVerification(
+	row: Pick<EmailDomainRow, "status" | "receiveOnlyStatus">,
+): EmailDomainStatus {
+	return row.receiveOnlyStatus ?? row.status;
+}
+
+/** The column update that stores a verification status. */
+function verificationUpdate(
+	row: Pick<EmailDomainRow, "receiveOnlyStatus">,
+	status: EmailDomainStatus,
+): Partial<Pick<EmailDomainRow, "status" | "receiveOnlyStatus">> {
+	return row.receiveOnlyStatus === null
+		? { status }
+		: { receiveOnlyStatus: status };
+}
+
+/** The first of `domains` the organization added as receive-only, if any. */
+export async function findReceiveOnlyDomain(
+	organizationId: string,
+	domains: string[],
+): Promise<string | null> {
+	const row = await db.query.emailDomain.findFirst({
+		where: {
+			organizationId: { eq: organizationId },
+			domain: { in: domains.map((domain) => domain.toLowerCase()) },
+			receiveOnlyStatus: { isNotNull: true },
+		},
+		columns: { domain: true },
+	});
+	return row?.domain ?? null;
+}
+
 /** The DMARC policy Ploy publishes, or suggests, for a custom domain. */
 export function emailDomainDmarcPolicy(
 	row: Pick<EmailDomainRow, "dmarcPolicy" | "dmarcSenders">,
@@ -506,7 +542,10 @@ async function createIdentity(row: EmailDomainRow): Promise<EmailDomainRow> {
 				mailFromDomain: identity.mailFromDomain,
 				...(provider.verifiesDomains
 					? {}
-					: { status: EmailDomainStatus.VERIFIED, verifiedAt: new Date() }),
+					: {
+							...verificationUpdate(row, EmailDomainStatus.VERIFIED),
+							verifiedAt: new Date(),
+						}),
 			})
 			.where(eq(tables.emailDomain.id, row.id))
 			.returning();
@@ -531,6 +570,7 @@ async function insertDomain(
 	domain: string,
 	kind: EmailDomainKind,
 	dmarcPolicy: EmailDmarcPolicy = EmailDmarcPolicy.AUTO,
+	receiveOnly = false,
 ): Promise<EmailDomainRow> {
 	const existing = await db.query.emailDomain.findFirst({
 		where: { domain: { eq: domain } },
@@ -544,7 +584,13 @@ async function insertDomain(
 	}
 	const [row] = await db
 		.insert(tables.emailDomain)
-		.values({ organizationId, domain, kind, dmarcPolicy })
+		.values({
+			organizationId,
+			domain,
+			kind,
+			dmarcPolicy,
+			receiveOnlyStatus: receiveOnly ? EmailDomainStatus.PENDING : null,
+		})
 		.returning();
 	return row;
 }
@@ -578,11 +624,13 @@ export async function provisionPlatformDomain(
 /**
  * Adds a customer domain. On Ploy DNS the records are written automatically;
  * otherwise the customer adds the records returned by `emailDomainDnsRecords`.
+ * `receiveOnly` is fixed here: nothing turns sending on for the domain later.
  */
 export async function addCustomDomain(
 	organizationId: string,
 	domain: string,
 	dmarcPolicy: EmailDmarcPolicy = EmailDmarcPolicy.AUTO,
+	receiveOnly = false,
 ): Promise<{ row: EmailDomainRow; managedDns: boolean }> {
 	if (isPlatformDomain(domain)) {
 		throw new EmailError(
@@ -596,6 +644,7 @@ export async function addCustomDomain(
 			domain,
 			EmailDomainKind.CUSTOM,
 			dmarcPolicy,
+			receiveOnly,
 		),
 	);
 	const zone = await findManagedDnsDomain(organizationId, domain);
@@ -712,6 +761,7 @@ export async function refreshEmailDomain(
 	row: EmailDomainRow,
 ): Promise<EmailDomainRow> {
 	const now = new Date();
+	const current = emailDomainVerification(row);
 	const recordChecks = await checkDomainRecords(row);
 	try {
 		const status = await emailProvider().getDomainIdentityStatus(row.domain);
@@ -719,10 +769,10 @@ export async function refreshEmailDomain(
 			? EmailDomainStatus.VERIFIED
 			: status.dkim === "failed"
 				? EmailDomainStatus.FAILED
-				: row.status === EmailDomainStatus.VERIFIED
+				: current === EmailDomainStatus.VERIFIED
 					? EmailDomainStatus.FAILED
 					: EmailDomainStatus.PENDING;
-		if (row.status === EmailDomainStatus.VERIFIED && next !== row.status) {
+		if (current === EmailDomainStatus.VERIFIED && next !== current) {
 			logger.warn("Email domain stopped verifying", {
 				domain: row.domain,
 				organizationId: row.organizationId,
@@ -731,7 +781,7 @@ export async function refreshEmailDomain(
 		const [updated] = await db
 			.update(tables.emailDomain)
 			.set({
-				status: next,
+				...verificationUpdate(row, next),
 				verifiedAt:
 					next === EmailDomainStatus.VERIFIED
 						? (row.verifiedAt ?? now)

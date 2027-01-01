@@ -151,6 +151,30 @@ describe("email command", () => {
 		expect(output.join("\n")).toContain("Records to add at your DNS provider");
 	});
 
+	it("adds a receive-only domain through its own endpoint", async () => {
+		mockClient.POST.mockResolvedValueOnce(
+			ok({ domain: { ...domain, receiveOnly: true } }, 201),
+		);
+
+		await runEmail([
+			"domain",
+			"add",
+			"in.example.com",
+			"--receive-only",
+			"--org",
+			"org1",
+		]);
+
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/receive-only-domains",
+			{
+				params: { path: { orgId: "org1" } },
+				body: { domain: "in.example.com" },
+			},
+		);
+		expect(output.join("\n")).toContain("custom, pending, receive-only");
+	});
+
 	it("verifies a domain referenced by name", async () => {
 		mockClient.GET.mockResolvedValueOnce(ok(overview));
 		mockClient.POST.mockResolvedValueOnce(ok({ domain }));

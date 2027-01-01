@@ -64,6 +64,21 @@ and values for your domain, each with a copy button:
 The bounce records live on `bounce.<domain>`, a subdomain only used for
 bounces, so they never conflict with records on the domain itself.
 
+### Receive-only domains
+
+Add a domain as receive-only when nothing may ever be sent from it, for example
+a subdomain that only holds masked addresses:
+
+```bash
+ploy api email domain add in.example.com --receive-only --org <org-id>
+```
+
+Every send, reply and forward from the domain is refused with
+`sender_not_allowed`, whatever a project's `ploy.yaml` allows and even when the
+parent domain can send. It needs the same records, and receiving is turned on
+separately. The setting applies to that exact domain and cannot be changed
+later; only removing the domain ends it.
+
 ### Domains on Ploy DNS
 
 If the domain's DNS is managed by Ploy (added under **Domains** in the

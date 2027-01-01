@@ -262,6 +262,57 @@ describe("email access", () => {
 		]);
 	});
 
+	test("adds receive-only domains that no request can turn into senders", async () => {
+		const name = `in-${key}.example.com`;
+		const path = `/orgs/${organizationId}/email/receive-only-domains`;
+		expect((await call(viewerId, "POST", path, { domain: name })).status).toBe(
+			403,
+		);
+		const added = await call(ownerId, "POST", path, { domain: name });
+		expect(added.status).toBe(201);
+		const { domain } = (await added.json()) as { domain: { id: string } };
+		// The local provider verifies at once.
+		expect(domain).toMatchObject({
+			receiveOnly: true,
+			status: "verified",
+			receivingEnabled: false,
+		});
+
+		const patched = await call(
+			ownerId,
+			"PATCH",
+			`/orgs/${organizationId}/email/domains/${domain.id}`,
+			{
+				receivingEnabled: true,
+				receiveOnly: false,
+				receiveOnlyStatus: null,
+				status: "verified",
+			},
+		);
+		expect(patched.status).toBe(200);
+		expect(await patched.json()).toMatchObject({
+			domain: { receiveOnly: true, receivingEnabled: true },
+		});
+		const readded = await call(
+			ownerId,
+			"POST",
+			`/orgs/${organizationId}/email/domains`,
+			{ domain: name },
+		);
+		expect(readded.status).toBe(409);
+		expect(
+			await db.query.emailDomain.findFirst({
+				where: { id: domain.id },
+				columns: { status: true, receiveOnlyStatus: true },
+			}),
+		).toEqual({ status: "pending", receiveOnlyStatus: "verified" });
+
+		const existing = await db.query.emailDomain.findFirst({
+			where: { domain: { eq: `mail-${key}.example.com` } },
+		});
+		expect(existing?.receiveOnlyStatus).toBeNull();
+	});
+
 	test("the ploy.email domain cannot be removed", async () => {
 		const platform = await db.query.emailDomain.findFirst({
 			where: { domain: { eq: `routes-${key}.ploy.email` } },

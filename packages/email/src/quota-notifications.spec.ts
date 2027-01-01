@@ -70,7 +70,11 @@ beforeEach(() => {
 		organizationDailyLimit: 100,
 		projectDailyLimit: 50,
 	});
-	mocks.domain.mockResolvedValue({ id: "domain-quota" });
+	mocks.domain.mockResolvedValue({
+		id: "domain-quota",
+		status: "verified",
+		receiveOnlyStatus: null,
+	});
 	mocks.organization.mockResolvedValue({
 		id: input.organizationId,
 		status: OrganizationStatus.ACTIVE,

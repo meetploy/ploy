@@ -196,6 +196,7 @@ ploy api db query <database> --file changes.sql --org <organization-id> --yes
 ploy api email show --org <organization-id>
 ploy api email request-access --org <organization-id> --use-case "Sign-in emails"
 ploy api email domain add mail.example.com --org <organization-id>
+ploy api email domain add in.example.com --receive-only --org <organization-id>
 ploy api email domain verify mail.example.com --org <organization-id>
 ploy api email domain receiving mail.example.com on --org <organization-id>
 ploy api email domain dmarc mail.example.com --org <organization-id>
