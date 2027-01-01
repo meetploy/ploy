@@ -24,6 +24,7 @@ import {
 	type LoadModulesResult,
 	isPrivateNextJsCachePath,
 	usesNextjsIsrCache,
+	InvalidStaticManifestError,
 } from "@/load.js";
 import { OldCopies, replacedWorkerDropAfterMs } from "@/old-copies.js";
 import {
@@ -2186,12 +2187,12 @@ async function servePreviousStaticAsset(
 		projectId,
 		deploymentId,
 		true,
-	).catch(() => null);
+	);
 	if (!isStaticAssetManifest(previous)) {
 		return null;
 	}
 	const previousDir = `sites/${projectId}/${deploymentId}/`;
-	const index = await getAssetIndex(s3Client, previousDir, previous);
+	const index = await getAssetIndex(s3Client, previousDir, previous, "throw");
 	if (!index) {
 		return null;
 	}
@@ -2560,9 +2561,25 @@ export async function tryServeDynamicAsset(
 		return buildAssetResponse(asset, pathname, 200, request);
 	}
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+	const fallback =
+		staticSite &&
+		staticFallback &&
+		staticFallback.expiresAt > Date.now() &&
+		isStaticChunkRequest(request, pathname) &&
+		isStaticAssetManifest(manifest)
+			? staticFallback
+			: undefined;
 	const assetIndex = readOnly
-		? await getAssetIndex(s3Client, fsDir, manifest)
+		? await getAssetIndex(
+				s3Client,
+				fsDir,
+				manifest,
+				fallback ? "throw" : "probe",
+			).catch(assetReadFailure)
 		: null;
+	if (assetIndex instanceof Response) {
+		return applyStaticHeaders(assetIndex, pathname, manifest.assets ?? {});
+	}
 	const fetchAsset = async (
 		filePath: string,
 		status = 200,
@@ -2596,19 +2613,22 @@ export async function tryServeDynamicAsset(
 		// existing file must never return different bytes under the same URL.
 		if (
 			response.status === 404 &&
-			staticFallback &&
-			staticFallback.expiresAt > Date.now() &&
+			fallback &&
+			fallback.expiresAt > Date.now() &&
 			assetIndex &&
-			!assetIndex.has(pathname) &&
-			isStaticChunkRequest(request, pathname) &&
-			isStaticAssetManifest(manifest)
+			!assetIndex.has(pathname)
 		) {
 			const previous = await servePreviousStaticAsset(
 				s3Client,
-				staticFallback,
+				fallback,
 				pathname,
 				request,
-			);
+			).catch((error: unknown) => {
+				// A legacy worker manifest without assets is ineligible, not a read failure.
+				return error instanceof InvalidStaticManifestError
+					? null
+					: assetReadFailure(error);
+			});
 			if (previous) {
 				await response.body?.cancel();
 				return applyStaticHeaders(previous, pathname, manifest.assets ?? {});

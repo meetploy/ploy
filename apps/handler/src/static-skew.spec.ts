@@ -203,7 +203,7 @@ describe("automatic skew protection for static sites", () => {
 		async (failure) => {
 			const path = "/assets/current-12345678.js";
 			let unavailable = true;
-			const { request, current, objects, s3 } = site((key) => {
+			const { request, s3 } = cacheableSite((key) => {
 				if (!unavailable || !key.endsWith(`/current/assets${path}`)) {
 					return;
 				}
@@ -212,22 +212,6 @@ describe("automatic skew protection for static sites", () => {
 				}
 				return new Response("upstream failure", { status: 503 });
 			});
-			const policy = "public, max-age=31536000, immutable";
-			objects.set(
-				`${current}ploy-manifest.json`,
-				JSON.stringify({
-					version: 1,
-					assets: {
-						index: "ploy-assets.json",
-						headers: {
-							"/assets/*": {
-								"Cache-Control": policy,
-								"Access-Control-Allow-Origin": "*",
-							},
-						},
-					},
-				}),
-			);
 			const failed = await request(path);
 			expect(failed.status).toBe(503);
 			expect(failed.headers.get("Cache-Control")).toContain("no-store");
@@ -262,17 +246,113 @@ describe("automatic skew protection for static sites", () => {
 		expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
 	});
 
-	it("fails closed if the current index is unavailable", async () => {
-		const { request, current, objects, s3 } = site();
-		objects.delete(`${current}ploy-assets.json`);
-		expect((await request(chunk)).status).toBe(404);
-		expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(false);
+	const lookups = [
+		"old/ploy-manifest.json",
+		"old/ploy-assets.json",
+		"current/ploy-assets.json",
+	];
+	const policy = "public, max-age=31536000, immutable";
+	function cacheableSite(read?: (path: string) => Response | undefined) {
+		const fixture = site(read);
+		fixture.objects.set(
+			`${fixture.current}ploy-manifest.json`,
+			JSON.stringify({
+				version: 1,
+				assets: {
+					index: "ploy-assets.json",
+					headers: {
+						"/assets/*": {
+							"Cache-Control": policy,
+							"Access-Control-Allow-Origin": "*",
+						},
+					},
+				},
+			}),
+		);
+		return fixture;
+	}
+
+	it.each(lookups)(
+		"does not cache a transient %s lookup failure and retries the same chunk",
+		async (lookup) => {
+			let attempts = 0;
+			const { request } = cacheableSite((path) => {
+				if (!path.endsWith(`/${lookup}`)) {
+					return;
+				}
+				attempts++;
+				if (attempts === 1) {
+					return new Response("storage unavailable", { status: 503 });
+				}
+				return undefined;
+			});
+			const failed = await request(chunk);
+			expect(failed.status).toBe(503);
+			expect(failed.headers.get("Cache-Control")).toBe("no-store");
+			expect(failed.headers.get("Access-Control-Allow-Origin")).toBe("*");
+			expect(failed.headers.has("ETag")).toBe(false);
+			expect(await failed.text()).not.toContain("storage unavailable");
+
+			const recovered = await request(chunk);
+			expect(attempts).toBe(2);
+			expect(recovered.status).toBe(200);
+			expect(recovered.headers.get("Cache-Control")).toBe("private, no-store");
+			expect(await recovered.text()).toBe(lazy);
+		},
+	);
+
+	it.each(lookups)(
+		"keeps a confirmed missing %s distinct from a failed lookup",
+		async (lookup) => {
+			const { request, s3 } = cacheableSite((path) =>
+				path.endsWith(`/${lookup}`)
+					? new Response(null, { status: 404 })
+					: undefined,
+			);
+			const missing = await request(chunk);
+			expect(missing.status).toBe(404);
+			expect(missing.headers.get("Cache-Control")).toBe(policy);
+			expect(
+				s3.mock.calls.some(([url]) => url.endsWith(`/old/assets${chunk}`)),
+			).toBe(false);
+			if (lookup === "current/ploy-assets.json") {
+				expect(s3.mock.calls.some(([url]) => url.includes("/old/"))).toBe(
+					false,
+				);
+			}
+		},
+	);
+
+	it("retries a current index failure cached by a normal page probe", async () => {
+		let unavailable = true;
+		const { request } = cacheableSite((path) => {
+			if (unavailable && path.endsWith("/current/ploy-assets.json")) {
+				throw new Error("storage offline");
+			}
+			return undefined;
+		});
+		// The page can be served directly, but a prior chunk requires both indexes.
+		expect(await (await request("/")).text()).toBe("new page");
+		const failed = await request(chunk);
+		expect(failed.status).toBe(503);
+		expect(failed.headers.get("Cache-Control")).toBe("no-store");
+		unavailable = false;
+		const recovered = await request(chunk);
+		expect(recovered.status).toBe(200);
+		expect(recovered.headers.get("Cache-Control")).toBe("private, no-store");
+		expect(await recovered.text()).toBe(lazy);
 	});
 
-	it.each(["dynamic", "unindexed", "missing"])(
+	it.each(["dynamic", "worker without assets", "unindexed", "missing"])(
 		"does not probe a %s previous build for bytes",
 		async (kind) => {
-			const { request, objects, old, s3 } = site();
+			const { request, objects, old, s3 } = cacheableSite();
+			if (kind === "worker without assets") {
+				objects.set(
+					`${old}ploy-manifest.json`,
+					JSON.stringify({ version: 1, modulePack: "modules" }),
+				);
+			}
 			if (kind === "dynamic") {
 				objects.set(
 					`${old}ploy-manifest.json`,
@@ -284,7 +364,10 @@ describe("automatic skew protection for static sites", () => {
 				);
 			}
 			if (kind === "unindexed") {
-				objects.delete(`${old}ploy-assets.json`);
+				objects.set(
+					`${old}ploy-manifest.json`,
+					JSON.stringify({ version: 1, assets: {} }),
+				);
 			}
 			if (kind === "missing") {
 				objects.set(
@@ -292,7 +375,9 @@ describe("automatic skew protection for static sites", () => {
 					JSON.stringify({ version: 1, paths: ["/index.html"] }),
 				);
 			}
-			expect((await request(chunk)).status).toBe(404);
+			const missing = await request(chunk);
+			expect(missing.status).toBe(404);
+			expect(missing.headers.get("Cache-Control")).toBe(policy);
 			expect(s3.mock.calls.some(([url]) => url.endsWith(chunk))).toBe(false);
 		},
 	);

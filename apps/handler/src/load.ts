@@ -15,6 +15,9 @@ import {
 
 import type { StaticSiteOptions } from "@meetploy/shared";
 
+/** The manifest was read successfully but is not a static asset manifest. */
+export class InvalidStaticManifestError extends Error {}
+
 export { hasDotSegment };
 
 export function isPrivateNextJsCachePath(pathname: string): boolean {
@@ -309,7 +312,7 @@ export async function loadBuildManifest(
 					assets.notFoundHandling,
 				))
 		) {
-			throw new Error("Invalid static manifest");
+			throw new InvalidStaticManifestError("Invalid static manifest");
 		}
 		validateStaticSiteRules(assets);
 		return manifest;
