@@ -81,7 +81,8 @@ function standaloneConfig(source: string): string | undefined {
 	}
 	// Later properties take precedence. An unresolved spread or computed key
 	// can change the output, so leave it intact and surface the warning.
-	for (const prop of object.properties.toReversed()) {
+	for (let index = object.properties.length - 1; index >= 0; index--) {
+		const prop = object.properties[index];
 		if (
 			prop.type === "SpreadElement" ||
 			(prop.computed && prop.key.type !== "StringLiteral")
