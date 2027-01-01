@@ -9,7 +9,15 @@ import {
 	isWorkerJavaScriptModulePath,
 	MODULE_PACK_OBJECT_NAME,
 	manifestMainModule,
+	createS3RequestClient,
 } from "@meetploy/shared";
+
+import { validateStaticSiteRules } from "./static-rules.js";
+
+import type { StaticSiteOptions } from "./static-site.js";
+
+/** The manifest was read successfully but is not a static asset manifest. */
+export class InvalidStaticManifestError extends Error {}
 
 export { hasDotSegment };
 
@@ -33,26 +41,6 @@ export function isPrivateNextJsCachePath(pathname: string): boolean {
 }
 
 const MODULE_DOWNLOAD_CONCURRENCY = 8;
-
-export const MIME_TYPES: Record<string, string> = {
-	".js": "application/javascript",
-	".mjs": "application/javascript",
-	".css": "text/css",
-	".json": "application/json",
-	".svg": "image/svg+xml",
-	".png": "image/png",
-	".jpg": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif": "image/gif",
-	".webp": "image/webp",
-	".woff": "font/woff",
-	".woff2": "font/woff2",
-	".ttf": "font/ttf",
-	".otf": "font/otf",
-	".ico": "image/x-icon",
-	".txt": "text/plain",
-	".html": "text/html",
-};
 
 export interface S3Config {
 	bucket: string;
@@ -183,13 +171,15 @@ export interface BuildManifest {
 	version: number;
 	mainModule?: string;
 	modulePack?: string;
-	assets?: {
+	assets?: StaticSiteOptions & {
 		binding?: string;
 		htmlHandling?: "none";
-		notFoundHandling?: "none" | "404-page" | "single-page-application";
+
 		runWorkerFirst?: boolean | string[];
 		/** Object listing every uploaded asset path; see ASSET_INDEX_OBJECT_NAME. */
 		index?: string;
+		/** Missing on builds that store all assets as gzip. */
+		encoding?: string;
 	};
 	/** Next.js options the builder recorded; `cache: "isr"` enables the ISR cache. */
 	nextjs?: {
@@ -286,14 +276,49 @@ async function loadBuildManifestFromS3(
 export async function loadBuildManifest(
 	basePath: string,
 	env: S3EnvBindings,
+	staticSite = false,
 ): Promise<BuildManifest | null> {
 	const s3Config = getS3Config(env);
 	if (!s3Config) {
 		throw new Error("S3 configuration is required");
 	}
 
-	const s3Client = createS3Client(s3Config, env.s3);
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
+	if (staticSite) {
+		// Only a confirmed absence is a legacy site. Treating a failed read as
+		// an empty manifest would silently bypass CSP, cache and redirect rules.
+		const storage = createS3RequestClient(s3Config, (input, init) =>
+			env.s3 ? env.s3.fetch(input, init) : fetch(input, init),
+		);
+		const response = await storage.request(
+			"GET",
+			`${prefix}ploy-manifest.json`,
+		);
+		if (response.status !== 200) {
+			await response.body?.cancel();
+			if (response.status === 404) {
+				return null;
+			}
+			throw new Error("Static manifest unavailable");
+		}
+		const manifest = (await response.json()) as BuildManifest;
+		const assets = manifest?.assets;
+		if (
+			manifest?.version !== 1 ||
+			!assets ||
+			typeof assets !== "object" ||
+			Array.isArray(assets) ||
+			(assets.notFoundHandling !== undefined &&
+				!["none", "404-page", "single-page-application"].includes(
+					assets.notFoundHandling,
+				))
+		) {
+			throw new InvalidStaticManifestError("Invalid static manifest");
+		}
+		validateStaticSiteRules(assets);
+		return manifest;
+	}
+	const s3Client = createS3Client(s3Config, env.s3);
 	return await loadBuildManifestFromS3(s3Client, prefix);
 }
 

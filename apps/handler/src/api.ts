@@ -82,6 +82,10 @@ export interface ResolvedDeployment {
 	// Absent when the host redirects instead of serving a deployment.
 	deploymentId?: string;
 	projectKind?: "static" | "dynamic";
+	/** Positive evidence from internal, never inferred from the project or the request. */
+	deploymentKind?: "static" | "dynamic";
+	// Only for unpinned requests on a mutable static host. Checked even on cache hits.
+	staticAssetFallback?: { deploymentId: string; expiresAt: number };
 	organizationId: string;
 	building?: { buildUrl: string };
 	redirect?: RedirectInstruction;

@@ -101,6 +101,10 @@ const resolveDeploymentRoute = createRoute({
 						// Absent when the host redirects instead of serving.
 						deploymentId: z.string().optional(),
 						projectKind: z.enum(["static", "dynamic"]).optional(),
+						deploymentKind: z.enum(["static", "dynamic"]).optional(),
+						staticAssetFallback: z
+							.object({ deploymentId: z.string(), expiresAt: z.number() })
+							.optional(),
 						organizationId: z.string(),
 						building: z.object({ buildUrl: z.string().url() }).optional(),
 						// When set, the caller must respond with this redirect and
@@ -252,6 +256,8 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		projectId: result.projectId,
 		deploymentId: result.deploymentId,
 		projectKind: result.projectKind,
+		deploymentKind: result.deploymentKind,
+		staticAssetFallback: pin ? undefined : result.staticAssetFallback,
 		organizationId: result.organizationId,
 		building: result.building,
 		redirect: result.redirect,
