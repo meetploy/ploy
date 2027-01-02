@@ -145,13 +145,15 @@ describe("Apple push forwarding", () => {
 		async (status) => {
 			const target = await startApple((stream) => {
 				stream.respond({ ":status": status, "retry-after": "7" });
-				stream.end('{"reason":"FromApple"}');
+				stream.end('{"reason":"FromApple","timestamp":1798908221829}');
 			});
 			const response = await forwarder(target).forward(ORIGIN, push());
 
 			expect(response.status).toBe(status);
 			expect(response.headers.get("retry-after")).toBe("7");
-			expect(await response.text()).toBe('{"reason":"FromApple"}');
+			expect(await response.text()).toBe(
+				'{"reason":"FromApple","timestamp":1798908221829}',
+			);
 			expect(log.warn).not.toHaveBeenCalled();
 		},
 	);
@@ -193,6 +195,7 @@ describe("Apple push forwarding", () => {
 		const response = await forward(ORIGIN, push({}, "x".repeat(64 * 1024 + 1)));
 
 		expect(response.status).toBe(413);
+		expect(await response.json()).toEqual({ error: "PloyPushBodyTooLarge" });
 		expect(open).not.toHaveBeenCalled();
 	});
 
@@ -201,6 +204,7 @@ describe("Apple push forwarding", () => {
 		const response = await forward(ORIGIN, new Request("http://internal/"));
 
 		expect(response.status).toBe(400);
+		expect(await response.json()).toEqual({ error: "PloyPushBadPath" });
 		expect(open).not.toHaveBeenCalled();
 	});
 
@@ -264,7 +268,7 @@ describe("Apple push forwarding", () => {
 		server?.on("stream", (stream) => stream.on("error", () => undefined));
 		const timedOut = await silent.forward(ORIGIN, push());
 		expect(timedOut.status).toBe(504);
-		expect(await timedOut.json()).toEqual({ reason: "PloyPushTimeout" });
+		expect(await timedOut.json()).toEqual({ error: "PloyPushTimeout" });
 
 		expect(log.warn.mock.calls).toEqual(
 			[502, 502, 504].map((status) => [

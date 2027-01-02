@@ -12,7 +12,8 @@ import { APPLE_PUSH_PATH_HEADER } from "@meetploy/shared";
 
 // Apple accepts 4 KB (5 KB for VoIP) and answers 413 itself above that.
 const MAX_BODY_BYTES = 64 * 1024;
-const REQUEST_TIMEOUT_MS = 15_000;
+// Below the 10 seconds a caller commonly waits, so it still gets our 504.
+const REQUEST_TIMEOUT_MS = 9_000;
 const SESSION_IDLE_MS = 60_000;
 const MAX_SESSIONS = 256;
 const MAX_IN_FLIGHT = 512;
@@ -49,8 +50,12 @@ export interface ApplePushForwarderOptions {
 
 class OverloadedError extends Error {}
 
-function failure(status: number, reason: string): Response {
-	return Response.json({ reason }, { status });
+/**
+ * Ploy's own failures carry no `reason`, Apple's field, and never use 403, so
+ * callers cannot mistake them for Apple rejecting a key or device.
+ */
+function failure(status: 400 | 413 | 502 | 503 | 504, error: string): Response {
+	return Response.json({ error }, { status });
 }
 
 async function readBody(
@@ -255,7 +260,7 @@ export function createApplePushForwarder({
 	): Promise<Response> {
 		const body = await readBody(request, signal);
 		if (!body) {
-			return failure(413, "PayloadTooLarge");
+			return failure(413, "PloyPushBodyTooLarge");
 		}
 		const [key, entry] = acquire(
 			origin,
@@ -288,14 +293,14 @@ export function createApplePushForwarder({
 	): Promise<Response> {
 		const path = request.headers.get(APPLE_PUSH_PATH_HEADER);
 		if (!path?.startsWith("/")) {
-			return failure(400, "BadPath");
+			return failure(400, "PloyPushBadPath");
 		}
-		const fail = (status: number, reason: string) => {
+		const fail = (status: 502 | 503 | 504, error: string) => {
 			logger.warn("Apple push request failed", {
 				host: new URL(origin).host,
 				status,
 			});
-			return failure(status, reason);
+			return failure(status, error);
 		};
 		if (inFlight >= maxInFlight) {
 			return fail(503, "PloyPushOverloaded");
