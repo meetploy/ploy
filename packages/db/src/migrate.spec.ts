@@ -1,48 +1,84 @@
-import { beforeEach, describe, expect, it, vi, afterEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runMigrations } from "./migrate.js";
 
-const { end, migrate, drizzle } = vi.hoisted(() => {
-	const end = vi.fn();
-	return {
-		end,
-		migrate: vi.fn(),
-		drizzle: vi.fn(() => ({ $client: { end } })),
+const { client, Client, migrate } = vi.hoisted(() => {
+	const client = {
+		on: vi.fn(),
+		connect: vi.fn(),
+		query: vi.fn(),
+		end: vi.fn(),
 	};
+	return { client, Client: vi.fn(), migrate: vi.fn() };
 });
 
-vi.mock("drizzle-orm/node-postgres", () => ({ drizzle }));
+vi.mock("pg", () => ({ Client }));
+vi.mock("drizzle-orm/node-postgres", () => ({
+	drizzle: (config: unknown) => config,
+}));
 vi.mock("drizzle-orm/node-postgres/migrator", () => ({ migrate }));
 vi.mock("@meetploy/logger", () => ({
 	logger: { info: vi.fn(), error: vi.fn() },
 }));
 
+const DATABASE_URL =
+	"postgres://fixture:fixture@127.0.0.1:15433/fixture?sslmode=verify-full";
+
+beforeEach(() => {
+	vi.resetAllMocks();
+	Client.mockImplementation(function () {
+		return client;
+	});
+	vi.stubEnv("DATABASE_URL", DATABASE_URL);
+});
+afterEach(() => vi.unstubAllEnvs());
+
 describe("runMigrations", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-		end.mockResolvedValue(undefined);
-		migrate.mockResolvedValue(undefined);
-	});
-
-	it("names and closes the migration pool after success", async () => {
+	it("limits lock waits on its own connection before migrating", async () => {
 		await runMigrations();
-		expect(drizzle).toHaveBeenCalledWith({
-			connection: {
-				connectionString: expect.any(String),
-				application_name: "ploy-migrations",
-			},
+		expect(Client).toHaveBeenCalledExactlyOnceWith({
+			connectionString: DATABASE_URL,
+			application_name: "ploy-migrations",
 		});
-		expect(end).toHaveBeenCalledOnce();
+		expect(client.query.mock.calls).toEqual([
+			["SET lock_timeout = 10000"],
+			["SELECT pg_advisory_lock(hashtextextended('ploy-migrations', 0))"],
+			["SET lock_timeout = 2000"],
+		]);
+		expect(migrate).toHaveBeenCalledExactlyOnceWith(
+			{ client },
+			{ migrationsFolder: "./migrations" },
+		);
+		expect(migrate.mock.invocationCallOrder[0]).toBeGreaterThan(
+			client.query.mock.invocationCallOrder[2],
+		);
+		expect(client.end).toHaveBeenCalledOnce();
 	});
 
-	it("closes the pool and preserves migration failures", async () => {
+	it.each([0, 1, 2])(
+		"does not migrate when preparation step %i fails",
+		async (step) => {
+			const error = new Error("preparation failed");
+			for (let done = 0; done < step; done++) {
+				client.query.mockResolvedValueOnce(undefined);
+			}
+			client.query.mockRejectedValueOnce(error);
+			await expect(runMigrations()).rejects.toBe(error);
+			expect(migrate).not.toHaveBeenCalled();
+			expect(client.end).toHaveBeenCalledOnce();
+		},
+	);
+
+	it("closes the connection and preserves migration failures", async () => {
 		const error = new Error("migration failed");
-		migrate.mockRejectedValueOnce(error);
+		migrate.mockRejectedValue(error);
 		await expect(runMigrations()).rejects.toBe(error);
-		expect(end).toHaveBeenCalledOnce();
+		expect(migrate).toHaveBeenCalledOnce();
+		expect(Client).toHaveBeenCalledOnce();
+		expect(client.end).toHaveBeenCalledOnce();
 	});
 
-	it("waits for the migration before closing the pool", async () => {
+	it("waits for the migration before closing the connection", async () => {
 		let finish!: () => void;
 		migrate.mockReturnValueOnce(
 			new Promise<void>((resolve) => {
@@ -50,33 +86,24 @@ describe("runMigrations", () => {
 			}),
 		);
 		const running = runMigrations();
-		expect(end).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(migrate).toHaveBeenCalledOnce());
+		expect(client.end).not.toHaveBeenCalled();
 		finish();
 		await running;
-		expect(end).toHaveBeenCalledOnce();
+		expect(client.end).toHaveBeenCalledOnce();
 	});
 });
 
-beforeEach(() => {
-	vi.stubEnv(
-		"DATABASE_URL",
-		"postgres://fixture:fixture@127.0.0.1:15433/fixture",
-	);
-});
-afterEach(() => vi.unstubAllEnvs());
-
 describe("migration target safety", () => {
 	it.each([undefined, "", " ", "\n"])(
-		"rejects a missing explicit database target before constructing a pool (%j)",
+		"rejects a missing explicit database target before connecting (%j)",
 		async (value) => {
-			vi.clearAllMocks();
 			vi.stubEnv("DATABASE_URL", value);
 			await expect(runMigrations()).rejects.toThrow(
 				"DATABASE_URL must be explicitly set before running migrations",
 			);
-			expect(drizzle).not.toHaveBeenCalled();
+			expect(Client).not.toHaveBeenCalled();
 			expect(migrate).not.toHaveBeenCalled();
-			expect(end).not.toHaveBeenCalled();
 		},
 	);
 });

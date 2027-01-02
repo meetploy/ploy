@@ -38,6 +38,19 @@ export function inboxEmailDomain(): string {
 	).toLowerCase();
 }
 
+/**
+ * Whether the organization may add receive-only domains. Closed unless
+ * EMAIL_RECEIVE_ONLY_ORGANIZATIONS, a comma-separated list, names its exact id.
+ * No value opens it for everyone. Domains added before stay receive-only.
+ */
+export function canAddReceiveOnlyDomains(organizationId: string): boolean {
+	return (process.env.EMAIL_RECEIVE_ONLY_ORGANIZATIONS ?? "")
+		.split(",")
+		.map((value) => value.trim())
+		.filter(Boolean)
+		.includes(organizationId);
+}
+
 export function sesRegion(): string {
 	return process.env.EMAIL_AWS_REGION ?? "us-east-1";
 }
