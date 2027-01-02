@@ -41,6 +41,11 @@ it.each([
 		"kj/async-io-unix.c++:186: disconnected: read(): secret",
 		"kj/async-io-unix.c++:186: disconnected",
 	],
+	[
+		"the details of a failed connection to the handler",
+		"kj::getCaughtExceptionAsKj() = kj/compat/http.c++:1997: failed: expected secret; url = http://secret.example.test\nstack: workerd@3253b20",
+		"kj::getCaughtExceptionAsKj() = kj/compat/http.c++:1997: failed",
+	],
 	["words without details", "Runtime is ready", "Runtime is ready"],
 	["a text it does not know", "secret.example.test failed", undefined],
 	["an empty text", "", undefined],
