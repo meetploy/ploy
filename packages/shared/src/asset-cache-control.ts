@@ -37,19 +37,37 @@ const MEDIA_ASSET_EXTENSIONS = new Set([
 const VITE_HASHED_ASSET_PATH =
 	/^\/assets\/(?:[^/]+\/)*[^/]+-(?=[\w-]{0,7}[A-Z0-9])[\w-]{8}(?:\.[A-Za-z0-9]+)+$/;
 
+// Astro uses a dot before the Rollup hash, with an optional image transform suffix.
+const ASTRO_HASHED_ASSET_PATH =
+	/^\/_astro\/(?:[^/]+\/)*[^/]+\.(?=[\w-]{0,7}[A-Z0-9])[\w-]{8}(?:_[\w-]+)?(?:\.[A-Za-z0-9]+)+$/;
+
+// Create React App and Docusaurus use webpack content hashes in these folders.
+const WEBPACK_HASHED_ASSET_PATH =
+	/^\/(?:static|assets)\/(?:js|css)\/[^/]+\.[a-f0-9]{8}(?:\.chunk)?\.(?:js|css)(?:\.map)?$/;
+const WEBPACK_HASHED_MEDIA_PATH =
+	/^\/(?:static\/media|assets\/(?:images|fonts|files|media))\/[^/]+[.-](?:[a-f0-9]{8}|[a-f0-9]{32})\.[A-Za-z0-9]+$/;
+
 /**
  * Whether a served asset path is content-hashed by its framework, so its bytes
  * never change under the same URL.
  */
 export function isImmutableAssetPath(path: string): boolean {
-	if (path.startsWith("/_next/static/")) {
+	if (
+		path.startsWith("/_next/static/") ||
+		path.startsWith("/_app/immutable/")
+	) {
 		return true;
 	}
 	// Nuxt's build metadata (`/_nuxt/builds/latest.json`) changes per deploy.
 	if (path.startsWith("/_nuxt/")) {
 		return !path.startsWith("/_nuxt/builds/");
 	}
-	return VITE_HASHED_ASSET_PATH.test(path);
+	return (
+		VITE_HASHED_ASSET_PATH.test(path) ||
+		ASTRO_HASHED_ASSET_PATH.test(path) ||
+		WEBPACK_HASHED_ASSET_PATH.test(path) ||
+		WEBPACK_HASHED_MEDIA_PATH.test(path)
+	);
 }
 
 function isMediaAssetPath(path: string): boolean {

@@ -433,6 +433,21 @@ describe("finished builds", () => {
 			}),
 		);
 
+	test("validates returned bindings against the effective project kind when the sandbox omits kind", async () => {
+		sandbox(() => body(pack, "close"));
+		vi.mocked(readFile).mockImplementation(((path: string) =>
+			Promise.resolve(
+				String(path).endsWith("result.json")
+					? JSON.stringify({
+							version: 1,
+							outputDir: "output",
+							ployConfig: { db: { DATA: "data" } },
+						})
+					: "agent bundle",
+			)) as typeof readFile);
+		await expect(build()).rejects.toThrow(/kind: static.*db/);
+	}, 15_000);
+
 	test("restarts a download cut off by a control-plane restart", async () => {
 		const downloads = sandbox((attempt) =>
 			attempt === 1

@@ -21,8 +21,19 @@ import {
 	dynamicWorkerModuleCodeBytes,
 	MAX_DYNAMIC_WORKER_CODE_BYTES,
 	serializeAssetIndex,
+	getAssetContentType,
+	STATIC_ASSET_ENCODING,
+	isRawStaticAsset,
 } from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
+
+import {
+	assertStaticDirectory,
+	logSkippedFiles,
+	visitStaticOutput,
+} from "./static-output.js";
+
+import type { StaticSiteOptions } from "@meetploy/shared";
 
 const MAX_WORKER_BUNDLE_BYTES =
 	MAX_DYNAMIC_WORKER_CODE_BYTES - DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES;
@@ -167,57 +178,29 @@ export function getS3Client(): S3Client {
 async function uploadFile(
 	s3Client: S3Client,
 	bucket: string,
-	key: string,
-	filePath: string,
-	contentType: string,
+	file: FileToUpload,
+	assetEncoding?: string,
 ): Promise<void> {
-	const fileContent = await readFile(filePath);
-
-	// Gzip the file content
-	const gzippedContent = await gzipAsync(fileContent);
+	const fileContent = await readFile(file.fullPath);
+	const raw = isRawStaticAsset(file.s3Key, assetEncoding);
+	const body = raw ? fileContent : await gzipAsync(fileContent);
 
 	await s3Client.send(
 		new PutObjectCommand({
 			Bucket: bucket,
-			Key: key,
-			Body: gzippedContent,
-			ContentType: contentType,
-			ContentEncoding: "gzip",
+			Key: file.s3Key,
+			Body: body,
+			ContentType: file.contentType,
+			// Older handlers already stream identity bodies when this is absent.
+			ContentEncoding: raw ? undefined : "gzip",
 		}),
 	);
 
 	logger.debug("Uploaded file", {
-		key,
+		key: file.s3Key,
 		originalSize: fileContent.length,
-		gzippedSize: gzippedContent.length,
-		compressionRatio: (
-			(1 - gzippedContent.length / fileContent.length) *
-			100
-		).toFixed(1),
+		storedSize: body.length,
 	});
-}
-
-function getContentType(filePath: string): string {
-	const ext = filePath.split(".").pop()?.toLowerCase();
-	const contentTypes: Record<string, string> = {
-		html: "text/html",
-		css: "text/css",
-		js: "application/javascript",
-		json: "application/json",
-		png: "image/png",
-		jpg: "image/jpeg",
-		jpeg: "image/jpeg",
-		gif: "image/gif",
-		svg: "image/svg+xml",
-		webp: "image/webp",
-		woff: "font/woff",
-		woff2: "font/woff2",
-		ttf: "font/ttf",
-		ico: "image/x-icon",
-		wasm: "application/wasm",
-	};
-
-	return contentTypes[ext || ""] || "application/octet-stream";
 }
 
 interface FileToUpload {
@@ -315,7 +298,7 @@ async function collectFilesForUpload(
 				);
 			}
 
-			const contentType = getContentType(s3Key);
+			const contentType = getAssetContentType(s3Key);
 			files.push({ s3Key, fullPath, contentType });
 		}
 	}
@@ -571,6 +554,7 @@ async function uploadFilesWithConcurrency(
 	bucket: string,
 	files: FileToUpload[],
 	concurrency: number,
+	assetEncoding?: string,
 ): Promise<number> {
 	let uploadedCount = 0;
 	let index = 0;
@@ -579,13 +563,7 @@ async function uploadFilesWithConcurrency(
 		while (index < files.length) {
 			const currentIndex = index++;
 			const file = files[currentIndex];
-			await uploadFile(
-				s3Client,
-				bucket,
-				file.s3Key,
-				file.fullPath,
-				file.contentType,
-			);
+			await uploadFile(s3Client, bucket, file, assetEncoding);
 			uploadedCount++;
 		}
 	}
@@ -606,6 +584,7 @@ export async function uploadToS3(
 	projectKind?: "static" | "dynamic",
 	options?: {
 		assetsDir?: string;
+		staticAssets?: StaticSiteOptions;
 	},
 ): Promise<UploadResult> {
 	try {
@@ -625,9 +604,14 @@ export async function uploadToS3(
 
 		const s3Client = getS3Client();
 
-		const dirStats = await stat(outputDir);
-		if (!dirStats.isDirectory()) {
-			throw new Error(`Output directory does not exist: ${outputDir}`);
+		const isDynamic = projectKind === "dynamic";
+		if (isDynamic) {
+			const dirStats = await stat(outputDir);
+			if (!dirStats.isDirectory()) {
+				throw new Error(`Output directory does not exist: ${outputDir}`);
+			}
+		} else {
+			await assertStaticDirectory(outputDir, outputDir);
 		}
 
 		await addLogEntry(
@@ -645,30 +629,37 @@ export async function uploadToS3(
 
 		const uploadStartTime = Date.now();
 		let uploadedFiles = 0;
-		let uploadDirSize = 0;
-
-		// Calculate total directory size before uploading
-		uploadDirSize = await getDirectorySize(outputDir);
-
-		// Upload all files from dist directory (for dynamic builds)
-		// This includes worker.js, WASM files, and any other bundled assets
-		const isDynamic = projectKind === "dynamic";
+		let uploadDirSize: number;
 		const normalizedAssetsDir = options?.assetsDir
 			? resolve(options.assetsDir)
 			: undefined;
-
-		// Assets: an explicit build output directory, OpenNext's .open-next/assets
-		// next to a dynamic build's dist directory, or a static build's outputDir.
+		const assetsPrefix = `${prefix}/assets`;
 		let assetsDir: string;
-		if (normalizedAssetsDir) {
-			assetsDir = normalizedAssetsDir;
-		} else if (isDynamic) {
-			assetsDir = join(outputDir, "..", ".open-next", "assets");
+		let assetFiles: FileToUpload[] | null;
+		if (isDynamic) {
+			assetsDir =
+				normalizedAssetsDir ?? join(outputDir, "..", ".open-next", "assets");
+			uploadDirSize = await getDirectorySize(outputDir);
+			assetFiles = await collectAssetFiles(assetsPrefix, assetsDir);
 		} else {
 			assetsDir = outputDir;
+			const files: FileToUpload[] = [];
+			const skipped: string[] = [];
+			uploadDirSize = await visitStaticOutput(
+				outputDir,
+				(path, fullPath) => {
+					const s3Key = `${assetsPrefix}/${path}`;
+					files.push({
+						s3Key,
+						fullPath,
+						contentType: getAssetContentType(s3Key),
+					});
+				},
+				skipped,
+			);
+			logSkippedFiles(deploymentId, skipped);
+			assetFiles = files;
 		}
-		const assetsPrefix = `${prefix}/assets`;
-		const assetFiles = await collectAssetFiles(assetsPrefix, assetsDir);
 
 		if (isDynamic) {
 			const platformKeys = new Set([
@@ -721,11 +712,14 @@ export async function uploadToS3(
 		}
 
 		if (assetFiles) {
+			const encoding =
+				projectKind === "static" ? STATIC_ASSET_ENCODING : undefined;
 			const assetsCount = await uploadFilesWithConcurrency(
 				s3Client,
 				bucket,
 				assetFiles,
 				getUploadConcurrency(),
+				encoding,
 			);
 			uploadedFiles += assetsCount;
 			if (isDynamic) {
@@ -736,24 +730,28 @@ export async function uploadToS3(
 				assetsDir,
 			});
 
-			// Static builds carry no manifest of their own. A platform manifest
-			// pointing at the index lets the handler skip storage misses; it is
-			// written last, so it never points at a missing index.
-			const staticAssetIndex = isDynamic
-				? null
-				: buildAssetIndex(assetsPrefix, assetFiles);
-			if (staticAssetIndex) {
-				await uploadAssetIndex(s3Client, bucket, prefix, staticAssetIndex);
+			// Publish the encoding even when the path index exceeds its limits.
+			// Write the manifest last, after all referenced objects exist.
+			if (!isDynamic && assetFiles.length > 0) {
+				const index = buildAssetIndex(assetsPrefix, assetFiles);
+				if (index) {
+					await uploadAssetIndex(s3Client, bucket, prefix, index);
+					uploadedFiles++;
+				}
 				await putGzippedJson(
 					s3Client,
 					bucket,
 					`${prefix}/ploy-manifest.json`,
 					JSON.stringify({
 						version: 1,
-						assets: { index: ASSET_INDEX_OBJECT_NAME },
+						assets: {
+							...options?.staticAssets,
+							encoding,
+							index: index ? ASSET_INDEX_OBJECT_NAME : undefined,
+						},
 					}),
 				);
-				uploadedFiles += 2;
+				uploadedFiles++;
 			}
 		} else {
 			logger.info(

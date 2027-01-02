@@ -37,6 +37,26 @@ const server = createServer((request, response) => {
 	request.on("end", () => {
 		const url = new URL(request.url ?? "/", "http://127.0.0.1");
 		const body = Buffer.concat(chunks);
+		const prefix = url.searchParams.get("prefix");
+		if (prefix !== null) {
+			const keys = [...uploads.keys()]
+				.map((key) => key.slice("/test/".length))
+				.filter((key) => key.startsWith(prefix));
+			const entries = new Set(
+				keys.map((key) => /^[^/]+\/?/.exec(key.slice(prefix.length))?.[0]),
+			);
+			response.setHeader("Content-Type", "application/xml");
+			response.end(
+				`<ListBucketResult>${[...entries]
+					.map((entry) =>
+						entry?.endsWith("/")
+							? `<CommonPrefixes><Prefix>${prefix}${entry}</Prefix></CommonPrefixes>`
+							: `<Contents><Key>${prefix}${entry}</Key></Contents>`,
+					)
+					.join("")}</ListBucketResult>`,
+			);
+			return;
+		}
 		if (!url.pathname.startsWith("/git/")) {
 			uploads.set(
 				url.pathname,
@@ -100,7 +120,7 @@ describe("deploying from a Ploy Git repository without a creator", () => {
 		await rm(root, { recursive: true, force: true });
 	});
 
-	test("clones, builds and uploads", async () => {
+	test("clones, builds and uploads a static preview without changing production until the main build", async () => {
 		await getPloyGitBackend().createRepo(storageRepoId, {
 			defaultBranch: "main",
 		});
@@ -125,7 +145,12 @@ describe("deploying from a Ploy Git repository without a creator", () => {
 		);
 		await git("add", ".");
 		await git("commit", "-m", "first");
-		await git("push", localRepoPath(storageRepoId), "main");
+		await git(
+			"push",
+			localRepoPath(storageRepoId),
+			"main",
+			"HEAD:refs/heads/preview",
+		);
 		const commitSha = await git("rev-parse", "HEAD");
 
 		const cloneUrl = getPloyGitBackend().cloneUrl(storageRepoId);
@@ -149,30 +174,67 @@ describe("deploying from a Ploy Git repository without a creator", () => {
 			organizationId,
 			repositoryId: repository.id,
 			deploymentUrl: projectId,
-			kind: ProjectKind.STATIC,
+			kind: ProjectKind.DYNAMIC,
 		});
-		const [deployment] = await db
+		const [legacy] = await db
 			.insert(tables.deployment)
 			.values({
 				projectId,
-				commitSha,
+				commitSha: "0".repeat(40),
 				branch: "main",
 				sanitizedBranch: "main",
-				status: DeploymentStatus.PENDING,
-				url: projectId,
-				startedAt: new Date(),
+				status: DeploymentStatus.SUCCESS,
+				url: `${projectId}--legacy`,
 			})
 			.returning();
+		uploads.set(`/test/sites/${projectId}/${legacy.id}/worker.js`, "");
+		for (const branch of ["preview", "main"]) {
+			if (branch === "main") {
+				// Switched in the dashboard, so this build does not change the kind.
+				await db
+					.update(tables.project)
+					.set({ kind: ProjectKind.STATIC })
+					.where(eq(tables.project.id, projectId));
+			}
+			const [deployment] = await db
+				.insert(tables.deployment)
+				.values({
+					projectId,
+					commitSha,
+					branch,
+					sanitizedBranch: branch,
+					status: DeploymentStatus.PENDING,
+					url: `${projectId}--${branch}`,
+					startedAt: new Date(),
+				})
+				.returning();
 
-		await processDeploymentJob({
-			repositoryId: repository.id,
-			commitSha,
-			deploymentId: deployment.id,
-		});
+			await processDeploymentJob({
+				repositoryId: repository.id,
+				commitSha,
+				deploymentId: deployment.id,
+			});
 
-		expect(
-			await db.query.deployment.findFirst({ where: { id: deployment.id } }),
-		).toMatchObject({ status: DeploymentStatus.SUCCESS, errorMessage: null });
+			expect(
+				await db.query.deployment.findFirst({ where: { id: deployment.id } }),
+			).toMatchObject({
+				status: DeploymentStatus.SUCCESS,
+				errorMessage: null,
+				kind: ProjectKind.STATIC,
+			});
+			expect(
+				await db.query.project.findFirst({ where: { id: projectId } }),
+			).toMatchObject(
+				branch === "preview"
+					? { kind: ProjectKind.DYNAMIC, latestDeploymentId: null }
+					: { kind: ProjectKind.STATIC, latestDeploymentId: deployment.id },
+			);
+			expect(
+				await db.query.deployment.findFirst({ where: { id: legacy.id } }),
+			).toMatchObject({
+				kind: branch === "preview" ? null : ProjectKind.DYNAMIC,
+			});
+		}
 		expect([...uploads.values()]).toContainEqual(
 			expect.stringContaining("still here"),
 		);

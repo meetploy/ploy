@@ -117,6 +117,8 @@ export interface TestDatabaseConfig {
 	organizationName?: string;
 	projectName?: string;
 	projectKind?: "static" | "dynamic";
+	/** Recorded by the builder. Leave out for a deployment from before that. */
+	deploymentKind?: "static" | "dynamic";
 	deploymentUrl: string;
 	deploymentBaseUrl: string;
 	branch?: string;
@@ -316,6 +318,7 @@ export async function setupTestDatabase(
 		.values({
 			id: config.deploymentId,
 			projectId: config.projectId,
+			kind: config.deploymentKind,
 			status: "success",
 			branch: config.branch || "main",
 			sanitizedBranch: config.branch || "main",

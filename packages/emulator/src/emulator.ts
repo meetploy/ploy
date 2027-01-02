@@ -7,9 +7,9 @@ import { bundleWorker } from "./bundler/bundler.js";
 import { createFileWatcher, type FileWatcher } from "./bundler/watcher.js";
 import { loadEnvVars } from "./config/env.js";
 import {
-	readPloyConfig,
 	getWorkerEntryPoint,
 	type PloyConfig,
+	readEmulatorProject,
 } from "./config/ploy-config.js";
 import { writeWorkerdConfig } from "./config/workerd-config.js";
 import { resolveDevAiBindings } from "./dev-ai.js";
@@ -23,6 +23,7 @@ import {
 	createQueueProcessor,
 	type QueueProcessor,
 } from "./services/queue-service.js";
+import { startStaticServer } from "./services/static-server.js";
 import {
 	createTimerProcessor,
 	type TimerProcessor,
@@ -34,6 +35,8 @@ import {
 	initializeDatabases,
 	type DatabaseManager,
 } from "./utils/sqlite.js";
+
+import type { StaticServer } from "./services/static-server.js";
 
 export interface EmulatorOptions {
 	port?: number;
@@ -85,6 +88,7 @@ export class EmulatorServer {
 	private config: PloyConfig | null = null;
 	private dbManager: DatabaseManager | null = null;
 	private mockServer: MockServer | null = null;
+	private staticServer: StaticServer | null = null;
 	private workerdProcess: ChildProcess | null = null;
 	private fileWatcher: FileWatcher | null = null;
 	private queueProcessor: QueueProcessor | null = null;
@@ -125,7 +129,23 @@ export class EmulatorServer {
 		logger.log("Starting Ploy emulator...");
 
 		try {
-			this.config = readPloyConfig(this.projectDir, this.options.configPath);
+			const { config, appDir } = readEmulatorProject(
+				this.projectDir,
+				this.options.configPath,
+			);
+			this.config = config;
+			if (config.kind === "static") {
+				this.staticServer = await startStaticServer(
+					appDir,
+					config,
+					this.options,
+				);
+				if (!this.options.sharedMockServerUrl) {
+					this.setupSignalHandlers();
+				}
+				return;
+			}
+
 			logger.debug(
 				`Loaded config: ${JSON.stringify(this.config)}`,
 				this.options.verbose,
@@ -495,6 +515,11 @@ export class EmulatorServer {
 	}
 
 	public async stop(): Promise<void> {
+		if (this.staticServer) {
+			await this.staticServer.close();
+			this.staticServer = null;
+		}
+
 		if (this.cronScheduler) {
 			this.cronScheduler.stop();
 			this.cronScheduler = null;

@@ -4,6 +4,10 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { z } from "zod";
 
+import { assertStaticDirectory } from "@/services/static-output.js";
+
+import { isPrivateStaticPath } from "@meetploy/tools/build";
+
 const entrySchema = z
 	.object({
 		path: z.string().min(1).max(4096),
@@ -53,7 +57,12 @@ export async function packArtifact(
 	roots: Record<string, string>,
 	checkout: string,
 	limits = DEFAULT_ARTIFACT_LIMITS,
-): Promise<void> {
+	staticOutput = false,
+): Promise<string[]> {
+	const skipped: string[] = [];
+	if (staticOutput) {
+		await assertStaticDirectory(checkout, roots.output);
+	}
 	const root = await realpath(checkout);
 	const out = await open(target, "w", 0o600);
 	let count = 0;
@@ -115,8 +124,23 @@ export async function packArtifact(
 			}
 		} else {
 			const ancestors = new Set(parents).add(actual);
-			for (const child of await readdir(actual)) {
-				await visit(join(actual, child), `${path}/${child}`, ancestors);
+			const publicFiles =
+				staticOutput && (path === "output" || path.startsWith("output/"));
+			for (const child of await readdir(actual, { withFileTypes: true })) {
+				// Check before realpath materializes a link as a publishable file.
+				const publicPath = `${path}/${child.name}`.slice("output/".length);
+				if (
+					publicFiles &&
+					(child.isSymbolicLink() || isPrivateStaticPath(publicPath))
+				) {
+					skipped.push(publicPath);
+					continue;
+				}
+				await visit(
+					join(actual, child.name),
+					`${path}/${child.name}`,
+					ancestors,
+				);
 			}
 		}
 	}
@@ -128,6 +152,7 @@ export async function packArtifact(
 	} finally {
 		await out.close();
 	}
+	return skipped;
 }
 
 export async function unpackArtifact(

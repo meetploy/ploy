@@ -49,7 +49,7 @@ const DEFAULT_HOST = "localhost";
 /** Time to wait for a `next dev` / `vite` child to exit after SIGTERM before SIGKILL. */
 const CHILD_SHUTDOWN_TIMEOUT_MS = 5000;
 
-const RUNNABLE_KINDS = new Set(["worker", "dynamic", "nextjs"]);
+const RUNNABLE_KINDS = new Set(["worker", "dynamic", "nextjs", "static"]);
 
 async function stopChild(
 	name: string,
@@ -219,7 +219,7 @@ export async function startWorkspaceDev(
 	for (const p of skipped) {
 		const kind = p.config.kind ?? "?";
 		console.warn(
-			`[workspace] Skipping project '${p.name}' (kind: ${kind}). Workspace mode currently runs worker, dynamic, and nextjs projects only.`,
+			`[workspace] Skipping project '${p.name}' (kind: ${kind}). Workspace mode runs worker, dynamic, nextjs, and static projects only.`,
 		);
 	}
 
@@ -353,16 +353,16 @@ export async function startWorkspaceDev(
 			options.workspaceRoot,
 		);
 
+		// Static sites only serve files. They have no local bindings or dispatch URL.
+		const runtimes = allocations.filter(
+			({ project }) => project.config.kind !== "static",
+		);
 		applyWorkspaceMigrations(
-			runnable.map((p) => ({
-				name: p.name,
-				dir: p.dir,
-				config: p.config,
-			})),
+			runtimes.map(({ project }) => project),
 			dbManager,
 		);
 
-		const mockProjects: MockServerProject[] = allocations.map((allocation) => {
+		const mockProjects: MockServerProject[] = runtimes.map((allocation) => {
 			const kind = allocation.project.config.kind ?? "worker";
 			const isViteProject =
 				kind === "dynamic" && isCloudflareViteProject(allocation.project.dir);
