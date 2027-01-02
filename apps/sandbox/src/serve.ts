@@ -10,17 +10,14 @@ import {
 	stopPlatformMetrics,
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import {
-	createSandboxRoutes,
-	dockerAvailable,
-	startSandboxIdleSweeper,
-} from "@meetploy/sandbox-core";
+import { createSandboxRoutes, dockerAvailable } from "@meetploy/sandbox-core";
 
+import { startBackgroundWork } from "./background-work.js";
 import { settleDeletedProjectRecipes } from "./boat-recipe-retention.js";
 import { createBoatRecipeRoutes } from "./boat-recipe-routes.js";
 import { BoatRuntime, createBoatApi } from "./boat-runtime.js";
 import { retryRefusedDeletions } from "./deletion-refusals.js";
-import { trackInFlightRequests } from "./drain.js";
+import { drainServer, trackInFlightRequests, within } from "./drain.js";
 import { createPrivateExecutionInitialRoutes } from "./execution-initial-lifecycle-routes.js";
 import { createPlatformExecutionRegistrationRoutes } from "./execution-registration.js";
 import { createResourceOwnerControlRoutes } from "./execution-resource-owner-routes.js";
@@ -156,64 +153,29 @@ logger.info("Sandbox service starting", { port, provider });
 // `sleepAfterS`; this only controls how often we scan. Set the interval to 0 to
 // disable the sweeper entirely.
 const sweepIntervalS = Number(process.env.SANDBOX_SWEEP_INTERVAL_S ?? 60);
-const stopIdleSweeper =
-	sweepIntervalS > 0
-		? startSandboxIdleSweeper(manager, {
-				intervalMs: sweepIntervalS * 1000,
-				logger,
-			})
-		: undefined;
-if (!stopIdleSweeper) {
+const background = sweepIntervalS > 0 ? startBackgroundWork() : undefined;
+if (background) {
+	background.every("idle sweep", sweepIntervalS * 1000, () =>
+		manager.suspendIdle(),
+	);
+	background.every("AI token refresh", 5 * 60_000, refreshAiTokens);
+	background.every("abandoned builds", 60_000, sweepAbandonedBuilds);
+	background.every("retention sweep", 60 * 60_000, () => sweepRetention());
+	background.every("deleted projects", 60_000, sweepDeletedProjects);
+	background.every("deleted project recipes", 60_000, () =>
+		settleDeletedProjectRecipes(
+			runtime instanceof BoatRuntime ? createBoatApi() : null,
+		),
+	);
+	background.every("provider reconcile", 5 * 60_000, () =>
+		reconcileProviderState(),
+	);
+	background.every("refused deletions", 10 * 60_000, async () =>
+		runtime instanceof BoatRuntime ? await retryRefusedDeletions(runtime) : 0,
+	);
+} else {
 	logger.warn("Sandbox idle sweeper disabled (SANDBOX_SWEEP_INTERVAL_S=0)");
 }
-
-/** Run a background task every `intervalMs`, never overlapping itself. */
-function every(name: string, intervalMs: number, task: () => Promise<number>) {
-	let running = false;
-	const timer = setInterval(() => {
-		if (running) {
-			return;
-		}
-		running = true;
-		task()
-			.then((count) => {
-				if (count > 0) {
-					logger.info(`Sandbox ${name}`, { count });
-				}
-			})
-			.catch((error: unknown) => {
-				logger.error(`Sandbox ${name} failed`, {
-					error: error instanceof Error ? error.message : String(error),
-				});
-			})
-			.finally(() => {
-				running = false;
-			});
-	}, intervalMs);
-	timer.unref();
-	return () => clearInterval(timer);
-}
-
-const stopTasks =
-	sweepIntervalS > 0
-		? [
-				every("AI token refresh", 5 * 60_000, refreshAiTokens),
-				every("abandoned builds", 60_000, sweepAbandonedBuilds),
-				every("retention sweep", 60 * 60_000, () => sweepRetention()),
-				every("deleted projects", 60_000, sweepDeletedProjects),
-				every("deleted project recipes", 60_000, () =>
-					settleDeletedProjectRecipes(
-						runtime instanceof BoatRuntime ? createBoatApi() : null,
-					),
-				),
-				every("provider reconcile", 5 * 60_000, () => reconcileProviderState()),
-				every("refused deletions", 10 * 60_000, async () =>
-					runtime instanceof BoatRuntime
-						? await retryRefusedDeletions(runtime)
-						: 0,
-				),
-			]
-		: [];
 
 const server = serve({
 	port,
@@ -227,11 +189,13 @@ const inFlight = trackInFlightRequests(server);
 // the kubelet's SIGKILL does.
 const shutdownDrainMs =
 	Number(process.env.SANDBOX_SHUTDOWN_DRAIN_S ?? 150) * 1000;
+const RELEASE_TIMEOUT_MS = 5000;
 let shuttingDown = false;
 
 /**
- * Stop background work, then keep serving until in-flight requests finish (a
- * build artifact still streaming to the builder would otherwise be cut off
+ * Start no more background jobs, then keep serving: first until callers have
+ * moved to the next instance, then until in-flight requests finish (a build
+ * artifact still streaming to the builder would otherwise be cut off
  * mid-transfer) or the drain budget runs out.
  */
 async function gracefulShutdown(signal: string) {
@@ -239,23 +203,29 @@ async function gracefulShutdown(signal: string) {
 		return;
 	}
 	shuttingDown = true;
-	logger.info(`${signal} received, starting graceful shutdown`);
-	stopIdleSweeper?.();
-	for (const stop of stopTasks) {
-		stop();
-	}
-	if (inFlight.count > 0) {
-		logger.info("Waiting for in-flight sandbox requests to finish", {
+	logger.info(`${signal} received, starting graceful shutdown`, {
+		inFlight: inFlight.count,
+	});
+	const jobs = background?.stop();
+	const drainUntil = Date.now() + shutdownDrainMs;
+	// Ctrl-C has no next instance to wait for.
+	const settleMs = signal === "SIGTERM" ? undefined : 0;
+	if (!(await drainServer(server, inFlight, shutdownDrainMs, settleMs))) {
+		logger.warn("Shutdown drain timed out; in-flight requests are cut off", {
 			count: inFlight.count,
-			timeoutMs: shutdownDrainMs,
 		});
-		if (!(await inFlight.idle(shutdownDrainMs))) {
-			logger.warn("Shutdown drain timed out; in-flight requests are cut off", {
-				count: inFlight.count,
-			});
-		}
 	}
+	await within(jobs, drainUntil - Date.now());
 	server.close();
+	// Last, so that no sweeper runs elsewhere while this instance has requests.
+	await within(
+		background?.release().catch((error: unknown) => {
+			logger.warn("Sandbox background lease release failed", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}),
+		RELEASE_TIMEOUT_MS,
+	);
 	await stopPlatformMetrics();
 	logger.info("Graceful shutdown complete");
 	process.exit(0);

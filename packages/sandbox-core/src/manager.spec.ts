@@ -493,7 +493,7 @@ describe("sessions and secret env", () => {
 				`${override ? "launch-secret" : "shell-default"}|explicit-command-value`,
 			);
 			expect(commands[0]).toBe(
-				"[ -f '/secret.env' ] && . '/secret.env'; [ -f '/secret.env.launch' ] && . '/secret.env.launch'; agent run",
+				"__ploy_set=''; for __ploy_file in '/secret.env.vars'/*; do [ -f \"$__ploy_file\" ] && . \"$__ploy_file\"; done; [ -f '/secret.env' ] && . '/secret.env'; [ -f '/secret.env.launch' ] && . '/secret.env.launch'; agent run",
 			);
 			await manager.writeSecretEnv("handle", { OPENAI_API_KEY: "refreshed" });
 			expect(writes.at(-1)?.path).toBe("/secret.env");
