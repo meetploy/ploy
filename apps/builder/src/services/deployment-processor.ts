@@ -14,6 +14,7 @@ import {
 	ensureDatabasePlacement,
 	eq,
 	inArray,
+	isNull,
 	ProjectKind,
 	tables,
 } from "@meetploy/db";
@@ -299,7 +300,7 @@ async function performDeployment(
 	repositoryId: string,
 	deploymentId: string,
 	projectId: string,
-	projectKind: "static" | "dynamic",
+	projectKind: ProjectKind,
 	isProduction: boolean,
 	commitSha: string,
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
@@ -522,7 +523,9 @@ async function performDeployment(
 		// Process ploy.yaml config after successful build
 		const ployConfig = normalizePloyConfig(buildResult.ployConfig);
 
-		let effectiveProjectKind = projectKind;
+		const effectiveProjectKind = ployConfig?.kind
+			? mapKindToProjectKind(ployConfig.kind)
+			: projectKind;
 
 		logger.info("Extracted ployConfig from build result", {
 			projectId,
@@ -606,25 +609,6 @@ async function performDeployment(
 					throw error;
 				}
 			}
-			// Update project kind based on ploy.yaml if specified
-			if (ployConfig.kind) {
-				const newProjectKind = mapKindToProjectKind(ployConfig.kind);
-				effectiveProjectKind =
-					newProjectKind === ProjectKind.DYNAMIC ? "dynamic" : "static";
-				logger.info("Updated project kind from ploy.yaml", {
-					originalKind: projectKind,
-					newKind: effectiveProjectKind,
-				});
-
-				// Update the project kind in the database
-				await db
-					.update(tables.project)
-					.set({
-						kind: newProjectKind,
-					})
-					.where(eq(tables.project.id, projectId));
-			}
-
 			// Update build command in database if specified in ploy.yaml
 			if (ployConfig.build) {
 				await db
@@ -1658,6 +1642,8 @@ async function performDeployment(
 			.update(tables.deployment)
 			.set({
 				status: DeploymentStatus.UPLOADING,
+				// Preflight resolves the uploaded deployment before it goes live.
+				kind: effectiveProjectKind,
 			})
 			.where(
 				and(
@@ -1673,6 +1659,14 @@ async function performDeployment(
 			effectiveProjectKind,
 			{
 				assetsDir: buildResult.assetsDir,
+				staticAssets:
+					effectiveProjectKind === "static" && ployConfig?.assets
+						? {
+								notFoundHandling: ployConfig.assets.not_found_handling,
+								headers: ployConfig.assets.headers,
+								redirects: ployConfig.assets.redirects,
+							}
+						: undefined,
 			},
 		);
 
@@ -1752,12 +1746,28 @@ async function performDeployment(
 
 		// Only update latestDeploymentId for production deployments (default branch)
 		if (isProduction) {
-			await db
-				.update(tables.project)
-				.set({
-					latestDeploymentId: deploymentId,
-				})
-				.where(eq(tables.project.id, projectId));
+			await db.transaction(async (tx) => {
+				if (effectiveProjectKind !== projectKind) {
+					// Deployments without a kind inherit the project's. Record the old
+					// one, or rollbacks and older URLs would be served as the new kind.
+					await tx
+						.update(tables.deployment)
+						.set({ kind: projectKind })
+						.where(
+							and(
+								eq(tables.deployment.projectId, projectId),
+								isNull(tables.deployment.kind),
+							),
+						);
+				}
+				await tx
+					.update(tables.project)
+					.set({
+						latestDeploymentId: deploymentId,
+						kind: effectiveProjectKind,
+					})
+					.where(eq(tables.project.id, projectId));
+			});
 		}
 
 		return {

@@ -12,7 +12,7 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { logger } from "@meetploy/logger";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
-import { detectMonorepo } from "@meetploy/tools/build";
+import { detectMonorepo, validateStaticConfig } from "@meetploy/tools/build";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
@@ -35,6 +35,7 @@ import {
 	detectViteCloudflareProject,
 	resolveSimpleWorkerEntrypoint,
 } from "./project-detector.js";
+import { assertStaticDirectory } from "./static-output.js";
 
 import type { PloyConfig } from "./ploy-config.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
@@ -184,6 +185,11 @@ export async function buildFromDirectory(
 			}
 		}
 
+		const out = isDynamic ? customOutDir : (ployConfig?.out ?? customOutDir);
+		if (!isDynamic) {
+			validateStaticConfig({ ...ployConfig, out });
+		}
+
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
 			projectDir,
 			projectKind,
@@ -250,8 +256,10 @@ export async function buildFromDirectory(
 			projectDir,
 			isDynamic,
 			packageManager,
-			customBuildCommand,
-			customOutDir,
+			customBuildCommand: isDynamic
+				? customBuildCommand
+				: (ployConfig?.build ?? customBuildCommand),
+			customOutDir: out,
 			environmentVariables,
 			deploymentId,
 			ployConfig,
@@ -785,6 +793,10 @@ For more information, see: https://docs.meetploy.com/platform/configuration#mono
 				monorepo: monorepoForInstall,
 			});
 		}
+	}
+
+	if (effectiveProjectKind === "static") {
+		await assertStaticDirectory(projectDir, effectiveWorkingDir);
 	}
 
 	// Shared with the migrator, which resolves the same directory from the

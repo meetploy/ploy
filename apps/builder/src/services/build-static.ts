@@ -1,10 +1,10 @@
-import { join } from "path";
-
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
 import { logger } from "@meetploy/logger";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
+
+import { checkStaticBuild } from "./static-output.js";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
@@ -67,6 +67,7 @@ export async function buildStaticProject(
 		throw new Error(`Build failed: ${String(buildResult.stderr)}`);
 	}
 
+	const outputDir = await checkStaticBuild(workingDir, customOutDir ?? "out");
 	const buildDuration = Date.now() - buildStartTime;
 	logger.info("Build completed");
 
@@ -79,5 +80,5 @@ export async function buildStaticProject(
 		);
 	}
 
-	return join(workingDir, customOutDir ?? "out");
+	return outputDir;
 }

@@ -158,6 +158,7 @@ async function main(): Promise<void> {
 		roots,
 		projectDir,
 		job.artifactLimits,
+		(result.ployConfig?.kind ?? job.projectKind) === "static",
 	);
 }
 main().catch((error: unknown) => {

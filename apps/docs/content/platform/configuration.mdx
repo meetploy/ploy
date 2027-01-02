@@ -51,6 +51,8 @@ kind: static
 	If `kind` is set to `static`, the `build` command is **required**.
 </Callout>
 
+Static sites serve files without running a worker. You can use hosted sign-in (`auth`), its matching `db` entry (the key must equal `auth.binding`), and web analytics. Other databases and worker settings such as `queue`, `workflow`, `cron`, `cache`, `state`, `fs`, `sandbox`, `timer`, `service`, `ai: true`, and `agentSDK: true` fail the build. Use a worker project if you need these features.
+
 **Example - Static React App:**
 
 ```yaml
@@ -128,8 +130,49 @@ build: npm run build:production
 **Type:** `object`
 **Required:** No
 
-Configures uploaded static assets for dynamic projects such as Vite
-apps. Set static asset behavior here in `ploy.yaml`.
+For `kind: static`, Ploy serves files without running a worker. For `/about`,
+it looks for the exact file, then `about.html`, then `about/index.html`. A
+directory index redirects to `/about/` so relative links resolve correctly.
+`/about/` tries the directory index first, then `about.html`.
+
+For missing pages, Ploy serves the nearest `404.html` with status 404. Without
+one it serves the root `index.html` for single-page apps, including routes like
+`/users/john.doe`. Missing scripts, styles, images and JSON API requests don't
+fall back to the home page.
+
+To override that behavior, set `assets.not_found_handling` to `404-page`
+(never fall back to the home page), `single-page-application` (prefer the
+home page even if `404.html` exists), or `none` (plain 404).
+
+Static projects can add response headers and same-site redirects:
+
+```yaml
+kind: static
+build: vite build
+out: dist
+assets:
+  headers:
+    "/*":
+      Content-Security-Policy: "default-src 'self'"
+    "/fonts/*":
+      Access-Control-Allow-Origin: "*"
+  redirects:
+    - from: /guide
+      to: /docs/
+      status: 301
+```
+
+Header rules match the requested path, either exactly or under a directory
+ending in `/*`. Later rules override earlier ones. Use them for security,
+CORS, cache policy, or custom `X-` headers. Protected sites always send
+`private, no-store`. Cookies, transfer headers and platform headers are reserved.
+
+Redirects match exact paths before file lookup. Both paths must start with `/`
+and omit the query and fragment. The query string is preserved. Supported
+statuses are 301, 302, 307 and 308 (default). The combined rules are limited
+to 32 KiB.
+
+For dynamic projects, you can also control which requests go to your worker:
 
 ```yaml
 assets:
@@ -155,10 +198,12 @@ asset layer. In the example above, `/api/*` stays worker-first, while
 ### `out`
 
 **Type:** `string`
-**Required:** No (auto-detected if omitted)
-**Default:** Framework-specific (e.g., `dist`, `build`, `.next`)
+**Required:** No
+**Default:** `out` for static sites, unless configured in project settings
 
-The relative path to the output directory containing your built files.
+The path to the output directory, relative to the app directory. For `kind: static`, set this to a dedicated directory containing at least one `.html` file, not the project root (`.`). Include an `index.html` to serve `/`.
+
+The output path cannot use symbolic links. Ploy skips links inside the output, `.git`, `node_modules`, and names starting with `.env` at every level. It publishes `.well-known` normally. Keep source files and secrets outside the output directory.
 
 ```yaml
 out: dist
@@ -173,14 +218,15 @@ out: dist
 
 **Common output directories:**
 
-| Framework        | Default Output      |
-| ---------------- | ------------------- |
-| Vite             | `dist`              |
-| Create React App | `build`             |
-| Next.js          | `.next`             |
-| Angular          | `dist/project-name` |
-| SvelteKit        | `build`             |
-| Astro            | `dist`              |
+| Framework               | Default Output      |
+| ----------------------- | ------------------- |
+| Vite                    | `dist`              |
+| Create React App        | `build`             |
+| Next.js (server)        | `.next`             |
+| Next.js (static export) | `out`               |
+| Angular                 | `dist/project-name` |
+| SvelteKit               | `build`             |
+| Astro                   | `dist`              |
 
 **Example:**
 
@@ -569,6 +615,33 @@ kind: nextjs
 build: pnpm build
 out: .next
 ```
+
+### Next.js static export
+
+Use `kind: static` instead of `kind: nextjs` when every page can be generated at build time. Set `output: "export"` in `next.config.ts` and turn off the server-side image optimizer:
+
+```ts
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+	output: "export",
+	images: { unoptimized: true },
+};
+
+export default nextConfig;
+```
+
+With `"build": "next build"` in your `package.json` scripts, use this `ploy.yaml`:
+
+```yaml
+kind: static
+build: pnpm build
+out: out
+```
+
+Run `pnpm build` locally and check `out/` for the generated HTML, including `404.html`. For an App Router route like `app/guide/[topic]/page.tsx`, export `generateStaticParams()` to list each topic to build. For example, `{ topic: "birds" }` generates `out/guide/birds.html` by default, served at `/guide/birds`.
+
+Next.js middleware, rewrites, redirects, headers, and Server Actions do not run on a static site. If you need them or server-side rendering, remove `output: "export"` and use `kind: nextjs`.
 
 ### Monorepo with Turborepo
 
