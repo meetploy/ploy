@@ -160,6 +160,7 @@ describe("applySkewPin", () => {
 	// to learn its branch + skew flag, then the pinned deployment.
 	const skewProtectedTarget = {
 		skewProtection: true,
+		branch: "main",
 		sanitizedBranch: "main",
 	};
 

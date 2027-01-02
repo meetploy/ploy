@@ -4611,9 +4611,21 @@ const dispatcher = {
 		response = withRequestAttribution(response, requestId, observation);
 		// The shared edge cache runs before deployment access checks. Override
 		// asset and worker cache policies here, including on early responses.
-		if (protectedHost) {
+		// Its key has the query but no headers, so a response for a deployment
+		// chosen with x-deployment-id would be stored for everyone.
+		if (
+			protectedHost ||
+			(event.headers.has("x-deployment-id") &&
+				!new URL(event.url).searchParams.get("dpl"))
+		) {
 			response.headers.set("Cache-Control", "private, no-store");
-			response.headers.delete("CDN-Cache-Control");
+			// A CDN can prefer its own variant, such as
+			// Cloudflare-CDN-Cache-Control, over Cache-Control.
+			for (const name of [...response.headers.keys()]) {
+				if (name.endsWith("cdn-cache-control")) {
+					response.headers.delete(name);
+				}
+			}
 			response.headers.delete("Surrogate-Control");
 			response.headers.delete("Souin-Cache-Control");
 		}

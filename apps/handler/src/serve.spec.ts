@@ -4639,6 +4639,7 @@ describe("protected response caching", () => {
 							headers: {
 								"Cache-Control": "public, max-age=3600",
 								"CDN-Cache-Control": "public",
+								"Cloudflare-CDN-Cache-Control": "public",
 								"Souin-Cache-Control": "public",
 								"Surrogate-Control": "public",
 							},
@@ -4689,6 +4690,7 @@ describe("protected response caching", () => {
 			expect(member.headers.get("Cache-Control")).toBe("private, no-store");
 			for (const name of [
 				"CDN-Cache-Control",
+				"Cloudflare-CDN-Cache-Control",
 				"Surrogate-Control",
 				"Souin-Cache-Control",
 			]) {
@@ -4699,6 +4701,100 @@ describe("protected response caching", () => {
 			expect(anonymous.headers.get("Cache-Control")).toBe("private, no-store");
 			expect(get).toHaveBeenCalledTimes(source === "worker" ? 1 : 0);
 			expect(s3).toHaveBeenCalledTimes(source === "worker" ? 0 : 1);
+		},
+	);
+});
+
+describe("edge caching of pinned deployments", () => {
+	it.each(["static", "dynamic", "worker"])(
+		"stores a %s response only when the pin is part of the URL",
+		async (source) => {
+			const headers = {
+				"Cache-Control": "public, max-age=3600",
+				"CDN-Cache-Control": "public",
+				"Cloudflare-CDN-Cache-Control": "public",
+				"Souin-Cache-Control": "public",
+				"Surrogate-Control": "public",
+			};
+			const env = {
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://s3.local",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "key",
+				S3_SECRET_ACCESS_KEY: "secret",
+				s3: { fetch: async () => new Response("logo") },
+				loader: {
+					get: () => ({
+						getEntrypoint: () => ({
+							fetch: async (request: Request) =>
+								request.headers.has("If-None-Match")
+									? new Response(null, { status: 304, headers })
+									: new Response(request.method === "HEAD" ? null : "logo", {
+											headers,
+										}),
+						}),
+					}),
+				},
+				memoryCache: {
+					read: async () => ({
+						manifest: {
+							version: 1,
+							assets: { runWorkerFirst: source === "worker" },
+						},
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							deploymentId: "old",
+							projectKind: source === "static" ? "static" : "dynamic",
+						},
+					}),
+				},
+			};
+			const visit = async (
+				search: string,
+				pin?: string,
+				{ method = "GET", ifNoneMatch = "", status = 200 } = {},
+			) => {
+				const response = await serveModule.default.fetch(
+					new Request(`https://app.example/logo.png${search}`, {
+						method,
+						headers: {
+							...(pin && { "x-deployment-id": pin }),
+							...(ifNoneMatch && { "If-None-Match": ifNoneMatch }),
+						},
+					}),
+					env as never,
+					{} as never,
+				);
+				expect(response.status).toBe(status);
+				expect(await response.text()).toBe(
+					method === "GET" && status === 200 ? "logo" : "",
+				);
+				return response.headers;
+			};
+
+			for (const pinned of [
+				await visit("", "old"),
+				await visit("", "old", { method: "HEAD" }),
+				await visit("", "old", { ifNoneMatch: "*", status: 304 }),
+			]) {
+				expect(pinned.get("Cache-Control")).toBe("private, no-store");
+				for (const name of [
+					"CDN-Cache-Control",
+					"Cloudflare-CDN-Cache-Control",
+					"Souin-Cache-Control",
+					"Surrogate-Control",
+				]) {
+					expect(pinned.has(name)).toBe(false);
+				}
+			}
+			for (const shared of [
+				await visit(""),
+				await visit("?dpl=old"),
+				await visit("?dpl=old", "old"),
+			]) {
+				expect(shared.get("Cache-Control")).toMatch(/^public/);
+			}
 		},
 	);
 });
