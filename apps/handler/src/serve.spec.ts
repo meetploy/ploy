@@ -4503,6 +4503,7 @@ describe("protected response caching", () => {
 							headers: {
 								"Cache-Control": "public, max-age=3600",
 								"CDN-Cache-Control": "public",
+								"Cloudflare-CDN-Cache-Control": "public",
 								"Souin-Cache-Control": "public",
 								"Surrogate-Control": "public",
 							},
@@ -4553,6 +4554,7 @@ describe("protected response caching", () => {
 			expect(member.headers.get("Cache-Control")).toBe("private, no-store");
 			for (const name of [
 				"CDN-Cache-Control",
+				"Cloudflare-CDN-Cache-Control",
 				"Surrogate-Control",
 				"Souin-Cache-Control",
 			]) {
@@ -4574,6 +4576,7 @@ describe("edge caching of pinned deployments", () => {
 			const headers = {
 				"Cache-Control": "public, max-age=3600",
 				"CDN-Cache-Control": "public",
+				"Cloudflare-CDN-Cache-Control": "public",
 				"Souin-Cache-Control": "public",
 				"Surrogate-Control": "public",
 			};
@@ -4587,7 +4590,12 @@ describe("edge caching of pinned deployments", () => {
 				loader: {
 					get: () => ({
 						getEntrypoint: () => ({
-							fetch: async () => new Response("logo", { headers }),
+							fetch: async (request: Request) =>
+								request.headers.has("If-None-Match")
+									? new Response(null, { status: 304, headers })
+									: new Response(request.method === "HEAD" ? null : "logo", {
+											headers,
+										}),
 						}),
 					}),
 				},
@@ -4606,27 +4614,43 @@ describe("edge caching of pinned deployments", () => {
 					}),
 				},
 			};
-			const visit = async (search: string, pin?: string) => {
+			const visit = async (
+				search: string,
+				pin?: string,
+				{ method = "GET", ifNoneMatch = "", status = 200 } = {},
+			) => {
 				const response = await serveModule.default.fetch(
 					new Request(`https://app.example/logo.png${search}`, {
-						headers: pin ? { "x-deployment-id": pin } : {},
+						method,
+						headers: {
+							...(pin && { "x-deployment-id": pin }),
+							...(ifNoneMatch && { "If-None-Match": ifNoneMatch }),
+						},
 					}),
 					env as never,
 					{} as never,
 				);
-				expect(response.status).toBe(200);
-				expect(await response.text()).toBe("logo");
+				expect(response.status).toBe(status);
+				expect(await response.text()).toBe(
+					method === "GET" && status === 200 ? "logo" : "",
+				);
 				return response.headers;
 			};
 
-			const pinned = await visit("", "old");
-			expect(pinned.get("Cache-Control")).toBe("private, no-store");
-			for (const name of [
-				"CDN-Cache-Control",
-				"Souin-Cache-Control",
-				"Surrogate-Control",
+			for (const pinned of [
+				await visit("", "old"),
+				await visit("", "old", { method: "HEAD" }),
+				await visit("", "old", { ifNoneMatch: "*", status: 304 }),
 			]) {
-				expect(pinned.has(name)).toBe(false);
+				expect(pinned.get("Cache-Control")).toBe("private, no-store");
+				for (const name of [
+					"CDN-Cache-Control",
+					"Cloudflare-CDN-Cache-Control",
+					"Souin-Cache-Control",
+					"Surrogate-Control",
+				]) {
+					expect(pinned.has(name)).toBe(false);
+				}
 			}
 			for (const shared of [
 				await visit(""),

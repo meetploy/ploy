@@ -4585,7 +4585,13 @@ const dispatcher = {
 				!new URL(event.url).searchParams.get("dpl"))
 		) {
 			response.headers.set("Cache-Control", "private, no-store");
-			response.headers.delete("CDN-Cache-Control");
+			// A CDN can prefer its own variant, such as
+			// Cloudflare-CDN-Cache-Control, over Cache-Control.
+			for (const name of [...response.headers.keys()]) {
+				if (name.endsWith("cdn-cache-control")) {
+					response.headers.delete(name);
+				}
+			}
 			response.headers.delete("Surrogate-Control");
 			response.headers.delete("Souin-Cache-Control");
 		}
