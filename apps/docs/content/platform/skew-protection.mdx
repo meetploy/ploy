@@ -67,12 +67,27 @@ const res = await ployFetch("/api/profile");
 	current page stable; the next full navigation picks up new deployments.
 </Callout>
 
+## Static sites
+
+An open tab can load a lazy chunk such as `/assets/settings-BxT3nq9a.js` after
+another deployment goes live. If the file is absent from the current asset index,
+Ploy looks for that exact path in the **previous successful deployment** on the
+same project and branch. No client code, cookie or URL changes are needed. The
+files are served unchanged, so integrity checks still work.
+
+This fallback only covers fingerprinted scripts, styles, WebAssembly, fonts and
+images. Both builds must be indexed static deployments with Skew Protection on,
+and the previous build must be within the same age limit as an explicit pin
+(24 hours from creation by default). A further deploy can move it out of reach.
+Page navigations and unversioned paths never fall back. An explicit deployment
+pin or a commit URL still selects just one build.
+
 ## Other frameworks
 
 Skew Protection works with any project — the edge honors a pin on every request.
-Pinning is only automatic for Next.js; for other frameworks and workers, attach
-the deployment id yourself. When enabled, these environment variables are
-available at both build time and runtime:
+For requests that aren't pinned automatically, attach the deployment id yourself.
+When enabled, these environment variables are available at build time and, for
+workers, at runtime:
 
 | Variable               | Value                                          |
 | ---------------------- | ---------------------------------------------- |
