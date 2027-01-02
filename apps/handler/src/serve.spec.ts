@@ -4144,7 +4144,11 @@ describe("Next.js ISR cache wiring", () => {
 				[
 					"calls through a service binding",
 					"bound",
-					{ targetDeploymentId: "bound-1", callerOrganizationId: "org" },
+					{
+						targetDeploymentId: "bound-1",
+						callerOrganizationId: "org",
+						callerDeploymentId: "cron-1",
+					},
 				],
 			])(
 				"keeps a deployment that later %s still name",
@@ -4166,6 +4170,29 @@ describe("Next.js ISR cache wiring", () => {
 					expect(drop).not.toHaveBeenCalled();
 				},
 			);
+
+			it("drops an old deployment that has refreshed a page through itself", async () => {
+				const host = "isr.example.com";
+				const { drop, visit, wait } = await deployTwice(host);
+				wait(61_000);
+				await visit(
+					{
+						"X-Ploy-Trusted-Internal": "true",
+						"X-Ploy-Host": host,
+						"X-Ploy-Project-Id": "project",
+						"X-Ploy-Deployment-Id": "isr-1",
+					},
+					{
+						targetDeploymentId: "isr-1",
+						callerOrganizationId: "org",
+						callerDeploymentId: "isr-1",
+					},
+				);
+				expect(drop).not.toHaveBeenCalled();
+				wait(61_000);
+				await visit();
+				expect(drop.mock.calls).toEqual([[expect.stringContaining("isr-1")]]);
+			});
 
 			it("leaves the workers alone when switched off", async () => {
 				const { drop, visit, wait } = await deployTwice("off.example.com", {

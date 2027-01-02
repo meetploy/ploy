@@ -226,6 +226,96 @@ describe("OldCopies", () => {
 		expect(dropped).toEqual(["b-1", "c-1"]);
 	});
 
+	function call(deploymentId: string, caller: string): void {
+		copies.used(deploymentId, deploymentId, false, caller);
+	}
+
+	it("keeps what a cron app that only gets deliveries calls", () => {
+		for (const project of ["cron", "api"]) {
+			request(`${project}.example.com`, `${project}-1`);
+			request(`${project}.example.com`, `${project}-2`);
+		}
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["cron-1", "api-1"]);
+		// Both are rolled back, and this handler gets no request that shows it.
+		for (let i = 0; i < 3; i++) {
+			copies.used("cron-1", "cron-1", true);
+			call("api-1", "cron-1");
+			wait(300_000);
+		}
+		expect(dropped).toEqual(["cron-1", "api-1"]);
+	});
+
+	it("keeps every deployment of a chain of calls while the first is needed", () => {
+		for (const project of ["a", "b", "c"]) {
+			request(`${project}.example.com`, `${project}-1`);
+		}
+		for (const project of ["b", "c"]) {
+			request(`${project}.example.com`, `${project}-2`);
+		}
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["b-1", "c-1"]);
+		for (let i = 0; i < 3; i++) {
+			call("b-1", "a-1");
+			call("c-1", "b-1");
+			wait(300_000);
+		}
+		expect(dropped).toEqual(["b-1", "c-1"]);
+
+		request("a.example.com", "a-2");
+		wait(DROP_AFTER_MS);
+		expect(dropped.slice(2).sort()).toEqual(["a-1", "b-1", "c-1"]);
+	});
+
+	it("drops an old copy again that has called itself", () => {
+		request(HOST, "old");
+		request(HOST, "new");
+		wait(DROP_AFTER_MS);
+		for (let i = 1; i <= 3; i++) {
+			expect(dropped).toEqual(Array(i).fill("old"));
+			// A late visitor gets a stale page, which the old copy refreshes.
+			request(COMMIT_HOST, "old");
+			call("old", "old");
+			wait(DROP_AFTER_MS);
+		}
+	});
+
+	it("drops what only a stream on an old copy has called, once it ends", () => {
+		request("api.example.com", "api-1");
+		request(HOST, "app-1", { bindings: { API: "api-1" } });
+		request("api.example.com", "api-2");
+		request(HOST, "app-2", { bindings: { API: "api-2" } });
+		for (let i = 0; i < 10; i++) {
+			wait(30_000);
+			call("api-1", "app-1");
+		}
+		expect(dropped).toEqual(["app-1"]);
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["app-1", "api-1"]);
+	});
+
+	it("drops two old copies that only call each other", () => {
+		request("a.example.com", "a-1");
+		request("b.example.com", "b-1");
+		request("b.example.com", "b-2");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["b-1"]);
+		// This call counts, until its caller is replaced as well.
+		call("b-1", "a-1");
+		wait(300_000);
+		expect(dropped).toEqual(["b-1"]);
+
+		request("a.example.com", "a-2");
+		for (let i = 0; i < 4; i++) {
+			call("a-1", "b-1");
+			call("b-1", "a-1");
+			wait(30_000);
+		}
+		expect(dropped).toEqual(["b-1"]);
+		wait(30_000);
+		expect(dropped.slice(1).sort()).toEqual(["a-1", "b-1"]);
+	});
+
 	it("drops both old copies when a bound project is deployed", () => {
 		const before = { loaderId: "app-a", bindings: { API: "api-1" } };
 		const after = { loaderId: "app-b", bindings: { API: "api-2" } };

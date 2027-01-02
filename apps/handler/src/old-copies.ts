@@ -14,6 +14,7 @@
 const DEFAULT_DROP_AFTER_MS = 60_000;
 const SWEEP_INTERVAL_MS = 1_000;
 const MAX_ENTRIES = 10_000;
+const MAX_CALLERS = 100;
 
 /**
  * `REPLACED_WORKER_DROP_AFTER_MS`: how long a replaced worker stays loaded
@@ -28,11 +29,16 @@ export function replacedWorkerDropAfterMs(raw: string | undefined): number {
 }
 
 /** Puts the entry last, and removes the first ones of a map that is too large. */
-function setLatest<T>(map: Map<string, T>, key: string, value: T): void {
+function setLatest<T>(
+	map: Map<string, T>,
+	key: string,
+	value: T,
+	maxEntries = MAX_ENTRIES,
+): void {
 	map.delete(key);
 	map.set(key, value);
 	for (const oldest of map.keys()) {
-		if (map.size <= MAX_ENTRIES) {
+		if (map.size <= maxEntries) {
 			return;
 		}
 		map.delete(oldest);
@@ -55,6 +61,9 @@ export class OldCopies {
 	private readonly replaced = new Map<string, number>();
 	// Deployment → the last delivery that named it.
 	private readonly delivered = new Map<string, number>();
+	// Deployment → the deployments that called it through a service binding, and
+	// when each did last.
+	private readonly calls = new Map<string, Map<string, number>>();
 	// Deployment → its newest loader id. A deployment gets another one when a
 	// project it is bound to is deployed.
 	private readonly newest = new Map<
@@ -103,11 +112,16 @@ export class OldCopies {
 	}
 
 	/**
-	 * The worker is about to get a request. `delivered` is for one that names the
-	 * deployment itself: a queue, cron or other delivery of the platform, or a
-	 * call through a service binding, whose caller may have no address either.
+	 * The worker is about to get a request. `delivered` is for a queue, cron or
+	 * other delivery of the platform, which names the deployment itself, and
+	 * `caller` for a deployment that calls through a service binding.
 	 */
-	public used(loaderId: string, deploymentId: string, delivered = false): void {
+	public used(
+		loaderId: string,
+		deploymentId: string,
+		delivered = false,
+		caller?: string,
+	): void {
 		const now = this.now();
 		setLatest(this.copies, loaderId, { deploymentId, lastUsed: now });
 		if (this.newest.get(deploymentId)?.loaderId !== loaderId) {
@@ -115,6 +129,11 @@ export class OldCopies {
 		}
 		if (delivered) {
 			setLatest(this.delivered, deploymentId, now);
+		}
+		if (caller !== undefined && caller !== deploymentId) {
+			const callers = this.calls.get(deploymentId) ?? new Map<string, number>();
+			setLatest(callers, caller, now, MAX_CALLERS);
+			setLatest(this.calls, deploymentId, callers);
 		}
 	}
 
@@ -141,20 +160,44 @@ export class OldCopies {
 			) {
 				continue;
 			}
-			if (!outdated) {
-				// After a rollback, deliveries can be all that reaches a deployment. One
-				// soon after the deploy can still be left over from before it.
-				const deliveredAt = this.delivered.get(deploymentId) ?? -Infinity;
-				if (
-					this.isServed(deploymentId) ||
-					deliveredAt - replacedAt >= dropAfterMs
-				) {
-					continue;
-				}
+			if (!outdated && this.isNeeded(deploymentId, dropAfterMs)) {
+				continue;
 			}
 			this.copies.delete(loaderId);
 			drop(loaderId);
 		}
+	}
+
+	/**
+	 * Whether a deployment is in use although another one took its place on a
+	 * host. After a rollback, deliveries or calls of other deployments can be all
+	 * that reaches it. One soon after the deploy can still be left over from
+	 * before it. A caller counts only while it is needed itself, which can change
+	 * after its call, and deployments that only call each other are not.
+	 */
+	private isNeeded(
+		deploymentId: string,
+		dropAfterMs: number,
+		seen = new Set<string>(),
+	): boolean {
+		if (seen.has(deploymentId)) {
+			return false;
+		}
+		seen.add(deploymentId);
+		const replacedAt = this.replaced.get(deploymentId);
+		if (replacedAt === undefined || this.isServed(deploymentId)) {
+			return true;
+		}
+		const countsFrom = replacedAt + dropAfterMs;
+		if ((this.delivered.get(deploymentId) ?? -Infinity) >= countsFrom) {
+			return true;
+		}
+		for (const [caller, calledAt] of this.calls.get(deploymentId) ?? []) {
+			if (calledAt >= countsFrom && this.isNeeded(caller, dropAfterMs, seen)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Whether an address that follows deploys still leads to the deployment. */
