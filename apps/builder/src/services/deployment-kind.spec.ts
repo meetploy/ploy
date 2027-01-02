@@ -28,7 +28,7 @@ vi.mock("./upload.js", () => ({
 	getS3Client: () => ({
 		send: async (
 			{ input }: ListObjectsV2Command,
-			{ abortSignal }: { abortSignal: AbortSignal },
+			options?: { abortSignal?: AbortSignal },
 		) => {
 			const prefix = input.Prefix ?? "";
 			const stored = storage.entries.get(prefix) ?? [];
@@ -37,7 +37,7 @@ vi.mock("./upload.js", () => ({
 			}
 			if (stored === "hang") {
 				return await new Promise((_resolve, reject) => {
-					abortSignal.addEventListener("abort", () =>
+					options?.abortSignal?.addEventListener("abort", () =>
 						reject(new Error("aborted")),
 					);
 				});
@@ -166,7 +166,7 @@ describe("recordDeploymentKinds", () => {
 		const stuck = await deploy("hang");
 		const worker = await deploy(WORKER);
 
-		await recordDeploymentKinds(projectId, 100);
+		await recordDeploymentKinds(projectId, 1000);
 
 		expect(await kindOf(stuck)).toBeNull();
 		expect(await kindOf(worker)).toBe(ProjectKind.DYNAMIC);
