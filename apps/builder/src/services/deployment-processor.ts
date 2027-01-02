@@ -1746,8 +1746,6 @@ async function performDeployment(
 
 		// Only update latestDeploymentId for production deployments (default branch)
 		if (isProduction) {
-			// Before the project's kind can change under them.
-			await recordDeploymentKinds(projectId);
 			await db
 				.update(tables.project)
 				.set({
@@ -1755,6 +1753,7 @@ async function performDeployment(
 					kind: effectiveProjectKind,
 				})
 				.where(eq(tables.project.id, projectId));
+			await recordDeploymentKinds(projectId);
 		}
 
 		return {

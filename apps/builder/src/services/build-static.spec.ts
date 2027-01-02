@@ -126,7 +126,7 @@ describe("static builds", () => {
 				projectKind: "static",
 				baseDirectory: "alias/real",
 			}),
-		).rejects.toThrow("symbolic links");
+		).rejects.toThrow(/^App directory cannot use symbolic links\. Set 'base'/);
 	});
 
 	test("does not count private files or links as HTML", async () => {

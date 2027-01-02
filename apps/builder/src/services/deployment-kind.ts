@@ -17,6 +17,7 @@ import { getS3Client } from "./upload.js";
 import type { S3Client } from "@aws-sdk/client-s3";
 
 const CONCURRENCY = 25;
+const TIMEOUT_MS = 30_000;
 const STATIC_ENTRIES = new Set([
 	"assets/",
 	"ploy-manifest.json",
@@ -28,31 +29,41 @@ async function storedKind(
 	client: S3Client,
 	bucket: string,
 	prefix: string,
+	abortSignal: AbortSignal,
 ): Promise<ProjectKind | null> {
-	const { Contents = [], CommonPrefixes = [] } = await client.send(
-		new ListObjectsV2Command({
-			Bucket: bucket,
-			Prefix: prefix,
-			Delimiter: "/",
-		}),
-	);
-	const entries = [
-		...Contents.map((object) => object.Key),
-		...CommonPrefixes.map((common) => common.Prefix),
-	].flatMap((key) => key?.slice(prefix.length) || []);
-	if (entries.some((entry) => !STATIC_ENTRIES.has(entry))) {
-		return ProjectKind.DYNAMIC;
-	}
-	return entries.includes("assets/") ? ProjectKind.STATIC : null;
+	let hasAssets = false;
+	let token: string | undefined;
+	do {
+		const page = await client.send(
+			new ListObjectsV2Command({
+				Bucket: bucket,
+				Prefix: prefix,
+				Delimiter: "/",
+				ContinuationToken: token,
+			}),
+			{ abortSignal },
+		);
+		const entries = [
+			...(page.Contents ?? []).map((object) => object.Key),
+			...(page.CommonPrefixes ?? []).map((common) => common.Prefix),
+		].flatMap((key) => key?.slice(prefix.length) || []);
+		if (entries.some((entry) => !STATIC_ENTRIES.has(entry))) {
+			return ProjectKind.DYNAMIC;
+		}
+		hasAssets ||= entries.includes("assets/");
+		// Only a complete listing proves that there is no worker code.
+		if (!page.IsTruncated) {
+			return hasAssets ? ProjectKind.STATIC : null;
+		}
+		token = page.NextContinuationToken;
+	} while (token);
+	return null;
 }
 
-/**
- * Deployments without a kind are served as the project's current kind, which
- * may not be theirs: a build, a preview or the dashboard can have changed it.
- * Record what was really uploaded, and leave a deployment alone when its files
- * do not tell.
- */
-export async function recordDeploymentKinds(projectId: string): Promise<void> {
+async function recordKinds(
+	projectId: string,
+	abortSignal: AbortSignal,
+): Promise<void> {
 	const { bucket } = getS3Config();
 	if (!bucket) {
 		return;
@@ -64,12 +75,17 @@ export async function recordDeploymentKinds(projectId: string): Promise<void> {
 			kind: { isNull: true },
 		},
 		columns: { id: true },
+		orderBy: { createdAt: "desc" },
 	});
 	if (!deployments.length) {
 		return;
 	}
 	const client = getS3Client();
-	for (let start = 0; start < deployments.length; start += CONCURRENCY) {
+	for (
+		let start = 0;
+		start < deployments.length && !abortSignal.aborted;
+		start += CONCURRENCY
+	) {
 		const kinds = await Promise.all(
 			deployments.slice(start, start + CONCURRENCY).map(async ({ id }) => ({
 				id,
@@ -77,6 +93,7 @@ export async function recordDeploymentKinds(projectId: string): Promise<void> {
 					client,
 					bucket,
 					`sites/${projectId}/${id}/`,
+					abortSignal,
 				).catch((error: unknown) => {
 					logger.warn("Could not read the kind of a deployment", {
 						projectId,
@@ -103,5 +120,26 @@ export async function recordDeploymentKinds(projectId: string): Promise<void> {
 					);
 			}
 		}
+	}
+}
+
+/**
+ * Deployments without a kind are served as the project's current kind, which
+ * may not be theirs: a build, a preview or the dashboard can have changed it.
+ * Record what was really uploaded, and leave a deployment alone when its files
+ * do not tell. The caller's deployment is already live, so this never fails;
+ * the next production build picks up what is left.
+ */
+export async function recordDeploymentKinds(
+	projectId: string,
+	timeoutMs = TIMEOUT_MS,
+): Promise<void> {
+	try {
+		await recordKinds(projectId, AbortSignal.timeout(timeoutMs));
+	} catch (error) {
+		logger.warn("Could not record the kind of older deployments", {
+			projectId,
+			error: String(error),
+		});
 	}
 }

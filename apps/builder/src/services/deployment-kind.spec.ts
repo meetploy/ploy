@@ -16,19 +16,40 @@ import { recordDeploymentKinds } from "./deployment-kind.js";
 
 import type { ListObjectsV2Command } from "@aws-sdk/client-s3";
 
+type Stored = string[] | Error | "hang";
+
 const storage = vi.hoisted(() => ({
-	entries: new Map<string, string[] | Error>(),
+	entries: new Map<string, Stored>(),
+	pageSize: 1000,
+	continues: true,
 }));
 
 vi.mock("./upload.js", () => ({
 	getS3Client: () => ({
-		send: async ({ input }: ListObjectsV2Command) => {
+		send: async (
+			{ input }: ListObjectsV2Command,
+			{ abortSignal }: { abortSignal: AbortSignal },
+		) => {
 			const prefix = input.Prefix ?? "";
-			const entries = storage.entries.get(prefix) ?? [];
-			if (entries instanceof Error) {
-				throw entries;
+			const stored = storage.entries.get(prefix) ?? [];
+			if (stored instanceof Error) {
+				throw stored;
 			}
+			if (stored === "hang") {
+				return await new Promise((_resolve, reject) => {
+					abortSignal.addEventListener("abort", () =>
+						reject(new Error("aborted")),
+					);
+				});
+			}
+			const start = Number(input.ContinuationToken ?? 0);
+			const end = start + storage.pageSize;
+			const entries = stored.slice(start, end);
+			const truncated = end < stored.length;
 			return {
+				IsTruncated: truncated,
+				NextContinuationToken:
+					truncated && storage.continues ? String(end) : undefined,
 				Contents: entries
 					.filter((entry) => !entry.endsWith("/"))
 					.map((entry) => ({ Key: prefix + entry })),
@@ -62,6 +83,8 @@ describe("recordDeploymentKinds", () => {
 
 	beforeEach(async () => {
 		storage.entries.clear();
+		storage.pageSize = 1000;
+		storage.continues = true;
 		projectId = randomUUID();
 		await db.insert(tables.project).values({
 			id: projectId,
@@ -80,7 +103,7 @@ describe("recordDeploymentKinds", () => {
 	});
 
 	async function deploy(
-		entries: string[] | Error,
+		entries: Stored,
 		values: Partial<typeof tables.deployment.$inferInsert> = {},
 	): Promise<string> {
 		const id = randomUUID();
@@ -116,6 +139,37 @@ describe("recordDeploymentKinds", () => {
 		expect(await kindOf(worker)).toBe(ProjectKind.DYNAMIC);
 		expect(await kindOf(nested)).toBe(ProjectKind.DYNAMIC);
 		expect(await kindOf(preview)).toBe(ProjectKind.STATIC);
+	});
+
+	test("reads every page of a listing before it calls a deployment static", async () => {
+		storage.pageSize = 1;
+		const worker = await deploy(WORKER);
+		const site = await deploy(STATIC);
+
+		await recordDeploymentKinds(projectId);
+
+		expect(await kindOf(worker)).toBe(ProjectKind.DYNAMIC);
+		expect(await kindOf(site)).toBe(ProjectKind.STATIC);
+	});
+
+	test("does not guess from a cut-off listing that cannot be continued", async () => {
+		storage.pageSize = 1;
+		storage.continues = false;
+		const worker = await deploy(WORKER);
+
+		await recordDeploymentKinds(projectId);
+
+		expect(await kindOf(worker)).toBeNull();
+	});
+
+	test("gives up on storage that does not answer", async () => {
+		const stuck = await deploy("hang");
+		const worker = await deploy(WORKER);
+
+		await recordDeploymentKinds(projectId, 100);
+
+		expect(await kindOf(stuck)).toBeNull();
+		expect(await kindOf(worker)).toBe(ProjectKind.DYNAMIC);
 	});
 
 	test("leaves a deployment alone when nothing proves its kind", async () => {

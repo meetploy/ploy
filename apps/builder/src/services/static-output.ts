@@ -17,7 +17,15 @@ const outputHint =
 export async function assertStaticDirectory(
 	root: string,
 	directory: string,
+	setting: "out" | "base" = "out",
 ): Promise<void> {
+	const [name, hint] =
+		setting === "base"
+			? [
+					"App directory",
+					"Set 'base' to the real directory of your app inside the repository.",
+				]
+			: ["Static output directory", outputHint];
 	const path = relative(root, directory);
 	const parts = path ? path.split(sep) : [];
 	if (
@@ -25,7 +33,7 @@ export async function assertStaticDirectory(
 		parts.some((part) => part === ".." || isPrivateStaticEntry(part))
 	) {
 		throw new Error(
-			`Static output must stay inside the project. ${outputHint}`,
+			`${name} must stay inside the project, outside .git, node_modules and .env*. ${hint}`,
 		);
 	}
 	let current = root;
@@ -38,13 +46,11 @@ export async function assertStaticDirectory(
 			throw error;
 		});
 		if (stats?.isSymbolicLink()) {
-			throw new Error(
-				`Static output directory cannot use symbolic links. ${outputHint}`,
-			);
+			throw new Error(`${name} cannot use symbolic links. ${hint}`);
 		}
 		if (!stats?.isDirectory()) {
 			throw new Error(
-				`Static output directory '${path || directory}' was not found or is not a directory. ${outputHint}`,
+				`${name} '${path || directory}' was not found or is not a directory. ${hint}`,
 			);
 		}
 	}

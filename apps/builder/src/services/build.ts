@@ -796,7 +796,7 @@ For more information, see: https://docs.meetploy.com/platform/configuration#mono
 	}
 
 	if (effectiveProjectKind === "static") {
-		await assertStaticDirectory(projectDir, effectiveWorkingDir);
+		await assertStaticDirectory(projectDir, effectiveWorkingDir, "base");
 	}
 
 	// Shared with the migrator, which resolves the same directory from the
