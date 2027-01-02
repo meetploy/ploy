@@ -21,6 +21,7 @@ import { HealthChecker } from "@meetploy/shared";
 
 import { redisClient } from "./redis.js";
 import { aiRoutes } from "./routes/ai/proxy.js";
+import { applePushRoutes } from "./routes/apple-push/index.js";
 import { authRoutes } from "./routes/auth/index.js";
 import { caddyRoutes } from "./routes/caddy/verify.js";
 import { deploymentAccessRoutes } from "./routes/deployment-access/index.js";
@@ -46,6 +47,10 @@ export const config = {
 };
 
 export const app = new OpenAPIHono<ServerTypes>();
+
+// Ahead of every middleware: Apple's answers pass through without added headers,
+// do not count as platform failures, and nothing logs the request.
+app.route("/", applePushRoutes);
 
 app.use("*", createPlatformMetricsMiddleware());
 

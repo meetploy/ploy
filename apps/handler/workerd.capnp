@@ -190,6 +190,7 @@ const outboundWorker :Workerd.Worker = (
   compatibilityDate = "2025-09-15",
   bindings = [
     (name = "internet", service = "internet"),
-    (name = "ai", service = "ai")
+    (name = "ai", service = "ai"),
+    (name = "internal", service = "internal")
   ]
 );
