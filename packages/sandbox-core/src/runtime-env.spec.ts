@@ -46,12 +46,19 @@ function machine() {
 		options?: { env?: Record<string, string> },
 	) => {
 		commands.push(command);
-		const { stdout, stderr } = await run("sh", ["-c", command], {
+		const result = run("sh", ["-c", command], {
 			cwd: root,
 			// Like Docker: the container's own env is there before any file.
 			env: { PATH: process.env.PATH, BAKED: "image", ...options?.env },
 		});
-		return { stdout, stderr, exitCode: 0 };
+		return await result.then(
+			(output) => ({ ...output, exitCode: 0 }),
+			(error: { code: number; stdout: string; stderr: string }) => ({
+				stdout: error.stdout,
+				stderr: error.stderr,
+				exitCode: error.code,
+			}),
+		);
 	};
 	const runtime = {
 		name: "local",
@@ -183,6 +190,51 @@ describe("setEnvVars on two instances", () => {
 		await expect(
 			machine().instance().setEnvVars(scope, { "A;B": "x" }),
 		).rejects.toThrow("Invalid environment variable name");
+	});
+
+	test("a value at the limit works, a larger one is refused before anything starts", async () => {
+		const m = machine();
+		const [old, next] = [m.instance(), m.instance()];
+		await old.setEnvVars(scope, { BIG: "x".repeat(64 * 1024 - 3) });
+		const { stdout } = await next.exec(
+			scope,
+			"env | grep '^BIG=' | wc -c | tr -d ' '",
+		);
+		expect(stdout.trim()).toBe(String(64 * 1024 + 2));
+		const before = m.commands.length;
+		await expect(
+			old.setEnvVars(scope, { OK: "1", BIG: "x".repeat(64 * 1024) }),
+		).rejects.toThrow("BIG exceeds 64 KiB");
+		expect(m.commands).toHaveLength(before);
+		expect(await value(next, "OK")).toBe("");
+	});
+
+	test("the total counts what the other instance set, and a replaced value once", async () => {
+		const m = machine();
+		const [old, next] = [m.instance(), m.instance()];
+		const part = "x".repeat(60 * 1024);
+		for (let i = 0; i < 8; i++) {
+			await (i % 2 ? old : next).setEnvVars(scope, { [`V${String(i)}`]: part });
+		}
+		await next.setEnvVars(scope, { V0: part });
+		await expect(old.setEnvVars(scope, { V8: part })).rejects.toThrow(
+			"exceed 512 KiB in total",
+		);
+		expect(await value(next, "V8")).toBe("");
+		const { stdout } = await next.exec(scope, "env | grep -c '^V.='");
+		expect(stdout.trim()).toBe("8");
+	});
+
+	test("a session has the same limit", async () => {
+		const manager = machine().instance();
+		const { sessionId } = await manager.createSession(scope);
+		const part = "x".repeat(60 * 1024);
+		for (let i = 0; i < 8; i++) {
+			await manager.setEnvVars(scope, { [`V${String(i)}`]: part }, sessionId);
+		}
+		await expect(
+			manager.setEnvVars(scope, { V8: part }, sessionId),
+		).rejects.toThrow("exceed 512 KiB in total");
 	});
 
 	test("a recreated container gets them again, a kept disk keeps its own", async () => {

@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const { acquireLock, releaseLock, renewLock } = vi.hoisted(() => ({
+const { acquireLock, findLocks, releaseLock, renewLock } = vi.hoisted(() => ({
 	acquireLock: vi.fn(),
+	findLocks: vi.fn(),
 	releaseLock: vi.fn(),
 	renewLock: vi.fn(),
 }));
-vi.mock("@meetploy/db", () => ({ acquireLock, releaseLock, renewLock }));
+vi.mock("@meetploy/db", () => ({
+	acquireLock,
+	db: { query: { lock: { findMany: findLocks } } },
+	releaseLock,
+	renewLock,
+}));
 vi.mock("@meetploy/logger", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -18,6 +24,7 @@ const job = vi.fn(async () => 0);
 beforeEach(() => {
 	vi.useFakeTimers();
 	job.mockClear();
+	findLocks.mockReset().mockResolvedValue([]);
 	acquireLock.mockReset().mockResolvedValue("owner");
 	renewLock.mockReset().mockResolvedValue(true);
 	releaseLock.mockReset().mockResolvedValue(undefined);
@@ -93,4 +100,36 @@ test("after stop no job starts, the running one ends, and the lease stays", asyn
 	expect(releaseLock).not.toHaveBeenCalled();
 	await work.release();
 	expect(releaseLock).toHaveBeenCalledWith("sandbox:background", "owner");
+});
+
+test("a draining instance marks itself until it is released, also after an outage", async () => {
+	const draining = expect.stringMatching(/^sandbox:background:draining:/);
+	acquireLock.mockRejectedValueOnce(new Error("database unreachable"));
+	await work.stop();
+	acquireLock.mockClear();
+	await vi.advanceTimersByTimeAsync(20_000);
+	expect(acquireLock).toHaveBeenCalledWith(draining, 1);
+	renewLock.mockClear();
+	await vi.advanceTimersByTimeAsync(20_000);
+	expect(renewLock).toHaveBeenCalledWith(draining, "owner");
+	await work.release();
+	expect(releaseLock).toHaveBeenCalledWith(draining, "owner");
+	renewLock.mockClear();
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect(renewLock).not.toHaveBeenCalled();
+});
+
+test("a job whose check for draining instances outlasts stop never starts", async () => {
+	let answer!: (rows: []) => void;
+	findLocks.mockReturnValueOnce(
+		new Promise<[]>((resolve) => {
+			answer = resolve;
+		}),
+	);
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(findLocks).toHaveBeenCalledTimes(1);
+	const stopped = work.stop();
+	answer([]);
+	await stopped;
+	expect(job).not.toHaveBeenCalled();
 });

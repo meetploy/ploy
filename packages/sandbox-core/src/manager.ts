@@ -30,6 +30,7 @@ import {
 	ProcessStartError,
 	validateProcessId,
 } from "./process-start.js";
+import { SandboxLaunchOptionsError } from "./routes.js";
 import { StartCheck } from "./start-check.js";
 import { stopRun } from "./stop-run.js";
 
@@ -83,6 +84,48 @@ const RESOURCE_RECORD_TIMEOUT_MS = 4000;
 export const LIFECYCLE_WAIT_MS = 20_000;
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// Linux starts no program with a variable over 128 KiB, or with variables and
+// arguments of about 2 MiB in total: every later command would fail.
+const MAX_ENV_VAR_BYTES = 64 * 1024;
+const MAX_ENV_TOTAL_BYTES = 512 * 1024;
+const ENV_TOTAL_EXCEEDED = 78;
+
+function envBytes(vars: Record<string, string>): number {
+	return Object.entries(vars).reduce(
+		(sum, [key, value]) => sum + Buffer.byteLength(key + value),
+		0,
+	);
+}
+
+function envTotalError(): SandboxLaunchOptionsError {
+	return new SandboxLaunchOptionsError(
+		`Environment variables exceed ${String(MAX_ENV_TOTAL_BYTES / 1024)} KiB in total; nothing was set. Put large values into a file`,
+	);
+}
+
+/** Refuse variables of setEnvVars that no command could run with. */
+function assertEnvVars(vars: Record<string, string>): void {
+	for (const [key, value] of Object.entries(vars)) {
+		if (!ENV_KEY.test(key)) {
+			throw new SandboxLaunchOptionsError(
+				`Invalid environment variable name: ${key}`,
+			);
+		}
+		if (typeof value !== "string") {
+			throw new SandboxLaunchOptionsError(
+				`Environment variable ${key} must be a string`,
+			);
+		}
+		if (envBytes({ [key]: value }) > MAX_ENV_VAR_BYTES) {
+			throw new SandboxLaunchOptionsError(
+				`Environment variable ${key} exceeds ${String(MAX_ENV_VAR_BYTES / 1024)} KiB; nothing was set. Put large values into a file`,
+			);
+		}
+	}
+	if (envBytes(vars) > MAX_ENV_TOTAL_BYTES) {
+		throw envTotalError();
+	}
+}
 
 /**
  * Git config for an HTTPS clone token, passed through the environment so it
@@ -1003,9 +1046,6 @@ export class SandboxManager {
 	): Promise<void> {
 		const nonce = randomUUID();
 		const lines = Object.entries(vars).map(([key, value]) => {
-			if (!ENV_KEY.test(key)) {
-				throw new Error(`Invalid environment variable name: ${key}`);
-			}
 			// A variable the command sets itself wins, see withSecretEnv.
 			const line = `case " $__ploy_set " in *" ${key} "*) ;; *) export ${key}=${shellQuote(value)} ;; esac`;
 			return `printf '%s\\n' ${shellQuote(line)} > "$d/.${key}.${nonce}" && mv -f "$d/.${key}.${nonce}" "$d/${key}" || exit 1`;
@@ -1022,6 +1062,9 @@ export class SandboxManager {
 				`d=${shellQuote(this.runtimeEnvDir)}`,
 				...(options?.ifNone ? ['[ ! -d "$d" ] || exit 0'] : []),
 				'mkdir -p "$d" || exit 1',
+				`new=${shellQuote(Object.keys(vars).join(" "))} size=${String(envBytes(vars))}`,
+				`for f in "$d"/*; do case " $new " in *" \${f##*/} "*) continue ;; esac; [ -f "$f" ] && size=$((size + $(wc -c < "$f"))); done`,
+				`[ "$size" -le ${String(MAX_ENV_TOTAL_BYTES)} ] || exit ${String(ENV_TOTAL_EXCEEDED)}`,
 				...lines,
 				"",
 			].join("\n"),
@@ -1031,6 +1074,9 @@ export class SandboxManager {
 			containerId,
 			`sh ${file}; code=$?; rm -f ${file}; exit $code`,
 		);
+		if (result.exitCode === ENV_TOTAL_EXCEEDED) {
+			throw envTotalError();
+		}
 		if (result.exitCode !== 0) {
 			throw new Error("Could not store the sandbox environment variables");
 		}
@@ -1919,13 +1965,18 @@ export class SandboxManager {
 		sessionId?: string,
 		launch?: SandboxLaunchOptions,
 	): Promise<void> {
+		assertEnvVars(vars);
 		const record = await this.ensureRunning(scope, launch);
 		if (record.protectedLease) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
 		const session = this.getSession(scope, sessionId);
 		if (session) {
-			session.env = { ...session.env, ...vars };
+			const env = { ...session.env, ...vars };
+			if (envBytes(env) > MAX_ENV_TOTAL_BYTES) {
+				throw envTotalError();
+			}
+			session.env = env;
 			return;
 		}
 		if (!record.containerId) {
