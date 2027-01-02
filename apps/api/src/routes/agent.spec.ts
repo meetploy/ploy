@@ -87,6 +87,7 @@ async function ask(
 	path: "chat" | "chat/stream",
 	conversationHistory: ModelMessage[] = [],
 	organization = organizationId,
+	fields: Record<string, string> = {},
 ) {
 	const response = await app.request(`/agent/${path}`, {
 		method: "POST",
@@ -95,6 +96,7 @@ async function ask(
 			message: "question",
 			organizationId: organization,
 			conversationHistory,
+			...fields,
 		}),
 	});
 	return { status: response.status, body: await response.text() };
@@ -196,6 +198,60 @@ describe.each(["chat", "chat/stream"] as const)("assistant %s", (path) => {
 			"b".repeat(10_000),
 			"c".repeat(10_000),
 			"question",
+		]);
+	});
+
+	it.each(["message", "organizationId", "projectId", "currentPath"])(
+		"refuses a NUL character in %s",
+		async (field) => {
+			const refused = await ask(path, [], organizationId, {
+				[field]: "a\u0000b",
+			});
+
+			expect(refused.status).toBe(400);
+			expect(JSON.parse(refused.body)).toEqual({
+				message: `${field} contains a NUL character, which is not supported. Remove it and try again.`,
+			});
+			expect(ai.streamText).not.toHaveBeenCalled();
+			expect(await redisClient.keys(`assistant:*${key}`)).toEqual([]);
+		},
+	);
+
+	it("leaves NUL characters out of the conversation", async () => {
+		const history = [{ role: "user", content: "a\u0000b\u0000" }];
+
+		expect((await ask(path, history)).status).toBe(200);
+
+		expect(sentMessages()).toEqual([
+			{ role: "user", content: "ab" },
+			{ role: "user", content: "question" },
+		]);
+	});
+
+	it.each(["message", "organizationId", "projectId", "currentPath"])(
+		"refuses a NUL character in %s",
+		async (field) => {
+			const refused = await ask(path, [], organizationId, {
+				[field]: "a\0b",
+			});
+
+			expect(refused.status).toBe(400);
+			expect(JSON.parse(refused.body)).toEqual({
+				message: `${field} contains a NUL character, which is not supported. Remove it and try again.`,
+			});
+			expect(ai.streamText).not.toHaveBeenCalled();
+			expect(await redisClient.keys(`assistant:*${key}`)).toEqual([]);
+		},
+	);
+
+	it("leaves NUL characters out of the conversation", async () => {
+		expect(
+			(await ask(path, [{ role: "user", content: "a\0b\0" }])).status,
+		).toBe(200);
+
+		expect(sentMessages()).toEqual([
+			{ role: "user", content: "ab" },
+			{ role: "user", content: "question" },
 		]);
 	});
 
@@ -437,7 +493,7 @@ describe.each(["chat", "chat/stream"] as const)("assistant %s", (path) => {
 		it("return a short error", async () => {
 			vi.spyOn(db.query.deployment, "findFirst")
 				.mockRejectedValueOnce(new Error("e".repeat(100_000)))
-				.mockRejectedValueOnce(new Error("Not found"));
+				.mockRejectedValueOnce(new Error("Not\u0000 found"));
 			const failing: [string, Record<string, unknown>] = [
 				"get_deployment_logs",
 				{ deploymentId },
