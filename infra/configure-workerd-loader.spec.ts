@@ -106,6 +106,11 @@ describe("configure-workerd-loader.sh", () => {
 	it.each([
 		["100", { WORKER_MEMORY_BUDGET_BYTES: "512Mi" }],
 		["1e9", {}],
+		["010", {}],
+		["1000000000000000", {}],
+		["9223372036854775807", {}],
+		["100", { WORKER_MEMORY_BUDGET_BYTES: "99999999999999999999" }],
+		["100", { WORKER_MEMORY_LIMIT_BYTES: "99999999999999999999" }],
 		[
 			"100",
 			{

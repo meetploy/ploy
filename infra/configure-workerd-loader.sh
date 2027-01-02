@@ -35,9 +35,11 @@ cache=${3:-1073741824}
 budget=${WORKER_MEMORY_BUDGET_BYTES:-536870912}
 limit=${WORKER_MEMORY_LIMIT_BYTES:-1073741824}
 
+# At most 15 digits, as the shell calculates with 64 bits, and no leading zero,
+# which would make a number octal.
 for bytes in "$cache" "$budget" "$limit"; do
 	case "$bytes" in
-		*[!0-9]*)
+		*[!0-9]* | 0?* | ????????????????*)
 			echo "invalid byte count: $bytes" >&2
 			exit 1
 			;;
