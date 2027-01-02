@@ -467,6 +467,82 @@ describe("upload service", () => {
 				);
 			});
 
+			test("rejects empty static output before uploading", async () => {
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"static",
+				);
+				expect(result.error).toContain("no publishable HTML");
+				expect(s3Mocks.send).not.toHaveBeenCalled();
+			});
+
+			test("indexes, counts and uploads only public static files", async () => {
+				const output = join(testDir, "dist");
+				await mkdir(join(output, ".well-known"), { recursive: true });
+				await mkdir(join(output, "node_modules"));
+				await mkdir(join(output, "assets", "node_modules"), {
+					recursive: true,
+				});
+				await mkdir(join(output, "docs"));
+				await mkdir(join(output, ".git"));
+				await writeFile(join(output, "docs", "guide.html"), "guide");
+				await writeFile(join(output, ".well-known", "token"), "ok");
+				await writeFile(join(output, "node_modules", "app.js"), "private");
+				// Expo's web export puts its icon fonts here.
+				await writeFile(
+					join(output, "assets", "node_modules", "icons.ttf"),
+					"font",
+				);
+				await writeFile(join(output, ".git", "config"), "private");
+				await writeFile(join(output, "docs", ".env.production"), "private");
+				await writeFile(join(output, ".env"), "private");
+				await symlink(".env", join(output, "alias"));
+				await symlink(testDir, join(output, "loop"));
+				await symlink("missing", join(output, "dangling"));
+
+				const result = await uploadToS3(
+					output,
+					testRepositoryId,
+					testDeploymentId,
+					"static",
+				);
+				expect(result.success).toBe(true);
+				expect(result.uploadDirSize).toBe(11);
+				expect(result.uploadedFiles).toBe(5);
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+				expect(sentJson(`${prefix}/${ASSET_INDEX_OBJECT_NAME}`)).toEqual({
+					version: 1,
+					paths: [
+						"/.well-known/token",
+						"/assets/node_modules/icons.ttf",
+						"/docs/guide.html",
+					],
+				});
+				expect(addLogEntry).toHaveBeenCalledWith(
+					testDeploymentId,
+					BuildLogLevel.WARNING,
+					expect.stringMatching(
+						/^Skipped 7 files or folders in the static output: .+ and 2 more\./,
+					),
+				);
+			});
+
+			test("rejects linked static output and publishes nothing", async () => {
+				await writeFile(join(testDir, "index.html"), "home");
+				const output = join(testDir, "dist");
+				await symlink(testDir, output);
+				const result = await uploadToS3(
+					output,
+					testRepositoryId,
+					testDeploymentId,
+					"static",
+				);
+				expect(result.error).toContain("symbolic links");
+				expect(s3Mocks.send).not.toHaveBeenCalled();
+			});
+
 			test("uploads an asset index and manifest for static builds", async () => {
 				await mkdir(join(testDir, "docs"));
 				await writeFile(join(testDir, "index.html"), "<p>home</p>");
@@ -489,14 +565,72 @@ describe("upload service", () => {
 				});
 				expect(sentJson(`${prefix}/ploy-manifest.json`)).toEqual({
 					version: 1,
-					assets: { index: ASSET_INDEX_OBJECT_NAME },
+					assets: { encoding: "raw-media-v1", index: ASSET_INDEX_OBJECT_NAME },
 				});
 				expect(sentCommands().at(-1)?.input.Key).toBe(
 					`${prefix}/ploy-manifest.json`,
 				);
 			});
 
-			test("writes no manifest for static builds without an index", async () => {
+			test.each([true, false])(
+				"persists routing alongside media metadata with index=%s",
+				async (withIndex) => {
+					await writeFile(join(testDir, "index.html"), "café");
+					await writeFile(join(testDir, "photo.AVIF"), "image");
+					await writeFile(join(testDir, "file.unknown"), "data");
+					if (!withIndex) {
+						vi.mocked(serializeAssetIndex).mockReturnValueOnce(null);
+					}
+					const staticAssets = {
+						notFoundHandling: "none" as const,
+						headers: { "/*": { "X-Site": "hello" } },
+						redirects: [{ from: "/old", to: "/" }],
+					};
+					const result = await uploadToS3(
+						testDir,
+						testRepositoryId,
+						testDeploymentId,
+						"static",
+						{ staticAssets },
+					);
+					expect(result.success).toBe(true);
+					expect(result.uploadedFiles).toBe(withIndex ? 5 : 4);
+					const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+					expect(sentJson(`${prefix}/ploy-manifest.json`)).toEqual({
+						version: 1,
+						assets: {
+							...staticAssets,
+							encoding: "raw-media-v1",
+							...(withIndex ? { index: ASSET_INDEX_OBJECT_NAME } : {}),
+						},
+					});
+					for (const [file, type] of [
+						["index.html", "text/html; charset=utf-8"],
+						["photo.AVIF", "image/avif"],
+						["file.unknown", "application/octet-stream"],
+					]) {
+						expect(
+							sentCommands().find(
+								({ input }) => input.Key === `${prefix}/assets/${file}`,
+							)?.input,
+						).toMatchObject({ ContentType: type });
+					}
+				},
+			);
+
+			test("publishes raw media last in the manifest even without an asset index", async () => {
+				const media = [
+					"clip.MP4",
+					"movie.webm",
+					"audio.mp3",
+					"guide.pdf",
+					"hero.avif",
+					"file.zip",
+				];
+				const bytes = Buffer.from([0, 255, 13, 10]);
+				for (const path of media) {
+					await writeFile(join(testDir, path), bytes);
+				}
 				await writeFile(join(testDir, "index.html"), "<p>home</p>");
 				vi.mocked(serializeAssetIndex).mockReturnValueOnce(null);
 
@@ -506,12 +640,51 @@ describe("upload service", () => {
 					testDeploymentId,
 					"static",
 				);
-
 				expect(result.success).toBe(true);
-				expect(result.uploadedFiles).toBe(1);
-				expect(sentCommands().map((command) => command.input.Key)).toEqual([
-					`sites/${testRepositoryId}/${testDeploymentId}/assets/index.html`,
-				]);
+				expect(result.uploadedFiles).toBe(media.length + 2);
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+				const commands = sentCommands();
+				for (const path of media) {
+					const object = commands.find(
+						({ input }) => input.Key === `${prefix}/assets/${path}`,
+					)?.input;
+					expect(object?.ContentEncoding).toBeUndefined();
+					expect(object?.Body).toEqual(bytes);
+				}
+				const html = commands.find(
+					({ input }) => input.Key === `${prefix}/assets/index.html`,
+				)?.input;
+				expect(html?.ContentEncoding).toBe("gzip");
+				expect(gunzipSync(html!.Body).toString()).toBe("<p>home</p>");
+				expect(commands.at(-1)?.input.Key).toBe(`${prefix}/ploy-manifest.json`);
+				expect(sentJson(`${prefix}/ploy-manifest.json`)).toEqual({
+					version: 1,
+					assets: { encoding: "raw-media-v1" },
+				});
+			});
+
+			test("keeps dynamic assets gzipped and does not opt workers into ranges", async () => {
+				const { outputDir, assetsDir } = await writeAssetBuild({
+					binding: "ASSETS",
+				});
+				await writeFile(join(assetsDir, "clip.mp4"), "video");
+				const result = await uploadToS3(
+					outputDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+					{ assetsDir },
+				);
+				expect(result.success).toBe(true);
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+				const clip = sentCommands().find(
+					({ input }) => input.Key === `${prefix}/assets/clip.mp4`,
+				)?.input;
+				expect(clip?.ContentEncoding).toBe("gzip");
+				expect(gunzipSync(clip!.Body).toString()).toBe("video");
+				expect(sentJson(`${prefix}/ploy-manifest.json`)).not.toHaveProperty(
+					"assets.encoding",
+				);
 			});
 		});
 
@@ -601,29 +774,6 @@ describe("upload service", () => {
 			expect(result.success).toBe(false);
 			expect(result.uploadedFiles).toBe(0);
 			expect(result.error).toBeTruthy();
-		});
-
-		test("should handle empty directory", async () => {
-			// Skip test if S3 credentials are not configured
-			if (
-				!process.env.S3_ACCESS_KEY_ID ||
-				!process.env.S3_SECRET_ACCESS_KEY ||
-				!process.env.S3_BUCKET
-			) {
-				console.log("Skipping S3 upload test - credentials not configured");
-				return;
-			}
-
-			// testDir is already empty
-			const result = await uploadToS3(
-				testDir,
-				testRepositoryId,
-				testDeploymentId,
-			);
-
-			expect(result.success).toBe(true);
-			expect(result.uploadedFiles).toBe(0);
-			expect(result.baseUrl).toBeTruthy();
 		});
 	});
 });

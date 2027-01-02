@@ -1,10 +1,145 @@
 import { access, readFile, writeFile } from "fs/promises";
 import { dirname, join } from "path";
 
+import { parse } from "@babel/parser";
+
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
 import { logger } from "@meetploy/logger";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
+
+import type { Node } from "@babel/types";
+
+const exportGuidance = `For Next.js output: "export", use kind: static, build: pnpm build and out: out in ploy.yaml (the build script should run next build).`;
+
+// Inspect only the exported config, without evaluating customer code. A config
+// function or other computed value is not safe to rewrite; advise instead.
+function standaloneConfig(source: string): string | "export" | undefined {
+	const { program } = parse(source, {
+		sourceType: "unambiguous",
+		plugins: ["typescript"],
+	});
+	const constants = new Map<string, Node>();
+	let config: Node | undefined;
+	for (const statement of program.body) {
+		if (
+			statement.type === "VariableDeclaration" &&
+			statement.kind === "const"
+		) {
+			for (const { id, init } of statement.declarations) {
+				if (id.type === "Identifier" && init) {
+					constants.set(id.name, init);
+				}
+			}
+		} else if (statement.type === "ExportDefaultDeclaration") {
+			config = statement.declaration;
+		} else if (
+			statement.type === "ExpressionStatement" &&
+			statement.expression.type === "AssignmentExpression"
+		) {
+			const { left, right } = statement.expression;
+			if (
+				left.type === "MemberExpression" &&
+				left.object.type === "Identifier" &&
+				left.object.name === "module" &&
+				left.property.type === "Identifier" &&
+				left.property.name === "exports"
+			) {
+				config = right;
+			}
+		}
+	}
+	function unwrap(
+		node: Node | undefined,
+		allowWrapper = false,
+	): Node | undefined {
+		const seen = new Set<Node>();
+		while (node && !seen.has(node)) {
+			seen.add(node);
+			if (node.type === "Identifier") {
+				node = constants.get(node.name);
+			} else if (
+				node.type === "TSAsExpression" ||
+				node.type === "TSSatisfiesExpression"
+			) {
+				node = node.expression;
+			} else if (
+				allowWrapper &&
+				node.type === "CallExpression" &&
+				node.callee.type === "Identifier" &&
+				node.callee.name === "defineNextConfig" &&
+				node.arguments.length === 1
+			) {
+				node = node.arguments[0];
+			} else {
+				return node;
+			}
+		}
+		return undefined;
+	}
+	const object = unwrap(config, true);
+	if (object?.type !== "ObjectExpression" || typeof object.start !== "number") {
+		return undefined;
+	}
+	// Later properties take precedence. Only follow statically known spreads;
+	// never rewrite a shared defaults object or execute a config factory.
+	type Output = "absent" | "standalone" | "export" | "unknown";
+	const resolved = new Map<Node, Output>();
+	function outputOf(node: Node | undefined, depth = 0): Output {
+		if (node?.type !== "ObjectExpression" || depth > 32) {
+			return "unknown";
+		}
+		const prior = resolved.get(node);
+		if (prior) {
+			return prior;
+		}
+		resolved.set(node, "unknown");
+		for (let index = node.properties.length - 1; index >= 0; index--) {
+			const prop = node.properties[index];
+			if (prop.type === "SpreadElement") {
+				const spread = outputOf(unwrap(prop.argument), depth + 1);
+				if (spread !== "absent") {
+					return spread;
+				}
+				continue;
+			}
+			const { key } = prop;
+			if (prop.computed && key.type !== "StringLiteral") {
+				return "unknown";
+			}
+			if (
+				(key.type === "Identifier" && key.name === "output") ||
+				(key.type === "StringLiteral" && key.value === "output")
+			) {
+				if (prop.type !== "ObjectProperty") {
+					return "unknown";
+				}
+				const value = unwrap(prop.value);
+				const output =
+					value?.type === "StringLiteral"
+						? value.value
+						: value?.type === "TemplateLiteral" && !value.expressions.length
+							? value.quasis[0].value.cooked
+							: undefined;
+				return output === "export" || output === "standalone"
+					? output
+					: "unknown";
+			}
+		}
+		resolved.set(node, "absent");
+		return "absent";
+	}
+	const output = outputOf(object);
+	if (output === "export") {
+		return output;
+	}
+	if (output !== "absent") {
+		return output === "standalone" ? source : undefined;
+	}
+	const start = object.start + 1;
+	const rest = source.slice(start);
+	return `${source.slice(0, start)}\n  output: 'standalone',${rest.startsWith("\n") ? rest : `\n${rest}`}`;
+}
 
 function hasPackageDependency(
 	packageJsonContent: string,
@@ -188,7 +323,7 @@ export async function modifyNextConfigForStandalone(
 	projectDir: string,
 	configFileName: string,
 	deploymentId?: string,
-): Promise<void> {
+): Promise<"configured" | "unresolved"> {
 	const configPath = join(projectDir, configFileName);
 
 	if (deploymentId) {
@@ -206,44 +341,43 @@ export async function modifyNextConfigForStandalone(
 	try {
 		const originalConfig = await readFile(configPath, "utf-8");
 
-		// Check if output is already set
-		if (originalConfig.includes("output:")) {
-			logger.info("Config already contains output setting, modifying...");
-
-			// Replace any existing output setting with 'standalone'
-			const modifiedConfig = originalConfig.replace(
-				/output:\s*['"].*?['"]/g,
+		let modifiedConfig: string | undefined;
+		try {
+			modifiedConfig = standaloneConfig(originalConfig);
+		} catch (error) {
+			logger.warn("Could not parse next.config", { error: String(error) });
+		}
+		if (modifiedConfig === undefined || modifiedConfig === "export") {
+			// Worker projects with a plain `output: "export"` have always been built
+			// as standalone. Keep them deploying, and say how to publish the export.
+			const asWorker = originalConfig.replace(
+				/\boutput:\s*(["'])export\1/g,
 				"output: 'standalone'",
 			);
-			await writeFile(configPath, modifiedConfig, "utf-8");
-		} else {
-			// Add output: 'standalone' to the config
-			logger.info("Adding output: 'standalone' to config");
-
-			// Try to find opening brace and add the output property
-			// This regex handles various patterns:
-			// - const nextConfig: NextConfig = {
-			// - const nextConfig = {
-			// - export default {
-			// - defineNextConfig({
-			const modifiedConfig = originalConfig.replace(
-				/((?:const\s+\w+(?:\s*:\s*[^=]+)?\s*=|export\s+default|defineNextConfig\()\s*\{)(\s*)/,
-				(_match: string, p1: string, p2: string) => {
-					// If there's whitespace after {, preserve it and add output
-					if (p2.includes("\n")) {
-						return `${p1}\n  output: 'standalone',${p2}`;
-					}
-					// If it's an empty object or inline, add output with newline and closing brace spacing
-					if (p2.trim() === "") {
-						return `${p1}\n  output: 'standalone',\n`;
-					}
-					return `${p1}\n  output: 'standalone',${p2}`;
-				},
-			);
-
+			if (asWorker !== originalConfig) {
+				await writeFile(configPath, asWorker, "utf-8");
+				const warning = `${configFileName} sets output: "export", but this project is built as a worker with output: "standalone". ${exportGuidance}`;
+				logger.warn(warning);
+				if (deploymentId) {
+					await addLogEntry(deploymentId, BuildLogLevel.WARNING, warning);
+				}
+				return modifiedConfig === "export" ? "configured" : "unresolved";
+			}
+			if (modifiedConfig === "export") {
+				throw new Error(
+					`Next.js static export cannot run as a worker. ${exportGuidance}`,
+				);
+			}
+			const warning = `Cannot determine Next.js output from ${configFileName}. Worker builds require output: "standalone". ${exportGuidance}`;
+			logger.warn(warning);
+			if (deploymentId) {
+				await addLogEntry(deploymentId, BuildLogLevel.WARNING, warning);
+			}
+			return "unresolved";
+		}
+		if (modifiedConfig !== originalConfig) {
 			await writeFile(configPath, modifiedConfig, "utf-8");
 		}
-
 		logger.info("Successfully modified next.config");
 
 		if (deploymentId) {
@@ -253,6 +387,7 @@ export async function modifyNextConfigForStandalone(
 				"next.config modified successfully",
 			);
 		}
+		return "configured";
 	} catch (error) {
 		logger.error(
 			"Failed to modify next.config",

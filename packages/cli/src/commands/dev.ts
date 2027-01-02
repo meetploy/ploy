@@ -26,6 +26,8 @@ import {
 	startCloudflareViteDev as startCloudflareViteDevHelper,
 } from "@/lib/vite-dev.js";
 
+import type { PloyConfig } from "@meetploy/tools/cli";
+
 export interface DevCommandOptions {
 	port?: number;
 	host?: string;
@@ -298,15 +300,9 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 
 	// Per-project `dev: { port, host }` in ploy.yaml provides defaults
 	// when CLI flags aren't supplied. Applies to all dev modes
-	// (nextjs, cloudflare-vite, worker).
+	// (nextjs, cloudflare-vite, static, worker).
 	const { readLocalPloyConfigFile } = await import("@meetploy/tools/cli");
-	let perProjectConfig:
-		| {
-				agentRules?: boolean;
-				agentSDK?: boolean;
-				dev?: { port?: number; host?: string };
-		  }
-		| undefined;
+	let perProjectConfig: PloyConfig | undefined;
 	try {
 		const loaded = await readLocalPloyConfigFile(projectDir, options.config);
 		perProjectConfig = loaded?.config;
@@ -319,7 +315,13 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 				: loaded && ploy.kind === "workspace"
 					? loaded.absoluteConfigDir
 					: projectDir;
-		if (runDir !== projectDir && existsSync(runDir)) {
+		// Static previews validate their base against the original checkout before
+		// following any path from the config. Do not chdir into it first.
+		if (
+			loaded?.config.kind !== "static" &&
+			runDir !== projectDir &&
+			existsSync(runDir)
+		) {
 			options.config = relative(
 				runDir,
 				resolve(projectDir, options.config ?? "ploy.yaml"),
@@ -364,11 +366,9 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 
 	const perProjectDev = perProjectConfig?.dev;
 
-	// Check if this is a Next.js project
-	const isNextJs = await isNextJsProject(projectDir, options.config);
-	const isCloudflareVite = isCloudflareViteProject(projectDir);
-
-	if (isNextJs) {
+	// A static export may still have the framework config used to build it.
+	const isStatic = perProjectConfig?.kind === "static";
+	if (!isStatic && (await isNextJsProject(projectDir, options.config))) {
 		// Run next dev with dashboard
 		await startNextJsDev({
 			port: options.port ?? perProjectDev?.port,
@@ -380,7 +380,7 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 		return;
 	}
 
-	if (isCloudflareVite) {
+	if (!isStatic && isCloudflareViteProject(projectDir)) {
 		await startCloudflareViteDev({
 			port: options.port ?? perProjectDev?.port,
 			host: options.host ?? perProjectDev?.host,
@@ -395,7 +395,8 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 	await startEmulator({
 		port: options.port ?? perProjectDev?.port,
 		host: options.host ?? perProjectDev?.host,
-		configPath: options.config,
+		configPath:
+			options.config ?? (isStatic ? process.env[PLOY_CONFIG_ENV] : undefined),
 		watch: options.watch,
 		verbose: options.verbose,
 		dashboardPort: options.dashboardPort,
