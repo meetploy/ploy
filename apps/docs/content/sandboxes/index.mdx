@@ -232,7 +232,9 @@ await sandbox.gitCheckout("https://github.com/owner/private-repo", {
 
 ### setEnvVars(vars) — Set Environment Variables
 
-Sets environment variables that apply to subsequent commands in the sandbox.
+Sets environment variables that apply to subsequent commands in the sandbox. A
+variable can hold up to 64 KiB, and all of them together up to 512 KiB; put
+larger values into a file.
 
 ```typescript
 await sandbox.setEnvVars({ NODE_ENV: "production" });
