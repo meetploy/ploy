@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { and, eq } from "drizzle-orm";
 
 import {
@@ -89,6 +91,9 @@ type SandboxRow = typeof tables.sandbox.$inferSelect;
 // fenced by a renewed lease row rather than a session lock that would pin a
 // pooled connection for the whole operation.
 const LIFECYCLE_LEASE_MS = 60_000;
+/** Within the 30 s that platform callers wait for an answer. */
+const LIFECYCLE_WAIT_MS = 20_000;
+const LIFECYCLE_POLL_MS = 500;
 
 function toRecord(row: SandboxRow): SandboxRecord {
 	return {
@@ -111,18 +116,37 @@ function toRecord(row: SandboxRow): SandboxRecord {
 	};
 }
 
+/**
+ * A suspend or launch that ended before its time: the machine is known and may
+ * still run. One under way holds the lifecycle lease, so the sweeper skips it.
+ */
+function isLeftMidway(row: SandboxRow): boolean {
+	return (
+		row.status === SandboxStatus.PROVISIONING &&
+		row.containerId !== null &&
+		row.creationAttempt?.allocatedHandle !== null &&
+		!row.protectedLease
+	);
+}
+
 /** DB-backed persistence for the control plane. */
 export const dbStore: SandboxStore = {
-	async withLifecycleLock(scope, run) {
+	async withLifecycleLock(scope, run, { wait = true } = {}) {
 		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
-		const owner = await acquireLock(key, LIFECYCLE_LEASE_MS / 60_000);
+		const waitUntil = Date.now() + (wait ? LIFECYCLE_WAIT_MS : 0);
+		let owner = await acquireLock(key, LIFECYCLE_LEASE_MS / 60_000);
+		while (!owner && Date.now() < waitUntil) {
+			await delay(LIFECYCLE_POLL_MS);
+			owner = await acquireLock(key, LIFECYCLE_LEASE_MS / 60_000);
+		}
 		if (!owner) {
 			throw new Error("Sandbox lifecycle operation in progress; retry later");
 		}
+		const held = owner;
 		const renewal = setInterval(() => {
-			renewLock(key, owner).then(
-				(held) => {
-					if (!held) {
+			renewLock(key, held).then(
+				(isHeld) => {
+					if (!isHeld) {
 						logger.warn("Sandbox lifecycle lease lost", {
 							projectId: scope.projectId,
 						});
@@ -137,7 +161,7 @@ export const dbStore: SandboxStore = {
 			return await run();
 		} finally {
 			clearInterval(renewal);
-			await releaseLock(key, owner).catch((err: unknown) => {
+			await releaseLock(key, held).catch((err: unknown) => {
 				logger.warn("Sandbox lifecycle lease release failed", { err });
 			});
 		}
@@ -244,14 +268,16 @@ export const dbStore: SandboxStore = {
 		// SQL comparison. keepAlive sandboxes are never suspended.
 		const rows = await db.query.sandbox.findMany({
 			where: {
-				status: { eq: SandboxStatus.RUNNING },
+				status: { in: [SandboxStatus.RUNNING, SandboxStatus.PROVISIONING] },
 				keepAlive: false,
 			},
 		});
 		const now = Date.now();
 		return rows
 			.filter(
-				(row) => now - row.lastActiveAt.getTime() >= row.sleepAfterS * 1000,
+				(row) =>
+					now - row.lastActiveAt.getTime() >= row.sleepAfterS * 1000 &&
+					(row.status === SandboxStatus.RUNNING || isLeftMidway(row)),
 			)
 			.map(toRecord);
 	},

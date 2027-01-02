@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 
 import { afterEach, expect, test } from "vitest";
 
-import { trackInFlightRequests } from "./drain.js";
+import { drainServer, trackInFlightRequests } from "./drain.js";
 
 import type { AddressInfo } from "node:net";
 
@@ -87,4 +87,56 @@ test("does not wait for open-ended log and exec streams", async () => {
 	expect(inFlight.count).toBe(0);
 	expect(await inFlight.idle(50)).toBe(true);
 	await Promise.all(responses.map((response) => response.body?.cancel()));
+});
+
+test("an idle instance still answers until callers have moved on", async () => {
+	const url = await listen((_request, response) => response.end("served"));
+	const inFlight = trackInFlightRequests(server!);
+	const kept = await fetch(url);
+	expect(kept.headers.get("connection")).toBe("keep-alive");
+	await kept.text();
+
+	let isDrained = false;
+	const drained = drainServer(server!, inFlight, 5000, 400).then((value) => {
+		isDrained = true;
+		return value;
+	});
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	const late = await fetch(url);
+	expect(await late.text()).toBe("served");
+	expect(late.headers.get("connection")).toBe("close");
+	expect(isDrained).toBe(false);
+	expect(await drained).toBe(true);
+});
+
+test("a request that came during the settle time is waited for", async () => {
+	let finish!: () => void;
+	const url = await listen((_request, response) => {
+		response.write("first ");
+		finish = () => response.end("last");
+	});
+	const inFlight = trackInFlightRequests(server!);
+	let isDrained = false;
+	const drained = drainServer(server!, inFlight, 5000, 100).then((value) => {
+		isDrained = true;
+		return value;
+	});
+	const response = await fetch(url);
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(isDrained).toBe(false);
+	finish();
+	expect(await response.text()).toBe("first last");
+	expect(await drained).toBe(true);
+});
+
+test("the settle time counts towards the drain budget", async () => {
+	const url = await listen((_request, response) => {
+		response.write("never finishes");
+	});
+	const inFlight = trackInFlightRequests(server!);
+	const response = await fetch(url);
+	const startedAt = Date.now();
+	expect(await drainServer(server!, inFlight, 200, 10_000)).toBe(false);
+	expect(Date.now() - startedAt).toBeLessThan(2000);
+	await response.body?.cancel();
 });

@@ -109,7 +109,7 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		} finally {
 			await releaseLock(key, owner!);
 		}
-	});
+	}, 60000);
 
 	test("executes a command", async () => {
 		const result = await exec(scope, "echo hello-sandbox", undefined, {

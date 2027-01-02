@@ -146,10 +146,15 @@ export interface SandboxRecord {
 
 /** Persistence + scoping abstraction; provided by the host (DB or memory). */
 export interface SandboxStore {
-	/** Serialize lifecycle changes across service instances when backed by a DB. */
+	/**
+	 * Serialize lifecycle changes across service instances when backed by a DB.
+	 * Waits a bounded time for another instance, or not at all with `wait: false`;
+	 * then throws without having called `run`.
+	 */
 	withLifecycleLock?: <T>(
 		scope: SandboxScope,
 		run: () => Promise<T>,
+		options?: { wait?: boolean },
 	) => Promise<T>;
 	find: (scope: SandboxScope) => Promise<SandboxRecord | null>;
 	create: (
@@ -183,7 +188,8 @@ export interface SandboxStore {
 	};
 	/**
 	 * Return running sandboxes whose idle time has exceeded their per-sandbox
-	 * `sleepAfterS` (and that are not `keepAlive`). Optional: stores that omit it
+	 * `sleepAfterS` (and that are not `keepAlive`), and those a suspend or a
+	 * launch left in "provisioning" with a known machine. Optional: stores that omit it
 	 * (e.g. the emulator) never auto-suspend. Used by the idle sweeper.
 	 */
 	listIdle?: () => Promise<SandboxRecord[]>;
@@ -421,6 +427,7 @@ export class SandboxManager {
 	private async withLifecycleLock<T>(
 		scope: SandboxScope,
 		task: () => Promise<T>,
+		options?: { wait?: boolean },
 	): Promise<T> {
 		assertGenericExecutionScope(scope);
 		const key = lifecycleKey(scope);
@@ -430,7 +437,7 @@ export class SandboxManager {
 			prior = this.lifecycleLocks.get(key);
 		}
 		const run = this.store.withLifecycleLock
-			? this.store.withLifecycleLock(scope, task)
+			? this.store.withLifecycleLock(scope, task, options)
 			: task();
 		this.lifecycleLocks.set(key, run);
 		try {
@@ -2085,14 +2092,18 @@ export class SandboxManager {
 		assertGenericExecutionScope(scope);
 		let hasLock = false;
 		try {
-			return await this.withLifecycleLock(scope, async () => {
-				hasLock = true;
-				return await stopRun(scope, run, {
-					store: this.store,
-					runtime: this.runtime,
-					logger: this.logger,
-				});
-			});
+			return await this.withLifecycleLock(
+				scope,
+				async () => {
+					hasLock = true;
+					return await stopRun(scope, run, {
+						store: this.store,
+						runtime: this.runtime,
+						logger: this.logger,
+					});
+				},
+				{ wait: false },
+			);
 		} catch (error) {
 			if (hasLock) {
 				throw error;
@@ -2253,6 +2264,13 @@ export class SandboxManager {
 	 * Suspend one idle candidate. With its owning project known, this runs under
 	 * the lifecycle lock and re-reads the record, so a build reusing the sandbox
 	 * meanwhile (which touches it) is never stopped underneath.
+	 *
+	 * A command reuses a running machine without that lock, and one that came to
+	 * another instance is not in `inFlight` here. So the record leaves "running"
+	 * before the machine is stopped, on condition that nobody used it since; the
+	 * command then sees the status and waits for the lock (like {@link stopRun}).
+	 * The mark is "provisioning", which `listIdle` returns too: if this process
+	 * dies before the stop, the next sweep finishes it.
 	 */
 	private async suspendIfIdle(candidate: SandboxRecord): Promise<boolean> {
 		const suspend = async (record: SandboxRecord): Promise<boolean> => {
@@ -2261,6 +2279,9 @@ export class SandboxManager {
 			if (this.isBusy(record.id)) {
 				return false;
 			}
+			const { runs } = this.store;
+			// The state of a protected lease is kept by its own service.
+			const isMarked = runs !== undefined && !record.protectedLease;
 			if (
 				record.containerId &&
 				(await this.runtime.state(record.containerId)) === "running"
@@ -2270,6 +2291,14 @@ export class SandboxManager {
 					if (await this.hasLiveProcesses(record.containerId)) {
 						return false;
 					}
+					if (
+						isMarked &&
+						!(await runs.moveStatus(record.id, record.status, "provisioning", {
+							lastActiveAt: record.lastActiveAt,
+						}))
+					) {
+						return false;
+					}
 					if (record.externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
 						await this.scrubBuildFiles(record.containerId);
 					}
@@ -2277,6 +2306,9 @@ export class SandboxManager {
 				} catch (error) {
 					// The provider can archive it between the state check and cleanup.
 					if ((await this.runtime.state(record.containerId)) === "running") {
+						if (isMarked) {
+							await runs.moveStatus(record.id, "provisioning", record.status);
+						}
 						throw error;
 					}
 				}
@@ -2293,17 +2325,21 @@ export class SandboxManager {
 			bindingName: "",
 			externalId: candidate.externalId,
 		};
-		return await this.withLifecycleLock(scope, async () => {
-			const current = await this.store.find(scope);
-			if (
-				!current ||
-				current.status !== "running" ||
-				current.lastActiveAt.getTime() !== candidate.lastActiveAt.getTime()
-			) {
-				return false;
-			}
-			return await suspend(current);
-		});
+		return await this.withLifecycleLock(
+			scope,
+			async () => {
+				const current = await this.store.find(scope);
+				if (
+					!current ||
+					(current.status !== "running" && current.status !== "provisioning") ||
+					current.lastActiveAt.getTime() !== candidate.lastActiveAt.getTime()
+				) {
+					return false;
+				}
+				return await suspend(current);
+			},
+			{ wait: false },
+		);
 	}
 
 	/**

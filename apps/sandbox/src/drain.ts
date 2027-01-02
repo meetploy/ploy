@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import type { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
@@ -55,4 +57,38 @@ export function trackInFlightRequests(server: EventEmitter): InFlightRequests {
 			});
 		},
 	};
+}
+
+/** How long callers may still be sent here after the shutdown began. */
+const SETTLE_MS = 10_000;
+
+/**
+ * Serve on for `settleMs` even when idle, since callers learn only after a
+ * moment that this instance leaves, then until the requests in flight finish.
+ * Every answer closes its connection, so the next call goes to another
+ * instance. Resolves false if `timeoutMs`, which covers both, runs out.
+ */
+export async function drainServer(
+	server: EventEmitter,
+	inFlight: InFlightRequests,
+	timeoutMs: number,
+	settleMs = SETTLE_MS,
+): Promise<boolean> {
+	server.prependListener(
+		"request",
+		(_request: IncomingMessage, response: ServerResponse) => {
+			response.setHeader("Connection", "close");
+		},
+	);
+	const settle = Math.min(settleMs, timeoutMs);
+	await delay(settle);
+	return await inFlight.idle(timeoutMs - settle);
+}
+
+/** Wait for `work`, but at most `timeoutMs`. */
+export async function within(
+	work: Promise<void> | undefined,
+	timeoutMs: number,
+): Promise<void> {
+	await Promise.race([work, delay(Math.max(0, timeoutMs))]);
 }
