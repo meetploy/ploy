@@ -21,20 +21,16 @@ describe("OldCopies", () => {
 		deploymentId: string,
 		{ loaderId = deploymentId, bindings = {} as Record<string, string> } = {},
 	): void {
-		copies.resolved(
-			host,
-			{
-				deploymentId,
-				serviceBindings: Object.entries(bindings).map(
-					([bindingName, targetDeploymentId]) => ({
-						bindingName,
-						targetHost: "api.example.com",
-						targetDeploymentId,
-					}),
-				),
-			},
-			DROP_AFTER_MS,
-		);
+		copies.resolved(host, {
+			deploymentId,
+			serviceBindings: Object.entries(bindings).map(
+				([bindingName, targetDeploymentId]) => ({
+					bindingName,
+					targetHost: "api.example.com",
+					targetDeploymentId,
+				}),
+			),
+		});
 		copies.used(loaderId, deploymentId);
 		sweep();
 	}
@@ -125,12 +121,67 @@ describe("OldCopies", () => {
 		expect(dropped).toEqual(["shared"]);
 	});
 
-	it("is not misled by a host that learns of the deploy later", () => {
+	it("keeps what an idle production address serves when a branch moves on", () => {
+		request(HOST, "d1");
+		request("app---main.example.com", "d1");
+		request("app---main.example.com", "d2");
+		wait(61_000);
+		wait(3_600_000);
+		expect(dropped).toEqual([]);
+
+		request(HOST, "d2");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["d1"]);
+	});
+
+	it("keeps a deployment that only gets deliveries after a rollback", () => {
+		request(HOST, "d1");
+		request(HOST, "d2");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["d1"]);
+		for (let i = 0; i < 3; i++) {
+			copies.used("d1", "d1", true);
+			wait(300_000);
+		}
+		expect(dropped).toEqual(["d1"]);
+
+		request(HOST, "d1");
+		request(HOST, "d3");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["d1", "d2", "d1"]);
+	});
+
+	it("does not keep the old copy for a delivery from before the deploy", () => {
+		request(HOST, "old");
+		request(HOST, "new");
+		wait(5_000);
+		copies.used("old", "old", true);
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["old"]);
+	});
+
+	it("drops what only a removed binding or a commit address led to", () => {
+		const bindings = { API: "api-1" };
+		request("app--abc1234.example.com", "app-1", { bindings });
+		request(HOST, "app-1", { bindings });
+		request("api.example.com", "api-1");
+		request("api.example.com", "api-2");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual([]);
+		request(HOST, "app-2");
+		wait(DROP_AFTER_MS);
+		expect(dropped.sort()).toEqual(["api-1", "app-1"]);
+	});
+
+	it("waits for a host that learns of the deploy later", () => {
 		request("www.example.com", "old");
 		request(HOST, "old");
 		request(HOST, "new");
 		wait(3_000);
 		request("www.example.com", "old");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual([]);
+		request("www.example.com", "new");
 		wait(DROP_AFTER_MS);
 		expect(dropped).toEqual(["old"]);
 	});
@@ -179,7 +230,7 @@ describe("OldCopies", () => {
 	it("never drops a copy that nothing has replaced", () => {
 		request(HOST, "only");
 		request("other.example.com", "another");
-		copies.resolved(HOST, {}, DROP_AFTER_MS);
+		copies.resolved(HOST, {});
 		wait(86_400_000);
 		expect(dropped).toEqual([]);
 	});

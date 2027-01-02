@@ -1965,8 +1965,17 @@ function dropOldCopies(env: Env): void {
 		env.REPLACED_WORKER_DROP_AFTER_MS,
 	);
 	if (dropAfterMs > 0) {
-		// Only Ploy's workerd build has drop(); others keep the workers as before.
-		oldCopies.sweep(dropAfterMs, (loaderId) => env.loader.drop?.(loaderId));
+		oldCopies.sweep(dropAfterMs, (loaderId) => {
+			try {
+				// Only Ploy's workerd build has drop(); others keep the workers as before.
+				env.loader.drop?.(loaderId);
+			} catch {
+				// This runs once an answer is ready, which must not get lost. The text is
+				// fixed, as the request may belong to another project than the worker.
+				// eslint-disable-next-line no-console
+				console.error("[handler] Could not unload a replaced worker");
+			}
+		});
 	}
 }
 
@@ -3888,11 +3897,7 @@ const dispatcher = {
 				if (canUseHostFallback) {
 					setDeploymentFallback(host, deployment, staleIfErrorMs);
 					if (deployment) {
-						oldCopies.resolved(
-							host,
-							deployment,
-							replacedWorkerDropAfterMs(env.REPLACED_WORKER_DROP_AFTER_MS),
-						);
+						oldCopies.resolved(host, deployment);
 					}
 				}
 			} catch (error) {
@@ -4400,7 +4405,11 @@ const dispatcher = {
 					}
 				}
 				phase = "load";
-				oldCopies.used(loaderId, deploymentId);
+				oldCopies.used(
+					loaderId,
+					deploymentId,
+					trustedScope !== undefined && !serviceCall,
+				);
 				const worker = loadDeploymentWorker(
 					env,
 					ctx,

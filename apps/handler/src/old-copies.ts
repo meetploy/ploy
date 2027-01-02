@@ -56,6 +56,8 @@ export class OldCopies {
 	private readonly served = new Map<string, string>();
 	// Deployment → when another one took its place on a host.
 	private readonly replaced = new Map<string, number>();
+	// Deployment → the last delivery that named it.
+	private readonly delivered = new Map<string, number>();
 	// Deployment → its newest loader id. A deployment gets another one when a
 	// project it is bound to is deployed.
 	private readonly newest = new Map<
@@ -74,43 +76,50 @@ export class OldCopies {
 	 * A host was resolved to the deployment it serves now. Not for requests that
 	 * name a deployment themselves, nor for an outdated answer.
 	 */
-	public resolved(
-		host: string,
-		deployment: ServedDeployment,
-		dropAfterMs: number,
-	): void {
+	public resolved(host: string, deployment: ServedDeployment): void {
 		if (!deployment.deploymentId) {
 			return;
 		}
-		this.serves(
-			host,
-			deployment.deploymentId,
-			!isCommitHost(host),
-			dropAfterMs,
-		);
+		const bindings = deployment.serviceBindings ?? [];
+		if (this.serves(host, deployment.deploymentId)) {
+			// Bindings that the new deployment no longer has keep nothing loaded.
+			const current = new Set(
+				bindings.map(({ bindingName }) => `${host}:${bindingName}`),
+			);
+			for (const key of this.served.keys()) {
+				if (key.startsWith(`${host}:`) && !current.has(key)) {
+					this.served.delete(key);
+				}
+			}
+		}
 		// A project that is only called through bindings has no requests of its own
 		// that would show its deploys. Each binding counts by itself, because two of
 		// them can lead to different branches of one project.
-		for (const binding of deployment.serviceBindings ?? []) {
-			this.serves(
-				`${host}:${binding.bindingName}`,
-				binding.targetDeploymentId,
-				true,
-				dropAfterMs,
-			);
+		for (const binding of bindings) {
+			this.serves(`${host}:${binding.bindingName}`, binding.targetDeploymentId);
 		}
 	}
 
-	/** The worker is about to get a request. */
-	public used(loaderId: string, deploymentId: string): void {
+	/**
+	 * The worker is about to get a request. `delivered` is for a queue, cron or
+	 * other delivery of the platform, which names the deployment itself.
+	 */
+	public used(loaderId: string, deploymentId: string, delivered = false): void {
 		const now = this.now();
 		setLatest(this.copies, loaderId, { deploymentId, lastUsed: now });
 		if (this.newest.get(deploymentId)?.loaderId !== loaderId) {
 			setLatest(this.newest, deploymentId, { loaderId, since: now });
 		}
+		if (delivered) {
+			setLatest(this.delivered, deploymentId, now);
+		}
 	}
 
-	/** Drops replaced workers that nobody has asked for in `dropAfterMs`. */
+	/**
+	 * Drops replaced workers that nobody has asked for in `dropAfterMs`. Each is
+	 * tried once. A worker that stays loaded after that is known here again from
+	 * its next request, and the loader's memory budget can still unload it.
+	 */
 	public sweep(dropAfterMs: number, drop: (loaderId: string) => unknown): void {
 		const now = this.now();
 		if (now < this.nextSweep) {
@@ -119,43 +128,51 @@ export class OldCopies {
 		this.nextSweep = now + SWEEP_INTERVAL_MS;
 		for (const [loaderId, { deploymentId, lastUsed }] of this.copies) {
 			const newest = this.newest.get(deploymentId);
-			const replacedAt =
-				newest && newest.loaderId !== loaderId
-					? newest.since
-					: this.replaced.get(deploymentId);
+			const outdated = newest !== undefined && newest.loaderId !== loaderId;
+			const replacedAt = outdated
+				? newest.since
+				: this.replaced.get(deploymentId);
 			if (
-				replacedAt !== undefined &&
-				now - Math.max(replacedAt, lastUsed) >= dropAfterMs
+				replacedAt === undefined ||
+				now - Math.max(replacedAt, lastUsed) < dropAfterMs
 			) {
-				this.copies.delete(loaderId);
-				drop(loaderId);
+				continue;
 			}
+			if (!outdated) {
+				// After a rollback, deliveries can be all that reaches a deployment. One
+				// soon after the deploy can still be left over from before it.
+				const deliveredAt = this.delivered.get(deploymentId) ?? -Infinity;
+				if (
+					this.isServed(deploymentId) ||
+					deliveredAt - replacedAt >= dropAfterMs
+				) {
+					continue;
+				}
+			}
+			this.copies.delete(loaderId);
+			drop(loaderId);
 		}
 	}
 
-	private serves(
-		host: string,
-		deploymentId: string,
-		canMove: boolean,
-		dropAfterMs: number,
-	): void {
-		const now = this.now();
+	/** Whether an address that follows deploys still leads to the deployment. */
+	private isServed(deploymentId: string): boolean {
+		for (const [host, served] of this.served) {
+			if (served === deploymentId && !isCommitHost(host)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Returns whether the host served another deployment before. */
+	private serves(host: string, deploymentId: string): boolean {
 		const before = this.served.get(host);
 		setLatest(this.served, host, deploymentId);
-		if (before !== undefined && before !== deploymentId) {
-			setLatest(this.replaced, before, now);
-			this.replaced.delete(deploymentId);
-			return;
+		if (before === undefined || before === deploymentId) {
+			return false;
 		}
-		// Another host still serves a deployment that was replaced on one. Hosts
-		// learn of a deploy at different times, so this only counts after a while.
-		const replacedAt = this.replaced.get(deploymentId);
-		if (
-			canMove &&
-			replacedAt !== undefined &&
-			now - replacedAt >= dropAfterMs
-		) {
-			this.replaced.delete(deploymentId);
-		}
+		setLatest(this.replaced, before, this.now());
+		this.replaced.delete(deploymentId);
+		return true;
 	}
 }

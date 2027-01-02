@@ -4034,18 +4034,27 @@ describe("Next.js ISR cache wiring", () => {
 		}
 
 		describe("replaced deployments", () => {
+			// The handler looks for old workers once a second and keeps the time of
+			// the last look, so each test starts later than the one before ended.
+			let start = Date.now();
+
 			afterEach(() => {
 				vi.useRealTimers();
 			});
 
 			async function deployTwice(
 				host: string,
-				{ canDrop = true, dropAfterMs = undefined as string | undefined } = {},
+				{
+					canDrop = true,
+					dropAfterMs = undefined as string | undefined,
+					drop = vi.fn<(loaderId: string) => boolean>(() => true),
+				} = {},
 			) {
 				vi.useFakeTimers({ toFake: ["Date"] });
-				const drop = vi.fn(() => true);
+				vi.setSystemTime((start += 86_400_000));
+				const app = host.split(".")[0];
 				const { env, ctx } = loaderEnv({ version: 1, mainModule: "index.js" });
-				let deploymentId = `${host}-1`;
+				let deploymentId = `${app}-1`;
 				const fakeEnv = {
 					...(env as Record<string, unknown>),
 					REPLACED_WORKER_DROP_AFTER_MS: dropAfterMs,
@@ -4059,12 +4068,14 @@ describe("Next.js ISR cache wiring", () => {
 					},
 					internal: {
 						fetch: vi.fn(async (url: string | Request) => {
-							const pin = new URL(
+							const { pathname } = new URL(
 								typeof url === "string" ? url : url.url,
-							).searchParams.get("dpl");
+							);
+							// A delivery names the deployment in the path.
+							const named = /\/runtime\/project\/(.+)$/.exec(pathname)?.[1];
 							return Response.json({
 								projectId: "project",
-								deploymentId: pin ?? deploymentId,
+								deploymentId: named ?? deploymentId,
 								projectKind: "dynamic",
 								organizationId: "org",
 							});
@@ -4075,16 +4086,17 @@ describe("Next.js ISR cache wiring", () => {
 							((await load()) as { value: unknown }).value,
 					},
 				} as never;
-				const visit = async (query = "") => {
+				const visit = async (headers: Record<string, string> = {}) => {
 					const response = await serveModule.default.fetch(
-						new Request(`https://${host}/${query}`),
+						new Request(`https://${host}/`, { headers }),
 						fakeEnv,
 						ctx,
 					);
 					expect(response.status).toBe(200);
+					expect(await response.text()).toBe("ok");
 				};
 				await visit();
-				deploymentId = `${host}-2`;
+				deploymentId = `${app}-2`;
 				await visit();
 				return {
 					drop,
@@ -4101,8 +4113,42 @@ describe("Next.js ISR cache wiring", () => {
 				wait(2_000);
 				await visit();
 				expect(drop.mock.calls).toEqual([
-					[expect.stringContaining("replaced.example.com-1")],
+					[expect.stringContaining("replaced-1")],
 				]);
+			});
+
+			it("answers as before when a worker cannot be unloaded", async () => {
+				const error = vi.spyOn(console, "error").mockImplementation(() => {});
+				const { drop, visit, wait } = await deployTwice("throws.example.com", {
+					drop: vi.fn<(loaderId: string) => boolean>(() => {
+						throw new Error("secret");
+					}),
+				});
+				wait(61_000);
+				await visit();
+				expect(drop).toHaveBeenCalledTimes(1);
+				expect(error.mock.calls).toEqual([
+					["[handler] Could not unload a replaced worker"],
+				]);
+				// The worker is not tried again until it gets another request.
+				wait(61_000);
+				await visit();
+				expect(drop).toHaveBeenCalledTimes(1);
+			});
+
+			it("keeps a deployment that later deliveries still name", async () => {
+				const host = "delivered.example.com";
+				const { drop, visit, wait } = await deployTwice(host);
+				wait(61_000);
+				await visit({
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Host": host,
+					"X-Ploy-Project-Id": "project",
+					"X-Ploy-Deployment-Id": "delivered-1",
+				});
+				wait(61_000);
+				await visit();
+				expect(drop).not.toHaveBeenCalled();
 			});
 
 			it("leaves the workers alone when switched off", async () => {
