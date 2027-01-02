@@ -46,6 +46,11 @@ it.each([
 		"kj::getCaughtExceptionAsKj() = kj/compat/http.c++:1997: failed: expected secret; url = http://secret.example.test\nstack: workerd@3253b20",
 		"kj::getCaughtExceptionAsKj() = kj/compat/http.c++:1997: failed",
 	],
+	[
+		"an address in the place of a source file",
+		"kj::getCaughtExceptionAsKj() = host.test/path:443: failed",
+		"kj",
+	],
 	["words without details", "Runtime is ready", "Runtime is ready"],
 	["a text it does not know", "secret.example.test failed", undefined],
 	["an empty text", "", undefined],
