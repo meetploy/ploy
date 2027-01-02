@@ -1,11 +1,17 @@
 import {
-	connect,
 	createServer,
 	type Http2Server,
 	type IncomingHttpHeaders,
 	type ServerHttp2Session,
 	type ServerHttp2Stream,
 } from "node:http2";
+import {
+	connect,
+	createServer as createTcpServer,
+	type Server,
+	type Socket,
+} from "node:net";
+import { connect as connectTls } from "node:tls";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -35,6 +41,22 @@ type Handler = (
 
 let server: Http2Server | undefined;
 let peers: ServerHttp2Session[] = [];
+let silentServer: Server | undefined;
+let silentPeers: Socket[] = [];
+
+/** Accepts connections but never sends a byte: no TLS, no HTTP/2 settings. */
+async function startSilentPeer(): Promise<number> {
+	const started = createTcpServer((socket) => {
+		socket.on("error", () => undefined);
+		socket.resume();
+		silentPeers.push(socket);
+	});
+	silentServer = started;
+	await new Promise<void>((resolve) => {
+		started.listen(0, "127.0.0.1", resolve);
+	});
+	return (started.address() as AddressInfo).port;
+}
 
 async function startApple(handler: Handler, options = {}): Promise<string> {
 	const started = createServer(options);
@@ -61,8 +83,12 @@ const ok: Handler = (stream) => {
 	stream.end();
 };
 
+function dial(target: string): Socket {
+	return connect(Number(new URL(target).port), "127.0.0.1");
+}
+
 function forwarder(target: string, options: ApplePushForwarderOptions = {}) {
-	const open = vi.fn((_origin: string) => connect(target));
+	const open = vi.fn((_origin: string) => dial(target));
 	return {
 		open,
 		forward: createApplePushForwarder({ connect: open, ...options }),
@@ -90,6 +116,15 @@ afterEach(async () => {
 	server = undefined;
 	if (running) {
 		await new Promise((resolve) => running.close(resolve));
+	}
+	for (const peer of silentPeers) {
+		peer.destroy();
+	}
+	silentPeers = [];
+	const silent = silentServer;
+	silentServer = undefined;
+	if (silent) {
+		await new Promise((resolve) => silent.close(resolve));
 	}
 	vi.clearAllMocks();
 });
@@ -181,7 +216,7 @@ describe("Apple push forwarding", () => {
 		const target = await startApple(ok);
 		const { forward, open } = forwarder(target);
 		await forward(ORIGIN, push());
-		const client = open.mock.results[0]?.value as ReturnType<typeof connect>;
+		const client = open.mock.results[0]?.value as Socket;
 		const closed = new Promise((resolve) => client.once("close", resolve));
 		peers[0]?.close();
 		await closed;
@@ -252,6 +287,68 @@ describe("Apple push forwarding", () => {
 
 		const full = forwarder(target, { maxInFlight: 0 });
 		expect((await full.forward(ORIGIN, push())).status).toBe(503);
+	});
+
+	it.each<[string, (port: number) => Socket]>([
+		[
+			"a connection that never completes",
+			(port) => connect({ host: "apple.test", port, lookup: () => undefined }),
+		],
+		[
+			"a TLS handshake that never completes",
+			(port) => connectTls({ host: "127.0.0.1", port }),
+		],
+		["a peer that never sends settings", (port) => connect(port, "127.0.0.1")],
+	])("times out %s and frees its slot", async (_name, connectStuck) => {
+		const port = await startSilentPeer();
+		const target = await startApple(ok);
+		const stuck = connectStuck(port);
+		const open = vi
+			.fn<(origin: string) => Socket>()
+			.mockReturnValueOnce(stuck)
+			.mockImplementation(() => dial(target));
+		const forward = createApplePushForwarder({
+			connect: open,
+			timeoutMs: 200,
+			maxSessions: 1,
+			maxInFlight: 1,
+		});
+
+		const startedAt = performance.now();
+		const response = await forward(ORIGIN, push());
+
+		expect(response.status).toBe(504);
+		expect(await response.json()).toEqual({ error: "PloyPushTimeout" });
+		expect(performance.now() - startedAt).toBeLessThan(2_000);
+		expect(stuck.destroyed).toBe(true);
+		await vi.waitFor(() => {
+			expect(silentPeers.every((peer) => peer.destroyed)).toBe(true);
+		});
+		expect((await forward(ORIGIN, push())).status).toBe(200);
+		expect(open).toHaveBeenCalledTimes(2);
+	});
+
+	it("counts a closing connection until its last request ends", async () => {
+		const held: ServerHttp2Stream[] = [];
+		const target = await startApple((stream) => held.push(stream));
+		const { forward, open } = forwarder(target, { maxSessions: 1 });
+		const first = forward(ORIGIN, push());
+		await vi.waitFor(() => {
+			expect(held).toHaveLength(1);
+		});
+		peers[0]?.goaway();
+		// The answer to this ping proves the client has handled the goaway.
+		await new Promise<void>((resolve) => {
+			peers[0]?.ping(() => {
+				resolve();
+			});
+		});
+		expect((await forward(ORIGIN, push())).status).toBe(503);
+
+		held[0]?.respond({ ":status": 200 });
+		held[0]?.end();
+		expect((await first).status).toBe(200);
+		expect((open.mock.results[0]?.value as Socket).destroyed).toBe(true);
 	});
 
 	it("logs only the host and status when Apple fails", async () => {

@@ -123,6 +123,24 @@ describe("Apple push requests", () => {
 		expect(await new Response(init?.body).text()).toBe("{}");
 	});
 
+	it("answers 502 without details when the internal service is unreachable", async () => {
+		const internetFetch = vi.fn<FetchFn>();
+		const internalFetch = vi
+			.fn<FetchFn>()
+			.mockRejectedValue(new Error("connect failed: 10.0.0.1:80"));
+
+		const response = await outboundHandler.fetch(
+			new Request("https://api.push.apple.com/3/device/abc"),
+			createEnv(internetFetch, undefined, internalFetch),
+		);
+
+		expect(response.status).toBe(502);
+		expect(await response.json()).toEqual({
+			error: "PloyPushConnectionFailed",
+		});
+		expect(internetFetch).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		"https://api.push.apple.com.evil.test/3/device/abc",
 		"https://evil-api.push.apple.com/3/device/abc",

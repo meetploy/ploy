@@ -6,9 +6,12 @@ import {
 	type IncomingHttpHeaders,
 	type OutgoingHttpHeaders,
 } from "node:http2";
+import { connect as connectTls } from "node:tls";
 
 import { logger } from "@meetploy/logger";
 import { APPLE_PUSH_PATH_HEADER } from "@meetploy/shared";
+
+import type { Socket } from "node:net";
 
 // Apple accepts 4 KB (5 KB for VoIP) and answers 413 itself above that.
 const MAX_BODY_BYTES = 64 * 1024;
@@ -36,13 +39,17 @@ const DROPPED_HEADERS = new Set([
 
 interface PooledSession {
 	session: ClientHttp2Session;
+	/** Held because destroying a session does not end a stuck socket. */
+	socket: Socket;
 	/** Settles once Apple's settings, and so its stream limit, are known. */
 	ready: Promise<void>;
 	active: number;
+	/** Takes no new requests and is destroyed once the last one ends. */
+	retired: boolean;
 }
 
 export interface ApplePushForwarderOptions {
-	connect?: (origin: string) => ClientHttp2Session;
+	connect?: (origin: string) => Socket;
 	timeoutMs?: number;
 	maxSessions?: number;
 	maxInFlight?: number;
@@ -179,40 +186,57 @@ function exchange(
 	});
 }
 
+function connectToApple(origin: string): Socket {
+	const host = new URL(origin).hostname;
+	return connectTls({
+		host,
+		port: 443,
+		servername: host,
+		ALPNProtocols: ["h2"],
+	});
+}
+
 /**
  * Sends requests to Apple's push service over HTTP/2. Only the origin and the
  * status may be logged: the path, headers and body hold tokens and content.
  */
 export function createApplePushForwarder({
-	connect = (origin) =>
-		connectHttp2(origin, { settings: { enablePush: false } }),
+	connect = connectToApple,
 	timeoutMs = REQUEST_TIMEOUT_MS,
 	maxSessions = MAX_SESSIONS,
 	maxInFlight = MAX_IN_FLIGHT,
 }: ApplePushForwarderOptions = {}) {
 	const sessions = new Map<string, PooledSession>();
+	/** Every connection not yet destroyed, so also retired ones still in use. */
+	const open = new Set<PooledSession>();
 	let inFlight = 0;
 
 	function retire(key: string, entry: PooledSession) {
 		if (sessions.get(key) === entry) {
 			sessions.delete(key);
 		}
-		if (entry.session.connecting) {
+		entry.retired = true;
+		if (entry.active === 0 && open.delete(entry)) {
 			entry.session.destroy();
-		} else {
-			entry.session.close();
+			entry.socket.destroy();
 		}
 	}
 
 	function openSession(origin: string, key: string): PooledSession {
-		if (sessions.size >= maxSessions) {
+		if (open.size >= maxSessions) {
 			const idle = [...sessions].find(([, entry]) => entry.active === 0);
 			if (!idle) {
 				throw new OverloadedError();
 			}
 			retire(...idle);
 		}
-		const session = connect(origin);
+		const socket = connect(origin);
+		// The session stops listening when it ends; a late error must not throw.
+		socket.on("error", () => undefined);
+		const session = connectHttp2(origin, {
+			settings: { enablePush: false },
+			createConnection: () => socket,
+		});
 		const ready = new Promise<void>((resolve, reject) => {
 			session.once("remoteSettings", () => {
 				resolve();
@@ -222,7 +246,14 @@ export function createApplePushForwarder({
 			});
 		});
 		ready.catch(() => undefined);
-		const entry: PooledSession = { session, ready, active: 0 };
+		const entry: PooledSession = {
+			session,
+			socket,
+			ready,
+			active: 0,
+			retired: false,
+		};
+		open.add(entry);
 		const drop = () => {
 			retire(key, entry);
 		};
@@ -245,6 +276,9 @@ export function createApplePushForwarder({
 		const key = `${origin} ${createHash("sha256").update(authorization).digest("hex")}`;
 		let entry = sessions.get(key);
 		if (!entry || entry.session.closed || entry.session.destroyed) {
+			if (entry) {
+				retire(key, entry);
+			}
 			entry = openSession(origin, key);
 		}
 		sessions.delete(key);
@@ -266,24 +300,35 @@ export function createApplePushForwarder({
 			origin,
 			request.headers.get("authorization") ?? "",
 		);
-		entry.active++;
-		// A connection that let a request run into the timeout may be dead.
-		const drop = () => {
-			retire(key, entry);
-		};
-		signal.addEventListener("abort", drop, { once: true });
-		try {
-			await entry.ready;
-			signal.throwIfAborted();
-			return await exchange(
-				entry.session,
-				requestHeaders(request, path, body),
-				body,
-				signal,
+		const timedOut = new Promise<never>((_resolve, reject) => {
+			signal.addEventListener(
+				"abort",
+				() => {
+					reject(new Error("Apple push request timed out"));
+				},
+				{ once: true },
 			);
+		});
+		entry.active++;
+		try {
+			return await Promise.race([
+				timedOut,
+				entry.ready.then(() => {
+					signal.throwIfAborted();
+					return exchange(
+						entry.session,
+						requestHeaders(request, path, body),
+						body,
+						signal,
+					);
+				}),
+			]);
 		} finally {
-			signal.removeEventListener("abort", drop);
 			entry.active--;
+			// A connection that let a request run into the timeout may be dead.
+			if (entry.retired || signal.aborted) {
+				retire(key, entry);
+			}
 		}
 	}
 

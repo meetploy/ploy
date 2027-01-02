@@ -42,12 +42,19 @@ export default {
 			if (!headers.has("user-agent")) {
 				headers.set("user-agent", "ploy");
 			}
-			return await env.internal.fetch(`http://internal${applePushRoute}`, {
-				method: request.method,
-				headers,
-				body: request.body,
-				redirect: "manual",
-			});
+			try {
+				return await env.internal.fetch(`http://internal${applePushRoute}`, {
+					method: request.method,
+					headers,
+					body: request.body,
+					redirect: "manual",
+				});
+			} catch {
+				return Response.json(
+					{ error: "PloyPushConnectionFailed" },
+					{ status: 502 },
+				);
+			}
 		}
 
 		// All other requests go to the internet
