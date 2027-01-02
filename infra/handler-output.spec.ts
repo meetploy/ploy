@@ -64,6 +64,8 @@ it.each([
 	`evicted dynamic Worker from loader cache; ${WORKER}; memoryUsage = 786487; liveMemory = 524288; totalCachedMemory = 0; maxCachedMemory = 1; droppedWorkers = 2; droppedMemory = 1572974`,
 	`memory of each loaded dynamic Worker; namespace = loader; processMegabytes = 1200; workers = 9; workerMegabytes = 700; otherWorkers = 6; otherMegabytes = 90; ${WORKER.replace("namespace = loader; ", "")}; megabytes = 400; liveMegabytes = 310; ageSeconds = 900; droppedForSeconds = 20; name = d-project-deployment3; megabytes = loading; ageSeconds = 1`,
 	"memory of each loaded dynamic Worker; namespace = loader; processMegabytes = 90; workers = 0; workerMegabytes = 0; otherWorkers = 0; otherMegabytes = 0",
+	`would drop dynamic Worker over its memory budget with its native memory; ${WORKER}; memoryUsage = 42375063; ageSeconds = 140; estimatedNativeMemory = 211651359; teeBufferMemory = 0; memoryBudget = 536870912`,
+	"estimated the native memory of dynamic Workers; namespace = loader; workers = 2; estimatedNativeMemory = 213338705; teeBufferMemory = 0; unaccountedMemory = 251591658; longestCheckMicros = 12680",
 	"process memory is high and not accounted for; namespace = loader; processMemory = 374583296; processMemoryTarget = 167772160; unaccountedMemory = 259119226; dynamicWorkerMemory = 112102030; staticWorkerMemory = 1310720; freeMemory = 2051320; releasedMemory = 6684672; longestReleaseMicros = 34",
 	`dynamic Worker memory is high; ${WORKER}; memoryUsage = 268435457; ageSeconds = 60; memoryBudget = 536870912; memoryLimit = 1073741824`,
 	`dropped dynamic Worker over its memory budget; ${WORKER}; memoryUsage = 536870913; ageSeconds = 600; memoryBudget = 536870912`,

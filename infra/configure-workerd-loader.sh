@@ -15,7 +15,10 @@
 # - Process: above 1.5 times the cache, memory that was freed goes back to the
 #   system in small portions. Workers hold about half the cache again in memory
 #   that it does not count. No worker is unloaded for this. An hourly line gives
-#   the sizes if much of the process is in nobody's account.
+#   the sizes if much of the process is in nobody's account. While that is so, the
+#   runtime also estimates which workers hold it (reportNativeMemory). That only
+#   logs, but pauses all workers for a few milliseconds every 5 minutes, longer if
+#   it collects the garbage of a worker that looks too large, at most hourly each.
 # - Every 10 minutes one line has the size of each loaded worker.
 #
 # 0 turns a limit off. All but the cache are left out, with a message, for a
@@ -58,6 +61,7 @@ else
 fi
 if grep -q processMemoryTargetBytes "$workerd" && grep -q workerMemoryReportSeconds "$workerd"; then
 	settings="$settings, processMemoryTargetBytes = $((cache / 2 * 3)), workerMemoryReportSeconds = 600"
+	settings="$settings, reportNativeMemory = true"
 else
 	echo "This workerd build cannot report the memory of all workers"
 fi

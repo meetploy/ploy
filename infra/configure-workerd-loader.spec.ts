@@ -64,7 +64,7 @@ describe("configure-workerd-loader.sh", () => {
 	it("limits the cache and each worker, and reports all of them, by default", () => {
 		configure(supported, "");
 		expect(loader()).toBe(
-			"maxCachedMemoryBytes = 1073741824, workerMemoryBudgetBytes = 536870912, workerMemoryLimitBytes = 1073741824, processMemoryTargetBytes = 1610612736, workerMemoryReportSeconds = 600",
+			"maxCachedMemoryBytes = 1073741824, workerMemoryBudgetBytes = 536870912, workerMemoryLimitBytes = 1073741824, processMemoryTargetBytes = 1610612736, workerMemoryReportSeconds = 600, reportNativeMemory = true",
 		);
 	});
 
@@ -75,7 +75,7 @@ describe("configure-workerd-loader.sh", () => {
 			WORKER_MEMORY_LIMIT_BYTES: "600000000",
 		});
 		expect(loader()).toBe(
-			"maxCachedMemoryBytes = 2000000000, workerMemoryBudgetBytes = 300000000, workerMemoryLimitBytes = 600000000, processMemoryTargetBytes = 3000000000, workerMemoryReportSeconds = 600",
+			"maxCachedMemoryBytes = 2000000000, workerMemoryBudgetBytes = 300000000, workerMemoryLimitBytes = 600000000, processMemoryTargetBytes = 3000000000, workerMemoryReportSeconds = 600, reportNativeMemory = true",
 		);
 	});
 
