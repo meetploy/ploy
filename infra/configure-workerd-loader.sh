@@ -12,9 +12,14 @@
 #   limit below without a budget.
 # - WORKER_MEMORY_LIMIT_BYTES (default 1 GiB): one worker that reaches it is
 #   stopped; its running requests fail. Must not be lower than the budget.
+# - Process: above 1.5 times the cache, memory that was freed goes back to the
+#   system in small portions. Workers hold about half the cache again in memory
+#   that it does not count. No worker is unloaded for this. An hourly line gives
+#   the sizes if much of the process is in nobody's account.
+# - Every 10 minutes one line has the size of each loaded worker.
 #
-# 0 turns a limit off. The last two are left out, with a message, for a workerd
-# build that does not know them yet and would refuse to start.
+# 0 turns a limit off. All but the cache are left out, with a message, for a
+# workerd build that does not know them yet and would refuse to start.
 #
 # Images run this at build time for the defaults, and handler-entrypoint.sh runs
 # it again at start-up to apply the pod's own values, so it replaces existing
@@ -50,6 +55,11 @@ if grep -q workerMemoryLimitBytes "$workerd"; then
 	settings="$settings, workerMemoryBudgetBytes = $budget, workerMemoryLimitBytes = $limit"
 else
 	echo "This workerd build has no memory limit per worker"
+fi
+if grep -q processMemoryTargetBytes "$workerd" && grep -q workerMemoryReportSeconds "$workerd"; then
+	settings="$settings, processMemoryTargetBytes = $((cache / 2 * 3)), workerMemoryReportSeconds = 600"
+else
+	echo "This workerd build cannot report the memory of all workers"
 fi
 
 sed -i "s/(name = \"loader\", workerLoader = ([^)]*))/(name = \"loader\", workerLoader = ($settings))/" "$config"

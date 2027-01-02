@@ -715,6 +715,21 @@ All deployments on a handler share one JavaScript thread, so these limits are
 what stop one runaway deployment from stalling the others. Raise them rather
 than turning them off.
 
+### Unloading replaced deployments
+
+After a deploy, a handler that serves the new deployment unloads the old one, so
+that it no longer takes up memory. It does so once the old deployment has had no
+new request for a minute. Requests, streams and WebSockets that are still running
+on it finish first. Background work from `ctx.waitUntil()` goes on as well, but for
+at most 10 minutes after nothing else uses the old deployment. What still runs then
+is canceled. An address that still points to the old deployment keeps working: its
+next request loads the deployment again.
+
+Set `REPLACED_WORKER_DROP_AFTER_MS` on the `handler` service to change the wait
+(default `60000`). `0` turns this off, and old deployments then stay loaded until
+the handler needs their memory. The setting has no effect on a handler image whose
+runtime cannot unload a single deployment.
+
 ### Monitoring
 
 Enable logging and monitoring:
