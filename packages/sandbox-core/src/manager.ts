@@ -79,6 +79,9 @@ export const SANDBOX_MAX_EXEC_MS = 600_000;
  */
 const RESOURCE_RECORD_TIMEOUT_MS = 4000;
 
+/** Within the 30 s that platform callers wait for an answer. */
+export const LIFECYCLE_WAIT_MS = 20_000;
+
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
@@ -148,13 +151,13 @@ export interface SandboxRecord {
 export interface SandboxStore {
 	/**
 	 * Serialize lifecycle changes across service instances when backed by a DB.
-	 * Waits a bounded time for another instance, or not at all with `wait: false`;
-	 * then throws without having called `run`.
+	 * Waits for another instance until `waitUntil` (default: LIFECYCLE_WAIT_MS from
+	 * now), then throws without having called `run`.
 	 */
 	withLifecycleLock?: <T>(
 		scope: SandboxScope,
 		run: () => Promise<T>,
-		options?: { wait?: boolean },
+		options?: { waitUntil?: number },
 	) => Promise<T>;
 	find: (scope: SandboxScope) => Promise<SandboxRecord | null>;
 	create: (
@@ -309,8 +312,10 @@ export class SandboxManager {
 	private readonly logger: SandboxLogger;
 	private readonly logExec: boolean;
 
-	// In-memory per-sandbox runtime env (setEnvVars) + sessions.
+	// Values of setEnvVars count as they are in the machine, where every instance
+	// reads them. This copy only fills a new machine, e.g. a recreated container.
 	private readonly runtimeEnv = new Map<string, Record<string, string>>();
+	// In memory only: another instance answers "Unknown sandbox session".
 	private readonly sessions = new Map<string, SessionState>();
 	// Count of container operations (exec/stream/file ops) currently in flight,
 	// keyed by sandbox id. A sandbox is "active" iff this is > 0 — a precise
@@ -430,6 +435,11 @@ export class SandboxManager {
 		options?: { wait?: boolean },
 	): Promise<T> {
 		assertGenericExecutionScope(scope);
+		// One deadline per caller, set before the queue: behind callers that wait
+		// for another instance, each would otherwise wait the full time again. Work
+		// of this instance is waited for until it ends.
+		const waitUntil =
+			options?.wait === false ? 0 : Date.now() + LIFECYCLE_WAIT_MS;
 		const key = lifecycleKey(scope);
 		let prior = this.lifecycleLocks.get(key);
 		while (prior) {
@@ -437,7 +447,7 @@ export class SandboxManager {
 			prior = this.lifecycleLocks.get(key);
 		}
 		const run = this.store.withLifecycleLock
-			? this.store.withLifecycleLock(scope, task, options)
+			? this.store.withLifecycleLock(scope, task, { waitUntil })
 			: task();
 		this.lifecycleLocks.set(key, run);
 		try {
@@ -504,6 +514,10 @@ export class SandboxManager {
 			}
 		}
 		const existing = await this.settleExpiredCreation(scope, found);
+		if (existing?.status === "destroyed") {
+			// Perhaps by another instance: a new machine starts without old values.
+			this.runtimeEnv.delete(existing.id);
+		}
 		// Retrying a previously persisted provisioning record is recovery too.
 		const kind =
 			existing && existing.status !== "destroyed"
@@ -726,6 +740,11 @@ export class SandboxManager {
 			let phase: "environment" | "readiness" = "environment";
 			try {
 				await this.writeLaunchEnv(containerId, prep);
+				await this.writeRuntimeEnv(
+					containerId,
+					this.runtimeEnv.get(record.id) ?? {},
+					{ ifNone: true },
+				);
 				if (record.protectedLease) {
 					if (!this.protectedOperations) {
 						throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
@@ -967,6 +986,56 @@ export class SandboxManager {
 		return `${this.runtime.secretEnvFile}.launch`;
 	}
 
+	private get runtimeEnvDir(): string {
+		return `${this.runtime.secretEnvFile}.vars`;
+	}
+
+	/**
+	 * Put variables into the machine, one file each, replaced in one step: calls
+	 * on two instances never undo each other's other variables. The values travel
+	 * in a private script, since a provider may keep the text of commands.
+	 * `ifNone` leaves a machine alone that has variables already.
+	 */
+	private async writeRuntimeEnv(
+		containerId: string,
+		vars: Record<string, string>,
+		options?: { ifNone: boolean },
+	): Promise<void> {
+		const nonce = randomUUID();
+		const lines = Object.entries(vars).map(([key, value]) => {
+			if (!ENV_KEY.test(key)) {
+				throw new Error(`Invalid environment variable name: ${key}`);
+			}
+			// A variable the command sets itself wins, see withSecretEnv.
+			const line = `case " $__ploy_set " in *" ${key} "*) ;; *) export ${key}=${shellQuote(value)} ;; esac`;
+			return `printf '%s\\n' ${shellQuote(line)} > "$d/.${key}.${nonce}" && mv -f "$d/.${key}.${nonce}" "$d/${key}" || exit 1`;
+		});
+		if (lines.length === 0) {
+			return;
+		}
+		const script = `${this.runtimeEnvDir}-${nonce}`;
+		await this.runtime.writeFile(
+			containerId,
+			script,
+			[
+				"umask 077",
+				`d=${shellQuote(this.runtimeEnvDir)}`,
+				...(options?.ifNone ? ['[ ! -d "$d" ] || exit 0'] : []),
+				'mkdir -p "$d" || exit 1',
+				...lines,
+				"",
+			].join("\n"),
+		);
+		const file = shellQuote(script);
+		const result = await this.runtime.exec(
+			containerId,
+			`sh ${file}; code=$?; rm -f ${file}; exit $code`,
+		);
+		if (result.exitCode !== 0) {
+			throw new Error("Could not store the sandbox environment variables");
+		}
+	}
+
 	private async writeEnvFile(
 		containerId: string,
 		path: string,
@@ -985,24 +1054,30 @@ export class SandboxManager {
 		await this.runtime.writeFile(containerId, path, `${lines.join("\n")}\n`);
 	}
 
-	/** Prefix that loads the secret env file, if present, into a command. */
-	private withSecretEnv(command: string): string {
+	/**
+	 * Prefix that loads the variables of setEnvVars, then the secret and launch env
+	 * files, which fill in only what is not set yet. `env` is what the command is
+	 * run with; its names go along so that it wins over setEnvVars.
+	 */
+	private withSecretEnv(
+		command: string,
+		env: Record<string, string> = {},
+	): string {
+		const vars = `__ploy_set=${shellQuote(Object.keys(env).join(" "))}; for __ploy_file in ${shellQuote(this.runtimeEnvDir)}/*; do [ -f "$__ploy_file" ] && . "$__ploy_file"; done;`;
 		const prefix = [this.runtime.secretEnvFile, this.launchEnvFile]
 			.map((path) => {
 				const file = shellQuote(path);
 				return `[ -f ${file} ] && . ${file};`;
 			})
 			.join(" ");
-		return `${prefix} ${command}`;
+		return `${vars} ${prefix} ${command}`;
 	}
 
 	private resolveEnv(
-		sandboxId: string,
 		session: SessionState | undefined,
 		extra?: Record<string, string>,
 	): Record<string, string> {
 		return {
-			...(this.runtimeEnv.get(sandboxId) ?? {}),
 			...(session?.env ?? {}),
 			...(extra ?? {}),
 		};
@@ -1066,7 +1141,7 @@ export class SandboxManager {
 		const containerId = record.containerId;
 		const actor = await this.actorCommand(record, command, {
 			cwd: this.resolveCwd(session, options?.cwd),
-			env: this.resolveEnv(record.id, session, options?.env),
+			env: this.resolveEnv(session, options?.env),
 			onOutput: sink ? (chunk) => sink(chunk) : undefined,
 			timeoutMs: this.resolveExecTimeoutMs(options?.timeoutMs),
 		});
@@ -1098,7 +1173,7 @@ export class SandboxManager {
 		const timeoutMs = this.resolveExecTimeoutMs(options?.timeoutMs);
 		const actor = await this.actorCommand(record, command, {
 			cwd: this.resolveCwd(session, options?.cwd),
-			env: this.resolveEnv(record.id, session, options?.env),
+			env: this.resolveEnv(session, options?.env),
 			timeoutMs,
 		});
 		const stream = this.runtime.execStream(
@@ -1214,10 +1289,11 @@ export class SandboxManager {
 		const processId = randomUUID();
 		const dir = this.procDir(processId);
 		const startedAt = new Date();
+		const env = this.resolveEnv(session, options?.env);
 		const script = [
 			`PROC_DIR=${shellQuote(dir)}`,
 			`echo $$ > "$PROC_DIR/pgid"`,
-			this.withSecretEnv(":"),
+			this.withSecretEnv(":", env),
 			`{`,
 			command,
 			`} > "$PROC_DIR/log" 2>&1`,
@@ -1239,7 +1315,7 @@ export class SandboxManager {
 			`setsid sh ${shellQuote(`${dir}/run.sh`)}`,
 			{
 				cwd: this.resolveCwd(session, options?.cwd),
-				env: this.resolveEnv(record.id, session, options?.env),
+				env,
 			},
 		);
 		const pid = await this.readProcessPid(containerId, dir);
@@ -1820,10 +1896,11 @@ export class SandboxManager {
 		const command = parts.join(" ");
 		const sink = this.execSink(record.externalId, command);
 		const containerId = record.containerId;
+		const env = { ...this.resolveEnv(session), ...authEnv };
 		const result = await this.withInFlight(record.id, () =>
-			this.runtime.exec(containerId, this.withSecretEnv(command), {
+			this.runtime.exec(containerId, this.withSecretEnv(command, env), {
 				cwd: this.resolveCwd(session),
-				env: { ...this.resolveEnv(record.id, session), ...authEnv },
+				env,
 				onOutput: sink ? (chunk) => sink(chunk) : undefined,
 				timeoutMs: this.resolveExecTimeoutMs(),
 			}),
@@ -1846,18 +1923,19 @@ export class SandboxManager {
 		if (record.protectedLease) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
-		if (sessionId) {
-			const key = this.sessionKey(scope, sessionId);
-			const session = this.sessions.get(key) ?? {
-				externalId: scope.externalId,
-				env: {},
-			};
-			this.sessions.set(key, {
-				...session,
-				env: { ...session.env, ...vars },
-			});
+		const session = this.getSession(scope, sessionId);
+		if (session) {
+			session.env = { ...session.env, ...vars };
 			return;
 		}
+		if (!record.containerId) {
+			throw new Error("Sandbox container not available");
+		}
+		const containerId = record.containerId;
+		await this.withInFlight(record.id, () =>
+			this.writeRuntimeEnv(containerId, vars),
+		);
+		await this.store.touch(record.id);
 		this.runtimeEnv.set(record.id, {
 			...(this.runtimeEnv.get(record.id) ?? {}),
 			...vars,
@@ -2376,12 +2454,11 @@ export class SandboxManager {
 		const actor = record.protectedLease
 			? await this.actorCommand(record, command, {
 					cwd: this.resolveCwd(session, options.cwd),
-					env: this.resolveEnv(record.id, session, options.env),
+					env: this.resolveEnv(session, options.env),
 				})
 			: undefined;
 		const cwd = actor?.options.cwd ?? this.resolveCwd(session, options.cwd);
-		const env =
-			actor?.options.env ?? this.resolveEnv(record.id, session, options.env);
+		const env = actor?.options.env ?? this.resolveEnv(session, options.env);
 
 		return await this.withInFlight(record.id, async () => {
 			const prepared = await this.runtime.exec(
@@ -2391,7 +2468,7 @@ export class SandboxManager {
 					actor?.command ?? command,
 					cwd,
 					env,
-					actor ? ":" : this.withSecretEnv(":"),
+					actor ? ":" : this.withSecretEnv(":", env),
 
 					`${this.runtime.workdir}/.ploy-process-claims/${processId}`,
 					containerId,
@@ -2453,7 +2530,7 @@ export class SandboxManager {
 				options,
 			);
 		}
-		return { command: this.withSecretEnv(command), options };
+		return { command: this.withSecretEnv(command, options.env), options };
 	}
 
 	/** Read-only observation under the lifecycle lock; never refreshes activity or launch credentials. */

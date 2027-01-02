@@ -17,6 +17,7 @@ import {
 	buildAiEnv,
 	DEFAULT_IMAGE,
 	DockerRuntime,
+	LIFECYCLE_WAIT_MS,
 	SandboxManager,
 	type LaunchPreparation,
 	type SandboxRecord,
@@ -91,8 +92,6 @@ type SandboxRow = typeof tables.sandbox.$inferSelect;
 // fenced by a renewed lease row rather than a session lock that would pin a
 // pooled connection for the whole operation.
 const LIFECYCLE_LEASE_MS = 60_000;
-/** Within the 30 s that platform callers wait for an answer. */
-const LIFECYCLE_WAIT_MS = 20_000;
 const LIFECYCLE_POLL_MS = 500;
 
 function toRecord(row: SandboxRow): SandboxRecord {
@@ -131,9 +130,12 @@ function isLeftMidway(row: SandboxRow): boolean {
 
 /** DB-backed persistence for the control plane. */
 export const dbStore: SandboxStore = {
-	async withLifecycleLock(scope, run, { wait = true } = {}) {
+	async withLifecycleLock(
+		scope,
+		run,
+		{ waitUntil = Date.now() + LIFECYCLE_WAIT_MS } = {},
+	) {
 		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
-		const waitUntil = Date.now() + (wait ? LIFECYCLE_WAIT_MS : 0);
 		let owner = await acquireLock(key, LIFECYCLE_LEASE_MS / 60_000);
 		while (!owner && Date.now() < waitUntil) {
 			await delay(LIFECYCLE_POLL_MS);

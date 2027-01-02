@@ -166,6 +166,32 @@ describe("commands and suspends on two instances", () => {
 		expect(events).toEqual(["command"]);
 	});
 
+	test("queued callers wait for the other instance's lock once in total", async () => {
+		const { scope, runtime, idle, next } = setup("queued");
+		await idle("provisioning");
+		const mayEnd = deferred();
+		const isHeld = deferred();
+		const other = dbStore.withLifecycleLock!(scope, async () => {
+			isHeld.resolve();
+			await mayEnd.promise;
+		});
+		await isHeld.promise;
+		const startedAt = Date.now();
+		const callers = await Promise.allSettled(
+			Array.from({ length: 4 }, () => next.exec(scope, "customer-command")),
+		);
+		expect(Date.now() - startedAt).toBeLessThan(25_000);
+		expect(callers.map((caller) => caller.status)).toEqual(
+			Array.from({ length: 4 }, () => "rejected"),
+		);
+		expect(runtime.exec).not.toHaveBeenCalled();
+		mayEnd.resolve();
+		await other;
+		expect(await next.exec(scope, "customer-command")).toMatchObject({
+			success: true,
+		});
+	}, 60_000);
+
 	test("a first use on both at once creates one machine", async () => {
 		const { scope, runtime, events, old, next } = setup("first");
 		await Promise.all([

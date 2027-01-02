@@ -32,31 +32,18 @@ export async function acquireLock(
 	const lockExpiry = new Date(Date.now() - timeoutMinutes * 60 * 1000);
 	const owner = randomUUID();
 
-	try {
-		await db.transaction(async (tx) => {
-			await tx
-				.delete(lock)
-				.where(and(eq(lock.key, key), lt(lock.updatedAt, lockExpiry)));
-
-			try {
-				await tx.insert(lock).values({ key, owner });
-			} catch (insertError) {
-				const actualError =
-					(insertError as { cause?: unknown }).cause ?? insertError;
-				if (hasErrorCode(actualError) && actualError.code === "23505") {
-					throw new Error("LOCK_EXISTS");
-				}
-				throw insertError;
-			}
-		});
-
-		return owner;
-	} catch (error) {
-		if (error instanceof Error && error.message === "LOCK_EXISTS") {
-			return null;
-		}
-		throw error;
-	}
+	return await db.transaction(async (tx) => {
+		await tx
+			.delete(lock)
+			.where(and(eq(lock.key, key), lt(lock.updatedAt, lockExpiry)));
+		// A held lock is an ordinary answer here, not a failed query.
+		const inserted = await tx
+			.insert(lock)
+			.values({ key, owner })
+			.onConflictDoNothing({ target: lock.key })
+			.returning({ id: lock.id });
+		return inserted.length > 0 ? owner : null;
+	});
 }
 
 /**
