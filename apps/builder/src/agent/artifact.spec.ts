@@ -156,7 +156,21 @@ test("static artifacts exclude private entries and links before materializing th
 	await symlink(root, join(output, "cycle"));
 	await symlink("missing", join(output, "dangling"));
 	const pack = join(root, "result.pack");
-	await packArtifact(pack, { output }, root, DEFAULT_ARTIFACT_LIMITS, true);
+	const skipped = await packArtifact(
+		pack,
+		{ output },
+		root,
+		DEFAULT_ARTIFACT_LIMITS,
+		true,
+	);
+	expect(skipped.sort()).toEqual([
+		".env.local",
+		".git",
+		"alias",
+		"cycle",
+		"dangling",
+		"node_modules",
+	]);
 	await unpackArtifact(
 		Readable.toWeb(createReadStream(pack)) as ReadableStream<Uint8Array>,
 		dest,

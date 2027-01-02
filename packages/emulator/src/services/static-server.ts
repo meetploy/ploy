@@ -10,7 +10,7 @@ import * as logger from "@/utils/logger.js";
 
 import { getAssetContentType, serveStaticSite } from "@meetploy/shared";
 import {
-	isPrivateStaticEntry,
+	isPrivateStaticPath,
 	validateStaticOutputPath,
 	type PloyConfig,
 } from "@meetploy/tools/cli";
@@ -25,14 +25,10 @@ export interface StaticServer {
 function isPublicPath(path: string): boolean {
 	return (
 		!/[\\:\0]/.test(path) &&
+		!isPrivateStaticPath(path) &&
 		!path
 			.split("/")
-			.some(
-				(part) =>
-					part === ".." ||
-					part.toLowerCase() === ".ploy" ||
-					isPrivateStaticEntry(part),
-			)
+			.some((part) => part === ".." || part.toLowerCase() === ".ploy")
 	);
 }
 

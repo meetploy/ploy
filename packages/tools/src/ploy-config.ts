@@ -31,6 +31,19 @@ export function isPrivateStaticEntry(name: string): boolean {
 	return /^(?:\.git$|node_modules$|\.env)/i.test(name);
 }
 
+/**
+ * Whether a path inside the static output must not be published. Below the top
+ * level, node_modules is build output: Expo puts its fonts in
+ * assets/node_modules.
+ */
+export function isPrivateStaticPath(path: string): boolean {
+	const [first = "", ...rest] = path.split("/").filter(Boolean);
+	return (
+		isPrivateStaticEntry(first) ||
+		rest.some((part) => /^(?:\.git$|\.env)/i.test(part))
+	);
+}
+
 /** Also applies to the dashboard's output directory when ploy.yaml omits out. */
 export function validateStaticOutputPath(out: string): void {
 	const parts = out.split("/");

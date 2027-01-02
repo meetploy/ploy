@@ -27,7 +27,11 @@ import {
 } from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
-import { assertStaticDirectory, visitStaticOutput } from "./static-output.js";
+import {
+	assertStaticDirectory,
+	logSkippedFiles,
+	visitStaticOutput,
+} from "./static-output.js";
 
 import type { StaticSiteOptions } from "@meetploy/shared";
 
@@ -640,14 +644,20 @@ export async function uploadToS3(
 		} else {
 			assetsDir = outputDir;
 			const files: FileToUpload[] = [];
-			uploadDirSize = await visitStaticOutput(outputDir, (path, fullPath) => {
-				const s3Key = `${assetsPrefix}/${path}`;
-				files.push({
-					s3Key,
-					fullPath,
-					contentType: getAssetContentType(s3Key),
-				});
-			});
+			const skipped: string[] = [];
+			uploadDirSize = await visitStaticOutput(
+				outputDir,
+				(path, fullPath) => {
+					const s3Key = `${assetsPrefix}/${path}`;
+					files.push({
+						s3Key,
+						fullPath,
+						contentType: getAssetContentType(s3Key),
+					});
+				},
+				skipped,
+			);
+			logSkippedFiles(deploymentId, skipped);
 			assetFiles = files;
 		}
 

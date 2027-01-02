@@ -190,18 +190,43 @@ export default {
 
 	test.each([
 		[
-			"next.config.ts",
 			`const nextConfig: NextConfig = { output: "export" }; export default nextConfig;`,
+			"configured",
 		],
+		[
+			`const defaults = { output: 'export' }; export default { ...defaults };`,
+			"configured",
+		],
+		[`export default withMDX({ output: "export" });`, "unresolved"],
+		[`const icon = <b />; export default { output: "export" };`, "unresolved"],
+	])(
+		"keeps building a worker that sets a static export: %s",
+		async (source, outcome) => {
+			const configPath = join(testDir, "next.config.ts");
+			await writeFile(configPath, source);
+			const warning = vi.spyOn(logger, "warn");
+			try {
+				expect(
+					await modifyNextConfigForStandalone(testDir, "next.config.ts"),
+				).toBe(outcome);
+				expect(warning).toHaveBeenLastCalledWith(
+					expect.stringContaining("kind: static"),
+				);
+			} finally {
+				warning.mockRestore();
+			}
+			expect(await readFile(configPath, "utf8")).toBe(
+				source.replace(/output: ["']export["']/, "output: 'standalone'"),
+			);
+		},
+	);
+
+	test.each([
 		[
 			"next.config.js",
 			`module.exports = { 'output' : /* static */ 'export' };`,
 		],
 		["next.config.mjs", "export default { output: `export` };"],
-		[
-			"next.config.mjs",
-			`const defaults = { output: "export" }; export default { ...defaults };`,
-		],
 		[
 			"next.config.ts",
 			`const output = 'export' as const; export default defineNextConfig({ output });`,
@@ -221,8 +246,7 @@ export default {
 	test.each([
 		`export default { output: process.env.STATIC ? "export" : "standalone" };`,
 		`export default { ...settings };`,
-		`export default makeSite({ output: "export" });`,
-		`export default () => ({ output: "export" });`,
+		`export default () => ({ output });`,
 	])("warns and preserves computed output: %s", async (source) => {
 		const configPath = join(testDir, "next.config.mjs");
 		await writeFile(configPath, source);

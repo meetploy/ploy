@@ -14,7 +14,7 @@ const exportGuidance = `For Next.js output: "export", use kind: static, build: p
 
 // Inspect only the exported config, without evaluating customer code. A config
 // function or other computed value is not safe to rewrite; advise instead.
-function standaloneConfig(source: string): string | undefined {
+function standaloneConfig(source: string): string | "export" | undefined {
 	const { program } = parse(source, {
 		sourceType: "unambiguous",
 		plugins: ["typescript"],
@@ -131,9 +131,7 @@ function standaloneConfig(source: string): string | undefined {
 	}
 	const output = outputOf(object);
 	if (output === "export") {
-		throw new Error(
-			`Next.js static export cannot run as a worker. ${exportGuidance}`,
-		);
+		return output;
 	}
 	if (output !== "absent") {
 		return output === "standalone" ? source : undefined;
@@ -343,8 +341,33 @@ export async function modifyNextConfigForStandalone(
 	try {
 		const originalConfig = await readFile(configPath, "utf-8");
 
-		const modifiedConfig = standaloneConfig(originalConfig);
-		if (modifiedConfig === undefined) {
+		let modifiedConfig: string | undefined;
+		try {
+			modifiedConfig = standaloneConfig(originalConfig);
+		} catch (error) {
+			logger.warn("Could not parse next.config", { error: String(error) });
+		}
+		if (modifiedConfig === undefined || modifiedConfig === "export") {
+			// Worker projects with a plain `output: "export"` have always been built
+			// as standalone. Keep them deploying, and say how to publish the export.
+			const asWorker = originalConfig.replace(
+				/\boutput:\s*(["'])export\1/g,
+				"output: 'standalone'",
+			);
+			if (asWorker !== originalConfig) {
+				await writeFile(configPath, asWorker, "utf-8");
+				const warning = `${configFileName} sets output: "export", but this project is built as a worker with output: "standalone". ${exportGuidance}`;
+				logger.warn(warning);
+				if (deploymentId) {
+					await addLogEntry(deploymentId, BuildLogLevel.WARNING, warning);
+				}
+				return modifiedConfig === "export" ? "configured" : "unresolved";
+			}
+			if (modifiedConfig === "export") {
+				throw new Error(
+					`Next.js static export cannot run as a worker. ${exportGuidance}`,
+				);
+			}
 			const warning = `Cannot determine Next.js output from ${configFileName}. Worker builds require output: "standalone". ${exportGuidance}`;
 			logger.warn(warning);
 			if (deploymentId) {

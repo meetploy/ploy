@@ -17,6 +17,7 @@ describe("Next.js static export", () => {
 		projectDirname: import.meta.dirname,
 	});
 	ctx.testConfig.projectKind = "static";
+	ctx.testConfig.deploymentKind = "static";
 
 	beforeAll(async () => {
 		await setupE2EServices(ctx);

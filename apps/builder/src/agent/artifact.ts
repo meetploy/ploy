@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { assertStaticDirectory } from "@/services/static-output.js";
 
-import { isPrivateStaticEntry } from "@meetploy/tools/build";
+import { isPrivateStaticPath } from "@meetploy/tools/build";
 
 const entrySchema = z
 	.object({
@@ -58,7 +58,8 @@ export async function packArtifact(
 	checkout: string,
 	limits = DEFAULT_ARTIFACT_LIMITS,
 	staticOutput = false,
-): Promise<void> {
+): Promise<string[]> {
+	const skipped: string[] = [];
 	if (staticOutput) {
 		await assertStaticDirectory(checkout, roots.output);
 	}
@@ -127,10 +128,12 @@ export async function packArtifact(
 				staticOutput && (path === "output" || path.startsWith("output/"));
 			for (const child of await readdir(actual, { withFileTypes: true })) {
 				// Check before realpath materializes a link as a publishable file.
+				const publicPath = `${path}/${child.name}`.slice("output/".length);
 				if (
 					publicFiles &&
-					(child.isSymbolicLink() || isPrivateStaticEntry(child.name))
+					(child.isSymbolicLink() || isPrivateStaticPath(publicPath))
 				) {
+					skipped.push(publicPath);
 					continue;
 				}
 				await visit(
@@ -149,6 +152,7 @@ export async function packArtifact(
 	} finally {
 		await out.close();
 	}
+	return skipped;
 }
 
 export async function unpackArtifact(

@@ -1,7 +1,7 @@
 ---
 title: ploy dev
 seoTitle: "ploy dev: Local Development Server — Ploy CLI"
-description: Preview a static build or run a local development server for workers, Next.js and Vite apps. Set the host, port and ploy.yaml path with flags.
+description: Start a local Ploy development server with hot reloading for workers, Next.js, and Vite apps, and set its port, host, and ploy.yaml path with flags.
 icon: Play
 ---
 
@@ -9,7 +9,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # ploy dev
 
-`ploy dev` previews the built files of a **static site** or starts the development server for a **worker**, **Next.js** app or **Vite** app.
+Start the local development server with hot reloading. `ploy dev` automatically detects whether your project is a **worker**, a **Next.js** app, or a **Vite** app and starts the appropriate development environment.
 
 For Vite projects, `ploy dev` starts the Vite dev server alongside the Ploy dashboard. See the [Vite](/vite) guide for how the integration works and how it's configured.
 
@@ -19,34 +19,14 @@ ploy dev [options]
 
 ## Options
 
-| Flag                        | Description           | Default                                                      |
-| --------------------------- | --------------------- | ------------------------------------------------------------ |
-| `-p, --port <number>`       | Server port           | `8787` for static sites and workers, `3000` for Next.js/Vite |
-| `-h, --host <string>`       | Server host           | `localhost`                                                  |
-| `-c, --config <path>`       | Path to `ploy.yaml`   | auto-detected                                                |
-| `--no-watch`                | Disable file watching | watch enabled                                                |
-| `-v, --verbose`             | Verbose output        | `false`                                                      |
-| `--dashboard-port <number>` | Dev dashboard port    | `port + 1000`                                                |
-
-## Static Sites
-
-Set `kind: static` to preview a build instead of starting the framework's dev server. Set `out` to the build output directory, relative to the app directory. It defaults to `out`. For example, a Vite build typically writes to `dist`:
-
-```yaml title="ploy.yaml"
-kind: static
-build: pnpm build
-out: dist
-```
-
-```bash
-pnpm build
-ploy dev
-# Static site at http://localhost:8787
-```
-
-`ploy dev` reads files on each request. It doesn't run `build`, start a worker or open a separate dashboard. After changing source files, rebuild and refresh the browser. You can also run your build tool in watch mode in another terminal. If the output directory doesn't exist yet, the preview waits for the first build.
-
-Try a direct link such as `/about` to check how the export routes pages. Ploy looks for an exact file, `about.html`, then `about/index.html`. For missing pages, it serves the nearest `404.html` with status 404 or falls back to `index.html` for a single-page app. Use `assets.not_found_handling` to override this behavior. The preview also applies `assets.headers` and `assets.redirects`.
+| Flag                        | Description           | Default                                     |
+| --------------------------- | --------------------- | ------------------------------------------- |
+| `-p, --port <number>`       | Server port           | `8787` for workers, `3000` for Next.js/Vite |
+| `-h, --host <string>`       | Server host           | `localhost`                                 |
+| `-c, --config <path>`       | Path to `ploy.yaml`   | auto-detected                               |
+| `--no-watch`                | Disable file watching | watch enabled                               |
+| `-v, --verbose`             | Verbose output        | `false`                                     |
+| `--dashboard-port <number>` | Dev dashboard port    | `port + 1000`                               |
 
 ## Worker Projects
 
@@ -102,7 +82,7 @@ ploy dev --no-watch
 
 For Next.js projects, `ploy dev` starts `next dev` alongside a Ploy mock server that provides all runtime bindings (database, queues, auth, etc.) to your Next.js app.
 
-**Auto-detection**: unless `kind: static` is set, a project is considered Next.js if:
+**Auto-detection**: a project is considered Next.js if:
 
 1. `ploy.yaml` has `kind: nextjs`, **or**
 2. A `next.config.ts`, `next.config.js`, `next.config.mts`, or `next.config.mjs` file exists

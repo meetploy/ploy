@@ -1,8 +1,12 @@
 import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
+import { addLogEntry } from "@/utils/add-log-entry.js";
+
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 import {
 	isPrivateStaticEntry,
+	isPrivateStaticPath,
 	validateStaticOutputPath,
 } from "@meetploy/tools/build";
 
@@ -61,29 +65,33 @@ export async function checkStaticBuild(
 export async function visitStaticOutput(
 	directory: string,
 	onFile?: (path: string, fullPath: string) => void,
+	skipped: string[] = [],
 ): Promise<number> {
 	let foundHtml = false;
 	let size = 0;
 	async function visit(dir: string): Promise<void> {
 		for (const entry of await readdir(dir, { withFileTypes: true })) {
+			const fullPath = join(dir, entry.name);
+			const path = relative(directory, fullPath).split(sep).join("/");
 			if (
-				isPrivateStaticEntry(entry.name) ||
+				isPrivateStaticPath(path) ||
 				entry.name.includes("\\") ||
 				entry.isSymbolicLink()
 			) {
+				skipped.push(path);
 				continue;
 			}
-			const fullPath = join(dir, entry.name);
 			if (entry.isDirectory()) {
 				await visit(fullPath);
 			} else if (entry.isFile()) {
 				if (onFile) {
 					const stats = await lstat(fullPath);
 					if (!stats.isFile()) {
+						skipped.push(path);
 						continue;
 					}
 					size += stats.size;
-					onFile(relative(directory, fullPath).split(sep).join("/"), fullPath);
+					onFile(path, fullPath);
 				}
 				foundHtml ||= /\.html$/i.test(entry.name);
 			}
@@ -99,4 +107,18 @@ export async function visitStaticOutput(
 		);
 	}
 	return size;
+}
+
+/** Without this, a missing file is only noticed as a 404 on the live site. */
+export function logSkippedFiles(deploymentId: string, skipped: string[]): void {
+	if (!skipped.length) {
+		return;
+	}
+	const shown = skipped.slice(0, 5);
+	const more = skipped.length - shown.length;
+	addLogEntry(
+		deploymentId,
+		BuildLogLevel.WARNING,
+		`Skipped ${String(skipped.length)} files or folders in the static output: ${shown.join(", ")}${more ? ` and ${String(more)} more` : ""}. Links, .git, .env* and a top-level node_modules are never published.`,
+	);
 }

@@ -481,13 +481,19 @@ describe("upload service", () => {
 			test("indexes, counts and uploads only public static files", async () => {
 				const output = join(testDir, "dist");
 				await mkdir(join(output, ".well-known"), { recursive: true });
-				await mkdir(join(output, "docs", "node_modules"), { recursive: true });
+				await mkdir(join(output, "node_modules"));
+				await mkdir(join(output, "assets", "node_modules"), {
+					recursive: true,
+				});
+				await mkdir(join(output, "docs"));
 				await mkdir(join(output, ".git"));
 				await writeFile(join(output, "docs", "guide.html"), "guide");
 				await writeFile(join(output, ".well-known", "token"), "ok");
+				await writeFile(join(output, "node_modules", "app.js"), "private");
+				// Expo's web export puts its icon fonts here.
 				await writeFile(
-					join(output, "docs", "node_modules", "app.js"),
-					"private",
+					join(output, "assets", "node_modules", "icons.ttf"),
+					"font",
 				);
 				await writeFile(join(output, ".git", "config"), "private");
 				await writeFile(join(output, "docs", ".env.production"), "private");
@@ -503,13 +509,24 @@ describe("upload service", () => {
 					"static",
 				);
 				expect(result.success).toBe(true);
-				expect(result.uploadDirSize).toBe(7);
-				expect(result.uploadedFiles).toBe(4);
+				expect(result.uploadDirSize).toBe(11);
+				expect(result.uploadedFiles).toBe(5);
 				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
 				expect(sentJson(`${prefix}/${ASSET_INDEX_OBJECT_NAME}`)).toEqual({
 					version: 1,
-					paths: ["/.well-known/token", "/docs/guide.html"],
+					paths: [
+						"/.well-known/token",
+						"/assets/node_modules/icons.ttf",
+						"/docs/guide.html",
+					],
 				});
+				expect(addLogEntry).toHaveBeenCalledWith(
+					testDeploymentId,
+					BuildLogLevel.WARNING,
+					expect.stringMatching(
+						/^Skipped 7 files or folders in the static output: .+ and 2 more\./,
+					),
+				);
 			});
 
 			test("rejects linked static output and publishes nothing", async () => {

@@ -14,7 +14,6 @@ import {
 	ensureDatabasePlacement,
 	eq,
 	inArray,
-	isNull,
 	ProjectKind,
 	tables,
 } from "@meetploy/db";
@@ -36,6 +35,7 @@ import {
 	runProjectDbMigrations,
 } from "./db-migrations.js";
 import { dispatchDeployments } from "./deployment-dispatch.js";
+import { recordDeploymentKinds } from "./deployment-kind.js";
 import {
 	findPendingDeployments,
 	IN_PROGRESS_STATUSES,
@@ -1746,28 +1746,15 @@ async function performDeployment(
 
 		// Only update latestDeploymentId for production deployments (default branch)
 		if (isProduction) {
-			await db.transaction(async (tx) => {
-				if (effectiveProjectKind !== projectKind) {
-					// Deployments without a kind inherit the project's. Record the old
-					// one, or rollbacks and older URLs would be served as the new kind.
-					await tx
-						.update(tables.deployment)
-						.set({ kind: projectKind })
-						.where(
-							and(
-								eq(tables.deployment.projectId, projectId),
-								isNull(tables.deployment.kind),
-							),
-						);
-				}
-				await tx
-					.update(tables.project)
-					.set({
-						latestDeploymentId: deploymentId,
-						kind: effectiveProjectKind,
-					})
-					.where(eq(tables.project.id, projectId));
-			});
+			// Before the project's kind can change under them.
+			await recordDeploymentKinds(projectId);
+			await db
+				.update(tables.project)
+				.set({
+					latestDeploymentId: deploymentId,
+					kind: effectiveProjectKind,
+				})
+				.where(eq(tables.project.id, projectId));
 		}
 
 		return {

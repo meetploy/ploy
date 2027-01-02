@@ -37,6 +37,26 @@ const server = createServer((request, response) => {
 	request.on("end", () => {
 		const url = new URL(request.url ?? "/", "http://127.0.0.1");
 		const body = Buffer.concat(chunks);
+		const prefix = url.searchParams.get("prefix");
+		if (prefix !== null) {
+			const keys = [...uploads.keys()]
+				.map((key) => key.slice("/test/".length))
+				.filter((key) => key.startsWith(prefix));
+			const entries = new Set(
+				keys.map((key) => /^[^/]+\/?/.exec(key.slice(prefix.length))?.[0]),
+			);
+			response.setHeader("Content-Type", "application/xml");
+			response.end(
+				`<ListBucketResult>${[...entries]
+					.map((entry) =>
+						entry?.endsWith("/")
+							? `<CommonPrefixes><Prefix>${prefix}${entry}</Prefix></CommonPrefixes>`
+							: `<Contents><Key>${prefix}${entry}</Key></Contents>`,
+					)
+					.join("")}</ListBucketResult>`,
+			);
+			return;
+		}
 		if (!url.pathname.startsWith("/git/")) {
 			uploads.set(
 				url.pathname,
@@ -167,7 +187,15 @@ describe("deploying from a Ploy Git repository without a creator", () => {
 				url: `${projectId}--legacy`,
 			})
 			.returning();
+		uploads.set(`/test/sites/${projectId}/${legacy.id}/worker.js`, "");
 		for (const branch of ["preview", "main"]) {
+			if (branch === "main") {
+				// Switched in the dashboard, so this build does not change the kind.
+				await db
+					.update(tables.project)
+					.set({ kind: ProjectKind.STATIC })
+					.where(eq(tables.project.id, projectId));
+			}
 			const [deployment] = await db
 				.insert(tables.deployment)
 				.values({

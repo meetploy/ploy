@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 
 import { buildCheckout, type BuildResult } from "@/services/build.js";
 import { cloneOrUpdateRepository } from "@/services/git-operations.js";
+import { logSkippedFiles } from "@/services/static-output.js";
 import { setBuildLogSink, addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
@@ -153,13 +154,14 @@ async function main(): Promise<void> {
 	const manifestPath = join(projectDir, ".ploy-build-result.json");
 	await writeFile(manifestPath, JSON.stringify(manifest), { mode: 0o600 });
 	roots["result.json"] = manifestPath;
-	await packArtifact(
+	const skipped = await packArtifact(
 		resolve("result.pack"),
 		roots,
 		projectDir,
 		job.artifactLimits,
 		(result.ployConfig?.kind ?? job.projectKind) === "static",
 	);
+	logSkippedFiles(job.deploymentId, skipped);
 }
 main().catch((error: unknown) => {
 	process.stderr.write(
