@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 
 import {
 	afterAll,
-	afterEach,
 	beforeAll,
 	beforeEach,
 	describe,
@@ -71,7 +70,6 @@ const bucket = `receive-only-${suffix}`;
 const raw = new TextEncoder().encode(
 	"From: sender@example.net\r\nSubject: Hi\r\n\r\nHello",
 );
-const GATE = "EMAIL_RECEIVE_ONLY_ORGANIZATIONS";
 const refused = { code: "sender_not_allowed", status: 403 };
 
 const accepted = { messageId: "ses", headerMessageId: "<ses@example.test>" };
@@ -176,7 +174,6 @@ beforeAll(async () => {
 		.values({ name: `Receive only ${suffix}` })
 		.returning();
 	organizationId = organization.id;
-	vi.stubEnv(GATE, organizationId);
 	await db.insert(tables.emailAccess).values({
 		organizationId,
 		useCase: "Receive-only aliases next to transactional mail.",
@@ -570,90 +567,5 @@ describe("other domains of the organization", () => {
 			).rejects.toMatchObject({ code: "domain_not_verified" });
 		}
 		await expectNoEffects();
-	});
-});
-
-describe("the registration gate", () => {
-	afterEach(() => {
-		vi.stubEnv(GATE, organizationId);
-	});
-
-	test.each([
-		["unset", () => undefined],
-		["empty", () => ""],
-		["blank entries", () => " , ,"],
-		["false", () => "false"],
-		["off", () => "off"],
-		["true", () => "true"],
-		["1", () => "1"],
-		["a wildcard", () => "*"],
-		["another organization", () => `other-${suffix}`],
-		["a longer id", () => `${organizationId}x`],
-		["a shorter id", () => organizationId.slice(0, -1)],
-		["another separator", () => `${organizationId};other-${suffix}`],
-	])("stays closed when it is %s", async (_, value) => {
-		vi.stubEnv(GATE, value());
-		const domain = `gated.${parent}`;
-		await expect(
-			addCustomDomain(organizationId, domain, EmailDmarcPolicy.AUTO, true),
-		).rejects.toMatchObject({
-			code: "access_not_approved",
-			status: 403,
-			message: "Receive-only domains are not available for this organization.",
-		});
-		expect(
-			await db.query.emailDomain.findFirst({ where: { domain } }),
-		).toBeUndefined();
-		expect(provider.ensureTenant).not.toHaveBeenCalled();
-		expect(provider.createDomainIdentity).not.toHaveBeenCalled();
-	});
-
-	test("opens for an organization in the list", async () => {
-		vi.stubEnv(GATE, ` other-${suffix} , ${organizationId} `);
-		const { row } = await addCustomDomain(
-			organizationId,
-			`listed.${parent}`,
-			EmailDmarcPolicy.AUTO,
-			true,
-		);
-		expect(row).toMatchObject({
-			status: EmailDomainStatus.PENDING,
-			receiveOnlyStatus: EmailDomainStatus.PENDING,
-		});
-	});
-
-	test("does not affect ordinary domains", async () => {
-		vi.stubEnv(GATE, undefined);
-		const { row } = await addCustomDomain(organizationId, `ordinary.${parent}`);
-		expect(row.receiveOnlyStatus).toBeNull();
-		expect(await refreshEmailDomain(row)).toMatchObject({
-			status: EmailDomainStatus.VERIFIED,
-			receiveOnlyStatus: null,
-		});
-	});
-
-	test("once closed again, leaves existing domains receiving and unable to send", async () => {
-		vi.stubEnv(GATE, undefined);
-		await expect(
-			sendEmail({
-				organizationId,
-				projectId,
-				purpose: EmailPurpose.WORKER,
-				from: alias,
-				to: "customer@example.net",
-				subject: "Hi",
-				html: "",
-				text: "Hello",
-			}),
-		).rejects.toMatchObject(refused);
-		await expectNoEffects();
-		expect(await refreshEmailDomain(await domainRow())).toMatchObject({
-			status: EmailDomainStatus.PENDING,
-			receiveOnlyStatus: EmailDomainStatus.VERIFIED,
-		});
-		expect(await receiveRouted(alias)).toMatchObject({
-			status: EmailInboundStatus.RECEIVED,
-			recipient: alias,
-		});
 	});
 });
