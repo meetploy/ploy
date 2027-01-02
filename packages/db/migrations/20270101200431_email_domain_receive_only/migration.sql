@@ -1,0 +1,2 @@
+ALTER TABLE "email_domain" ADD COLUMN "receive_only_status" "email_domain_status";--> statement-breakpoint
+ALTER TABLE "email_domain" ADD CONSTRAINT "email_domain_receive_only_check" CHECK ("receive_only_status" IS NULL OR "status" = 'pending');
