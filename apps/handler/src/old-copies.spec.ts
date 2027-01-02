@@ -4,6 +4,7 @@ import { OldCopies, replacedWorkerDropAfterMs } from "./old-copies.js";
 
 const DROP_AFTER_MS = 60_000;
 const HOST = "app.example.com";
+const COMMIT_HOST = "app--abc1234.example.com";
 
 describe("OldCopies", () => {
 	let now: number;
@@ -23,6 +24,7 @@ describe("OldCopies", () => {
 	): void {
 		copies.resolved(host, {
 			deploymentId,
+			immutable: host === COMMIT_HOST,
 			serviceBindings: Object.entries(bindings).map(
 				([bindingName, targetDeploymentId]) => ({
 					bindingName,
@@ -91,14 +93,14 @@ describe("OldCopies", () => {
 	});
 
 	it("drops a copy again that a late request to its own address loaded", () => {
-		request("app--abc1234.example.com", "old");
+		request(COMMIT_HOST, "old");
 		request(HOST, "old");
 		request(HOST, "new");
 		wait(DROP_AFTER_MS);
 		expect(dropped).toEqual(["old"]);
 
 		wait(DROP_AFTER_MS);
-		request("app--abc1234.example.com", "old");
+		request(COMMIT_HOST, "old");
 		wait(DROP_AFTER_MS - 1_000);
 		expect(dropped).toEqual(["old"]);
 		wait(1_000);
@@ -162,7 +164,7 @@ describe("OldCopies", () => {
 
 	it("drops what only a removed binding or a commit address led to", () => {
 		const bindings = { API: "api-1" };
-		request("app--abc1234.example.com", "app-1", { bindings });
+		request(COMMIT_HOST, "app-1", { bindings });
 		request(HOST, "app-1", { bindings });
 		request("api.example.com", "api-1");
 		request("api.example.com", "api-2");
@@ -186,16 +188,42 @@ describe("OldCopies", () => {
 		expect(dropped).toEqual(["old"]);
 	});
 
-	it("does not take a punycode domain for a commit address", () => {
-		request("xn--caf-dma.example.com", "shared");
-		request(HOST, "shared");
-		request(HOST, "other");
-		wait(DROP_AFTER_MS - 1_000);
-		request("xn--caf-dma.example.com", "shared");
-		wait(1_000);
-		request("xn--caf-dma.example.com", "shared");
+	it("keeps what an idle custom domain that looks like a commit address serves", () => {
+		request("my--shop.com", "d1");
+		request("app---main.example.com", "d1");
+		request("app---main.example.com", "d2");
 		wait(3_600_000);
 		expect(dropped).toEqual([]);
+	});
+
+	it("keeps a deployment that only a cron app without requests is bound to", () => {
+		request("api.example.com", "api-1");
+		request("api.example.com", "api-2");
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["api-1"]);
+		for (let i = 0; i < 3; i++) {
+			copies.used("cron", "cron", true);
+			copies.used("api-1", "api-1", true);
+			wait(300_000);
+		}
+		expect(dropped).toEqual(["api-1"]);
+	});
+
+	it("keeps every deployment of a chain of bindings", () => {
+		for (const project of ["b", "c"]) {
+			request(`${project}.example.com`, `${project}-1`);
+			request(`${project}.example.com`, `${project}-2`);
+		}
+		wait(DROP_AFTER_MS);
+		expect(dropped).toEqual(["b-1", "c-1"]);
+		for (let i = 0; i < 3; i++) {
+			// Only the first one has an address, and its binding leads to b-1.
+			request(HOST, "a", { bindings: { B: "b-1" } });
+			copies.used("b-1", "b-1", true);
+			copies.used("c-1", "c-1", true);
+			wait(300_000);
+		}
+		expect(dropped).toEqual(["b-1", "c-1"]);
 	});
 
 	it("drops both old copies when a bound project is deployed", () => {

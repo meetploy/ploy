@@ -368,8 +368,10 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 		// The SHA URL already pins its exact deployment; a pin must not override it.
 		const res = await resolveHost(SHA_HOST, VALID_OLD_ID);
 		expect(res.status).toBe(200);
-		const body = (await res.json()) as { deploymentId: string };
-		expect(body.deploymentId).toBe(SHA_ID);
+		expect(await res.json()).toMatchObject({
+			deploymentId: SHA_ID,
+			immutable: true,
+		});
 	});
 
 	it.each([PENDING_ID, SYNCING_ID, BUILDING_ID, UPLOADING_ID])(

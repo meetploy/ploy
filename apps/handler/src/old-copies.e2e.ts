@@ -237,6 +237,7 @@ describe.skipIf(!canDropWorkers())("old copies of an app (e2e)", () => {
 				JSON.stringify({
 					projectId: "project",
 					deploymentId: deployment.id,
+					immutable: url.searchParams.get("url")?.startsWith("app--"),
 					projectKind: "dynamic",
 					organizationId: "org",
 					serviceBindings: deployment.api && [

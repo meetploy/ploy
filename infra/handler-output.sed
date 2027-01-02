@@ -14,7 +14,7 @@
 # Lines about the memory of a worker name only its deployment, the one about the
 # process only sizes, and log metrics read them, so they stay whole.
 /^\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"workerd\/server\/[^"]*","message":"(([a-z ]+ )?dynamic Workers?|Worker reached the heap limit;|process memory is high)( [a-z ]+)?; name(space)? = /b
-s/^(\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"[^"]*","message":"([A-Za-z0-9 ,_-]+: |kj::getCaughtExceptionAsKj\(\) = )?[A-Za-z0-9_.+-]+(\/[A-Za-z0-9_.+-]+)*\.(c\+\+|h|capnp):[0-9]+: (failed|overloaded|disconnected|unimplemented)(: ([a-z]+\.)*jsg\.[A-Za-z]+)?).*$/\1"}/
+s/^(\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"[^"]*","message":"([A-Za-z0-9 ,_-]+: |kj::getCaughtExceptionAsKj\(\) = )?[A-Za-z0-9_.+-]+(\/[A-Za-z0-9_.+-]+)*\.(c\+\+|h|capnp|rs):[0-9]+: (failed|overloaded|disconnected|unimplemented)(: ([a-z]+\.)*jsg\.[A-Za-z]+)?).*$/\1"}/
 t
 s/^(\{"timestamp":"?[0-9]+"?,"level":"[a-z]+","source":"[^"]*","message":"[A-Za-z0-9 ,_-]+)[;:"].*$/\1"}/
 t

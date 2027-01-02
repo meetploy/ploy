@@ -4086,11 +4086,14 @@ describe("Next.js ISR cache wiring", () => {
 							((await load()) as { value: unknown }).value,
 					},
 				} as never;
-				const visit = async (headers: Record<string, string> = {}) => {
+				const visit = async (
+					headers: Record<string, string> = {},
+					props?: Record<string, unknown>,
+				) => {
 					const response = await serveModule.default.fetch(
 						new Request(`https://${host}/`, { headers }),
 						fakeEnv,
-						ctx,
+						props ? ({ ...(ctx as object), props } as never) : ctx,
 					);
 					expect(response.status).toBe(200);
 					expect(await response.text()).toBe("ok");
@@ -4136,20 +4139,33 @@ describe("Next.js ISR cache wiring", () => {
 				expect(drop).toHaveBeenCalledTimes(1);
 			});
 
-			it("keeps a deployment that later deliveries still name", async () => {
-				const host = "delivered.example.com";
-				const { drop, visit, wait } = await deployTwice(host);
-				wait(61_000);
-				await visit({
-					"X-Ploy-Trusted-Internal": "true",
-					"X-Ploy-Host": host,
-					"X-Ploy-Project-Id": "project",
-					"X-Ploy-Deployment-Id": "delivered-1",
-				});
-				wait(61_000);
-				await visit();
-				expect(drop).not.toHaveBeenCalled();
-			});
+			it.each([
+				["deliveries", "delivered", undefined],
+				[
+					"calls through a service binding",
+					"bound",
+					{ targetDeploymentId: "bound-1", callerOrganizationId: "org" },
+				],
+			])(
+				"keeps a deployment that later %s still name",
+				async (_, app, props) => {
+					const host = `${app}.example.com`;
+					const { drop, visit, wait } = await deployTwice(host);
+					wait(61_000);
+					await visit(
+						{
+							"X-Ploy-Trusted-Internal": "true",
+							"X-Ploy-Host": host,
+							"X-Ploy-Project-Id": "project",
+							"X-Ploy-Deployment-Id": `${app}-1`,
+						},
+						props,
+					);
+					wait(61_000);
+					await visit();
+					expect(drop).not.toHaveBeenCalled();
+				},
+			);
 
 			it("leaves the workers alone when switched off", async () => {
 				const { drop, visit, wait } = await deployTwice("off.example.com", {

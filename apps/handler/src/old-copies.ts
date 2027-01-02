@@ -27,14 +27,6 @@ export function replacedWorkerDropAfterMs(raw: string | undefined): number {
 		: DEFAULT_DROP_AFTER_MS;
 }
 
-/** `<app>--<commit>` addresses serve one deployment for ever. */
-function isCommitHost(host: string): boolean {
-	const [label] = host.split(".");
-	return (
-		label.includes("--") && !label.includes("---") && !label.startsWith("xn--")
-	);
-}
-
 /** Puts the entry last, and removes the first ones of a map that is too large. */
 function setLatest<T>(map: Map<string, T>, key: string, value: T): void {
 	map.delete(key);
@@ -49,11 +41,16 @@ function setLatest<T>(map: Map<string, T>, key: string, value: T): void {
 
 interface ServedDeployment {
 	deploymentId?: string;
+	/** The address serves this deployment for ever, as one of a commit does. */
+	immutable?: boolean;
 	serviceBindings?: { bindingName: string; targetDeploymentId: string }[];
 }
 
 export class OldCopies {
-	private readonly served = new Map<string, string>();
+	private readonly served = new Map<
+		string,
+		{ deploymentId: string; immutable: boolean }
+	>();
 	// Deployment → when another one took its place on a host.
 	private readonly replaced = new Map<string, number>();
 	// Deployment → the last delivery that named it.
@@ -81,7 +78,8 @@ export class OldCopies {
 			return;
 		}
 		const bindings = deployment.serviceBindings ?? [];
-		if (this.serves(host, deployment.deploymentId)) {
+		const immutable = deployment.immutable ?? false;
+		if (this.serves(host, deployment.deploymentId, immutable)) {
 			// Bindings that the new deployment no longer has keep nothing loaded.
 			const current = new Set(
 				bindings.map(({ bindingName }) => `${host}:${bindingName}`),
@@ -96,13 +94,18 @@ export class OldCopies {
 		// that would show its deploys. Each binding counts by itself, because two of
 		// them can lead to different branches of one project.
 		for (const binding of bindings) {
-			this.serves(`${host}:${binding.bindingName}`, binding.targetDeploymentId);
+			this.serves(
+				`${host}:${binding.bindingName}`,
+				binding.targetDeploymentId,
+				immutable,
+			);
 		}
 	}
 
 	/**
-	 * The worker is about to get a request. `delivered` is for a queue, cron or
-	 * other delivery of the platform, which names the deployment itself.
+	 * The worker is about to get a request. `delivered` is for one that names the
+	 * deployment itself: a queue, cron or other delivery of the platform, or a
+	 * call through a service binding, whose caller may have no address either.
 	 */
 	public used(loaderId: string, deploymentId: string, delivered = false): void {
 		const now = this.now();
@@ -156,8 +159,8 @@ export class OldCopies {
 
 	/** Whether an address that follows deploys still leads to the deployment. */
 	private isServed(deploymentId: string): boolean {
-		for (const [host, served] of this.served) {
-			if (served === deploymentId && !isCommitHost(host)) {
+		for (const served of this.served.values()) {
+			if (served.deploymentId === deploymentId && !served.immutable) {
 				return true;
 			}
 		}
@@ -165,9 +168,13 @@ export class OldCopies {
 	}
 
 	/** Returns whether the host served another deployment before. */
-	private serves(host: string, deploymentId: string): boolean {
-		const before = this.served.get(host);
-		setLatest(this.served, host, deploymentId);
+	private serves(
+		host: string,
+		deploymentId: string,
+		immutable: boolean,
+	): boolean {
+		const before = this.served.get(host)?.deploymentId;
+		setLatest(this.served, host, { deploymentId, immutable });
 		if (before === undefined || before === deploymentId) {
 			return false;
 		}

@@ -29,6 +29,7 @@ const EMPTY_BASE_URL = "cd-int-empty";
 const DEPLOYMENT_ID = "cd-int-deployment";
 
 const SERVING_DOMAIN = "cd-int-example.com";
+const DASHED_DOMAIN = "cd--int-example.com";
 const REDIRECT_DOMAIN = "www.cd-int-example.com";
 const EXTERNAL_REDIRECT_DOMAIN = "cd-int-old.com";
 // A redirect on a project that has no deployments at all.
@@ -183,6 +184,27 @@ describe("deployment-resolver /resolve — custom domains (integration)", () => 
 		expect(body.deploymentId).toBe(DEPLOYMENT_ID);
 		expect(body.projectId).toBe(PROJECT_ID);
 		expect(body.redirect).toBeUndefined();
+	});
+
+	it("does not take a domain with two dashes for a commit URL", async () => {
+		await db.insert(tables.customDomain).values({
+			projectId: PROJECT_ID,
+			domain: DASHED_DOMAIN,
+			branch: "main",
+			redirectTo: null,
+			verified: true,
+		});
+		try {
+			const res = await resolveHost(DASHED_DOMAIN);
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as Record<string, unknown>;
+			expect(body.deploymentId).toBe(DEPLOYMENT_ID);
+			expect(body.immutable).toBeUndefined();
+		} finally {
+			await db
+				.delete(tables.customDomain)
+				.where(eq(tables.customDomain.domain, DASHED_DOMAIN));
+		}
 	});
 
 	it("keeps the domain of a new project public, its branch URL private", async () => {

@@ -47,6 +47,11 @@ it.each([
 		"kj::getCaughtExceptionAsKj() = kj/compat/http.c++:1997: failed",
 	],
 	[
+		"the details of an error in Rust code",
+		"Uncaught exception: src/rust/dns/lib.rs:12: failed: secret",
+		"Uncaught exception: src/rust/dns/lib.rs:12: failed",
+	],
+	[
 		"an address in the place of a source file",
 		"kj::getCaughtExceptionAsKj() = host.test/path:443: failed",
 		"kj",

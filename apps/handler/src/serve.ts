@@ -4405,11 +4405,7 @@ const dispatcher = {
 					}
 				}
 				phase = "load";
-				oldCopies.used(
-					loaderId,
-					deploymentId,
-					trustedScope !== undefined && !serviceCall,
-				);
+				oldCopies.used(loaderId, deploymentId, trustedScope !== undefined);
 				const worker = loadDeploymentWorker(
 					env,
 					ctx,
