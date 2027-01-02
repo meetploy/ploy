@@ -100,6 +100,7 @@ const resolveDeploymentRoute = createRoute({
 						projectId: z.string(),
 						// Absent when the host redirects instead of serving.
 						deploymentId: z.string().optional(),
+						immutable: z.boolean().optional(),
 						projectKind: z.enum(["static", "dynamic"]).optional(),
 						deploymentKind: z.enum(["static", "dynamic"]).optional(),
 						staticAssetFallback: z
@@ -257,6 +258,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		deploymentId: result.deploymentId,
 		projectKind: result.projectKind,
 		deploymentKind: result.deploymentKind,
+		immutable: result.immutable,
 		staticAssetFallback: pin ? undefined : result.staticAssetFallback,
 		organizationId: result.organizationId,
 		building: result.building,

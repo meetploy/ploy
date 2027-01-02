@@ -103,6 +103,8 @@ interface ResolvedResult {
 	projectId: string;
 	// Absent when the host redirects rather than serving a deployment.
 	deploymentId?: string;
+	/** The address serves this deployment for ever, as one of a commit does. */
+	immutable?: boolean;
 	building?: { buildUrl: string };
 	projectKind?: "static" | "dynamic";
 	/** Stored kind only. Absent for legacy deployments, even when projectKind is known. */
@@ -1679,6 +1681,7 @@ function withProjectSettings(
 ): ResolvedResult {
 	const result = {
 		...bindings,
+		immutable: target.immutable,
 		...requestLogsResult(requestLogsSource(target)),
 	};
 	if (

@@ -18,16 +18,22 @@ describe("configure-workerd-loader.sh", () => {
 	let dir: string;
 	let config: string;
 	let supported: string;
+	let withoutReport: string;
 	let unsupported: string;
 
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), "configure-workerd-loader-"));
 		config = join(dir, "workerd.capnp");
 		supported = join(dir, "workerd-new");
+		withoutReport = join(dir, "workerd-without-report");
 		unsupported = join(dir, "workerd-old");
 		copyFileSync(CONFIG, config);
 		writeFileSync(
 			supported,
+			"\0maxCachedMemoryBytes\0workerMemoryLimitBytes\0processMemoryTargetBytes\0workerMemoryReportSeconds\0",
+		);
+		writeFileSync(
+			withoutReport,
 			"\0maxCachedMemoryBytes\0workerMemoryLimitBytes\0",
 		);
 		writeFileSync(unsupported, "\0maxCachedMemoryBytes\0");
@@ -55,10 +61,10 @@ describe("configure-workerd-loader.sh", () => {
 		)?.[1];
 	}
 
-	it("limits the cache and each worker by default", () => {
+	it("limits the cache and each worker, and reports all of them, by default", () => {
 		configure(supported, "");
 		expect(loader()).toBe(
-			"maxCachedMemoryBytes = 1073741824, workerMemoryBudgetBytes = 536870912, workerMemoryLimitBytes = 1073741824",
+			"maxCachedMemoryBytes = 1073741824, workerMemoryBudgetBytes = 536870912, workerMemoryLimitBytes = 1073741824, processMemoryTargetBytes = 1610612736, workerMemoryReportSeconds = 600, reportNativeMemory = true",
 		);
 	});
 
@@ -69,13 +75,27 @@ describe("configure-workerd-loader.sh", () => {
 			WORKER_MEMORY_LIMIT_BYTES: "600000000",
 		});
 		expect(loader()).toBe(
-			"maxCachedMemoryBytes = 2000000000, workerMemoryBudgetBytes = 300000000, workerMemoryLimitBytes = 600000000",
+			"maxCachedMemoryBytes = 2000000000, workerMemoryBudgetBytes = 300000000, workerMemoryLimitBytes = 600000000, processMemoryTargetBytes = 3000000000, workerMemoryReportSeconds = 600, reportNativeMemory = true",
 		);
 	});
 
 	it("leaves out the limits a build does not know, and says so", () => {
 		expect(configure(unsupported, "")).toContain("no memory limit per worker");
 		expect(loader()).toBe("maxCachedMemoryBytes = 1073741824");
+	});
+
+	it("keeps the limits of a build without the report, and says so", () => {
+		expect(configure(withoutReport, "")).toContain(
+			"cannot report the memory of all workers",
+		);
+		expect(loader()).toBe(
+			"maxCachedMemoryBytes = 1073741824, workerMemoryBudgetBytes = 536870912, workerMemoryLimitBytes = 1073741824",
+		);
+	});
+
+	it("has no target for the process without a limit for the cache", () => {
+		configure(supported, "0");
+		expect(loader()).toContain("processMemoryTargetBytes = 0,");
 	});
 
 	it("turns a limit off with 0", () => {
@@ -86,6 +106,11 @@ describe("configure-workerd-loader.sh", () => {
 	it.each([
 		["100", { WORKER_MEMORY_BUDGET_BYTES: "512Mi" }],
 		["1e9", {}],
+		["010", {}],
+		["1000000000000000", {}],
+		["9223372036854775807", {}],
+		["100", { WORKER_MEMORY_BUDGET_BYTES: "99999999999999999999" }],
+		["100", { WORKER_MEMORY_LIMIT_BYTES: "99999999999999999999" }],
 		[
 			"100",
 			{

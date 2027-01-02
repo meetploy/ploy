@@ -4033,6 +4033,185 @@ describe("Next.js ISR cache wiring", () => {
 			return { config, exports: setup.exports };
 		}
 
+		describe("replaced deployments", () => {
+			// The handler looks for old workers once a second and keeps the time of
+			// the last look, so each test starts later than the one before ended.
+			let start = Date.now();
+
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
+			async function deployTwice(
+				host: string,
+				{
+					canDrop = true,
+					dropAfterMs = undefined as string | undefined,
+					drop = vi.fn<(loaderId: string) => boolean>(() => true),
+				} = {},
+			) {
+				vi.useFakeTimers({ toFake: ["Date"] });
+				vi.setSystemTime((start += 86_400_000));
+				const app = host.split(".")[0];
+				const { env, ctx } = loaderEnv({ version: 1, mainModule: "index.js" });
+				let deploymentId = `${app}-1`;
+				const fakeEnv = {
+					...(env as Record<string, unknown>),
+					REPLACED_WORKER_DROP_AFTER_MS: dropAfterMs,
+					loader: {
+						get: () => ({
+							getEntrypoint: () => ({
+								fetch: async () => new Response("ok"),
+							}),
+						}),
+						...(canDrop ? { drop } : {}),
+					},
+					internal: {
+						fetch: vi.fn(async (url: string | Request) => {
+							const { pathname } = new URL(
+								typeof url === "string" ? url : url.url,
+							);
+							// A delivery names the deployment in the path.
+							const named = /\/runtime\/project\/(.+)$/.exec(pathname)?.[1];
+							return Response.json({
+								projectId: "project",
+								deploymentId: named ?? deploymentId,
+								projectKind: "dynamic",
+								organizationId: "org",
+							});
+						}),
+					},
+					memoryCache: {
+						read: async (_key: string, load: () => Promise<unknown>) =>
+							((await load()) as { value: unknown }).value,
+					},
+				} as never;
+				const visit = async (
+					headers: Record<string, string> = {},
+					props?: Record<string, unknown>,
+				) => {
+					const response = await serveModule.default.fetch(
+						new Request(`https://${host}/`, { headers }),
+						fakeEnv,
+						props ? ({ ...(ctx as object), props } as never) : ctx,
+					);
+					expect(response.status).toBe(200);
+					expect(await response.text()).toBe("ok");
+				};
+				await visit();
+				deploymentId = `${app}-2`;
+				await visit();
+				return {
+					drop,
+					visit,
+					wait: (ms: number) => vi.setSystemTime(Date.now() + ms),
+				};
+			}
+
+			it("drops the old worker a minute after the deploy", async () => {
+				const { drop, visit, wait } = await deployTwice("replaced.example.com");
+				wait(59_000);
+				await visit();
+				expect(drop).not.toHaveBeenCalled();
+				wait(2_000);
+				await visit();
+				expect(drop.mock.calls).toEqual([
+					[expect.stringContaining("replaced-1")],
+				]);
+			});
+
+			it("answers as before when a worker cannot be unloaded", async () => {
+				const error = vi.spyOn(console, "error").mockImplementation(() => {});
+				const { drop, visit, wait } = await deployTwice("throws.example.com", {
+					drop: vi.fn<(loaderId: string) => boolean>(() => {
+						throw new Error("secret");
+					}),
+				});
+				wait(61_000);
+				await visit();
+				expect(drop).toHaveBeenCalledTimes(1);
+				expect(error.mock.calls).toEqual([
+					["[handler] Could not unload a replaced worker"],
+				]);
+				// The worker is not tried again until it gets another request.
+				wait(61_000);
+				await visit();
+				expect(drop).toHaveBeenCalledTimes(1);
+			});
+
+			it.each([
+				["deliveries", "delivered", undefined],
+				[
+					"calls through a service binding",
+					"bound",
+					{
+						targetDeploymentId: "bound-1",
+						callerOrganizationId: "org",
+						callerDeploymentId: "cron-1",
+					},
+				],
+			])(
+				"keeps a deployment that later %s still name",
+				async (_, app, props) => {
+					const host = `${app}.example.com`;
+					const { drop, visit, wait } = await deployTwice(host);
+					wait(61_000);
+					await visit(
+						{
+							"X-Ploy-Trusted-Internal": "true",
+							"X-Ploy-Host": host,
+							"X-Ploy-Project-Id": "project",
+							"X-Ploy-Deployment-Id": `${app}-1`,
+						},
+						props,
+					);
+					wait(61_000);
+					await visit();
+					expect(drop).not.toHaveBeenCalled();
+				},
+			);
+
+			it("drops an old deployment that has refreshed a page through itself", async () => {
+				const host = "isr.example.com";
+				const { drop, visit, wait } = await deployTwice(host);
+				wait(61_000);
+				await visit(
+					{
+						"X-Ploy-Trusted-Internal": "true",
+						"X-Ploy-Host": host,
+						"X-Ploy-Project-Id": "project",
+						"X-Ploy-Deployment-Id": "isr-1",
+					},
+					{
+						targetDeploymentId: "isr-1",
+						callerOrganizationId: "org",
+						callerDeploymentId: "isr-1",
+					},
+				);
+				expect(drop).not.toHaveBeenCalled();
+				wait(61_000);
+				await visit();
+				expect(drop.mock.calls).toEqual([[expect.stringContaining("isr-1")]]);
+			});
+
+			it("leaves the workers alone when switched off", async () => {
+				const { drop, visit, wait } = await deployTwice("off.example.com", {
+					dropAfterMs: "0",
+				});
+				wait(3_600_000);
+				await visit();
+				expect(drop).not.toHaveBeenCalled();
+			});
+
+			it("serves as before on a runtime that cannot drop", async () => {
+				const { visit, wait } = await deployTwice("cannot.example.com", {
+					canDrop: false,
+				});
+				wait(3_600_000);
+				await visit();
+			});
+		});
+
 		it("binds the cache and self loopbacks only for an isr manifest", async () => {
 			const { config, exports } = await loadWorker({
 				version: 1,

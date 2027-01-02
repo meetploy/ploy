@@ -81,6 +81,8 @@ export interface ResolvedDeployment {
 	projectId: string;
 	// Absent when the host redirects instead of serving a deployment.
 	deploymentId?: string;
+	/** The address serves this deployment for ever, as one of a commit does. */
+	immutable?: boolean;
 	projectKind?: "static" | "dynamic";
 	/** Positive evidence from internal, never inferred from the project or the request. */
 	deploymentKind?: "static" | "dynamic";
