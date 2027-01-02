@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { resolveRuntimeDeployment } from "@/services/deployment-resolver.js";
 
 import { db, DeploymentStatus, eq, ProjectKind, tables } from "@meetploy/db";
-import { MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
+import { MAX_LOG_FIELD_CHARS, sanitizeBranchForUrl } from "@meetploy/shared";
 
 import { resolveRoutes } from "./resolve.js";
 
@@ -38,6 +38,7 @@ const UPLOADING_ID = "skew-int-uploading";
 const FAILED_ID = "skew-int-failed";
 const TRANSITION_ID = "skew-int-transition";
 const FEATURE_ID = "skew-int-feature";
+const SAME_SLUG_ID = "skew-int-same-slug";
 const SHA_ID = "skew-int-sha-dep";
 // A SHA/commit URL: host without the platform suffix, containing `--`.
 const SHA_URL = "skew-int-sha--c0mmit1";
@@ -53,6 +54,7 @@ function deploymentRow(overrides: {
 	status?: DeploymentStatus;
 	skewProtection?: boolean;
 	createdAt?: Date;
+	branch?: string;
 	sanitizedBranch?: string;
 	url?: string;
 }) {
@@ -144,6 +146,12 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 				deploymentRow({ id: FAILED_ID, status: DeploymentStatus.FAILURE }),
 				deploymentRow({ id: TRANSITION_ID, status: DeploymentStatus.PENDING }),
 				deploymentRow({ id: FEATURE_ID, sanitizedBranch: "feature" }),
+				deploymentRow({
+					id: SAME_SLUG_ID,
+					branch: "main-",
+					sanitizedBranch: sanitizeBranchForUrl("main-"),
+					createdAt: oneHourAgo,
+				}),
 				// Resolved via its exact SHA/commit URL (immutable).
 				deploymentRow({ id: SHA_ID, createdAt: oneHourAgo, url: SHA_URL }),
 				deploymentRow({
@@ -325,6 +333,12 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 		// The production host resolves to the default (main) branch; a pin to a
 		// preview-branch build must not be served under it.
 		const res = await resolve(FEATURE_ID);
+		expect(res.status).toBe(404);
+	});
+
+	it("returns 404 when pinning another branch with the same slug", async () => {
+		expect(sanitizeBranchForUrl("main-")).toBe("main");
+		const res = await resolve(SAME_SLUG_ID);
 		expect(res.status).toBe(404);
 	});
 

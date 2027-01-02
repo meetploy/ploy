@@ -1444,10 +1444,10 @@ export async function applySkewPin(
 	}
 
 	// Look up the resolved (target) deployment to learn its branch and whether
-	// skew protection is enabled for it. Only the two columns are needed.
+	// skew protection is enabled for it.
 	const targetDeployment = await db.query.deployment.findFirst({
 		where: { id: { eq: target.deploymentId } },
-		columns: { skewProtection: true, sanitizedBranch: true },
+		columns: { skewProtection: true, branch: true, sanitizedBranch: true },
 	});
 
 	// Opted out: ignore the pin instead of 404-ing so an app that does not use
@@ -1462,7 +1462,9 @@ export async function applySkewPin(
 			projectId: { eq: target.project.id },
 			// Constrain the pin to the same branch the host resolved to, so a
 			// production/custom-domain host (default branch only) cannot be pinned
-			// to a preview-branch build, bypassing branch isolation.
+			// to a preview-branch build, bypassing branch isolation. Distinct branch
+			// names can share a sanitized slug, so the slug alone is not enough.
+			branch: { eq: targetDeployment.branch },
 			sanitizedBranch: { eq: targetDeployment.sanitizedBranch },
 			status: { eq: DeploymentStatus.SUCCESS },
 			skewProtection: { eq: true },
