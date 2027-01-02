@@ -13,6 +13,12 @@ export const LOCK_TIMEOUT_MS = 2000;
  * Applies all pending migrations in one transaction, on a connection whose lock
  * waits are limited. Nothing is tried again here: a failure inside or at the end
  * of the transaction does not prove that a second run is safe.
+ *
+ * A restarted container is a new run. After a failure, go by the ledger and not
+ * by the error: a failed rollback or disconnect can replace the first one.
+ *
+ * A migration must not end the transaction or change lock_timeout;
+ * migrate.integration.spec.ts checks that.
  */
 export async function runMigrations(
 	migrationsFolder = "./migrations", // we copy this in the dockerfile

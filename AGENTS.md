@@ -386,3 +386,7 @@ Core tables:
 - `github_installation` - GitHub App installations
 - `github_webhook` - Incoming GitHub webhook events
 - `passkey` - WebAuthn passkey credentials
+
+## No documentation files
+
+Do not write documentation `.md` files: no design notes, plans, runbooks, architecture write-ups, feature READMEs or `docs/*.md`. They go out of date and nobody maintains them. Put what a reader must know in the code as a short comment, in a test, or in the pull request description. This file, skills and the product's published docs site are not meant.
