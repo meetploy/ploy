@@ -12,8 +12,11 @@
 #   limit below without a budget.
 # - WORKER_MEMORY_LIMIT_BYTES (default 1 GiB): one worker that reaches it is
 #   stopped; its running requests fail. Must not be lower than the budget.
+# - HANDLER_MEMORY_TARGET_BYTES (default 0): while the process is above it, freed
+#   memory goes back to the system in small portions, and an hourly line in the
+#   log gives the sizes if much of the rest is unexplained. No worker is unloaded.
 #
-# 0 turns a limit off. The last two are left out, with a message, for a workerd
+# 0 turns a limit off. The last three are left out, with a message, for a workerd
 # build that does not know them yet and would refuse to start.
 #
 # Images run this at build time for the defaults, and handler-entrypoint.sh runs
@@ -26,8 +29,9 @@ workerd=$2
 cache=${3:-1073741824}
 budget=${WORKER_MEMORY_BUDGET_BYTES:-536870912}
 limit=${WORKER_MEMORY_LIMIT_BYTES:-1073741824}
+target=${HANDLER_MEMORY_TARGET_BYTES:-0}
 
-for bytes in "$cache" "$budget" "$limit"; do
+for bytes in "$cache" "$budget" "$limit" "$target"; do
 	case "$bytes" in
 		*[!0-9]*)
 			echo "invalid byte count: $bytes" >&2
@@ -50,6 +54,11 @@ if grep -q workerMemoryLimitBytes "$workerd"; then
 	settings="$settings, workerMemoryBudgetBytes = $budget, workerMemoryLimitBytes = $limit"
 else
 	echo "This workerd build has no memory limit per worker"
+fi
+if grep -q processMemoryTargetBytes "$workerd"; then
+	settings="$settings, processMemoryTargetBytes = $target"
+else
+	echo "This workerd build has no memory target for the process"
 fi
 
 sed -i "s/(name = \"loader\", workerLoader = ([^)]*))/(name = \"loader\", workerLoader = ($settings))/" "$config"

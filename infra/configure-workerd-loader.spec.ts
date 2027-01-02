@@ -19,6 +19,7 @@ describe("configure-workerd-loader.sh", () => {
 	let config: string;
 	let supported: string;
 	let unsupported: string;
+	let withTarget: string;
 
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), "configure-workerd-loader-"));
@@ -31,6 +32,11 @@ describe("configure-workerd-loader.sh", () => {
 			"\0maxCachedMemoryBytes\0workerMemoryLimitBytes\0",
 		);
 		writeFileSync(unsupported, "\0maxCachedMemoryBytes\0");
+		withTarget = join(dir, "workerd-with-target");
+		writeFileSync(
+			withTarget,
+			"\0maxCachedMemoryBytes\0workerMemoryLimitBytes\0processMemoryTargetBytes\0",
+		);
 	});
 
 	afterEach(() => {
@@ -83,8 +89,26 @@ describe("configure-workerd-loader.sh", () => {
 		expect(loader()).toContain("workerMemoryBudgetBytes = 0,");
 	});
 
+	it("sets the target of the process, which is off by default", () => {
+		configure(withTarget, "");
+		expect(loader()).toMatch(/, processMemoryTargetBytes = 0$/);
+		configure(withTarget, "", { HANDLER_MEMORY_TARGET_BYTES: "3000000000" });
+		expect(loader()).toMatch(/, processMemoryTargetBytes = 3000000000$/);
+	});
+
+	it("leaves the target out for a build that only knows the limits", () => {
+		const output = configure(supported, "", {
+			HANDLER_MEMORY_TARGET_BYTES: "3000000000",
+		});
+		expect(output).toContain("no memory target for the process");
+		expect(output).not.toContain("no memory limit per worker");
+		expect(loader()).toContain("workerMemoryLimitBytes = 1073741824");
+		expect(loader()).not.toContain("processMemoryTargetBytes");
+	});
+
 	it.each([
 		["100", { WORKER_MEMORY_BUDGET_BYTES: "512Mi" }],
+		["100", { HANDLER_MEMORY_TARGET_BYTES: "60%" }],
 		["1e9", {}],
 		[
 			"100",
