@@ -108,6 +108,7 @@ function setup(externalId: string) {
 		read,
 		old: instance(),
 		next: instance(),
+		newest: instance(),
 		/** A machine unused for an hour, with a record as it was left. */
 		async idle(status: "running" | "provisioning" = "running") {
 			const { id } = await dbStore.create(scope, {
@@ -248,9 +249,9 @@ describe("background work on two instances", () => {
 	const CHECK_MS = 50;
 	const JOB_MS = 20;
 
-	function instance(key: string) {
+	function instance(key: string, checkMs = CHECK_MS) {
 		const ran: string[] = [];
-		const work = startBackgroundWork(key, CHECK_MS);
+		const work = startBackgroundWork(key, checkMs);
 		for (const name of ["idle sweep", "retention sweep"]) {
 			work.every(name, JOB_MS, async () => {
 				ran.push(name);
@@ -327,6 +328,89 @@ describe("background work on two instances", () => {
 		expect(f.events).toEqual(["command"]);
 		await next.stop();
 		await next.release();
+	});
+
+	/** Too rarely for the test: it gets no lease and renews nothing. */
+	const NEVER_MS = 600_000;
+	const drainingRows = async (key: string) =>
+		await db.query.lock.findMany({
+			where: { key: { like: `${key}:draining:%` } },
+		});
+	const hasLease = async (key: string) =>
+		await vi.waitFor(async () =>
+			expect(
+				await db.query.lock.findFirst({ where: { key: { eq: key } } }),
+			).toBeDefined(),
+		);
+
+	test("of three instances the newest sweeps nothing while the middle one drains", async () => {
+		const key = `background-${randomUUID()}`;
+		const f = setup("three");
+		await f.idle();
+		const mayFinish = deferred();
+		const isRunning = deferred();
+		const exec = f.runtime.exec.getMockImplementation()!;
+		f.runtime.exec.mockImplementationOnce(async (handle, command) => {
+			isRunning.resolve();
+			await mayFinish.promise;
+			return await exec(handle, command);
+		});
+		const makeIdle = async () =>
+			await db
+				.update(tables.sandbox)
+				.set({ lastActiveAt: new Date(Date.now() - 3_600_000) })
+				.where(eq(tables.sandbox.id, (await f.read()).id));
+
+		const first = instance(key);
+		await first.both();
+		const middle = instance(key, NEVER_MS);
+		const command = f.next.exec(f.scope, "customer-command");
+		await isRunning.promise;
+		await makeIdle();
+		await first.work.stop();
+		await middle.work.stop();
+		await first.work.release();
+
+		const newest = startBackgroundWork(key, CHECK_MS);
+		newest.every("idle sweep", JOB_MS, () => f.newest.suspendIdle());
+		await hasLease(key);
+		await pause(300);
+		expect(f.events).toEqual([]);
+
+		mayFinish.resolve();
+		await command;
+		await makeIdle();
+		await pause(300);
+		expect(f.events).toEqual(["command"]);
+		await middle.work.release();
+		await vi.waitFor(() => expect(f.events).toEqual(["command", "stop"]));
+		await newest.stop();
+		await newest.release();
+		expect(await drainingRows(key)).toEqual([]);
+	});
+
+	test("the row of a draining instance that died expires", async () => {
+		const key = `background-${randomUUID()}`;
+		const died = instance(key, NEVER_MS);
+		await hasLease(key);
+		await died.work.stop();
+		const [row] = await drainingRows(key);
+		await db.delete(tables.lock).where(eq(tables.lock.key, key));
+		const setAge = async (ms: number) =>
+			await db
+				.update(tables.lock)
+				.set({ updatedAt: new Date(Date.now() - ms) })
+				.where(eq(tables.lock.id, row.id));
+
+		await setAge(50_000);
+		const next = instance(key);
+		await hasLease(key);
+		await pause(300);
+		expect(next.ran).toEqual([]);
+		await setAge(61_000);
+		await next.both();
+		expect(await drainingRows(key)).toEqual([]);
+		await next.end();
 	});
 
 	test("the lease of an instance that died is taken over once it expired", async () => {
